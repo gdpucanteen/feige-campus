@@ -25,7 +25,11 @@ public enum HighRiskAction {
     /** 管理员重置他人登录凭据（一次性临时密码经短信渠道投递）。 */
     CREDENTIAL_RESET,
     /** 授予或回收跨校角色。 */
-    ROLE_GRANT;
+    ROLE_GRANT,
+    /** 修改平台级登录/密码/告警安全策略。 */
+    SECURITY_POLICY_CHANGE,
+    /** 增删管理后台 IP 白名单（直接改变管理端入口可达范围）。 */
+    ADMIN_IP_WHITELIST_CHANGE;
 
     public boolean requiresSecondFactor() {
         return true;

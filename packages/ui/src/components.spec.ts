@@ -341,4 +341,37 @@ describe('LanguageSwitcher', () => {
     await w.find('.lang-dropdown').trigger('click')
     expect(w.find('.lang-menu').exists()).toBe(true)
   })
+
+  it('未知当前语言回落到简体中文；未知短标签回落到原始 label', async () => {
+    const w = mount(LanguageSwitcher)
+    const state = (w.vm as unknown as { $: { setupState: Record<string, unknown> } }).$.setupState
+    state.current = 'fr-FR'
+    await w.vm.$nextTick()
+    expect(w.find('.lang-current').text()).toBe('简体中文')
+    const shortLabel = state.shortLabel as (loc: { value: string; label: string }) => string
+    expect(shortLabel({ value: 'fr-FR', label: 'Français' })).toBe('Français')
+  })
+
+  it('下拉内部元素触发 document 点击时不收起（click.stop 的防御分支）', async () => {
+    const w = mount(LanguageSwitcher)
+    const state = (w.vm as unknown as { $: { setupState: Record<string, unknown> } }).$.setupState
+    const inside = w.find('.lang-dropdown').element
+    ;(state.handleClickOutside as (e: Event) => void)({ target: inside } as unknown as Event)
+    await w.vm.$nextTick()
+    // 未展开时调用不应抛错；展开后内部点击由 click.stop 负责，这里只覆盖 false 分支。
+    expect(w.find('.lang-menu').exists()).toBe(false)
+  })
+
+  it('无 localStorage 的运行环境仍可挂载并交互', async () => {
+    vi.stubGlobal('localStorage', undefined)
+    try {
+      const w = mount(LanguageSwitcher)
+      await w.vm.$nextTick()
+      expect(w.find('.lang-current').text()).toBe('简体中文')
+      await w.find('.lang-dropdown').trigger('click')
+      expect(w.find('.lang-menu').exists()).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

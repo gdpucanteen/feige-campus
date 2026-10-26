@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.util.List;
 
+import com.feige.v2.identity.application.AdminMfaService;
 import com.feige.v2.identity.port.AdminIpWhitelistPort;
 import com.feige.v2.identity.port.LoginAuditPort;
 import com.feige.v2.identity.port.SecurityPolicyPort;
@@ -63,7 +64,8 @@ class V2AdminSecurityControllerTest {
         gateway = new V2AdminEndpointHarness.RecordingAudit();
         AdminAuditService audit = V2AdminEndpointHarness.adminAudit(gateway);
         mvc = V2AdminEndpointHarness.mvc(
-                new V2AdminSecurityController(loginAudit, securityPolicy, ipWhitelist, audit, false),
+                new V2AdminSecurityController(loginAudit, securityPolicy, ipWhitelist, audit, false,
+                        mock(AdminMfaService.class)),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -73,7 +75,7 @@ class V2AdminSecurityControllerTest {
                 new V2AdminEndpointHarness.RecordingAudit());
         return V2AdminEndpointHarness.mvc(
                 new V2AdminSecurityController(loginAudit, securityPolicy, ipWhitelist, audit,
-                        requireConfigured),
+                        requireConfigured, mock(AdminMfaService.class)),
                 V2AdminEndpointHarness.tenants());
     }
 

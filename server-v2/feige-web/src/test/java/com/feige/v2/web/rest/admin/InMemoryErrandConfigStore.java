@@ -1,5 +1,6 @@
 package com.feige.v2.web.rest.admin;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -13,7 +14,7 @@ import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigStatus
 
 /**
  * {@link ErrandFulfillmentConfigRepository} 的内存实现（web 测试装配；语义与生产适配器一致：
- * row_version CAS、(tenant, version) 唯一、历史降序）。
+ * row_version CAS、(tenant, version) 唯一、历史降序；V98 含 SCHEDULED 行与到期扫描）。
  */
 final class InMemoryErrandConfigStore implements ErrandFulfillmentConfigRepository {
 
@@ -53,6 +54,15 @@ final class InMemoryErrandConfigStore implements ErrandFulfillmentConfigReposito
     @Override
     public List<ConfigRow> findByStatus(long tenantId, ConfigStatus status) {
         return store.values().stream().filter(row -> row.tenantId() == tenantId && row.status() == status)
+                .toList();
+    }
+
+    @Override
+    public List<ConfigRow> findDueScheduled(Instant now) {
+        return store.values().stream()
+                .filter(row -> row.status() == ConfigStatus.SCHEDULED)
+                .filter(row -> row.effectiveAt() != null && !row.effectiveAt().isAfter(now))
+                .sorted(Comparator.comparing(ConfigRow::effectiveAt))
                 .toList();
     }
 

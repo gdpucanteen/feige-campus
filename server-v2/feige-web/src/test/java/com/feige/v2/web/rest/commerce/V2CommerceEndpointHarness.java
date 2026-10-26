@@ -255,7 +255,8 @@ final class V2CommerceEndpointHarness {
     static SecondhandListing onSaleListing(PublicId sellerId, Money price) {
         return SecondhandListing.publish(new SecondhandListing.NewListing(LISTING, TENANT_A, sellerId,
                 "九成新的机械键盘", "箱说全，可当面验", SecondhandListing.ConditionLevel.LIKE_NEW, price, "数码",
-                List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, false, T0, "宿舍区 5 栋快递驿站"));
+                List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, false, T0, "宿舍区 5 栋快递驿站",
+                null, null));
     }
 
     /**

@@ -61,6 +61,9 @@ public record V2GatewayProperties(String minimumClientVersion,
             "/api/v2/auth/password-reset/confirm",
             // V78 公开校区列表：注册页选校区 + 就近校区检测（见类注）。
             "/api/v2/campuses",
+            // V109 协议/政策公开读：注册页/登录弹窗在拿到令牌前就要展示用户协议与隐私政策。
+            // 服务端只回 PUBLISHED 行，DRAFT/OFFLINE 一律 404（不向匿名调用者泄漏草稿存在）。
+            "/api/v2/agreements/",
             "/api/v2/callbacks/", "/api/v2/health/", "/actuator/",
             "/api/v2/ws/chat");
 

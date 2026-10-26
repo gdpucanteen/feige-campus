@@ -79,12 +79,16 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
         Objects.requireNonNull(idempotencyKey, "idempotencyKey");
         try {
             actor.requireSameTenant(command.tenantId());
+            // 费用闸门（V98）：优先用本校发布配置的费用区间；旧 14 参命令（测试/遗留调用方）
+            // 未携带时回落平台常量。生产控制器永远显式携带，缺省分支生产不可达。
+            long minFeeMinor = command.minFeeMinor() != null ? command.minFeeMinor() : MIN_FEE_MINOR;
+            long maxFeeMinor = command.maxFeeMinor() != null ? command.maxFeeMinor() : MAX_FEE_MINOR;
             Invariant.check(command.fee() != null && command.fee().isPositive(), ErrorCode.VALIDATION_FAILED,
                     "跑腿费必须为正");
-            Invariant.check(command.fee().minor() >= MIN_FEE_MINOR, ErrorCode.VALIDATION_FAILED,
-                    "跑腿费低于起送价 ¥" + MIN_FEE_MINOR / 100);
-            Invariant.check(command.fee().minor() <= MAX_FEE_MINOR, ErrorCode.VALIDATION_FAILED,
-                    "跑腿费超过上限 ¥" + MAX_FEE_MINOR / 100);
+            Invariant.check(command.fee().minor() >= minFeeMinor, ErrorCode.VALIDATION_FAILED,
+                    "跑腿费低于起送价 ¥" + minFeeMinor / 100);
+            Invariant.check(command.fee().minor() <= maxFeeMinor, ErrorCode.VALIDATION_FAILED,
+                    "跑腿费超过上限 ¥" + maxFeeMinor / 100);
 
             ErrandOrder result = unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
             owner.metrics.errandOrderCreate("success");
@@ -135,11 +139,31 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
         Invariant.requireText(notice.messageId(), ErrorCode.VALIDATION_FAILED, "支付事件缺少 messageId");
         ErrandOrder order = load(notice.tenantId(), notice.orderId());
         if (order.paymentState().capturesFunds() || order.terminal()) {
-            return order;
+            // 终态订单收到迟到支付：钱已被渠道侧 capture 进担保户，但订单不会（也不该）复活。
+            // 不落事实就等于让这笔钱在对账里凭空消失；镜像二手 recordOrphanedPayment，
+            // 先留一条可查询的孤儿审计，人工/补偿任务据此退款。
+            return unitOfWork.inTransaction(() -> recordOrphanedPayment(notice, order));
         }
         return unitOfWork.inTransaction(() -> consumePaymentSucceededInTx(notice));
     }
 
+
+    /** 终态订单的迟到支付：幂等留痕，不推进订单状态。 */
+    private ErrandOrder recordOrphanedPayment(PaymentSucceededNotice notice, ErrandOrder order) {
+        String scopedKey = ACTION_PAYMENT + ":" + notice.messageId();
+        if (idempotency.lookup(scopedKey).isPresent()) {
+            return order;
+        }
+        if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, notice.paymentId(),
+                order.tenantId(), ACTION_PAYMENT_ORPHAN, order.orderId(), time.now(), null))) {
+            return order;
+        }
+        Supervision system = Supervision.bySystem(policy.systemOperatorId(),
+                "payment.succeeded-orphan:" + notice.messageId(), notice.messageId(), time.now());
+        audit.record(StateMove.of(ACTION_PAYMENT_ORPHAN, order, order, system, notice.traceId()));
+        idempotency.complete(scopedKey, order.orderId(), time.now());
+        return order;
+    }
 
     /** 支付事件消费整链一个工作单元。 */
     private ErrandOrder consumePaymentSucceededInTx(PaymentSucceededNotice notice) {

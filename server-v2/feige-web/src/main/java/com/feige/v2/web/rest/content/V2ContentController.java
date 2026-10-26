@@ -340,7 +340,7 @@ public class V2ContentController {
                               List<TopicView> topics, ContentPollView poll, ContentPartyView party,
                               String threadRootId,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
-                              Instant createdAt) {
+                              Instant createdAt, Long hotScore) {
     }
 
     /** 契约 {@code TopicRef}：内容挂载话题的对外投影（话题系统 v1）。 */
@@ -420,7 +420,7 @@ public class V2ContentController {
                 partyViewOf(detail.party(), true),
                 text(detail.threadRootId()),
                 text(detail.sourceContentId()), granted,
-                detail.policyVersion(), detail.revision(), detail.createdAt());
+                detail.policyVersion(), detail.revision(), detail.createdAt(), null);
     }
 
     /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现；标题与 mediaIds 照常下发。 */
@@ -431,7 +431,8 @@ public class V2ContentController {
                 null, excerpt == null ? null : excerpt.text(),
                 item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null,
                 partyViewOf(item.party(), false), null,
-                null, excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
+                null, excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt(),
+                item.hotScore());
     }
 
     /** 话题投影 → 契约形状：空列表省略字段（无话题内容不带空数组噪音）。 */

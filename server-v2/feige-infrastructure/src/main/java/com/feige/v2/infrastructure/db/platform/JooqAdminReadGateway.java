@@ -476,25 +476,127 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 "issued_at", from, to));
         rows.addAll(dailyCount(scope, "orderCount", ORDERS, "created_at", from, to));
         rows.addAll(dailySum(scope, "gmvAmountMinor", ORDERS, "created_at", from, to));
+        // ---- 运营报表扩展（V2 reports）：评论数 + 跑腿/二手分项 ----
+        // newCommentCount：content_comment.created_at 当日新增行数（含楼中楼，软删由 deleted_at IS NULL 过滤）
+        rows.addAll(dailyCountWhere(scope, "newCommentCount", table(name("content_comment")),
+                "created_at",
+                field(name("deleted_at"), LocalDateTime.class).isNull(), from, to));
+        // 跑腿分项：errand_order.fee_minor 是用户实付（PAID 口径与合计 GMV 同）
+        rows.addAll(dailyCount(scope, "errandOrderCount", table(name("errand_order")), "created_at", from, to));
+        rows.addAll(dailySumColumn(scope, "errandGmvAmountMinor", table(name("errand_order")),
+                "created_at", "fee_minor", from, to));
+        // 二手分项：secondhand_order.amount_minor
+        rows.addAll(dailyCount(scope, "secondhandOrderCount", table(name("secondhand_order")),
+                "created_at", from, to));
+        rows.addAll(dailySumColumn(scope, "secondhandGmvAmountMinor", table(name("secondhand_order")),
+                "created_at", "amount_minor", from, to));
         return List.copyOf(rows);
+    }
+
+    /**
+     * 留存队列：以 device_session.issued_at 为活跃时刻，按天去重 account_id 形成 DAU 队列。
+     *
+     * <p>实现用一条自连接：把"每日去重 (day, account_id)"子集物化后，再 JOIN 自身 N 天之后的 (day, account_id)。
+     * 窗口扩大到 to+8d 以保证最后几个 cohort 的第 7 日判定有事实可比；
+     * cohortDate+7 仍在未来时 retainedDay7 下发 null（不是 0），前端显示"—"。
+     */
+    @Override
+    public List<RetentionCohortRow> retentionCohorts(TenantScoped scope, Instant cohortFrom, Instant to) {
+        // 活跃事实子集：cohort 起点 ~ to+8d（多留 8 天给第 7 日判定）
+        Instant activeTo = to.plus(java.time.Duration.ofDays(8));
+        Table<?> sessions = table(name("device_session"));
+        Field<LocalDateTime> issued = field(name("issued_at"), LocalDateTime.class);
+        Field<String> day = DSL.field("date_format({0}, '%Y-%m-%d')", String.class, issued);
+        Field<byte[]> account = field(name("account_id"), byte[].class);
+
+        // dau 子查询：每日去重 (d, account_id)
+        Table<?> dau = dsl.select(day.as("d"), account.as("acct"))
+                .from(sessions)
+                .where(inTenant(scope, "tenant_id")
+                        .and(issued.ge(LocalDateTime.ofInstant(cohortFrom, ZoneOffset.UTC)))
+                        .and(issued.lt(LocalDateTime.ofInstant(activeTo, ZoneOffset.UTC))))
+                .groupBy(day, account)
+                .asTable("dau");
+        Field<String> dD = field(name("dau", "d"), String.class);
+        Field<byte[]> dAcct = field(name("dau", "acct"), byte[].class);
+
+        // 队列大小：每日 DAU
+        Map<String, Long> cohortSize = dsl.select(dD, DSL.count())
+                .from(dau)
+                .where(dD.greaterOrEqual(
+                        DSL.field("date_format({0}, '%Y-%m-%d')", String.class,
+                                LocalDateTime.ofInstant(cohortFrom, ZoneOffset.UTC))))
+                .groupBy(dD)
+                .fetchMap(dD, r -> r.get(1) == null ? 0L : ((Number) r.get(1)).longValue());
+
+        // 次日留存：JOIN dau b ON b.d = date_add(a.d, INTERVAL 1 DAY) AND b.acct = a.acct
+        Map<String, Long> nextDay = joinRetention(dau, dD, dAcct, 1);
+        // 第 7 日留存
+        Map<String, Long> day7 = joinRetention(dau, dD, dAcct, 7);
+
+        List<RetentionCohortRow> out = new ArrayList<>();
+        java.time.LocalDate cursor = java.time.LocalDateTime.ofInstant(cohortFrom, ZoneOffset.UTC).toLocalDate();
+        java.time.LocalDate end = java.time.LocalDateTime.ofInstant(to, ZoneOffset.UTC).toLocalDate();
+        java.time.LocalDate today = java.time.LocalDate.now(ZoneOffset.UTC);
+        while (!cursor.isAfter(end)) {
+            String key = cursor.toString();
+            long size = cohortSize.getOrDefault(key, 0L);
+            long n1 = nextDay.getOrDefault(key, 0L);
+            Long n7 = day7.get(key);
+            // cohortDate+7 仍在未来 → 队列未成熟，下发 null 而非 0
+            if (cursor.plusDays(7).isAfter(today)) {
+                n7 = null;
+            }
+            out.add(new RetentionCohortRow(key, size, n1, n7));
+            cursor = cursor.plusDays(1);
+        }
+        return List.copyOf(out);
+    }
+
+    /** 自连接 dau 自身，按 N 天后的同日同账户计数。 */
+    private Map<String, Long> joinRetention(Table<?> dau, Field<String> dD, Field<byte[]> dAcct, int plusDays) {
+        Table<?> b = dau.as("dau_b");
+        Field<String> bD = field(name("dau_b", "d"), String.class);
+        Field<byte[]> bAcct = field(name("dau_b", "acct"), byte[].class);
+        return dsl.select(dD, DSL.countDistinct(dAcct))
+                .from(dau)
+                .join(b).on(bAcct.eq(dAcct)
+                        .and(bD.eq(DSL.field("date_add(str_to_date({0}, '%Y-%m-%d'), INTERVAL " + plusDays + " DAY)",
+                                String.class, dD))))
+                .groupBy(dD)
+                .fetchMap(dD, r -> r.get(1) == null ? 0L : ((Number) r.get(1)).longValue());
     }
 
     private List<DailySeriesRow> dailyCount(TenantScoped scope, String metric, Table<?> target,
                                             String momentColumn, Instant from, Instant to) {
+        return dailyCountWhere(scope, metric, target, momentColumn, DSL.trueCondition(), from, to);
+    }
+
+    /** dailyCount 带额外谓词（例如软删过滤）。 */
+    private List<DailySeriesRow> dailyCountWhere(TenantScoped scope, String metric, Table<?> target,
+                                                 String momentColumn, Condition extra,
+                                                 Instant from, Instant to) {
         Field<LocalDateTime> moment = field(name(momentColumn), LocalDateTime.class);
         Field<String> day = DSL.field("date_format({0}, '%Y-%m-%d')", String.class, moment);
         return dsl.select(day, DSL.count())
                 .from(target)
-                .where(inTenant(scope, "tenant_id").and(window(momentColumn, from, to)))
+                .where(inTenant(scope, "tenant_id").and(window(momentColumn, from, to)).and(extra))
                 .groupBy(day)
                 .fetch(row -> new DailySeriesRow(row.get(day), metric, ((Number) row.get(1)).longValue()));
     }
 
     private List<DailySeriesRow> dailySum(TenantScoped scope, String metric, Table<?> target,
                                           String momentColumn, Instant from, Instant to) {
+        return dailySumColumn(scope, metric, target, momentColumn, "amount_minor", from, to);
+    }
+
+    /** dailySum 允许指定金额列名（errand_order 用 fee_minor，secondhand_order 用 amount_minor）。 */
+    private List<DailySeriesRow> dailySumColumn(TenantScoped scope, String metric, Table<?> target,
+                                                String momentColumn, String amountColumn,
+                                                Instant from, Instant to) {
         Field<LocalDateTime> moment = field(name(momentColumn), LocalDateTime.class);
         Field<String> day = DSL.field("date_format({0}, '%Y-%m-%d')", String.class, moment);
-        return dsl.select(day, DSL.sum(field(name("amount_minor"), Long.class)))
+        return dsl.select(day, DSL.sum(field(name(amountColumn), Long.class)))
                 .from(target)
                 .where(inTenant(scope, "tenant_id").and(window(momentColumn, from, to)))
                 .and(text("payment_state").eq("PAID"))

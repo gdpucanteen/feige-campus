@@ -504,6 +504,43 @@ describe('LowcodeNode 组件族真实挂载（分发器补充分派）', () => {
     expect(formBtn.text()).toContain('提交报名')
   })
 
+  it('form-field 上抛：form-input 声明 fieldKey 时输入事件转发；未声明不转发', async () => {
+    const wrapper = mountNode({
+      id: 'fi-fk', componentType: 'form-input', componentVersion: '1.0.0',
+      props: { fieldKey: 'errandPickupPoint', placeholder: '取件地址' },
+    })
+    await wrapper.find('input').setValue('宿舍楼 A 栋')
+    await flushPromises()
+    expect(wrapper.emitted('form-field')).toEqual([[{ nodeId: 'fi-fk', key: 'errandPickupPoint', value: '宿舍楼 A 栋' }]])
+
+    // 未声明 fieldKey：输入不参与表单收集（form-submit 映射的目标字段必须显式声明）
+    const bare = mountNode({
+      id: 'fi-nofk', componentType: 'form-input', componentVersion: '1.0.0',
+      props: { placeholder: '不参与收集' },
+    })
+    await bare.find('input').setValue('x')
+    await flushPromises()
+    expect(bare.emitted('form-field')).toBeUndefined()
+  })
+
+  it('form-field 上抛：address-picker 声明 fieldKey 时 change 转发地点 label（非枚举 value）', async () => {
+    const wrapper = mountNode({
+      id: 'ap-fk', componentType: 'address-picker', componentVersion: '1.0.0',
+      props: {
+        fieldKey: 'errandDeliverToPoint',
+        options: [
+          { value: 'A1', label: '图书馆' },
+          { value: 'A2', label: '一号宿舍楼' },
+        ],
+      },
+    })
+    // 选中"图书馆"：change 负载是 (value, label)，收集必须用 label 地点文本而非枚举 value
+    const picker = wrapper.findComponent({ name: 'LowcodeAddressPicker' })
+    picker.vm.$emit('change', 'A1', '图书馆')
+    await flushPromises()
+    expect(wrapper.emitted('form-field')).toEqual([[{ nodeId: 'ap-fk', key: 'errandDeliverToPoint', value: '图书馆' }]])
+  })
+
   it('swiper-banner：slides 经 assetArrayProp 透传，autoplay/intervalMs/height 下发', async () => {
     const wrapper = mountNode(
       {
@@ -775,6 +812,71 @@ describe('LowcodeNode 组件族真实挂载（分发器补充分派）', () => {
     expect(withLabel.text()).toContain('配送中')
   })
 
+  it('activity-entry 点击：entryActionKey 作为预设动作触发（事件系统 tap 优先）', async () => {
+    const noEvent = mountNode({
+      id: 'ae3', componentType: 'activity-entry', componentVersion: '1.0.0',
+      props: { title: '校园马拉松', entryActionKey: 'join-race', coverAssetId: 'cover-1' },
+    })
+    await noEvent.find('.lowcode-business-entry').trigger('tap')
+    expect(noEvent.emitted('action')![0][0]).toMatchObject({ nodeId: 'ae3', actionId: 'join-race' })
+
+    const withEvent = mountNode({
+      id: 'ae4', componentType: 'activity-entry', componentVersion: '1.0.0',
+      props: { title: '校园马拉松', entryActionKey: 'join-race' },
+      events: [{ event: 'tap', actionId: 'custom-open' }],
+    })
+    await withEvent.find('.lowcode-business-entry').trigger('tap')
+    expect(withEvent.emitted('action')![0][0]).toMatchObject({ nodeId: 'ae4', actionId: 'custom-open' })
+  })
+
+  it('受控入口点击：actionKey 预设动作；events tap 优先；requireVerified 显示实名角标', async () => {
+    const gate = mountNode({
+      id: 'lg2', componentType: 'login-gate', componentVersion: '1.0.0',
+      props: { gateActionKey: 'do-login', hint: '登录后查看更多' },
+    })
+    await gate.find('.lowcode-controlled-entry').trigger('tap')
+    expect(gate.emitted('action')![0][0]).toMatchObject({ nodeId: 'lg2', actionId: 'do-login' })
+
+    const signup = mountNode({
+      id: 'se2', componentType: 'signup-entry', componentVersion: '1.0.0',
+      props: { label: '立即报名', signupActionKey: 'do-signup', requireVerified: true },
+    })
+    expect(signup.text()).toContain('需实名')
+    await signup.find('.lowcode-controlled-entry').trigger('tap')
+    expect(signup.emitted('action')![0][0]).toMatchObject({ nodeId: 'se2', actionId: 'do-signup' })
+
+    const purchase = mountNode({
+      id: 'pp2', componentType: 'product-purchase-entry', componentVersion: '1.0.0',
+      props: { label: '立即购买', purchaseActionKey: 'do-buy' },
+      events: [{ event: 'tap', actionId: 'events-first' }],
+    })
+    await purchase.find('.lowcode-controlled-entry').trigger('tap')
+    expect(purchase.emitted('action')![0][0]).toMatchObject({ nodeId: 'pp2', actionId: 'events-first' })
+  })
+
+  it('native-order-status：showTimeline=false 隐藏时间线', () => {
+    const wrapper = mountNode({
+      id: 'nos3', componentType: 'native-order-status', componentVersion: '1.0.0',
+      props: { showTimeline: false, timeline: [{ id: '1', label: '已下单' }] },
+    })
+    expect(wrapper.text()).toContain('订单状态')
+    expect(wrapper.text()).not.toContain('已下单')
+  })
+
+  it('container.minHeight / divider.inset：节点级字段真生效', () => {
+    const container = mountNode({
+      id: 'c1', componentType: 'container', componentVersion: '1.0.0',
+      props: { direction: 'vertical', minHeight: 240 },
+    })
+    const containerEl = container.find('.lowcode-layout--container')
+    expect(containerEl.attributes('style')).toContain('240rpx')
+
+    const divider = mountNode({
+      id: 'd1', componentType: 'divider', componentVersion: '1.0.0',
+      props: { orientation: 'horizontal', inset: true },
+    })
+    expect(divider.find('.lowcode-divider').exists(), 'inset 接 bool 后 divider 正常渲染（此前 number 传参导致 invalid-props fallback）').toBe(true)
+  })
   it('post-card：计数缺省回落 0，卡片点击走 node tap action', async () => {
     const wrapper = mountNode({
       id: 'pc1', componentType: 'post-card', componentVersion: '1.0.0',

@@ -1,6 +1,6 @@
 /**
  * V2 二手会员页用例：三请求并发装载、预览失败不挡主链、1970 占位时刻不渲染、
- * 超额清单按策略分支、信用分"数据不足"不冒充满分、套餐按 enabled 筛选与选中态、
+ * 超额清单按策略分支、好评率无评价显示"暂无评价"而非 0%、套餐按 enabled 筛选与选中态、
  * 金额纯整数折算、购买只建支付意图（成功 ≠ 已开通）、失败分行展示、错误相位重试与登录引导。
  *
  * 断言一律打在 DOM 上（wrapper.text() / find），不打在 defineExpose 出来的视图模型上：
@@ -21,7 +21,7 @@ const { taro, trade } = vi.hoisted(() => ({
   },
   trade: {
     getMembership: vi.fn(),
-    getCreditScore: vi.fn(),
+    getMyRating: vi.fn(),
     getExpiryPreview: vi.fn(),
     purchaseMembership: vi.fn(),
   },
@@ -38,8 +38,8 @@ function membershipView(overrides: Record<string, unknown> = {}): Record<string,
   return { plans: [plan('MONTHLY'), plan('QUARTERLY', { priceAmountMinor: 9900, durationDays: 90 })], ...overrides }
 }
 
-function creditScore(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { score: 88, sufficientData: true, updatedAt: '2026-10-01T00:00:00Z', ...overrides }
+function rating(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { positiveRate: 90, positiveCount: 9, totalCount: 10, rate: 90, updatedAt: '2026-10-01T00:00:00Z', ...overrides }
 }
 
 function preview(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -81,7 +81,7 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 /** 默认三请求都成功：单测只覆写自己关心的那一路。 */
 function happyPaths(): void {
   trade.getMembership.mockResolvedValue(membershipView())
-  trade.getCreditScore.mockResolvedValue(creditScore())
+  trade.getMyRating.mockResolvedValue(rating())
   trade.getExpiryPreview.mockResolvedValue(preview())
 }
 
@@ -94,7 +94,7 @@ describe('装载：三个只读请求并发，预览那一路坏了不许拖垮�
     const wrapper = await mountPage()
 
     expect(trade.getMembership).toHaveBeenCalledTimes(1)
-    expect(trade.getCreditScore).toHaveBeenCalledTimes(1)
+    expect(trade.getMyRating).toHaveBeenCalledTimes(1)
     expect(trade.getExpiryPreview).toHaveBeenCalledTimes(1)
     expect(wrapper.find('.feige-phase').exists()).toBe(false)
     expect(wrapper.text()).toContain('当前无生效会员')
@@ -190,22 +190,23 @@ describe('到期影响预览：策略分支与受影响清单', () => {
   })
 })
 
-describe('信用分与套餐卡', () => {
-  it('数据不足时显示提示而不是把初始分当信用展示', async () => {
-    trade.getCreditScore.mockResolvedValue(creditScore({ score: 60, sufficientData: false }))
+describe('好评率与套餐卡', () => {
+  it('无评价时显示"暂无评价"，不把 0% 当事实展示', async () => {
+    trade.getMyRating.mockResolvedValue(rating({ rate: 0, positiveCount: 0, totalCount: 0 }))
 
     const wrapper = await mountPage()
 
-    // 分值那一格由 sufficientData 决定内容：数据不足时它必须不出现任何数字
-    expect(wrapper.find('.v2-mv__score').text()).toBe('暂无足够交易数据')
-    expect(wrapper.text()).not.toContain('60')
+    // 好评率卡：标题卡内的 meta 才是"暂无评价"，页面其他卡片也用 .v2-mv__meta
+    const ratingCard = wrapper.findAll('.v2-mv__card').find((c) => c.text().includes('好评率'))
+    expect(ratingCard?.find('.v2-mv__meta').text()).toBe('暂无评价')
+    expect(wrapper.text()).not.toContain('0%')
   })
 
-  it('数据足够时展示分值本身', async () => {
+  it('有评价时展示好评率百分比与评价数', async () => {
     const wrapper = await mountPage()
 
-    expect(wrapper.find('.v2-mv__score').text()).toBe('88')
-    expect(wrapper.text()).not.toContain('暂无足够交易数据')
+    expect(wrapper.find('.v2-mv__score').text()).toBe('好评率 90%（10 条评价）')
+    expect(wrapper.text()).not.toContain('暂无评价')
   })
 
   it('只渲染 enabled 的套餐，并默认选中第一张可购', async () => {

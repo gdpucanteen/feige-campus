@@ -23,6 +23,8 @@ export interface LowcodeDataSourceField {
 export interface LowcodeDataSourceContextParam {
   key: string
   pattern: string
+  /** 后端契约路径占位符名；缺省 = key。与 key 解耦（运行时 query 名可不同于后端路径参数名）。 */
+  pathParam?: string
 }
 
 export interface LowcodeDataSourceRegistration {
@@ -104,7 +106,9 @@ export const LOWCODE_DATA_SOURCES: readonly LowcodeDataSourceRegistration[] = [
   {
     sourceId: 'ds-product-summary',
     displayName: '商品详情摘要',
-    provider: { method: 'get', path: '/api/v2/secondhand/listings/{listingId}' },
+    // 契约路径占位符为 {id}（openapi /api/v2/secondhand/listings/{id}）；运行时上下文键为 listingId，
+    // 经 pathParam 显式解耦（契约参数名 ≠ 前端 query 参数名，改任一侧不互相打断）。
+    provider: { method: 'get', path: '/api/v2/secondhand/listings/{id}' },
     scope: 'tenant',
     pagination: 'none',
     cacheSeconds: 30,
@@ -112,7 +116,7 @@ export const LOWCODE_DATA_SOURCES: readonly LowcodeDataSourceRegistration[] = [
     supportedTargets: ['h5', 'mini-program'],
     failureState: 'error',
     fields: LISTING_FIELDS,
-    contextParams: [{ key: 'listingId', pattern: '^[A-Za-z0-9-]{10,64}$' }],
+    contextParams: [{ key: 'listingId', pattern: '^[A-Za-z0-9-]{10,64}$', pathParam: 'id' }],
   },
   {
     sourceId: 'ds-product-list',

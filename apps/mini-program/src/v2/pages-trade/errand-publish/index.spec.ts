@@ -19,9 +19,11 @@ const { taro, trade } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     redirectTo: vi.fn(),
     navigateBack: vi.fn(),
+    useRouter: vi.fn(() => ({ params: {} })),
   },
   trade: {
     createErrandOrder: vi.fn(),
+    getErrandQuote: vi.fn(),
   },
 }))
 
@@ -253,5 +255,219 @@ describe('发布跑腿单页', () => {
     const third = await mountPage()
     expect((third.vm as unknown as ErrandPublishVm).pickUpPoint).toBe('')
     third.unmount()
+  })
+
+  it('低代码 form-submit 预填：query 参数写入表单字段，非法 itemType 丢弃', async () => {
+    taro.useRouter.mockReturnValue({
+      params: {
+        pickupPoint: '宿舍楼 A 栋',
+        deliverToPoint: '图书馆',
+        itemType: 'CATERING',
+        itemDescription: '一袋奶茶',
+        itemValueYuanText: '30',
+        tipYuanText: '5',
+      },
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandPublishVm & {
+      itemDescription: string
+      itemValueYuanText: string
+      itemType: string
+    }
+    expect(vm.pickUpPoint).toBe('宿舍楼 A 栋')
+    expect(vm.deliverToPoint).toBe('图书馆')
+    expect(vm.itemType).toBe('CATERING')
+    expect(vm.itemDescription).toBe('一袋奶茶')
+    expect(vm.itemValueYuanText).toBe('30')
+    expect(vm.feeYuanText).toBe('5')
+    wrapper.unmount()
+
+    // 非法 itemType / 超长文本：预填丢弃/截断，不进入表单
+    taro.useRouter.mockReturnValue({
+      params: { itemType: 'HACK_TYPE', pickupPoint: 'x'.repeat(300) },
+    })
+    const wrapper2 = await mountPage()
+    const vm2 = wrapper2.vm as unknown as ErrandPublishVm & { itemType: string }
+    expect(vm2.itemType).toBe('')
+    expect(vm2.pickUpPoint).toBe('x'.repeat(120))
+    wrapper2.unmount()
+  })
+
+  it('预览开关：默认原生表单；切到低代码版渲染 errand-publish-v1 模板区域', async () => {
+    taro.useRouter.mockReturnValue({ params: {} })
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-epub__submit').exists()).toBe(true)
+    expect(wrapper.find('.v2-epub__preview').exists()).toBe(false)
+
+    // 点击"低代码版预览"
+    const labels = wrapper.findAll('.v2-epub__mode-label')
+    await labels[1]?.trigger('tap')
+    await flushPromises()
+    expect((wrapper.vm as unknown as { previewLowcode: boolean }).previewLowcode).toBe(true)
+    expect(wrapper.find('.v2-epub__preview').exists()).toBe(true)
+    expect(wrapper.find('.v2-epub__submit').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('预览态下单闭环：表单输入收集 → 预览 form-submit → 带 query 跳原生页预填（不破坏原生下单）', async () => {
+    taro.useRouter.mockReturnValue({ params: {} })
+    taro.navigateTo.mockClear()
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      previewLowcode: boolean
+      onPreviewFormField: (payload: { key: string; value: string }) => void
+      onPreviewAction: (payload: { actionId: string }) => void
+    }
+    expect(vm.previewLowcode).toBe(false)
+
+    // 切到低代码版预览
+    const labels = wrapper.findAll('.v2-epub__mode-label')
+    await labels[1]?.trigger('tap')
+    await flushPromises()
+    expect(vm.previewLowcode).toBe(true)
+
+    // 预览态填写表单（form-field 事件 → previewFormValues）
+    vm.onPreviewFormField({ key: 'errandPickupPoint', value: '宿舍楼 A 栋' })
+    vm.onPreviewFormField({ key: 'errandDeliverToPoint', value: '图书馆' })
+
+    // 点"立即下单"（模板 go-errand-form → form-submit → 收集预览值带 query 跳本页原生表单预填）
+    vm.onPreviewAction({ actionId: 'go-errand-form' })
+    await flushPromises()
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages-trade/errand-publish/index?pickupPoint=%E5%AE%BF%E8%88%8D%E6%A5%BC%20A%20%E6%A0%8B&deliverToPoint=%E5%9B%BE%E4%B9%A6%E9%A6%86',
+    })
+    wrapper.unmount()
+  })
+
+  it('地址簿：取/送两点可从地址簿带入（门牌拼接+截断），支持一键交换，取消不发单', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      addressPickerVisible: boolean
+      openAddressPicker: (slot: 'pickup' | 'dropoff') => void
+      onAddressPicked: (entry: { pointName: string; doorDetail?: string }) => void
+      swapPoints: () => void
+      cancelCompose: () => void
+      // 脚本 setup 内部绑定经 VTU 开发代理可读（无 defineExpose），TS 需显式声明
+      pickUpPoint: string
+      deliverToPoint: string
+    }
+    // 打开地址簿（取件槽位）→ 选中带门牌地址 → 文本快照写入取件框（120 截断）
+    vm.openAddressPicker('pickup')
+    await flushPromises()
+    expect(vm.addressPickerVisible).toBe(true)
+    vm.onAddressPicked({ pointName: '一号宿舍楼', doorDetail: 'A 栋 301（电话 13800000000，请走南门）' })
+    await flushPromises()
+    expect(vm.pickUpPoint).toBe('一号宿舍楼 A 栋 301（电话 13800000000，请走南门）'.slice(0, 120))
+
+    // 送件槽位带入 + 一键交换
+    vm.openAddressPicker('dropoff')
+    vm.onAddressPicked({ pointName: '图书馆' })
+    await flushPromises()
+    expect(vm.deliverToPoint).toBe('图书馆')
+    vm.swapPoints()
+    await flushPromises()
+    expect(vm.pickUpPoint).toBe('图书馆')
+    expect(vm.deliverToPoint).toBe('一号宿舍楼 A 栋 301（电话 13800000000，请走南门）'.slice(0, 120))
+
+    // 顶栏取消：直接退出发单器（表单已防抖落草稿）
+    vm.cancelCompose()
+    await flushPromises()
+    expect(taro.navigateBack).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('草稿恢复：非法 itemType 丢弃、字段逐一恢复（词表白名单外不进入表单）', async () => {
+    taro.getStorageSync.mockReturnValue(JSON.stringify({
+      pickUpPoint: '宿舍楼 A 栋',
+      deliverToPoint: '图书馆',
+      itemType: 'HACK_TYPE',
+      itemDescription: '一袋奶茶',
+      itemValueYuanText: '30',
+      feeYuanText: '5',
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandPublishVm & {
+      itemType: string
+      itemDescription: string
+      itemValueYuanText: string
+    }
+    expect(vm.pickUpPoint).toBe('宿舍楼 A 栋')
+    expect(vm.deliverToPoint).toBe('图书馆')
+    expect(vm.itemType).toBe('')
+    expect(vm.itemDescription).toBe('一袋奶茶')
+    expect(vm.itemValueYuanText).toBe('30')
+    expect(vm.feeYuanText).toBe('5')
+    wrapper.unmount()
+  })
+
+  it('价值声明校验：非法金额与非正数被本地拦截（不入请求）', async () => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper as unknown as VueWrapper<unknown>)
+    const inputs = wrapper.findAll('input')
+    await inputs[3]?.setValue('abc')
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-epub__error').text()).toContain('不小于 0 的金额')
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+
+    await inputs[3]?.setValue('-1')
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+
+    await inputs[3]?.setValue('5001')
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-epub__error').text()).toContain('5000')
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('发布失败：VALIDATION_FAILED 透出服务端原话；未知错误给通用失败提示（不伪装成功）', async () => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper as unknown as VueWrapper<unknown>)
+    trade.createErrandOrder.mockRejectedValueOnce(apiError('VALIDATION_FAILED', '送达时限需晚于发单时刻'))
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-epub__error').text()).toContain('送达时限需晚于发单时刻')
+    expect(taro.redirectTo).not.toHaveBeenCalled()
+
+    trade.createErrandOrder.mockRejectedValueOnce(new Error('boom'))
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-epub__error').text()).toContain('发布失败')
+    expect(taro.redirectTo).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('提交防重入：请求未返回时重复点击不重复发单', async () => {
+    let resolve!: (value: { id: string; state: string }) => void
+    const pending = new Promise<{ id: string; state: string }>((r) => { resolve = r })
+    trade.createErrandOrder.mockReturnValue(pending)
+    const wrapper = await mountPage()
+    await fillForm(wrapper as unknown as VueWrapper<unknown>)
+    const submitBtn = wrapper.find('.v2-epub__submit')
+    await submitBtn.trigger('tap')
+    await submitBtn.trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
+    resolve({ id: 'order-dup-1', state: 'UNPAID' })
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('建议价：服务端报价成功展示报价与 ETA；不可达时回退静态参考价（显式降级不阻塞）', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect((wrapper.vm as unknown as { suggestedEtaText: string }).suggestedEtaText).toBe('')
+
+    trade.getErrandQuote.mockResolvedValue({ suggestedFeeMinor: 1250, etaMinutes: 30 })
+    const wrapper2 = await mountPage()
+    await flushPromises()
+    const vm2 = wrapper2.vm as unknown as { suggestedFeeText: string; suggestedEtaText: string }
+    expect(vm2.suggestedFeeText).toContain('12.50')
+    expect(vm2.suggestedEtaText).toContain('30')
+    wrapper2.unmount()
+    wrapper.unmount()
   })
 })

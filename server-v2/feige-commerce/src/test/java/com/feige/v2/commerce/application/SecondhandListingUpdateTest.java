@@ -74,7 +74,7 @@ class SecondhandListingUpdateTest {
         time.set(T0.plusSeconds(60));
 
         SecondhandListing updated = service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                "降价急出的考研真题", null, null, 9_900L, null, null, null, null, null, null),
+                "降价急出的考研真题", null, null, 9_900L, null, null, null, null, null, null, null, null),
                 IdempotencyKey.of("update-key-" + ++keySequence));
 
         assertThat(updated.price()).isEqualTo(Money.ofCnyMinor(9_900L));
@@ -93,7 +93,7 @@ class SecondhandListingUpdateTest {
     void nonOwnerIsDenied() {
         var thrown = catchThrowable(() -> service.update(tenantOf(stranger),
                 new UpdateListing(TENANT, published.listingId(), "被冒改的标题", null, null, 1L, null, null,
-                        null, null, null, null),
+                        null, null, null, null, null, null),
                 IdempotencyKey.of("update-key-stranger")));
 
         assertThat(thrown).isInstanceOf(V2Exception.class);
@@ -109,7 +109,7 @@ class SecondhandListingUpdateTest {
                 new SecondhandListingApplicationService.RemoveListing(TENANT, published.listingId(), null));
 
         var thrown = catchThrowable(() -> service.update(sellerTenant(), new UpdateListing(TENANT,
-                removed.listingId(), null, null, null, 1_000L, null, null, null, null, null, null),
+                removed.listingId(), null, null, null, 1_000L, null, null, null, null, null, null, null, null),
                 IdempotencyKey.of("update-key-removed")));
 
         assertThat(thrown).isInstanceOf(V2Exception.class);
@@ -123,7 +123,7 @@ class SecondhandListingUpdateTest {
         listings.put(locked);
 
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, locked.listingId(),
-                null, "改了描述想重新上架", null, null, null, null, null, null, null, null),
+                null, "改了描述想重新上架", null, null, null, null, null, null, null, null, null, null),
                 IdempotencyKey.of("update-key-locked")), ErrorCode.CONFLICT);
 
         SecondhandListing stillLocked = listings.findById(locked.listingId()).orElseThrow();
@@ -144,7 +144,7 @@ class SecondhandListingUpdateTest {
         // 但"待审核商品被卖家自己编辑即上架"绕过的正是那道还没做的决策。
         settings.put(1, settingsWithReview(false));
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, reviewing.listingId(),
-                null, "改了描述", null, null, null, null, null, null, null, null),
+                null, "改了描述", null, null, null, null, null, null, null, null, null, null),
                 IdempotencyKey.of("update-key-reviewing")), ErrorCode.CONFLICT);
 
         assertThat(listings.findById(reviewing.listingId()).orElseThrow().state())
@@ -165,7 +165,7 @@ class SecondhandListingUpdateTest {
                 new SecondhandGlobalSettings.NotificationTemplates(List.of())));
 
         SecondhandListing edited = service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, "改了描述需要重审", null, null, null, null, null, null, null, null),
+                null, "改了描述需要重审", null, null, null, null, null, null, null, null, null, null),
                 IdempotencyKey.of("update-key-review"));
 
         assertThat(edited.state()).isEqualTo(State.REVIEWING);
@@ -178,16 +178,16 @@ class SecondhandListingUpdateTest {
     @DisplayName("全字段 null 的编辑 400；缺幂等键 400；负价格与非 CNY 在聚合构造期被拒")
     void commandGuardsAreUpFront() {
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, null, null, null, null, null, null, null, null, null), IdempotencyKey.of("update-key-empty")),
+                null, null, null, null, null, null, null, null, null, null, null, null), IdempotencyKey.of("update-key-empty")),
                 ErrorCode.VALIDATION_FAILED);
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                "带价格的标题", null, null, 1_000L, null, null, null, null, null, null), null),
+                "带价格的标题", null, null, 1_000L, null, null, null, null, null, null, null, null), null),
                 ErrorCode.VALIDATION_FAILED);
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, null, null, -1L, null, null, null, null, null, null), IdempotencyKey.of("update-key-negative")),
+                null, null, null, -1L, null, null, null, null, null, null, null, null), IdempotencyKey.of("update-key-negative")),
                 ErrorCode.VALIDATION_FAILED);
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, null, null, 1_000L, "USD", null, null, null, null, null), IdempotencyKey.of("update-key-usd")),
+                null, null, null, 1_000L, "USD", null, null, null, null, null, null, null), IdempotencyKey.of("update-key-usd")),
                 ErrorCode.VALIDATION_FAILED);
     }
 
@@ -198,7 +198,8 @@ class SecondhandListingUpdateTest {
         return new SecondhandListing(source.listingId(), source.tenantId(), source.sellerId(), source.title(),
                 source.description(), source.conditionLevel(), source.price(), source.category(),
                 source.mediaIds(), source.contactPolicy(), source.anonymous(), state, source.viewCount(),
-                source.createdAt(), source.updatedAt(), source.version(), source.tradeLocation());
+                source.createdAt(), source.updatedAt(), source.version(), source.tradeLocation(),
+                source.originalPrice(), source.tradeMode());
     }
 
     private static SecondhandGlobalSettings settingsWithReview(boolean reviewEnabled) {
@@ -215,11 +216,11 @@ class SecondhandListingUpdateTest {
 
     private PublishListing publishCommand() {
         return new PublishListing(TENANT, "九成新考研英语真题", "无笔记", ConditionLevel.LIKE_NEW, PRICE, null,
-                List.of(), ContactPolicy.DM_ONLY, false, null);
+                List.of(), ContactPolicy.DM_ONLY, false, null, null, null);
     }
 
     private static SecondhandListingRepository.ListingFilter noFilter() {
-        return new SecondhandListingRepository.ListingFilter(null, null, null, null, null);
+        return new SecondhandListingRepository.ListingFilter(null, null, null, null, null, null);
     }
 
     private ActiveTenant sellerTenant() {

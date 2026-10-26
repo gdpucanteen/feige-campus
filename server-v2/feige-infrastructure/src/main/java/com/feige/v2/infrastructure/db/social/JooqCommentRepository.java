@@ -312,6 +312,33 @@ public final class JooqCommentRepository implements CommentRepository {
         return withMedia(rows);
     }
 
+    @Override
+    public Optional<Instant> lastAuthoredAt(long tenantId, PublicId authorId) {
+        // 含已删/被折叠行：删评不能洗掉冷却计时，否则"发一条删一条"绕过间隔闸（端口契约口径）。
+        LocalDateTime last = dsl.select(org.jooq.impl.DSL.max(CREATED_AT)).from(COMMENT)
+                .where(AUTHOR_ID.eq(bytes(authorId)))
+                .and(TENANT_ID.eq(tenantId))
+                .fetchOne(0, LocalDateTime.class);
+        return last == null ? Optional.empty() : Optional.of(last.toInstant(java.time.ZoneOffset.UTC));
+    }
+
+    @Override
+    public long countAuthoredSince(long tenantId, PublicId authorId, Instant since) {
+        Integer count = dsl.selectCount().from(COMMENT)
+                .where(AUTHOR_ID.eq(bytes(authorId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(CREATED_AT.ge(LocalDateTime.ofInstant(since, java.time.ZoneOffset.UTC)))
+                .fetchOne(0, Integer.class);
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public CursorPage<Comment> adminPageOfContent(long tenantId, PublicId contentId, String cursor, int limit) {
+        // 治理视角不过滤状态（端口契约）：已删/被举报折叠的楼层对管理员同样可见。
+        Condition condition = TENANT_ID.eq(tenantId).and(CONTENT_ID.eq(bytes(contentId)));
+        return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
+    }
+
     private CursorPage<Comment> page(Condition condition, String cursor, int limit,
             org.jooq.OrderField<?>[] ordering, boolean heatKeyset) {
         int bounded = Math.max(1, limit);

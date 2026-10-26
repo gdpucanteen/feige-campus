@@ -28,6 +28,7 @@ public record NotificationFact(
         String kind,
         String title,
         String body,
+        String route,
         boolean masked,
         String targetType,
         PublicId targetId,
@@ -67,6 +68,6 @@ public record NotificationFact(
 
     public NotificationFact maskedAs(String placeholderTitle, String placeholderBody) {
         return new NotificationFact(id, tenantId, recipientId, dedupeKey, kind, placeholderTitle,
-                placeholderBody, true, targetType, targetId, sourceEventId, readAt, createdAt);
+                placeholderBody, route, true, targetType, targetId, sourceEventId, readAt, createdAt);
     }
 }

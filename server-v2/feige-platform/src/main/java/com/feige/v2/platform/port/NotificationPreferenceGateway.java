@@ -24,6 +24,19 @@ public interface NotificationPreferenceGateway {
      */
     void upsertMutedKinds(PublicId accountId, Set<String> mutedKinds);
 
+    /**
+     * 读取用户侧通知设置页（{@code /api/v2/users/notification-settings}）的全量投影。
+     * 缺失行 = 未配置 = 全开（与 {@link Preference#allOn} 同口径）；免打扰时段缺失 = 未设置。
+     */
+    UserNotificationSettings userSettingsOf(PublicId accountId);
+
+    /**
+     * 全量 upsert 用户侧通知设置：只写 5 个总开关列与 quiet_start/quiet_end，
+     * {@code muted_kinds}、{@code quiet_zone}、渠道开关与推送 token 一律原样保留。
+     * 首次插入行按表默认值补齐其余列。
+     */
+    void upsertUserSettings(PublicId accountId, UserNotificationSettings settings);
+
     /** 设备级通道 token；缺失表示该渠道不可用，调用方应降级而不是报错。 */
     Optional<String> pushToken(PublicId accountId);
 
@@ -76,6 +89,32 @@ public interface NotificationPreferenceGateway {
                 return !local.isBefore(quietStart) || local.isBefore(quietEnd);
             }
             return !local.isBefore(quietStart) && local.isBefore(quietEnd);
+        }
+    }
+
+    /**
+     * 用户侧通知设置（设置页全量投影）。
+     *
+     * @param commentEnabled       评论提醒总开关
+     * @param likeEnabled          点赞提醒总开关
+     * @param messageEnabled      私信提醒总开关
+     * @param followEnabled       关注提醒总开关
+     * @param announcementEnabled 系统公告总开关
+     * @param quietStart          免打扰开始（含）；null = 未设置
+     * @param quietEnd            免打扰结束（不含）；null = 未设置
+     */
+    record UserNotificationSettings(
+            boolean commentEnabled,
+            boolean likeEnabled,
+            boolean messageEnabled,
+            boolean followEnabled,
+            boolean announcementEnabled,
+            LocalTime quietStart,
+            LocalTime quietEnd) {
+
+        /** 缺失行 = 未配置 = 全开 + 无免打扰窗口。 */
+        public static UserNotificationSettings allOn() {
+            return new UserNotificationSettings(true, true, true, true, true, null, null);
         }
     }
 }

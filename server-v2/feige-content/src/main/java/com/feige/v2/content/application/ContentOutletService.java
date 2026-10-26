@@ -343,12 +343,30 @@ public final class ContentOutletService {
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
                     content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
-                    topicsOf(content, topicNames), partySummaries.get(content.id())));
+                    topicsOf(content, topicNames), partySummaries.get(content.id()), null));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }
 
-    // ------------------------------------------------------------------ 话题名解析（展示性，失败降级）
+    /**
+     * 热门流出站：候选由仓储按实时热度分倒序取出（{@link ContentRepository#hotList}），
+     * 判定/拉黑/话题/作者句柄与 {@link #toItems} 同链——区别只在最后把每页实时分按 ID 回填，
+     * 供契约"热"标签使用。分在仓储排序时已算出一遍，这里只是随行携带，不二次查库。
+     */
+    public CursorPage<ContentListItem> hotList(ViewerAccess viewer, ContentListQuery query) {
+        CursorPage<ContentRepository.ScoredContent> scored = contents.hotList(query);
+        java.util.Map<PublicId, Long> scoreById = new java.util.HashMap<>();
+        List<Content> candidates = new ArrayList<>(scored.items().size());
+        for (ContentRepository.ScoredContent row : scored.items()) {
+            candidates.add(row.content());
+            scoreById.put(row.content().id(), row.hotScore());
+        }
+        CursorPage<ContentListItem> page = toItems(viewer, query,
+                new CursorPage<>(candidates, scored.nextCursor(), scored.hasMore()));
+        List<ContentListItem> items = page.items().stream()
+                .map(item -> item.withHotScore(scoreById.get(item.contentId()))).toList();
+        return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
+    }
 
     /** 批量解析一页候选的话题名；端口缺席或查询失败返回空映射，读出口不因展示解析而失败。 */
     private java.util.Map<PublicId, TopicRef> resolveTopics(long tenantId, List<Content> contentsInPage) {
@@ -453,7 +471,7 @@ public final class ContentOutletService {
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
                     content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
-                    topicsOf(content, topicNames), partySummaries.get(content.id())));
+                    topicsOf(content, topicNames), partySummaries.get(content.id()), null));
         }
         return new CursorPage<>(List.copyOf(items), searchPage.nextCursor(), searchPage.hasMore());
     }

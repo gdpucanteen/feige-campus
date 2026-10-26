@@ -64,6 +64,10 @@ describe('lowcode 主题注册表', () => {
       success: '#52c41a',
       danger: '#ff4d4f',
       background: '#f5f6fa',
+      border: '#d9d9d9',
+      surface: '#ffffff',
+      'text-tertiary': '#c0c4cc',
+      cta: '#1677ff',
     })
   })
 

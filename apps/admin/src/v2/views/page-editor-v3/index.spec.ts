@@ -892,6 +892,49 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
+  it('事件与动作：form-submit 字段映射结构化编辑（逐行填写→保存即对象；面板渲染受注册表驱动）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="button"]').trigger('click')
+
+    await wrapper.find('[data-test="event-add-name"]').setValue('tap')
+    await wrapper.find('[data-test="event-add-submit"]').trigger('click')
+
+    // 动作类型切到 form-submit：结构化字段映射编辑器出现（默认空映射，逐行填写替代手写 JSON）
+    await wrapper.find('[data-test="action-type"]').setValue('form-submit')
+    await flushPromises()
+    expect(wrapper.find('[data-test="field-mapping-editor"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="mapping-add"]').trigger('click')
+    await wrapper.find('[data-test="mapping-param-0"]').setValue('pickupPoint')
+    await wrapper.find('[data-test="mapping-field-0"]').setValue('errandPickupPoint')
+    await wrapper.find('[data-test="action-save"]').trigger('click')
+    await flushPromises()
+
+    // 保存成功：编辑器关闭、动作已建立（行文本含「表单提交」）
+    expect(wrapper.find('[data-test="action-editor"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('表单提交（form-submit')
+    wrapper.unmount()
+  })
+
+  it('事件与动作：form-submit 字段映射租户上下文字段即时拒绝（早于发布暴露问题）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="button"]').trigger('click')
+
+    await wrapper.find('[data-test="event-add-name"]').setValue('tap')
+    await wrapper.find('[data-test="event-add-submit"]').trigger('click')
+
+    await wrapper.find('[data-test="action-type"]').setValue('form-submit')
+    await flushPromises()
+    await wrapper.find('[data-test="mapping-add"]').trigger('click')
+    await wrapper.find('[data-test="mapping-param-0"]').setValue('schoolId')
+    await flushPromises()
+    expect(wrapper.find('[data-test="mapping-forbidden-0"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('schoolId 属于租户上下文字段')
+    wrapper.unmount()
+  })
+
   it('页面动作：独立新建、编辑 config、删除未引用动作', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
@@ -1630,7 +1673,7 @@ describe('PageEditorV3', () => {
     // 清空恢复全量 45 项（2026-10-15 实跑：注册表共 45 个组件）
     await search.setValue('')
     expect(wrapper.find('[data-test="palette-empty"]').exists()).toBe(false)
-    expect(visibleItems()).toHaveLength(45)
+    expect(visibleItems()).toHaveLength(46)
     wrapper.unmount()
   })
 

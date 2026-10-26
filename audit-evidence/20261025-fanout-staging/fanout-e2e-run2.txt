@@ -1,0 +1,8 @@
+[A] WS open @8082
+[B] WS open @8083
+create status 201
+conversation 01a16fd7-a71f-7000-877f-ac2472737203
+[A] <- {"type":"chat.error","clientMessageId":"01a16fda-443b-74cd-abd1-1082cfdedceb","code":"DM_REQUEST_LIMIT","message":"对方接受前最多发送 3 条私信"}
+=== RESULT ===
+B received cross-replica push: false
+A got ack: false

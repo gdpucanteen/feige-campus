@@ -554,7 +554,7 @@ describe('openapi.yaml Lowcode* 与校验器同步', () => {
     const action = schemas.LowcodeAction as Json
     const enumValues = (((action.properties as Json).actionType as Json).enum as string[]).sort()
     expect(enumValues).toEqual([
-      'call-phone', 'copy-text', 'login-gate', 'native-business-action',
+      'call-phone', 'copy-text', 'form-submit', 'login-gate', 'native-business-action',
       'navigate', 'open-modal', 'share', 'track-event',
     ])
   })

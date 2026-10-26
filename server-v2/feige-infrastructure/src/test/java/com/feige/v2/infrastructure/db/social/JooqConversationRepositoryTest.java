@@ -130,27 +130,59 @@ class JooqConversationRepositoryTest {
     }
 
     @Test
-    @DisplayName("参与者会话分页：双方谓词 + keyset 游标 + limit+1")
-    void pageOfUsesKeyset() {
+    @DisplayName("锁读（IM 打磨 2026-10-24）：findBetweenForUpdate 渲染 FOR UPDATE，谓词与 findBetween 同口径")
+    void findBetweenForUpdateLocksRow() {
         db.enqueueEmptySelect();
-        String cursor = PublicId.random().value();
-        repository.pageOf(PublicId.random(), TENANT, ConversationListScope.INBOX, java.util.Set.of(), cursor, 5);
+        PublicId first = PublicId.random();
+        PublicId second = PublicId.random();
+
+        assertThat(repository.findBetweenForUpdate(first, second, TENANT)).isEmpty();
 
         String sql = db.last().normalised();
-        assertThat(sql).contains("`participant_a` = ?").contains("`participant_b` = ?");
+        assertThat(sql).as("3 条硬闸与并发首开的串行化点：必须是锁读").contains("for update");
+        assertThat(sql).contains("`tenant_id` = ?");
+        assertThat(sql).contains("`participant_a` = ?");
+        assertThat(sql).contains("`participant_b` = ?");
+    }
+
+    @Test
+    @DisplayName("参与者会话分页：活跃序（R-5，last_message_at 复合 keyset）+ 双侧分支（V105 索引路径）")
+    void pageOfUsesKeyset() {
+        db.enqueueEmptySelect();
+        java.time.Instant cursorTs = java.time.Instant.parse("2026-10-24T08:30:00.123456Z");
+        long micros = cursorTs.getEpochSecond() * 1_000_000L + cursorTs.getNano() / 1_000L;
+        String cursorId = PublicId.random().value();
+        String cursor = micros + ":" + cursorId;
+        repository.pageOf(PublicId.random(), TENANT, ConversationListScope.INBOX, java.util.Set.of(), cursor, 5, null);
+
+        // 双侧分支（IM 打磨 2026-10-24 P2-9/R-5）：participant_a/b 各一条分支查询，
+        // 活跃序 = last_message_at 降序（NULL 天然垫底）+ id 降序
+        String sql = db.last().normalised();
+        assertThat(sql).contains("`participant_b` = ?");
+        assertThat(sql).as("活跃序排序键").contains("`last_message_at` desc").contains("`id` desc");
         // INBOX 视角（V65/V68）：隐藏只影响接收方视图；受限集合为空时不产生限制谓词
         assertThat(sql).contains("`pending_request`").contains("`request_hidden`").contains("`opener_id`");
         assertThat(sql).doesNotContain("`user_restrict`");
 
-        // 传入受限集合：peer CASE 表达式 NOT IN (…) 进查询（V68 收件方向过滤）
+        // 传入受限集合：本分支 peer 列 NOT IN (…) 进查询（V68 收件方向过滤；分支形态下无 CASE）
         repository.pageOf(PublicId.random(), TENANT, ConversationListScope.INBOX,
-                java.util.Set.of(PublicId.random()), cursor, 5);
-        assertThat(db.last().normalised()).contains("not in");
-        assertThat(sql).contains("`conversation`.`id` < ?");
-        Object[] bindings = db.lastBindings();
-        assertThat(bindings[bindings.length - 2]).as("游标绑定")
-                .isEqualTo(UuidBytes.toBytes(PublicId.parse(cursor).uuid()));
-        assertThat(bindings[bindings.length - 1]).isEqualTo(6L);
+                java.util.Set.of(PublicId.random()), cursor, 5, null);
+        assertThat(db.last().normalised()).contains("not in").doesNotContain("case when");
+
+        // 活跃序 keyset：(位点, id) 复合谓词；微秒完整编码（毫秒截断会丢同毫秒内的更晚行）
+        String keyed = db.last().normalised();
+        assertThat(keyed).contains("`last_message_at` < ?").contains("`last_message_at` = ?");
+        assertThat(keyed).contains("`conversation`.`id` < ?");
+        java.time.LocalDateTime expectedTs = java.time.LocalDateTime.ofInstant(cursorTs, java.time.ZoneOffset.UTC);
+        assertThat(java.util.Arrays.stream(db.lastBindings())
+                .anyMatch(binding -> expectedTs.equals(binding)))
+                .as("游标位点以微秒精度绑定下传").isTrue();
+
+        // 非法游标：VALIDATION_FAILED（游标是服务端生成的盲串，格式错 = 客户端篡改）
+        db.enqueueEmptySelect();
+        assertRejected(ErrorCode.VALIDATION_FAILED, "游标", () ->
+                repository.pageOf(PublicId.random(), TENANT, ConversationListScope.INBOX,
+                        java.util.Set.of(), "not-a-cursor", 5, null));
     }
 
     @Test

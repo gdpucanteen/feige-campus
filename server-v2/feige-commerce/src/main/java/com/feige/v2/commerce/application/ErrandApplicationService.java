@@ -73,6 +73,7 @@ public class ErrandApplicationService extends ErrandServiceSupport {
     static final String ACTION_PLACE = "errand.place";
 
     static final String ACTION_PAYMENT = "errand.payment-consumed";
+    static final String ACTION_PAYMENT_ORPHAN = "errand.payment-consumed-orphan";
 
     static final String ACTION_ACCEPT = "errand.accept";
 
@@ -153,6 +154,11 @@ public class ErrandApplicationService extends ErrandServiceSupport {
         this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
     }
 
+    /** 成长体系接线端口：装配根在 compose 之后调用一次；各完成簇通过 owner 读取。 */
+    public void setGrowthEventPort(com.feige.v2.kernel.growth.GrowthEventPort growth) {
+        this.growth = growth == null ? com.feige.v2.kernel.growth.GrowthEventPort.NOOP : growth;
+    }
+
 
     // ------------------------------------------------------------------ 命令入参
 
@@ -170,11 +176,27 @@ public class ErrandApplicationService extends ErrandServiceSupport {
             Long itemValueMinor,
             Money fee,
             ErrandFulfillmentPolicy fulfillmentPolicy,
-            String traceId) {
+            String traceId,
+            Long minFeeMinor,
+            Long maxFeeMinor) {
 
         public PlaceErrandOrder {
             fulfillmentPolicy = Objects.requireNonNull(fulfillmentPolicy,
                     "fulfillmentPolicy：开单必须冻结履约策略快照");
+        }
+
+        /**
+         * 旧 14 参形态：费用区间缺省为 null = 生命周期层回落平台常量（¥2 起送 / ¥100000 上限）。
+         * 生产控制器永远走 16 参全参形态，显式携带本校当前发布配置的费用区间（V98）。
+         */
+        public PlaceErrandOrder(long tenantId, PublicId campusId, int requiredRiderTier, int distanceMeters,
+                                Instant serviceWindowStart, Instant serviceWindowEnd, String pickUpPoint,
+                                String deliverToPoint, String itemType, String itemDescription,
+                                Long itemValueMinor, Money fee, ErrandFulfillmentPolicy fulfillmentPolicy,
+                                String traceId) {
+            this(tenantId, campusId, requiredRiderTier, distanceMeters, serviceWindowStart, serviceWindowEnd,
+                    pickUpPoint, deliverToPoint, itemType, itemDescription, itemValueMinor, fee,
+                    fulfillmentPolicy, traceId, null, null);
         }
     }
 
@@ -343,15 +365,17 @@ public class ErrandApplicationService extends ErrandServiceSupport {
     // ------------------------------------------------------------------ 下单与支付
 
     /**
-     * 起送价（平台口径，¥2）：悬赏模式下发单人自主定价，低于起送价的悬赏不进接单广场——
-     * 骑手搬送一趟的保底报酬。常数而非履约策略配置：起送价是全平台交易底线性事实，
-     * 不随校园运营配置漂移；如需按校差异化再进 {@link ErrandFulfillmentPolicy}。
+     * 起送价（平台口径缺省值，¥2；V98 起为**每校可配**——配置中心 payload 的 {@code minFeeMinor}，
+     * 本常量退化为：V98 迁移回填值 + 旧 14 参下单命令的缺省闸门）。悬赏模式下发单人自主定价，
+     * 低于起送价的悬赏不进接单广场——骑手搬送一趟的保底报酬。
      */
     public static final long MIN_FEE_MINOR = 200;
 
 
     /**
-     * 跑腿费上限（平台口径，¥100000 = 10_000_000 分，P2-15）。
+     * 跑腿费上限（平台口径缺省值，¥100000 = 10_000_000 分，P2-15；V98 起为**每校可配**——
+     * 配置中心 payload 的 {@code maxFeeMinor}，取值域 1~本值，本常量退化为迁移回填值与
+     * 旧命令缺省闸门）。
      *
      * <p>悬赏买的是"一趟校园配送"，超过此额度不可能是真实业务。没有上限时，STUDENT 角色即可提交
      * {@code Long.MAX_VALUE}：下单成功，但完成时的 {@code CommercePolicy.netOf} 走

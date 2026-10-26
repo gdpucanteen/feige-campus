@@ -298,6 +298,57 @@ class JooqContentRepositoryTest {
     }
 
     @Test
+    @DisplayName("热门流：PUBLISHED 收窄 + 近 14 天窗口，热度分三子查询（浏览/表态/回复）进 SELECT 与 ORDER BY")
+    void hotListOrdersByLiveScore() {
+        db.enqueueRows(hotRow(42L), hotTuple(publishedRow(world, 7L, 3L), 42L));
+
+        CursorPage<com.feige.v2.content.port.ContentRepository.ScoredContent> page =
+                repository.hotList(ContentListQuery.hot(TENANT, null, 10));
+
+        String sql = db.at(0).normalised();
+        assertThat(sql).contains("from `content`");
+        // 与公共信息流同口径：只收 PUBLISHED；窗口由库内 UTC 表达式给出（无绑定参数）。
+        assertThat(db.bindingsAt(0)).contains(TENANT, "PUBLISHED");
+        assertThat(sql).contains("content_fact").contains("content_reaction").contains("content_comment");
+        assertThat(sql).contains("order by").contains("`published_at`");
+        assertThat(page.items()).hasSize(1);
+        // 第 43 列实时分随行带回出口，不再二次查库。
+        assertThat(page.items().get(0).hotScore()).isEqualTo(42L);
+    }
+
+    @Test
+    @DisplayName("热门流复合 keyset (score, id) 谓词；时间线游标翻热门流在解码处拒绝")
+    void hotCursorKeysetAndCrossStreamRejection() {
+        db.enqueueRows(hotRow(42L), hotTuple(publishedRow(world, 7L, 3L), 42L));
+        PublicId cursorId = PublicId.random();
+        String cursor = ContentValues.encodeHotCursor(TENANT, ContentListQuery.Scope.HOT, 42L, cursorId);
+
+        repository.hotList(ContentListQuery.hot(TENANT, cursor, 10));
+
+        // keyset = score < 42 OR (score = 42 AND id < cursor)：分数谓词与 id 决胜同时进 WHERE。
+        assertThat(db.bindingsAt(0)).contains(42L);
+        assertThat(ContentRows.bindingsContainId(db.bindingsAt(0), cursorId)).isTrue();
+
+        // 时间线（pinned/id）游标翻热门流：流键不同，解码即拒，进不了 SQL。
+        String feedCursor = ContentValues.encodePinnedCursor(TENANT, ContentListQuery.Scope.FEED, true, cursorId);
+        assertRejected(ErrorCode.VALIDATION_FAILED, "游标与当前查询不匹配",
+                () -> repository.hotList(ContentListQuery.hot(TENANT, feedCursor, 10)));
+    }
+
+    /** 热门流返回列 = ROW + 实时分列（生产 SELECT 比公共列表多一列，录制行必须同形，否则 MockResultSet 下标越界）。 */
+    private static Field<?>[] hotRow(long score) {
+        Field<?>[] fields = Arrays.copyOf(ROW, ROW.length + 1);
+        fields[ROW.length] = field(name("hot_score"), Long.class);
+        return fields;
+    }
+
+    private static Object[] hotTuple(Object[] row, long score) {
+        Object[] tuple = Arrays.copyOf(row, row.length + 1);
+        tuple[row.length] = score;
+        return tuple;
+    }
+
+    @Test
     @DisplayName("内容类型筛选：在租户谓词旁追加 kind，并保留 keyset 游标")
     void kindFilterUsesTenantScopedPredicate() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));

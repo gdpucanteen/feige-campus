@@ -24,7 +24,11 @@ type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
 export interface LowcodePageDeps {
   transport: RuntimeTransport
   dataTransport: DataSourceTransport
-  platform: ActionPlatform
+  /**
+   * 动作执行平台：宿主提供除表单收集外的全部能力；
+   * getFormValues 由本组合式自动补上（读取 formValues），宿主无需关心。
+   */
+  platform: Omit<ActionPlatform, 'getFormValues'>
   /** 路由查询参数（详情类数据源上下文的唯一来源，如 activityId/listingId） */
   routeContext?: Record<string, string>
   /** 覆盖主题；缺省按 schema.themeRef 解析 */
@@ -43,6 +47,71 @@ export interface BoundRegionView {
 
 export type LowcodePageStatus = 'loading' | 'loaded' | 'fallback-stale' | 'fallback-safe'
 
+/**
+ * 渲染端健壮性上限（第十四轮，2026-10-25）。
+ *
+ * schema 校验层已有发布入口限制（MAX_NODES_PER_REGION=100、MAX_NODE_DEPTH=4），
+ * 但运行时渲染的是 runtime 端点返回的内容——一旦出现校验被绕过/脏数据/被篡改的超限
+ * schema，渲染端此前会**无上限递归渲染**直接拖垮页面。这里给渲染端独立的宽松上限：
+ * 超出即截断渲染 + 埋点 + issue 可见上报（失败可见，不崩溃、不静默吞）。
+ */
+export const LOWCODE_RENDER_LIMITS = {
+  /** 渲染端总节点上限（容错余量：schema 校验 100/region，多区域场景放宽到 500） */
+  MAX_RENDER_NODES: 500,
+  /** 渲染端嵌套深度上限（容错余量：schema 校验 4，预览草稿编辑中可能临时更深） */
+  MAX_RENDER_DEPTH: 8,
+}
+
+export interface RenderShape {
+  count: number
+  depth: number
+}
+
+/** 轻量扫描节点树：总节点数 + 最大深度（不依赖完整 schema 校验，渲染前快检）。 */
+export function scanRenderShape(schema: LowcodePageSchemaV3): RenderShape {
+  let count = 0
+  let maxDepth = 0
+  const walk = (nodes: readonly LowcodeComponentNode[], depth: number): void => {
+    if (depth > maxDepth) maxDepth = depth
+    for (const node of nodes) {
+      count += 1
+      if (Array.isArray((node as { nodes?: unknown }).nodes)) {
+        walk((node as { nodes: LowcodeComponentNode[] }).nodes, depth + 1)
+      }
+    }
+  }
+  for (const region of schema.regions ?? []) {
+    walk(region.nodes ?? [], 1)
+  }
+  return { count, depth: maxDepth }
+}
+
+/** 渲染前裁剪：把超出上限的节点从 regions 中移除（保持剩余结构完整）。 */
+export function truncateSchemaForRender(schema: LowcodePageSchemaV3, limits: typeof LOWCODE_RENDER_LIMITS): LowcodePageSchemaV3 {
+  let remaining = limits.MAX_RENDER_NODES
+  const prune = (nodes: LowcodeComponentNode[], depth: number): LowcodeComponentNode[] => {
+    if (remaining <= 0 || depth > limits.MAX_RENDER_DEPTH) return []
+    const kept: LowcodeComponentNode[] = []
+    for (const node of nodes) {
+      if (remaining <= 0) break
+      remaining -= 1
+      const children = (node as { nodes?: LowcodeComponentNode[] }).nodes
+      const next = children !== undefined
+        ? { ...node, nodes: prune(children, depth + 1) }
+        : node
+      kept.push(next)
+    }
+    return kept
+  }
+  return {
+    ...schema,
+    regions: (schema.regions ?? []).map((region) => ({
+      ...region,
+      nodes: prune(region.nodes ?? [], 1),
+    })),
+  }
+}
+
 export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
   const store = createRuntimePageStore(deps.transport)
   const fetcher = createDataSourceFetcher(deps.dataTransport)
@@ -56,6 +125,13 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
   const loadingData = ref(false)
 
   const theme = computed<LowcodeThemeTokens>(() => resolveThemeTokens(deps.themeRef ?? page.value?.themeRef))
+
+  /** 页面级表单字段收集：form-input/address-picker 输入实时写入，form-submit 动作读取并预填原生页。 */
+  const formValues = ref<Record<string, string>>({})
+  function setFormField(key: string, value: string): void {
+    if (!key) return
+    formValues.value = { ...formValues.value, [key]: value }
+  }
 
   let runner: ReturnType<typeof createActionRunner> | null = null
 
@@ -149,9 +225,21 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
       renderIssues.value.unshift(result.error)
     }
     page.value = result.page
-    runner = result.page ? createActionRunner(result.page, deps.platform) : null
+    const platformWithForm: ActionPlatform = {
+      ...deps.platform,
+      getFormValues: () => formValues.value,
+    }
+    runner = result.page ? createActionRunner(result.page, platformWithForm) : null
     if (result.page) {
-      await loadData(result.page)
+      // 渲染前健康检查：超限 schema（校验被绕过/脏数据/被篡改）截断渲染，不拖垮页面
+      const shape = scanRenderShape(result.page)
+      if (shape.count > LOWCODE_RENDER_LIMITS.MAX_RENDER_NODES || shape.depth > LOWCODE_RENDER_LIMITS.MAX_RENDER_DEPTH) {
+        deps.platform.track('lowcode.render.over-limit', { pageKey, count: String(shape.count), depth: String(shape.depth) })
+        renderIssues.value.push(`[RENDER_OVER_LIMIT] 页面节点 ${shape.count} 个/深度 ${shape.depth} 层超出渲染上限（${LOWCODE_RENDER_LIMITS.MAX_RENDER_NODES}/${LOWCODE_RENDER_LIMITS.MAX_RENDER_DEPTH}），已截断渲染`)
+        await loadData(truncateSchemaForRender(result.page, LOWCODE_RENDER_LIMITS))
+      } else {
+        await loadData(result.page)
+      }
     } else {
       regions.value = []
       dataErrors.value = []
@@ -168,6 +256,7 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
 
   return {
     status, releaseId, page, theme, regions, dataErrors, renderIssues, loadingData,
+    formValues, setFormField,
     refresh, runAction, reportRenderIssue,
   }
 }

@@ -208,6 +208,37 @@
             >{{ disputeBlocked(item) ? t('mini.tpl.issue-in-progress') : disputeButtonLabel(item) }}</button>
           </view>
 
+          <!-- 催单（P1）：发单人 → 履约中骑手；冷却窗在服务端裁决（429 有专属文案） -->
+          <view v-if="roleFor() === 'PUBLISHER' && canUrge(item)" class="v2-errand__actions">
+            <text class="v2-errand__meta">{{ t('mini.errandUrge.hint') }}</text>
+            <button class="v2-errand__ghost" :disabled="urgePendingId === item.id"
+              @tap="urgeOrder(item)">{{ t('mini.errandUrge.button') }}</button>
+          </view>
+
+          <!-- 双向评价（P0-1）：完结态可评，一人一单一次；互不可见在服务端裁决 -->
+          <view v-if="isCompletedState(item)" class="v2-errand__actions">
+            <text class="v2-errand__meta">{{ t('mini.errandRating.title') }}</text>
+            <template v-if="ratingFormOf(item.id).submitted">
+              <text class="v2-errand__meta">{{ t('mini.errandRating.ratedAs', { stars: ratingFormOf(item.id).stars }) }}{{ ratingFormOf(item.id).tags.length ? ' · ' + ratingFormOf(item.id).tags.join('、') : '' }}</text>
+            </template>
+            <template v-else>
+              <view class="v2-errand__rating-row">
+                <text v-for="s in [1, 2, 3, 4, 5]" :key="s" class="v2-errand__rating-star"
+                  :class="{ 'v2-errand__rating-star--on': ratingFormOf(item.id).stars >= s }"
+                  @tap="ratingFormOf(item.id).stars = s">★</text>
+              </view>
+              <view class="v2-errand__rating-row">
+                <text v-for="tag in ratingTagOptions()" :key="tag" class="v2-errand__rating-tag"
+                  :class="{ 'v2-errand__rating-tag--on': ratingFormOf(item.id).tags.includes(tag) }"
+                  @tap="toggleRatingTag(item.id, tag)">{{ tag }}</text>
+              </view>
+              <input v-model="ratingFormOf(item.id).comment" class="v2-errand__input"
+                :placeholder="t('mini.errandRating.commentPlaceholder')" />
+              <button class="v2-errand__ghost" :disabled="ratingFormOf(item.id).pending"
+                @tap="submitRating(item)">{{ t('mini.errandRating.submit') }}</button>
+            </template>
+          </view>
+
           <text v-if="feedbackOrderId === item.id" :class="actionOk ? 'v2-errand__ok' : 'v2-errand__error'">{{ feedback }}</text>
         </view>
       </template>
@@ -235,6 +266,7 @@
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { requestSubscribe } from '../../shared/subscribe'
 
 /**
  * V2 平行实现：跑腿订单（我发布的/我接的/接单广场 + 订单动作），履约 V4 契约。
@@ -279,6 +311,7 @@ import {
   getErrandOrderEvidence,
   getErrandLocation,
   getErrandReceiptCode,
+  getErrandRatingSummary,
   getMyRiderEligibility,
   listErrandOrders,
   listOpenErrandOrders,
@@ -289,7 +322,9 @@ import {
   regenerateErrandReceiptCode,
   releaseErrandOrder,
   reportErrandLocation,
+  submitErrandRating,
   submitErrandReceiptCode,
+  urgeErrandOrder,
 } from '../../services/api/trade'
 import type {
   ErrandContactParty,
@@ -421,6 +456,82 @@ const disputeForms = reactive<Record<string, { category: string; description: st
 function disputeFormOf(orderId: string): { category: string; description: string } {
   if (!disputeForms[orderId]) disputeForms[orderId] = { category: '', description: '' }
   return disputeForms[orderId]
+}
+
+/**
+ * 双向评价（P0-1）：完结态卡片内的评价表单（星级 + 词表标签 + 可选文字）。
+ * 标签词表与提交校验都在服务端口径下（词表外/敏感词 400、重复与越窗 409）：
+ * 词表是提交载荷（数据）而非纯展示文案，恒用中文原词（R-12 登记例外，同 CATEGORY_PRESETS），
+ * 服务端 ErrandRating 域会按词表逐字校验。
+ */
+const POSTER_RATING_TAGS = ['送得快', '包装完好', '态度好', '准时送达', '沟通顺畅']
+const RIDER_RATING_TAGS = ['取件方便', '描述准确', '态度好', '放码及时', '沟通顺畅']
+const ratingForms = reactive<Record<string, {
+  stars: number; tags: string[]; comment: string; pending: boolean; submitted: boolean
+}>>({})
+function ratingFormOf(orderId: string): {
+  stars: number; tags: string[]; comment: string; pending: boolean; submitted: boolean
+} {
+  if (!ratingForms[orderId]) ratingForms[orderId] = { stars: 5, tags: [], comment: '', pending: false, submitted: false }
+  return ratingForms[orderId]
+}
+function isCompletedState(item: { state: string }): boolean {
+  return String(item.state || '').startsWith('COMPLETED')
+}
+/** 催单（P1）：发单人 + 履约中（ACCEPTED/PICKED_UP）才显示入口；冷却由服务端裁决（429 专属文案）。 */
+const urgePendingId = ref('')
+function canUrge(item: { state: string }): boolean {
+  return roleFor() === 'PUBLISHER'
+    && (item.state === 'ACCEPTED' || item.state === 'PICKED_UP')
+}
+async function urgeOrder(item: ErrandOrder): Promise<void> {
+  if (urgePendingId.value === item.id) return
+  urgePendingId.value = item.id
+  try {
+    const view = await urgeErrandOrder(item.id)
+    setCardFeedback(item.id, true,
+      t('mini.errandUrge.urged', { count: view.urgeCount }))
+  } catch (cause) {
+    const code = cause instanceof V2ApiError ? String(cause.code) : ''
+    const texts: Record<string, string> = {
+      get RATE_LIMITED() { return t('mini.errandUrge.tooFrequent') },
+      get CONFLICT() { return t('mini.errandUrge.notFulfilling') },
+    }
+    setCardFeedback(item.id, false, texts[code] ?? t('mini.errandUrge.failed'))
+  } finally {
+    urgePendingId.value = ''
+  }
+}
+function ratingTagOptions(): string[] {
+  return roleFor() === 'RIDER' ? RIDER_RATING_TAGS : POSTER_RATING_TAGS
+}
+function toggleRatingTag(orderId: string, tag: string): void {
+  const form = ratingFormOf(orderId)
+  form.tags = form.tags.includes(tag) ? form.tags.filter((t) => t !== tag) : [...form.tags, tag]
+}
+async function submitRating(item: ErrandOrder): Promise<void> {
+  const form = ratingFormOf(item.id)
+  if (form.pending) return
+  form.pending = true
+  try {
+    await submitErrandRating(item.id, {
+      stars: form.stars,
+      tags: form.tags,
+      comment: form.comment.trim() === '' ? undefined : form.comment.trim(),
+    })
+    form.submitted = true
+    setCardFeedback(item.id, true, t('mini.errandRating.submitted'))
+  } catch (cause) {
+    const code = cause instanceof V2ApiError ? String(cause.code) : ''
+    const texts: Record<string, string> = {
+      // 重复提交与越窗在服务端同为 409（唯一键 + 7 天窗口）
+      get CONFLICT() { return t('mini.errandRating.duplicateOrWindow') },
+      get VALIDATION_FAILED() { return t('mini.errandRating.invalidContent') },
+    }
+    setCardFeedback(item.id, false, texts[code] ?? t('mini.errandRating.failed'))
+  } finally {
+    form.pending = false
+  }
 }
 
 const proofIdsByOrder = ref<Record<string, string[]>>({})
@@ -1124,7 +1235,11 @@ async function handleAccept(target: ErrandOrder): Promise<void> {
     describeRiderIneligible,
   )
   // 服务端成功受理后才启动履约期定位上报
-  if (accepted && accepted.state === 'ACCEPTED') startLocationHeartbeat(accepted)
+  if (accepted && accepted.state === 'ACCEPTED') {
+    startLocationHeartbeat(accepted)
+    // 骑手接单成功后静默请求"跑腿订单/接单提醒"订阅授权（后续取送状态通知；拒绝/失败不阻塞）
+    void requestSubscribe(['ERRAND_ACCEPTED'])
+  }
 }
 
 /** 取件：阶段证据随动作提交（无凭证也可提交，必交与否由服务端策略裁决）。 */
@@ -1258,11 +1373,36 @@ async function handleCancel(target: ErrandOrder): Promise<void> {
  * 去支付（POST /{id}/pay）：建支付意图后如实回显结果；渠道未装配 503 时提示
  * "托管支付接入后开放"，绝不伪装支付成功。成功（真实渠道场景）后刷新订单状态。
  */
+/** 微信收银台五要素齐备才调起；缺项不伪造调起（与二手/钱包/会员同口径）。 */
+function cashierParamsOf(params: Record<string, string> | undefined): {
+  timeStamp: string; nonceStr: string; package: string
+  signType: 'MD5' | 'HMAC-SHA256' | 'RSA'; paySign: string
+} | null {
+  if (!params?.timeStamp || !params.nonceStr || !params.package || !params.paySign) return null
+  const signType = params.signType
+  if (signType !== 'MD5' && signType !== 'HMAC-SHA256' && signType !== 'RSA') return null
+  return { timeStamp: params.timeStamp, nonceStr: params.nonceStr, package: params.package, signType, paySign: params.paySign }
+}
+
 async function handlePay(target: ErrandOrder): Promise<void> {
   if (pendingOrderId.value) return
   pendingOrderId.value = target.id
   try {
-    await payErrandOrder(target.id)
+    const intent = await payErrandOrder(target.id)
+    const cashier = cashierParamsOf(intent.gatewayParams)
+    // weapp 走真实收银台；H5 没有可用的 requestPayment，保持“意图已创建”的诚实提示。
+    if (cashier && process.env.TARO_ENV !== 'h5') {
+      try {
+        await Taro.requestPayment(cashier)
+        const refreshed = await getErrandOrder(target.id)
+        replaceOrder(refreshed)
+        setCardFeedback(target.id, true, t('mini.tpl.payment-invoked-check-the-server-order-status-fo'))
+      } catch (payCause) {
+        setCardFeedback(target.id, false,
+          t('mini.secondhandOrder.payIncomplete', { reason: payCause instanceof Error && payCause.message ? payCause.message : t('mini.tpl.cancelled-by-user-or-payment-channel-failure') }))
+      }
+      return
+    }
     setCardFeedback(target.id, true, t('mini.tpl.payment-order-created-complete-the-payment'))
     const refreshed = await getErrandOrder(target.id)
     replaceOrder(refreshed)
@@ -1765,5 +1905,42 @@ onMounted(() => {
   &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
+
+  /* 双向评价（P0-1）：星级与词表标签的轻量点选样式 */
+  &__rating-row { display: flex; flex-wrap: wrap; gap: 10rpx; margin: 6rpx 0; }
+  &__rating-star {
+    font-size: 40rpx; line-height: 1.2; color: var(--feige-border, #ccc); cursor: pointer;
+    &--on { color: #f5a623; }
+  }
+  &__rating-tag {
+    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    padding: 4rpx 16rpx; border-radius: 999rpx;
+    border: 1rpx solid var(--feige-border, #ccc); color: var(--feige-text-secondary, #666);
+    &--on { border-color: var(--feige-primary, #1d6ce0); color: var(--feige-primary, #1d6ce0); }
+  }
+  /* 好评/差评评价骑手弹窗：底部抽屉 */
+  &__sheet-mask {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 100;
+    display: flex; align-items: flex-end;
+  }
+  &__sheet {
+    width: 100%; background: var(--feige-surface, #fff);
+    border-radius: 24rpx 24rpx 0 0; padding: 32rpx 28rpx calc(40rpx + env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; gap: 18rpx;
+  }
+  &__sheet-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); text-align: center; }
+  &__review-row { display: flex; gap: 18rpx; }
+  &__review-btn {
+    flex: 1; height: 88rpx; line-height: 88rpx; border-radius: 16rpx;
+    border: 2rpx solid var(--feige-border, #e5e5e5); background: transparent;
+    color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::after { border: 0; }
+    &--on { border-color: var(--feige-success, #16a34a); background: #f0fdf4; color: var(--feige-success, #16a34a); }
+    &--bad {
+      border-color: var(--feige-danger, #dc2626);
+      color: var(--feige-danger, #dc2626);
+      &--on { border-color: var(--feige-danger, #dc2626); background: #fef2f2; color: var(--feige-danger, #dc2626); }
+    }
+  }
 }
 </style>

@@ -502,6 +502,8 @@ async function loadCampuses(force = false): Promise<void> {
     campuses.value = Array.isArray(list?.items) ? list.items : []
     campusesLoaded = true
     campusesState.value = campuses.value.length > 0 ? 'ready' : 'unavailable'
+    // 列表就绪后做一次启动预选：仅当用户此前已授予定位权限时静默就近；未授权不弹窗（保持手动）。
+    void autoNearestIfAuthorized()
   } catch {
     // 列表不可用不阻塞注册：回退手填学校编号；不置 campusesLoaded，下次进入注册态自动重试
     campuses.value = []
@@ -537,6 +539,14 @@ function hasCampusCoords(campus: CampusPublicItem): campus is CampusPublicItem &
  * 定位被拒/失败 → toast 引导手动选择（不动列表与已选）；所有校区都没配坐标 → toast 如实说明。
  */
 async function handleNearestCampus(): Promise<void> {
+  await applyNearestCampus(false)
+}
+
+/**
+ * 就近预选的实现：手动按钮（silent=false）失败要 toast 说明；启动自动预选（silent=true）
+ * 全程静默——它只是"顺手帮用户选好默认值"，任何失败都不打扰（未授权/失败都保持手动选择态）。
+ */
+async function applyNearestCampus(silent: boolean): Promise<void> {
   if (locating.value || campusesState.value !== 'ready') return
   locating.value = true
   try {
@@ -549,7 +559,9 @@ async function handleNearestCampus(): Promise<void> {
       }))
       .sort((a, b) => a.distanceKm - b.distanceKm)
     if (ranked.length === 0) {
-      await Taro.showToast({ title: t('mini.tpl.campus-coordinates-are-not-configured-choose-man'), icon: 'none' })
+      if (!silent) {
+        await Taro.showToast({ title: t('mini.tpl.campus-coordinates-are-not-configured-choose-man'), icon: 'none' })
+      }
       return
     }
     campuses.value = [
@@ -558,9 +570,27 @@ async function handleNearestCampus(): Promise<void> {
     ]
     selectedSchoolId.value = ranked[0].campus.tenantId
   } catch {
-    await Taro.showToast({ title: t('mini.tpl.location-not-authorized-choose-a-campus-manually'), icon: 'none' })
+    if (!silent) {
+      await Taro.showToast({ title: t('mini.tpl.location-not-authorized-choose-a-campus-manually'), icon: 'none' })
+    }
   } finally {
     locating.value = false
+  }
+}
+
+/**
+ * 启动自动预选（仅注册态选校那一次）：先查授权状态，只有用户<b>此前已授权</b>定位才静默
+ * 就近预选——绝不自动弹授权窗（微信要求位置权限由用户主动触发；未授权/拒绝过的用户
+ * 继续用「就近校区」按钮主动触发，弹窗说明由那次交互承载）。
+ */
+async function autoNearestIfAuthorized(): Promise<void> {
+  if (mode.value !== 'register') return
+  try {
+    const setting = await Taro.getSetting()
+    if (setting.authSetting?.['scope.userLocation'] !== true) return
+    await applyNearestCampus(true)
+  } catch {
+    // 授权状态读不到：静默放弃，手动路径不受影响
   }
 }
 

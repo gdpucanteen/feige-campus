@@ -1,7 +1,7 @@
 <template>
   <view class="lowcode-topic-chip" :style="chipStyle" hover-class="lowcode-topic-chip--hover" @tap.stop="onTap">
-    <text class="lowcode-topic-chip__name"># {{ name }}</text>
-    <text v-if="count !== undefined" class="lowcode-topic-chip__count">{{ count }}</text>
+    <text class="lowcode-topic-chip__name" :style="nameStyle"># {{ name }}</text>
+    <text v-if="count !== undefined" class="lowcode-topic-chip__count" :style="countStyle">{{ count }}</text>
   </view>
 </template>
 
@@ -11,7 +11,7 @@
  * 背景色/文字颜色/圆角/内边距/字号均可由 props 覆盖。
  * 点击上抛 tap，由分发器按 node.events(tap) 供给 actionId。
  */
-import { computed } from 'vue'
+import { computed, type CSSProperties } from 'vue'
 
 const props = defineProps<{
   name: string
@@ -28,12 +28,19 @@ const emit = defineEmits<{
   (e: 'tap'): void
 }>()
 
-const chipStyle = computed(() => ({
+const chipStyle = computed<CSSProperties>(() => ({
   backgroundColor: props.bgColor || 'var(--feige-surface-muted)',
   color: props.textColor || 'var(--feige-text)',
   borderRadius: props.radius !== undefined ? `${props.radius}rpx` : 'var(--feige-radius-full)',
   padding: props.padding !== undefined ? `${props.padding}rpx 24rpx` : '8rpx 24rpx',
-  fontSize: `calc(${props.fontSize ?? 24}rpx * var(--feige-font-scale, 1))`,
+}))
+/** 名称行内字号：覆盖 __name class 固定 24rpx（否则编辑器改字号被 class 吃掉=假能力）。 */
+const nameStyle = computed<CSSProperties>(() => ({
+  fontSize: props.fontSize !== undefined ? `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))` : 'calc(24rpx * var(--feige-font-scale, 1))',
+}))
+/** 计数行内：随主字号等比小一档；颜色继承容器（textColor 已注入 chipStyle）。 */
+const countStyle = computed<CSSProperties>(() => ({
+  fontSize: props.fontSize !== undefined ? `calc(${Math.max(16, Math.round(props.fontSize * 0.9))}rpx * var(--feige-font-scale, 1))` : 'calc(22rpx * var(--feige-font-scale, 1))',
 }))
 
 function onTap(): void { emit('tap') }
@@ -48,11 +55,9 @@ function onTap(): void { emit('tap') }
 }
 .lowcode-topic-chip--hover { opacity: 0.85; }
 .lowcode-topic-chip__name {
-  font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 600;
 }
 .lowcode-topic-chip__count {
-  font-size: calc(22rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-tertiary);
 }
 </style>

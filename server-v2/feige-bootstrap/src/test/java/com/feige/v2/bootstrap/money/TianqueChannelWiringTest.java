@@ -59,6 +59,12 @@ class TianqueChannelWiringTest {
     @Configuration(proxyBeanMethods = false)
     static class SupportBeans {
 
+        /** 成长事件端口（V112）：各竖切片服务的可选协作者；生产由身份配置装配，装配测试用 NOOP。 */
+        @Bean
+        com.feige.v2.kernel.growth.GrowthEventPort growthEventPort() {
+            return com.feige.v2.kernel.growth.GrowthEventPort.NOOP;
+        }
+
         @Bean
         V2Secrets v2Secrets() {
             return new V2Secrets(
@@ -91,9 +97,15 @@ class TianqueChannelWiringTest {
                         "feige.v2.payment.wechat.merchant-tenants." + TIANQUE_MCH + "=7")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(CallbackSignatureVerifier.class))
+                    // V119 主端口是注册表背书：断言"当前换入的是谁"经由注册表内容。
+                    assertThat(context.getBean(com.feige.v2.money.config.RuntimeChannelRegistry.class)
+                            .channelOf(PaymentChannel.TIANQUE).orElseThrow().verifier())
                             .isInstanceOf(TianqueCallbackVerifier.class);
-                    assertThat(context.getBean(PaymentGatewayPort.class)).isInstanceOf(TianqueChannelGateway.class);
+                    assertThat(context.getBean(PaymentGatewayPort.class)).isInstanceOf(
+                            com.feige.v2.money.port.RegistryBackedPaymentGateway.class);
+                    assertThat(context.getBean(com.feige.v2.money.config.RuntimeChannelRegistry.class)
+                            .channelOf(PaymentChannel.TIANQUE).orElseThrow().gateway())
+                            .isInstanceOf(TianqueChannelGateway.class);
                     assertThat(context).hasSingleBean(PaymentCallbackController.TianqueCallbackHandler.class);
                 });
     }
@@ -105,6 +117,31 @@ class TianqueChannelWiringTest {
                         "feige.v2.payment.tianque.enabled=true",
                         "feige.v2.payment.tianque.merchant-id=" + TIANQUE_MCH,
                         "feige.v2.payment.tianque.merchant-key=" + TIANQUE_KEY)
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    @DisplayName("PaaS 模式缺密钥材料：fail-closed（org-id/私钥等缺一即装配失败）")
+    void paasModeWithoutKeyMaterialFailsFast() {
+        runner().withPropertyValues(
+                        "feige.v2.payment.tianque.enabled=true",
+                        "feige.v2.payment.tianque.protocol=paas",
+                        "feige.v2.payment.tianque.org-id=60471956",
+                        "feige.v2.payment.tianque.gateway-url=https://paas.example.invalid")
+                .run(context -> assertThat(context)
+                        .as("PaaS 六项必填缺 appid/notify-url/私钥/公钥，上下文必须起不来")
+                        .hasFailed());
+    }
+
+    @Test
+    @DisplayName("legacy-md5 却配了 PaaS 商户号映射：配置意图与协议矛盾，装配期拒绝")
+    void legacyModeWithPaasMappingsFailsFast() {
+        runner().withPropertyValues(
+                        "feige.v2.payment.tianque.enabled=true",
+                        "feige.v2.payment.tianque.merchant-id=" + TIANQUE_MCH,
+                        "feige.v2.payment.tianque.merchant-key=" + TIANQUE_KEY,
+                        "feige.v2.payment.wechat.merchant-tenants." + TIANQUE_MCH + "=7",
+                        "feige.v2.payment.tianque.tenant-merchants.7=" + TIANQUE_MCH)
                 .run(context -> assertThat(context).hasFailed());
     }
 

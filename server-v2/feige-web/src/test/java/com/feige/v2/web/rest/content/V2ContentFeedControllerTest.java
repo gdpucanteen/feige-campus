@@ -119,6 +119,29 @@ class V2ContentFeedControllerTest {
     }
 
     @Test
+    @DisplayName("GET /feed?tab=HOT：走热门出口 hotFeed，随项 hotScore 下发；时间线出口不带 hotScore")
+    void hotTabUsesHotFeedAndSerializesScore() throws Exception {
+        ContentListItem scored = item(CONTENT, ContentType.POST, ContentStatus.PUBLISHED, realAuthor())
+                .withHotScore(42L);
+        when(contents.hotFeed(any(), eq(TENANT_A), eq("CURSOR_FIRST"), eq(5)))
+                .thenReturn(new CursorPage<>(List.of(scored), "CURSOR_NEXT", true));
+
+        mvc.perform(get("/api/v2/feed")
+                        .header("Authorization", "Bearer student-token")
+                        .param("tab", "HOT")
+                        .param("cursor", "CURSOR_FIRST")
+                        .param("limit", "5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(CONTENT.value()))
+                .andExpect(jsonPath("$.items[0].hotScore").value(42))
+                .andExpect(jsonPath("$.nextCursor").value("CURSOR_NEXT"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+        verify(contents).hotFeed(any(), eq(TENANT_A), eq("CURSOR_FIRST"), eq(5));
+        // HOT 不得落到时间线/关注流出口：避免两个排序键混在一条候选链上
+        verify(contents, org.mockito.Mockito.never()).feed(any(), anyLong(), any(), anyInt());
+    }
+
+    @Test
     @DisplayName("GET /feed?tab=FOLLOWING：没有关注内容时返回空页而不是 503")
     void followingTabReturnsEmptyPageWhenNoFollowedContent() throws Exception {
         when(contents.followingFeed(any(), eq(TENANT_A), any(), isNull(), eq(20)))
@@ -256,6 +279,6 @@ class V2ContentFeedControllerTest {
                 V2ContentEndpointHarness.BOARD, V2ContentEndpointHarness.T0, V2ContentEndpointHarness.T0, false,
                 V2ContentEndpointHarness.POLICY_VERSION,
                 com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY,
-                java.util.List.of(), java.util.List.of(), null);
+                java.util.List.of(), java.util.List.of(), null, null);
     }
 }

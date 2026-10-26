@@ -31,6 +31,7 @@ import org.jooq.Table;
  *
  * <p>租户谓词进每一条查询；写入与状态推进都带 {@code row_version} CAS——并发发布的最终裁决
  * 是 {@code (tenant_id, version)} 唯一索引，本层只保证"不改写别人刚改过的行"。
+ * V98 起 SCHEDULED（待生效）行占用版本号、计入 max 与历史，到期切换由服务层编排。
  */
 public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfillmentConfigRepository {
 
@@ -65,6 +66,18 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
             field(name("errand_fulfillment_config", "post_sale_window_days"), Integer.class);
     private static final Field<Boolean> RISK_EXEMPT =
             field(name("errand_fulfillment_config", "risk_exempt"), Boolean.class);
+    private static final Field<Long> MIN_FEE =
+            field(name("errand_fulfillment_config", "min_fee_minor"), Long.class);
+    private static final Field<Long> MAX_FEE =
+            field(name("errand_fulfillment_config", "max_fee_minor"), Long.class);
+    private static final Field<Integer> QUOTE_BASE_FEE =
+            field(name("errand_fulfillment_config", "quote_base_fee_minor"), Integer.class);
+    private static final Field<Integer> QUOTE_PER_KM_FEE =
+            field(name("errand_fulfillment_config", "quote_per_km_fee_minor"), Integer.class);
+    private static final Field<Integer> URGE_COOLDOWN =
+            field(name("errand_fulfillment_config", "urge_cooldown_minutes"), Integer.class);
+    private static final Field<LocalDateTime> EFFECTIVE_AT =
+            field(name("errand_fulfillment_config", "effective_at"), LocalDateTime.class);
     private static final Field<String> CHANGE_REASON =
             field(name("errand_fulfillment_config", "change_reason"), String.class);
     private static final Field<byte[]> CREATED_BY =
@@ -83,8 +96,8 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, VERSION, STATUS, PICKUP_REQ, PICKUP_MIN, PICKUP_MAX,
             DELIVERY_REQ, DELIVERY_MIN, DELIVERY_MAX, PHONE_MINUTES, AUTO_HOURS, RECEIPT_MAX, EVIDENCE_RETENTION,
-            POST_SALE_DAYS, RISK_EXEMPT, CHANGE_REASON, CREATED_BY, APPROVED_BY, CHECKSUM, CREATED_AT,
-            PUBLISHED_AT, UPDATED_AT, ROW_VERSION};
+            POST_SALE_DAYS, RISK_EXEMPT, MIN_FEE, MAX_FEE, QUOTE_BASE_FEE, QUOTE_PER_KM_FEE, URGE_COOLDOWN, EFFECTIVE_AT,
+            CHANGE_REASON, CREATED_BY, APPROVED_BY, CHECKSUM, CREATED_AT, PUBLISHED_AT, UPDATED_AT, ROW_VERSION};
 
     private final DSLContext dsl;
 
@@ -112,6 +125,12 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
                 .set(EVIDENCE_RETENTION, row.evidenceRetentionDays())
                 .set(POST_SALE_DAYS, row.postSaleWindowDays())
                 .set(RISK_EXEMPT, row.riskExempt())
+                .set(MIN_FEE, row.minFeeMinor())
+                .set(MAX_FEE, row.maxFeeMinor())
+                .set(QUOTE_BASE_FEE, row.quoteBaseFeeMinor())
+                .set(QUOTE_PER_KM_FEE, row.quotePerKmFeeMinor())
+                .set(URGE_COOLDOWN, row.urgeCooldownMinutes())
+                .set(EFFECTIVE_AT, utc(row.effectiveAt()))
                 .set(CHANGE_REASON, row.changeReason())
                 .set(CREATED_BY, UuidBytes.toBytes(row.createdBy().uuid()))
                 .set(APPROVED_BY, row.approvedBy() == null ? null : UuidBytes.toBytes(row.approvedBy().uuid()))
@@ -129,6 +148,10 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
         return dsl.update(CONFIG)
                 .set(VERSION, next.version())
                 .set(STATUS, next.status().name())
+                // effective_at 必须随 CAS 落库：publish 把 DRAFT 行推进为 SCHEDULED 时，
+                // 生效时刻只在这条 UPDATE 里写——漏写会让待生效行以 NULL 落库，
+                // 行级不变量（SCHEDULED 必须携带生效时刻）随后把整块看板读成 400。
+                .set(EFFECTIVE_AT, utc(next.effectiveAt()))
                 .set(CHANGE_REASON, next.changeReason())
                 .set(APPROVED_BY, next.approvedBy() == null ? null : UuidBytes.toBytes(next.approvedBy().uuid()))
                 .set(PUBLISHED_AT, utc(next.publishedAt()))
@@ -161,11 +184,23 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
     }
 
     @Override
+    public List<ConfigRow> findDueScheduled(java.time.Instant now) {
+        return dsl.select(COLUMNS)
+                .from(CONFIG)
+                .where(STATUS.eq(ConfigStatus.SCHEDULED.name()))
+                .and(field(name("errand_fulfillment_config", "effective_at"), LocalDateTime.class)
+                        .le(utc(now)))
+                .orderBy(field(name("errand_fulfillment_config", "effective_at"), LocalDateTime.class).asc())
+                .limit(100)
+                .fetch(this::map);
+    }
+
+    @Override
     public List<ConfigRow> history(long tenantId, int limit) {
         return dsl.select(COLUMNS)
                 .from(CONFIG)
                 .where(TENANT_ID.eq(tenantId).and(STATUS.in(ConfigStatus.PUBLISHED.name(),
-                        ConfigStatus.SUPERSEDED.name())))
+                        ConfigStatus.SUPERSEDED.name(), ConfigStatus.SCHEDULED.name())))
                 .orderBy(VERSION.desc())
                 .limit(limit)
                 .fetch(this::map);
@@ -176,7 +211,8 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
         Integer max = dsl.select(max(field(name("errand_fulfillment_config", "version"), Integer.class)))
                 .from(CONFIG)
                 .where(TENANT_ID.eq(tenantId))
-                .and(STATUS.in(ConfigStatus.PUBLISHED.name(), ConfigStatus.SUPERSEDED.name()))
+                .and(STATUS.in(ConfigStatus.PUBLISHED.name(), ConfigStatus.SUPERSEDED.name(),
+                        ConfigStatus.SCHEDULED.name()))
                 .fetchOne(0, Integer.class);
         return max == null ? 0 : max;
     }
@@ -212,6 +248,12 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
                 requireColumn(row.get(EVIDENCE_RETENTION), "evidence_retention_days", "履约配置", configId),
                 requireColumn(row.get(POST_SALE_DAYS), "post_sale_window_days", "履约配置", configId),
                 Boolean.TRUE.equals(row.get(RISK_EXEMPT)),
+                requireColumn(row.get(MIN_FEE), "min_fee_minor", "履约配置", configId),
+                requireColumn(row.get(MAX_FEE), "max_fee_minor", "履约配置", configId),
+                instant(row.get(EFFECTIVE_AT)),
+                requireColumn(row.get(QUOTE_BASE_FEE), "quote_base_fee_minor", "履约配置", configId),
+                requireColumn(row.get(QUOTE_PER_KM_FEE), "quote_per_km_fee_minor", "履约配置", configId),
+                requireColumn(row.get(URGE_COOLDOWN), "urge_cooldown_minutes", "履约配置", configId),
                 row.get(CHANGE_REASON),
                 requireColumn(id(row.get(CREATED_BY)), "created_by", "履约配置", configId),
                 id(row.get(APPROVED_BY)),

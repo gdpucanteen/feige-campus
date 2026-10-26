@@ -9,7 +9,9 @@ import static com.feige.v2.infrastructure.db.content.ContentValues.instant;
 import static com.feige.v2.infrastructure.db.content.ContentValues.isDuplicateKey;
 import static com.feige.v2.infrastructure.db.content.ContentValues.pageOf;
 import static com.feige.v2.infrastructure.db.content.ContentValues.decodeCursor;
+import static com.feige.v2.infrastructure.db.content.ContentValues.decodeHotCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.decodePinnedCursor;
+import static com.feige.v2.infrastructure.db.content.ContentValues.encodeHotCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.encodePinnedCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.requireColumn;
 import static com.feige.v2.infrastructure.db.content.ContentValues.requireInstant;
@@ -165,6 +167,24 @@ public final class JooqContentRepository implements ContentRepository {
             REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, SCHEDULED_AT, PUBLISH_AT, SUBMITTED_AT,
             CREATED_AT, UPDATED_AT, DELETED_AT, DELETED_BY, VERSION, THREAD_ROOT_ID,
             REVIEW_DUE_AT, MACHINE_DECISION, MACHINE_SCANNED_AT, MACHINE_REASON, FEATURED_AT};
+
+    /**
+     * 热门流热度分表达式：与 {@code JooqContentEngagementQuery} 同公式
+     * （浏览 + 3×生效表态 + 5×在楼回复），只是在这里按候选行相关子查询整算——
+     * 搜索镜像的 {@code engagement_score} 是索引时点快照（编辑/策略重索引才刷新），
+     * 热门流用它会退化成时间序；三个子查询全部落在索引列（content_id/target_id）上。
+     */
+    private static final Field<Long> HOT_SCORE = field(
+            "((select count(*) from content_fact f where f.content_id = content.id and f.kind = 'VIEW')"
+                    + " + 3 * (select count(*) from content_reaction r where r.target_id = content.id"
+                    + " and r.target_type = 'CONTENT' and r.revoked_at is null)"
+                    + " + 5 * (select count(*) from content_comment c where c.content_id = content.id"
+                    + " and c.parent_id is not null and c.state = 'PUBLISHED'))", Long.class);
+
+    /** 热门窗口下界：近 14 天发布。content.published_at 是 UTC DATETIME(6)，库内 UTC_TIMESTAMP 直接可比；
+     *  窗口同时是性能护栏——候选行收窄到近期，热度表达式不必对全租户历史行逐行求值。 */
+    private static final Field<LocalDateTime> HOT_WINDOW_SINCE =
+            field("(UTC_TIMESTAMP() - INTERVAL 14 DAY)", LocalDateTime.class);
 
     private static final Field<byte[]> TOPIC_LINK_CONTENT =
             field(name("content_topic", "content_id"), byte[].class);
@@ -560,6 +580,43 @@ public final class JooqContentRepository implements ContentRepository {
                         : encodeCursor(query.tenantId(), query.scope(), record.id()));
         return new CursorPage<>(page.items().stream().map(Content::restore).toList(),
                 page.nextCursor(), page.hasMore());
+    }
+
+    @Override
+    public CursorPage<ContentRepository.ScoredContent> hotList(ContentListQuery query) {
+        if (query.scope() != ContentListQuery.Scope.HOT) {
+            throw new IllegalArgumentException("hotList 仅支持 HOT 作用域: " + query.scope());
+        }
+        List<Condition> conditions = new ArrayList<>();
+        conditions.add(TENANT_ID.eq(query.tenantId()));
+        // 与公共信息流同口径：SQL 层直接收窄 PUBLISHED——草稿/审核中/隐藏对公共读者永不开放。
+        conditions.add(STATE.eq(ContentStatus.PUBLISHED.name()));
+        conditions.add(PUBLISHED_AT.ge(HOT_WINDOW_SINCE));
+        if (query.kind() != null) {
+            conditions.add(KIND.eq(query.kind().name()));
+        }
+        if (query.cursor() != null) {
+            // (score, id) 复合 keyset：本页末行之后 = score 更小，或同 score 但 id 更早。
+            ContentValues.HotCursor cursor =
+                    decodeHotCursor(query.cursor(), query.tenantId(), query.scope());
+            conditions.add(HOT_SCORE.lt(cursor.score())
+                    .or(HOT_SCORE.eq(cursor.score()).and(ID.lt(bytes(cursor.id())))));
+        }
+        List<Record> rows = dsl.select(COLUMNS).select(HOT_SCORE).from(CONTENT)
+                .where(conditions)
+                .orderBy(HOT_SCORE.desc(), ID.desc())
+                .limit(query.limit() + 1L)
+                .fetch();
+        List<ContentRecord> records = hydrate(rows);
+        List<ContentRepository.ScoredContent> scored = new ArrayList<>(records.size());
+        for (int i = 0; i < records.size(); i++) {
+            Long score = rows.get(i).get(HOT_SCORE);
+            scored.add(new ContentRepository.ScoredContent(Content.restore(records.get(i)),
+                    score == null ? 0L : score));
+        }
+        CursorPage<ContentRepository.ScoredContent> page = pageOf(scored, query.limit(),
+                row -> encodeHotCursor(query.tenantId(), query.scope(), row.hotScore(), row.content().id()));
+        return page;
     }
 
     @Override

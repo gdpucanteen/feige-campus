@@ -171,6 +171,12 @@ public class V2PlatformConfiguration {
         return new JooqFeedbackTicketRepository(dsl, cipher);
     }
 
+    /** 客户端错误上报仓储（V120 client_error_report；只存不处理的可观测队列）。 */
+    @Bean
+    com.feige.v2.platform.port.ClientErrorReportRepository clientErrorReportRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqClientErrorReportRepository(dsl);
+    }
+
     @Bean
     PageTemplateRepository pageTemplateRepository(DSLContext dsl, AesGcmCipher cipher) {
         return new JooqPageTemplateRepository(dsl, cipher);
@@ -276,6 +282,52 @@ public class V2PlatformConfiguration {
     @Bean
     NotificationPreferenceGateway notificationPreferenceGateway(DSLContext dsl, AesGcmCipher cipher, Clock clock) {
         return new JooqNotificationPreferenceGateway(dsl, cipher, clock);
+    }
+
+    /**
+     * 通知渠道按 kind 的配置端口（V111 {@code notification_channel_config}，GLOBAL）：
+     * 订阅消息/服务号模板 ID、跳转路由模板、三路开关。读路径不缓存，管理端改完立即生效。
+     */
+    @Bean
+    com.feige.v2.platform.port.NotificationChannelConfigPort notificationChannelConfigPort(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqNotificationChannelConfigRepository(dsl);
+    }
+
+    /**
+     * 底部导航配置存储（V107 {@code nav_config} 单行）：管理端管控页的持久化半区。
+     */
+    @Bean
+    com.feige.v2.platform.operation.NavConfigStore navConfigStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqNavConfigRepository(dsl);
+    }
+
+    /**
+     * 底部导航配置服务（V107）：管理端保存即写库并失效本实例缓存，C 端接口
+     * （/api/v2/nav-config）由小程序启动拉取，两端各自回落本地默认。
+     */
+    @Bean
+    com.feige.v2.platform.operation.NavConfigService navConfigService(
+            com.feige.v2.platform.operation.NavConfigStore store, TimeProvider time) {
+        return new com.feige.v2.platform.operation.NavConfigService(store, time);
+    }
+
+    /**
+     * 协议/政策文档存储（V109 {@code agreement_document}，GLOBAL）：管理端改写、发布、下线
+     * 与 C 端公开读的持久化半区。
+     */
+    @Bean
+    com.feige.v2.platform.operation.AgreementStore agreementStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqAgreementDocumentRepository(dsl);
+    }
+
+    /**
+     * 协议/政策文档服务（V109）：状态机（DRAFT/PUBLISHED/OFFLINE）守门 + 校验。
+     * 审计由交付层控制器在动作成功后经 AdminAuditService 写入。
+     */
+    @Bean
+    com.feige.v2.platform.operation.AgreementService agreementService(
+            com.feige.v2.platform.operation.AgreementStore store, TimeProvider time) {
+        return new com.feige.v2.platform.operation.AgreementService(store, time);
     }
 
     /** 结算端口桥接：platform 只声明"投递一笔结算命令"，资金事实在 money 上下文落账。 */
@@ -386,13 +438,16 @@ public class V2PlatformConfiguration {
      * WS 通知扇出的<b>订阅侧</b>（fullaudit-20261006 D-FA-002）：与发布侧同开关——
      * 没有订阅者的发布等于把通知记成「已投递」却无人收到。每副本 pattern 订阅
      * {@code feige.v2.ws.notify.*}，收件人落在本副本连接表才推，其余副本静默忽略。
+     * 注入<b>具体类型</b>（IM 打磨 2026-10-24 R-1）：通知只做本地推送——
+     * {@code RealtimeDeliveryPort} 在 fanout 开启时是聊天扇出装饰器，经它投递会把通知
+     * 负载当聊天帧二次广播到聊天频道。
      */
     @Bean
     @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
             prefix = "feige.v2.notification.websocket", name = "enabled", havingValue = "true")
     org.springframework.data.redis.listener.RedisMessageListenerContainer redisWsNotifyListenerContainer(
             org.springframework.data.redis.connection.RedisConnectionFactory connectionFactory,
-            com.feige.v2.social.port.RealtimeDeliveryPort realtime) {
+            com.feige.v2.infrastructure.realtime.InMemoryRealtimeDelivery realtime) {
         org.springframework.data.redis.listener.RedisMessageListenerContainer container =
                 new org.springframework.data.redis.listener.RedisMessageListenerContainer();
         container.setConnectionFactory(connectionFactory);
@@ -450,6 +505,72 @@ public class V2PlatformConfiguration {
             prefix = "feige.v2.notification.push", name = "enabled", havingValue = "false", matchIfMissing = true)
     NotificationChannelGateway pushChannelGateway() {
         return new UnconfiguredNotificationChannelAdapter(NotificationDelivery.Channel.PUSH);
+    }
+
+    /**
+     * 微信小程序订阅消息渠道（E1 代码闭环）：模板 ID 从
+     * {@code feige.v2.notification.wechat.templates.*} 按 kind 读取。
+     *
+     * <p>enabled=true 时注册真适配器；未配置模板 ID 的 kind 在投递时抛非重试 ChannelException，
+     * 由编排层降级为仅站内信——不伪装成功，不阻塞启动（模板申请是产品侧外部动作，
+     * 可灰度：先申请一个模板接一个事件，其余 kind 继续走站内信）。
+     *
+     * <p>openid 从 {@link com.feige.v2.identity.port.WechatBindingRepository} 查；
+     * access_token 复用 {@link com.feige.v2.infrastructure.identity.WxOfficialWechatGateway}
+     * （同小程序 appid/secret）。
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.wechat", name = "enabled", havingValue = "true")
+    NotificationChannelGateway wechatSubscribeChannelGateway(
+            V2AdapterConfiguration.V2ExternalProperties props,
+            com.feige.v2.infrastructure.observability.AdapterMetrics metrics,
+            com.feige.v2.infrastructure.identity.WxOfficialWechatGateway wechatGateway,
+            com.feige.v2.identity.port.WechatBindingRepository bindings,
+            com.feige.v2.platform.port.NotificationChannelConfigPort channelConfig) {
+        V2AdapterConfiguration.V2ExternalProperties.Wechat wechat = props.notification().wechat();
+        log.info("微信订阅消息渠道启用：已配置模板 {} 个（DB 渠道配置优先）", wechat.templates().size());
+        return new com.feige.v2.infrastructure.notify.WechatSubscribeMessageChannelAdapter(
+                new com.feige.v2.infrastructure.http.JdkHttpTransport(wechat.connectTimeout(), false),
+                wechatGateway, bindings, wechat.templates(), wechat.defaultPage(),
+                wechat.connectTimeout(), wechat.readTimeout(), metrics, channelConfig);
+    }
+
+    /**
+     * 微信服务号模板消息渠道（V111，{@code cgi-bin/message/template/send}）：
+     * 关注服务号后按模板长期下发，支持 miniprogram 跳转（pagepath = delivery.route）。
+     * 模板 ID 从 notification_channel_config.official_template_id 按 kind 读取；未配置 fail-closed。
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.wechat", name = "enabled", havingValue = "true")
+    NotificationChannelGateway wechatOfficialChannelGateway(
+            V2AdapterConfiguration.V2ExternalProperties props,
+            com.feige.v2.infrastructure.observability.AdapterMetrics metrics,
+            com.feige.v2.infrastructure.identity.WxOfficialWechatGateway wechatGateway,
+            com.feige.v2.identity.port.WechatBindingRepository bindings,
+            com.feige.v2.platform.port.NotificationChannelConfigPort channelConfig,
+            @Value("${feige.v2.identity.wechat.app-id:}") String miniprogramAppId) {
+        V2AdapterConfiguration.V2ExternalProperties.Wechat wechat = props.notification().wechat();
+        log.info("微信服务号模板消息渠道启用：模板 ID 由 notification_channel_config.official_template_id 配置");
+        return new com.feige.v2.infrastructure.notify.WechatOfficialTemplateChannelAdapter(
+                new com.feige.v2.infrastructure.http.JdkHttpTransport(wechat.connectTimeout(), false),
+                wechatGateway, bindings, channelConfig, miniprogramAppId,
+                wechat.connectTimeout(), wechat.readTimeout(), metrics);
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.wechat", name = "enabled", havingValue = "false", matchIfMissing = true)
+    NotificationChannelGateway wechatSubscribeChannelGatewayStub() {
+        return new UnconfiguredNotificationChannelAdapter(NotificationDelivery.Channel.WECHAT_SUBSCRIBE);
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.wechat", name = "enabled", havingValue = "false", matchIfMissing = true)
+    NotificationChannelGateway wechatOfficialChannelGatewayStub() {
+        return new UnconfiguredNotificationChannelAdapter(NotificationDelivery.Channel.WECHAT_OFFICIAL);
     }
 
     // ---------------------------------------------------------------- 应用服务
@@ -550,6 +671,15 @@ public class V2PlatformConfiguration {
     @Bean
     AdminAuditService adminAuditService(OperationAuditGateway audit, TimeProvider time) {
         return new AdminAuditService(audit, time);
+    }
+
+    /** 客户端错误上报服务（V120）：校验+软限流+脱敏落库；管理端浏览/标记已处理。 */
+    @Bean
+    com.feige.v2.platform.operation.ClientErrorReportService clientErrorReportService(
+            com.feige.v2.platform.port.ClientErrorReportRepository repository,
+            AdminAuditService audit,
+            TimeProvider time) {
+        return new com.feige.v2.platform.operation.ClientErrorReportService(repository, audit, time);
     }
 
     @Bean

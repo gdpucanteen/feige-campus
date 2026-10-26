@@ -66,7 +66,7 @@ class RedisWsNotifyIT {
     void deliverFansOutToSubscriber() throws Exception {
         NotificationDelivery delivery = new NotificationDelivery(PublicId.random(), 7L, PublicId.random(),
                 NotificationDelivery.Channel.WEBSOCKET, "assignment_due", "作业提醒", "高数作业今天截止",
-                false, null, null, "trace-ws-it", Instant.now());
+                null, false, null, null, "trace-ws-it", Instant.now());
         new RedisWsNotificationChannelAdapter(redis).deliver(delivery);
 
         byte[] payload = received.poll(10, TimeUnit.SECONDS);

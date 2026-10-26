@@ -86,6 +86,7 @@ public final class ContentCacheKeyFactory {
             case TOPIC -> "topic:" + query.topicId().value();
             case THREAD -> "thread:" + query.threadRootId().value();
             case REVIEW_QUEUE -> "review";
+            case HOT -> "hot";
         };
         return PREFIX + ":" + tenantId + ":" + policyVersion + ":" + classOf(viewer, tenantId)
                 + ":list:" + dimension + ":"

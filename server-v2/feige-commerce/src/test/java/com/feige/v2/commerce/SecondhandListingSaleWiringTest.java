@@ -117,7 +117,7 @@ class SecondhandListingSaleWiringTest {
         reservations.stock(listingId, 1);
         listings.insert(new SecondhandListing(listingId, TENANT, sellerId, "服务接线用例商品", "描述正文",
                 ConditionLevel.GOOD, PRICE, "books", List.of(), ContactPolicy.DM_ONLY, false,
-                SecondhandListing.State.ON_SALE, 0L, T0, T0, 1L, null));
+                SecondhandListing.State.ON_SALE, 0L, T0, T0, 1L, null, null, null));
     }
 
     private SecondhandListing.State state() {

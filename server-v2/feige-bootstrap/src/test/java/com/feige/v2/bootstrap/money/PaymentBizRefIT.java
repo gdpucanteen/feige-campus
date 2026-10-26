@@ -440,7 +440,7 @@ class PaymentBizRefIT {
                                      PublicId bizId) {
         return PaymentOrder.create(ids.next(), tenant, owner, wallet.accountId(), payee.accountId(),
                 merchantOf(tenant), PaymentChannel.WECHAT, Money.ofCnyMinor(2_000L), Duration.ofMinutes(30),
-                Instant.now(), "trace-v96", "SECONDHAND", bizId);
+                Instant.now(), "trace-v96", "SECONDHAND", bizId, null);
     }
 
     /** 真库之外的唯一替身：渠道是外部系统，这里只脚本化"受理"。 */

@@ -23,6 +23,7 @@ import com.feige.v2.social.port.CommentMediaPort;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.IdempotentCommandRepository;
+import com.feige.v2.social.port.SensitiveWordScanPort;
 import com.feige.v2.social.port.SocialActorQueryPort;
 
 /**
@@ -54,6 +55,27 @@ public final class CommentApplicationService {
     /** 业务指标端口：装配期由 bootstrap 在 compose 后注入。 */
     public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
         this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
+
+    // 可选（成长体系积分接线 2026-10-25）：评论成功 +2。默认 noop；bootstrap 注入吞异常适配器。
+    private volatile com.feige.v2.kernel.growth.GrowthEventPort growth =
+            com.feige.v2.kernel.growth.GrowthEventPort.NOOP;
+
+    /** 成长体系接线端口：装配期由 bootstrap 注入。 */
+    public void setGrowthEventPort(com.feige.v2.kernel.growth.GrowthEventPort growth) {
+        this.growth = growth == null ? com.feige.v2.kernel.growth.GrowthEventPort.NOOP : growth;
+    }
+
+    /**
+     * 可选（评论机审，2026-10-24 防注水）：本地敏感词扫描端口——与私信发送链（R-82）同一只
+     * {@code JooqSensitiveWordRepository} Bean、同一张 {@code sensitive_word} 表。装配不到
+     * （词表能力缺失）时跳过扫描，与内容链/私信链的降级语义一致：fail-safe 方向是"少过滤"，
+     * 绝不因词表缺失而无法评论。开关 {@code social.commentMachineReviewEnabled} 在设置中心。
+     */
+    private volatile SensitiveWordScanPort sensitiveWords;
+
+    public void setSensitiveWordScanPort(SensitiveWordScanPort sensitiveWords) {
+        this.sensitiveWords = sensitiveWords;
     }
 
     public CommentApplicationService(CommentRepository comments, ContentAccessQueryPort contentAccess,
@@ -222,6 +244,9 @@ public final class CommentApplicationService {
         if (replayed != null) {
             return replayed;
         }
+        // 防注水三闸（2026-10-24，全部在幂等占有之前、重放之后——重放必须无条件放行）：
+        requireCadence(ctx, verb);
+        requireMachineReview(ctx, body);
         idempotency.requireProceed(idempotency.start(scope, ctx.actorId(), action));
         // 配图闸（没有材料就不要惊动媒体子系统）：校验通过才允许引用进聚合；
         // 对象存储未装配且携带配图 → 拒绝式实现抛错（如实失败，不静默丢图）。
@@ -256,7 +281,89 @@ public final class CommentApplicationService {
         idempotency.complete(scope, comment.id().value());
         notifyAuthors(ctx, contentId, comment);
         metrics.commentCreate("success");
+        // 成长体系：评论/回复成功 +2。重放在 replayOf 早退，不会重复加分。
+        growth.awardPoints(ctx.actorId(), "COMMENT", "comment:" + comment.id().value());
         return view(comment, decision, author);
+    }
+
+    // ------------------------------------------------------------------ 防注水（2026-10-24）
+
+    /**
+     * 发表节奏闸：冷却间隔 + 每日总量，阈值全部来自设置中心（{@code social.commentIntervalSeconds} /
+     * {@code social.commentDailyLimit}），0 = 对应闸关闭。设置热生效（供给器每次现读）。
+     *
+     * <p>口径：两条闸都以<b>真实发言行</b>计（含已删/被折叠行）——"发一条删一条"和"发一条被折叠一条"
+     * 都不能洗掉节奏事实，否则注水者只要配一个自动删评脚本就能绕过。重放在闸之前：弱网重试不因
+     * 冷却被误拒（同一幂等键永远返回首次结果）。
+     */
+    private void requireCadence(SocialCommandContext ctx, ContentInteractionVerb verb) {
+        SocialOperationSettings current = settings.get();
+        java.time.Instant now = time.now();
+        if (current.commentIntervalSeconds() > 0) {
+            java.time.Instant last = comments.lastAuthoredAt(ctx.tenantId(), ctx.actorId()).orElse(null);
+            if (last != null) {
+                long elapsed = java.time.Duration.between(last, now).getSeconds();
+                if (elapsed < current.commentIntervalSeconds()) {
+                    throw new V2Exception(ErrorCode.RATE_LIMITED, (verb == ContentInteractionVerb.REPLY
+                            ? "回复太快了，请休息 " : "评论太快了，请休息 ")
+                            + (current.commentIntervalSeconds() - elapsed) + " 秒再发表");
+                }
+            }
+        }
+        if (current.commentDailyLimit() > 0) {
+            java.time.Instant dayStart = now.truncatedTo(java.time.temporal.ChronoUnit.DAYS);
+            long authoredToday = comments.countAuthoredSince(ctx.tenantId(), ctx.actorId(), dayStart);
+            if (authoredToday >= current.commentDailyLimit()) {
+                throw new V2Exception(ErrorCode.RATE_LIMITED,
+                        "今日评论数已达上限（" + current.commentDailyLimit() + " 条），明天再来吧");
+            }
+        }
+    }
+
+    /**
+     * 评论机审闸（开关 {@code social.commentMachineReviewEnabled}）：本地敏感词命中即拒
+     * （{@code COMMENT_REJECTED}），不落库、不通知、不产生折叠行。词表端口缺席 = 跳过
+     * （与内容链/私信链同语义）。微信 msg_sec_check 对评论暂不接入——它需要作者 openid
+     * 的逐次 RTT，评论高频路径不上；本地词表 + 举报折叠已覆盖主治理面。
+     */
+    private void requireMachineReview(SocialCommandContext ctx, String body) {
+        if (body == null || body.isBlank() || settings.get().commentMachineReviewEnabled() != 1) {
+            return;
+        }
+        SensitiveWordScanPort words = this.sensitiveWords;
+        if (words == null) {
+            return;
+        }
+        if (words.firstHit(ctx.tenantId(), body).isPresent()) {
+            metrics.commentCreate("machine_rejected");
+            throw new V2Exception(ErrorCode.COMMENT_REJECTED, "评论内容未通过安全审核，请修改后再发表");
+        }
+    }
+
+    // ------------------------------------------------------------------ 治理视角（管理端，2026-10-24）
+
+    /**
+     * 管理端按内容取评论（治理视角）：<b>不过滤状态</b>、正文给原文（{@code persistedBodyForStorage()}，
+     * 含被删/被折叠楼层的原始文本，供取证）、作者给真实 ID + 匿名标志（治理侧不重演读者脱敏，
+     * 与"管理员揭示匿名真实身份"同一治理口径）。租户谓词由仓储实现强制。
+     */
+    public CursorPage<AdminCommentView> adminThread(long tenantId, PublicId contentId, String cursor, int limit) {
+        CursorPage<Comment> page = comments.adminPageOfContent(tenantId, contentId, cursor,
+                settings.get().clamp(limit, settings.get().commentPageSize()));
+        List<AdminCommentView> views = page.items().stream().map(AdminCommentView::of).toList();
+        return new CursorPage<>(views, page.nextCursor(), page.hasMore());
+    }
+
+    /** 管理端评论行（契约 {@code AdminCommentView}）：status 是原文状态词，前端负责翻中文。 */
+    public record AdminCommentView(PublicId commentId, PublicId contentId, PublicId parentId, PublicId rootId,
+                                   String body, PublicId authorId, boolean anonymous, String status,
+                                   int replyCount, java.time.Instant createdAt) {
+
+        static AdminCommentView of(Comment comment) {
+            return new AdminCommentView(comment.id(), comment.contentId(), comment.parentId(), comment.rootId(),
+                    comment.persistedBodyForStorage(), comment.authorId(), comment.anonymous(),
+                    comment.status().name(), comment.replyCount(), comment.createdAt());
+        }
     }
 
     // ------------------------------------------------------------------ 读取

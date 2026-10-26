@@ -100,7 +100,10 @@ public final class JooqForumSettingRepository implements ForumSettingStore {
         try {
             JsonNode root = MAPPER.readTree(json);
             Map<String, Object> values = new LinkedHashMap<>();
-            root.properties().forEach(field -> values.put(field.getKey(), field.getValue().asLong()));
+            // 注册表同时有 int 与 string 两类键（CSV 档位/模板）：一律 asLong() 会把字符串读成 0，
+            // 存回来时再被当成非法档位。按 JSON 实际类型还原。
+            root.properties().forEach(field -> values.put(field.getKey(),
+                    field.getValue().isNumber() ? field.getValue().asLong() : field.getValue().asText()));
             return values;
         } catch (Exception ex) {
             throw ErrorCode.INTERNAL_ERROR.of("forum_setting.settings_json 解析失败：" + ex.getMessage());
@@ -109,9 +112,18 @@ public final class JooqForumSettingRepository implements ForumSettingStore {
 
     private String toJson(Map<String, Object> values) {
         ObjectNode root = MAPPER.createObjectNode();
+        // string 类键（reaction.publicKinds / reaction.primaryKind 等）不能强转 Number：
+        // 首次保存会带着注册表默认值一起序列化，强转直接 500，设置中心第一次保存就废。
         values.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey())
-                .forEach(entry -> root.put(entry.getKey(), ((Number) entry.getValue()).longValue()));
+                .forEach(entry -> {
+                    Object value = entry.getValue();
+                    if (value instanceof Number number) {
+                        root.put(entry.getKey(), number.longValue());
+                    } else {
+                        root.put(entry.getKey(), value == null ? "" : String.valueOf(value));
+                    }
+                });
         try {
             return MAPPER.writeValueAsString(root);
         } catch (Exception ex) {

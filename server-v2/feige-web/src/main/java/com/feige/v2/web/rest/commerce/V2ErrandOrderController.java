@@ -96,6 +96,7 @@ public class V2ErrandOrderController {
     private final WalletApplicationService wallets;
     private final LedgerApplicationService ledger;
     private final com.feige.v2.content.port.AuthorQueryPort authors;
+    private final com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport;
 
     public V2ErrandOrderController(ErrandApplicationService errands,
                                    ErrandEvidenceService evidence,
@@ -105,7 +106,8 @@ public class V2ErrandOrderController {
                                    PaymentApplicationService payments,
                                    WalletApplicationService wallets,
                                    LedgerApplicationService ledger,
-                                   com.feige.v2.content.port.AuthorQueryPort authors) {
+                                   com.feige.v2.content.port.AuthorQueryPort authors,
+                                   com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.locations = Objects.requireNonNull(locations, "locations");
@@ -115,6 +117,7 @@ public class V2ErrandOrderController {
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.authors = Objects.requireNonNull(authors, "authors");
+        this.channelSupport = Objects.requireNonNull(channelSupport, "channelSupport");
     }
 
     // ------------------------------------------------------------------ 列表
@@ -166,13 +169,18 @@ public class V2ErrandOrderController {
         IdempotencyKey key = requireIdempotencyKey(request);
         ErrandFulfillmentPolicy policy = fulfillmentConfigs.publishedPolicy(actor.tenantId())
                 .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略，暂不能发单"));
+        // 费用闸门与策略同源同行（V98）：起送价/上限来自本校当前发布配置，不再用平台常量。
+        ErrandFulfillmentConfigService.FeeBounds feeBounds = fulfillmentConfigs
+                .publishedFeeBounds(actor.tenantId())
+                .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略，暂不能发单"));
         ErrandOrder placed = errands.placeOrder(new PlaceErrandOrder(actor.tenantId(), body.campusId(),
                 body.requiredRiderTier() == null ? 1 : body.requiredRiderTier(),
                 body.distanceMeters() == null ? 0 : body.distanceMeters(),
                 body.serviceWindowStart(), body.serviceWindowEnd(),
                 body.pickUpPoint().trim(), body.deliverToPoint().trim(),
                 requireItemType(body.itemType()), body.itemDescription(), body.itemValueMinor(),
-                Money.ofMinor(body.feeAmountMinor(), body.currency()), policy, TraceIdFilter.of(request)), actor, key);
+                Money.ofMinor(body.feeAmountMinor(), body.currency()), policy, TraceIdFilter.of(request),
+                feeBounds.minFeeMinor(), feeBounds.maxFeeMinor()), actor, key);
         return viewOf(placed);
     }
 
@@ -211,16 +219,20 @@ public class V2ErrandOrderController {
             throw ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("订单当前不可支付: " + order.orderState()
                     + "（仅待支付的订单可以发起）");
         }
-        String merchantId = payments.merchantIdOf(actor.tenantId(), PaymentChannel.WECHAT);
+        // 收单渠道按租户解析（学校收款账号可挂天阙收单），付款人 openid 缺绑定即拒绝建单。
+        com.feige.v2.money.domain.payment.PaymentChannel channel =
+                channelSupport.channelOf(actor.tenantId(), com.feige.v2.money.domain.payment.PaymentChannel.WECHAT);
+        String merchantId = payments.merchantIdOf(actor.tenantId(), channel);
+        String payerOpenid = channelSupport.payerOpenidOf(actor.tenantId(), actor.actorId());
         Money amount = order.fee();
         LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId())
                 .orElseGet(() -> wallets.openWalletAccount(actor.tenantId(), actor.actorId(), amount.currency()));
         LedgerAccount escrow = escrowAccountOf(actor.tenantId(), amount.currency());
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
                 new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),
-                        wallet.accountId(), escrow.accountId(), merchantId, PaymentChannel.WECHAT, amount,
+                        wallet.accountId(), escrow.accountId(), merchantId, channel, amount,
                         com.feige.v2.contracts.money.PaymentBizType.ERRAND.name(), order.orderId(), key,
-                        TraceIdFilter.of(request)));
+                        TraceIdFilter.of(request), payerOpenid));
         return com.feige.v2.web.rest.money.V2PaymentController.viewOf(
                 payments.findForTenant(actor.tenantId(), created.paymentOrderId()));
     }

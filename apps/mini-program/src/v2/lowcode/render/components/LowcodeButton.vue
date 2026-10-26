@@ -2,6 +2,7 @@
   <view
     class="lowcode-button"
     :class="[`lowcode-button--${tone}`, `lowcode-button--${size}`, { 'lowcode-button--disabled': disabled }]"
+    :style="overrideStyle"
     hover-class="lowcode-button--hover"
     :hover-stay-time="60"
     aria-role="button"
@@ -17,18 +18,37 @@
  * 按钮：按压后向上抛 press(actionId)；actionId 由分发器按 node.events 供给。
  * disabled 时不抛事件也不产生按压反馈（hover-class 仍会触发，但样式类被 disabled 覆盖）。
  * 注意 @tap.stop：防止冒泡到 LowcodeNode root 造成重复 action。
+ *
+ * 节点级文字样式透传：编辑器在 node.style 里改的字号/字重/颜色/对齐，
+ * 以行内样式覆盖本组件的 class 默认值（行内 > class），否则 primary 按钮的
+ * color:#fff 与 .lowcode-button 的固定字号会吃掉编辑器的设置——改了看不见。
  */
+import { computed, type CSSProperties } from 'vue'
+
 const props = defineProps<{
   label: string
   size: string
   tone: string
   disabled?: boolean
   actionId?: string
+  fontSize?: number
+  fontWeight?: string
+  textColor?: string
+  textAlign?: string
 }>()
 
 const emit = defineEmits<{
   (e: 'press', actionId: string): void
 }>()
+
+const overrideStyle = computed<CSSProperties>(() => {
+  const style: CSSProperties = {}
+  if (props.fontSize !== undefined) style.fontSize = `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))`
+  if (props.fontWeight) style.fontWeight = props.fontWeight
+  if (props.textColor) style.color = props.textColor
+  if (props.textAlign) style.textAlign = props.textAlign as CSSProperties['textAlign']
+  return style
+})
 
 function onPress(): void {
   if (props.disabled) return

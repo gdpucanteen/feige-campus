@@ -151,6 +151,8 @@
 
       <!-- ── 底部固定保存栏 ────────────────────────────────────── -->
       <div class="v2-security-policy__save-bar">
+        <el-input v-model="mfaCode" class="v2-security-policy__mfa" maxlength="16"
+                  :placeholder="t('admin.v2.users.otpPlaceholder')" />
         <el-button type="primary" :loading="saving" :disabled="!hasDirty || loading || loadError !== ''" @click="onSave">
           {{ t('admin.v2.security.policy.saveButton') }}
         </el-button>
@@ -222,6 +224,8 @@ const FORM_KEY_MAP: Record<keyof PolicyForm, string> = {
 
 const loading = ref(false)
 const saving = ref(false)
+/** 安全策略/白名单属高风险动作：MFA 码走 X-MFA-Code 头。 */
+const mfaCode = ref('')
 /** 策略加载失败原因：非空时整页进入错误态，保存按钮不可用。 */
 const loadError = ref('')
 // 初值对齐服务端默认（SecurityPolicyDefaults.defaults()）：只在成功加载前占位，GET 失败时不会渲染成表单。
@@ -345,7 +349,7 @@ async function onSave(): Promise<void> {
   if (Object.keys(values).length === 0) return
   saving.value = true
   try {
-    await updateSecurityPolicy({ values })
+    await updateSecurityPolicy({ values }, mfaCode.value)
     baselinePolicy.value = snapshotPolicy()
     baselineThresholds.value = snapshotThresholds()
     ElMessage.success(t('admin.v2.security.policy.saveSuccess'))
@@ -386,7 +390,7 @@ async function onAddIp(): Promise<void> {
   if (cidr === '') return
   addingIp.value = true
   try {
-    await createSecurityIpWhitelistEntry({ cidr, note: newNote.value.trim() })
+    await createSecurityIpWhitelistEntry({ cidr, note: newNote.value.trim() }, mfaCode.value)
     ElMessage.success(t('admin.v2.security.policy.addSuccess'))
     newCidr.value = ''
     newNote.value = ''
@@ -411,7 +415,7 @@ async function onDeleteIp(row: SecurityIpWhitelistEntry): Promise<void> {
   if (deletingIp.value !== null) return
   deletingIp.value = row.id
   try {
-    await deleteSecurityIpWhitelistEntry(row.id)
+    await deleteSecurityIpWhitelistEntry(row.id, mfaCode.value)
     ElMessage.success(t('admin.v2.security.policy.deleteSuccess'))
     await loadIpWhitelist()
   } catch (cause) {

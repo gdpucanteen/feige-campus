@@ -13,7 +13,16 @@ import com.feige.v2.kernel.error.ErrorCode;
  */
 public record ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,
                                          Duration listCacheTtl, int searchExcerptCodePoints,
-                                         Duration defaultShareTtl, int commentPageSize) {
+                                         Duration defaultShareTtl, int commentPageSize,
+                                         int machineReviewEnabled) {
+
+    /** 兼容旧七参构造（既有测试/调用方）：微信机审开关按出厂默认"开"补齐。 */
+    public ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,
+                                      Duration listCacheTtl, int searchExcerptCodePoints,
+                                      Duration defaultShareTtl, int commentPageSize) {
+        this(defaultPageSize, maxPageSize, cacheTtl, listCacheTtl, searchExcerptCodePoints,
+                defaultShareTtl, commentPageSize, 1);
+    }
 
     public ContentPolicyConfiguration {
         Objects.requireNonNull(cacheTtl, "cacheTtl");
@@ -31,11 +40,14 @@ public record ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, D
         if (cacheTtl.isZero() || cacheTtl.isNegative() || listCacheTtl.isZero() || listCacheTtl.isNegative()) {
             throw ErrorCode.VALIDATION_FAILED.of("缓存 TTL 必须为正");
         }
+        if (machineReviewEnabled != 0 && machineReviewEnabled != 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("发帖机审开关只能取 0 或 1");
+        }
     }
 
     public static ContentPolicyConfiguration productionDefaults() {
         return new ContentPolicyConfiguration(20, 50, Duration.ofMinutes(5), Duration.ofMinutes(2),
-                120, Duration.ofDays(7), 20);
+                120, Duration.ofDays(7), 20, 1);
     }
 
     public int clampPageSize(int requested) {

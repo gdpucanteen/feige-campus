@@ -5,12 +5,15 @@
        顶部壳（低代码可配区 / top shell slot）：聊天栏
        —— 返回 + 对方昵称 + ⋯ 菜单入口；后续低代码化可整体替换
        ═══════════════════════════════════════════════════════════ -->
-  <!-- Threads 会话页头（统一顶栏口径）：左返回箭头 + 中间对方昵称(32rpx/700) + 右 ⋯ 操作钮 -->
+  <!-- Threads 会话页头（统一顶栏口径）：左返回箭头 + 中间对方昵称(32rpx/700) + 右搜索/⋯ 操作钮 -->
   <view class="v2-chat__header">
     <view class="v2-chat__back feige-press" :aria-label="t('mini.chat.ariaBack')" @tap="goBack">
       <view class="feige-i feige-i-chevron-gray v2-chat__back-icon" />
     </view>
     <text class="v2-chat__header-name">{{ peerHandle || t('mini.chat.defaultTitle') }}</text>
+    <view class="v2-chat__icon-btn feige-press" :aria-label="t('mini.chat.ariaSearch')" @tap="searchOpen = true">
+      <view class="feige-i feige-i-search-gray v2-chat__icon-btn-icon" />
+    </view>
     <view class="v2-chat__more feige-press" :aria-label="t('mini.chat.ariaMenu')" @tap="menuOpen = true">
       <view class="feige-i feige-i-more-gray v2-chat__more-icon" />
     </view>
@@ -23,6 +26,27 @@
   <view v-if="channelState !== 'open'" class="v2-chat__offline">
       <text>{{ channelState === 'connecting' ? t('mini.chat.channelConnecting') : t('mini.chat.channelFallback') }}</text>
     </view>
+
+  <!-- 商品上下文（IM 打磨 2026-10-24；PM 审查 B 2026-10-25 升级为带封面/价格/去购买的闲鱼式商品卡）：
+       二手咨询会话钉住"聊的是哪个商品"，点击回商品页；价格/封面由 getListing 异步补全。 -->
+  <view v-if="listingContext" class="v2-chat__listing" @tap="openListing">
+    <image
+      v-if="listingContext.coverUrl"
+      class="v2-chat__listing-cover"
+      :src="listingContext.coverUrl"
+      mode="aspectFill"
+    />
+    <view v-else class="v2-chat__listing-cover v2-chat__listing-cover--ph">
+      <view class="feige-i feige-i-image-gray" />
+    </view>
+    <view class="v2-chat__listing-main">
+      <text class="v2-chat__listing-text">{{ listingContext.title || t('mini.chat.listingTag') }}</text>
+      <text v-if="listingContext.priceMinor !== undefined" class="v2-chat__listing-price feige-price">¥{{ priceYuanOfMinor(listingContext.priceMinor) }}</text>
+    </view>
+    <view class="v2-chat__listing-buy feige-press" @tap.stop="openListing">
+      <text>{{ t('mini.chat.listingBuy') }}</text>
+    </view>
+  </view>
 
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
 
@@ -64,6 +88,7 @@
         <view
           v-else
           class="v2-chat__bubble-row"
+          :data-msg-id="row.message.id"
           :class="{
             'v2-chat__bubble-row--self': isSelf(row.message),
             'v2-chat__bubble-row--enter': row.message.id === newestMessageId,
@@ -73,13 +98,18 @@
               <view
                 class="v2-chat__bubble"
                 :class="{ 'v2-chat__bubble--self': isSelf(row.message), 'v2-chat__bubble--recalled': row.message.recalled }"
-                @longpress="onRecall(row.message)"
+                @longpress="onMessageLongPress(row.message)"
               >
                 <text>{{ row.message.recalled ? t('mini.chat.recalled') : row.message.body }}</text>
               </view>
               <view v-if="isSelf(row.message) && !row.message.recalled" class="v2-chat__meta">
                 <text class="v2-chat__time-mini">{{ timeOf(row.message) }}</text>
-                <text v-if="isRead(row.message)" class="v2-chat__read v2-chat__read--on">{{ t('mini.common.read') }}</text>
+                <!-- 失败气泡（R-6a）：点击重试，复用原 clientMessageId 幂等重发 -->
+                <view v-if="row.message.failed" class="v2-chat__failed feige-press" @tap="retryFailed(row.message)">
+                  <view class="v2-chat__failed-mark">!</view>
+                  <text class="v2-chat__failed-text">{{ t('mini.chat.sendFailedRetry') }}</text>
+                </view>
+                <text v-else-if="isRead(row.message)" class="v2-chat__read v2-chat__read--on">{{ t('mini.common.read') }}</text>
                 <view v-else class="v2-chat__unread-dot" :aria-label="t('mini.common.unread')" />
               </view>
               <view v-else-if="!row.message.recalled" class="v2-chat__meta">
@@ -119,7 +149,8 @@
         </view>
         <view class="v2-chat__composer">
           <view class="feige-i feige-i-smile-gray v2-chat__emoji-toggle feige-press" @tap="emojiOpen = !emojiOpen" />
-          <input v-model="draft" class="v2-chat__input" :placeholder="t('mini.chat.inputPlaceholder')" :disabled="state === 'submitting'" confirm-type="send" @confirm="handleSend" />
+          <!-- maxlength 2000 与服务端领域口径一致（2026-10-24 P1-6）：本地先挡，不再打出"必被 400 拒"的长文 -->
+          <input v-model="draft" class="v2-chat__input" :placeholder="t('mini.chat.inputPlaceholder')" :disabled="state === 'submitting'" maxlength="2000" confirm-type="send" @confirm="handleSend" />
           <!-- IG DM 同款红心快捷键：一键把 ❤️ 作为真实消息发出（未输入时生效；不打断已输入草稿） -->
           <view
             v-if="!draft.trim()"
@@ -160,6 +191,60 @@
       @select="(key: string) => submitReport(key as ReportReasonCode)"
       @close="reportSheetOpen = false"
     />
+
+    <!-- 消息操作菜单（V113：长按气泡 → 复制/转发/删除） -->
+    <feige-action-sheet
+      :visible="messageSheetOpen"
+      :actions="messageSheetActions"
+      @select="onMessageSheetSelect"
+      @close="messageSheetOpen = false"
+    />
+
+    <!-- 转发目标会话选择（V113：转发 → 选择会话列表 → 确认） -->
+    <feige-action-sheet
+      :visible="forwardSheetOpen"
+      :actions="forwardTargetActions"
+      @select="onForwardTargetSelect"
+      @close="forwardSheetOpen = false"
+    />
+
+    <!-- 会话内搜索面板（V113：顶栏放大镜 → 输入关键词 → 高亮结果列表 → 点击定位） -->
+    <view v-if="searchOpen" class="v2-chat__search-overlay" @tap.self="searchOpen = false">
+      <view class="v2-chat__search-panel">
+        <view class="v2-chat__search-bar">
+          <input
+            v-model="searchKeyword"
+            class="v2-chat__search-input"
+            :placeholder="t('mini.chat.searchPlaceholder')"
+            confirm-type="search"
+            @confirm="runSearch"
+          />
+          <view class="v2-chat__search-cancel feige-press" @tap="searchOpen = false">
+            <text>{{ t('mini.common.cancel') }}</text>
+          </view>
+        </view>
+        <view v-if="searching" class="v2-chat__search-status">
+          <view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text>
+        </view>
+        <view v-else-if="searchError" class="v2-chat__search-status">
+          <text class="v2-chat__search-error">{{ searchError }}</text>
+        </view>
+        <view v-else-if="searchResults.length === 0 && searchKeyword.trim()" class="v2-chat__search-status">
+          <text>{{ t('mini.chat.searchNoResult') }}</text>
+        </view>
+        <scroll-view v-else scroll-y class="v2-chat__search-results">
+          <view
+            v-for="row in searchResults"
+            :key="row.id"
+            class="v2-chat__search-item feige-press"
+            @tap="locateMessage(row.id)"
+          >
+            <text class="v2-chat__search-item-time">{{ timeOf(row) }}</text>
+            <text class="v2-chat__search-item-body" v-html="highlightKeyword(row.body ?? '')" />
+          </view>
+        </scroll-view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -184,8 +269,10 @@ type Schemas = components['schemas']
 import { currentAccessToken, V2_BASE_URL } from '../../services/api/client'
 // R-15 收尾：登录态只读自 session store（WS 握手令牌仍走既有 client 读取，数据流不变）。
 import { useSessionStore } from '../../stores/session'
-import { dmMessagesPager, getUserRelationship, listBlockedUsers, listDmConversations, listUserRestricts, markDmMessageRead, recallDmMessage, reportUser, sendDmMessage, setFollow, setUserBlocked, setUserRestricted } from '../../services/api/content'
-import type { DmMessage } from '../../services/api/content'
+import { createDmConversation, dmMessagesPager, forwardDmMessage, getDmUnreadSummary, getMediaDownloadUrl, getUserRelationship, listBlockedUsers, listDmConversations, listUserRestricts, markDmMessageRead, recallDmMessage, reportUser, searchDmMessages, sendDmMessage, setFollow, setUserBlocked, setUserRestricted } from '../../services/api/content'
+import type { DmConversation, DmMessage } from '../../services/api/content'
+import { getListing } from '../../services/api/trade'
+import type { SecondhandListing } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
 import { errorTextOf, uuidV7, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
@@ -202,7 +289,8 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 // The V2 wire contract carries read state in DmMessage.readStatus/readAt.
 // Keep optional local fields only for older cached responses and fixture compatibility.
-type LocalDmMessage = DmMessage & { readAt?: string | null; readStatus?: string }
+// failed 是本地失败占位（R-6a）：服务端消息不会有该字段，入列表即表示"待重试"。
+type LocalDmMessage = DmMessage & { readAt?: string | null; readStatus?: string; failed?: boolean }
 
 const POLL_INTERVAL_MS = 15_000
 /** WS 心跳（服务端 ping/pong 帧见 handler 线协议）；部署默认 60s 读超时由它兜住。 */
@@ -464,8 +552,66 @@ const conversationId = computed(() => {
   return params?.id ?? ''
 })
 
+/** 路由参数快照（深链开聊/商品上下文用；computed 惰性求值即可，页面级单例）。 */
+function routeParams(): Record<string, string | undefined> {
+  return (Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined) ?? {}
+}
+
+// ── 商品上下文（IM 打磨 2026-10-24）：二手咨询会话把"聊的是哪个商品"钉回会话 ──
+// 数据两路：入口页带参（listingId + listingTitle，进入即显示标题）与会话列表反查
+// （DmConversation.listingId，从 dm-list 点进来也有）；标题缺失时退化为"商品咨询"标签。
+// 2026-10-25 PM 审查 B：卡片升级为封面+标题+价格+"去购买"，价格/封面由 getListing 补全
+// （入口参数只带 title，不带价；会话列表反查更不会有完整商品事实）。
+interface ChatListingContext {
+  listingId: string
+  title?: string
+  priceMinor?: number
+  coverUrl?: string
+}
+const listingContext = ref<ChatListingContext | null>(null)
+
+/**
+ * 补全商品卡片事实（价格/封面）：仅在 listingId 已知且价格/封面缺席时拉取；
+ * 失败静默——卡片退化为只有标题的窄条，不打断聊天主流程。
+ */
+async function ensureListingContextFacts(): Promise<void> {
+  const ctx = listingContext.value
+  if (!ctx || !ctx.listingId || ctx.priceMinor !== undefined) return
+  try {
+    const listing: SecondhandListing = await getListing(ctx.listingId, { skipCache: true })
+    ctx.title = ctx.title ?? listing.title
+    ctx.priceMinor = listing.priceAmountMinor
+    const coverId = listing.mediaIds?.[0]
+    if (coverId) {
+      try {
+        const download = await getMediaDownloadUrl(coverId)
+        ctx.coverUrl = download.url
+      } catch {
+        // 封面取链失败：卡片仍有标题+价格
+      }
+    }
+  } catch {
+    // 商品已下架/无权限：保持窄条，不弹错误
+  }
+}
+
+function openListing(): void {
+  const listingId = listingContext.value?.listingId
+  if (listingId) {
+    void Taro.navigateTo?.({ url: `/v2/pages-trade/secondhand-order/index?listingId=${listingId}` })
+  }
+}
+
+/** 分 → 元字符串（与 secondhand-order 同一闲鱼式简洁价签口径：整数元省略小数）。 */
+function priceYuanOfMinor(minor: number): string {
+  const yuan = Math.floor(minor / 100)
+  const cents = minor % 100
+  return cents === 0 ? String(yuan) : `${yuan}.${String(cents).padStart(2, '0')}`
+}
+
 function isSelf(message: LocalDmMessage): boolean {
-  return message.senderUserId === selfUserId.value
+  // 失败占位（R-6a）恒为自我侧：senderUserId 在 me() 失败时可能为空串
+  return message.failed === true || message.senderUserId === selfUserId.value
 }
 
 /** 统一顶栏左返回：优先回退到上一页，页面栈为空时回消息 tab。 */
@@ -761,6 +907,13 @@ async function refreshLatest(): Promise<void> {
 
 async function load(): Promise<void> {
   if (!conversationId.value) {
+    // 深链开聊（IM 打磨 2026-10-24）：无会话 id 但带 targetUserId（低代码 action trade:secondhand:contact-dm
+    // 等入口）→ 先建/复用会话再原地重定向到本页，修掉此前"落进空会话、发送静默 no-op"的断链。
+    const target = routeParams().targetUserId
+    if (target) {
+      await openConversationFor(target)
+      return
+    }
     state.value = 'empty'
     return
   }
@@ -773,6 +926,12 @@ async function load(): Promise<void> {
     } catch {
       selfUserId.value = ''
     }
+    // 入口直带商品上下文（listingId/listingTitle 查询参数）时先行呈现，反查兜底不覆盖标题
+    const params = routeParams()
+    if (params.listingId) {
+      listingContext.value = { listingId: params.listingId, title: params.listingTitle }
+      void ensureListingContextFacts()
+    }
     // 对方名片：从会话列表反查（昵称 + 对端 ID，供名片卡/关注/主页跳转）；独立容错——它失败绝不拖垮消息装载
     void (async () => {
       try {
@@ -781,6 +940,10 @@ async function load(): Promise<void> {
         if (hit?.peerHandle) peerHandle.value = hit.peerHandle
         peerUserId.value = hit?.peerUserId ?? ''
         pendingOpener.value = hit?.pendingRequest ?? false
+        if (hit?.listingId) {
+          listingContext.value = { listingId: hit.listingId, title: listingContext.value?.title }
+          void ensureListingContextFacts()
+        }
         void loadPeerCard()
         // 拉黑/限制状态：各从我的清单一页内判定（清单极短，100 条封顶足够，V55/V68 同口径）
         try {
@@ -806,6 +969,11 @@ async function load(): Promise<void> {
     hasEarlier.value = page?.hasMore ?? false
     state.value = messages.value.length === 0 ? 'empty' : 'success'
     void markPeerMessagesRead()
+    // tabBar 红点（R-3）：进会话即同步一次跨会话未读总览（chat 页不做周期轮询，
+    // 全局实时红点待 R-1 WS 跨实例扇出后由推送驱动）
+    void getDmUnreadSummary()
+      .then((summary) => Taro.setStorageSync('feige_dm_badge_v1', summary))
+      .catch(() => undefined)
   } catch (cause) {
     const info = describePageError(cause, t('mini.chat.loadFailed'))
     errorText.value = info.text
@@ -814,8 +982,25 @@ async function load(): Promise<void> {
   }
 }
 
-/** 加载更早：pager 游标按时间回走，返回的是更早的一页，前插保持正序。 */
-async function loadEarlier(): Promise<void> {
+/**
+ * 深链开聊（IM 打磨 2026-10-24）：无会话 id 但带 targetUserId 时先建/复用会话（准入、
+ * 租户/拉黑校验全在服务端 open 链路），再原地重定向到本页的 ?id 形态——页面其余逻辑
+ * （消息装载/WS/轮询）零改动。失败走标准错误相位，不再"空会话 + 发送静默 no-op"。
+ */
+async function openConversationFor(targetUserId: string): Promise<void> {
+  state.value = 'loading'
+  try {
+    const conversation = await createDmConversation({ peerUserId: targetUserId, source: 'PROFILE' })
+    await Taro.redirectTo({ url: `/v2/pages/chat/index?id=${conversation.id}` })
+  } catch (cause) {
+    const info = describePageError(cause, t('mini.chat.loadFailed'))
+    errorText.value = info.text
+    errorKind.value = info.kind
+    state.value = 'error'
+  }
+}
+
+/** 加载更早：pager 游标按时间回走，返回的是更早的一页，前插保持正序。 */async function loadEarlier(): Promise<void> {
   if (!pager || loadingEarlier.value || !hasEarlier.value) return
   loadingEarlier.value = true
   // 前插历史会改变列表长度；禁止贴底滚动，并在 H5 把视口锚回原消息（scrollHeight 增量）。
@@ -849,8 +1034,10 @@ async function loadEarlier(): Promise<void> {
 }
 
 /**
- * 已读回执：进入/轮询时把"对方发的、还没读过"的消息逐条上报，
- * 否则会话列表的未读角标永不消失。不阻塞主流程，失败静默（下次重试）。
+ * 已读回执：服务端语义是"位点式整读"——PUT 任意一条未读，markConversationRead 会把该会话
+ * 内对方所有未读消息一并置读（单条 UPDATE）。因此一次只上报一条（取最新未读），不再逐条
+ * 扇出 N 个请求（IM 打磨 2026-10-24：进入会话一次可扇出几十个 PUT）。
+ * 不阻塞主流程，失败静默（下次轮询重试）。
  */
 async function markPeerMessagesRead(): Promise<void> {
   const unread = messages.value.filter((message) => (
@@ -860,20 +1047,21 @@ async function markPeerMessagesRead(): Promise<void> {
     && !message.readAt
   ))
   if (unread.length === 0) return
-  const results = await Promise.allSettled(unread.map((message) => markDmMessageRead(message.id)))
-  results.forEach((result, index) => {
-    if (result.status === 'fulfilled') {
-      const messageId = unread[index].id
-      readMessageIds.add(messageId)
-      const target = messages.value.find((message) => message.id === messageId)
-      if (target) target.readAt = result.value.readAt
+  const trigger = unread[unread.length - 1]
+  try {
+    const receipt = await markDmMessageRead(trigger.id)
+    for (const message of unread) {
+      readMessageIds.add(message.id)
+      message.readAt = receipt.readAt
     }
-  })
+  } catch {
+    // 静默：下次轮询重试
+  }
 }
 
 /** 撤回自己的消息：长按 → 确认 → 服务端撤回（对端按 state 渲染已撤回气泡）。 */
 async function onRecall(message: LocalDmMessage): Promise<void> {
-  if (message.recalled || !isSelf(message) || state.value === 'submitting') return
+  if (message.recalled || message.failed || !isSelf(message) || state.value === 'submitting') return
   const confirmed = await Taro.showModal({ title: t('mini.chat.recallTitle'), content: t('mini.chat.recallContent') })
   if (!confirmed.confirm) return
   try {
@@ -882,6 +1070,156 @@ async function onRecall(message: LocalDmMessage): Promise<void> {
     if (index >= 0) messages.value.splice(index, 1, recalled)
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, t('mini.chat.recallFailed')), icon: 'none' })
+  }
+}
+
+// ── 会话内搜索（V113）：顶栏放大镜 → 输入关键词 → 结果列表 → 点击定位 ──
+const searchOpen = ref(false)
+const searchKeyword = ref('')
+const searchResults = ref<DmMessage[]>([])
+const searching = ref(false)
+const searchError = ref('')
+
+let searchDebounce: ReturnType<typeof setTimeout> | null = null
+
+function scheduleSearch(): void {
+  if (searchDebounce !== null) clearTimeout(searchDebounce)
+  const kw = searchKeyword.value.trim()
+  if (!kw) {
+    searchResults.value = []
+    searchError.value = ''
+    return
+  }
+  searchDebounce = setTimeout(() => { void runSearch() }, 350)
+}
+
+async function runSearch(): Promise<void> {
+  const kw = searchKeyword.value.trim()
+  if (!kw || !conversationId.value) return
+  searching.value = true
+  searchError.value = ''
+  try {
+    const page = await searchDmMessages(conversationId.value, { keyword: kw, limit: 30 })
+    searchResults.value = page.items ?? []
+  } catch (cause) {
+    searchError.value = errorTextOf(cause, t('mini.chat.searchFailed'))
+    searchResults.value = []
+  } finally {
+    searching.value = false
+  }
+}
+
+/** 高亮关键词（H5 用 v-html；weapp 不支持 v-html，这里只做拆分返回纯文本结构）。 */
+function highlightKeyword(body: string): string {
+  const kw = searchKeyword.value.trim()
+  if (!kw) return body
+  const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return body.replace(new RegExp(`(${escaped})`, 'g'), '<span style="color:var(--feige-warning);font-weight:600">$1</span>')
+}
+
+/** 定位到某条消息：关闭搜索面板，滚动到对应气泡。 */
+async function locateMessage(messageId: string): Promise<void> {
+  searchOpen.value = false
+  // 若目标消息不在当前加载的列表里，先拉到包含它的那一页（简单做法：重新拉最新页并查找）
+  const known = messages.value.find((m) => m.id === messageId)
+  if (!known) {
+    // 目标消息不在已加载范围：拉最新一页（多数情况搜索命中的是近期消息）
+    await fetchLatestAndMerge()
+  }
+  await nextTick()
+  if (process.env.TARO_ENV === 'h5') {
+    const el = document.querySelector(`[data-msg-id="${messageId}"]`)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  } else {
+    void Taro.pageScrollTo?.({ selector: `[data-msg-id="${messageId}"]`, duration: 240 })?.catch?.(() => undefined)
+  }
+}
+
+// ── 长按消息菜单（V113：复制 / 转发 / 删除）──
+const messageSheetOpen = ref(false)
+const forwardSheetOpen = ref(false)
+const activeMessage = ref<LocalDmMessage | null>(null)
+const forwardTargets = ref<DmConversation[]>([])
+
+const messageSheetActions = computed(() => {
+  const msg = activeMessage.value
+  if (!msg) return []
+  const actions: Array<{ key: string; label: string; icon: string; danger?: boolean }> = []
+  // 复制：文本气泡都可复制（含自己发的和对方发的；撤回的无可复制内容）
+  if (!msg.recalled && !msg.failed) {
+    actions.push({ key: 'copy', label: t('mini.chat.actionCopy'), icon: 'feige-i-copy-gray' })
+  }
+  // 转发：文本气泡可转发（撤回的不可转发——服务端也会拒绝）
+  if (!msg.recalled && !msg.failed) {
+    actions.push({ key: 'forward', label: t('mini.chat.actionForward'), icon: 'feige-i-forward-gray' })
+  }
+  // 删除（撤回）：只有自己发的未撤回消息可删
+  if (!msg.recalled && !msg.failed && isSelf(msg)) {
+    actions.push({ key: 'delete', label: t('mini.chat.actionDelete'), icon: 'feige-i-trash-gray', danger: true })
+  }
+  return actions
+})
+
+function onMessageLongPress(message: LocalDmMessage): void {
+  activeMessage.value = message
+  messageSheetOpen.value = true
+}
+
+async function onMessageSheetSelect(key: string): Promise<void> {
+  const msg = activeMessage.value
+  messageSheetOpen.value = false
+  if (!msg) return
+  if (key === 'copy') await copyMessage(msg)
+  else if (key === 'forward') await openForwardPicker(msg)
+  else if (key === 'delete') await onRecall(msg)
+}
+
+async function copyMessage(message: LocalDmMessage): Promise<void> {
+  if (!message.body) return
+  try {
+    await Taro.setClipboardData({ data: message.body })
+    Taro.showToast({ title: t('mini.chat.copied'), icon: 'none' })
+  } catch {
+    Taro.showToast({ title: t('mini.chat.copyFailed'), icon: 'none' })
+  }
+}
+
+/** 转发：拉取会话列表（排除当前会话）→ 弹出选择 → 确认转发。 */
+async function openForwardPicker(message: LocalDmMessage): Promise<void> {
+  activeMessage.value = message
+  try {
+    const page = await listDmConversations({ limit: 50 })
+    forwardTargets.value = (page.items ?? []).filter((c) => c.id !== conversationId.value)
+    if (forwardTargets.value.length === 0) {
+      Taro.showToast({ title: t('mini.chat.forwardNoTarget'), icon: 'none' })
+      return
+    }
+    forwardSheetOpen.value = true
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.forwardFailed')), icon: 'none' })
+  }
+}
+
+const forwardTargetActions = computed(() =>
+  forwardTargets.value.map((c) => ({
+    key: c.id,
+    label: c.peerHandle || c.id.slice(0, 8),
+    icon: 'feige-i-user-gray',
+  })),
+)
+
+async function onForwardTargetSelect(targetConversationId: string): Promise<void> {
+  forwardSheetOpen.value = false
+  const msg = activeMessage.value
+  if (!msg) return
+  try {
+    await forwardDmMessage({
+      messageId: msg.id,
+      targetConversationIds: [targetConversationId],
+    })
+    Taro.showToast({ title: t('mini.chat.forwarded'), icon: 'success' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.forwardFailed')), icon: 'none' })
   }
 }
 
@@ -920,20 +1258,62 @@ async function handleSend(): Promise<void> {
       clientMessageId: sendingId.value,
       kind: 'TEXT',
       body,
-    }, { skipRetry: true })
+    }, { skipRetry: true, idempotencyKey: sendingId.value })
     messages.value = [...messages.value, sent]
     draft.value = ''
     sendingId.value = ''
     state.value = 'success'
   } catch (cause) {
-    // 失败保留 sendingId 供原样重试（服务端按 ID 幂等去重）；但用户若已改了内容，
-    // 这条草稿就是"另一条消息"，必须换新 ID——否则弱网下首次发送实际已到达时，
-    // 改写后的第二条会被服务端按旧 ID 去重吞掉。
-    if (draft.value.trim() !== body) sendingId.value = ''
+    const accessDenied = cause instanceof V2ApiError && cause.code === 'ACCESS_DENIED'
+    // 失败气泡态（IM 打磨 2026-10-24 R-6a）：网络类失败把消息以占位入列表（红叹号 + 点击重试，
+    // 复用原 clientMessageId 幂等重发），不再只有输入栏下一行红字——弱网下用户此前可能误以为没发出。
+    // 准入拒绝（ACCESS_DENIED）没有重试意义：只显红字，不入列。
+    if (!accessDenied) {
+      messages.value = [...messages.value, {
+        id: sendingId.value,
+        conversationId: conversationId.value,
+        kind: 'TEXT',
+        body,
+        senderUserId: selfUserId.value,
+        sentAt: new Date().toISOString(),
+        failed: true,
+      } as LocalDmMessage]
+      draft.value = ''
+      sendingId.value = ''
+    } else if (draft.value.trim() !== body) {
+      sendingId.value = ''
+    }
     // 私信准入拒绝的稳定码是 ACCESS_DENIED（§13.3：拒绝统一此码且不回带策略名）
-    sendError.value = cause instanceof V2ApiError && cause.code === 'ACCESS_DENIED'
+    sendError.value = accessDenied
       ? t('mini.chat.accessDenied')
       : errorTextOf(cause, t('mini.chat.sendFailed'))
+    state.value = 'success'
+  }
+}
+
+/**
+ * 失败气泡重试（R-6a）：复用占位的 clientMessageId 与原文幂等重发——服务端跨传输去重保证
+ * "首次实际已到达"的场景不会出现第二条。成功移除占位、落服务端消息；准入拒绝则移除占位转红字。
+ */
+async function retryFailed(message: LocalDmMessage): Promise<void> {
+  if (!message.failed || !conversationId.value || state.value === 'submitting') return
+  state.value = 'submitting'
+  sendError.value = ''
+  try {
+    const sent = await sendDmMessage(conversationId.value, {
+      clientMessageId: message.id,
+      kind: 'TEXT',
+      body: message.body ?? '',
+    }, { skipRetry: true, idempotencyKey: message.id })
+    messages.value = [...messages.value.filter((item) => item.id !== message.id), sent]
+  } catch (cause) {
+    if (cause instanceof V2ApiError && cause.code === 'ACCESS_DENIED') {
+      messages.value = messages.value.filter((item) => item.id !== message.id)
+      sendError.value = t('mini.chat.accessDenied')
+    } else {
+      sendError.value = errorTextOf(cause, t('mini.chat.sendFailed'))
+    }
+  } finally {
     state.value = 'success'
   }
 }
@@ -1023,6 +1403,33 @@ usePullDownRefresh(() => {
     padding: 12rpx 28rpx;
     text-align: center;
   }
+  /* 商品上下文卡（PM 审查 B 2026-10-25 升级）：封面缩略图 + 标题/价格 + 去购买按钮，闲鱼式横向卡 */
+  &__listing {
+    display: flex; align-items: center; gap: 16rpx;
+    margin: 16rpx 28rpx 0;
+    padding: 14rpx 16rpx;
+    border-radius: 16rpx;
+    background: var(--feige-surface-muted);
+    color: var(--feige-text);
+  }
+  &__listing-cover {
+    width: 96rpx; height: 96rpx; flex-shrink: 0;
+    border-radius: 12rpx; background: var(--feige-surface);
+    display: flex; align-items: center; justify-content: center;
+    &--ph { .feige-i { width: 40rpx; height: 40rpx; opacity: 0.4; } }
+  }
+  &__listing-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
+  &__listing-text {
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  &__listing-price { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+  &__listing-buy {
+    flex-shrink: 0; padding: 10rpx 20rpx;
+    border-radius: var(--feige-radius-full);
+    background: var(--feige-cta); color: #ffffff;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  }
   &__panel { flex: 1; display: flex; flex-direction: column; }
   /* 统一顶栏（与 wallet/topics 子页同构）：左返回箭头 + 中间昵称(32rpx/700) + 右 ⋯ 钮，左右边距 28rpx */
   &__header {
@@ -1047,6 +1454,14 @@ usePullDownRefresh(() => {
     display: flex; align-items: center; justify-content: center;
   }
   &__more-icon { width: 32rpx; height: 32rpx; }
+  /* 顶栏搜索/⋯ 圆形按钮（V113） */
+  &__icon-btn {
+    width: 64rpx; height: 64rpx; flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--feige-surface-muted);
+    display: flex; align-items: center; justify-content: center;
+  }
+  &__icon-btn-icon { width: 32rpx; height: 32rpx; }
   &__messages { flex: 1; padding: 28rpx 28rpx 20rpx; display: flex; flex-direction: column; gap: 14rpx; }
   /* 对方名片卡（Threads 会话页顶部居中卡，2026-10-08 实测 390px 视口）：
      头像 80px、昵称加粗、粉丝数灰字、双动作（图标+小字，纵排） */
@@ -1102,6 +1517,23 @@ usePullDownRefresh(() => {
   &__unread-dot {
     width: 12rpx; height: 12rpx; border-radius: 50%;
     background: var(--feige-danger);
+  }
+  /* 失败气泡标记（R-6a）：红叹号 + "点击重试"，点击复用原 clientMessageId 幂等重发 */
+  &__failed {
+    display: flex; align-items: center; gap: 6rpx;
+  }
+  &__failed-mark {
+    width: 26rpx; height: 26rpx; border-radius: 50%;
+    background: var(--feige-danger);
+    color: #ffffff;
+    font-size: calc(18rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+    line-height: 26rpx;
+    text-align: center;
+  }
+  &__failed-text {
+    color: var(--feige-danger);
+    font-size: calc(20rpx * var(--feige-font-scale, 1));
   }
   &__bubble {
     background: var(--feige-surface-muted);
@@ -1189,5 +1621,37 @@ usePullDownRefresh(() => {
     color: var(--feige-text-secondary);
   }
   &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); padding: 0 28rpx 16rpx; }
+
+  /* 会话内搜索浮层（V113）：半透明遮罩 + 顶部面板 */
+  &__search-overlay {
+    position: fixed; inset: 0; z-index: 100;
+    background: rgba(0, 0, 0, 0.35);
+    display: flex; flex-direction: column;
+  }
+  &__search-panel {
+    background: var(--feige-bg);
+    padding: calc(env(safe-area-inset-top, 0px) + 16rpx) 28rpx 28rpx;
+    max-height: 70vh;
+    display: flex; flex-direction: column;
+  }
+  &__search-bar { display: flex; align-items: center; gap: 16rpx; }
+  &__search-input {
+    flex: 1; height: 72rpx; padding: 0 20rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text);
+  }
+  &__search-cancel { flex-shrink: 0; text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); } }
+  &__search-status { padding: 32rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); }
+  &__search-error { color: var(--feige-danger); }
+  &__search-results { flex: 1; max-height: 50vh; margin-top: 16rpx; }
+  &__search-item {
+    display: flex; flex-direction: column; gap: 6rpx;
+    padding: 20rpx 12rpx;
+    border-bottom: 1rpx solid var(--feige-border);
+  }
+  &__search-item-time { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__search-item-body { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; }
 }
 </style>

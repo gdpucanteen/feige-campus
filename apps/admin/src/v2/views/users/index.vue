@@ -91,6 +91,8 @@
           <el-table-column :label="t('admin.v2.common.colActions')" width="430" fixed="right">
             <template #default="{ row }">
               <el-button size="small" type="primary" plain @click="openDetail(asRow(row).userId)">{{ t('admin.v2.users.viewProfile') }}</el-button>
+              <!-- V112 成长画像：积分/等级/信用分/近期签到只读弹窗 -->
+              <el-button size="small" plain :disabled="list.busy.value" @click="openGrowth(asRow(row))">{{ t('admin.v2.users.growth') }}</el-button>
               <el-tooltip :content="SELF_NOTICE" :disabled="!isSelf(asRow(row))">
                 <el-button
                   size="small"
@@ -184,11 +186,35 @@
         <el-form-item :label="t('admin.v2.orders.labelReason')">
           <el-input v-model="sanctionReason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.users.reasonPlaceholder')" />
         </el-form-item>
+        <el-form-item :label="t('admin.v2.users.labelOtp')">
+          <el-input v-model="sanctionOtpCode" maxlength="16" :placeholder="t('admin.v2.users.otpPlaceholder')" />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button :disabled="list.busy.value" @click="sanctionVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="warning" :disabled="list.busy.value" @click="confirmSanction">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
+    </el-dialog>
+
+    <!-- V112 成长画像只读弹窗：积分/等级/好评率/近期签到记录。 -->
+    <el-dialog v-model="growthVisible" :title="t('admin.v2.users.growth')" width="520px">
+      <p v-if="growthTarget" class="v2-users__dialog-fact">
+        {{ maskedOrDash(growthTarget.nickname) }} · {{ t('admin.v2.growth.levelLabel') }} {{ growthData?.levelLabel ?? '—' }}
+      </p>
+      <div v-if="growthLoading" class="v2-users__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="growthError" class="v2-users__phase v2-users__phase--error">{{ growthError }}</div>
+      <el-descriptions v-else-if="growthData" :column="2" border>
+        <el-descriptions-item :label="t('admin.v2.growth.totalPoints')">{{ growthData.totalPoints }}</el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.growth.ratingLabel')">{{ growthRatingText }}</el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.growth.recentSignIns')">
+          <span v-if="!growthData.recentSignIns?.length">—</span>
+          <ul v-else class="v2-users__growth-list">
+            <li v-for="s in growthData.recentSignIns" :key="s.signDate">
+              {{ s.signDate }} · {{ t('admin.v2.growth.streak', { n: s.streakDays }) }} · +{{ s.pointsEarned }}
+            </li>
+          </ul>
+        </el-descriptions-item>
+      </el-descriptions>
     </el-dialog>
 
     <!-- 分配角色（V72）：一人一自定义角色；解除指派即回退内置权限集。
@@ -305,6 +331,10 @@
           <el-button size="small" type="warning" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'UNMUTE')">{{ t('admin.v2.users.actionUnmute') }}</el-button>
           <el-button size="small" type="danger" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'BLACKLIST')">{{ t('admin.v2.users.actionBlacklist') }}</el-button>
           <el-button size="small" type="danger" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'UNBLACKLIST')">{{ t('admin.v2.users.actionUnblacklist') }}</el-button>
+          <!-- 追责链路（2026-10-24）：TA 在后台干过什么 → 操作审计（按操作者预筛）；TA 从哪登录
+               → 登录日志（按脱敏标识自行检索）。深链到页内的筛选框，不再让管理员自己抄 ID。 -->
+          <el-button size="small" plain type="primary" @click="goAuditLogs(detailUser)">{{ t('admin.v2.users.goAuditLogs') }}</el-button>
+          <el-button size="small" plain @click="goLoginLogs">{{ t('admin.v2.users.goLoginLogs') }}</el-button>
         </div>
         <p class="v2-users__note">{{ t('admin.v2.users.detailActionsNote') }}</p>
       </template>
@@ -366,8 +396,8 @@
             <el-table-column :label="t('admin.v2.users.timelineFee')" width="110">
               <template #default="{ row }">{{ amountText(asTimeline(row).fee) }}</template>
             </el-table-column>
-            <el-table-column :label="t('admin.v2.common.colState')" width="120">
-              <template #default="{ row }">{{ asTimeline(row).status || '—' }}</template>
+            <el-table-column :label="t('admin.v2.common.colState')" width="130">
+              <template #default="{ row }">{{ timelineStateText('errand', asTimeline(row).status) }}</template>
             </el-table-column>
             <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
               <template #default="{ row }">{{ formatRfc3339(asTimeline(row).createdAt) || '—' }}</template>
@@ -388,15 +418,74 @@
             <el-table-column :label="t('admin.v2.users.timelinePrice')" width="110">
               <template #default="{ row }">{{ amountText(asTimeline(row).price) }}</template>
             </el-table-column>
-            <el-table-column :label="t('admin.v2.common.colState')" width="120">
-              <template #default="{ row }">{{ asTimeline(row).status || '—' }}</template>
+            <el-table-column :label="t('admin.v2.common.colState')" width="130">
+              <template #default="{ row }">{{ timelineStateText('secondhand', asTimeline(row).status) }}</template>
             </el-table-column>
             <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
               <template #default="{ row }">{{ formatRfc3339(asTimeline(row).createdAt) || '—' }}</template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
+        <!-- 私信治理（2026-10-24）：理由必填（进 DM_CONVERSATIONS_VIEW 审计）→ 会话列表 → 消息正文。
+             需要权限键 users.dm-view；无权用户看不到这个 tab（服务端拦截器兜底）。 -->
+        <el-tab-pane v-if="canViewDm" :label="t('admin.v2.users.dmTab')" name="dm" lazy>
+          <div v-if="!dmUnlocked" class="v2-users__dm-gate">
+            <p class="v2-users__note">{{ t('admin.v2.users.dmGateNote') }}</p>
+            <el-input v-model="dmReason" type="textarea" :rows="2" maxlength="500"
+                      :placeholder="t('admin.v2.users.dmReasonPlaceholder')" />
+            <el-button type="warning" :disabled="dmReason.trim().length < 2 || dmLoading"
+                       @click="unlockDm(detailUserId)">{{ t('admin.v2.users.dmUnlock') }}</el-button>
+          </div>
+          <template v-else>
+            <p v-if="dmLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+            <p v-else-if="dmError" class="v2-users__phase--error">{{ dmError }}</p>
+            <el-empty v-else-if="dmConversations.length === 0" :description="t('admin.v2.users.dmEmpty')" />
+            <el-table v-else :data="dmConversations" class="v2-users__posts-table">
+              <el-table-column :label="t('admin.v2.users.dmCounterpart')" min-width="220">
+                <template #default="{ row }">
+                  {{ t('admin.v2.users.dmCounterpartValue', { id: asDmConversation(row).counterpartId.slice(0, 8) }) }}
+                  <el-tag v-if="asDmConversation(row).pendingRequest" size="small" type="warning">
+                    {{ t('admin.v2.users.dmPendingRequest') }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column :label="t('admin.v2.users.dmLastMessageAt')" min-width="150">
+                <template #default="{ row }">{{ formatRfc3339(asDmConversation(row).lastMessageAt ?? undefined) || '—' }}</template>
+              </el-table-column>
+              <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="150">
+                <template #default="{ row }">{{ formatRfc3339(asDmConversation(row).createdAt) || '—' }}</template>
+              </el-table-column>
+              <el-table-column :label="t('admin.v2.common.colActions')" width="130" fixed="right">
+                <template #default="{ row }">
+                  <el-button size="small" :disabled="dmMessagesLoading"
+                             @click="openDmMessages(asDmConversation(row))">{{ t('admin.v2.users.dmViewMessages') }}</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </template>
+        </el-tab-pane>
       </el-tabs>
+
+      <!-- 私信正文对话框（治理视角）：已销毁消息只回元数据（正文列显示"已销毁"） -->
+      <el-dialog v-model="dmMessagesVisible" :title="t('admin.v2.users.dmMessagesTitle')" width="640px" append-to-body>
+        <p v-if="dmMessagesLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+        <p v-else-if="dmMessagesError" class="v2-users__phase--error">{{ dmMessagesError }}</p>
+        <el-empty v-else-if="dmMessages.length === 0" :description="t('admin.v2.users.dmMessagesEmpty')" />
+        <div v-else class="v2-users__dm-messages">
+          <div v-for="message in dmMessages" :key="message.id" class="v2-users__dm-message"
+               :class="{ 'v2-users__dm-message--destroyed': message.destroyedAt }">
+            <div class="v2-users__dm-message-meta">
+              <span>{{ t('admin.v2.users.dmSender', { id: message.senderId.slice(0, 8) }) }}</span>
+              <span>{{ formatRfc3339(message.sentAt) || '—' }}</span>
+              <el-tag v-if="message.destroyedAt" size="small" type="info">{{ t('admin.v2.users.dmDestroyed') }}</el-tag>
+            </div>
+            <p class="v2-users__dm-message-body">{{ message.body ?? '' }}</p>
+          </div>
+        </div>
+        <template #footer>
+          <el-button :disabled="dmMessagesLoading" @click="dmMessagesVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        </template>
+      </el-dialog>
     </el-drawer>
 
     <!-- 档案内的正文查看：与内容审核台同一 /admin/contents/{id} 详情，正文+媒体一并复核 -->
@@ -443,7 +532,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { actOnUser, getAdminContent, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow, muteUser, unmuteUser, blacklistUser, unblacklistUser, getAdminUserDetail, listUserTimeline, type AdminTimelineItem, type AdminUserDetailView } from '../../api/admin'
+import { actOnUser, getAdminContent, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow, muteUser, unmuteUser, blacklistUser, unblacklistUser, getAdminUserDetail, listUserTimeline, listUserDmConversations, listUserDmMessages, type AdminTimelineItem, type AdminDmConversationView, type AdminDmMessageView, type AdminUserDetailView, getAdminUserGrowth } from '../../api/admin'
 import type { AdminContentDetail } from '../../api/admin'
 import { me } from '../../api/auth'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
@@ -748,6 +837,7 @@ const sanctionTarget = ref<UserRow | null>(null)
 const sanctionKind = ref<SanctionKind>('MUTE')
 const sanctionDurationMinutes = ref(60)
 const sanctionReason = ref('')
+const sanctionOtpCode = ref('')
 
 const SANCTION_LABEL: Record<SanctionKind, string> = {
   MUTE: t('admin.v2.users.actionMute'),
@@ -770,8 +860,46 @@ function openSanction(row: UserRow, kind: SanctionKind): void {
   sanctionTarget.value = row
   sanctionKind.value = kind
   sanctionReason.value = ''
+  sanctionOtpCode.value = ''
   sanctionDurationMinutes.value = 60
   sanctionVisible.value = true
+}
+
+// ---------- V112 成长画像只读弹窗：积分/等级/好评率/近期签到 ----------
+
+const growthVisible = ref(false)
+const growthTarget = ref<UserRow | null>(null)
+const growthData = ref<Schemas['AdminUserGrowth'] | null>(null)
+const growthLoading = ref(false)
+const growthError = ref('')
+
+/**
+ * 好评率投影（TODO(backend)）：AdminUserGrowth 契约正在把 creditScore/creditTier 换成
+ * 好评率聚合（对齐 V2UserRatingController.RatingView：positiveCount/totalCount/rate）。
+ * 生成契约未更新前做防御性读取，无评价（totalCount 缺席或 0）显示"暂无评价"，不把 0% 当事实。
+ */
+const growthRatingText = computed(() => {
+  const data = growthData.value as Record<string, unknown> | null
+  if (!data) return '—'
+  const total = typeof data.totalCount === 'number' ? data.totalCount : 0
+  if (total <= 0) return t('admin.v2.growth.noRating')
+  const rate = typeof data.rate === 'number' ? Math.round(data.rate) : 0
+  return t('admin.v2.growth.ratingValue', { rate, n: total })
+})
+
+async function openGrowth(row: UserRow): Promise<void> {
+  growthTarget.value = row
+  growthData.value = null
+  growthError.value = ''
+  growthVisible.value = true
+  growthLoading.value = true
+  try {
+    growthData.value = await getAdminUserGrowth(row.userId)
+  } catch (cause) {
+    growthError.value = describeActionFailure(cause)
+  } finally {
+    growthLoading.value = false
+  }
 }
 
 async function confirmSanction(): Promise<void> {
@@ -788,7 +916,8 @@ async function confirmSanction(): Promise<void> {
     return
   }
 
-  const body = { reason: text }
+  const otpCodeValue = sanctionOtpCode.value.trim()
+  const body = { reason: text, ...(otpCodeValue !== '' ? { otpCode: otpCodeValue } : {}) }
   // 桩函数在接通前必然 reject：失败提示如实说明"接口待接通"，绝不假装成功。
   const call = sanctionKind.value === 'MUTE'
     ? () => muteUser(target.userId, { durationMinutes: sanctionDurationMinutes.value, ...body })
@@ -913,6 +1042,37 @@ function secondhandRoleText(role: string | undefined): string {
   return role || '—'
 }
 
+/** 跑腿订单状态中文映射（2026-10-24）：此前英文枚举直出，时间线表格里一列大写英文。 */
+const ERRAND_STATE_TEXT: Record<string, string> = {
+  UNPAID: '待支付',
+  PAID: '待接单',
+  ACCEPTED: '已接单',
+  PICKED_UP: '已取货',
+  DELIVERED_AWAITING_CONFIRMATION: '已送达待确认',
+  COMPLETED_MANUAL: '已完成（收货码）',
+  COMPLETED_AUTO: '已完成（自动）',
+  COMPLETED_ADMIN: '已完成（人工）',
+  CANCELLED: '已取消',
+  DISPUTED: '异议中',
+  POST_COMPLETION_DISPUTE: '售后争议',
+}
+
+const SECONDHAND_STATE_TEXT: Record<string, string> = {
+  DRAFT: '草稿',
+  REVIEWING: '审核中',
+  ON_SALE: '在售',
+  LOCKED: '交易锁定',
+  SOLD: '已售出',
+  REMOVED: '已下架',
+  REJECTED: '已驳回',
+}
+
+function timelineStateText(domain: 'errand' | 'secondhand', state: string | undefined): string {
+  if (!state) return '—'
+  if (domain === 'errand') return ERRAND_STATE_TEXT[state] ?? state
+  return SECONDHAND_STATE_TEXT[state] ?? state
+}
+
 async function loadTimelineTab(tab: string, userId: string): Promise<void> {
   if (tab === 'errand') {
     errandLoading.value = true
@@ -947,6 +1107,72 @@ function onTimelineTabChange(name: string | number): void {
   if (detailUserId.value !== '') void loadTimelineTab(tab, detailUserId.value)
 }
 
+// ── 私信治理查看（2026-10-24）────────────────────────────────
+// 权限键 users.dm-view（角色目录单列）：无权时 tab 都不渲染。理由必填——
+// 服务端按 DM_CONVERSATIONS_VIEW / DM_CHAT_VIEW 落操作审计，前端不预写审计，只收口理由。
+
+const canViewDm = ref(false)
+const dmUnlocked = ref(false)
+const dmReason = ref('')
+const dmLoading = ref(false)
+const dmError = ref('')
+const dmConversations = ref<AdminDmConversationView[]>([])
+const dmMessagesVisible = ref(false)
+const dmMessagesLoading = ref(false)
+const dmMessagesError = ref('')
+const dmMessages = ref<AdminDmMessageView[]>([])
+
+function asDmConversation(row: unknown): AdminDmConversationView {
+  return row as AdminDmConversationView
+}
+
+async function unlockDm(userId: string): Promise<void> {
+  if (!isUuidV7(userId) || dmLoading.value) return
+  const reason = dmReason.value.trim()
+  if (reason.length < 2) return
+  dmLoading.value = true
+  dmError.value = ''
+  try {
+    const page = await listUserDmConversations(userId, reason, { limit: 20 })
+    dmConversations.value = page.items
+    dmUnlocked.value = true
+  } catch (cause) {
+    // 403（无 users.dm-view）/ 404（查无此人）原样透出，不假装会话为空。
+    dmError.value = describeActionFailure(cause)
+  } finally {
+    dmLoading.value = false
+  }
+}
+
+async function openDmMessages(conversation: AdminDmConversationView): Promise<void> {
+  const userId = detailUserId.value
+  if (!isUuidV7(userId) || dmMessagesLoading.value) return
+  const reason = dmReason.value.trim()
+  dmMessagesVisible.value = true
+  dmMessagesLoading.value = true
+  dmMessagesError.value = ''
+  dmMessages.value = []
+  try {
+    const result = await listUserDmMessages(userId, reason, conversation.conversationId, 200)
+    dmMessages.value = result.items
+  } catch (cause) {
+    dmMessagesError.value = describeActionFailure(cause)
+  } finally {
+    dmMessagesLoading.value = false
+  }
+}
+
+// ── 追责链路深链（2026-10-24）────────────────────────────────
+
+function goAuditLogs(user: UserRow): void {
+  void router.push({ path: '/v2/audit-logs', query: { actorId: user.userId } })
+}
+
+function goLoginLogs(): void {
+  // 登录日志的检索键是脱敏后的登录名（不是账号 ID），深链只送人到页内，检索由管理员完成。
+  void router.push('/v2/security/login-logs')
+}
+
 /** 打开档案：列表里有没有这一行都要开（帖子检索不依赖本地行），找不到时抽屉里如实提示。 */
 function openDetail(userId: string): void {
   detailUserId.value = userId
@@ -959,6 +1185,11 @@ function openDetail(userId: string): void {
   activeTimelineTab.value = 'forum'
   errandRows.value = []; errandError.value = ''
   secondhandRows.value = []; secondhandError.value = ''
+  // 私信治理同样按人隔离：换档案必须重新过理由闸（理由是审计行的事实，不能跨人复用）。
+  dmUnlocked.value = false
+  dmReason.value = ''
+  dmConversations.value = []
+  dmError.value = ''
   if (!isUuidV7(userId)) {
     // 契约注明非法 UUIDv7 直接 400：形状不对就不发请求，把话说明白
     postsError.value = t('admin.v2.users.badUserIdSkipped')
@@ -976,6 +1207,14 @@ function deepLinkUserId(): string {
   const value = Array.isArray(raw) ? raw[0] : raw
   return typeof value === 'string' ? value.trim() : ''
 }
+
+// keep-alive（2026-10-24）下本页实例被缓存，onMounted 只在首挂执行一次；
+// 审核台的作者链接第二次跳回来不会重跑挂载钩子——深链改由路由 watcher 承接，
+// 否则"点第二个作者"会停留在上一个作者的档案上。
+watch(() => route.query.userId, () => {
+  const userId = deepLinkUserId()
+  if (userId !== '') openDetail(userId)
+})
 
 // ---------- 档案内的正文查看：与内容审核台同一详情端点 ----------
 
@@ -1107,8 +1346,19 @@ defineExpose({
   sanctionKind,
   sanctionDurationMinutes,
   sanctionReason,
+  sanctionOtpCode,
   openSanction,
   confirmSanction,
+  canViewDm,
+  dmUnlocked,
+  dmReason,
+  unlockDm,
+  dmConversations,
+  dmMessagesVisible,
+  dmMessages,
+  openDmMessages,
+  goAuditLogs,
+  goLoginLogs,
   activeTimelineTab,
   onTimelineTabChange,
   errandRows,
@@ -1134,6 +1384,8 @@ onMounted(() => {
     // V72：指派按钮按有效权限键显隐（持有 roles.assign 才可见；服务端拦截器兜底）。
     void reloadPermissions().then(() => {
       canAssignRoles.value = hasPermission('roles.assign')
+      // 私信治理 tab 同口径（users.dm-view；无权用户看不到入口，服务端拦截器兜底）。
+      canViewDm.value = hasPermission('users.dm-view')
     })
   }).catch(() => {
     selfId.value = ''
@@ -1227,6 +1479,42 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
+}
+.v2-users__dm-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 480px;
+}
+.v2-users__dm-messages {
+  max-height: 60vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v2-users__dm-message {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #f7f8fa;
+}
+.v2-users__dm-message--destroyed {
+  background: #fafafa;
+  border: 1px dashed #dcdfe6;
+}
+.v2-users__dm-message-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: #646a73;
+}
+.v2-users__dm-message-body {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .v2-users__posts-title {
   margin: 0 0 8px;

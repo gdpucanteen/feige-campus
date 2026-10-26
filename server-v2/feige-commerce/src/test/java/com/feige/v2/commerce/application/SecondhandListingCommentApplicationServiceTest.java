@@ -234,7 +234,7 @@ class SecondhandListingCommentApplicationServiceTest {
 
     private PublishListing publishCommand() {
         return new PublishListing(TENANT, "九成新考研英语真题", "无笔记", ConditionLevel.LIKE_NEW, PRICE, null,
-                List.of(), ContactPolicy.DM_ONLY, false, null);
+                List.of(), ContactPolicy.DM_ONLY, false, null, null, null);
     }
 
     private ActiveTenant tenantOf(PublicId actor) {

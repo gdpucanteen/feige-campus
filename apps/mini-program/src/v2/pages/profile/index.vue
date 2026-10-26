@@ -42,7 +42,7 @@
         <view class="v2-profile__identity-main">
           <text class="v2-profile__nickname">{{ user?.nickname || t('mini.profile.defaultNickname') }}</text>
           <view class="v2-profile__tags">
-            <text class="feige-tag">{{ user?.tenantName || t('mini.profile.tenantPrefix', { id: user?.tenantId ?? '-' }) }}</text>
+            <text v-if="campusBadgeVisible" class="feige-tag">{{ user?.tenantName || t('mini.profile.tenantPrefix', { id: user?.tenantId ?? '-' }) }}</text>
             <text class="feige-tag" :class="verificationTone === 'ok' ? 'feige-tag--green' : 'feige-tag--orange'">{{ verificationLabel }}</text>
           </view>
         </view>
@@ -126,6 +126,12 @@
           <text class="feige-cell__label">{{ t('mini.profile.notifications') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
+        <!-- 微信订阅消息管理（一次性授权重新触发）：与站内通知设置互补，不与"法律与账号"卡片冲突 -->
+        <view class="feige-cell" @tap="go('/v2/pages/subscribe-manage/index')">
+          <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.subscribe.entryTitle') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/campus/index')">
           <view class="feige-i feige-i-building-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">{{ t('mini.profile.campusFeed') }}</text>
@@ -136,9 +142,27 @@
           <text class="feige-cell__label">{{ t('mini.profile.statFavorites') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
+        <!-- P2-1 我的关注卖家：二手卖家关注列表（区别于论坛关注/粉丝） -->
+        <view class="feige-cell" @tap="go('/v2/pages-trade/followed-sellers/index')">
+          <view class="feige-i feige-i-star-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.secondhandV2.myFollowedSellers') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <!-- P2-2 浏览足迹：二手商品浏览历史，可清空 -->
+        <view class="feige-cell" @tap="go('/v2/pages-trade/browse-history/index')">
+          <view class="feige-i feige-i-receipt-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.secondhandV2.browseHistory') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/membership/index')">
           <view class="feige-i feige-i-crown-gold v2-profile__menu-glyph" />
           <text class="feige-cell__label">{{ t('mini.profile.membership') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <!-- V112 成长体系：积分/等级/签到/好评率聚合入口 -->
+        <view class="feige-cell" @tap="go('/v2/pages/growth/index')">
+          <view class="feige-i feige-i-star-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.growth.title') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/listing-publish/index')">
@@ -283,6 +307,7 @@ const verificationAbsent = ref(false)
 const wallet = ref<WalletAccount | null>(null)
 const walletError = ref('')
 const walletEntryVisible = ref(true)
+const campusBadgeVisible = ref(true)
 const payments = ref<PaymentOrder[]>([])
 const paymentsError = ref('')
 
@@ -361,10 +386,12 @@ async function loadSections(): Promise<void> {
   const paymentsResult = results[1]
   const privacyResult = results[2]
   if (privacyResult.status === 'fulfilled') {
-    // 隐私开关消费点：showWalletEntry=false 时不渲染钱包卡（此前只写不读，开关无效果）
+    // 隐私开关消费点：showWalletEntry / showCampusBadge=false 时对应展示位不渲染
     walletEntryVisible.value = privacyResult.value.showWalletEntry !== false
+    campusBadgeVisible.value = privacyResult.value.showCampusBadge !== false
   } else {
     walletEntryVisible.value = true
+    campusBadgeVisible.value = true
   }
   if (walletResult.status === 'fulfilled') {
     wallet.value = walletResult.value
@@ -458,6 +485,7 @@ defineExpose({
   wallet,
   walletError,
   walletEntryVisible,
+  campusBadgeVisible,
   payments,
   paymentsError,
   bizLabel,

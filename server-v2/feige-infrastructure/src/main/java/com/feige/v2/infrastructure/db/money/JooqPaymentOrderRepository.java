@@ -84,6 +84,8 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
     private static final Field<String> BIZ_TYPE = field(name("payment_order", "biz_type"), String.class);
     private static final Field<byte[]> BIZ_ID = field(name("payment_order", "biz_id"), byte[].class);
     private static final Field<String> TRACE_ID = field(name("payment_order", "trace_id"), String.class);
+    private static final Field<String> PAYER_CHANNEL_ID =
+            field(name("payment_order", "payer_channel_id"), String.class);
     private static final Field<Long> VERSION = field(name("payment_order", "version"), Long.class);
     private static final Field<java.time.LocalDateTime> CREATED_AT =
             field(name("payment_order", "created_at"), java.time.LocalDateTime.class);
@@ -92,7 +94,8 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
 
     private static final Field<?>[] COLUMNS = {ID, TENANT, PAYER, AMOUNT_MINOR, CURRENCY, STATE, CHANNEL,
             CHANNEL_TXN, MERCHANT, PAID_AT, EXPIRES_AT, FAILURE_REASON, WALLET_ACCOUNT_ID, PAYEE_ACCOUNT_ID,
-            REFUNDED_MINOR, CHECKOUT_PARAMS, BIZ_TYPE, BIZ_ID, TRACE_ID, VERSION, CREATED_AT, UPDATED_AT};
+            REFUNDED_MINOR, CHECKOUT_PARAMS, BIZ_TYPE, BIZ_ID, TRACE_ID, PAYER_CHANNEL_ID, VERSION,
+            CREATED_AT, UPDATED_AT};
 
     /** 需要超时关单的"还可支付"状态，与 {@link PaymentState#payable()} 对齐。 */
     private static final List<String> PAYABLE_STATES =
@@ -149,6 +152,7 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
                     .set(BIZ_TYPE, order.bizType())
                     .set(BIZ_ID, order.bizId() == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(order.bizId().uuid()))
                     .set(TRACE_ID, order.traceId())
+                    .set(PAYER_CHANNEL_ID, order.payerChannelId())
                     .set(VERSION, order.version())
                     .set(CREATED_AT, utc(order.createdAt()))
                     .set(UPDATED_AT, utc(order.updatedAt()))
@@ -335,7 +339,9 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
                 // V20 前的历史行该列为 NULL：读回空 Map，不做非空校验（V15 补列未回填的教训）。
                 CheckoutParamsCodec.decode(row.get(CHECKOUT_PARAMS)),
                 row.get(BIZ_TYPE),
-                row.get(BIZ_ID) == null ? null : id(row.get(BIZ_ID)));
+                row.get(BIZ_ID) == null ? null : id(row.get(BIZ_ID)),
+                // V104 前的历史行为 NULL：渠道网关下单时按缺 payer 语义拒绝，读侧不做非空校验。
+                row.get(PAYER_CHANNEL_ID));
     }
 
     private static Instant instant(java.time.LocalDateTime value) {

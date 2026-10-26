@@ -33,6 +33,7 @@
           :resolve-asset="resolveAsset"
           @action="onAction"
           @render-issue="onRenderIssue"
+          @form-field="onFormField"
         />
       </view>
     </template>
@@ -170,6 +171,10 @@ function onAction(payload: { actionId: string }): void {
 
 function onRenderIssue(issue: { kind: string; message: string }): void {
   page.reportRenderIssue(issue)
+}
+
+function onFormField(payload: { key: string; value: string }): void {
+  page.setFormField(payload.key, payload.value)
 }
 
 useDidShow(() => {

@@ -37,7 +37,9 @@ public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, Pu
         /** 串文追加帖列表（V60 串文 v1）：thread_root_id 收窄，id 升序（UUIDv7 时间正序）。 */
         THREAD,
         /** 审核队列：仅审核视角可用。 */
-        REVIEW_QUEUE
+        REVIEW_QUEUE,
+        /** 学校热门流：近 14 天已发布内容按实时互动热度分倒序（score = 浏览 + 3×生效表态 + 5×在楼回复）。 */
+        HOT
     }
 
     public ContentListQuery {
@@ -102,6 +104,15 @@ public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, Pu
     public static ContentListQuery following(long tenantId, PublicId viewerId, String cursor, int limit) {
         return new ContentListQuery(Scope.FOLLOWING, tenantId,
                 java.util.Objects.requireNonNull(viewerId, "viewerId"), null, null, cursor, limit, true);
+    }
+
+    /**
+     * 学校热门流：候选 = 本租户近 14 天已发布内容，仓储层按实时热度分（浏览 + 3×生效表态 +
+     * 5×在楼回复）倒序、id 决胜；策略逐条判定与时间序列表同口径（includePinned 无关——热门流
+     * 不置顶，置顶帖留在时间线首位，不在这里二次霸榜）。
+     */
+    public static ContentListQuery hot(long tenantId, String cursor, int limit) {
+        return new ContentListQuery(Scope.HOT, tenantId, null, null, null, cursor, limit, false);
     }
 
     public static ContentListQuery reviewQueue(long tenantId, String cursor, int limit) {

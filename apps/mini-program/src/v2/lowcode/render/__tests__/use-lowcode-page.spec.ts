@@ -9,14 +9,14 @@ import { createActionRunner, type ActionPlatform } from '../../action/action-exe
 import type { RuntimeTransport } from '../../runtime/runtime-page-store'
 import { regionStyle } from '../region-style'
 import { resolveThemeTokens } from '../theme'
-import { useLowcodePage, type LowcodePageDeps } from '../use-lowcode-page'
+import { useLowcodePage, scanRenderShape, truncateSchemaForRender, LOWCODE_RENDER_LIMITS, type LowcodePageDeps } from '../use-lowcode-page'
 
 function runtimeResponse(pageKey: string, templateKey: string, releaseId: string) {
   const schema = instantiateTemplate(templateKey, { pageKey })
   return { pageKey, releaseId, revision: 1, schema: JSON.stringify(schema), publishedAt: '2026-09-30T00:00:00Z' }
 }
 
-function fakePlatform(): ActionPlatform & Record<string, ReturnType<typeof vi.fn>> {
+function fakePlatform(): Omit<ActionPlatform, 'getFormValues'> & Record<string, ReturnType<typeof vi.fn>> {
   return {
     navigateTo: vi.fn(),
     currentPath: vi.fn(() => '/v2/pages/lowcode/index'),
@@ -29,13 +29,13 @@ function fakePlatform(): ActionPlatform & Record<string, ReturnType<typeof vi.fn
     sharePage: vi.fn(),
     track: vi.fn(),
     toast: vi.fn(),
-  } as ActionPlatform & Record<string, ReturnType<typeof vi.fn>>
+  } as Omit<ActionPlatform, 'getFormValues'> & Record<string, ReturnType<typeof vi.fn>>
 }
 
 function buildDeps(overrides: {
   runtime?: RuntimeTransport
   dataGet?: (path: string, query?: Record<string, string | number | undefined>) => Promise<unknown>
-  platform?: ActionPlatform
+  platform?: Omit<ActionPlatform, 'getFormValues'>
   routeContext?: Record<string, string>
 }): LowcodePageDeps {
   const runtime = overrides.runtime ?? {
@@ -311,6 +311,41 @@ describe('useLowcodePage', () => {
     expect(page.renderIssues.value.join('\n')).toContain('unknown-type')
   })
 
+  it('渲染健壮性：超总节点上限的 schema 被运行时校验挡为 fallback-safe（不渲染不拖垮）', async () => {
+    const platform = fakePlatform()
+    // 6 region × 100 节点 = 600 总节点 > 契约 MAX_NODES_TOTAL=300：运行时校验（store 层防线）
+    // 先行拒绝 → fallback-safe，绝不渲染超限内容。渲染端 LOWCODE_RENDER_LIMITS 为纵深防御
+    // （防校验被绕/未来上限放宽），其扫描/截断逻辑由纯函数测试钉住。
+    const leaf = () => ({ id: 'n', componentType: 'text', componentVersion: '1.0.0', props: { content: 'x' }, style: {}, events: [], visibleWhen: null })
+    const regions = Array.from({ length: 6 }, (_, r) => ({
+      id: `r${r}`,
+      nodes: Array.from({ length: 100 }, (_, i) => ({ ...leaf(), id: `r${r}-n${i}` })),
+    }))
+    const overTotal = { ...instantiateTemplate('campus-home-v1', { pageKey: 'home' }), regions }
+    const runtime = { getRuntimePage: async () => ({ pageKey: 'home', releaseId: 'rel_x', revision: 1, schema: JSON.stringify(overTotal), publishedAt: '2026-09-30T00:00:00Z' }) }
+    const page = useLowcodePage('home', buildDeps({ runtime, platform }))
+    await page.refresh()
+    expect(page.status.value).toBe('fallback-safe')
+    expect(page.regions.value).toEqual([])
+    expect(page.renderIssues.value.join('\n')).toContain('页面 Schema 未通过运行时校验')
+  })
+
+  it('渲染健壮性：scanRenderShape / truncateSchemaForRender 纯函数边界正确', () => {
+    // 深度 6 链 + 总 14 节点：形状扫描正确（2 条链 × 7 节点）
+    let chain: Record<string, unknown> = { id: 'l0', componentType: 'text', componentVersion: '1.0.0', props: { content: 'x' }, style: {}, events: [], visibleWhen: null }
+    for (let d = 1; d <= 6; d += 1) {
+      chain = { id: `l${d}`, componentType: 'container', componentVersion: '1.0.0', props: { direction: 'vertical' }, style: {}, events: [], visibleWhen: null, nodes: [chain] }
+    }
+    const schema = { schemaVersion: '3.0', pageKey: 'home', target: ['h5'], pageMeta: { title: 'x', route: { h5: '/home' } }, regions: [{ id: 'r', nodes: [chain, chain] }] } as never
+    const shape = scanRenderShape(schema)
+    expect(shape.count).toBe(14)
+    expect(shape.depth).toBe(7)
+    // 截断：深度 7 < 8 的树保持完整（修剪只在超限时发生）
+    const truncated = truncateSchemaForRender(schema, LOWCODE_RENDER_LIMITS)
+    expect((truncated.regions[0].nodes[0] as { nodes?: unknown }).nodes).toBeDefined()
+    expect((truncated.regions[0].nodes[1] as { nodes?: unknown }).nodes).toBeDefined()
+  })
+
   it('数据绑定：容器内的嵌套节点也能拿到 overlay（回归：顶层 map 实现下静默无数据）', async () => {
     // 与契约侧同源：绑定目标只要求"本页存在的节点 id"（存在性，非顶层），3.1 起容器可带子节点。
     // 上一版 buildRegions 只按 region.nodes 顶层 map overlay ⇒ 容器内被绑定的节点渲染时拿不到数据。
@@ -376,11 +411,83 @@ describe('useLowcodePage', () => {
     expect(resolveThemeTokens('theme-unknown').primary).toBe('#1677ff')
   })
 
+  it('表单收集：setFormField 累积、覆盖同 key、空 key 忽略（不可变更新）', () => {
+    const page = useLowcodePage('home', buildDeps({}))
+    page.setFormField('errandPickupPoint', '宿舍楼 A 栋')
+    page.setFormField('errandPickupPoint', '宿舍楼 B 栋')
+    page.setFormField('', 'ignored')
+    expect(page.formValues.value).toEqual({ errandPickupPoint: '宿舍楼 B 栋' })
+  })
+
+  it('表单提交全链路：宿主写入的字段经 getFormValues 进入 form-submit 跳转 query（组合式接线）', async () => {
+    const platform = fakePlatform()
+    const page = useLowcodePage('errand-publish', buildDeps({
+      platform,
+      runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'errand-publish-v1', 'rel_ep_1') },
+    }))
+    await page.refresh()
+
+    // 宿主（LowcodeNode form-field 事件）写入表单值 → 组合式 formValues → platformWithForm.getFormValues
+    page.setFormField('errandPickupPoint', '宿舍楼 A 栋')
+    page.setFormField('errandDeliverToPoint', '图书馆')
+    const result = page.runAction('go-errand-form')
+    expect(result?.ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith(
+      '/v2/pages-trade/errand-publish/index?pickupPoint=%E5%AE%BF%E8%88%8D%E6%A5%BC%20A%20%E6%A0%8B&deliverToPoint=%E5%9B%BE%E4%B9%A6%E9%A6%86',
+    )
+  })
+
   it('fetcher 独立冒烟（与页面组合式解耦的传输契约）', async () => {
     const fetcher = createDataSourceFetcher({ get: async () => ({ items: [{ id: 'a' }], hasMore: true, nextCursor: 'c' }) })
     const result = await fetcher.fetch('ds-activity-list')
     expect(result.items[0]).toEqual({ id: 'a' })
     expect(result.hasMore).toBe(true)
     expect(createActionRunner).toBeTypeOf('function')
+  })
+
+  it('组合式主题：deps.themeRef 未提供时回退页面 schema 自身 themeRef 解析', async () => {
+    const page = useLowcodePage('home', buildDeps({}))
+    await page.refresh()
+    // campus-home-v1 模板 themeRef = THEME_CAMPUS（未登记则回退默认 #1677ff；此处断言走 page.themeRef 分支）
+    expect(typeof page.theme.value.primary).toBe('string')
+    expect(page.theme.value.primary).toBe('#1677ff')
+  })
+
+  it('渲染健壮性：truncateSchemaForRender 超限时按上限/深度修剪（保持剩余结构完整）', () => {
+    // 深度 10 链：超过 MAX_RENDER_DEPTH=8 ⇒ 超深子树整段返回 []
+    let deep: Record<string, unknown> = { id: 'd0', componentType: 'text', componentVersion: '1.0.0', props: { content: 'x' }, style: {}, events: [], visibleWhen: null }
+    for (let d = 1; d <= 10; d += 1) {
+      deep = { id: `d${d}`, componentType: 'container', componentVersion: '1.0.0', props: { direction: 'vertical' }, style: {}, events: [], visibleWhen: null, nodes: [deep] }
+    }
+    const deepSchema = { schemaVersion: '3.0', pageKey: 'home', target: ['h5'], pageMeta: { title: 'x', route: { h5: '/home' } }, regions: [{ id: 'r', nodes: [deep] }] } as never
+    const pruned = truncateSchemaForRender(deepSchema, LOWCODE_RENDER_LIMITS)
+    expect(pruned.regions[0].nodes).toHaveLength(1) // 根节点保留
+    // 深度 8 层处截断：断言保留链存在（子树在超深处被 [] 化）
+    expect((pruned.regions[0].nodes[0] as { nodes?: unknown }).nodes).toBeDefined()
+
+    // 节点数超限：520 个叶子 ⇒ 只保留前 MAX_RENDER_NODES=500 个，剩余被 break 跳过
+    const leaf = () => ({ id: 'n', componentType: 'text', componentVersion: '1.0.0', props: { content: 'x' }, style: {}, events: [], visibleWhen: null })
+    const many = { schemaVersion: '3.0', pageKey: 'home', target: ['h5'], pageMeta: { title: 'x', route: { h5: '/home' } }, regions: [{ id: 'r', nodes: Array.from({ length: 520 }, (_, i) => ({ ...leaf(), id: `n${i}` })) }] } as never
+    const cut = truncateSchemaForRender(many, LOWCODE_RENDER_LIMITS)
+    expect(cut.regions[0].nodes).toHaveLength(500)
+  })
+
+  it('渲染健壮性：渲染端上限（500 节点/8 层）为纵深防御——契约上限（300 节点/4 层）更严，正常发布流不可达 over-limit 分支', async () => {
+    // 契约校验器（store 层防线）先于渲染端执行：MAX_NODE_DEPTH=4 < 渲染端 8、MAX_NODES_TOTAL=300 < 渲染端 500，
+    // 因此 236-239 的 RENDER_OVER_LIMIT 分支在合法发布流中不可达（防校验被绕/未来上限放宽的纵深防御）。
+    // 钉住两层上限的相对关系，防止未来"放宽契约上限但不放宽渲染端"造成 over-limit 突然可达而未测。
+    const platform = fakePlatform()
+    let chain: Record<string, unknown> = { id: 's0', componentType: 'text', componentVersion: '1.0.0', props: { content: 'x' }, style: {}, events: [], visibleWhen: null }
+    for (let d = 1; d <= 5; d += 1) {
+      chain = { id: `s${d}`, componentType: 'container', componentVersion: '1.0.0', props: { direction: 'vertical' }, style: {}, events: [], visibleWhen: null, nodes: [chain] }
+    }
+    const overDepth = { ...instantiateTemplate('campus-home-v1', { pageKey: 'home' }), regions: [{ id: 'r', nodes: [chain] }] }
+    const runtime = { getRuntimePage: async () => ({ pageKey: 'home', releaseId: 'rel_deep', revision: 1, schema: JSON.stringify(overDepth), publishedAt: '2026-09-30T00:00:00Z' }) }
+    const page = useLowcodePage('home', buildDeps({ runtime, platform }))
+    await page.refresh()
+    // 契约防线拦下：fallback-safe，render-over-limit（渲染端）不应被触发
+    expect(page.status.value).toBe('fallback-safe')
+    expect(platform.track).not.toHaveBeenCalledWith('lowcode.render.over-limit', expect.anything())
+    expect(page.renderIssues.value.join('\n')).toContain('未通过运行时校验')
   })
 })

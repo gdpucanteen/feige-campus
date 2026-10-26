@@ -56,7 +56,7 @@ class DirectMessageSensitiveWordTest {
     }
 
     @Test
-    @DisplayName("命中敏感词：发送被拒（DM_SENSITIVE_WORD_REJECTED），不落库不投递")
+    @DisplayName("命中敏感词：发送被拒（DM_SENSITIVE_WORD_REJECTED），不落库不投递，且不回显命中的词")
     void hitRejectsAndPersistsNothing() {
         world.messageService.setSensitiveWordScanPort(wordList("违禁词"));
         int before = world.messages.size();
@@ -64,6 +64,8 @@ class DirectMessageSensitiveWordTest {
         assertThatThrownBy(() -> world.messageService.send(world.sender("dm-r82-hit"),
                 SocialFixtures.DM_RECEIVER, "这句话包含违禁词内容", null))
                 .isInstanceOf(V2Exception.class)
+                // 不回显命中的词（IM 打磨 2026-10-24 P1-5）：错误文案带词 = 把词表逐字回给探测方
+                .hasMessageNotContaining("违禁词")
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.DM_SENSITIVE_WORD_REJECTED);
 

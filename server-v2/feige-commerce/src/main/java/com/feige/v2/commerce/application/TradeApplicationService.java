@@ -151,7 +151,9 @@ public class TradeApplicationService {
         /** 卖家未响应退款申请：系统自动审核通过并投递退款命令。 */
         REFUND_AUTO_APPROVAL,
         /** 已具备放款条件但命令未投递或回执丢失：按同一幂等键重投。 */
-        SETTLEMENT_SUBMIT
+        SETTLEMENT_SUBMIT,
+        /** 买家确认收货后长期无人点“完成放款”：按兜底宽限期自动放款，避免担保资金无限期滞留。 */
+        AUTO_RELEASE
     }
 
     /** 超时任务只是"某单某类到期"的游标条目；{@code deadline} 为空表示该单暂不可处理。 */
@@ -175,6 +177,11 @@ public class TradeApplicationService {
     /** 业务指标端口：装配期由 CommerceConfiguration.compose 在构造后注入（门面转发给订单写路径）。 */
     public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
         orderWrites.setMetrics(metrics);
+    }
+
+    /** 成长体系接线端口：装配期由 bootstrap 注入（门面转发给二手订单写路径）。 */
+    public void setGrowthEventPort(com.feige.v2.kernel.growth.GrowthEventPort growth) {
+        orderWrites.growth = growth == null ? com.feige.v2.kernel.growth.GrowthEventPort.NOOP : growth;
     }
 
     public TradeApplicationService(SecondhandOrderRepository orders,

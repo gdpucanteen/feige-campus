@@ -97,6 +97,42 @@ class MerchantRoutingTest {
         assertThatThrownBy(() -> new MerchantRouting(emptyChannels)).isInstanceOf(V2Exception.class);
     }
 
+    // ------------------------------------------------------------------ 双渠道（微信 + 天阙 PaaS）
+
+    private static final String TIANQUE_MCH = "399190513665034";
+
+    @Test
+    @DisplayName("双渠道：同租户微信与天阙各用各的商户号；单侧登记是合法形态（A 校微信、B 校天阙）")
+    void dualChannelRoutingResolvesIndependently() {
+        MerchantRouting routing = MerchantRouting.forChannels(
+                Map.of(MERCHANT, TENANT),
+                Map.of(TENANT, MERCHANT),
+                Map.of(TIANQUE_MCH, OTHER_TENANT),
+                Map.of(OTHER_TENANT, TIANQUE_MCH));
+
+        assertThat(routing.merchantIdOf(TENANT, PaymentChannel.WECHAT)).isEqualTo(MERCHANT);
+        assertThat(routing.merchantIdOf(OTHER_TENANT, PaymentChannel.TIANQUE)).isEqualTo(TIANQUE_MCH);
+        // B 校没登记微信商户号：微信下单 503，绝不借用 A 校或天阙的收单主体
+        assertThatThrownBy(() -> routing.merchantIdOf(OTHER_TENANT, PaymentChannel.WECHAT))
+                .isInstanceOf(V2Exception.class);
+        assertThat(routing.describe()).containsExactlyInAnyOrder(
+                TENANT + "/WECHAT=" + MERCHANT, TENANT + "/WECHAT_FALLBACK=" + MERCHANT,
+                OTHER_TENANT + "/TIANQUE=" + TIANQUE_MCH);
+    }
+
+    @Test
+    @DisplayName("天阙侧两向不一致：与微信同款纪律，装配期拒绝（订单能建但回调无法归属）")
+    void rejectsTianqueHalfConfiguration() {
+        assertThatThrownBy(() -> MerchantRouting.forChannels(
+                Map.of(), Map.of(), Map.of(), Map.of(TENANT, TIANQUE_MCH)))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("merchant-tenants");
+        assertThatThrownBy(() -> MerchantRouting.forChannels(
+                Map.of(), Map.of(), Map.of(TIANQUE_MCH, OTHER_TENANT), Map.of(TENANT, TIANQUE_MCH)))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("必须一致");
+    }
+
     private static MerchantRouting registered() {
         return MerchantRouting.forWechatFamily(Map.of(MERCHANT, TENANT), Map.of(TENANT, MERCHANT));
     }

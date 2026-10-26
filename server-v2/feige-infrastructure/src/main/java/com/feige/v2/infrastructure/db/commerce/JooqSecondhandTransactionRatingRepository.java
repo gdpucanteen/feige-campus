@@ -43,6 +43,8 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
     private static final Field<Integer> ITEM_ACCURACY = field(name("secondhand_transaction_rating", "item_accuracy"), Integer.class);
     private static final Field<Integer> HANDOFF = field(name("secondhand_transaction_rating", "handoff"), Integer.class);
     private static final Field<String> COMMENT = field(name("secondhand_transaction_rating", "comment_text"), String.class);
+    private static final Field<Byte> IS_POSITIVE =
+            field(name("secondhand_transaction_rating", "is_positive"), Byte.class);
     private static final Field<byte[]> COMMENT_CIPHERTEXT =
             field(name("secondhand_transaction_rating", "comment_ciphertext"), byte[].class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("secondhand_transaction_rating", "created_at"),
@@ -99,6 +101,7 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
                     .set(COMMUNICATION, rating.dimensions().communication())
                     .set(ITEM_ACCURACY, rating.dimensions().itemAccuracy())
                     .set(HANDOFF, rating.dimensions().handoff())
+                    .set(IS_POSITIVE, (byte) (rating.isPositive() ? 1 : 0))
                     .set(COMMENT_CIPHERTEXT, commentCiphertext)
                     .set(CREATED_AT, utc(rating.createdAt()))
                     .execute();

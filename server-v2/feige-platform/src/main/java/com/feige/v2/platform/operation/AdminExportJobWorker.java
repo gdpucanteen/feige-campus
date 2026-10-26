@@ -170,6 +170,10 @@ public class AdminExportJobWorker {
                 }
                 rows.add(csvLine(valuesOf(row)));
                 total++;
+                if (total > AdminQueryService.EXPORT_ROW_LIMIT) {
+                    throw ErrorCode.QUOTA_EXCEEDED.of("导出超过单任务上限 "
+                            + AdminQueryService.EXPORT_ROW_LIMIT + " 行，请缩小筛选范围");
+                }
             }
             if (batch.size() < batchSize) {
                 break;

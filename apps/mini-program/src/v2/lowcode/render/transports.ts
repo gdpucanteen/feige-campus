@@ -37,8 +37,8 @@ function currentPath(): string {
   return current ? '/' + current.route : ''
 }
 
-/** 动作执行器的 Taro 实现。 */
-export function taroActionPlatform(): ActionPlatform {
+/** 动作执行器的 Taro 实现（表单收集由 use-lowcode-page 自动补齐，此处只提供其余能力）。 */
+export function taroActionPlatform(): Omit<ActionPlatform, 'getFormValues'> {
   return {
     navigateTo(path: string) {
       Taro.navigateTo({ url: path }).catch(() => {

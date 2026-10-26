@@ -1103,6 +1103,7 @@ class V2AdminErrandControllerTest {
                  "deliveryEvidenceReq":"REQUIRED","deliveryEvidenceMin":1,"deliveryEvidenceMax":3,
                  "phoneVisibleMinutes":30,"autoCompleteHours":48,"receiptCodeMaxAttempts":5,
                  "evidenceRetentionDays":180,"postSaleWindowDays":7,"riskExempt":false,
+                 "minFeeMinor":200,"maxFeeMinor":10000000,"currency":"CNY","urgeCooldownMinutes":30,"quoteBaseFeeMinor":300,"quotePerKmFeeMinor":100,
                  "changeReason":"初版配置"}""";
         mvc.perform(post("/api/v2/admin/errand/config/drafts")
                         .header("Authorization", "Bearer admin-token")
@@ -1129,6 +1130,7 @@ class V2AdminErrandControllerTest {
                  "deliveryEvidenceReq":"REQUIRED","deliveryEvidenceMin":1,"deliveryEvidenceMax":3,
                  "phoneVisibleMinutes":30,"autoCompleteHours":48,"receiptCodeMaxAttempts":5,
                  "evidenceRetentionDays":180,"postSaleWindowDays":7,"riskExempt":false,
+                 "minFeeMinor":200,"maxFeeMinor":10000000,"currency":"CNY","urgeCooldownMinutes":30,"quoteBaseFeeMinor":300,"quotePerKmFeeMinor":100,
                  "changeReason":"v1 配置"}""";
         mvc.perform(post("/api/v2/admin/errand/config/drafts")
                         .header("Authorization", "Bearer admin-token")
@@ -1156,8 +1158,57 @@ class V2AdminErrandControllerTest {
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.published.version").value(1))
+                .andExpect(jsonPath("$.scheduled.length()").value(0))
                 .andExpect(jsonPath("$.drafts.length()").value(0))
                 .andExpect(jsonPath("$.history.length()").value(1));
+    }
+
+    @Test
+    @DisplayName("定时发布：effectiveAt 在未来 → SCHEDULED，当前发布保持；撤销 → 204 且看板清空")
+    void configScheduledPublishAndCancel() throws Exception {
+        String draftBody = """
+                {"pickupEvidenceReq":"REQUIRED","pickupEvidenceMin":2,"pickupEvidenceMax":3,
+                 "deliveryEvidenceReq":"REQUIRED","deliveryEvidenceMin":1,"deliveryEvidenceMax":3,
+                 "phoneVisibleMinutes":30,"autoCompleteHours":48,"receiptCodeMaxAttempts":5,
+                 "evidenceRetentionDays":180,"postSaleWindowDays":7,"riskExempt":false,
+                 "minFeeMinor":300,"maxFeeMinor":10000000,"currency":"CNY","urgeCooldownMinutes":30,"quoteBaseFeeMinor":300,"quotePerKmFeeMinor":100,
+                 "changeReason":"v2 定时收紧"}""";
+        mvc.perform(post("/api/v2/admin/errand/config/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000af")
+                        .contentType("application/json").content(draftBody))
+                .andExpect(status().isCreated());
+        String scheduledDraftId = draftIdOfFirstStoreEntry();
+
+        mvc.perform(post("/api/v2/admin/errand/config/drafts/"
+                        + scheduledDraftId + "/publish")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000b0")
+                        .contentType("application/json")
+                        .content("{\"approvalId\":\"018f0000-0000-7000-8000-0000000000b1\","
+                                + "\"effectiveAt\":\"2099-01-01T00:00:00Z\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.status").value("SCHEDULED"))
+                .andExpect(jsonPath("$.effectiveAt").isNotEmpty());
+
+        // 看板：scheduled 1 条、published 不存在（本用例没有立即发布历史）
+        mvc.perform(get("/api/v2/admin/errand/config")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.published").doesNotExist())
+                .andExpect(jsonPath("$.scheduled.length()").value(1));
+
+        // 撤销 → 204；看板 → 已不在待生效
+        mvc.perform(post("/api/v2/admin/errand/config/scheduled/"
+                        + scheduledDraftId + "/cancel")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000b2"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/v2/admin/errand/config")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scheduled.length()").value(0));
     }
 
     /** 从测试内存 store 里取刚才落下的草稿 id（MockMvc 响应也带 id，但直接读 store 更直接）。 */

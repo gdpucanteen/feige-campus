@@ -315,6 +315,16 @@ class SocialCommentRollbackIT {
             }
 
             @Override
+            public Outcome planFor(PublicId recipientId) {
+                return Outcome.DELIVERED_LOCAL;
+            }
+
+            @Override
+            public void renewRoute(PublicId recipientId, long sessionGeneration, java.time.Instant now,
+                                   java.time.Duration ttl) {
+            }
+
+            @Override
             public void registerRoute(RealtimeRouteToken token) {
             }
 
@@ -377,6 +387,22 @@ class SocialCommentRollbackIT {
         @Override
         public long countOf(PublicId contentId) {
             return delegate.countOf(contentId);
+        }
+
+        @Override
+        public Optional<java.time.Instant> lastAuthoredAt(long tenantId, PublicId authorId) {
+            return delegate.lastAuthoredAt(tenantId, authorId);
+        }
+
+        @Override
+        public long countAuthoredSince(long tenantId, PublicId authorId, java.time.Instant since) {
+            return delegate.countAuthoredSince(tenantId, authorId, since);
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<Comment> adminPageOfContent(
+                long tenantId, PublicId contentId, String cursor, int limit) {
+            return delegate.adminPageOfContent(tenantId, contentId, cursor, limit);
         }
 
         @Override

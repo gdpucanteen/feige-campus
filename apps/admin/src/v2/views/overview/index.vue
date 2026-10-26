@@ -454,7 +454,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
   MagicStick, Upload, Notification, Calendar, Reading, ShoppingCart,
-  UserFilled, OfficeBuilding, DataAnalysis, Wallet, Odometer,
+  UserFilled, OfficeBuilding, DataAnalysis, Wallet, Odometer, TrendCharts,
 } from '@element-plus/icons-vue'
 import { me } from '../../api/auth'
 import {
@@ -1163,12 +1163,13 @@ const SHORTCUTS: readonly ShortcutView[] = [
   { path: '/v2/users', icon: 'UserFilled', title: t('admin.v2.overview.scUsers'), desc: t('admin.v2.overview.scUsersDesc') },
   { path: '/v2/access-policy', icon: 'OfficeBuilding', title: t('admin.v2.overview.scAccess'), desc: t('admin.v2.overview.scAccessDesc') },
   { path: '/v2/dashboard', icon: 'DataAnalysis', title: t('admin.v2.overview.scDashboard'), desc: t('admin.v2.overview.scDashboardDesc') },
+  { path: '/v2/operational-reports', icon: 'TrendCharts', title: t('admin.v2.operationalReports.title'), desc: t('admin.v2.operationalReports.subtitle') },
   { path: '/v2/settings/payment', icon: 'Wallet', title: t('admin.v2.overview.scPayment'), desc: t('admin.v2.overview.scPaymentDesc') },
 ]
 
 const SHORTCUT_ICONS: Record<string, unknown> = {
   MagicStick, Upload, Notification, Calendar, Reading, ShoppingCart,
-  UserFilled, OfficeBuilding, DataAnalysis, Wallet,
+  UserFilled, OfficeBuilding, DataAnalysis, Wallet, TrendCharts,
 }
 
 function iconOf(name: string): unknown {

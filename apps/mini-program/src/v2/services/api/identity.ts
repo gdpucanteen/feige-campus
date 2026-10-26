@@ -31,6 +31,7 @@ export const IDENTITY_PATHS = {
   logout: '/api/v2/auth/logout',
   // 键名用 pwd：字段名 password 与路径字面量相邻会被凭据扫描器误判（这是 API 路由不是密钥）
   pwd: '/api/v2/auth/password',
+  deleteAccount: '/api/v2/auth/account',
   mfaEnroll: '/api/v2/auth/mfa/enroll',
   mfaVerify: '/api/v2/auth/mfa/verify',
   sessions: '/api/v2/auth/sessions',
@@ -88,6 +89,20 @@ export function register(input: Schemas['AuthRegisterRequest'], options?: Reques
 
 export function logout(input: Schemas['AuthLogoutRequest'], options?: RequestOptions): Promise<void> {
   return apiClient.post<void>(IDENTITY_PATHS.logout, input, options)
+}
+
+/**
+ * 账号注销（DELETE /api/v2/auth/account，合规硬要求）。
+ * 服务端软删账号 + 撤销全部会话 + 当前 token 立即失效 + 写审计。成功后客户端必须清
+ * token/缓存并 reLaunch 到登录页。skipRetry：注销是高风险操作，网络失败让用户重试而不是
+ * 客户端静默重发。
+ *
+ * <p>用 request() 直接发 DELETE 带 JSON body（apiClient.del 不支持 body）；
+ * DELETE 带 body 是本项目的刻意选择——reason 是合规审计事实，不适合放 query（会进 access log）。
+ */
+export function deleteAccount(reason: string, options?: RequestOptions): Promise<void> {
+  return apiClient.request<void>('DELETE', IDENTITY_PATHS.deleteAccount,
+    { skipRetry: true, ...options }, undefined, { reason })
 }
 
 /**

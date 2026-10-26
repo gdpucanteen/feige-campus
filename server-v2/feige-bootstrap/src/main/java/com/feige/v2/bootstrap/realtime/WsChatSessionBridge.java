@@ -62,4 +62,10 @@ public final class WsChatSessionBridge implements ChatSessionGateway {
     public void unregisterSession(PublicId recipientId, long sessionGeneration) {
         delivery.unregister(recipientId, sessionGeneration);
     }
+
+    /** 路由续期（IM 打磨 2026-10-24 E2）：同代次顺延令牌过期点；投递侧对不匹配代次是幂等空操作。 */
+    @Override
+    public void renewSession(PublicId recipientId, long sessionGeneration) {
+        delivery.renewRoute(recipientId, sessionGeneration, time.now(), tokenTtl);
+    }
 }

@@ -133,7 +133,7 @@ class ChannelRoutingCompositionTest {
     private static PaymentOrder orderOf(PaymentChannel channel) {
         return PaymentOrder.create(PublicId.random(), 1L, PublicId.random(), PublicId.random(),
                 PublicId.random(), "MCH", channel, com.feige.v2.kernel.money.Money.ofCnyMinor(100),
-                java.time.Duration.ofMinutes(15), java.time.Instant.EPOCH, "trace", "WALLET_TOP_UP", null);
+                java.time.Duration.ofMinutes(15), java.time.Instant.EPOCH, "trace", "WALLET_TOP_UP", null, null);
     }
 
     private static RefundOrder refundOf(PaymentChannel channel) {

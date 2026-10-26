@@ -15,6 +15,14 @@ export type SecondhandTransactionRatingRequest = Schemas['SecondhandTransactionR
 /** 支付意图视图：POST /secondhand/orders/{id}/pay 返回 PaymentOrder（契约无独立 Payment schema）。 */
 export type PaymentOrder = Schemas['PaymentOrder']
 export type ErrandOrder = Schemas['ErrandOrder']
+/** 悬赏建议价（V100）：发布页参考价引导，结果已夹在本校费用区间内，币种恒 CNY。 */
+export type ErrandQuoteView = Schemas['ErrandQuoteView']
+export type ErrandRatingSubmitRequest = Schemas['ErrandRatingSubmitRequest']
+export type ErrandRatingSideView = Schemas['ErrandRatingSideView']
+export type ErrandRatingOrderView = Schemas['ErrandRatingOrderView']
+export type ErrandRatingSummary = Schemas['ErrandRatingSummary']
+export type ErrandUrgeView = Schemas['ErrandUrgeView']
+export type ErrandRiderEarningsView = Schemas['ErrandRiderEarningsView']
 export type RiderProfile = Schemas['RiderProfile']
 export type RiderEligibility = Schemas['RiderEligibility']
 /** 培训考试提交结果（V91）：passed 恒 true（未达线 400），passedAt 为服务端记录的通过时刻。 */
@@ -35,8 +43,14 @@ export type SecondhandPublishPolicy = Schemas['SecondhandPublishPolicy']
 export type SecondhandMembershipView = Schemas['SecondhandMembershipView']
 export type SecondhandMembershipPlan = Schemas['SecondhandMembershipPlan']
 export type SecondhandMembershipPurchaseRequest = Schemas['SecondhandMembershipPurchaseRequest']
-/** 信用分（V41）：sufficientData=false 时显示"暂无足够交易数据"，不把初始分当满分。 */
-export type SecondhandCreditScore = Schemas['SecondhandCreditScore']
+/**
+ * 用户好评率聚合（二手/跑腿通用外显）= 契约 Schemas['UserRating']（V115 起替代信用分）。
+ * 对齐后端 V2UserRatingController.RatingView：positiveCount/totalCount/rate/rating。
+ * totalCount=0 时 rate=0、rating="暂无评价"，前端显示空态，不把 0% 当事实。
+ * 注：openapi 把 rate 注释成 0~1 是文档误差；后端 UserReputationApplicationService#ratingOf
+ * 实际按 positive/total*100 计算（如 9/10 → 90.0），消费端 Math.round(rate) 即整百分数。
+ */
+export type UserRatingSummary = Schemas['UserRating']
 export type SecondhandExpiryPreview = Schemas['SecondhandExpiryPreview']
 /** 想要状态（#1 想要）：wanted=当前查看者视角，wantCount=公开计数。 */
 export type SecondhandWantState = Schemas['SecondhandWantState']
@@ -53,18 +67,45 @@ export type SecondhandListingUpdateRequest = Schemas['SecondhandListingUpdateReq
 export type AddressBookEntry = Schemas['AddressBookEntry']
 export type AddressBookUpsertRequest = Schemas['AddressBookUpsertRequest']
 export type AddressBookListResponse = Schemas['AddressBookListResponse']
+/** 卖家关注状态（P2-1）：GET/POST/DELETE /secondhand/sellers/{id}/follow 同口径返回。 */
+export type SellerFollowState = Schemas['SellerFollowState']
+/** 我的关注卖家列表项（P2-1）：仅 sellerId + followedAt，展示昵称需另行取用户资料。 */
+export type FollowedSellerList = Schemas['FollowedSellerList']
+/** 浏览足迹（P2-2）：仅 listingId + 首/末浏览时刻，商品卡片需按 id 回查。 */
+export type BrowseHistoryList = Schemas['BrowseHistoryList']
+/** 「我想要」咨询（P2-6）：inquire 生成/复用的卖家会话，前端凭 conversationId 跳进聊天。 */
+export type WantChatResponse = Schemas['WantChatResponse']
+/** 公开类目/成色目录（P2-5）：只回 enabled=1；code 为枚举/编码，name 为展示名。 */
+export type CatalogList = Schemas['CatalogList']
+/** 列表排序（P1）：LATEST 默认最新、PRICE_ASC/DESC 价格、RATING_DESC 卖家好评率。 */
+export type SecondhandSort = 'LATEST' | 'PRICE_ASC' | 'PRICE_DESC' | 'RATING_DESC'
 
 export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
-  // 2026-09-30 二手闲置 V2 批次：发布资格策略 / 会员 / 信用分（服务端统一解释，前端只渲染）
+  // 2026-09-30 二手闲置 V2 批次：发布资格策略 / 会员（服务端统一解释，前端只渲染）；
+  // 信用分（/secondhand/credit-score）已随 user_credit 表下线，改为好评率聚合（/secondhand/rating）。
   publishPolicy: '/api/v2/secondhand/publish-policy',
   membership: '/api/v2/secondhand/membership',
   membershipOrders: '/api/v2/secondhand/membership/orders',
-  creditScore: '/api/v2/secondhand/credit-score',
+  // 好评率聚合：后端 V2UserRatingController 暴露 GET /api/v2/me/rating 与 /api/v2/users/{id}/rating。
+  myRating: '/api/v2/me/rating',
+  userRating: (id: string) => `/api/v2/users/${id}/rating`,
   expiryPreview: '/api/v2/secondhand/membership/expiry-preview',
   myListings: '/api/v2/secondhand/listings/mine',
   listing: (id: string) => `/api/v2/secondhand/listings/${id}`,
   listingRemove: (id: string) => `/api/v2/secondhand/listings/${id}/remove`,
+  // P2-4：REMOVED 商品可重新上架（POST /{id}/relist）或软删（DELETE /{id}，复用 listing 路径）。
+  listingRelist: (id: string) => `/api/v2/secondhand/listings/${id}/relist`,
+  // P2-6：「我想要」拉起与卖家的一对一私聊并绑定商品卡片。
+  listingInquire: (id: string) => `/api/v2/secondhand/listings/${id}/inquire`,
+  // P2-1：卖家关注（/secondhand/sellers/{id}/follow）+ 我的关注卖家列表（/users/me/followed-sellers）。
+  sellerFollow: (id: string) => `/api/v2/secondhand/sellers/${id}/follow`,
+  followedSellers: '/api/v2/users/me/followed-sellers',
+  // P2-2：我的浏览足迹（按 lastAt 倒序）+ 一键清空。
+  browseHistory: '/api/v2/users/browse-history',
+  // P2-5：发布页动态类目/成色（只回 enabled=1）。
+  categories: '/api/v2/secondhand/categories',
+  conditions: '/api/v2/secondhand/conditions',
   listingWant: (id: string) => `/api/v2/secondhand/listings/${id}/want`,
   listingComments: (id: string) => `/api/v2/secondhand/listings/${id}/comments`,
   listingComment: (id: string) => `/api/v2/secondhand/listing-comments/${id}`,
@@ -85,7 +126,12 @@ export const TRADE_PATHS = {
     `/api/v2/secondhand/orders/${id}/arbitration/${caseId}/evidence`,
   pay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   errandOrders: '/api/v2/errand/orders',
+  errandQuote: '/api/v2/errand/quote',
   errandOrder: (id: string) => `/api/v2/errand/orders/${id}`,
+  errandOrderRating: (id: string) => `/api/v2/errand/orders/${id}/rating`,
+  errandOrderUrge: (id: string) => `/api/v2/errand/orders/${id}/urge`,
+  riderEarnings: '/api/v2/errand/riders/me/earnings',
+  errandRatingSummary: (accountId: string) => `/api/v2/errand/riders/${accountId}/rating-summary`,
   errandOrderPay: (id: string) => `/api/v2/errand/orders/${id}/pay`,
   errandOpenOrders: '/api/v2/errand/orders/open',
   errandAccept: (id: string) => `/api/v2/errand/orders/${id}/accept`,
@@ -135,9 +181,17 @@ export function purchaseMembership(body: SecondhandMembershipPurchaseRequest,
   return apiClient.post<PaymentOrder>(TRADE_PATHS.membershipOrders, body, options)
 }
 
-/** 我的信用分（GET /secondhand/credit-score）。 */
-export function getCreditScore(options?: RequestOptions): Promise<SecondhandCreditScore> {
-  return apiClient.get<SecondhandCreditScore>(TRADE_PATHS.creditScore, undefined, options)
+/**
+ * 我的好评率聚合（二手会员页展示；好评数/评价总数）。
+ * 信用分 GET /secondhand/credit-score 已下线，统一走好评率聚合 GET /me/rating。
+ */
+export function getMyRating(options?: RequestOptions): Promise<UserRatingSummary> {
+  return apiClient.get<UserRatingSummary>(TRADE_PATHS.myRating, undefined, options)
+}
+
+/** 公开用户好评率（用户主页外显；无评价时 totalCount=0、rating="暂无评价"）。 */
+export function getUserRating(userId: string, options?: RequestOptions): Promise<UserRatingSummary> {
+  return apiClient.get<UserRatingSummary>(TRADE_PATHS.userRating(userId), undefined, options)
 }
 
 /** 到期影响预览（§8.8 提前通知）：只读，不做处理动作。 */
@@ -152,13 +206,13 @@ export function getExpiryPreview(options?: RequestOptions): Promise<SecondhandEx
  */
 export function listListings(query: { cursor?: string; limit?: number; keyword?: string;
   category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
-  minPriceMinor?: number; maxPriceMinor?: number } = {}): Promise<CursorPage<SecondhandListing>> {
+  minPriceMinor?: number; maxPriceMinor?: number; sort?: SecondhandSort } = {}): Promise<CursorPage<SecondhandListing>> {
   return apiClient.page<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
 }
 
 export function listingsPager(query: { cursor?: string; limit?: number; keyword?: string;
   category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
-  minPriceMinor?: number; maxPriceMinor?: number } = {}): CursorPager<SecondhandListing> {
+  minPriceMinor?: number; maxPriceMinor?: number; sort?: SecondhandSort } = {}): CursorPager<SecondhandListing> {
   return apiClient.pager<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
 }
 
@@ -193,6 +247,53 @@ export function listMyListings(query: { cursor?: string; limit?: number } = {}):
 export function removeSecondhandListing(listingId: string, options?: RequestOptions): Promise<SecondhandListing> {
   return apiClient.post<SecondhandListing>(TRADE_PATHS.listingRemove(listingId), undefined,
     { skipRetry: true, ...options })
+}
+
+// P2-4：REMOVED 商品重新上架（POST /{id}/relist）——与下架相反，复活为 ON_SALE。
+export function relistSecondhandListing(listingId: string, options?: RequestOptions): Promise<SecondhandListing> {
+  return apiClient.post<SecondhandListing>(TRADE_PATHS.listingRelist(listingId), undefined,
+    { skipRetry: true, ...options })
+}
+
+// P2-4：删除商品（DELETE /{id}）——与 remove（下架到 REMOVED）不同，删除后从我的列表彻底消失。
+export function deleteSecondhandListing(listingId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del(TRADE_PATHS.listing(listingId), { skipRetry: true, ...options })
+}
+
+// P2-6：「我想要」——生成/复用与卖家的一对一私聊并绑定商品卡片，返回会话 id 供前端跳进聊天。
+export function inquireSellerListing(listingId: string, options?: RequestOptions): Promise<WantChatResponse> {
+  return apiClient.post<WantChatResponse>(TRADE_PATHS.listingInquire(listingId), undefined,
+    { skipRetry: true, ...options })
+}
+
+// P2-1：卖家关注状态查询；关注/取关同一路径幂等（POST→已关注、DELETE→未关注）。
+export function getSellerFollowState(sellerId: string): Promise<SellerFollowState> {
+  return apiClient.get<SellerFollowState>(TRADE_PATHS.sellerFollow(sellerId))
+}
+export function followSeller(sellerId: string): Promise<SellerFollowState> {
+  return apiClient.post<SellerFollowState>(TRADE_PATHS.sellerFollow(sellerId))
+}
+export function unfollowSeller(sellerId: string): Promise<SellerFollowState> {
+  return apiClient.del<SellerFollowState>(TRADE_PATHS.sellerFollow(sellerId))
+}
+export function listFollowedSellers(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<FollowedSellerList['items'][number]>> {
+  return apiClient.page<FollowedSellerList['items'][number]>(TRADE_PATHS.followedSellers, query as QueryParams)
+}
+
+// P2-2：浏览足迹（按 lastAt 倒序）+ 一键清空。
+export function listBrowseHistory(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<BrowseHistoryList['items'][number]>> {
+  return apiClient.page<BrowseHistoryList['items'][number]>(TRADE_PATHS.browseHistory, query as QueryParams)
+}
+export function clearBrowseHistory(): Promise<void> {
+  return apiClient.del(TRADE_PATHS.browseHistory)
+}
+
+// P2-5：发布页动态类目/成色（只回 enabled=1；失败由调用方降级本地枚举）。
+export function listPublicCategories(): Promise<CatalogList> {
+  return apiClient.get<CatalogList>(TRADE_PATHS.categories)
+}
+export function listPublicConditions(): Promise<CatalogList> {
+  return apiClient.get<CatalogList>(TRADE_PATHS.conditions)
 }
 
 export function createSecondhandOrder(body: Schemas['SecondhandOrderCreateRequest'], options?: RequestOptions): Promise<SecondhandOrder> {
@@ -350,6 +451,57 @@ export function listOpenErrandOrders(query: { cursor?: string; limit?: number } 
 
 export function openErrandOrdersPager(query: { cursor?: string; limit?: number } = {}): CursorPager<ErrandOrder> {
   return apiClient.pager<ErrandOrder>(TRADE_PATHS.errandOpenOrders, query as QueryParams)
+}
+
+/**
+ * 悬赏建议价（GET /errand/quote，V100）：发布页参考价引导。结果已夹在本校费用区间内，
+ * 仅展示不代填——悬赏自主定价不破坏；未发布策略时服务端 503，调用方静默隐藏引导位。
+ */
+export function getErrandQuote(distanceMeters: number, options?: RequestOptions): Promise<ErrandQuoteView> {
+  return apiClient.get<ErrandQuoteView>(TRADE_PATHS.errandQuote, { distanceMeters } as QueryParams,
+    { skipCache: true, ...options })
+}
+
+/**
+ * 提交订单双向评价（P0-1）：完结后 7 天内、一人一单一次；重复/越窗 409。
+ * 星级 1-5 + 词表标签 + 可选文字（服务端过敏感词）。
+ */
+export function submitErrandRating(orderId: string, body: ErrandRatingSubmitRequest,
+                                   options?: RequestOptions): Promise<ErrandRatingSideView> {
+  return apiClient.post<ErrandRatingSideView>(TRADE_PATHS.errandOrderRating(orderId), body,
+    { skipRetry: true, ...options })
+}
+
+/** 参与方读订单评价：mine 恒可见，counterpart 受互不可见策略（hidden 时缺席）。 */
+export function getErrandOrderRating(orderId: string,
+                                     options?: RequestOptions): Promise<ErrandRatingOrderView> {
+  return apiClient.get<ErrandRatingOrderView>(TRADE_PATHS.errandOrderRating(orderId), undefined,
+    { skipCache: true, ...options })
+}
+
+/** 评价聚合分（条数 + 平均星级万分比）：抢单广场展示与排序数据源。 */
+export function getErrandRatingSummary(accountId: string,
+                                       options?: RequestOptions): Promise<ErrandRatingSummary> {
+  return apiClient.get<ErrandRatingSummary>(TRADE_PATHS.errandRatingSummary(accountId), undefined,
+    { skipCache: true, ...options })
+}
+
+/**
+ * 催单（P1）：发单人对履约中订单催骑手加快。冷却窗（本校配置）内 429；
+ * 幂等键仅按契约声明，重复由服务端冷却 CAS 裁决。
+ */
+export function urgeErrandOrder(orderId: string, options?: RequestOptions): Promise<ErrandUrgeView> {
+  return apiClient.post<ErrandUrgeView>(TRADE_PATHS.errandOrderUrge(orderId), undefined,
+    { skipRetry: true, ...options })
+}
+
+/**
+ * 骑手收益看板（P1）：今日/近7天/近30天的完结单量与收入合计（结算口径，未结算单计 0）。
+ * 本人视角；无骑手档案回零值桶。
+ */
+export function getMyRiderEarnings(options?: RequestOptions): Promise<ErrandRiderEarningsView> {
+  return apiClient.get<ErrandRiderEarningsView>(TRADE_PATHS.riderEarnings, undefined,
+    { skipCache: true, ...options })
 }
 
 /** 单订单聚合视图（GET /errand/orders/{id}）：参与方与管理员可读，非参与方 403、不存在 404。 */

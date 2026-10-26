@@ -17,6 +17,8 @@ const props = defineProps<{
   thickness?: number
   dashed?: boolean
   margin?: string
+  /** 内嵌开关：水平线左右缩进 / 垂直线上下缩进（固定 48rpx）。 */
+  inset?: boolean
 }>()
 
 const dividerStyle = computed(() => {
@@ -35,6 +37,9 @@ const dividerStyle = computed(() => {
     }
   }
   if (props.margin) style.margin = props.margin
+  if (props.inset) {
+    style.margin = props.orientation === 'vertical' ? '48rpx 0' : '0 48rpx'
+  }
   return style
 })
 </script>

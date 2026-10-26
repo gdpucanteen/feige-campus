@@ -188,16 +188,31 @@ public final class CommerceSettlementWorker {
                                          boolean fundsMoved) {
         try {
             switch (command.kind()) {
-                // 佣金腿与放款腿共用同一订单收据通道：佣金腿结算失败同样把订单推回可重试态，
-                // 下一轮 release() 按同一幂等键重投两条命令（TradeApplicationService.release 的拆单口径）。
-                case ESCROW_RELEASE, SECONDHAND_PLATFORM_FEE -> secondhand.recordSettlementResult(
+                // 佣金腿与放款腿是两条独立资金命令，但只有 ESCROW_RELEASE 能推进订单结算态：
+                // 佣金成功仅确认平台收入，不能让订单提前 SETTLED；佣金失败才退回可重试态。
+                case ESCROW_RELEASE -> secondhand.recordSettlementResult(
                         new TradeApplicationService.SettlementReceipt(
                                 command.tenantId(), command.aggregateId(), command.businessEventId(), fundsMoved,
                                 reason(receipt), command.traceId()));
+                case SECONDHAND_PLATFORM_FEE -> {
+                    if (!fundsMoved) {
+                        secondhand.recordSettlementResult(new TradeApplicationService.SettlementReceipt(
+                                command.tenantId(), command.aggregateId(), command.businessEventId(), false,
+                                reason(receipt), command.traceId()));
+                    }
+                }
                 case ESCROW_REFUND -> confirmRefund(command, fundsMoved);
-                case RIDER_EARNING, RIDER_DEBIT -> errands.recordSettlementResult(
+                case RIDER_EARNING -> errands.recordSettlementResult(
                         new ErrandApplicationService.SettlementReceipt(command.tenantId(), command.aggregateId(),
                                 command.businessEventId(), fundsMoved, reason(receipt), command.traceId()));
+                // 违约扣回与订单结算轴无关（骑手收益/退款各自独立）：成功只记事实，
+                // 失败由 submit 侧审计 + 队列 REJECTED 留痕，不能用 earning 的收据键去推订单态。
+                case RIDER_DEBIT -> {
+                    if (!fundsMoved) {
+                        log.error("骑手违约扣回被资金侧拒绝 businessEventId={} reason={}",
+                                command.businessEventId(), reason(receipt));
+                    }
+                }
                 default -> log.error("结算命令类型不属于交易域出口，落队列出站白名单的分支缺失 kind={} businessEventId={}",
                         command.kind(), command.businessEventId());
             }

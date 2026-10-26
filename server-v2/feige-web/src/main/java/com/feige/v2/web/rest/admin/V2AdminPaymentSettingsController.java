@@ -79,21 +79,56 @@ public class V2AdminPaymentSettingsController {
 
     private ChannelView tianqueChannel() {
         boolean enabled = env.getProperty("feige.v2.payment.tianque.enabled", Boolean.class, Boolean.FALSE);
+        boolean paas = "paas".equals(orBlank(env.getProperty("feige.v2.payment.tianque.protocol")));
         List<FieldView> fields = new ArrayList<>();
-        fields.add(text("TIANQUE_MCH_ID", "天阙（随行付）商户号",
-                "feige.v2.payment.tianque.merchant-id", 4));
-        fields.add(secret("TIANQUE_MCH_KEY", "天阙商户密钥（MD5 历史协议）",
-                "feige.v2.payment.tianque.merchant-key"));
-        // 天阙回调报文没有商户号字段：归属靠 wechat.merchant-tenants 反查（application.yml 注释同源）。
         List<RoutingView> routing = new ArrayList<>();
-        for (Map.Entry<String, Long> entry : bindMapStringLong("feige.v2.payment.wechat.merchant-tenants")
-                .entrySet()) {
-            routing.add(new RoutingView("merchant=" + maskTail(entry.getKey(), 4), String.valueOf(entry.getValue())));
+        String label;
+        if (paas) {
+            // PaaS 开放平台（RSA 通用报文）：出站下单/查询/退款 + 平台公钥回调验签。
+            label = "随行付/天阙 PaaS（统一下单/退款/回调全量）";
+            fields.add(text("TIANQUE_PROTOCOL", "协议（paas=开放平台，legacy-md5=历史协议）",
+                    "feige.v2.payment.tianque.protocol", 0));
+            fields.add(text("TIANQUE_ORG_ID", "机构编号 orgId",
+                    "feige.v2.payment.tianque.org-id", 4));
+            fields.add(text("TIANQUE_GATEWAY_URL", "开放平台网关地址（https 公网）",
+                    "feige.v2.payment.tianque.gateway-url", 0));
+            fields.add(text("TIANQUE_APPID", "小程序 AppID（下单 subAppid）",
+                    "feige.v2.payment.tianque.appid", 4));
+            fields.add(text("TIANQUE_NOTIFY_URL", "支付结果通知地址",
+                    "feige.v2.payment.tianque.notify-url", 0));
+            fields.add(secret("TIANQUE_MERCHANT_PRIVATE_KEY_PEM", "商户 RSA 私钥（PKCS#8 内联 PEM）",
+                    "feige.v2.payment.tianque.merchant-private-key"));
+            fields.add(secret("TIANQUE_PLATFORM_PUBLIC_KEY_PEM", "天阙平台 RSA 公钥（X.509 内联 PEM）",
+                    "feige.v2.payment.tianque.platform-public-key"));
+            // PaaS 回调报文自带 mno：归属按天阙侧 merchant-tenants 反查；正向路由是
+            // tenant-merchants（一个学校一个天阙商户号）。
+            for (Map.Entry<Long, String> entry : bindMapLongString("feige.v2.payment.tianque.tenant-merchants")
+                    .entrySet()) {
+                routing.add(new RoutingView("tenant=" + entry.getKey(), maskTail(entry.getValue(), 4)));
+            }
+            for (Map.Entry<Long, com.feige.v2.money.domain.payment.PaymentChannel> entry
+                    : Binder.get(env).bind("feige.v2.payment.tenant-channels",
+                            Bindable.mapOf(Long.class, com.feige.v2.money.domain.payment.PaymentChannel.class))
+                            .orElse(Map.of()).entrySet()) {
+                routing.add(new RoutingView("tenant-channel=" + entry.getKey(), entry.getValue().name()));
+            }
+        } else {
+            label = "随行付/天阙（历史聚合渠道，仅回调半区；出站请切 protocol=paas）";
+            fields.add(text("TIANQUE_PROTOCOL", "协议（paas=开放平台，legacy-md5=历史协议）",
+                    "feige.v2.payment.tianque.protocol", 0));
+            fields.add(text("TIANQUE_MCH_ID", "天阙（随行付）商户号",
+                    "feige.v2.payment.tianque.merchant-id", 4));
+            fields.add(secret("TIANQUE_MCH_KEY", "天阙商户密钥（MD5 历史协议）",
+                    "feige.v2.payment.tianque.merchant-key"));
+            // 历史协议回调报文没有商户号字段：归属靠 wechat.merchant-tenants 反查。
+            for (Map.Entry<String, Long> entry : bindMapStringLong("feige.v2.payment.wechat.merchant-tenants")
+                    .entrySet()) {
+                routing.add(new RoutingView("merchant=" + maskTail(entry.getKey(), 4), String.valueOf(entry.getValue())));
+            }
         }
         return new ChannelView(
                 AdminStateVocabulary.requireEmitted("PaymentChannelSettings.channel", "TIANQUE"),
-                "随行付/天阙（历史聚合渠道，回调半区）", enabled,
-                fields, routing,
+                label, enabled, fields, routing,
                 List.of(new CallbackView("支付结果通知", "/api/v2/callbacks/tianque/pay")));
     }
 

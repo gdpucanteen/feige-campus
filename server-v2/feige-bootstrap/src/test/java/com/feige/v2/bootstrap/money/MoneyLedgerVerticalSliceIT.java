@@ -313,12 +313,13 @@ class MoneyLedgerVerticalSliceIT {
 
     private Setup openAccounts() {
         PublicId walletId = PublicId.random();
-        PublicId cashId = PublicId.random();
         ledger.openAccount(LedgerAccount.open(walletId, TENANT, LedgerAccountType.USER_WALLET,
                 PublicId.random(), "CNY"));
-        ledger.openAccount(LedgerAccount.openPlatformAccount(cashId, TENANT, LedgerAccountType.USER_WALLET,
-                AccountNature.ASSET, "CNY"));
-        return new Setup(walletId, cashId);
+        // V103/V106 起平台科目按 (学校, 科目, 所有者, 币种, 性质) 唯一：同校只有一个平台现金户。
+        // 必须用开户返回的账户 id——重复开户会幂等回读既有行，沿用新生成的 id 会指向不存在的账户。
+        LedgerAccount cash = ledger.openAccount(LedgerAccount.openPlatformAccount(PublicId.random(), TENANT,
+                LedgerAccountType.USER_WALLET, AccountNature.ASSET, "CNY"));
+        return new Setup(walletId, cash.accountId());
     }
 
     private List<LedgerLeg> topUpLegs(Setup setup, Money amount) {

@@ -20,10 +20,15 @@
               <view v-if="authorSnapshot?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-user__verified" />
             </view>
             <text class="v2-user__meta">{{ verificationLabel }}{{ itemTotalText }}</text>
-            <!-- Threads 式计数行：关注/粉丝可点进列表页 -->
+            <!-- Threads 式计数行：关注/粉丝可点进列表页；好评率外显（无评价不显示数字） -->
             <view class="v2-user__counts">
               <text class="v2-user__count" @tap="openFollows('FOLLOWING')"><text class="v2-user__count-num">{{ followingCount }}</text> {{ t('mini.common.followingLabel') }}</text>
               <text class="v2-user__count" @tap="openFollows('FOLLOWERS')"><text class="v2-user__count-num">{{ followersCount }}</text> {{ t('mini.common.followersLabel') }}</text>
+              <text v-if="ratingSummary" class="v2-user__count v2-user__count--rating">
+                {{ ratingSummary.totalCount > 0
+                  ? t('mini.growth.ratingValue', { rate: Math.round(ratingSummary.rate), n: ratingSummary.totalCount })
+                  : t('mini.growth.noRating') }}
+              </text>
             </view>
           </view>
           <view class="feige-avatar v2-user__big-avatar"><text>{{ avatarInitial }}</text></view>
@@ -155,8 +160,8 @@ import Taro, { usePullDownRefresh } from '@tarojs/taro'
 import { createDmConversation, getMediaDownloadUrl, getUserRelationship, listBlockedUsers, listFollows, reportUser, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
-import { listUserListings } from '../../services/api/trade'
-import type { SecondhandListing } from '../../services/api/trade'
+import { listUserListings, getUserRating } from '../../services/api/trade'
+import type { SecondhandListing, UserRatingSummary } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
 // R-15 第三刀：当前 viewer 只读消费 session store（有缓存则不重复拉 me()；无缓存保持原逻辑）。
 import { useSessionStore } from '../../stores/session'
@@ -305,6 +310,9 @@ const itemTotalText = computed(() => (items.value.length > 0 ? t('mini.tpl.their
 // 两个口径都是"关系的真实总数"，不等于能翻到的条目数：隐私不可见的人不进 items 但仍在总数内。
 const followingCount = ref('0')
 const followersCount = ref('0')
+// 好评率外显（GET /users/{id}/rating，TODO(backend) 契约落库后换 Schemas 类型）。
+// 失败/无评价都不渲染数字行：loading 期为 null，有响应但 totalCount=0 显示"暂无评价"。
+const ratingSummary = ref<UserRatingSummary | null>(null)
 
 /** 精确计数展示：0 显示 "0"（不能像 formatCount 那样返回空串，否则" 粉丝"前面没有数字）。 */
 function exactCount(value: unknown): string {
@@ -314,10 +322,11 @@ function exactCount(value: unknown): string {
 
 async function loadCounts(): Promise<void> {
   if (!userId.value) return
-  const [relationship, followingPage] = await Promise.allSettled([
+  const [relationship, followingPage, ratingPage] = await Promise.allSettled([
     getUserRelationship(userId.value),
     // limit 取 1：只为拿 total 计数，不需要真的拉一页条目（契约 total 与分页无关）
     listFollows({ userId: userId.value, relation: 'FOLLOWING', limit: 1 }),
+    getUserRating(userId.value),
   ])
   // 形状守卫：读取失败保持 0（不因畸形响应把页面拖进未处理拒绝）
   followersCount.value = relationship.status === 'fulfilled'
@@ -326,6 +335,8 @@ async function loadCounts(): Promise<void> {
   followingCount.value = followingPage.status === 'fulfilled'
     ? exactCount(followingPage.value?.total)
     : '0'
+  // 好评率：失败静默降级为不展示（null），不拖垮主页；有响应但无评价则显示"暂无评价"
+  ratingSummary.value = ratingPage.status === 'fulfilled' ? ratingPage.value : null
 }
 
 function openFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
@@ -486,6 +497,7 @@ defineExpose({
   following,
   followingCount,
   followersCount,
+  ratingSummary,
   loadCounts,
   showcaseItems,
   loadShowcase,
@@ -548,9 +560,10 @@ onMounted(() => {
   &__handle { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); letter-spacing: -0.5rpx; }
   &__verified { width: 32rpx; height: 32rpx; }
   &__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__counts { display: flex; gap: 32rpx; padding-top: 6rpx; }
+  &__counts { display: flex; gap: 32rpx; padding-top: 6rpx; align-items: baseline; }
   &__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__count-num { font-weight: 800; color: var(--feige-text); }
+  &__count--rating { color: var(--feige-success); font-weight: 600; }
   /* 等宽双钮行（Threads 口径：关注 CTA 蓝 + 私信灰底 + ⋯ 圆钮） */
   &__btnrow { display: flex; align-items: center; gap: 16rpx; }
   /* 主按钮（关注）：CTA 蓝底白字胶囊；次按钮（私信/已关注）：灰底灰字；统一 :active 缩放 */

@@ -17,8 +17,10 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.domain.FollowFact;
 import com.feige.v2.social.domain.Notification;
+import com.feige.v2.social.domain.ProfilePrivacySettings;
 import com.feige.v2.social.port.FollowRepository;
 import com.feige.v2.social.port.ProfileAccess;
+import com.feige.v2.social.port.ProfilePrivacySettingsPort;
 import com.feige.v2.social.port.SocialActorQueryPort;
 import com.feige.v2.social.port.UserProfilePrivacyPort;
 
@@ -33,6 +35,7 @@ public final class FollowApplicationService {
 
     private final FollowRepository follows;
     private final UserProfilePrivacyPort privacy;
+    private final ProfilePrivacySettingsPort privacySettings;
     private final SocialActorQueryPort actors;
     private final NotificationApplicationService notifications;
     private final TimeProvider time;
@@ -48,10 +51,12 @@ public final class FollowApplicationService {
     }
 
     public FollowApplicationService(FollowRepository follows, UserProfilePrivacyPort privacy,
-                                    SocialActorQueryPort actors, NotificationApplicationService notifications,
+                                    ProfilePrivacySettingsPort privacySettings, SocialActorQueryPort actors,
+                                    NotificationApplicationService notifications,
 TimeProvider time, UnitOfWork unitOfWork) {
         this.follows = Objects.requireNonNull(follows, "follows");
         this.privacy = Objects.requireNonNull(privacy, "privacy");
+        this.privacySettings = Objects.requireNonNull(privacySettings, "privacySettings");
         this.actors = Objects.requireNonNull(actors, "actors");
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.time = Objects.requireNonNull(time, "time");
@@ -161,6 +166,12 @@ TimeProvider time, UnitOfWork unitOfWork) {
     public FollowListResult entries(ViewerAccess viewer, PublicId targetId, boolean followers, String cursor,
                                     int limit) {
         privacy.accessOf(viewer, targetId).requireProfileVisible();
+        // P1-32：关注列表披露"谁关注了谁"，目标用户关闭公开后除本人与管理员外一律拒绝。
+        // 缺设置行按领域默认（公开）放行——存量用户不因一次上线突然失去可见性。
+        if (!targetId.equals(viewer.actorId()) && !viewer.administrative()
+                && !showFollowingList(viewer.activeTenantId(), targetId)) {
+            throw ErrorCode.ACCESS_DENIED.of("对方未公开关注列表");
+        }
         CursorPage<FollowFact> page = followers
                 ? follows.followersOf(targetId, viewer.activeTenantId(), cursor, Math.min(limit, 100))
                 : follows.followingOf(targetId, viewer.activeTenantId(), cursor, Math.min(limit, 100));
@@ -181,6 +192,12 @@ TimeProvider time, UnitOfWork unitOfWork) {
                     fact.createdAt()));
         }
         return new FollowListResult(List.copyOf(entries), page.nextCursor(), page.hasMore(), total);
+    }
+
+    private boolean showFollowingList(long tenantId, PublicId targetId) {
+        return privacySettings.find(tenantId, targetId)
+                .map(ProfilePrivacySettings::showFollowingList)
+                .orElseGet(() -> ProfilePrivacySettings.defaults().showFollowingList());
     }
 
     public CursorPage<PublicId> followers(ViewerAccess viewer, PublicId targetId, long tenantId, String cursor,

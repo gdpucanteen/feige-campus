@@ -30,6 +30,7 @@ import com.feige.v2.infrastructure.db.money.JooqPaymentOrderRepository;
 import com.feige.v2.infrastructure.db.money.JooqRefundOrderRepository;
 import com.feige.v2.infrastructure.db.money.JooqWalletRepository;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorCodec;
@@ -41,6 +42,7 @@ import com.feige.v2.money.application.PaymentApplicationService;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerAccountType;
+import com.feige.v2.money.domain.ledger.LedgerLeg;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.domain.payment.PaymentState;
@@ -148,11 +150,24 @@ class MoneyTransactionAtomicityIT {
     }
 
     @Test
-    @DisplayName("收款确认在边界内失败（备付金不足）：订单 CAS、分录、收件行判定、事件审计全部回滚")
+    @DisplayName("收款确认在边界内失败（落账失败）：订单 CAS、分录、收件行判定、事件审计全部回滚")
     void inBoundaryFailureRollsBackOrderStateAndEntries() {
         PublicId owner = PublicId.random();
         PublicId walletId = openWallet(owner);
-        PaymentApplicationService good = payments(unitOfWork);
+        // 失败点刻意落在"订单已经 CAS 成 PAID 之后"：在落账这一步注入失败。平台现金户自 P0-A 起
+        // 缺则自动开（空库首笔收款自我完备），不能再靠"本租户没有备付金科目"制造失败。
+        LedgerApplicationService failingLedger = new LedgerApplicationService(
+                new JooqLedgerRepository(dsl, new CursorCodec(CURSOR_SECRET, Duration.ofMinutes(30)),
+                        TimeProvider.system()),
+                new JooqWalletRepository(dsl, TimeProvider.system()), ids, TimeProvider.system(),
+                MoneyPolicy.defaults(), unitOfWork) {
+            @Override
+            public PostResult post(String businessEventId, long tenantId, List<LedgerLeg> legs,
+                                   PublicId operatorId) {
+                throw ErrorCode.LEDGER_INSUFFICIENT_BALANCE.of("边界内注入的落账失败");
+            }
+        };
+        PaymentApplicationService good = payments(unitOfWork, failingLedger);
         PublicId orderId = good.createPayment(command(owner, walletId, 6_400L, "it-key-" + System.nanoTime()))
                 .paymentOrderId();
         PaymentOrder order = good.requireOrder(orderId);
@@ -162,13 +177,11 @@ class MoneyTransactionAtomicityIT {
         long inboxesBefore = count("payment_callback_inbox");
         long walletVersionBefore = walletVersion(walletId);
         long auditsBefore = count("security_event");
-        // 失败点刻意落在"订单已经 CAS 成 PAID 之后"：本租户没有平台备付金科目，
-        // postCaptureFact 取对方科目时会抛 RESOURCE_NOT_FOUND。没有整体回滚时，库里就留下
-        // "订单显示已收款、账本里没有这笔钱"的差异——正是资金事故的形状。
+        // 没有整体回滚时，库里就留下"订单显示已收款、账本里没有这笔钱"的差异——正是资金事故的形状。
         assertThatThrownBy(() -> good.handleCallback(paidCallback(order)))
                 .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
                 .extracting(error -> ((com.feige.v2.kernel.error.V2Exception) error).errorCode())
-                .isEqualTo(com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND);
+                .isEqualTo(ErrorCode.LEDGER_INSUFFICIENT_BALANCE);
 
         assertThat(good.requireOrder(orderId).state())
                 .as("订单不能停在已收款但账本没有事实的状态").isEqualTo(PaymentState.CREATED);
@@ -220,6 +233,10 @@ class MoneyTransactionAtomicityIT {
     // ------------------------------------------------------------------ 装配与造数
 
     private PaymentApplicationService payments(UnitOfWork unitOfWork) {
+        return payments(unitOfWork, ledgerApp);
+    }
+
+    private PaymentApplicationService payments(UnitOfWork unitOfWork, LedgerApplicationService ledger) {
         TimeProvider time = TimeProvider.system();
         AesGcmCipher cipher = new AesGcmCipher(CIPHER_KEY);
         CursorCodec cursors = new CursorCodec(CURSOR_SECRET, Duration.ofMinutes(30));
@@ -227,14 +244,14 @@ class MoneyTransactionAtomicityIT {
         var cases = new JooqCompensationCaseRepository(dsl, cipher);
         var idempotency = new JooqIdempotentCommandRepository(dsl, cipher, Duration.ofDays(7));
         return new PaymentApplicationService(orders, new JooqCallbackInboxRepository(dsl, cipher), cases,
-                idempotency, ledgerApp, gateway, event -> {
+                idempotency, ledger, gateway, event -> {
                 }, jobs, new JooqMoneyAuditTrail(dsl, cipher), MoneyPolicy.defaults(),
                 com.feige.v2.money.config.MerchantRouting.none(), unitOfWork, time, ids);
     }
 
     /**
-     * 只开用户钱包：平台备付金科目刻意不开——收款确认因此在"订单已 CAS 成 PAID"之后失败，
-     * 那正是必须整体回滚的位置（见 {@link #inBoundaryFailureRollsBackOrderStateAndEntries()}）。
+     * 只开用户钱包；平台现金户由收款路径按需自动开（P0-A）。边界内失败的注入点因此改在
+     * 落账调用上（见 {@link #inBoundaryFailureRollsBackOrderStateAndEntries()}）。
      */
     private PublicId openWallet(PublicId owner) {
         return ledgerApp.openAccount(

@@ -1,0 +1,137 @@
+<template>
+  <view class="lowcode-address-picker" :style="wrapperStyle">
+    <text v-if="label" class="lowcode-address-picker__label" :style="labelStyle">{{ label }}</text>
+    <picker
+      class="lowcode-address-picker__control"
+      mode="selector"
+      :range="labelList"
+      :value="selectedIndex"
+      :disabled="disabled"
+      @change="onPick"
+    >
+      <view class="lowcode-address-picker__inner" :style="innerStyle">
+        <text :class="{ 'lowcode-address-picker__value--placeholder': !selectedLabel }" :style="valueStyle">
+          {{ selectedLabel || placeholder }}
+        </text>
+        <text class="lowcode-address-picker__arrow" :style="arrowStyle">▾</text>
+      </view>
+    </picker>
+  </view>
+</template>
+
+<script setup lang="ts">
+/**
+ * 地址选择器：取件/送货地址等场景的可配置下拉选择器。
+ * 标签、占位、选项、边框、圆角、高度、文字颜色全部来自 props（编辑器可编辑）。
+ * 端侧用 Taro <picker mode="selector">，weapp 原生选择器 / H5 下拉，零后端依赖。
+ * 选中值保存在本地；业务提交由所在页面的表单/动作链路负责（本组件只负责外观与选择态）。
+ */
+import { computed, type CSSProperties } from 'vue'
+
+export type AddressOption = { value: string; label: string }
+
+const props = withDefaults(
+  defineProps<{
+    label?: string
+    placeholder?: string
+    value?: string
+    /** 表单字段 key：节点 props 透传，供页面级 formState 收集（form-submit 动作读取）。 */
+    fieldKey?: string
+    options?: AddressOption[]
+    disabled?: boolean
+    bgColor?: string
+    textColor?: string
+    placeholderColor?: string
+    borderColor?: string
+    borderWidth?: number
+    radius?: number
+    height?: number
+    fontSize?: number
+    textAlign?: string
+  }>(),
+  {
+    placeholder: '',
+    options: () => [],
+    bgColor: '#ffffff',
+    borderColor: 'token:border',
+    borderWidth: 1,
+    radius: 12,
+    height: 88,
+    fontSize: 28,
+  },
+)
+
+const selectedIndex = computed(() => Math.max(0, props.options.findIndex((o) => o.value === props.value)))
+const labelList = computed(() => props.options.map((o) => o.label))
+const selectedLabel = computed(() => (selectedIndex.value >= 0 ? props.options[selectedIndex.value].label : ''))
+
+/** token 引用（token:xxx）在运行时由主题层解析，这里原样透出。 */
+function resolveColor(value: string | undefined): string | undefined {
+  return value && !value.startsWith('token:') ? value : undefined
+}
+
+const wrapperStyle = computed<CSSProperties>(() => ({
+  display: 'flex',
+  alignItems: 'center',
+  height: `${props.height}rpx`,
+  padding: '0 24rpx',
+  backgroundColor: resolveColor(props.bgColor),
+  borderColor: resolveColor(props.borderColor),
+  borderStyle: (props.borderWidth ?? 0) > 0 ? 'solid' : 'none',
+  borderWidth: `${props.borderWidth ?? 0}rpx`,
+  borderRadius: `${props.radius}rpx`,
+  overflow: 'hidden',
+}))
+
+const labelStyle = computed<CSSProperties>(() => ({
+  flexShrink: 0,
+  marginRight: '16rpx',
+  color: resolveColor(props.textColor) ?? 'var(--feige-text)',
+  fontSize: `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))`,
+  fontWeight: 500,
+}))
+
+const innerStyle = computed<CSSProperties>(() => ({
+  flex: 1,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: props.textAlign === 'center' ? 'center' : 'space-between',
+  minWidth: 0,
+}))
+
+const valueStyle = computed<CSSProperties>(() => ({
+  flex: 1,
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  // 选中态用 textColor、占位态用 placeholderColor，两态分明
+  color: selectedLabel.value
+    ? (resolveColor(props.textColor) ?? 'var(--feige-text)')
+    : (resolveColor(props.placeholderColor) ?? 'var(--feige-text-secondary)'),
+  fontSize: `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))`,
+}))
+
+const arrowStyle = computed<CSSProperties>(() => ({
+  flexShrink: 0,
+  marginLeft: '12rpx',
+  color: resolveColor(props.placeholderColor) ?? 'var(--feige-text-tertiary)',
+  fontSize: `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))`,
+}))
+
+const emit = defineEmits<{
+  (e: 'change', value: string, label: string): void
+}>()
+
+function onPick(event: { detail: { value: string | number } }): void {
+  const index = Number(event.detail.value)
+  const option = props.options[index]
+  if (option) emit('change', option.value, option.label)
+}
+</script>
+
+<style scoped>
+.lowcode-address-picker__value--placeholder {
+  /* 占位态由 valueStyle 的 placeholderColor 负责，此处仅兜底保证不继承选中色 */
+}
+</style>

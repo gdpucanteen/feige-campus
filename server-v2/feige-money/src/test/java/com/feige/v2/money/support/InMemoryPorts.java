@@ -30,6 +30,7 @@ import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerAccountType;
 import com.feige.v2.money.domain.ledger.LedgerBalance;
 import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
+import com.feige.v2.money.domain.ledger.LedgerDirection;
 import com.feige.v2.money.domain.ledger.LedgerEntry;
 import com.feige.v2.money.domain.ledger.LedgerPosting;
 import com.feige.v2.money.domain.ledger.LedgerSourceType;
@@ -234,6 +235,39 @@ public final class InMemoryPorts {
             // 分页方向必须与真库一致：JooqLedgerRepository 的这条语句是
             // ORDER BY occurred_at DESC, entry_id DESC（最新在前）。替身以前给的是追加顺序，
             // 于是"把分页倒回追加顺序"这件事在单测里永远测不到——见 LedgerApplicationService#allEntries。
+            java.util.Collections.reverse(matching);
+            int from = 0;
+            if (cursor != null) {
+                for (int index = 0; index < matching.size(); index++) {
+                    if (matching.get(index).entryId().value().equals(cursor)) {
+                        from = index + 1;
+                        break;
+                    }
+                }
+            }
+            if (from >= matching.size()) {
+                return CursorPage.empty();
+            }
+            int to = Math.min(matching.size(), from + Math.max(1, pageSize));
+            List<LedgerEntry> page = List.copyOf(matching.subList(from, to));
+            String next = to < matching.size() ? page.get(page.size() - 1).entryId().value() : null;
+            return CursorPage.of(page, next);
+        }
+
+        @Override
+        public synchronized CursorPage<LedgerEntry> findTenantEntries(long tenantId,
+                                                                      Set<LedgerSourceType> sourceTypes,
+                                                                      LedgerDirection direction, String cursor,
+                                                                      int pageSize) {
+            List<LedgerEntry> matching = new ArrayList<>();
+            for (LedgerEntry entry : allEntries) {
+                if (entry.tenantId() == tenantId
+                        && (sourceTypes == null || sourceTypes.isEmpty() || sourceTypes.contains(entry.sourceType()))
+                        && (direction == null || entry.direction() == direction)) {
+                    matching.add(entry);
+                }
+            }
+            // 与 findEntriesByAccount 同一纪律：最新在前，游标按 entryId 续取。
             java.util.Collections.reverse(matching);
             int from = 0;
             if (cursor != null) {

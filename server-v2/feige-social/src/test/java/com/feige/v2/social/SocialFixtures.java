@@ -112,8 +112,11 @@ public final class SocialFixtures {
     public static final class World {
 
         public final TimeProvider time = TimeProvider.fixed(Instant.parse("2026-09-18T10:00:00Z"));
+        // 防注水三闸（2026-10-24）在公共台架上默认关闭（间隔 0 / 每日 0 / 机审 0）：
+        // 台架时钟是固定值，开着冷却闸会让所有"同一作者连发两条"的既有用例全部撞 429。
+        // 节奏/机审的行为验收在 CommentFloodGatesTest 里用自己的供给器专项打开。
         public final SocialOperationSettings settings = new SocialOperationSettings(20, 10, 3,
-                Duration.ofMinutes(5), Duration.ofDays(90), 50, 5);
+                Duration.ofMinutes(5), Duration.ofDays(90), 50, 5, 0, 0, 0);
         public final FakeContentAccess contentAccess = new FakeContentAccess();
         public final FakeContentSummary contentSummaries = new FakeContentSummary(contentAccess);
         public final InMemoryActorPort actors = new InMemoryActorPort();
@@ -126,7 +129,9 @@ public final class SocialFixtures {
         public final InMemoryUserRestrictRepository restricts = new InMemoryUserRestrictRepository();
         public final InMemoryNotificationRepository notifications = new InMemoryNotificationRepository();
         public final InMemoryConversationRepository conversations = new InMemoryConversationRepository();
-        public final InMemoryDirectMessageRepository messages = new InMemoryDirectMessageRepository();
+        // 未读总览（R-3）的会话级谓词（隐藏请求/限制对端）需要会话事实：与收藏夹 fake 注入
+        // reactions 同款构造注入（字段初始化顺序保证 conversations 先就位）。
+        public final InMemoryDirectMessageRepository messages = new InMemoryDirectMessageRepository(conversations);
         public final InMemoryIdempotency idempotency = new InMemoryIdempotency();
         public final FakeRealtime realtime = new FakeRealtime();
         public final FakeModeration moderation = new FakeModeration();
@@ -170,8 +175,8 @@ public final class SocialFixtures {
                     UnitOfWork.passthrough());
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
                     moderation, actors, settingsSupplier, time, UnitOfWork.passthrough());
-            this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time,
-                    UnitOfWork.passthrough());
+            this.followService = new FollowApplicationService(follows, privacy, profilePrivacy, actors,
+                    notificationService, time, UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
             this.userBlockService = new UserBlockApplicationService(userBlocks, actors, time);
             this.restrictService = new UserRestrictApplicationService(restricts, actors, time);
@@ -494,6 +499,40 @@ public final class SocialFixtures {
                     .sorted(ID_DESC)
                     .toList();
             return pageOf(authored, cursor, limit, false);
+        }
+
+        @Override
+        public CursorPage<Comment> adminPageOfContent(long tenantId, PublicId contentId, String cursor, int limit) {
+            // 治理视角（2026-10-24 编译补齐）：同一条内容的全部评论，不过滤状态，id 倒序游标分页
+            List<Comment> ofContent = rows.values().stream()
+                    .filter(c -> c.tenantId() == tenantId && contentId.equals(c.contentId()))
+                    .sorted(ID_DESC)
+                    .toList();
+            return pageOf(ofContent, cursor, limit, false);
+        }
+
+        @Override
+        public long countAuthoredSince(long tenantId, PublicId authorId, java.time.Instant since) {
+            // 防注水计数（2026-10-24 编译补齐）：同租户、同作者、since 之后落库的评论条数
+            return rows.values().stream()
+                    .filter(c -> c.tenantId() == tenantId
+                            && c.authorId().equals(authorId)
+                            && !c.createdAt().isBefore(since))
+                    .count();
+        }
+
+        @Override
+        public java.util.Optional<java.time.Instant> lastAuthoredAt(long tenantId, PublicId authorId) {
+            // 冷却计时（2026-10-24）：含已删行——"发一条删一条"不能洗掉节奏事实（端口契约口径）
+            return rows.values().stream()
+                    .filter(c -> c.tenantId() == tenantId && c.authorId().equals(authorId))
+                    .map(Comment::createdAt)
+                    .max(java.time.Instant::compareTo);
+        }
+
+        /** 测试断言用的行数快照（含已删/被折叠行）。 */
+        public int rowsSize() {
+            return rows.size();
         }
 
         /** 与生产 page() 同口径的 keyset 翻页：HOTTEST 游标 = replyCount:id（B1.3 复合 keyset）。 */
@@ -1159,10 +1198,20 @@ public final class SocialFixtures {
         }
 
         @Override
+        public Optional<Conversation> findBetweenForUpdate(PublicId first, PublicId second, long tenantId) {
+            // 内存 fake 无行锁语义：同结果返回。锁的正确性由 JooqConversationRepository 的
+            // FOR UPDATE 承担（见端口契约），fake 只保证 get-or-create 的控制流可测。
+            return findBetween(first, second, tenantId);
+        }
+
+        @Override
         public CursorPage<Conversation> pageOf(PublicId participantId, long tenantId,
                                                ConversationListScope scope,
                                                java.util.Set<PublicId> peersRestrictedByViewer,
-                                               String cursor, int limit) {
+                                               String cursor, int limit, String query) {
+            // query（R-6b 服务端会话搜索）的 LIKE 语义由 JooqConversationRepositoryTest 覆盖；
+            // 内存 fake 无 account 名单，不做过滤
+
             java.util.Set<PublicId> restricted = peersRestrictedByViewer == null
                     ? java.util.Set.of() : peersRestrictedByViewer;
             java.util.List<Conversation> matched = rows.values().stream()
@@ -1190,8 +1239,30 @@ public final class SocialFixtures {
             return CursorPage.of(matched, null);
         }
 
+        @Override
+        public CursorPage<Conversation> adminPageOfParticipant(long tenantId, PublicId accountId, String cursor,
+                                                               int limit) {
+            // 治理视角（2026-10-24）：与生产同口径——不做三视角过滤，按 id 倒序游标分页
+            java.util.List<Conversation> matched = rows.values().stream()
+                    .filter(conversation -> conversation.tenantId() == tenantId)
+                    .filter(conversation -> conversation.hasParticipant(accountId))
+                    .sorted(java.util.Comparator.comparing(Conversation::id,
+                            java.util.Comparator.comparing(PublicId::value).reversed()))
+                    .toList();
+            // fake 不分页（同 pageOf 口径）：全量返回，游标恒空
+            return CursorPage.of(matched, null);
+        }
+
         public int size() {
             return rows.size();
+        }
+
+        /** 某参与者的第一个会话 ID（未读总览测试定位会话用）。 */
+        public Optional<PublicId> firstConversationIdOf(PublicId participantId) {
+            return rows.values().stream()
+                    .filter(conversation -> conversation.hasParticipant(participantId))
+                    .map(Conversation::id)
+                    .findFirst();
         }
     }
 
@@ -1199,6 +1270,13 @@ public final class SocialFixtures {
     public static final class InMemoryDirectMessageRepository implements DirectMessageRepository {
 
         private final Map<String, DirectMessage> byId = new ConcurrentHashMap<>();
+
+        /** 未读总览（R-3）的会话事实来源（隐藏请求/请求态谓词在会话行上）。 */
+        private final InMemoryConversationRepository conversationSource;
+
+        public InMemoryDirectMessageRepository(InMemoryConversationRepository conversationSource) {
+            this.conversationSource = conversationSource;
+        }
 
         /** 版本戳：内存 fake 也要复刻 {@code UPDATE ... WHERE id = ? AND version = ?}。
          *  内存里存的是同一个可变聚合引用，聚合在调用 update 前就已自增 lockVersion，
@@ -1246,6 +1324,24 @@ public final class SocialFixtures {
                     .sorted((left, right) -> PublicId.compare(left.id(), right.id()))
                     .toList();
             return CursorPage.of(rows, null);
+        }
+
+        @Override
+        public CursorPage<DirectMessage> searchInConversation(PublicId conversationId, String keyword,
+                                                              String cursor, int limit) {
+            PublicId before = cursor == null ? null : PublicId.parse(cursor);
+            List<DirectMessage> hits = byId.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId))
+                    .filter(message -> message.status() != com.feige.v2.social.domain.DirectMessageStatus.REVOKED)
+                    .filter(message -> message.persistedBodyForStorage() != null && keyword != null
+                            && message.persistedBodyForStorage().toLowerCase(java.util.Locale.ROOT)
+                                    .contains(keyword))
+                    .filter(message -> before == null || PublicId.compare(message.id(), before) < 0)
+                    .sorted((left, right) -> PublicId.compare(right.id(), left.id()))
+                    .limit(limit)
+                    .toList();
+            String next = hits.size() >= limit && !hits.isEmpty() ? hits.get(hits.size() - 1).id().value() : null;
+            return new CursorPage<>(hits, next, next != null);
         }
 
         @Override
@@ -1301,6 +1397,27 @@ public final class SocialFixtures {
                     .toList();
             targets.forEach(message -> {
                 message.markRead(readAt);
+                // markRead 经 touch() 自增派生版本：真库的 DERIVED_VERSION 随行走，fake 的版本戳必须同步重盖，
+                // 否则后续 revoke/update 的 CAS 会被旧戳误判冲突（R-2 送达落库后 send→revoke 成为常见序列）。
+                versions.put(message.id().value(), message.lockVersion());
+                byId.put(message.id().value(), message);
+            });
+            return targets.size();
+        }
+
+        @Override
+        public int markConversationDelivered(PublicId conversationId, PublicId recipientId, Instant deliveredAt) {
+            // 与 SQL 同口径（IM 打磨 2026-10-24 R-2）：对方的、尚未投递、未撤回，一次置位
+            List<DirectMessage> targets = byId.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId))
+                    .filter(message -> !message.senderId().equals(recipientId))
+                    .filter(message -> message.deliveredAt() == null)
+                    .filter(message -> message.revokedAt() == null)
+                    .toList();
+            targets.forEach(message -> {
+                message.markDelivered(deliveredAt);
+                // 同 markConversationRead：派生版本随行走，版本戳同步重盖
+                versions.put(message.id().value(), message.lockVersion());
                 byId.put(message.id().value(), message);
             });
             return targets.size();
@@ -1312,6 +1429,46 @@ public final class SocialFixtures {
 
         public DirectMessage only() {
             return byId.values().iterator().next();
+        }
+
+        /** 按收件人过滤（投递闭环测试用）。 */
+        public List<DirectMessage> byRecipient(PublicId recipientId) {
+            return byId.values().stream()
+                    .filter(message -> message.recipientId().equals(recipientId))
+                    .toList();
+        }
+
+        @Override
+        public UnreadSummary unreadSummaryOf(long tenantId, PublicId participantId,
+                                             java.util.Set<PublicId> restrictedPeers) {
+            // 与 SQL 同口径（R-3）：对方发/未读/未撤回 + 排除我隐藏的请求与我限制的对端
+            java.util.Set<PublicId> restricted = restrictedPeers == null ? java.util.Set.of() : restrictedPeers;
+            java.util.function.Function<PublicId, Conversation> lookup =
+                    id -> conversationSource.rows.get(id.value());
+            long total = byId.values().stream()
+                    .filter(message -> message.recipientId().equals(participantId))
+                    .filter(message -> message.readAt() == null)
+                    .filter(message -> message.revokedAt() == null)
+                    .filter(message -> !restricted.contains(message.senderId()))
+                    .filter(message -> {
+                        Conversation conversation = lookup.apply(message.conversationId());
+                        if (conversation == null || conversation.tenantId() != tenantId) {
+                            return false;
+                        }
+                        return !(conversation.pendingRequest() && conversation.requestHidden()
+                                && !conversation.isOpener(participantId));
+                    })
+                    .count();
+            long pending = conversationSource.rows.values().stream()
+                    .filter(conversation -> conversation.tenantId() == tenantId
+                            && conversation.hasParticipant(participantId))
+                    .filter(conversation -> conversation.pendingRequest()
+                            && conversation.openerId() != null
+                            && !conversation.openerId().equals(participantId)
+                            && !conversation.requestHidden()
+                            && !restricted.contains(conversation.openerId()))
+                    .count();
+            return new UnreadSummary(total, pending);
         }
     }
 
@@ -1341,8 +1498,24 @@ public final class SocialFixtures {
         }
 
         @Override
+        public void renewRoute(PublicId recipientId, long sessionGeneration, java.time.Instant now,
+                               java.time.Duration ttl) {
+            // 续期语义由 InMemoryRealtimeDelivery 单测覆盖；fake 保持令牌不可变
+        }
+
+        @Override
         public Optional<RealtimeRouteToken> routeOf(PublicId recipientId) {
             return Optional.ofNullable(routes.get(recipientId.value()));
+        }
+
+        @Override
+        public Outcome planFor(PublicId recipientId) {
+            // 与 deliver 同口径（R-1 如实化）：只读路由事实，不产生投递
+            RealtimeRouteToken token = routes.get(recipientId.value());
+            if (token == null) {
+                return Outcome.OFFLINE_QUEUED;
+            }
+            return token.instanceId().equals(OWNER_INSTANCE) ? Outcome.DELIVERED_LOCAL : Outcome.ROUTED_REMOTE;
         }
 
         @Override
@@ -1415,6 +1588,17 @@ public final class SocialFixtures {
     public static final class InMemoryProfilePrivacySettings implements ProfilePrivacySettingsPort {
 
         private final Map<String, ProfilePrivacySettings> rows = new ConcurrentHashMap<>();
+
+        /** 关注列表公开开关：直接改判定输入，等价于设置页保存后的落库行。 */
+        public void followingListVisible(PublicId accountId, long tenantId, boolean visible) {
+            String key = tenantId + ":" + accountId.value();
+            rows.compute(key, (ignored, current) -> {
+                ProfilePrivacySettings base = current == null ? ProfilePrivacySettings.defaults() : current;
+                return new ProfilePrivacySettings(base.directMessagePolicy(), visible, base.showFavoritesList(),
+                        base.showWalletEntry(), base.allowSearchIndexing(), base.showCampusBadge(),
+                        base.updatedAt(), base.version());
+            });
+        }
 
         /** 收件人视角直接设策略，不经过"读—合并—写"，因为这里要设的就是判定的输入。 */
         public void policyOf(PublicId accountId, long tenantId, DirectMessagePolicy policy) {

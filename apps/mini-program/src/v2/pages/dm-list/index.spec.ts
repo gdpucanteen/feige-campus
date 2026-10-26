@@ -28,6 +28,8 @@ const { taro, contentApi } = vi.hoisted(() => ({
     acceptDmRequest: vi.fn(() => Promise.resolve({ id: 'c-1', pendingRequest: false })),
     hideDmRequest: vi.fn(() => Promise.resolve({ id: 'c-1', requestHidden: true })),
     unhideDmRequest: vi.fn(() => Promise.resolve({ id: 'c-1' })),
+    // 未读总览（R-3）：load() 静默拉取请求角标，默认零未读
+    getDmUnreadSummary: vi.fn(() => Promise.resolve({ totalUnread: 0, pendingRequests: 0 })),
   },
 }))
 

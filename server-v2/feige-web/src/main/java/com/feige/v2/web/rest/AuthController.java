@@ -159,6 +159,15 @@ public class AuthController {
                                         @NotBlank @Size(min = 8, max = 72) String newPassword) {
     }
 
+    /**
+     * 契约 {@code AuthDeleteAccountRequest}：注销请求体。
+     *
+     * <p>{@code reason} 必填（{@link com.feige.v2.identity.application.IdentityApplicationService.DeleteAccountCommand}
+     * 的构造守卫）：用于审计日志与法务留存，不能空着——空原因等于把"为什么注销"这个合规事实丢了。
+     */
+    public record DeleteAccountRequest(@NotBlank @Size(max = 500) String reason) {
+    }
+
     /** 契约 {@code SchoolSwitchRequest}：目标学校是 TenantId 线格式。 */
     public record SwitchTenantRequest(@NotBlank @Size(max = 20) String targetTenantId) {
     }
@@ -369,6 +378,33 @@ public class AuthController {
         ActiveTenant actor = V2Requests.tenant(request);
         return identity.changePassword(actor, V2Requests.context(request),
                 new ChangePasswordCommand(body.currentPassword(), body.newPassword()));
+    }
+
+    /**
+     * 账号注销（{@code DELETE /api/v2/auth/account}，合规硬要求——《个人信息保护法》第十五条）。
+     *
+     * <p>服务端做的事（{@code SessionAuthService.deleteAccount}）：
+     * <ol>
+     *   <li>软删账号（{@code account.markDeleted}，留墓碑，{@code retentionUntil} 前不物理删）；</li>
+     *   <li>撤销该账号全部会话族（{@code tokenIssuer.revokeAllForAccount}）；</li>
+     *   <li>把当前 access 令牌加入黑名单（{@code denyAccessToken}）——注销后 token 立即失效，
+     *       不等过期；</li>
+     *   <li>写审计日志（{@code identity.account.delete}，含原因与 retentionUntil）。</li>
+     * </ol>
+     *
+     * <p>前端必须二次确认（弹窗明示"帖子/订单/钱包余额/聊天记录将按法规处理，操作不可撤销"），
+     * 幂等键由客户端 IdempotencyKey 头带上——重复提交同一幂等键不会二次注销（账号已是 DELETED
+     * 状态，{@code markDeleted} 的状态机会拒绝迁移）。
+     *
+     * <p>返回 204 No Content：注销成功后客户端应立即清 token/缓存并 reLaunch 到登录页。
+     */
+    @DeleteMapping("/account")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteAccount(@RequestBody @jakarta.validation.Valid DeleteAccountRequest body,
+                              HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        identity.deleteAccount(actor, V2Requests.context(request),
+                new IdentityApplicationService.DeleteAccountCommand(body.reason()));
     }
 
     /** 当前身份与服务端签发的租户上下文；两端客户端启动时都依赖这一条。 */

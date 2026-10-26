@@ -5,16 +5,28 @@
       "other": 0
     },
     "apps/admin/src/v2/views/content-review/index.vue": {
-      "ui": 40,
+      "ui": 43,
       "other": 0
     },
     "apps/admin/src/v2/views/courses/index.vue": {
       "ui": 1,
       "other": 0
     },
+    "apps/admin/src/v2/views/errand/settings.vue": {
+      "ui": 6,
+      "other": 0
+    },
     "apps/admin/src/v2/views/errand/sla-tasks.vue": {
       "ui": 27,
       "other": 0
+    },
+    "apps/admin/src/v2/views/media-review/index.vue": {
+      "ui": 2,
+      "other": 0
+    },
+    "apps/admin/src/v2/views/nav-config/index.vue": {
+      "ui": 0,
+      "other": 4
     },
     "apps/admin/src/v2/views/overview/index.vue": {
       "ui": 4,
@@ -36,6 +48,10 @@
       "ui": 4,
       "other": 0
     },
+    "apps/admin/src/v2/views/report-review/index.vue": {
+      "ui": 3,
+      "other": 0
+    },
     "apps/admin/src/v2/views/riders/index.vue": {
       "ui": 30,
       "other": 0
@@ -44,13 +60,17 @@
       "ui": 13,
       "other": 0
     },
+    "apps/admin/src/v2/views/settings/campuses.vue": {
+      "ui": 2,
+      "other": 0
+    },
     "apps/admin/src/v2/views/users/index.vue": {
-      "ui": 4,
+      "ui": 22,
       "other": 0
     }
   },
   "total": {
-    "ui": 151,
-    "other": 0
+    "ui": 185,
+    "other": 4
   }
 }

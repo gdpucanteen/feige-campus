@@ -50,8 +50,11 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
             field(name("commerce_command_claim", "claimed_at"), java.time.LocalDateTime.class);
     private static final Field<java.time.LocalDateTime> COMPLETED_AT =
             field(name("commerce_command_claim", "completed_at"), java.time.LocalDateTime.class);
+    private static final Field<String> REQUEST_FINGERPRINT =
+            field(name("commerce_command_claim", "request_fingerprint"), String.class);
 
-    private static final Field<?>[] COLUMNS = {ACTOR_ID, TENANT_ID, ACTION, RESULT_ID, CLAIMED_AT, COMPLETED_AT};
+    private static final Field<?>[] COLUMNS = {ACTOR_ID, TENANT_ID, ACTION, RESULT_ID, CLAIMED_AT, COMPLETED_AT,
+            REQUEST_FINGERPRINT};
 
     private final DSLContext dsl;
 
@@ -79,7 +82,8 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
                 requireColumn(id(row.get(RESULT_ID)), "result_id", "命令幂等", scopedKey),
                 requireInstant(row.get(CLAIMED_AT), "claimed_at", "命令幂等", scopedKey),
                 row.get(COMPLETED_AT) == null ? null : requireInstant(row.get(COMPLETED_AT), "completed_at",
-                        "命令幂等", scopedKey)));
+                        "命令幂等", scopedKey),
+                row.get(REQUEST_FINGERPRINT)));
     }
 
     @Override
@@ -94,6 +98,7 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
                     .set(RESULT_ID, UuidBytes.toBytes(claim.resultId().uuid()))
                     .set(CLAIMED_AT, utc(claim.claimedAt()))
                     .set(COMPLETED_AT, utc(claim.completedAt()))
+                    .set(REQUEST_FINGERPRINT, claim.requestFingerprint())
                     .execute();
         } catch (RuntimeException ex) {
             // 只有唯一键冲突才算"已被抢占/已完成"；其余写入失败原样上抛，

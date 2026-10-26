@@ -201,6 +201,14 @@ public final class WechatPayGateway implements PaymentGatewayPort {
     public CheckoutTicket createPayment(PaymentOrder order) {
         Objects.requireNonNull(order, "order");
         String outTradeNo = order.orderId().value();
+        // JSAPI 下单协议必传 payer.openid（微信侧会拒绝无 payer 的下单）：付款人渠道标识
+        // 由下单入口解析进订单（V104 payer_channel_id），这里只做必查——缺值宁可 503，
+        // 也不向渠道发送一个必败请求再让 worker 无意义重试。
+        String payerOpenid = order.payerChannelId();
+        if (payerOpenid == null || payerOpenid.isBlank()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("订单 " + outTradeNo
+                    + " 缺少付款人渠道标识（openid）：JSAPI 下单必传，请确认下单入口已解析微信绑定");
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("mchid", crypto.merchantId());
         body.put("appid", appId);
@@ -208,6 +216,7 @@ public final class WechatPayGateway implements PaymentGatewayPort {
         body.put("out_trade_no", outTradeNo);
         body.put("time_expire", rfc3339(order.expiresAt()));
         body.put("notify_url", notifyUrl);
+        body.put("payer", Map.of("openid", payerOpenid));
         body.put("amount", Map.of("total", order.amount().minor(), "currency", order.amount().currency()));
 
         HttpTransport.Response response = postWithRetry("/v3/pay/transactions/jsapi", body);
@@ -219,7 +228,23 @@ public final class WechatPayGateway implements PaymentGatewayPort {
             throw ErrorCode.PAYMENT_GATEWAY_UNAVAILABLE.of("下单响应缺少 prepay_id，按渠道协议漂移拒绝");
         }
         return new CheckoutTicket(outTradeNo, order.expiresAt(),
-                Map.of("appId", appId, "prepayId", prepayId, "signType", "RSA"));
+                clientPaymentParams(prepayId, time.now()));
+    }
+
+    /**
+     * 小程序调起支付五要素（timeStamp/nonceStr/package/signType/paySign）：
+     * {@code wx.requestPayment} 的入参形状，paySign 由商户私钥对
+     * {@code appId\ntimeStamp\nnonceStr\nprepay_id=…\n} 签出（微信 V3 客户端签名）。
+     */
+    private Map<String, String> clientPaymentParams(String prepayId, Instant now) {
+        String timeStamp = String.valueOf(now.getEpochSecond());
+        String nonceStr = nonce();
+        return Map.of(
+                "timeStamp", timeStamp,
+                "nonceStr", nonceStr,
+                "package", "prepay_id=" + prepayId,
+                "signType", "RSA",
+                "paySign", crypto.signClientPayment(appId, timeStamp, nonceStr, prepayId));
     }
 
     // ------------------------------------------------------------------ 查询

@@ -244,6 +244,12 @@ export interface V2ClientOptions {
   onUnauthorized?: (error: V2ApiError | NetworkError) => void
   onClientUpgrade?: (error: ClientUpgradeRequiredError) => void
   onWriteFrozen?: (error: V2ApiError) => void
+  /**
+   * API 失败统一上报钩子（V120 客户端错误监控）：一个请求最终失败（网络中断或 5xx）时回调一次。
+   * 只报"不是客户端裁决"的失败（NetworkError 或 httpStatus>=500），4xx 业务错误不报；
+   * 刷新路径与上报端点自身不回调（避免报错的报错）。由 error-reporter 订阅。
+   */
+  onRequestError?: (error: V2ApiError | NetworkError, context: { method: V2Method; requestPath: string }) => void
 }
 
 export interface RequestOptions {
@@ -286,6 +292,8 @@ export interface V2Client {
   onUnauthorized(handler: (error: V2ApiError | NetworkError) => void): void
   onClientUpgrade(handler: (error: ClientUpgradeRequiredError) => void): void
   onWriteFrozen(handler: (error: V2ApiError) => void): void
+  /** 应用入口注册 API 失败统一上报（V120）。 */
+  onRequestError(handler: (error: V2ApiError | NetworkError, context: { method: V2Method; requestPath: string }) => void): void
 }
 
 // ==================== 工具 ====================
@@ -607,6 +615,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
   let unauthorizedHandler = options.onUnauthorized
   let clientUpgradeHandler = options.onClientUpgrade
   let writeFrozenHandler = options.onWriteFrozen
+  let requestErrorHandler = options.onRequestError
 
   function remember(scope: string, key: string): void {
     let set = scopeKeys.get(scope)
@@ -944,13 +953,41 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
       throw lastError ?? new NetworkError('请求未成功')
     }
 
-    if (!cacheable) return run()
-    const promise = run().finally(() => {
+    /**
+   * V120 API 失败统一上报：只报"不是客户端裁决"的失败——网络中断（status 0）或 5xx。
+   * 4xx（除 429）是服务端对这条命令的裁决，报上去只是噪音；刷新路径与上报端点自身不报
+   * （否则弱网下会"报错的报错"递归）。回调抛错不影响原请求的失败传播。
+   */
+  function reportRequestFailure(spec: { method: V2Method; path: string; options?: RequestOptions }, error: unknown): void {
+    try {
+      if (!requestErrorHandler) return
+      if (spec.path === REFRESH_PATH || spec.path === '/api/v2/client/errors') return
+      if (spec.options?.anonymous) return
+      const status = error instanceof NetworkError ? 0 : error instanceof V2ApiError ? error.httpStatus : -1
+      if (status !== 0 && status < 500) return
+      requestErrorHandler(error as V2ApiError | NetworkError, { method: spec.method, requestPath: spec.path })
+    } catch {
+      // 上报回调自身失败绝不影响业务请求的错误传播
+    }
+  }
+
+  if (!cacheable) {
+    return run().catch((error) => {
+      reportRequestFailure(spec, error)
+      throw error
+    })
+  }
+  const promise = run()
+    .catch((error) => {
+      reportRequestFailure(spec, error)
+      throw error
+    })
+    .finally(() => {
       pending.delete(cacheKey)
     })
-    pending.set(cacheKey, promise)
-    return promise as Promise<T>
-  }
+  pending.set(cacheKey, promise)
+  return promise as Promise<T>
+}
 
   const client: V2Client = {
     options: resolved,
@@ -1000,6 +1037,9 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     },
     onWriteFrozen(handler: (error: V2ApiError) => void) {
       writeFrozenHandler = handler
+    },
+    onRequestError(handler: (error: V2ApiError | NetworkError, context: { method: V2Method; requestPath: string }) => void) {
+      requestErrorHandler = handler
     },
     clearCache(target?: string) {
       if (target) invalidateScope(target)

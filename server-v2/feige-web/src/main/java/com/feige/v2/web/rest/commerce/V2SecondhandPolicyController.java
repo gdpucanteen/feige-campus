@@ -60,19 +60,22 @@ public class V2SecondhandPolicyController {
     private final WalletApplicationService wallets;
     private final LedgerApplicationService ledger;
     private final PaymentApplicationService payments;
+    private final com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport;
 
     public V2SecondhandPolicyController(SecondhandPolicyApplicationService policy,
                                         SecondhandMembershipApplicationService membership,
                                         SecondhandCreditApplicationService credit,
                                         WalletApplicationService wallets,
                                         LedgerApplicationService ledger,
-                                        PaymentApplicationService payments) {
+                                        PaymentApplicationService payments,
+                                        com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport) {
         this.policy = Objects.requireNonNull(policy, "policy");
         this.membership = Objects.requireNonNull(membership, "membership");
         this.credit = Objects.requireNonNull(credit, "credit");
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.payments = Objects.requireNonNull(payments, "payments");
+        this.channelSupport = Objects.requireNonNull(channelSupport, "channelSupport");
     }
 
     // ------------------------------------------------------------------ 发布资格
@@ -117,11 +120,17 @@ public class V2SecondhandPolicyController {
         ActiveTenant actor = V2Requests.tenant(request);
         List<PlanView> plans = membership.plans(actor).stream().map(PlanView::of).toList();
         Entitlement active = membership.activeEntitlement(actor).orElse(null);
-        return new MembershipPageView(plans, active == null ? null : EntitlementView.of(active));
+        SecondhandMembershipApplicationService.MemberFeeBenefits benefits = membership.feeBenefits(actor);
+        return new MembershipPageView(plans, active == null ? null : EntitlementView.of(active),
+                new BenefitsView(benefits.memberServiceFeeDiscountBps(), benefits.memberCommissionDiscountBps()));
     }
 
     /** 契约 {@code SecondhandMembershipView}。 */
-    public record MembershipPageView(List<PlanView> plans, EntitlementView entitlement) {
+    public record MembershipPageView(List<PlanView> plans, EntitlementView entitlement, BenefitsView benefits) {
+    }
+
+    /** 会员费率减免权益（只读）；0 = 该项未配置，生效会员同普通用户价。 */
+    public record BenefitsView(int memberServiceFeeDiscountBps, int memberCommissionDiscountBps) {
     }
 
     /** 契约 {@code SecondhandMembershipPlan}。 */
@@ -162,16 +171,20 @@ public class V2SecondhandPolicyController {
             // 同一幂等键的重放：直接返回首次那笔支付意图的真实状态
             return V2PaymentController.viewOf(payments.findForTenant(actor.tenantId(), pending.paymentOrderId()));
         }
-        String merchantId = payments.merchantIdOf(actor.tenantId(), PaymentChannel.WECHAT);
+        // 收单渠道按租户解析（学校收款账号可挂天阙收单），付款人 openid 缺绑定即拒绝建单。
+        com.feige.v2.money.domain.payment.PaymentChannel channel =
+                channelSupport.channelOf(actor.tenantId(), com.feige.v2.money.domain.payment.PaymentChannel.WECHAT);
+        String merchantId = payments.merchantIdOf(actor.tenantId(), channel);
+        String payerOpenid = channelSupport.payerOpenidOf(actor.tenantId(), actor.actorId());
         Money amount = Money.ofMinor(pending.priceMinor(), pending.currency());
         LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId())
                 .orElseGet(() -> wallets.openWalletAccount(actor.tenantId(), actor.actorId(), amount.currency()));
         LedgerAccount vipLiability = platformAccountOf(actor.tenantId(), amount.currency());
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
                 new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),
-                        wallet.accountId(), vipLiability.accountId(), merchantId, PaymentChannel.WECHAT, amount,
+                        wallet.accountId(), vipLiability.accountId(), merchantId, channel, amount,
                         com.feige.v2.contracts.money.PaymentBizType.VIP.name(), pending.entitlementId(), key,
-                        TraceIdFilter.of(request)));
+                        TraceIdFilter.of(request), payerOpenid));
         membership.attachPayment(actor, pending.entitlementId(), created.paymentOrderId());
         return V2PaymentController.viewOf(payments.findForTenant(actor.tenantId(), created.paymentOrderId()));
     }

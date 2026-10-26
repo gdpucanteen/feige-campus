@@ -22,6 +22,7 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import org.junit.jupiter.api.Test;
@@ -74,6 +75,62 @@ class SecondhandFeeSnapshotApplicationTest {
         assertThat(snapshot.platformRevenue()).isEqualTo(Money.ofCnyMinor(1_500));
     }
 
+    @Test
+    void placeOrderAsActiveMemberFreezesDiscountedFeeSnapshot() {
+        TimeProvider.MutableTimeProvider time = TimeProvider.mutable(T0);
+        CommerceFakes.SecondhandOrders orders = new CommerceFakes.SecondhandOrders();
+        CommerceFakes.Reservations reservations = new CommerceFakes.Reservations();
+        CommerceFakes.Settlements settlements = new CommerceFakes.Settlements();
+        CommerceFakes.Payments payments = new CommerceFakes.Payments();
+        CommerceFakes.Notifications notifications = new CommerceFakes.Notifications();
+        CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
+        CommerceFakes.Events events = new CommerceFakes.Events();
+        CommerceFakes.Audit audit = new CommerceFakes.Audit();
+        CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
+        CommerceFakes.SecondhandSettings settings = new CommerceFakes.SecondhandSettings();
+        CommerceFakes.MembershipEntitlements memberships = new CommerceFakes.MembershipEntitlements();
+        RecordingFeeSnapshots snapshots = new RecordingFeeSnapshots();
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        PublicId listing = PublicId.random();
+        reservations.stock(listing, 1);
+
+        // 5% 买家服务费 / 10% 卖家佣金，会员各减免 20%（2000 bps）。
+        SecondhandGlobalSettings defaults = SecondhandGlobalSettings.defaults();
+        SecondhandGlobalSettings configured = new SecondhandGlobalSettings(defaults.quota(), defaults.membership(),
+                defaults.graduationSeason(), defaults.imRetention(), defaults.moderation(), defaults.expiryHandling(),
+                defaults.notificationTemplates(), new SecondhandGlobalSettings.FeePolicy(500, 1_000, 2_000, 2_000));
+        settings.put(TENANT, configured);
+
+        // 给买家种一份已激活且未到期的会员权益。
+        var pending = com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository.Entitlement
+                .pending(PublicId.random(), TENANT, buyer,
+                        new com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository.Entitlement.Plan(
+                                SecondhandGlobalSettings.PlanCode.MONTHLY, 30),
+                        800, "CNY", 10, T0);
+        memberships.insert(pending);
+        var activated = pending.activate(PublicId.random(), T0.minusSeconds(60), null);
+        memberships.compareAndSet(activated,
+                com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository.Entitlement.State.PENDING, 1L);
+
+        TradeApplicationService service = new TradeApplicationService(orders, reservations, settlements, payments,
+                notifications, idempotency, events, audit, identifiers, time, commercePolicy(), UnitOfWork.passthrough(),
+                verified(), settings, memberships, snapshots);
+
+        TradeApplicationService.PlaceSecondhandOrder command = new TradeApplicationService.PlaceSecondhandOrder(
+                TENANT, listing, seller, buyer, "二手教材会员单", Money.ofCnyMinor(10_000), 1, "member-discount", null, null);
+        var placed = service.placeOrder(command, tenant(buyer), IdempotencyKey.of("member-discount-key"));
+
+        // 会员：买家服务费 500*(1-20%)=400，卖家佣金 1000*(1-20%)=800。
+        assertThat(placed.price()).isEqualTo(Money.ofCnyMinor(10_400));
+        SecondhandFeeSnapshot snapshot = snapshots.find(TENANT, placed.orderId()).orElseThrow();
+        assertThat(snapshot.buyerServiceFee()).isEqualTo(Money.ofCnyMinor(400));
+        assertThat(snapshot.sellerCommission()).isEqualTo(Money.ofCnyMinor(800));
+        assertThat(snapshot.buyerTotal()).isEqualTo(Money.ofCnyMinor(10_400));
+        assertThat(snapshot.sellerNet()).isEqualTo(Money.ofCnyMinor(9_200));
+        assertThat(snapshot.platformRevenue()).isEqualTo(Money.ofCnyMinor(1_200));
+    }
+
     private static CommercePolicy commercePolicy() {
         return new CommercePolicy(Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofDays(3),
                 Duration.ofHours(2), Duration.ofDays(10), Duration.ofDays(2), Duration.ofHours(2),
@@ -106,6 +163,18 @@ class SecondhandFeeSnapshotApplicationTest {
         @Override
         public boolean update(SecondhandFeeSnapshot snapshot) {
             return store.replace(snapshot.orderId(), snapshot) != null;
+        }
+
+        // 并行领域新增的平台营收汇总口：本桩只验证快照读写，不参与营收汇总
+        @Override
+        public long sumPlatformRevenueMinor(long tenantId) {
+            return 0;
+        }
+
+        // 并行领域新增的管理端分页口：本桩不参与管理端翻页
+        @Override
+        public CursorPage<SecondhandFeeSnapshot> listForAdmin(long tenantId, PublicId cursor, int limit) {
+            return CursorPage.of(java.util.List.of(), null);
         }
     }
 }

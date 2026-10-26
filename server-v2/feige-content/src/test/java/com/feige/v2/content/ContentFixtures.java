@@ -316,6 +316,23 @@ public final class ContentFixtures {
         }
 
         @Override
+        public CursorPage<ContentRepository.ScoredContent> hotList(ContentListQuery query) {
+            // HOT 口径（与端口契约同句）：本租户 + 已发布，近 14 天窗口，实时热度分倒序、
+            // id 决胜。fake 没有互动事实表——热度分退化为 0（排序落到 id 时间序），
+            // 用例需要真实分数时往这里接 engagement fake 再说，不猜公式。
+            java.time.Instant cutoff = java.time.Instant.now().minus(java.time.Duration.ofDays(14));
+            List<ContentRepository.ScoredContent> hot = rows.values().stream()
+                    .map(Content::restore)
+                    .filter(content -> content.tenantId() == query.tenantId())
+                    .filter(content -> content.status() == ContentStatus.PUBLISHED)
+                    .filter(content -> content.createdAt().isAfter(cutoff))
+                    .map(content -> new ContentRepository.ScoredContent(content, 0L))
+                    .sorted((left, right) -> PublicId.compare(right.content().id(), left.content().id()))
+                    .toList();
+            return CursorPage.of(hot, null);
+        }
+
+        @Override
         public CursorPage<Content> listStalePolicyVersion(long tenantId, long beforePolicyVersion, String cursor,
                                                          int limit) {
             List<Content> stale = rows.values().stream()

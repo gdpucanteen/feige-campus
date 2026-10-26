@@ -33,6 +33,18 @@ public interface ContentRepository {
 
     CursorPage<Content> list(ContentListQuery query);
 
+    /**
+     * 热门流候选（{@link ContentListQuery.Scope#HOT}）：与 {@link #list} 同口径收窄
+     * （本租户 + 已发布），额外限近 14 天发布窗口，按实时互动热度分倒序、id 决胜分页。
+     * 热度分表达式与 {@code JooqContentEngagementQuery} 同公式（浏览 + 3×生效表态 + 5×在楼回复），
+     * 只是在这里对候选集整算——镜像 score 是索引时点快照，热门流必须用实时分否则恒等时间序。
+     */
+    CursorPage<ScoredContent> hotList(ContentListQuery query);
+
+    /** 热门流候选行：内容聚合 + 该页排序所用的实时热度分（出口投影后随 item 下发）。 */
+    record ScoredContent(Content content, long hotScore) {
+    }
+
     /** 策略版本变更后按学校批量重算/重索引时使用；实现方必须游标化，禁止一次性全表加载。 */
     CursorPage<Content> listStalePolicyVersion(long tenantId, long beforePolicyVersion, String cursor, int limit);
 

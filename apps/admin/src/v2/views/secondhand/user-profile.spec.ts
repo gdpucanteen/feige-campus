@@ -18,7 +18,10 @@ const profileView = {
   verification: 'VERIFIED',
   listingStats: { total: 3, onSale: 1, reviewing: 1, rejected: 0, sold: 1 },
   orderStats: { buyerTotal: 2, buyerCompleted: 2, sellerTotal: 1, sellerCompleted: 0 },
+  // TODO(backend): 契约从 credit(score/sufficientData) 切到 rating(positiveCount/totalCount/rate)；
+  // 单测先用新形状，旧 credit 字段保留以兼容防御性读取。
   credit: { score: 100, sufficientData: true },
+  rating: { positiveRate: 92, positiveCount: 12, totalCount: 13, rate: 92 },
   recentListings: [
     { id: '018f0000-0000-7000-8000-00000000e1e1', title: 'Graduate exam papers', state: 'ON_SALE', createdAt: '2026-09-30T02:00:00Z' },
   ],
@@ -109,7 +112,7 @@ describe('V2 secondhand user 360 profile', () => {
     await wrapper.vm.load()
     expect(mockAdminApi.getSecondhandUserProfile).toHaveBeenCalledWith(USER_ID, 'complaint review audit')
     expect(wrapper.vm.profile?.listingStats.total).toBe(3)
-    expect(wrapper.vm.profile?.credit.sufficientData).toBe(true)
+    expect((wrapper.vm.profile as unknown as { rating: { rate: number } }).rating.rate).toBe(92)
     expect(wrapper.vm.profile?.recentListings).toHaveLength(1)
   })
 

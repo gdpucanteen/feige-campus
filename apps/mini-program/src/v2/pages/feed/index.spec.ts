@@ -284,6 +284,27 @@ describe('v2 首页瀑布流', () => {
     wrapper.unmount()
   })
 
+  it('热门 Tab：feedPager 收到 tab=HOT，「为什么看到这条」给热度加权口径而非时间序话术', async () => {
+    const recommendPager = makePager([{ items: [content('c-r')], hasMore: false }])
+    const hotPager = makePager([{ items: [content('c-h')], hasMore: false }])
+    contentApi.feedPager.mockReturnValueOnce(recommendPager).mockReturnValueOnce(hotPager)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      activeTab: string
+      items: Array<{ id: string }>
+      whyReasonOf: (item: Record<string, unknown>) => string
+      switchTab: (tab: 'HOT') => Promise<void>
+    }
+
+    await vm.switchTab('HOT')
+    expect(contentApi.feedPager.mock.calls[1][0]).toMatchObject({ tab: 'HOT' })
+    expect(vm.items.map((item) => item.id)).toEqual(['c-h'])
+    expect(vm.whyReasonOf(content('c-h'))).toContain('按点赞和评论加权排序')
+    // 热门流的解释不得串味成时间序话术
+    expect(vm.whyReasonOf(content('c-h'))).not.toContain('按发布时间倒序')
+    wrapper.unmount()
+  })
+
   it('竞态防护：慢的旧 Tab 响应晚于新 Tab 返回时，不得覆盖新列表', async () => {
     // 旧 Tab 的响应挂起，新 Tab 立即返回
     let resolveOld: (page: { items: unknown[]; hasMore: boolean }) => void = () => undefined
@@ -937,6 +958,11 @@ describe('v2 首页瀑布流 · 入口与分享', () => {
     const wrapper = await mountPage()
     expect(wrapper.find('.v2-feed__publish-pill').exists()).toBe(false)
     await wrapper.find('.v2-feed__retry').trigger('tap')
+    // 2026-10-24 组局发布闭环恢复：openPublish 先弹二选一面板（发帖/发布组局），
+    // 选"发帖"才跳 publish 页。
+    const vm = wrapper.vm as unknown as { publishSheetOpen: boolean; onPublishPick: (key: string) => void }
+    expect(vm.publishSheetOpen).toBe(true)
+    vm.onPublishPick('post')
     expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages/publish/index' })
     wrapper.unmount()
   })

@@ -561,6 +561,18 @@ export const ORDER_BIZ_TYPE_DOMAIN: readonly AdminSchemas['AdminOrderRecord']['b
 ]
 
 /**
+ * 资金流水的三枚值域（契约 LedgerSourceType / LedgerDirection / LedgerSlot）：
+ * 来源/方向/槽位都是 money 域枚举在分录落账时固化的值，管理端只读——
+ * 这张抄本与契约、服务端 AdminStateVocabulary 三方对账（check-contract-sync F/H 段）。
+ */
+export const LEDGER_SOURCE_TYPE_DOMAIN: readonly AdminSchemas['LedgerSourceType'][] = [
+  'OPENING', 'TOP_UP', 'PAYMENT_CAPTURE', 'REFUND', 'SETTLEMENT', 'WITHDRAWAL',
+  'FREEZE', 'UNFREEZE', 'REVERSAL',
+]
+export const LEDGER_DIRECTION_DOMAIN: readonly AdminSchemas['LedgerDirection'][] = ['DEBIT', 'CREDIT']
+export const LEDGER_SLOT_DOMAIN: readonly AdminSchemas['LedgerSlot'][] = ['AVAILABLE', 'FROZEN']
+
+/**
  * 审计结论的筛选值域：服务端把参数直接绑到端口枚举 `OperationAuditGateway.StateFilter`，
  * 域外值是 Spring 的 400。响应枚举 `AuditLog.state` 比它多一格 FAILED（今天没有写入方），
  * 所以这一张下拉**故意少一项**——按一个库里写不出来的值筛，等于替没发生过的事出具"查过了"。
@@ -632,6 +644,16 @@ export const ERRAND_RISK_LEVEL_DOMAIN: readonly AdminSchemas['ErrandRiskLevel'][
  */
 export const MODERATION_MACHINE_DECISION_DOMAIN: readonly AdminSchemas['ModerationMachineDecision'][] = [
   'PASS', 'REVIEW', 'BLOCK',
+]
+
+/** V120 客户端错误类型筛选值域（与契约 ClientErrorReportType 逐字同序）。 */
+export const CLIENT_ERROR_TYPE_DOMAIN: readonly AdminSchemas['ClientErrorReportType'][] = [
+  'JS_ERROR', 'API_FAILURE', 'RENDER_ERROR', 'UNHANDLED_REJECTION',
+]
+
+/** V120 客户端错误处理状态筛选值域（与契约 ClientErrorReportStatus 逐字同序）。 */
+export const CLIENT_ERROR_STATUS_DOMAIN: readonly AdminSchemas['ClientErrorReportStatus'][] = [
+  'OPEN', 'RESOLVED',
 ]
 
 /** 机审结论文案：PASS 是服务端自动结案（不进队列），REVIEW 疑似待复核，BLOCK 命中需高权限放行。 */

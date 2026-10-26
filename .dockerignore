@@ -23,6 +23,9 @@ dist/
 build/
 target/
 **/target/
+# 例外：预构建后端 jar（docker-v2/backend/Dockerfile.prebuilt 的 COPY 源，
+# 本地 mvn package 产物直接进镜像，绕开容器内全量构建）
+!server-v2/feige-bootstrap/target/feige-campus-v2.jar
 
 # 环境变量（防止敏感信息进入镜像）
 .env

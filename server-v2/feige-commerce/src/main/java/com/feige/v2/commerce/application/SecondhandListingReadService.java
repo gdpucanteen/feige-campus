@@ -106,6 +106,10 @@ public final class SecondhandListingReadService {
                     now.minus(policy.settlementRetryDelay()), query.cursor(), query.limit()), kind,
                     order -> order.completedAt() == null ? null
                             : order.completedAt().plus(policy.settlementRetryDelay()));
+            case AUTO_RELEASE -> toTasks(orders.findConfirmedAwaitingReleaseBefore(
+                    now.minus(java.time.Duration.ofDays(7)), query.cursor(), query.limit()), kind,
+                    order -> order.receivedAt() == null ? null
+                            : order.receivedAt().plus(java.time.Duration.ofDays(7)));
         };
     }
 

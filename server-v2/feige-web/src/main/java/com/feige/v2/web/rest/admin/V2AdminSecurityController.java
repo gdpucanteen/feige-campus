@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.Set;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.application.AdminMfaService;
+import com.feige.v2.identity.domain.HighRiskAction;
 import com.feige.v2.identity.port.AdminIpWhitelistPort;
 import com.feige.v2.identity.port.LoginAuditPort;
 import com.feige.v2.identity.port.SecurityPolicyPort;
@@ -18,6 +20,7 @@ import com.feige.v2.platform.operation.AdminAuditService.SensitiveAction;
 import com.feige.v2.web.config.AdminIpWhitelistProperties;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.rest.V2Wire;
+import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -56,23 +59,29 @@ public class V2AdminSecurityController {
             // V91：告警业务阈值（异常订单数 / 纠纷率）
             "alert_abnormal_order_threshold", "alert_dispute_rate_threshold");
 
+    /** 高风险安全配置的 MFA 码走请求头：不改变既有 JSON 契约，也不把码写进审计/日志。 */
+    private static final String MFA_HEADER = "X-MFA-Code";
+
     private final LoginAuditPort loginAudit;
     private final SecurityPolicyPort securityPolicy;
     private final AdminIpWhitelistPort ipWhitelist;
     private final AdminAuditService adminAudit;
     private final boolean requireConfigured;
+    private final AdminMfaService adminMfa;
 
     public V2AdminSecurityController(LoginAuditPort loginAudit,
                                      SecurityPolicyPort securityPolicy,
                                      AdminIpWhitelistPort ipWhitelist,
                                      AdminAuditService adminAudit,
                                      @org.springframework.beans.factory.annotation.Value(
-                                             "${feige.v2.admin.require-configured:false}") boolean requireConfigured) {
+                                             "${feige.v2.admin.require-configured:false}") boolean requireConfigured,
+                                     AdminMfaService adminMfa) {
         this.loginAudit = loginAudit;
         this.securityPolicy = securityPolicy;
         this.ipWhitelist = ipWhitelist;
         this.adminAudit = adminAudit;
         this.requireConfigured = requireConfigured;
+        this.adminMfa = adminMfa;
     }
 
     @GetMapping("/login-logs")
@@ -116,6 +125,8 @@ public class V2AdminSecurityController {
     public PolicyListView updatePolicy(@RequestBody @Valid PolicyUpdateRequest body,
                                        HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
+        adminMfa.requireSecondFactor(actor, V2Requests.context(request),
+                HighRiskAction.SECURITY_POLICY_CHANGE, request.getHeader(MFA_HEADER));
         for (String key : body.values().keySet()) {
             if (!KNOWN_POLICY_KEYS.contains(key)) {
                 throw ErrorCode.VALIDATION_FAILED.of("未知安全策略键: " + key);
@@ -155,6 +166,8 @@ public class V2AdminSecurityController {
     public IpWhitelistView addIpWhitelist(@RequestBody @Valid IpWhitelistAddRequest body,
                                            HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
+        adminMfa.requireSecondFactor(actor, V2Requests.context(request),
+                HighRiskAction.ADMIN_IP_WHITELIST_CHANGE, request.getHeader(MFA_HEADER));
         try {
             AdminIpWhitelistProperties.Matcher.requireValidCidr(body.cidr());
         } catch (RuntimeException malformed) {

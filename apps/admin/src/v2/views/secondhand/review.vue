@@ -62,7 +62,7 @@
           <el-table-column :label="t('admin.v2.secondhandReview.colPublishedAt')" min-width="160">
             <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="200">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="260">
             <template #default="{ row }">
               <template v-if="row.state === 'REVIEWING'">
                 <el-button size="small" type="primary" :disabled="busy" @click="openDecision(row as ListingRow, 'APPROVE')">
@@ -72,6 +72,13 @@
                   {{ t('admin.v2.secondhandReview.rejectBtn') }}
                 </el-button>
               </template>
+              <el-button
+                v-else-if="row.state === 'ON_SALE' || row.state === 'LOCKED'"
+                size="small" type="warning" :disabled="busy"
+                @click="openTakedown(row as ListingRow)"
+              >
+                {{ t('admin.v2.secondhandReview.takedownBtn') }}
+              </el-button>
               <span v-else class="v2-sh-review__done">{{ t('admin.v2.secondhandReview.done') }}</span>
             </template>
           </el-table-column>
@@ -93,7 +100,7 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
-import { listSecondhandReviewQueue, reviewSecondhandListing, getAdminMediaDownloadUrl } from '@/v2/api/admin'
+import { listSecondhandReviewQueue, reviewSecondhandListing, takedownSecondhandListing, getAdminMediaDownloadUrl } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
 import { SECONDHAND_LISTING_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '@/v2/views/shared/format'
 import type { components } from '@api-schema'
@@ -229,7 +236,32 @@ async function openDecision(row: ListingRow, decision: 'APPROVE' | 'REJECT'): Pr
 
 onMounted(() => { void reload() })
 
-defineExpose({ phase, errorText, rows, nextCursor, stateFilter, reload, loadMore, openDecision })
+/** 管理员违规下架（V2 PM 审查 C 新增）：ON_SALE/LOCKED → REMOVED，必带理由。 */
+async function openTakedown(row: ListingRow): Promise<void> {
+  let reason: string
+  try {
+    const result = await ElMessageBox.prompt(
+      t('admin.v2.secondhandReview.takedownMessage', { title: row.title }),
+      t('admin.v2.secondhandReview.takedownConfirmTitle'),
+      { inputPlaceholder: t('admin.v2.secondhandReview.takedownReasonPlaceholder'), inputPattern: /^.{4,200}$/, inputErrorMessage: t('admin.v2.secondhandReview.reasonLengthInvalid') },
+    )
+    reason = String(result.value ?? '').trim()
+  } catch {
+    return
+  }
+  busy.value = true
+  try {
+    await takedownSecondhandListing(row.id, { reason })
+    await ElMessageBox.alert(t('admin.v2.secondhandReview.takedownToast'), t('admin.v2.secondhandReview.decidedTitle'))
+    await reload()
+  } catch (cause) {
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.secondhandReview.takedownFailedToast')), t('admin.v2.secondhandReview.decisionFailedTitle'))
+  } finally {
+    busy.value = false
+  }
+}
+
+defineExpose({ phase, errorText, rows, nextCursor, stateFilter, reload, loadMore, openDecision, openTakedown })
 </script>
 
 <style scoped>

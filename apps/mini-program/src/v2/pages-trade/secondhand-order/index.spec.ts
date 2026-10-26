@@ -920,7 +920,10 @@ describe('v2 二手交易页 · 退款理由与买卖沟通', () => {
     expect(content.createDmConversation).toHaveBeenCalledWith({
       peerUserId: 's-1', source: 'LISTING', listingId: 'ls-1',
     })
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=dm-1' })
+    // 商品上下文随跳转传递（IM 打磨 2026-10-24）：聊天页钉住"聊的是哪个商品"，可一键回商品页
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/chat/index?id=dm-1&listingId=ls-1&listingTitle=%E4%BA%8C%E6%89%8B%E8%87%AA%E8%A1%8C%E8%BD%A6',
+    })
     wrapper.unmount()
   })
 

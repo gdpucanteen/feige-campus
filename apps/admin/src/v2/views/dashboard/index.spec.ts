@@ -76,6 +76,7 @@ describe('数据看板（V79 改版）', () => {
     vi.clearAllMocks()
   })
 
+  // 首屏重挂载（echarts 真实渲染）在并行负载下单跑约 4.5s，贴 5s 默认上限会假红——显式放宽到 15s。
   it('默认近 7 天：statsOverview 收到显式 from/to，且不带 rangeDays/topN', async () => {
     const w = await mountDashboard()
     expect(mockApi.statsOverview).toHaveBeenCalledTimes(1)
@@ -88,7 +89,7 @@ describe('数据看板（V79 改版）', () => {
     const to = new Date(String(query.to))
     expect(Math.round((to.getTime() - from.getTime()) / 86_400_000)).toBe(7)
     w.unmount()
-  })
+  }, 15_000)
 
   it('KPI 与待办队列渲染：六张队列卡带路径与数量，已超 SLA 单列', async () => {
     const w = await mountDashboard()

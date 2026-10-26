@@ -188,6 +188,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { createExport, getExport, listAuditLogs, type AuditStateFilter } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
@@ -236,6 +237,8 @@ const EXPORT_RESOURCES: readonly ExportResource[] = [
 ]
 
 const actorId = ref('')
+/** 深链用（?actorId=，2026-10-24 用户档案/私信治理页跳入）。 */
+const route = useRoute()
 const actionFilter = ref('')
 const timeFrom = ref('')
 const timeTo = ref('')
@@ -298,6 +301,17 @@ async function runQuery(): Promise<void> {
  * 与 activities / announcements / feedback / page-release / ratings 五页对 stateFilter 的处理同形。
  */
 watch(stateFilter, () => void runQuery())
+
+// keep-alive（2026-10-24）下 onMounted 只跑一次：用户档案页第二次带 ?actorId= 跳进来时
+// 挂载钩子不会再执行——深链改由路由 watcher 承接（形状仍先过 isUuidV7，非法不预填）。
+watch(() => route?.query?.actorId, () => {
+  const deepActor = route?.query?.actorId
+  const value = Array.isArray(deepActor) ? deepActor[0] : deepActor
+  if (typeof value === 'string' && isUuidV7(value) && value !== actorId.value) {
+    actorId.value = value
+    void runQuery()
+  }
+})
 
 function asRow(row: unknown): AuditRow {
   return row as AuditRow
@@ -438,6 +452,11 @@ defineExpose({
 })
 
 onMounted(() => {
+  // 深链（2026-10-24）：用户档案/私信治理页带 ?actorId= 跳进来时预填操作者并按它查询——
+  // "这个人干了什么"从档案一步可达。非法形状不预填（queryGuard 会拦，直接别把它塞进输入框）。
+  const deepActor = route?.query?.actorId
+  const value = Array.isArray(deepActor) ? deepActor[0] : deepActor
+  if (typeof value === 'string' && isUuidV7(value)) actorId.value = value
   void list.reload()
 })
 </script>

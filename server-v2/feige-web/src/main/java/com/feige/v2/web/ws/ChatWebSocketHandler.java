@@ -44,7 +44,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
  * <pre>{@code
  * {"type":"ping"}                                                    → {"type":"pong"}
  * {"type":"chat.send","conversationId":"<uuidv7>","clientMessageId":"<uuidv7>",
- *  "body":"1~4000 字"}                                              → chat.ack / chat.error
+ *  "body":"1~2000 码点"}                                              → chat.ack / chat.error
  * }</pre>
  * clientMessageId 就是私信幂等键：断线重发同一条帧，服务层按幂等判重回 {@code replay:true}，
  * 绝不产生第二条消息。服务端推送帧形如 {@code {"type":"chat.message","eventId":"<uuid>",
@@ -71,7 +71,12 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private static final String ATTR_COUNTED = "feige.v2.ws.counted";
     private static final int MAX_CONNECTIONS_PER_USER = 3;
     private static final int MAX_FRAME_BYTES = 4096;
-    private static final int MAX_BODY_LENGTH = 4000;
+    /**
+     * 正文上限 2000 码点（IM 打磨 2026-10-24 P1-6）：与领域 {@code DirectMessage.requireBody}
+     * 同口径——此前帧面 4000 字符、领域 2000 码点，2500 汉字过帧面却被领域 400 拒，
+     * 双口径只产生困惑。码点判定与领域逐字一致（4000 字符的 emoji 串恰是 2000 码点，可过）。
+     */
+    private static final int MAX_BODY_CODEPOINTS = 2_000;
     private static final int SEND_TIME_LIMIT_MILLIS = 5_000;
     private static final int SEND_BUFFER_SIZE_BYTES = 512 * 1024;
     private static final CloseStatus GATEWAY_UNWIRED = new CloseStatus(1013, "realtime gateway not wired");
@@ -82,8 +87,13 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private final SecondhandListingApplicationService secondhandListings;
     private final ConversationListingLinkPort listingLinks;
     private final ObjectProvider<ChatSessionGateway> gateway;
+    /** 跨副本连接上限（R-1）：未装配（单副本）时只走实例级上限，行为与历史版本一致。 */
+    private final ObjectProvider<com.feige.v2.social.port.ChatConnectionLimiter> connectionLimiter;
     private final V2RealtimeJson json;
     private final ConcurrentMap<PublicId, AtomicInteger> connections = new ConcurrentHashMap<>();
+
+    /** 会话属性键：全局额度已计入（关闭时配对释放）。 */
+    private static final String ATTR_GLOBAL_COUNTED = "feige.v2.ws.global-counted";
 
     public ChatWebSocketHandler(DirectMessageApplicationService messages,
                                 StudentVerificationApplicationService profiles,
@@ -91,6 +101,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                                 SecondhandListingApplicationService secondhandListings,
                                 ConversationListingLinkPort listingLinks,
                                 ObjectProvider<ChatSessionGateway> gateway,
+                                ObjectProvider<com.feige.v2.social.port.ChatConnectionLimiter> connectionLimiter,
                                 V2RealtimeJson json) {
         this.messages = messages;
         this.profiles = profiles;
@@ -98,6 +109,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         this.secondhandListings = secondhandListings;
         this.listingLinks = listingLinks;
         this.gateway = gateway;
+        this.connectionLimiter = connectionLimiter;
         this.json = json;
     }
 
@@ -121,6 +133,15 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         }
         // 计数标记：被拒的连接不算入册，断开时不许减别人的账
         session.getAttributes().put(ATTR_COUNTED, Boolean.TRUE);
+        // 跨副本全局上限（R-1）：实例级通过后再过一道；fail-open 实现不可用时只受实例级约束
+        com.feige.v2.social.port.ChatConnectionLimiter limiter = connectionLimiter.getIfAvailable();
+        if (limiter != null && !limiter.tryAcquire(tenant.actorId())) {
+            count.decrementAndGet();
+            session.getAttributes().put(ATTR_COUNTED, Boolean.FALSE);
+            session.close(new CloseStatus(CloseStatus.POLICY_VIOLATION.getCode(), "global connection limit"));
+            return;
+        }
+        session.getAttributes().put(ATTR_GLOBAL_COUNTED, Boolean.TRUE);
         WebSocketSession guarded = new ConcurrentWebSocketSessionDecorator(
                 session, SEND_TIME_LIMIT_MILLIS, SEND_BUFFER_SIZE_BYTES);
         session.getAttributes().put(ATTR_GUARDED_SESSION, guarded);
@@ -132,6 +153,21 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             count.decrementAndGet();
             log.warn("ws 会话注册失败 actor={} code={}", tenant.actorId(), ex.getClass().getSimpleName());
             session.close(CloseStatus.SERVER_ERROR.withReason("session registration failed"));
+            return;
+        }
+        // 重连补发（IM 打磨 2026-10-24 R-2）：会话注册成功即异步补投离线期间的消息——
+        // 不在握手线程上做 IO；有界批（undeliveredFlushBatch）、逐条重判权限、失败只记日志。
+        // 代次守卫：生产网关从 1 起签发代次；0 = 注册未真正发生（替身/未装配），没有路由
+        // 事实可补发，也不启动后台任务（补发会与帧处理并发调用应用服务，单测里构成竞态）。
+        Object generation = session.getAttributes().get(ATTR_GENERATION);
+        if (generation instanceof Long value && value >= 1L) {
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try {
+                    messages.flushAllUndelivered(context(tenant, PublicId.random().value()));
+                } catch (RuntimeException ex) {
+                    log.info("ws 重连补发未完成 actor={} code={}", tenant.actorId(), ex.getClass().getSimpleName());
+                }
+            });
         }
     }
 
@@ -155,7 +191,22 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         switch (frame.path("type").asText("")) {
-            case "ping" -> send(session, Map.of("type", "pong"));
+            case "ping" -> {
+                // 路由续期（E2）：ping 即连接活性证明——顺延本代次令牌过期点，长连接不再
+                // 因令牌先过期掉进离线补发。注册失败的连接无代次可续（getAttributes 无键即跳过）；
+                // 续期异常只记日志不拖 pong（客户端以 pong 判断连接存活）。
+                Object generation = session.getAttributes().get(ATTR_GENERATION);
+                ChatSessionGateway wiredRenew = gateway.getIfAvailable();
+                if (generation instanceof Long value && wiredRenew != null) {
+                    try {
+                        wiredRenew.renewSession(tenant.actorId(), value);
+                    } catch (RuntimeException renewFailed) {
+                        log.info("ws 路由续期未完成 actor={} code={}", tenant.actorId(),
+                                renewFailed.getClass().getSimpleName());
+                    }
+                }
+                send(session, Map.of("type", "pong"));
+            }
             case "chat.send" -> handleChatSend(session, tenant, frame);
             default -> sendError(session, null, ErrorCode.VALIDATION_FAILED,
                     "不支持的帧型: " + frame.path("type").asText("(空)"));
@@ -182,6 +233,13 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 connections.remove(tenant.actorId(), count);
             }
         }
+        // 全局额度配对释放（R-1）：只有 tryAcquire 成功过的连接才释放
+        if (Boolean.TRUE.equals(session.getAttributes().get(ATTR_GLOBAL_COUNTED))) {
+            com.feige.v2.social.port.ChatConnectionLimiter limiter = connectionLimiter.getIfAvailable();
+            if (limiter != null) {
+                limiter.release(tenant.actorId());
+            }
+        }
         Object generation = session.getAttributes().get(ATTR_GENERATION);
         ChatSessionGateway wired = gateway.getIfAvailable();
         if (generation instanceof Long value && wired != null) {
@@ -204,9 +262,9 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             sendError(session, clientMessageId, ErrorCode.VALIDATION_FAILED, "conversationId 必须是 UUIDv7");
             return;
         }
-        if (body.isBlank() || body.length() > MAX_BODY_LENGTH) {
+        if (body.isBlank() || body.codePointCount(0, body.length()) > MAX_BODY_CODEPOINTS) {
             sendError(session, clientMessageId, ErrorCode.VALIDATION_FAILED,
-                    "body 长度必须在 1~" + MAX_BODY_LENGTH);
+                    "body 长度必须在 1~" + MAX_BODY_CODEPOINTS + " 码点");
             return;
         }
         try {

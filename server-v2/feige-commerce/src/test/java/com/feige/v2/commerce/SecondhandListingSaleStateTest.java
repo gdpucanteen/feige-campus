@@ -84,7 +84,7 @@ class SecondhandListingSaleStateTest {
     private static SecondhandListing listing(State state, long version) {
         return new SecondhandListing(PublicId.random(), TENANT, PublicId.random(), "成交链状态机用例商品",
                 "描述正文", ConditionLevel.GOOD, PRICE, "books", List.of(), ContactPolicy.DM_ONLY, false,
-                state, 0L, T0, T0, version, null);
+                state, 0L, T0, T0, version, null, null, null);
     }
 
     private static void assertRejected(org.assertj.core.api.ThrowableAssert.ThrowingCallable call,

@@ -254,6 +254,12 @@ public class SettlementApplicationService {
         try {
             posted = ledger.post(command.businessEventId(), tenantId, legs, operatorId);
         } catch (V2Exception ex) {
+            // 乐观锁冲突是“这次没抢到”，不是“这笔结算失败”：把整笔回滚，让调用方/重试器在
+            // 新事务里重读余额后重试。若在这里落 FAILED，一笔可自愈的并发冲突会被写成终态，
+            // 提现路径的 FAILED 又是不可复活（P1-6 的资金冻结）。
+            if (ex.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
+                throw ex;
+            }
             // 此刻仍在外层工作单元里：这里写任何行都会随下面的异常一起回滚，
             // 所以只把现场带出去，失败事实由 settle() 在回滚之后另起工作单元落。
             throw new PostingFailed(ex, tenantId, record.settlementId(), operatorId, command, now);

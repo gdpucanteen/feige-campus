@@ -1,0 +1,16 @@
+=== 命令 ===
+node fanout-e2e.mjs <dev-access-secret> <studentA=01a10d69-3855-7450-8956-1fb08aacfa91> <studentB=01a10d69-3a3b-7d0e-9f33-6c332cd109e5> <sidA> <sidB>
+=== 输出（2026-10-25T04:5xZ，两次执行结果一致）===
+[A] WS open @8082
+[B] WS open @8083
+create status 201
+conversation 01a16fdb-22ee-7000-b353-307349a4a21a
+[B] <- {"type":"chat.message","eventId":"01a16fdb-2301-7000-b6e3-859b60694690","message":{"messageId":"01a16fdb-2301-7000-b6e3-859b60694690","conversationId":"01a16fdb-22ee-7000-b353-307349a4a21a",...}}
+[A] <- {"type":"chat.ack","clientMessageId":"01a16fdb-22fa-78fc-ad4a-0ddd36b0c34d","messageId":"01a16fdb-2301-7000-b6e3-859b60694690","replay":false}
+messageId=01a16fdb-2301-7000-b6e3-859b60694690
+=== RESULT ===
+B received cross-replica push: true
+A got ack: true
+EXIT=0
+CONCAT('delivered_at 落库: ', delivered_at IS NOT NULL)
+delivered_at 落库: 1

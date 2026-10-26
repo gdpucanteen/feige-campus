@@ -1,23 +1,28 @@
 /**
  * 管理端话题管理页用例：挂载即拉列表（游标分页，首屏不带游标）、加载更多携带 nextCursor、
- * 创建走幂等回执（created 两种文案）、失败报错不打断页面。
+ * 创建走幂等回执（created 两种文案）、失败报错不打断页面；治理动作（2026-10-24）：
+ * 改名走 PATCH、停用强制理由（ElMessageBox.prompt 拦截空理由，不发请求）。
  *
  * 分页用例是论坛审查 2026-10-12 P2-9 的回归钉子：此前本页写死 limit:100 且无游标/加载更多，
  * 第 100 条之后的话题在治理台不可达，且旧断言把该行为锁死。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createGlobalConfig } from '@/test/mount-helper'
 
-const { adminApi, elMessage } = vi.hoisted(() => ({
+const { adminApi, elMessage, elMessageBox } = vi.hoisted(() => ({
   adminApi: {
     listAdminTopics: vi.fn(),
     createAdminTopic: vi.fn(),
+    updateAdminTopic: vi.fn(),
+    deleteAdminTopic: vi.fn(),
   },
-  elMessage: { success: vi.fn(), error: vi.fn() },
+  elMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+  elMessageBox: { prompt: vi.fn() },
 }))
 
 vi.mock('@/v2/api/admin', () => adminApi)
-vi.mock('element-plus', () => ({ ElMessage: elMessage }))
+vi.mock('element-plus', () => ({ ElMessage: elMessage, ElMessageBox: elMessageBox }))
 vi.mock('../shared/errors', () => ({ describeActionFailure: (cause: unknown) => `失败:${String(cause)}` }))
 interface ListVm {
   list: {
@@ -27,11 +32,19 @@ interface ListVm {
   name: string
   creating: boolean
   submit: () => Promise<void>
+  renameVisible: { value: boolean }
+  renameName: { value: string }
+  openRename: (row: { id: string; name: string; contentCount: number }) => void
+  confirmRename: () => Promise<void>
+  archive: (row: { id: string; name: string; contentCount: number }) => Promise<void>
 }
 
 async function mountPage(): Promise<ReturnType<typeof mount>> {
   const mod = await import('./index.vue')
-  const wrapper = mount(mod.default)
+  // createGlobalConfig 注册 ElTable/ElTableColumn/ElCard/ElDialog… 的通用 stub：
+  // 本页操作列带作用域插槽（#default="{ row }}"），裸挂载时未知组件会把 undefined 传进插槽
+  // 直接抛 destructure 错（板块列表 spec 同款处理）。
+  const wrapper = mount(mod.default, createGlobalConfig())
   await flushPromises()
   return wrapper
 }
@@ -108,6 +121,55 @@ describe('v2 管理端话题管理页', () => {
     await flushPromises()
     expect(elMessage.error).toHaveBeenCalledWith('失败:Error: boom')
     expect(vm.name).toBe('会失败的')
+    wrapper.unmount()
+  })
+
+  it('改名：PATCH 携带新名，成功后刷新列表', async () => {
+    adminApi.updateAdminTopic.mockResolvedValue({ topic: { id: 't-1', name: '校园树洞2', contentCount: 5 } })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ListVm
+    vm.openRename({ id: 't-1', name: '校园树洞', contentCount: 5 })
+    vm.renameName = '校园树洞2'
+    await vm.confirmRename()
+    await flushPromises()
+    expect(adminApi.updateAdminTopic).toHaveBeenCalledWith('t-1', '校园树洞2')
+    expect(elMessage.success).toHaveBeenCalled()
+    expect(adminApi.listAdminTopics.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(vm.renameVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('改名：改成现名是幂等空操作，不发请求', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ListVm
+    vm.openRename({ id: 't-1', name: '校园树洞', contentCount: 5 })
+    vm.renameName = '校园树洞'
+    await vm.confirmRename()
+    await flushPromises()
+    expect(adminApi.updateAdminTopic).not.toHaveBeenCalled()
+    expect(vm.renameVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('停用：理由必填（prompt 取消/理由过短不发请求），带理由走 DELETE 并刷新', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ListVm
+    const row = { id: 't-1', name: '校园树洞', contentCount: 5 }
+    // 取消：prompt reject → 不发请求
+    elMessageBox.prompt.mockRejectedValueOnce(new Error('cancel'))
+    await vm.archive(row)
+    expect(adminApi.deleteAdminTopic).not.toHaveBeenCalled()
+    // 理由过短：prompt resolve 空串 → 不发请求
+    elMessageBox.prompt.mockResolvedValueOnce({ value: ' ' })
+    await vm.archive(row)
+    expect(adminApi.deleteAdminTopic).not.toHaveBeenCalled()
+    // 正常停用
+    elMessageBox.prompt.mockResolvedValueOnce({ value: ' 话题已重复 ' })
+    adminApi.deleteAdminTopic.mockResolvedValueOnce({ topic: row, archived: true })
+    await vm.archive(row)
+    expect(adminApi.deleteAdminTopic).toHaveBeenCalledWith('t-1', '话题已重复')
+    expect(elMessage.success).toHaveBeenCalled()
+    expect(adminApi.listAdminTopics.mock.calls.length).toBeGreaterThanOrEqual(2)
     wrapper.unmount()
   })
 })

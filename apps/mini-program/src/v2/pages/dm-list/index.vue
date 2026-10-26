@@ -37,24 +37,55 @@
           class="v2-dm-list__scope"
           :class="{ 'v2-dm-list__scope--on': activeScope === scope.value }"
           @tap="switchScope(scope.value)"
-        ><text>{{ scope.label }}</text></view>
+        >
+          <text>{{ scope.label }}</text>
+          <view
+            v-if="scope.value === 'requests' && pendingRequests > 0 && activeScope !== 'requests'"
+            class="v2-dm-list__scope-badge"
+          >
+            <text>{{ pendingRequests > 99 ? '99+' : pendingRequests }}</text>
+          </view>
+        </view>
       </view>
 
-      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
+      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.dmList.loading') }}</text></view>
 
       <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
       <view v-else-if="state === 'empty'" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-dm-list__empty-glyph" /></view>
         <text class="feige-empty__title">{{ emptyTitle }}</text>
-        <text class="feige-empty__copy">{{ activeScope === 'dm' ? t('mini.tpl.start-a-dm-from-content-details-or-a-classmate-p') : t('mini.tpl.messages-from-classmates-you-do-not-follow-arriv') }}</text>
+        <text class="feige-empty__copy">{{ activeScope === 'dm' ? t('mini.dmList.inboxEmptyHint') : t('mini.dmList.requestsEmptyHint') }}</text>
       </view>
 
       <view v-else class="v2-dm-list__content">
-        <!-- Threads 式搜索：仅收件箱（按昵称/预览过滤已加载会话） -->
+        <!-- Threads 式搜索：仅收件箱。本地过滤已加载会话 + 服务端"搜人开聊"（R-6b）——
+             会话多于已加载页时本地过滤会漏，全局搜人补全"找到人直接开聊"的语义。 -->
         <view v-if="activeScope === 'dm'" class="v2-dm-list__search">
           <view class="feige-i feige-i-search-gray v2-dm-list__search-glyph" />
-          <input v-model="keyword" class="v2-dm-list__search-input" :placeholder="t('mini.tpl.search')" />
+          <input v-model="keyword" class="v2-dm-list__search-input" :placeholder="t('mini.dmList.searchPlaceholder')" />
+        </view>
+        <!-- 搜人结果（R-6b）：点击直接建/复用会话进聊天 -->
+        <view v-if="activeScope === 'dm' && keyword.trim()" class="v2-dm-list__people">
+          <text class="v2-dm-list__people-title">{{ t('mini.dmList.searchPeople') }}</text>
+          <view v-if="peopleSearching" class="v2-dm-list__people-note">{{ t('mini.dmNew.searching') }}</view>
+          <view v-else-if="people.length === 0" class="v2-dm-list__people-note">{{ t('mini.dmList.searchEmpty') }}</view>
+          <view
+            v-for="person in people"
+            :key="person.userId"
+            class="v2-dm-list__item feige-press"
+            @tap="startChatWith(person.userId)"
+          >
+            <view class="feige-avatar feige-avatar--lg">
+              <text>{{ (person.handle || '?').slice(0, 1).toUpperCase() }}</text>
+            </view>
+            <view class="v2-dm-list__main">
+              <view class="v2-dm-list__row">
+                <text class="v2-dm-list__peer">{{ person.handle || t('mini.dmList.classmate') }}</text>
+              </view>
+            </view>
+            <view class="feige-pill v2-dm-list__people-cta"><text>{{ t('mini.dmList.searchCta') }}</text></view>
+          </view>
         </view>
         <view class="v2-dm-list__list">
           <view
@@ -69,7 +100,13 @@
             </view>
             <view class="v2-dm-list__main">
               <view class="v2-dm-list__row">
-                <text class="v2-dm-list__peer">{{ conversation.peerHandle || t('mini.tpl.classmate') }}</text>
+                <view class="v2-dm-list__row-main">
+                  <text class="v2-dm-list__peer">{{ conversation.peerHandle || t('mini.dmList.classmate') }}</text>
+                  <!-- 商品咨询标记（IM 打磨 2026-10-24）：二手咨询会话按商品聚合，行内钉一枚标签 -->
+                  <view v-if="conversation.listingId" class="v2-dm-list__listing-tag">
+                    <text>{{ t('mini.chat.listingTag') }}</text>
+                  </view>
+                </view>
                 <text class="v2-dm-list__time">{{ relativeTimeCn(conversation.lastMessageAt) }}</text>
               </view>
               <view class="v2-dm-list__row">
@@ -81,22 +118,22 @@
               <!-- 请求态行内动作（Threads requests 口径）：接受 → 移入收件箱；隐藏 → 已隐藏 -->
               <view v-if="activeScope === 'requests'" class="v2-dm-list__req-actions">
                 <view class="feige-pill v2-dm-list__req-btn v2-dm-list__req-btn--cta feige-press" @tap.stop="acceptRequest(conversation.id)">
-                  <text>{{ t('mini.tpl.accept') }}</text>
+                  <text>{{ t('mini.dmList.accept') }}</text>
                 </view>
                 <view class="feige-pill feige-pill--plain v2-dm-list__req-btn feige-press" @tap.stop="hideRequest(conversation.id)">
-                  <text>{{ t('mini.tpl.hide') }}</text>
+                  <text>{{ t('mini.dmList.hide') }}</text>
                 </view>
               </view>
               <view v-else-if="activeScope === 'hidden'" class="v2-dm-list__req-actions">
                 <view class="feige-pill feige-pill--plain v2-dm-list__req-btn feige-press" @tap.stop="unhideRequest(conversation.id)">
-                  <text>{{ t('mini.tpl.unhide') }}</text>
+                  <text>{{ t('mini.dmList.unhide') }}</text>
                 </view>
               </view>
             </view>
           </view>
         </view>
 
-        <view v-if="loadingMore" class="feige-more">{{ t('mini.tpl.loading-2') }}</view>
+        <view v-if="loadingMore" class="feige-more">{{ t('mini.dmList.loading') }}</view>
         <view v-else-if="moreError" class="feige-more feige-more--error">{{ moreError }}</view>
         <view v-else-if="hasMore" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
       </view>
@@ -123,15 +160,18 @@ import { useFontScale } from '../../shared/theme'
  * 列表不预判权限（blocked 会话如实标注但不隐藏——事实如此渲染）。
  * 游标分页走 client pager 封装；超过一页时提供显式"加载更多"。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import {
   acceptDmRequest,
+  createDmConversation,
+  getDmUnreadSummary,
   hideDmRequest,
   listDmConversationsPager,
+  searchUsers,
   unhideDmRequest,
 } from '../../services/api/content'
-import type { DmConversation } from '../../services/api/content'
+import type { DmConversation, UserSummary } from '../../services/api/content'
 import { errorTextOf, relativeTimeCn, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import NotificationsPanel from '../shared/NotificationsPanel.vue'
@@ -161,6 +201,49 @@ const filteredConversations = computed(() => {
     || (entry.lastMessagePreview || '').toLowerCase().includes(kw))
 })
 
+// ── 搜人开聊（R-6b，IM 打磨 2026-10-24）：服务端 /users?query= 全局搜人，点击建/复用会话 ──
+const people = ref<UserSummary[]>([])
+const peopleSearching = ref(false)
+let peopleSeq = 0
+
+let searchDebounce: ReturnType<typeof setTimeout> | null = null
+watch(keyword, (raw) => {
+  // 活跃会话的服务端搜索（R-6b）：防抖 300ms 重拉 INBOX（scope 非 dm 不搜会话）
+  if (searchDebounce) clearTimeout(searchDebounce)
+  if (activeScope.value === 'dm' && (state.value === 'success' || state.value === 'empty')) {
+    searchDebounce = setTimeout(() => { if (activeScope.value === 'dm') void load({ silent: true }) }, 300)
+  }
+  const query = raw.trim()
+  if (!query) {
+    peopleSeq += 1
+    people.value = []
+    peopleSearching.value = false
+    return
+  }
+  const seq = ++peopleSeq
+  peopleSearching.value = true
+  searchUsers({ query, limit: 20 })
+    .then((page) => {
+      if (seq === peopleSeq) people.value = page.items ?? []
+    })
+    .catch(() => {
+      if (seq === peopleSeq) people.value = []
+    })
+    .finally(() => {
+      if (seq === peopleSeq) peopleSearching.value = false
+    })
+})
+
+/** 搜索结果点击：建/复用会话（准入/租户闸在服务端 open 链路）→ 进聊天页。 */
+async function startChatWith(peerUserId: string): Promise<void> {
+  try {
+    const conversation = await createDmConversation({ peerUserId, source: 'SEARCH' })
+    await Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversation.id}` })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToStartDm')), icon: 'none' })
+  }
+}
+
 // ---------- 私信/通知双页签 ----------
 const activeTab = ref<'dm' | 'notify'>('dm')
 const notifyEverOpened = ref(false)
@@ -176,9 +259,11 @@ function switchTab(tab: 'dm' | 'notify'): void {
 type DmScope = 'dm' | 'requests' | 'hidden'
 
 const activeScope = ref<DmScope>('dm')
+/** 请求页签角标（R-3）：等待我处理的陌生消息请求数，>0 且不在请求页签时亮。 */
+const pendingRequests = ref(0)
 const dmScopes: Array<{ value: DmScope; label: string }> = [
-  { value: 'dm', label: t('mini.tpl.inbox') },
-  { value: 'requests', label: t('mini.tpl.requests') },
+  { value: 'dm', label: t('mini.dmList.inbox') },
+  { value: 'requests', label: t('mini.dmList.requests') },
   { value: 'hidden', get label() { return t('mini.enums.data.hidden') } },
 ]
 const SCOPE_QUERY: Record<DmScope, 'INBOX' | 'REQUESTS' | 'HIDDEN' | undefined> = {
@@ -187,13 +272,13 @@ const SCOPE_QUERY: Record<DmScope, 'INBOX' | 'REQUESTS' | 'HIDDEN' | undefined> 
   hidden: 'HIDDEN',
 }
 
-const emptyTitle = computed(() => (activeScope.value === 'dm' ? t('mini.tpl.no-dm-conversations-yet')
-  : activeScope.value === 'requests' ? t('mini.tpl.no-message-requests') : t('mini.tpl.no-hidden-requests')))
+const emptyTitle = computed(() => (activeScope.value === 'dm' ? t('mini.dmList.empty')
+  : activeScope.value === 'requests' ? t('mini.dmList.requestsEmpty') : t('mini.dmList.hiddenEmpty')))
 
 /** 行内预览：拉黑如实标注，其余用服务端最新消息渲染（撤回为占位文案）。 */
 function previewOf(conversation: DmConversation): string {
-  if (conversation.blocked) return t('mini.tpl.conversation-blocked')
-  return conversation.lastMessagePreview || t('mini.tpl.no-message-content')
+  if (conversation.blocked) return t('mini.dmList.conversationBlocked')
+  return conversation.lastMessagePreview || t('mini.dmList.noContent')
 }
 
 function switchScope(scope: DmScope): void {
@@ -210,10 +295,10 @@ function openDmNew(): void {
 async function acceptRequest(conversationId: string): Promise<void> {
   try {
     await acceptDmRequest(conversationId)
-    Taro.showToast({ title: t('mini.tpl.moved-to-inbox'), icon: 'none' })
+    Taro.showToast({ title: t('mini.dmList.movedToInbox'), icon: 'none' })
     void load({ silent: true })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-accept')), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToAccept')), icon: 'none' })
   }
 }
 
@@ -222,7 +307,7 @@ async function hideRequest(conversationId: string): Promise<void> {
     await hideDmRequest(conversationId)
     void load({ silent: true })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-hide')), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToHide')), icon: 'none' })
   }
 }
 
@@ -231,7 +316,7 @@ async function unhideRequest(conversationId: string): Promise<void> {
     await unhideDmRequest(conversationId)
     void load({ silent: true })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-unhide')), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToUnhide')), icon: 'none' })
   }
 }
 
@@ -260,10 +345,24 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     errorText.value = ''
   }
   moreError.value = ''
+  // 请求页签角标 + tabBar 红点（R-3，2026-10-24）：跨会话未读总览静默拉取，结果进
+  // storage（feige_dm_badge_v1，custom-tab-bar 纯展示读取）；失败不亮角标，不打扰主流程
+  void getDmUnreadSummary()
+    .then((summary) => {
+      pendingRequests.value = summary.pendingRequests
+      Taro.setStorageSync('feige_dm_badge_v1', summary)
+    })
+    .catch(() => { pendingRequests.value = 0 })
   // 代际守卫（fullaudit-20261006 D-FA-082）：整页刷新使在途 loadMore 的旧 pager 作废，
   // 其旧游标页回来时不得拼进刷新后的新列表（重复/错序）。
   listGeneration += 1
-  pager = listDmConversationsPager({ limit: 50, scope: SCOPE_QUERY[activeScope.value] })
+  // 服务端会话搜索（R-6b）：昵称包含匹配走 SQL（不再只过滤已加载页）；与本地过滤叠加
+  const serverQuery = activeScope.value === 'dm' ? keyword.value.trim() : ''
+  pager = listDmConversationsPager({
+    limit: 50,
+    scope: SCOPE_QUERY[activeScope.value],
+    ...(serverQuery ? { query: serverQuery } : {}),
+  })
   try {
     const page = await pager.next()
     conversations.value = page?.items ?? []
@@ -271,7 +370,7 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     state.value = conversations.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
     if (!silent) {
-      const info = describePageError(cause, t('mini.tpl.failed-to-load-conversations'))
+      const info = describePageError(cause, t('mini.dmList.failedToLoad'))
       errorText.value = info.text
       errorKind.value = info.kind
       state.value = 'error'
@@ -339,6 +438,7 @@ useDidShow(() => {
   if (!sessionStore.authenticated) return
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
   if (activeTab.value === 'notify') void notifyPanel.value?.load({ silent: true })
+  startBadgePolling()
 })
 // 自定义 tabBar 激活态同步（weapp）：本页是 tabBar.list 登记的第 2 槽（key='dm'）。
 // 此前默认五槽第 2 槽是「校园跑腿」，本页无对应槽位 ⇒ 只能写空串 ⇒ 站在消息页时底栏无一槽
@@ -346,6 +446,41 @@ useDidShow(() => {
 useDidShow(() => {
   const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
   page?.getTabBar?.()?.setData?.({ active: 'dm' })
+})
+
+// ── 红点轮询（R-3/E3 最小版）：tab 页常驻 ⇒ 本页访问过后定时器随小程序存活，
+// 用户停在任意页时 60s 拉一次未读总览写 storage；tabBar 实例在页面 show 时从 storage 对齐，
+// 任意 tab 切换即见较新红点。未登录/隐藏页不拉；错误静默（下轮重试）。
+const BADGE_POLL_MS = 60_000
+let badgeTimer: ReturnType<typeof setInterval> | null = null
+
+function refreshBadgeOnly(): void {
+  sessionStore.syncFromStorage()
+  if (!sessionStore.authenticated) return
+  void getDmUnreadSummary()
+    .then((summary) => {
+      pendingRequests.value = summary.pendingRequests
+      Taro.setStorageSync('feige_dm_badge_v1', summary)
+    })
+    .catch(() => undefined)
+}
+
+function startBadgePolling(): void {
+  if (badgeTimer !== null) return
+  badgeTimer = setInterval(refreshBadgeOnly, BADGE_POLL_MS)
+}
+
+function stopBadgePolling(): void {
+  if (badgeTimer !== null) {
+    clearInterval(badgeTimer)
+    badgeTimer = null
+  }
+}
+
+// 页面 hide 不停轮询：tab 页 hide 后用户在别的 tab，红点存储正需要它保持新鲜；
+// 仅页面卸载（小程序关闭/重启）时清理。
+onUnmounted(() => {
+  stopBadgePolling()
 })
 
 // 下拉刷新：刷新当前激活页签的数据源并收起下拉动画
@@ -431,7 +566,47 @@ useReachBottom(() => {
   }
   &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
   &__row { display: flex; align-items: center; gap: 16rpx; min-width: 0; }
+  &__row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10rpx; }
   &__peer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(29rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 500; }
+  /* 商品咨询标记（IM 打磨 2026-10-24）：不占位抢宽，昵称截断让位 */
+  &__listing-tag {
+    flex-shrink: 0;
+    padding: 2rpx 10rpx;
+    border-radius: 8rpx;
+    background: var(--feige-surface-muted);
+    font-size: calc(19rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+  }
+  /* 搜人开聊（R-6b）：结果区标题/空态/发起 CTA */
+  &__people {
+    display: flex; flex-direction: column;
+    padding: 0 28rpx 12rpx;
+  }
+  &__people-title {
+    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    padding: 8rpx 0;
+  }
+  &__people-note {
+    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    padding: 12rpx 0;
+  }
+  &__people-cta { flex-shrink: 0; }
+  /* 请求页签角标（R-3）：红底白字小圆角，>99 截断 99+ */
+  &__scope-badge {
+    min-width: 30rpx;
+    height: 30rpx;
+    padding: 0 8rpx;
+    border-radius: 15rpx;
+    background: var(--feige-danger, #f04438);
+    color: #ffffff;
+    font-size: calc(19rpx * var(--feige-font-scale, 1));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 8rpx;
+  }
   &__time { margin-left: auto; flex-shrink: 0; font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
   &__preview { flex: 1; min-width: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* 收件箱/请求/已隐藏 子页签（Threads requests 双胶囊同型） */

@@ -60,13 +60,14 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
     private static final Field<Boolean> MASKED = field(name("masked"), Boolean.class);
     private static final Field<String> TARGET_TYPE = field(name("target_type"), String.class);
     private static final Field<byte[]> TARGET_ID = field(name("target_id"), byte[].class);
+    private static final Field<String> ROUTE = field(name("route"), String.class);
     private static final Field<LocalDateTime> READ_AT = field(name("read_at"), LocalDateTime.class);
     private static final Field<String> DELIVERED_CHANNELS =
             field(name("delivered_channels"), String.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND,
-            TITLE, BODY, MASKED, TARGET_TYPE, TARGET_ID, READ_AT, DELIVERED_CHANNELS, CREATED_AT};
+            TITLE, BODY, MASKED, TARGET_TYPE, TARGET_ID, ROUTE, READ_AT, DELIVERED_CHANNELS, CREATED_AT};
 
     private static final String UK_NOTIFICATION_DEDUPE = "uk_notification_dedupe";
     /** 单个渠道标记的列内宽度上限（列宽 64，最多容纳 3 个渠道的 CSV）。 */
@@ -98,6 +99,7 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
                     .set(MASKED, fact.masked())
                     .set(TARGET_TYPE, fact.targetType())
                     .set(TARGET_ID, bytes(fact.targetId()))
+                    .set(ROUTE, fact.route())
                     .set(READ_AT, utc(fact.readAt()))
                     .set(DELIVERED_CHANNELS, (String) null)
                     .set(CREATED_AT, utc(requireColumn(fact.createdAt(), "created_at",
@@ -187,6 +189,7 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
                 body == null ? null
                         : new String(cipher.decrypt(body, aad(notificationId, "body")),
                                 StandardCharsets.UTF_8),
+                row.get(ROUTE),
                 requireColumn(row.get(MASKED), "masked", "NotificationFact", notificationId),
                 row.get(TARGET_TYPE),
                 id(row.get(TARGET_ID)),

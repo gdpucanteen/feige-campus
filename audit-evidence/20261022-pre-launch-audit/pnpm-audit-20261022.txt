@@ -1,0 +1,222 @@
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ critical            │ proxy-addr vulnerable to IP spoofing via IPv4-mapped   │
+│                     │ IPv6 trust subnet                                      │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ proxy-addr                                             │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ >=1.1.0 <2.0.8                                         │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ >=2.0.8                                                │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\mini-program > @tarojs/components@4.3.0 >         │
+│                     │ @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 >        │
+│                     │ express@4.22.2 > proxy-addr@2.0.7                      │
+│                     │                                                        │
+│                     │ apps\mini-program > @tarojs/taro@4.3.0 >               │
+│                     │ webpack-dev-server@5.2.6 > express@4.22.2 >            │
+│                     │ proxy-addr@2.0.7                                       │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-jqcg-44mw-7w3h      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ critical            │ shell-quote: `quote()` command injection via a line    │
+│                     │ terminator in a token after a `{ comment }` token      │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ shell-quote                                            │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ >=1.8.4 <1.11.0                                        │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ >=1.11.0                                               │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\mini-program > @tarojs/components@4.3.0 >         │
+│                     │ @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 >        │
+│                     │ launch-editor@2.14.1 > shell-quote@1.10.0              │
+│                     │                                                        │
+│                     │ apps\mini-program > @tarojs/taro@4.3.0 >               │
+│                     │ webpack-dev-server@5.2.6 > launch-editor@2.14.1 >      │
+│                     │ shell-quote@1.10.0                                     │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-pqg4-j6r4-53mv      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ high                │ braces vulnerable to stack-exhaustion denial of        │
+│                     │ service through deeply nested patterns                 │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ braces                                                 │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ <=3.0.3                                                │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ <0.0.0                                                 │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\admin > braces@3.0.3                              │
+│                     │                                                        │
+│                     │ apps\mini-program > @tarojs/components@4.3.0 >         │
+│                     │ @tarojs/taro@4.3.0 > @tarojs/helper@4.3.0 >            │
+│                     │ chokidar@3.6.0 > braces@3.0.3                          │
+│                     │                                                        │
+│                     │ apps\mini-program > @tarojs/components@4.3.0 >         │
+│                     │ @tarojs/taro@4.3.0 > @tarojs/helper@4.3.0 >            │
+│                     │ find-yarn-workspace-root@2.0.0 > micromatch@4.0.8 >    │
+│                     │ braces@3.0.3                                           │
+│                     │                                                        │
+│                     │ ... Found 22 paths, run `pnpm why braces` for more     │
+│                     │ information                                            │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-vfj7-8cjw-p6xm      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ high                │ source-map-js allows event-loop denial of service      │
+│                     │ through indexed source-map section offsets             │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ source-map-js                                          │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ >=1.0.0 <1.2.2                                         │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ >=1.2.2                                                │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\admin > @element-plus/icons-vue@2.3.2 >           │
+│                     │ vue@3.5.40 > @vue/compiler-dom@3.5.40 >                │
+│                     │ @vue/compiler-core@3.5.40 > source-map-js@1.2.1        │
+│                     │                                                        │
+│                     │ apps\admin > @element-plus/icons-vue@2.3.2 >           │
+│                     │ vue@3.5.40 > @vue/compiler-sfc@3.5.40 >                │
+│                     │ @vue/compiler-core@3.5.40 > source-map-js@1.2.1        │
+│                     │                                                        │
+│                     │ apps\admin > @element-plus/icons-vue@2.3.2 >           │
+│                     │ vue@3.5.40 > @vue/compiler-sfc@3.5.40 >                │
+│                     │ @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > │
+│                     │ source-map-js@1.2.1                                    │
+│                     │                                                        │
+│                     │ ... Found 238 paths, run `pnpm why source-map-js` for  │
+│                     │ more information                                       │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-68fv-2mgg-jv7q      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ high                │ compression vulnerable to Denial of Service via memory │
+│                     │ leak on premature response close                       │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ compression                                            │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ <1.8.2                                                 │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ >=1.8.2                                                │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\mini-program > @tarojs/components@4.3.0 >         │
+│                     │ @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 >        │
+│                     │ compression@1.8.1                                      │
+│                     │                                                        │
+│                     │ apps\mini-program > @tarojs/taro@4.3.0 >               │
+│                     │ webpack-dev-server@5.2.6 > compression@1.8.1           │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-vc2v-76pw-4v95      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ high                │ @vue/server-renderer: XSS via missing CR in            │
+│                     │ attribute-name blacklist                               │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ @vue/server-renderer                                   │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ <3.5.42                                                │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ >=3.5.42                                               │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\admin > @element-plus/icons-vue@2.3.2 >           │
+│                     │ vue@3.5.40 > @vue/server-renderer@3.5.40               │
+│                     │                                                        │
+│                     │ apps\admin > @feige/i18n@link:../../packages/i18n >    │
+│                     │ vue@3.5.40 > @vue/server-renderer@3.5.40               │
+│                     │                                                        │
+│                     │ apps\admin > @feige/i18n@link:../../packages/i18n >    │
+│                     │ vue-i18n@11.4.8 > vue@3.5.40 >                         │
+│                     │ @vue/server-renderer@3.5.40                            │
+│                     │                                                        │
+│                     │ ... Found 31 paths, run `pnpm why                      │
+│                     │ @vue/server-renderer` for more information             │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-g2v6-rqmx-r4w6      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ high                │ follow-redirects array-form headers bypass             │
+│                     │ cross-origin credential stripping                      │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ follow-redirects                                       │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ >=1.16.0 <1.16.1                                       │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ >=1.16.1                                               │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\mini-program > @tarojs/components@4.3.0 >         │
+│                     │ @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 >        │
+│                     │ http-proxy-middleware@2.0.10 > http-proxy@1.18.1 >     │
+│                     │ follow-redirects@1.16.0                                │
+│                     │                                                        │
+│                     │ apps\mini-program > @tarojs/taro@4.3.0 >               │
+│                     │ webpack-dev-server@5.2.6 >                             │
+│                     │ http-proxy-middleware@2.0.10 > http-proxy@1.18.1 >     │
+│                     │ follow-redirects@1.16.0                                │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-q3jh-wrc6-jgq8      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ high                │ follow-redirects sensitiveHeaders regex escaping can   │
+│                     │ expose credential headers                              │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ follow-redirects                                       │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ >=1.16.0 <1.16.1                                       │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ >=1.16.1                                               │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\mini-program > @tarojs/components@4.3.0 >         │
+│                     │ @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 >        │
+│                     │ http-proxy-middleware@2.0.10 > http-proxy@1.18.1 >     │
+│                     │ follow-redirects@1.16.0                                │
+│                     │                                                        │
+│                     │ apps\mini-program > @tarojs/taro@4.3.0 >               │
+│                     │ webpack-dev-server@5.2.6 >                             │
+│                     │ http-proxy-middleware@2.0.10 > http-proxy@1.18.1 >     │
+│                     │ follow-redirects@1.16.0                                │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-8r9p-f939-6h3c      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ high                │ launch-editor: `fs.existsSync()` existence check can   │
+│                     │ be bypassed on Windows                                 │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ vite                                                   │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ >=8.3.0 <=8.3.2                                        │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ >=8.3.3                                                │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\mini-program >                                    │
+│                     │ @tarojs/plugin-framework-vue3@4.3.0 >                  │
+│                     │ @vitejs/plugin-vue@6.0.9 > vite@8.3.2                  │
+│                     │                                                        │
+│                     │ apps\mini-program >                                    │
+│                     │ @tarojs/plugin-framework-vue3@4.3.0 > vite@8.3.2       │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-587h-7wmj-h5pm      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+┌─────────────────────┬────────────────────────────────────────────────────────┐
+│ high                │ launch-editor: `fs.existsSync()` existence check can   │
+│                     │ be bypassed on Windows                                 │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Package             │ launch-editor                                          │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ <=2.14.1                                               │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Patched versions    │ >=2.14.2                                               │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ Paths               │ apps\mini-program > @tarojs/components@4.3.0 >         │
+│                     │ @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 >        │
+│                     │ launch-editor@2.14.1                                   │
+│                     │                                                        │
+│                     │ apps\mini-program > @tarojs/taro@4.3.0 >               │
+│                     │ webpack-dev-server@5.2.6 > launch-editor@2.14.1        │
+├─────────────────────┼────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-587h-7wmj-h5pm      │
+└─────────────────────┴────────────────────────────────────────────────────────┘
+18 vulnerabilities found
+Severity: 1 low | 7 moderate | 8 high | 2 critical

@@ -301,12 +301,19 @@ final class ErrandCompletionService extends ErrandServiceSupport {
     }
 
 
-    /** 完成后联动：手机号展示窗口落库（按快照分钟数）。 */
+    /** 完成后联动：手机号展示窗口落库（按快照分钟数）+ 成长体系积分接线。 */
     private void onCompleted(ErrandOrder completed, String traceId) {
         ErrandFulfillmentPolicy snapshot = completed.policy();
         phoneWindows.upsert(new ErrandPhoneWindowRepository.Window(completed.orderId(), completed.tenantId(),
                 "PARTICIPANTS", completed.completedAt(),
                 completed.completedAt().plusSeconds(snapshot.phoneVisibleMinutes() * 60L), null, 1L));
+        // 成长体系：跑腿完成 +10 给骑手。onCompleted 只在"首次完成迁移"路径调用（收货码/管理员/系统自动），
+        // 重放分支不进入这里，天然幂等。读 owner.growth（后置注入），不读本簇构造时拷贝的 NOOP 快照。
+        // 注：原"按时/超时信用分加减"随 user_credit（V115）整体下线，这里只保留积分接线。
+        com.feige.v2.kernel.growth.GrowthEventPort growth = owner.growth;
+        if (completed.riderId() != null) {
+            growth.awardPoints(completed.riderId(), "ERRAND_COMPLETE", "errand:" + completed.orderId().value());
+        }
     }
 
 

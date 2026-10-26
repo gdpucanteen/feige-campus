@@ -65,14 +65,45 @@ function codesOf(actions: unknown): string[] {
 }
 
 describe('路由注册表', () => {
-  it('首期登记路由覆盖 3 个低代码页与受控原生入口', () => {
+  it('登记路由覆盖 8 个低代码页与全部受控原生入口（2026-10-24 两轮补齐后共 30 条）', () => {
     expect(LOWCODE_PAGE_ROUTES.map((r) => r.pageKey)).toEqual([
       'home', 'activity-detail', 'product-detail', 'auth', 'campus', 'publish', 'chat', 'secondhand-order',
+      'secondhand-list', 'forum-home', 'errand-publish', 'feed', 'profile', 'activity-list', 'article',
+      'listing-publish',
+      'wallet', 'address-book', 'favorites', 'membership', 'notifications', 'search', 'security', 'settings',
+      'topics', 'topic-feed', 'content-detail', 'user-profile', 'errand-order', 'feedback',
     ])
     expect(findPageRoute('activity-detail')?.allowedParams).toEqual(['activityId', 'from'])
     expect(findPageRoute('home')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('activity-detail')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('product-detail')?.miniProgram).toBe('/v2/pages/lowcode/index')
+    expect(findPageRoute('forum-home')?.miniProgram).toBe('/v2/pages/lowcode/index')
+    expect(findPageRoute('errand-publish')?.miniProgram).toBe('/v2/pages/lowcode/index')
+    expect(findPageRoute('feed')?.miniProgram).toBe('/v2/pages/feed/index')
+    // 2026-10-24 补齐：二手闲置列表、个人中心、通用列表、图文内容 → 低代码宿主；
+    // 原生发布页 listing-publish 登记为受控入口
+    expect(findPageRoute('secondhand-list')?.miniProgram).toBe('/v2/pages/lowcode/index')
+    expect(findPageRoute('secondhand-list')?.allowedParams).toEqual(['keyword', 'category', 'page'])
+    expect(findPageRoute('profile')?.miniProgram).toBe('/v2/pages/lowcode/index')
+    expect(findPageRoute('activity-list')?.miniProgram).toBe('/v2/pages/lowcode/index')
+    expect(findPageRoute('article')?.miniProgram).toBe('/v2/pages/lowcode/index')
+    expect(findPageRoute('listing-publish')?.miniProgram).toBe('/v2/pages-trade/listing-publish/index')
+    // 2026-10-24 极致打磨：模板可导航的全量受控原生入口（钱包/地址簿/收藏/会员/通知/搜索/安全/设置/话题/内容/用户主页/跑腿订单/反馈）
+    expect(findPageRoute('wallet')?.miniProgram).toBe('/v2/pages-trade/wallet/index')
+    expect(findPageRoute('wallet')?.requiresAuth).toBe(true)
+    expect(findPageRoute('address-book')?.miniProgram).toBe('/v2/pages-trade/address-book/index')
+    expect(findPageRoute('favorites')?.miniProgram).toBe('/v2/pages-trade/favorites/index')
+    expect(findPageRoute('membership')?.miniProgram).toBe('/v2/pages-trade/membership/index')
+    expect(findPageRoute('notifications')?.miniProgram).toBe('/v2/pages-trade/notifications/index')
+    expect(findPageRoute('search')?.miniProgram).toBe('/v2/pages-trade/search/index')
+    expect(findPageRoute('security')?.miniProgram).toBe('/v2/pages-trade/security/index')
+    expect(findPageRoute('settings')?.miniProgram).toBe('/v2/pages/settings/index')
+    expect(findPageRoute('topics')?.miniProgram).toBe('/v2/pages/topics/index')
+    expect(findPageRoute('topic-feed')?.miniProgram).toBe('/v2/pages/topic-feed/index')
+    expect(findPageRoute('content-detail')?.miniProgram).toBe('/v2/pages/content-detail/index')
+    expect(findPageRoute('user-profile')?.miniProgram).toBe('/v2/pages/user-profile/index')
+    expect(findPageRoute('errand-order')?.miniProgram).toBe('/v2/pages-trade/errand-order/index')
+    expect(findPageRoute('feedback')?.miniProgram).toBe('/v2/pages/feedback/index')
   })
 
   // 2026-10-10 主包瘦身把 7 个页面搬进 v2/pages-trade 分包，本注册表里的 campus 仍指旧路径：
@@ -158,8 +189,10 @@ describe('恶意导航用例（§6.4）', () => {
 })
 
 describe('模板路由安全', () => {
-  it('三模板通过路由校验（站内跳转/登记路由/参数均在白名单内）', () => {
-    for (const key of ['campus-home-v1', 'activity-detail-v1', 'product-detail-v1']) {
+  it('全部模板通过路由校验（站内跳转/登记路由/参数均在白名单内）', () => {
+    for (const key of ['campus-home-v1', 'activity-detail-v1', 'product-detail-v1',
+      'generic-list-v1', 'content-article-v1', 'profile-v1', 'forum-home-v1',
+      'errand-publish-v1', 'secondhand-list-v1']) {
       expect(validateSchemaRoutes(instantiateTemplate(key)), key).toEqual([])
     }
   })

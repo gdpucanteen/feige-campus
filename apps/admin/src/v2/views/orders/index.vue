@@ -62,8 +62,16 @@
           <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="520" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="620" fixed="right">
             <template #default="{ row }">
+              <!-- 沟通记录（IM 打磨 2026-10-24）：二手买卖家的私信会话（查看即审计，理由必填）。
+                   跑腿行没有买卖家对（沟通走手机号留痕），按住按钮不装样子。 -->
+              <el-button
+                size="small"
+                plain
+                :disabled="list.busy.value || asRow(row).bizType !== 'SECONDHAND'"
+                @click="openConversation(asRow(row))"
+              >{{ t('admin.v2.orders.viewConversation') }}</el-button>
               <el-button
                 v-for="action in actions"
                 :key="action"
@@ -71,7 +79,7 @@
                 :type="action === 'CLOSE' || action === 'FORCE_CANCEL' ? 'info' : 'danger'"
                 :disabled="list.busy.value || isOrderActionBlocked(action, asRow(row).bizType)"
                 @click="openAction(asRow(row), action)"
-              >{{ ACTION_LABEL[action] }}</el-button>
+                >{{ ACTION_LABEL[action] }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -127,6 +135,45 @@
         <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 沟通记录（IM 打磨 2026-10-24）：买卖双方私信会话正文；理由闸先于任何请求（查看即审计） -->
+    <el-dialog v-model="conversationVisible" :title="t('admin.v2.orders.conversationTitle')" width="640px" append-to-body>
+      <div v-if="!conversationUnlocked" class="v2-orders__conv-gate">
+        <p class="v2-orders__note">{{ t('admin.v2.orders.conversationGateNote') }}</p>
+        <el-input v-model="conversationReason" type="textarea" :rows="2" maxlength="500"
+                  :placeholder="t('admin.v2.orders.conversationReasonPlaceholder')" />
+        <el-button class="v2-orders__conv-unlock" type="warning"
+                   :disabled="conversationReason.trim().length < 2 || conversationLoading"
+                   @click="loadConversation">{{ t('admin.v2.orders.conversationUnlock') }}</el-button>
+      </div>
+      <template v-else>
+        <p v-if="conversationRow" class="v2-orders__dialog-fact">
+          {{ t('admin.v2.orders.conversationParties', { buyer: shortId(conversationRow.buyerUserId), seller: shortId(conversationRow.sellerUserId) }) }}
+        </p>
+        <p v-if="conversationLoading" class="v2-orders__note">{{ t('admin.v2.common.loading') }}</p>
+        <p v-else-if="conversationError" class="v2-orders__phase--error v2-orders__conv-error">{{ conversationError }}</p>
+        <el-empty v-else-if="conversationMessages.length === 0" :description="t('admin.v2.orders.conversationEmpty')" />
+        <div v-else class="v2-orders__conv-messages">
+          <div
+            v-for="message in conversationMessages"
+            :key="message.id"
+            class="v2-orders__conv-message"
+            :class="{ 'v2-orders__conv-message--destroyed': message.destroyedAt }"
+          >
+            <div class="v2-orders__conv-message-meta">
+              <span>{{ conversationSenderLabel(message.senderId) }}</span>
+              <span>{{ formatRfc3339(message.sentAt) || '—' }}</span>
+              <el-tag v-if="message.destroyedAt" size="small" type="info">{{ t('admin.v2.orders.conversationDestroyed') }}</el-tag>
+              <el-tag v-else-if="message.readAt" size="small" type="success">{{ t('admin.v2.orders.conversationRead') }}</el-tag>
+            </div>
+            <p class="v2-orders__conv-message-body">{{ message.body ?? '' }}</p>
+          </div>
+        </div>
+      </template>
+      <template #footer>
+        <el-button :disabled="conversationLoading" @click="conversationVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -148,7 +195,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { actOnOrder, listAdminOrders } from '../../api/admin'
+import { actOnOrder, listAdminOrders, listOrderConversation, type AdminOrderConversationView } from '../../api/admin'
 import { capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
 import {
   ORDER_BIZ_TYPE_DOMAIN,
@@ -462,6 +509,54 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
   })
 }
 
+// ── 沟通记录（IM 打磨 2026-10-24）：二手买卖家私信会话，理由闸 → 单次拉取（≤200 条正序） ──
+type ConversationMessage = AdminOrderConversationView['messages'][number]
+
+const conversationVisible = ref(false)
+const conversationRow = ref<OrderRow | null>(null)
+const conversationReason = ref('')
+const conversationUnlocked = ref(false)
+const conversationLoading = ref(false)
+const conversationError = ref('')
+const conversationMessages = ref<ConversationMessage[]>([])
+
+function openConversation(row: OrderRow): void {
+  if (row.bizType !== 'SECONDHAND') return
+  conversationRow.value = row
+  conversationReason.value = ''
+  conversationUnlocked.value = false
+  conversationError.value = ''
+  conversationMessages.value = []
+  conversationVisible.value = true
+}
+
+/** 理由闸放行后才发请求：查看即审计（SECONDHAND_ORDER_CHAT_VIEW），失败如实展示错误态。 */
+async function loadConversation(): Promise<void> {
+  const row = conversationRow.value
+  if (!row) return
+  const reason = conversationReason.value.trim()
+  if (reason.length < 2) return
+  conversationLoading.value = true
+  conversationError.value = ''
+  try {
+    const view = await listOrderConversation(row.orderId, reason)
+    conversationMessages.value = view.messages ?? []
+    conversationUnlocked.value = true
+  } catch (cause) {
+    conversationError.value = describeActionFailure(cause)
+  } finally {
+    conversationLoading.value = false
+  }
+}
+
+/** 发送方归属：buyerUserId 一致 → 买家，否则卖家；缺 senderId（历史行）按卖家呈现并留空判定。 */
+function conversationSenderLabel(senderId: string | undefined): string {
+  if (senderId && conversationRow.value && senderId === conversationRow.value.buyerUserId) {
+    return t('admin.v2.orders.conversationBuyer')
+  }
+  return t('admin.v2.orders.conversationSeller')
+}
+
 defineExpose({
   list,
   bizTypeFilter,
@@ -487,6 +582,16 @@ defineExpose({
   receiptText,
   onExportCsv,
   csvCell,
+  conversationVisible,
+  conversationRow,
+  conversationReason,
+  conversationUnlocked,
+  conversationLoading,
+  conversationError,
+  conversationMessages,
+  openConversation,
+  loadConversation,
+  conversationSenderLabel,
 })
 
 onMounted(() => {
@@ -543,5 +648,49 @@ onMounted(() => {
 }
 .v2-orders__alert {
   margin-bottom: 12px;
+}
+/* 沟通记录对话框（IM 打磨 2026-10-24）：理由闸 + 聊天流（按发送方标注买家/卖家） */
+.v2-orders__conv-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v2-orders__conv-unlock {
+  align-self: flex-start;
+}
+.v2-orders__conv-error {
+  padding: 16px 0;
+  margin: 0;
+}
+.v2-orders__conv-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.v2-orders__conv-message {
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.v2-orders__conv-message--destroyed {
+  background: #f5f7fa;
+}
+.v2-orders__conv-message-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #646a73;
+  font-size: 12px;
+}
+.v2-orders__conv-message-meta span:first-child {
+  font-weight: 600;
+}
+.v2-orders__conv-message-body {
+  margin: 6px 0 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

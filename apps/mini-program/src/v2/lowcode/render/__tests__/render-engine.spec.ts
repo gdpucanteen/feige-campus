@@ -45,7 +45,8 @@ describe('normalizeLowcodeStyle', () => {
   it('未定义 token 丢弃属性并产出 issue（失败可见）', () => {
     const { style, issues } = normalizeLowcodeStyle({ color: 'token:missing', fontSize: 28 } as never, {})
     expect(style.color).toBeUndefined()
-    expect(style['font-size']).toBe('28rpx')
+    // 字号跟随全局字体缩放（与组件内 calc(...) 同源），防止端上双字号混排
+    expect(style['font-size']).toBe('calc(28rpx * var(--feige-font-scale, 1))')
     expect(issues).toHaveLength(1)
     expect(issues[0]).toContain('missing')
   })
@@ -137,6 +138,40 @@ describe('computeNodeView', () => {
     for (const manifest of LOWCODE_COMPONENTS) {
       expect(IMPLEMENTED_COMPONENT_TYPES.has(manifest.componentType)).toBe(true)
     }
+  })
+
+  it('address-picker 节点通过校验，字号跟随全局缩放，边距透传', () => {
+    const view = computeNodeView(
+      nodeOf({
+        id: 'addr1',
+        componentType: 'address-picker',
+        componentVersion: '1.0.0',
+        props: {
+          label: '取件地址',
+          placeholder: '请选择取件地址',
+          options: [{ value: '宿舍A', label: '宿舍A' }],
+          value: '宿舍A',
+        },
+        style: { fontSize: 26, width: '100%', margin: { value: 16, unit: 'rpx' } },
+      }),
+      { border: '#dddddd' },
+    )
+    expect(view.status).toBe('ok')
+    expect(view.manifest?.componentType).toBe('address-picker')
+    expect(view.style['font-size']).toBe('calc(26rpx * var(--feige-font-scale, 1))')
+    expect(view.style.width).toBe('100%')
+    expect(view.style.margin).toBe('16rpx')
+    expect(IMPLEMENTED_COMPONENT_TYPES.has('address-picker')).toBe(true)
+  })
+
+  it('address-picker 缺 options 优雅降级：状态 ok、无 props issue', () => {
+    const view = computeNodeView(
+      nodeOf({ id: 'addr2', componentType: 'address-picker', componentVersion: '1.0.0', props: { label: '取件地址' } }),
+      undefined,
+    )
+    expect(view.status).toBe('ok')
+    expect(view.propsIssues).toEqual([])
+    expect(view.style).toEqual({})
   })
 
 })

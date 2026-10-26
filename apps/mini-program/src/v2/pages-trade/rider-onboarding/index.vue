@@ -29,6 +29,20 @@
 
       <!-- 已入驻（非驳回态）：档案 + 编辑；驳回态骑手隐藏档案卡、改走下方补件重提 -->
       <template v-if="profile && !eligibility?.deniedReason">
+        <!-- 收益看板（P1）：完结订单结算口径，未结算单计 0 -->
+        <view class="v2-rider__card">
+          <text class="v2-rider__section">{{ t('mini.errandEarnings.title') }}</text>
+          <view class="v2-rider__row">
+            <text class="v2-rider__meta">{{ t('mini.errandEarnings.today', { count: earnings?.today.completedCount ?? 0, yuan: earningsYuan(earnings?.today.incomeMinor ?? 0) }) }}</text>
+          </view>
+          <view class="v2-rider__row">
+            <text class="v2-rider__meta">{{ t('mini.errandEarnings.week', { count: earnings?.week.completedCount ?? 0, yuan: earningsYuan(earnings?.week.incomeMinor ?? 0) }) }}</text>
+          </view>
+          <view class="v2-rider__row">
+            <text class="v2-rider__meta">{{ t('mini.errandEarnings.month', { count: earnings?.month.completedCount ?? 0, yuan: earningsYuan(earnings?.month.incomeMinor ?? 0) }) }}</text>
+          </view>
+        </view>
+
         <view class="v2-rider__card">
           <text class="v2-rider__section">{{ t('mini.tpl.my-rider-profile') }}</text>
           <text class="v2-rider__state">{{ RIDER_STATE_LABELS[profile.state] ?? profile.state }}</text>
@@ -115,7 +129,7 @@
       </view>
     </view>
 
-    <!-- ══════ 骑手服务协议正文弹层（纯前端静态文案） ══════ -->
+    <!-- ══════ 骑手服务协议正文弹层（V109：优先拉 RIDER_AGREEMENT，失败降级静态6条） ══════ -->
     <view v-if="termsModalVisible" class="v2-rider__mask">
       <view class="v2-rider__sheet">
         <view class="v2-rider__sheet-head">
@@ -123,10 +137,15 @@
           <text v-if="riderTermsVersion" class="v2-rider__meta">{{ t('mini.tpl.current-version') }}{{ riderTermsVersion }}</text>
         </view>
         <scroll-view scroll-y class="v2-rider__sheet-body">
-          <view v-for="section in TERMS_SECTIONS" :key="section.title" class="v2-rider__terms-block">
-            <text class="v2-rider__terms-title">{{ section.title }}</text>
-            <text v-for="(p, pi) in section.paragraphs" :key="pi" class="v2-rider__terms-p">{{ p }}</text>
-          </view>
+          <!-- V109 已发布协议：rich-text 渲染 HTML（微信自动过滤脚本） -->
+          <rich-text v-if="serverAgreementHtml" class="v2-rider__terms-rich" :nodes="serverAgreementHtml" />
+          <!-- 降级：接口失败/未发布时展示原有静态6条 -->
+          <template v-else>
+            <view v-for="section in TERMS_SECTIONS" :key="section.title" class="v2-rider__terms-block">
+              <text class="v2-rider__terms-title">{{ section.title }}</text>
+              <text v-for="(p, pi) in section.paragraphs" :key="pi" class="v2-rider__terms-p">{{ p }}</text>
+            </view>
+          </template>
         </scroll-view>
         <button class="v2-rider__primary" @tap="agreeTerms">{{ t('mini.tpl.i-have-read-and-agree') }}</button>
       </view>
@@ -219,8 +238,9 @@ import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
-import { getMyRiderEligibility, getMyRiderProfile, submitMyRiderEligibility, submitMyRiderTrainingExam, updateMyRiderProfile } from '../../services/api/trade'
-import type { RiderEligibility, RiderProfile } from '../../services/api/trade'
+import { getMyRiderEligibility, getMyRiderProfile, getMyRiderEarnings, submitMyRiderEligibility, submitMyRiderTrainingExam, updateMyRiderProfile } from '../../services/api/trade'
+import { getPublicAgreement } from '../../services/api/campus'
+import type { RiderEligibility, RiderProfile, ErrandRiderEarningsView } from '../../services/api/trade'
 import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
@@ -608,8 +628,29 @@ async function saveProfile(): Promise<void> {
 
 // ---------- 协议正文弹层 ----------
 
+/**
+ * V109：优先从 RIDER_AGREEMENT 拉取已发布富文本；404/网络失败时留空，
+ * 模板自动降级展示原有静态 6 条（TERMS_SECTIONS）。
+ * 拉取在打开弹层时触发一次并缓存（组件存活期内不重复请求）。
+ */
+const serverAgreementHtml = ref('')
+let serverAgreementTried = false
+
+async function loadServerAgreement(): Promise<void> {
+  if (serverAgreementTried) return
+  serverAgreementTried = true
+  try {
+    const doc = await getPublicAgreement('RIDER_AGREEMENT')
+    serverAgreementHtml.value = doc.content ?? ''
+  } catch {
+    // 失败/未发布：保持空串，模板降级到静态 6 条
+    serverAgreementHtml.value = ''
+  }
+}
+
 function openTermsModal(): void {
   termsModalVisible.value = true
+  void loadServerAgreement()
 }
 
 /** 弹层底部按钮关闭：同时视为已阅读，自动勾选协议（不能点遮罩绕过）。 */
@@ -731,7 +772,15 @@ defineExpose({
 onMounted(() => {
   loadTrainingPassed()
   void load()
+  // 收益看板（P1）：尽力而为旁路——失败静默隐藏该卡（ earnings 保持 null）
+  getMyRiderEarnings().then((view) => { earnings.value = view }).catch(() => { earnings.value = null })
 })
+
+/** 收益看板（P1）：分→元展示（两位小数）；金额为结算口径（未结算单计 0）。 */
+const earnings = ref<ErrandRiderEarningsView | null>(null)
+function earningsYuan(minor: number): string {
+  return (minor / 100).toFixed(2)
+}
 </script>
 
 <style lang="scss">
@@ -808,6 +857,7 @@ onMounted(() => {
   &__terms-block { display: flex; flex-direction: column; gap: 10rpx; padding: 14rpx 0; }
   &__terms-title { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__terms-p { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.7; }
+  &__terms-rich { display: block; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.75; word-break: break-word; }
   &__q { display: flex; flex-direction: column; gap: 12rpx; padding: 18rpx 0; border-bottom: 1rpx solid var(--feige-border); }
   &__q-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.5; }
   &__opt {

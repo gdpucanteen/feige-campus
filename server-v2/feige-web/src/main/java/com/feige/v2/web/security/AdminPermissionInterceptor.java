@@ -48,6 +48,10 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // ---- 用户与认证
             new Rule("GET", "/api/v2/admin/users", "users.read"),
             new Rule("GET", "/api/v2/admin/users/*/errand-profile", "users.read"),
+            // 私信治理查看（2026-10-24）：PII 高敏读单列一枚键，必须排在 /users/** 之前
+            // （首个命中生效——被 users.act 吃掉等于把聊天记录查看权交给所有能处置用户的角色）。
+            new Rule("GET", "/api/v2/admin/users/*/dm-conversations", "users.dm-view"),
+            new Rule("GET", "/api/v2/admin/users/*/dm-messages", "users.dm-view"),
             new Rule(null, "/api/v2/admin/users/**", "users.act"),
             new Rule(null, "/api/v2/admin/verifications/**", "verifications.review"),
             new Rule(null, "/api/v2/admin/schools/*/access-policy", "access.policy"),
@@ -88,12 +92,21 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/secondhand/listings**", "secondhand.review"),
             new Rule(null, "/api/v2/admin/secondhand/users/**", "secondhand.profile"),
             new Rule(null, "/api/v2/admin/secondhand/settings", "secondhand.settings"),
+            // 类目/成色是交易配置面：与交易设置同权（运营维护，不涉及审核判断）
+            new Rule(null, "/api/v2/admin/secondhand/categories**", "secondhand.settings"),
+            new Rule(null, "/api/v2/admin/secondhand/conditions**", "secondhand.settings"),
+            // 争议列表与裁决落在订单治理面：裁决会改订单状态并触发退款，与 /admin/orders 同权
+            new Rule(null, "/api/v2/admin/secondhand/disputes**", "trade.orders"),
+            // 佣金对账（V113）：只读费用快照 + 平台收入合计，单列一枚键（运营对账岗专用）
+            new Rule("GET", "/api/v2/admin/secondhand/fee-snapshots", "secondhand.fees"),
 
             // ---- 交易与订单
             new Rule(null, "/api/v2/admin/orders**", "trade.orders"),
             new Rule(null, "/api/v2/admin/ratings**", "trade.ratings"),
             // 提现队列与裁决（V77）：资金面单列，财务运营/校级/平台按目录授权
             new Rule(null, "/api/v2/admin/withdrawals**", "finance.withdrawals"),
+            // 资金流水（本校全账本分录，只读）：与提现同组不同权，按租户读当前校区账
+            new Rule(null, "/api/v2/admin/funds/**", "finance.ledger"),
 
             // ---- 小程序运营（drafts/revisions 是装修面，发布面单列）
             new Rule("GET", "/api/v2/admin/pages", "miniapp.pages"),
@@ -108,6 +121,15 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // 广告位投放（V85 接线）：契约 x-roles 只放 SCHOOL_ADMIN/PLATFORM_ADMIN，
             // 不能落回粗闸让版主/财务也能建外链投放位（AdSlot 只校验 http/https）。
             new Rule(null, "/api/v2/admin/ad-slots**", "miniapp.ad-slots"),
+            // 底部导航配置（V107）：改的是全局底栏（items≤5 + 样式），单列一枚键，
+            // 不搭 miniapp.pages 的车（页面发布是发布单流，导航配置是运营样式面）。
+            new Rule(null, "/api/v2/admin/nav-config**", "miniapp.nav"),
+            // 协议/政策文档（V109）：用户协议/隐私政策/骑手/会员协议的改写与发布下线。
+            // 表是 GLOBAL 但所有写动作落 operation_audit；单列一枚键，不搭公告/页面的车。
+            new Rule(null, "/api/v2/admin/agreements**", "miniapp.agreements"),
+            // 通知渠道配置（V111）：改的是微信模板 ID/路由/三路开关，投递行为全局生效，
+            // 单列一枚键，不搭公告/协议的车（与契约 x-roles [SCHOOL_ADMIN, PLATFORM_ADMIN] 对齐）。
+            new Rule(null, "/api/v2/admin/notification-channels**", "miniapp.notifications"),
 
             // ---- 安全中心（V86/V88/V91）：这三组端点读/写的是平台级 GLOBAL 安全配置，
             // 不能落到粗闸吃"任意管理角色"口径（粗闸放行 MODERATOR/FINANCE_OPERATOR）。
@@ -121,8 +143,16 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // ---- 客服 / AI / 监控 / 设置
             new Rule(null, "/api/v2/admin/feedback**", "feedback.manage"),
             new Rule(null, "/api/v2/admin/audit-logs**", "monitor.audit"),
+            // V120 客户端错误上报查看/处置：监控域，与操作审计同键
+            new Rule(null, "/api/v2/admin/client-errors**", "monitor.audit"),
             new Rule(null, "/api/v2/admin/exports**", "monitor.exports"),
             new Rule(null, "/api/v2/admin/stats/**", "overview.read"),
+            // V119 凭据保险柜：保存/启停是平台级资金面动作，细粒度键先于下面的粗闸
+            //（粗闸 settings.payment 只覆盖状态查看；写路径必须持 settings.payment.manage）。
+            new Rule(null, "/api/v2/admin/settings/payment-channels/WECHAT/config", "settings.payment.manage"),
+            new Rule(null, "/api/v2/admin/settings/payment-channels/TIANQUE/config", "settings.payment.manage"),
+            new Rule(null, "/api/v2/admin/settings/payment-channels/*/enable", "settings.payment.manage"),
+            new Rule(null, "/api/v2/admin/settings/payment-channels/*/disable", "settings.payment.manage"),
             new Rule(null, "/api/v2/admin/settings/**", "settings.payment"));
 
     private final AdminPermissionService permissions;

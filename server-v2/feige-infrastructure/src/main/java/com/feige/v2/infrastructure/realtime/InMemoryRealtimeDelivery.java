@@ -116,6 +116,18 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
     }
 
     @Override
+    public Outcome planFor(PublicId recipientId) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        RealtimeRouteToken token = routes.get(key(recipientId));
+        if (token == null || !token.activeAt(time.now())) {
+            return Outcome.OFFLINE_QUEUED;
+        }
+        return token.instanceId().equals(selfInstanceId)
+                ? Outcome.DELIVERED_LOCAL
+                : Outcome.ROUTED_REMOTE;
+    }
+
+    @Override
     public void registerRoute(RealtimeRouteToken token) {
         Objects.requireNonNull(token, "token");
         if (!token.instanceId().equals(selfInstanceId)) {
@@ -131,6 +143,25 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
             return;
         }
         throw new IllegalStateException("本实例令牌必须经 registerSession 注册（需要投递出口）");
+    }
+
+    @Override
+    public void renewRoute(PublicId recipientId, long sessionGeneration, java.time.Instant now,
+                           java.time.Duration ttl) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(ttl, "ttl");
+        routes.computeIfPresent(key(recipientId), (ignored, token) -> {
+            // 只续"本副本、同代次、仍活跃"的令牌：陈旧代次（已断开）与远端令牌（无队列可投）
+            // 都不是续期对象——幂等空操作，交给既有过期摘除路径。
+            if (token.sessionGeneration() != sessionGeneration
+                    || !token.instanceId().equals(selfInstanceId)
+                    || !token.activeAt(now)) {
+                return token;
+            }
+            return new RealtimeRouteToken(recipientId, token.instanceId(), sessionGeneration,
+                    token.issuedAt(), now.plus(ttl));
+        });
     }
 
     @Override

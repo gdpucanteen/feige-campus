@@ -126,6 +126,25 @@ describe('admin.ts GET 出口', () => {
     expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/secondhand/users/u-1/profile', { reason: '仲裁取证' }, undefined)
   })
 
+  // ── 私信治理与订单沟通记录（IM 打磨 2026-10-24）：查看即审计，reason 必须随查询参数下发 ──
+
+  it('listOrderConversation 把 reason 作为查询参数（查看即审计）', async () => {
+    await admin.listOrderConversation('o-1', '客诉取证')
+    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/orders/o-1/conversation', { reason: '客诉取证' }, undefined)
+  })
+
+  it('listUserDmConversations 带 reason + 游标查询且跳过缓存', async () => {
+    await admin.listUserDmConversations('u-1', '骚扰处置', { limit: 20 })
+    expect(mocks.page).toHaveBeenCalledWith('/api/v2/admin/users/u-1/dm-conversations',
+      { reason: '骚扰处置', limit: 20 }, { skipCache: true })
+  })
+
+  it('listUserDmMessages 带 reason + conversationId 且跳过缓存', async () => {
+    await admin.listUserDmMessages('u-1', '骚扰处置', 'c-1', 200)
+    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/users/u-1/dm-messages',
+      { reason: '骚扰处置', conversationId: 'c-1', limit: 200 }, { skipCache: true })
+  })
+
   it('lookupSecondhandUserByPhone 带 phone+reason 且跳过缓存', async () => {
     await admin.lookupSecondhandUserByPhone('13800000000', '用户申诉')
     expect(mocks.get).toHaveBeenCalledWith(

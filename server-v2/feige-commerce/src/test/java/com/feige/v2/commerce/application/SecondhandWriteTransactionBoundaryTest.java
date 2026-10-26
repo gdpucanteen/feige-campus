@@ -77,7 +77,7 @@ class SecondhandWriteTransactionBoundaryTest {
         SecondhandListing listing = new SecondhandListing(PublicId.random(), TENANT, seller,
                 "在售商品", "描述正文", SecondhandListing.ConditionLevel.GOOD, PRICE, null,
                 List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, SecondhandListing.State.ON_SALE,
-                0L, at, at, 1L, null);
+                0L, at, at, 1L, null, null, null);
         listings.insert(listing);
         return listing;
     }
@@ -85,7 +85,7 @@ class SecondhandWriteTransactionBoundaryTest {
     private SecondhandListingApplicationService.PublishListing publishCommand() {
         return new SecondhandListingApplicationService.PublishListing(TENANT, "发布边界商品", "描述正文",
                 SecondhandListing.ConditionLevel.GOOD, PRICE, null, List.of(),
-                SecondhandListing.ContactPolicy.DM_ONLY, false, null);
+                SecondhandListing.ContactPolicy.DM_ONLY, false, null, null, null);
     }
 
     @Test
@@ -103,7 +103,7 @@ class SecondhandWriteTransactionBoundaryTest {
         int before = unitOfWork.entered.get();
         listingsService.update(sellerTenant(),
                 new SecondhandListingApplicationService.UpdateListing(TENANT, listing.listingId(),
-                        "改后的标题", null, null, null, null, null, null, null, null, null),
+                        "改后的标题", null, null, null, null, null, null, null, null, null, null, null),
                 IdempotencyKey.of("boundary-update-1"));
         assertThat(unitOfWork.entered.get()).isEqualTo(before + 1);
     }

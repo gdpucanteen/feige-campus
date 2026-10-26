@@ -65,7 +65,8 @@ class V2WalletControllerTest {
     void setUp() {
         wallets = mock(WalletApplicationService.class);
         payments = mock(PaymentApplicationService.class);
-        mvc = V2MoneyEndpointHarness.mvc(new V2WalletController(wallets, payments),
+        mvc = V2MoneyEndpointHarness.mvc(new V2WalletController(wallets, payments,
+                        V2ChannelPaymentTestSupport.boundSupport(3301L)),
                 V2MoneyEndpointHarness.tenants());
     }
 
@@ -188,22 +189,29 @@ class V2WalletControllerTest {
     }
 
     @Test
-    @DisplayName("POST /wallet/top-up：商户号解析不出来时 503，且不产生任何钱包写入")
+    @DisplayName("POST /wallet/top-up：商户号解析不出来时 503，且不产生任何钱包写入（WECHAT/TIANQUE 同口径）")
     void topUpFailsBeforeTouchingWalletWhenMerchantUnmapped() throws Exception {
         when(payments.merchantIdOf(TENANT_A, PaymentChannel.WECHAT))
                 .thenThrow(ErrorCode.CAPABILITY_NOT_CONFIGURED.of("租户 101 在 WECHAT 渠道上没有登记收单商户号"));
+        when(payments.merchantIdOf(TENANT_A, PaymentChannel.TIANQUE))
+                .thenThrow(ErrorCode.CAPABILITY_NOT_CONFIGURED.of("租户 101 在 TIANQUE 渠道上没有登记收单商户号"));
 
         mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"))
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("商户号")));
 
+        // 天阙渠道不再是控制器硬拒：租户未登记天阙商户号时同样 503（渠道已是合法受理项）
+        mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"TIANQUE\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("TIANQUE")));
+
         verifyNoInteractions(wallets);
         verify(payments, never()).createPayment(any());
     }
 
     @Test
-    @DisplayName("POST /wallet/top-up：缺 Idempotency-Key 400、契约外字段 400、TIANQUE 与 clientBackUrl 503")
+    @DisplayName("POST /wallet/top-up：缺 Idempotency-Key 400、契约外字段 400、非法渠道/币种 400、clientBackUrl 503")
     void topUpGuardsRunBeforeAnyMoneyAction() throws Exception {
         String body = "{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}";
         mvc.perform(post(TOP_UP_PATH)
@@ -222,16 +230,13 @@ class V2WalletControllerTest {
         mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"cny\",\"channel\":\"WECHAT\"}"))
                 .andExpect(status().isBadRequest());
 
-        mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"TIANQUE\"}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("TIANQUE")));
-
         mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\","
                 + "\"clientBackUrl\":\"https://app.example/back\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("clientBackUrl")));
 
         // 守卫排在解析商户号与开户之前：非法请求不该消耗任何资金侧动作。
+        //（TIANQUE 渠道已是合法受理项，其 503 形态在上一个用例里由 merchantIdOf 承担）
         verifyNoInteractions(wallets, payments);
     }
 

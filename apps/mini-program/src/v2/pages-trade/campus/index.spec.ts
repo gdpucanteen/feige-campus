@@ -3,6 +3,7 @@
  * 活动状态中文标签与免费/价格、板块 slug/描述缺省、游标加载更多、空/错态、切 Tab 竞态防护。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
@@ -27,6 +28,20 @@ const { taro, campusApi } = vi.hoisted(() => ({
 
 vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
 vi.mock('../../services/api/campus', () => campusApi)
+
+const lowcodeMocks = vi.hoisted(() => ({
+  useLowcodePage: vi.fn(),
+}))
+vi.mock('../../lowcode/render/use-lowcode-page', () => ({
+  useLowcodePage: (...args: unknown[]) => lowcodeMocks.useLowcodePage(...args),
+}))
+
+const LowcodeNodeStub = {
+  name: 'LowcodeNode',
+  props: ['node', 'theme', 'resolveAsset'],
+  emits: ['action', 'render-issue', 'form-field'],
+  template: '<view class="lowcode-node-stub" />',
+}
 
 function makePager(pages: Array<{ items: unknown[]; hasMore: boolean }>): { next: ReturnType<typeof vi.fn> } {
   let call = 0
@@ -82,7 +97,10 @@ function board(id: string, overrides: Record<string, unknown> = {}): Record<stri
 async function mountPage(): Promise<VueWrapper<unknown>> {
   const mod = await import('./index.vue')
   const wrapper = mount(mod.default, {
-    global: { config: { warnHandler: () => undefined } },
+    global: {
+      config: { warnHandler: () => undefined },
+      stubs: { LowcodeNode: LowcodeNodeStub },
+    },
   })
   await flushPromises()
   return wrapper
@@ -91,6 +109,22 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
+  // 低代码壳默认未接管（regions 空）→ 既有用例全部走硬编码 fallback，行为零变化
+  lowcodeMocks.useLowcodePage.mockReturnValue({
+    status: ref('ready'),
+    regions: ref([]),
+    theme: ref({}),
+    page: ref(null),
+    refresh: vi.fn(),
+    runAction: vi.fn(),
+    reportRenderIssue: vi.fn(),
+    formValues: ref({}),
+    setFormField: vi.fn(),
+    dataErrors: ref([]),
+    renderIssues: ref([]),
+    loadingData: ref(false),
+    releaseId: ref(null),
+  })
 })
 
 describe('v2 校园公告 · 活动', () => {
@@ -217,6 +251,94 @@ describe('v2 校园公告 · 活动', () => {
     await switchPromise
     expect(vm.state).toBe('success')
     expect((wrapper.vm as unknown as { announcements: Array<{ id: string }> }).announcements).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('低代码接管整页：regions 非空时渲染低代码分支；action/渲染问题/表单字段上抛给组合式', async () => {
+    const runAction = vi.fn()
+    const reportRenderIssue = vi.fn()
+    const setFormField = vi.fn()
+    lowcodeMocks.useLowcodePage.mockReturnValue({
+      status: ref('ready'),
+      regions: ref([
+        {
+          id: 'r-top',
+          layout: { display: 'flex', flexDirection: 'column', gap: '12px' },
+          nodes: [
+            {
+              node: { id: 'n-1', componentType: 'text', componentVersion: '1.0.0', props: { content: '低代码标题' }, style: {}, events: [], visibleWhen: null },
+              view: { status: 'ok' },
+            },
+          ],
+        },
+      ]),
+      theme: ref({ token: { colorPrimary: '#e8b64c' } }),
+      page: ref({ id: 'p-1', title: '校园首页', schemaVersion: 1 }),
+      refresh: vi.fn(),
+      runAction,
+      reportRenderIssue,
+      formValues: ref({}),
+      setFormField,
+      dataErrors: ref([]),
+      renderIssues: ref([]),
+      loadingData: ref(false),
+      releaseId: ref('rel-9'),
+    })
+    const wrapper = await mountPage()
+
+    // 低代码分支接管整页：业务 Tab 布局不渲染
+    expect(wrapper.find('.v2-campus--lowcode').exists()).toBe(true)
+    expect(wrapper.find('.v2-campus__tabs').exists()).toBe(false)
+    expect(wrapper.find('.v2-campus__lowcode-region').exists()).toBe(true)
+    // 区域节点被逐个绑定给 LowcodeNode（stub 不渲染内容，验证 node/theme props 透传）
+    const stub = wrapper.findComponent(LowcodeNodeStub)
+    expect(stub.exists()).toBe(true)
+    expect((stub.props('node') as { id: string }).id).toBe('n-1')
+    expect(stub.props('theme')).toEqual({ token: { colorPrimary: '#e8b64c' } })
+
+    // 事件转发：action → lowcode.runAction；渲染问题 → reportRenderIssue；表单字段 → setFormField
+    stub.vm.$emit('action', { actionId: 'go-errand-form' })
+    stub.vm.$emit('render-issue', { kind: 'schema-invalid', message: 'bad node' })
+    stub.vm.$emit('form-field', { key: 'pickupPoint', value: '药科大学中山校区' })
+    await flushPromises()
+    expect(runAction).toHaveBeenCalledWith('go-errand-form')
+    expect(reportRenderIssue).toHaveBeenCalledWith({ kind: 'schema-invalid', message: 'bad node' })
+    expect(setFormField).toHaveBeenCalledWith('pickupPoint', '药科大学中山校区')
+    wrapper.unmount()
+  })
+
+  it('低代码 fallback-stale：新版本校验未过时展示最近有效版本并如实提示', async () => {
+    lowcodeMocks.useLowcodePage.mockReturnValue({
+      status: ref('fallback-stale'),
+      regions: ref([
+        {
+          id: 'r-stale',
+          layout: {},
+          nodes: [
+            {
+              node: { id: 'n-1', componentType: 'text', componentVersion: '1.0.0', props: { content: '旧版内容' }, style: {}, events: [], visibleWhen: null },
+              view: { status: 'ok' },
+            },
+          ],
+        },
+      ]),
+      theme: ref({}),
+      page: ref(null),
+      refresh: vi.fn(),
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+      formValues: ref({}),
+      setFormField: vi.fn(),
+      dataErrors: ref([]),
+      renderIssues: ref([]),
+      loadingData: ref(false),
+      releaseId: ref(null),
+    })
+    const wrapper = await mountPage()
+    // fallback-stale：如实提示新版本校验未过，同时渲染最近有效版本（stub 验证节点绑定）
+    expect(wrapper.find('.v2-campus__lowcode-stale').exists()).toBe(true)
+    expect(wrapper.text()).toContain('新版本加载失败，当前展示最近一次有效版本')
+    expect(wrapper.findComponent(LowcodeNodeStub).exists()).toBe(true)
     wrapper.unmount()
   })
 })

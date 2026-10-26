@@ -27,6 +27,7 @@ export type LowcodeThemeTokens = Record<string, string>
  */
 export const LOWCODE_THEME_TOKEN_NAMES: readonly string[] = [
   'primary', 'text', 'text-secondary', 'warning', 'success', 'danger', 'background',
+  'border', 'surface', 'text-tertiary', 'cta',
 ]
 
 /** 单套主题的定义：引用名 + 契约中文标签 + token 表。 */
@@ -60,6 +61,10 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
       success: '#52c41a',
       danger: '#ff4d4f',
       background: '#f5f6fa',
+      border: '#d9d9d9',
+      surface: '#ffffff',
+      'text-tertiary': '#c0c4cc',
+      cta: '#1677ff',
     },
   },
   {
@@ -74,6 +79,10 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
       success: '#2f9e44',
       danger: '#e03131',
       background: '#eef4fb',
+      border: '#d0d7de',
+      surface: '#ffffff',
+      'text-tertiary': '#a7b2be',
+      cta: '#0f5ea8',
     },
   },
   {
@@ -88,6 +97,10 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
       success: '#52c41a',
       danger: '#ff4d4f',
       background: '#fff7e6',
+      border: '#f0d9b5',
+      surface: '#ffffff',
+      'text-tertiary': '#c4b4a0',
+      cta: '#fa8c16',
     },
   },
   {
@@ -102,6 +115,10 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
       success: '#52c41a',
       danger: '#cf1322',
       background: '#f2f9ef',
+      border: '#d9e6d2',
+      surface: '#ffffff',
+      'text-tertiary': '#b3c0ae',
+      cta: '#237804',
     },
   },
   {
@@ -116,6 +133,10 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
       success: '#49aa19',
       danger: '#ff6b6b',
       background: '#14161c',
+      border: '#3a4252',
+      surface: '#1f2530',
+      'text-tertiary': '#5f6673',
+      cta: '#4c8dff',
     },
   },
   {
@@ -130,6 +151,28 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
       success: '#15803d',
       danger: '#b91c1c',
       background: '#f9fafb',
+      border: '#e5e7eb',
+      surface: '#ffffff',
+      'text-tertiary': '#c6ccd6',
+      cta: '#4b5563',
+    },
+  },
+  {
+    ref: 'theme-campus-feige-v1',
+    displayName: '肥哥外卖',
+    description: '品牌运营配色：暖橙 CTA + 奶油底，外卖/跑腿类页面高食欲主视觉（线上运营沉淀）',
+    tokens: {
+      primary: '#f25d27',
+      text: '#3a2e26',
+      'text-secondary': '#9a8d84',
+      warning: '#d48806',
+      success: '#2f9e44',
+      danger: '#e03131',
+      background: '#fdf6ef',
+      border: '#f0dfd0',
+      surface: '#ffffff',
+      'text-tertiary': '#c8b8aa',
+      cta: '#f25d27',
     },
   },
 ]

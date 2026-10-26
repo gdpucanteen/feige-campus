@@ -96,16 +96,23 @@ public final class AdminPermissionCatalog {
     public static final Group GROUP_SECONDHAND = new Group("secondhand", "二手闲置", List.of(
             new Option("secondhand.review", "商品审核"),
             new Option("secondhand.profile", "用户档案"),
-            new Option("secondhand.settings", "交易设置")));
+            new Option("secondhand.settings", "交易设置"),
+            new Option("secondhand.fees", "二手佣金对账（只读）")));
 
     public static final Group GROUP_TRADE = new Group("trade", "交易与订单", List.of(
             new Option("trade.orders", "订单管理"),
             new Option("trade.ratings", "评价申诉"),
-            new Option("finance.withdrawals", "提现队列与裁决")));
+            new Option("finance.withdrawals", "提现队列与裁决"),
+            // 资金流水（本校全账本分录：入款/出款/冻结/红冲）：只读，单列一枚键——
+            // 能看订单列表的人不一定能看全账本，与提现裁决同组不同权。
+            new Option("finance.ledger", "资金流水（本校入款出款全量分录，只读）")));
 
     public static final Group GROUP_USERS = new Group("users", "用户与认证", List.of(
             new Option("users.read", "用户管理（查看/档案）"),
             new Option("users.act", "用户处置（封禁/重置凭据/吊销会话）"),
+            // 私信治理（2026-10-24）：查看指定用户的会话列表与聊天正文，PII 高敏读——
+            // 单列一枚键，不搭 users.read 的车（能看名单的人不一定能看聊天内容）。
+            new Option("users.dm-view", "私信治理查看（会话列表与聊天记录，理由必填）"),
             new Option("verifications.review", "学生认证审核"),
             new Option("access.policy", "学校访问策略"),
             new Option("roles.read", "角色与权限查看"),
@@ -118,7 +125,13 @@ public final class AdminPermissionCatalog {
             new Option("miniapp.announcements", "公告管理"),
             new Option("miniapp.activities", "活动管理"),
             new Option("miniapp.courses", "课程管理"),
-            new Option("miniapp.ad-slots", "广告位投放管理")));
+            new Option("miniapp.ad-slots", "广告位投放管理"),
+            new Option("miniapp.nav", "底部导航配置"),
+            // 协议/政策文档（V109）：用户协议/隐私政策/骑手服务协议/会员协议的改写与发布下线。
+            // 表是 GLOBAL（所有学校共享同一份），但发布走 operation_audit 留痕，校级管理员可起草
+            // 与提议，平台管理员按审计行核对后正式发布——键与 nav 同组不同权。
+            new Option("miniapp.agreements", "协议与政策文档（用户协议/隐私政策/骑手协议/会员协议）"),
+            new Option("miniapp.notifications", "通知渠道配置（微信模板 ID/路由/订阅与服务号开关）")));
 
     /**
      * 媒体审核单列一组，不挂在 forum 下面。
@@ -138,7 +151,10 @@ public final class AdminPermissionCatalog {
             new Option("ai.use", "AI 助手")));
 
     public static final Group GROUP_SETTINGS = new Group("settings", "系统设置", List.of(
-            new Option("settings.payment", "支付渠道配置")));
+            new Option("settings.payment", "支付渠道配置（状态查看）"),
+            // V119 凭据保险柜：保存/启停是平台级资金面动作（改的是全部学校的收单通道），
+            // 只授予平台管理员——校级管理员可见状态但不可改。
+            new Option("settings.payment.manage", "支付渠道凭据保存与启停（平台级）")));
 
     /** 固定目录（顺序稳定）。 */
     private static final List<Group> CATALOG = List.of(
@@ -162,16 +178,18 @@ public final class AdminPermissionCatalog {
      * 改一条影响所有学校，只属于平台管理员；登录审计按本校视图可读，键保留。
      */
     private static final Set<String> SCHOOL_ADMIN_KEYS = INDEX.keySet().stream()
-            .filter(key -> !Set.of("security.policy", "security.ip-whitelist").contains(key))
+            .filter(key -> !Set.of("security.policy", "security.ip-whitelist",
+                    // 支付渠道凭据/启停影响全部学校的收单资金面，校级管理员不持有。
+                    "settings.payment.manage").contains(key))
             .collect(Collectors.toUnmodifiableSet());
 
     /** 内容版主：论坛社区的功能面。 */
     private static final Set<String> MODERATOR_KEYS = Set.of(
             "forum.contents", "forum.reports", "forum.topics", "forum.boards");
 
-    /** 财务运营：订单、提现裁决、导出与概况读取。 */
+    /** 财务运营：订单、资金流水、提现裁决、导出与概况读取。 */
     private static final Set<String> FINANCE_OPERATOR_KEYS = Set.of(
-            "overview.read", "trade.orders", "finance.withdrawals", "monitor.exports");
+            "overview.read", "trade.orders", "finance.ledger", "finance.withdrawals", "monitor.exports");
 
     private AdminPermissionCatalog() {
     }

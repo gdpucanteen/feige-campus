@@ -5,22 +5,122 @@
       :key="String(item.id ?? index)"
       class="lowcode-data-list__item"
       :class="{ 'lowcode-data-list__item--card': itemLayout === 'card', 'lowcode-data-list__item--divider': showDivider && index < items.length - 1 }"
+      :style="cardItemStyle"
     >
-      <text class="lowcode-data-list__title">{{ textOf(item, 'title') || textOf(item, 'name') || t('mini.lowcode.projectFallback', { index: index + 1 }) }}</text>
-      <text v-if="textOf(item, 'description') || textOf(item, 'content')" class="lowcode-data-list__description">{{ textOf(item, 'description') || textOf(item, 'content') }}</text>
-      <text v-if="textOf(item, 'status')" class="lowcode-data-list__status">{{ textOf(item, 'status') }}</text>
+      <text v-if="titleOf(item)" class="lowcode-data-list__title" :style="titleStyle">{{ titleOf(item) }}</text>
+      <text v-if="descriptionOf(item)" class="lowcode-data-list__description" :style="descriptionStyle">{{ descriptionOf(item) }}</text>
+      <!-- 价格行：优先契约分字段 priceAmountMinor，其次 priceAmount/price（元）；成色/状态行紧随价格，均按条目逐条计算 -->
+      <text v-if="priceOf(item)" class="lowcode-data-list__price" :style="priceStyle">{{ priceOf(item) }}</text>
+      <text v-if="statusOf(item)" class="lowcode-data-list__status" :style="statusStyle">{{ statusOf(item) }}</text>
     </view>
   </view>
-  <view v-else class="lowcode-data-list__empty"><text>{{ t('mini.lowcode.emptyData') }}</text></view>
+  <view v-else class="lowcode-data-list__empty" :style="emptyStyle"><text>{{ t('mini.lowcode.emptyData') }}</text></view>
 </template>
 
 <script setup lang="ts">
+import { computed, type CSSProperties } from 'vue'
 import { useMiniI18n } from '../../../i18n'
 
 const { t } = useMiniI18n()
 type Item = Record<string, unknown>
-withDefaults(defineProps<{ itemLayout?: 'plain' | 'card'; showDivider?: boolean; items?: Item[] }>(), { itemLayout: 'plain', showDivider: false, items: () => [] })
-function textOf(item: Item, key: string): string { const value = item[key]; return typeof value === 'string' || typeof value === 'number' ? String(value) : '' }
+
+const props = withDefaults(
+  defineProps<{
+    itemLayout?: 'plain' | 'card'
+    showDivider?: boolean
+    items?: Item[]
+    /** 节点级样式（编辑器写入 node.style 或 props，行内 > class，保证运行时真实生效） */
+    titleSize?: number | string
+    titleColor?: string
+    titleWeight?: number | string
+    descriptionSize?: number | string
+    descriptionColor?: string
+    priceSize?: number | string
+    priceColor?: string
+    priceWeight?: number | string
+    statusSize?: number | string
+    statusColor?: string
+    cardRadius?: number
+    cardPadding?: number
+    cardBackground?: string
+  }>(),
+  { itemLayout: 'plain', showDivider: false, items: () => [] },
+)
+
+const CONDITION_LABEL_KEYS: Record<string, string> = {
+  NEW: 'mini.lowcode.conditionNew',
+  LIKE_NEW: 'mini.lowcode.conditionLikeNew',
+  GOOD: 'mini.lowcode.conditionGood',
+  FAIR: 'mini.lowcode.conditionFair',
+  BROKEN: 'mini.lowcode.conditionBroken',
+}
+
+/** 字号归一化：数字按 schema 约定换算 calc(rpx × 字体缩放)；字符串（calc()）原样透传。 */
+function fontCss(value: number | string | undefined): string | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? `calc(${value}rpx * var(--feige-font-scale, 1))` : undefined
+  return value || undefined
+}
+/** 字重归一化：数字直接转字符串；字符串原样透传。 */
+function weightCss(value: number | string | undefined): string | undefined {
+  if (typeof value === 'number') return String(value)
+  return value || undefined
+}
+
+function textOf(item: Item, key: string): string {
+  const value = item[key]
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+}
+function titleOf(item: Item): string {
+  return textOf(item, 'title') || textOf(item, 'name') || t('mini.lowcode.projectFallback', { index: 1 })
+}
+function descriptionOf(item: Item): string {
+  return textOf(item, 'description') || textOf(item, 'content')
+}
+/** 价格渲染（逐条）：契约分字段 / 元字段 / 编辑器示例数字字段，统一 ¥x.xx；无有效值返回空串。 */
+function priceOf(item: Item): string {
+  const minor = item.priceAmountMinor
+  const amount = item.priceAmount ?? item.price
+  if (typeof minor === 'number' && Number.isFinite(minor) && minor >= 0) return `¥${(minor / 100).toFixed(2)}`
+  if (typeof amount === 'number' && Number.isFinite(amount) && amount >= 0) return `¥${amount.toFixed(2)}`
+  return ''
+}
+/** 成色/状态文案（逐条）：conditionLevel 枚举走 i18n，其他状态原样显示。 */
+function statusOf(item: Item): string {
+  const raw = textOf(item, 'conditionLevel') || textOf(item, 'status')
+  if (!raw) return ''
+  const key = CONDITION_LABEL_KEYS[raw.toUpperCase()] ?? null
+  return key ? t(key) : raw
+}
+const cardItemStyle = computed<CSSProperties>(() => {
+  if (props.itemLayout !== 'card') return {}
+  const style: CSSProperties = {}
+  if (props.cardRadius !== undefined) style.borderRadius = `${props.cardRadius}rpx`
+  if (props.cardPadding !== undefined) style.padding = `${props.cardPadding}rpx`
+  if (props.cardBackground) style.background = props.cardBackground
+  return style
+})
+const titleStyle = computed<CSSProperties>(() => ({
+  ...(fontCss(props.titleSize) ? { fontSize: fontCss(props.titleSize) } : {}),
+  ...(props.titleColor ? { color: props.titleColor } : {}),
+  ...(weightCss(props.titleWeight) ? { fontWeight: weightCss(props.titleWeight) } : {}),
+}))
+const descriptionStyle = computed<CSSProperties>(() => ({
+  ...(fontCss(props.descriptionSize) ? { fontSize: fontCss(props.descriptionSize) } : {}),
+  ...(props.descriptionColor ? { color: props.descriptionColor } : {}),
+}))
+const priceStyle = computed<CSSProperties>(() => ({
+  ...(fontCss(props.priceSize) ? { fontSize: fontCss(props.priceSize) } : {}),
+  ...(props.priceColor ? { color: props.priceColor } : {}),
+  ...(weightCss(props.priceWeight) ? { fontWeight: weightCss(props.priceWeight) } : {}),
+}))
+const statusStyle = computed<CSSProperties>(() => ({
+  ...(fontCss(props.statusSize) ? { fontSize: fontCss(props.statusSize) } : {}),
+  ...(props.statusColor ? { color: props.statusColor } : {}),
+}))
+const emptyStyle = computed<CSSProperties>(() => ({
+  ...(fontCss(props.descriptionSize) ? { fontSize: fontCss(props.descriptionSize) } : {}),
+  ...(props.descriptionColor ? { color: props.descriptionColor } : {}),
+}))
 </script>
 
 <style>
@@ -30,6 +130,7 @@ function textOf(item: Item, key: string): string { const value = item[key]; retu
 .lowcode-data-list__item--divider { border-bottom: 1rpx solid var(--feige-border); }
 .lowcode-data-list__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .lowcode-data-list__description { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+.lowcode-data-list__price { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger); }
 .lowcode-data-list__status { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-cta); }
 .lowcode-data-list__empty { padding: 32rpx; text-align: center; color: var(--feige-text-tertiary); }
 </style>

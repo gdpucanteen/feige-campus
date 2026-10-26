@@ -30,7 +30,7 @@ class DirectMessageRestrictTest {
 
         // 首条消息（陌生人）：会话进请求态（对方未关注发起方），照常产生通知
         world.messageService.send(sender, SocialFixtures.DM_RECEIVER, "你好", null);
-        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.REQUESTS, null, 20)
+        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.REQUESTS, null, 20, null)
                 .items()).hasSize(1);
         assertThat(world.notifications.size()).as("限制前的首条消息照常通知").isEqualTo(1);
 
@@ -42,13 +42,13 @@ class DirectMessageRestrictTest {
         assertThat(world.notifications.size()).as("限制后的消息不再通知").isEqualTo(1);
 
         // 收件箱看不到；请求视角能看到
-        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.INBOX, null, 20).items())
+        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.INBOX, null, 20, null).items())
                 .isEmpty();
-        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.REQUESTS, null, 20)
+        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.REQUESTS, null, 20, null)
                 .items()).hasSize(1);
 
         // 会话仍处请求态（未被"回复即接受"吞掉）
-        var view = world.messageService.conversationViews(receiver, ConversationListScope.REQUESTS, null, 20)
+        var view = world.messageService.conversationViews(receiver, ConversationListScope.REQUESTS, null, 20, null)
                 .items().get(0);
         assertThat(view.pendingRequest()).isTrue();
     }
@@ -61,12 +61,12 @@ class DirectMessageRestrictTest {
 
         world.messageService.send(sender, SocialFixtures.DM_RECEIVER, "你好", null);
         world.restrictService.restrict(receiver, SocialFixtures.DM_SENDER);
-        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.INBOX, null, 20).items())
+        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.INBOX, null, 20, null).items())
                 .isEmpty();
 
         // 解除：会话自身的请求态仍在（陌生人请求），回到 REQUESTS 视角
         assertThat(world.restrictService.unrestrict(receiver, SocialFixtures.DM_SENDER)).isTrue();
-        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.REQUESTS, null, 20)
+        assertThat(world.messageService.conversationViews(receiver, ConversationListScope.REQUESTS, null, 20, null)
                 .items()).hasSize(1);
     }
 }

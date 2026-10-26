@@ -9,6 +9,7 @@
     "menu": {
       "session": "會話/登入",
       "dashboard": "資料看板",
+      "operationalReports": "營運報表",
       "security": "帳號安全",
       "users": "使用者管理",
       "contentReview": "內容審核",
@@ -24,6 +25,9 @@
       "verifications": "認證審核",
       "accessPolicy": "存取策略",
       "secondhandReview": "商品審核",
+      "secondhandFeeSnapshots": "佣金對帳",
+      "secondhandDisputes": "仲裁佇列",
+      "secondhandCatalog": "類目成色",
       "secondhandProfile": "使用者檔案",
       "secondhandSettings": "交易設定",
       "ratings": "評價申訴",
@@ -35,6 +39,7 @@
       "feedback": "回饋工單",
       "ai": "AI 助手",
       "auditLogs": "操作審計",
+      "clientErrors": "用戶端錯誤",
       "paymentSettings": "支付渠道配置",
       "group_overview": "營運概況",
       "group_forum": "論壇社群",
@@ -48,7 +53,21 @@
       "group_monitor": "監控與審計",
       "group_settings": "系統設定",
       "errandSettings": "跑腿配置中心",
-      "riders": "騎手列表"
+      "riders": "騎手列表",
+      "mediaReview": "媒體審核臺",
+      "sensitiveWords": "敏感詞庫",
+      "adSlots": "廣告位投放",
+      "slaTasks": "跑腿救援佇列",
+      "riskAppeals": "跑腿風險申訴",
+      "zones": "跑腿區域配置",
+      "withdrawals": "提現佇列",
+      "loginLogs": "登入日誌",
+      "securityPolicy": "安全策略",
+      "campuses": "校區管理",
+      "fundsLedger": "資金流水",
+      "navConfig": "底部導航",
+      "agreements": "協議政策管理",
+      "notificationChannels": "訊息推送配置"
     },
     "login": {
       "title": "管理員登入",
@@ -732,11 +751,16 @@
           "SCHOOL_ADMIN": "校方管理員",
           "STUDENT": "學生"
         },
+        "agreementStatus": {
+          "DRAFT": "草稿",
+          "PUBLISHED": "已發佈",
+          "OFFLINE": "已下線"
+        },
         "auditState": {
           "APPLIED": "已執行",
           "DENIED": "被拒絕",
           "FAILED": "執行失敗",
-          "UNKNOWN": "結論不可考（早於 V28）"
+          "UNKNOWN": "結論不可考"
         },
         "bizType": {
           "ERRAND": "跑腿",
@@ -981,7 +1005,7 @@
         "autoCompleteRemaining": "（剩餘 {time}）",
         "colVersion": "樂觀鎖版本",
         "colOrderId": "訂單 ID",
-        "sectionItems": "物品與路線（V74）",
+        "sectionItems": "物品與路線",
         "colPickupPoint": "取貨地點",
         "colDeliverToPoint": "送達地點",
         "colItemType": "物品類型",
@@ -1122,7 +1146,16 @@
         "actionProfileReason": "處置訂單 {orderNo} 時查看{party}檔案",
         "acceptedWithAudit": "已受理（{state}）；{audit}",
         "auditNotBackfilled": "審計日誌 ID 未回填",
-        "auditPrefix": "審計 {audit}"
+        "auditPrefix": "審計 {audit}",
+        "sectionRatings": "訂單評價",
+        "noRatings": "該訂單暫無評價",
+        "colRaterRole": "評價人角色",
+        "rolePoster": "發單人",
+        "roleRider": "接單騎手",
+        "colStars": "星級",
+        "colTags": "評價標籤",
+        "colComment": "評價內容",
+        "colCreatedAt": "評價時間"
       },
       "errandConfig": {
         "title": "跑腿履約設定中心",
@@ -1172,7 +1205,29 @@
         "rollbackReasonPlaceholder": "寫明回滾動機（2~500 字，原樣寫入審計）",
         "labelApprovalId": "審批單 ID",
         "approvalIdPlaceholder": "審批單 ID（UUIDv7）",
-        "confirm": "確認"
+        "confirm": "確認",
+        "save": "儲存",
+        "noticeTitle": "通知",
+        "scheduledTitle": "定時生效佇列",
+        "colEffectiveAt": "生效時間",
+        "cancelScheduled": "撤銷定時",
+        "cancelScheduledConfirm": "撤銷後該配置版本不會到點生效，當前發布不受影響。確認撤銷？",
+        "noScheduled": "暫無定時生效的配置版本",
+        "labelEffectMode": "生效方式",
+        "effectImmediate": "立即生效",
+        "effectScheduled": "定時生效",
+        "labelEffectiveAt": "生效時刻",
+        "effectiveAtPlaceholder": "選擇生效時刻（未來時間）",
+        "effectiveAtRequired": "定時生效必須選擇生效時刻",
+        "effectiveAtMustBeFuture": "生效時刻必須在未來",
+        "labelUrgeCooldown": "催單冷卻（分鐘）",
+        "labelQuoteBase": "起步價（元）",
+        "labelQuotePerKm": "每公里加價（元/公里）",
+        "quoteInline": "起步 {baseYuan} 元 + 每公里 {perKmYuan} 元",
+        "labelFeeBounds": "費用區間（元）",
+        "feeBoundsInline": "最低 {minYuan} ~ 最高 {maxYuan} 元",
+        "descQuote": "計價規則",
+        "descFeeBounds": "費用區間"
       },
       "errandRiskAppeals": {
         "title": "風險誤判申訴",
@@ -1423,6 +1478,72 @@
         "alertAbnormalOrders": "異常訂單",
         "alertAbnormalNote": "目前展示救援佇列首屏筆數；待後端補異常訂單存量計數介面",
         "alertGoto": "前往處理"
+      },
+      "operationalReports": {
+        "title": "營運報表",
+        "subtitle": "使用者成長／內容趨勢／交易分析／留存——近 N 天按天彙總，CSV 一鍵匯出。",
+        "days7": "近7天",
+        "days30": "近30天",
+        "tabUserGrowth": "使用者成長",
+        "tabContent": "內容趨勢",
+        "tabTrade": "交易分析",
+        "tabRetention": "留存",
+        "userGrowthNote": "依 device_session.issued_at 當日去重工作階段數（活躍度可審計口徑）。",
+        "contentNote": "發文（content.created_at）與留言（content_comment.created_at）雙線對比。",
+        "tradeNote": "跑腿（errand_order.fee_minor）與二手（secondhand_order.amount_minor）分項；GMV 為 PAID 口徑。",
+        "retentionNote": "以 device_session 反推每日 DAU 隊列；次日留存 = 隊列中次日仍活躍的帳戶佔比。",
+        "retentionWarming": "留存資料正在累積：基於 device_session 自首次上線開始記錄，30 天後才有完整的第 7 日留存資料；早期 cohort 的第 7 日留存顯示為 — 屬正常。",
+        "chartNewUsers": "每日新增工作階段",
+        "chartContentTrend": "發文 vs 留言",
+        "chartErrandOrders": "跑腿單量",
+        "chartErrandGmv": "跑腿 GMV（分）",
+        "chartSecondhandOrders": "二手成交單量",
+        "chartSecondhandGmv": "二手 GMV（分）",
+        "legendPosts": "發文數",
+        "legendComments": "留言數",
+        "colCohortDate": "隊列日期",
+        "colCohortSize": "當日活躍",
+        "colNextDayRate": "次日留存率",
+        "colDay7Rate": "第7日留存率",
+        "exportCsv": "匯出 CSV",
+        "noData": "尚無資料"
+      },
+      "paymentVault": {
+        "title": "收款開關與憑據保險櫃（平臺管理員）",
+        "noteTitle": "保存即校驗材料→AES-256-GCM 加密落庫→立即生效；明文只進不出，任何頁面不回顯。停用=收款入口立即 503（在途退款不受影響）。",
+        "channelWechat": "微信支付",
+        "channelTianque": "隨行付/天闕",
+        "collecting": "收款中",
+        "stopped": "已停用",
+        "sourceVault": "來源：後臺保險櫃",
+        "sourceEnv": "來源：部署環境",
+        "upload": "上傳/更新憑據",
+        "enable": "啟用收款",
+        "disable": "停用收款",
+        "dialogTitle": "上傳 {channel} 渠道憑據",
+        "dialogNote": "提交後伺服器驗證材料並加密儲存；表單隨即清空，已保存的憑據任何時候都不回顯。請從微信商戶平臺/天闕開放平臺的安全環境複製材料。",
+        "save": "保存並生效",
+        "saved": "{channel} 憑據已保存並熱生效（v{version}）",
+        "reasonRequired": "變更說明必填（2-200 字，進審計）",
+        "reasonPrompt": "變更說明（進操作審計，不會保存材料本體）",
+        "reasonPlaceholder": "例：更換商戶號 / 渠道年檢換鑰",
+        "reasonLengthError": "說明需 2-200 字元",
+        "toggleTitle": "收款開關",
+        "enableConfirm": "確認啟用 {channel} 收款？新支付意圖將立即恢復受理。",
+        "disableConfirm": "確認停用 {channel} 收款？停用後新支付意圖立即 503（在途訂單的退款/查詢不受影響）。",
+        "enabledMsg": "{channel} 已啟用收款",
+        "disabledMsg": "{channel} 已停用收款",
+        "f": {
+          "merchantId": "商戶號",
+          "serial": "商戶證書序列號",
+          "apiV3Key": "APIv3 密鑰",
+          "privatePem": "商戶私鑰 PEM",
+          "platformCert": "平臺證書 PEM",
+          "orgId": "機構編號",
+          "gatewayUrl": "閘道地址",
+          "platformPub": "平臺公鑰 PEM",
+          "reason": "變更說明"
+        }
       },
       "paymentSettings": {
         "title": "支付渠道配置",
@@ -1681,8 +1802,7 @@
         "notRegistered": "未登記",
         "studentVerificationLabel": "學生認證",
         "auditedAtLabel": "檢視時間",
-        "creditScoreLabel": "信用分",
-        "creditInsufficient": "暫無足夠交易資料",
+        "ratingLabel": "好評率",
         "listingStatsTitle": "商品統計",
         "statTotal": "累計",
         "statOnSale": "在售",
@@ -1776,7 +1896,29 @@
         "decisionFailedToast": "決策失敗，請刷新後重試",
         "decisionFailedTitle": "決策失敗",
         "decisionMessage": "商品「{title}」。審核說明將隨決策落審計記錄{seller}。",
-        "shownToSeller": "，並展示給賣家"
+        "shownToSeller": "，並展示給賣家",
+        "takedownBtn": "違規下架",
+        "takedownConfirmTitle": "違規下架",
+        "takedownMessage": "商品「{title}」將被強制下架（ON_SALE/LOCKED → REMOVED）。理由將隨決策落審計並通知賣家。",
+        "takedownReasonPlaceholder": "例如：涉嫌違規廣告/與類目不符/多次被舉報",
+        "takedownToast": "已違規下架。",
+        "takedownFailedToast": "下架失敗，請重新整理後重試"
+      },
+      "secondhandFees": {
+        "title": "二手佣金對帳",
+        "note": "費用快照在下單時凍結：買方服務費 + 賣方佣金 = 平臺收入。本頁只讀明細；頂部合計為該租戶全部快照的平臺收入總額。費率在「二手閒置設定」的服務費群組設定。",
+        "totalLabel": "平臺收入合計 {total}",
+        "colCreatedAt": "下單時間",
+        "colOrderId": "訂單 ID",
+        "colItem": "貨款",
+        "colBuyerFee": "買方服務費",
+        "colSellerCommission": "賣方佣金",
+        "colBuyerTotal": "買家實付",
+        "colSellerNet": "賣家應得",
+        "colPlatform": "平臺收入",
+        "loadFailed": "費用快照載入失敗，請重試",
+        "loadMoreFailed": "載入更多失敗",
+        "empty": "尚無費用快照（費率預設 0 時不下快照）"
       },
       "secondhandSettings": {
         "title": "二手閒置全域設定",
@@ -1851,6 +1993,47 @@
         "savedTitle": "保存成功",
         "saveFailedToast": "保存失敗，請重試",
         "saveFailedTitle": "保存失敗"
+      },
+      "secondhandCatalog": {
+        "title": "二手類目與成色維護",
+        "tabCategories": "類目管理",
+        "tabConditions": "成色管理",
+        "createBtn": "新增",
+        "createTitle": "新增類目/成色",
+        "editTitle": "編輯類目/成色",
+        "colCode": "編碼",
+        "colSort": "排序",
+        "colEnabled": "啟用",
+        "empty": "暫無資料",
+        "validationRequired": "編碼與名稱皆為必填",
+        "savedToast": "已儲存",
+        "deletedToast": "已刪除",
+        "deleteConfirm": "確認刪除「{code}」？刪除後該字典項將不再出現在發佈表單中。"
+      },
+      "secondhandDisputes": {
+        "title": "二手開放仲裁佇列",
+        "note": "佇列只顯示未裁決（FILED）的仲裁案件；裁決動作不可逆，判買家=全額退款，判賣家=放款，判平臺=駁回申請。",
+        "empty": "目前沒有待裁決的糾紛",
+        "colOrderNo": "訂單號",
+        "colClaim": "申訴主張",
+        "colBuyer": "買家",
+        "colSeller": "賣家",
+        "colFiledAt": "申訴時間",
+        "colEvidenceDeadline": "舉證截止",
+        "actionRuling": "裁決",
+        "rulingTitle": "仲裁裁決",
+        "rulingHint": "正在裁決訂單 {orderNo} 的仲裁案件，請謹慎選擇裁決方向並填寫理由。",
+        "labelJudgement": "裁決方向",
+        "judgementBuyer": "判買家退款",
+        "judgementSeller": "判賣家放款",
+        "judgementPlatform": "判平臺駁回",
+        "labelReason": "裁決理由",
+        "reasonRequired": "理由至少 4 個字（隨操作審計落庫）。",
+        "confirmBtn": "確認裁決",
+        "ruledToast": "裁決已提交，案件已轉出佇列",
+        "stateFiled": "待裁決",
+        "stateRuled": "已裁決",
+        "stateExecuted": "已執行"
       },
       "security": {
         "passwordTitle": "修改口令",
@@ -2054,6 +2237,7 @@
         "network": "網路連線中斷，請重試"
       },
       "common": {
+        "confirmAction": "確認執行",
         "refresh": "重新整理",
         "loading": "載入中…",
         "retry": "重試",
@@ -2080,7 +2264,11 @@
         "close": "關閉",
         "submit": "提交",
         "acknowledge": "知道了",
-        "confirm": "確認"
+        "confirm": "確認",
+        "save": "儲存",
+        "edit": "編輯",
+        "delete": "刪除",
+        "noticeTitle": "通知"
       },
       "activities": {
         "title": "活動",
@@ -2105,6 +2293,83 @@
         "endAfterStart": "結束時間必須晚於開始時間",
         "startInFuture": "開始時間必須在未來：已開始的時段不能開放報名",
         "created": "活動「{title}」已創建（OPEN）"
+      },
+      "agreements": {
+        "title": "協議政策管理",
+        "notice": "管理使用者協議、隱私權政策、騎士服務協議等富文本文檔。發佈後 C 端公開讀取介面立即可見；下線後 C 端立即 404。PUBLISHED 行凍結，需先下線才能改寫。",
+        "empty": "目前沒有協議文檔",
+        "colDocKey": "文檔鍵",
+        "colVersion": "版本",
+        "colUpdatedAt": "更新時間",
+        "colOperator": "最近操作人",
+        "actionEdit": "編輯",
+        "actionPublish": "發佈",
+        "actionOffline": "下線",
+        "dialogTitle": "編輯協議文檔",
+        "labelDocKey": "文檔鍵",
+        "labelTitle": "標題（≤128 字）",
+        "labelVersion": "版本號",
+        "labelContent": "正文（富文本）",
+        "labelReason": "變更理由",
+        "versionPlaceholder": "如 v1.0",
+        "reasonPlaceholder": "2-200 字，將進入操作審計",
+        "editorPlaceholder": "在此輸入協議正文…",
+        "publishedFrozenNotice": "當前文檔已發佈（PUBLISHED），欄位凍結。請先下線再改寫，然後重新發佈。",
+        "titleRequired": "標題不能為空",
+        "versionRequired": "版本號不能為空",
+        "contentRequired": "正文不能為空",
+        "reasonRequired": "請填寫變更理由（至少 2 字）",
+        "saved": "已儲存",
+        "publishTitle": "發佈協議文檔",
+        "offlineTitle": "下線協議文檔",
+        "publishConfirm": "確認發佈「{title}」（{docKey}）？發佈後 C 端立即可見。",
+        "offlineConfirm": "確認下線「{title}」（{docKey}）？下線後 C 端立即 404。",
+        "published": "已發佈",
+        "offlined": "已下線"
+      },
+      "notificationChannels": {
+        "title": "訊息推送配置",
+        "notice": "範本 ID 需在微信公眾平臺申請訂閱訊息/服務號範本後填入；留空則該渠道 fail-closed（不發送），自動降級為僅站內信。儲存即生效，無快取。",
+        "empty": "暫無通知渠道配置",
+        "colKind": "通知類型",
+        "colSubscribeTemplate": "訂閱範本 ID",
+        "colOfficialTemplate": "服務號範本 ID",
+        "colRoute": "路由範本",
+        "colChannels": "渠道開關",
+        "colUpdatedAt": "更新時間",
+        "colUpdatedBy": "操作人",
+        "actionEdit": "編輯",
+        "dialogTitle": "編輯通知渠道",
+        "labelKind": "通知類型",
+        "labelSubscribeTemplate": "小程序訂閱範本 ID",
+        "subscribeTemplatePlaceholder": "留空 = 關閉該訂閱渠道",
+        "labelOfficialTemplate": "服務號範本 ID",
+        "officialTemplatePlaceholder": "留空 = 關閉該服務號渠道",
+        "labelRoute": "跳轉路由範本",
+        "routePlaceholder": "如 pages/order/detail?id={id}",
+        "routeHint": "使用 {id} 作為業務 ID 佔位符；使用者點擊通知時小程序按此路由跳轉。",
+        "labelChannels": "渠道開關",
+        "channelSubscribe": "小程序訂閱",
+        "channelOfficial": "服務號",
+        "channelInApp": "站內信",
+        "inAppFixedNotice": "站內信為兜底渠道，始終開啟；微信渠道範本 ID 未配置時自動降級為僅站內信。",
+        "advanced": "欄位對應",
+        "advancedExpand": "展開進階欄位對應",
+        "advancedCollapse": "收起進階欄位對應",
+        "labelTitleField": "標題欄位名",
+        "labelBodyField": "正文欄位名",
+        "fieldHint": "微信範本 data 欄位名，預設 thing1/thing2（或 keyword1/keyword2），以公眾平臺申請到的範本欄位為準。",
+        "unspecified": "未配置",
+        "save": "儲存",
+        "saved": "已儲存",
+        "kind": {
+          "TRADE_ORDER": "訂單狀態",
+          "ERRAND_ACCEPTED": "跑腿接單",
+          "SOCIAL_COMMENT": "評論回覆",
+          "SOCIAL_REPORT": "檢舉結果",
+          "SYSTEM_ANNOUNCEMENT": "系統公告",
+          "SECURITY_ALERT": "安全告警"
+        }
       },
       "announcements": {
         "title": "公告管理",
@@ -2201,6 +2466,7 @@
         "created": "板塊「{name}」已創建"
       },
       "contentReview": {
+        "confirmAction": "確認執行",
         "title": "內容審核與處置",
         "reviewOnly": "只看送審佇列",
         "tenantNote": "租戶上下文取當前登入會話，本頁不下發任何 schoolId；跨校可見性由服務端 viewScope 決定，列表只呈現服務端回傳的 tenantId / tenantName。",
@@ -2218,7 +2484,6 @@
         "reasonPlaceholder": "2~500 字元：依據與取證編號",
         "notifyConsumed": "服務端已消費",
         "dialogNote": "補齊落點後這裡要換成真開關，不是留著這句話。通過/拒絕會寫入審核流水，其餘六個動作走內容域的治理遷移。",
-        "confirmAction": "確認執行",
         "approve": "通過",
         "reject": "拒絕",
         "viewBody": "檢視全文",
@@ -2248,7 +2513,12 @@
         "batchTodoNote": "功能骨架：批量處置接口後端開發中，提交將提示待接通，不會產生實際處置。",
         "noSelection": "請先勾選要處置的內容",
         "reasonTooShort": "審核說明至少 2 個字符（進審計日誌）",
-        "reasonTooLong": "審核說明最長 500 個字符"
+        "reasonTooLong": "審核說明最長 500 個字符",
+        "commentsTitle": "評論區（治理視角）",
+        "commentsCount": "{n} 條",
+        "commentsEmpty": "該內容暫無評論",
+        "commentAuthor": "用戶 {id}…",
+        "commentAnonymous": "匿名"
       },
       "reportReview": {
         "title": "舉報裁決",
@@ -2294,7 +2564,6 @@
       "forumSettings": {
         "title": "論壇設定中心",
         "version": "配置版本",
-        "restartNote": "儲存後需重啟服務生效（執行引數在服務組裝時讀取）",
         "groupSocial": "評論 / 舉報 / 私信",
         "groupContent": "內容 / 快取 / 搜尋",
         "commentPageSize": "頂層評論頁大小",
@@ -2315,7 +2584,19 @@
         "reasonTooShort": "變更理由至少 2 個字元",
         "noChanges": "沒有實際改動，無需儲存",
         "save": "儲存設定",
-        "saved": "已儲存"
+        "saved": "已儲存",
+        "groupFlood": "防注水與機審",
+        "commentInterval": "評論發表間隔（秒）",
+        "commentIntervalHint": "0=不限制；同一用戶兩次評論/回覆的最小間隔（0~600）",
+        "commentDailyLimit": "每人每日評論上限",
+        "commentDailyLimitHint": "0=不限制；按 UTC 日統計，含已刪/被折疊（0~2000）",
+        "commentMachineReview": "評論機審（敏感詞）",
+        "commentMachineReviewHint": "開=發表前過本地敏感詞，命中直接拒絕；關=靠舉報與人工巡查",
+        "contentMachineReview": "發帖微信機審",
+        "contentMachineReviewHint": "關=跳過微信內容安全介面（本地敏感詞仍生效）；開=未配置微信時降級進人工審核佇列",
+        "switchOn": "開",
+        "switchOff": "關",
+        "effectiveNote": "儲存即生效（設定快取自動重讀，無需重啟服務）"
       },
       "courses": {
         "title": "課程",
@@ -2361,6 +2642,7 @@
         "importAcceptedTitle": "導入批次已受理"
       },
       "feedback": {
+        "confirmAction": "確認執行",
         "title": "反饋工單",
         "empty": "當前學校沒有反饋工單",
         "colId": "工單 ID",
@@ -2376,13 +2658,40 @@
         "dialogSubmittedAt": "提交於",
         "labelReply": "處置說明（必填，≤4000 字）",
         "replyPlaceholder": "寫清依據與處置動作；當前該文本只在請求裡過境，不落庫、使用者不可見",
-        "confirmAction": "確認",
         "acceptTicket": "受理工單",
         "closeTicket": "結單",
         "stateNotActionable": "當前狀態下不可執行該操作",
         "noteRequired": "處置說明不能為空（服務端非空校驗）",
         "noteMaxLength": "處置說明最長 4000 個字符",
         "advanced": "工單狀態已推進為 {state}，處置說明已保存"
+      },
+      "clientErrors": {
+        "title": "用戶端錯誤上報",
+        "empty": "目前學校暫無用戶端錯誤上報",
+        "filterType": "錯誤類型",
+        "filterStatus": "處理狀態",
+        "filterPath": "頁面路徑",
+        "search": "查詢",
+        "colPagePath": "頁面路徑",
+        "colType": "類型",
+        "colMessage": "錯誤摘要",
+        "colUserMasked": "用戶(脫敏)",
+        "colNetwork": "網路",
+        "colClientTime": "用戶端時間",
+        "colStack": "堆疊摘要(截斷)",
+        "stackAbsent": "無堆疊",
+        "resolve": "標記已處理",
+        "resolveTitle": "標記錯誤已處理",
+        "labelReason": "處理說明",
+        "reasonPlaceholder": "寫一句處置結論，至少 2 字；將寫入操作稽核",
+        "reasonRequired": "處理說明至少 2 個字",
+        "resolved": "已標記為已處理",
+        "type_JS_ERROR": "JS 錯誤",
+        "type_API_FAILURE": "API 失敗",
+        "type_RENDER_ERROR": "渲染異常",
+        "type_UNHANDLED_REJECTION": "未捕獲 Promise",
+        "status_OPEN": "未處理",
+        "status_RESOLVED": "已處理"
       },
       "login": {
         "title": "管理員登入",
@@ -2484,7 +2793,18 @@
         "noSelection": "未選中訂單",
         "acceptedWithAudit": "已受理（{state}）；{audit}",
         "auditNotBackfilled": "審計日誌 ID 未回填（管理端審計矩陣待接入）",
-        "auditPrefix": "審計 {audit}"
+        "auditPrefix": "審計 {audit}",
+        "viewConversation": "溝通記錄",
+        "conversationTitle": "訂單溝通記錄（查看即審計）",
+        "conversationGateNote": "查看買賣雙方私訊會話會落一條操作審計（SECONDHAND_ORDER_CHAT_VIEW）。請填寫查看理由（至少 2 字）：",
+        "conversationReasonPlaceholder": "例：客訴取證，買家檢舉未出貨",
+        "conversationUnlock": "查看記錄",
+        "conversationParties": "買家 {buyer} · 賣家 {seller}",
+        "conversationEmpty": "雙方從未開過私訊會話",
+        "conversationBuyer": "買家",
+        "conversationSeller": "賣家",
+        "conversationRead": "已讀",
+        "conversationDestroyed": "已銷毀"
       },
       "pageRelease": {
         "title": "頁面模板發佈",
@@ -2506,6 +2826,10 @@
         "actionOffline": "下線頁面",
         "actionPublish": "發佈頁面版本",
         "rollbackRevisionPlaceholder": "回滾到的修訂號（必填）",
+        "rollbackRevisionsTitle": "選擇回滾目標",
+        "rollbackRevisionsLoading": "正在載入修訂列表…",
+        "rollbackRevisionsError": "修訂列表載入失敗，可手動輸入修訂號",
+        "rollbackRevisionsEmpty": "尚無歷史修訂可回滾",
         "currentRevisionHint": "模板當前版本（只讀回填，下線不按它選目標）",
         "publishRevisionPlaceholder": "要發佈的修訂號（必填）",
         "actionNotAssembled": "該動作服務端未裝配：{blocked}",
@@ -2518,7 +2842,23 @@
         "reasonTooLong": "說明最長 500 個字符",
         "receiptAccepted": "發佈單 {id} 已受理，目標 v{revision}（{state}）",
         "effectiveAt": " · 生效時刻 {at}",
-        "effectivePending": " · 生效時刻待事件回填"
+        "effectivePending": " · 生效時刻待事件回填",
+        "createFromTemplate": "從範本新建頁面",
+        "createHint": "選擇一個範本進入編輯器，改完「儲存並發布」，前端立即使用該頁面",
+        "summaryTitle": "頁面概況",
+        "summaryPublished": "已應用",
+        "summaryDraft": "草稿",
+        "summaryOffline": "已下線",
+        "applied": "目前應用",
+        "edit": "編輯",
+        "goEditor": "進入編輯器",
+        "onlineRevision": "線上 v{published}",
+        "draftRevision": "草稿 v{head}",
+        "createFromTemplateEmpty": "暫無可用範本",
+        "createInEditor": "在編輯器裡新建",
+        "revisionLine": "草稿 v{head} · 線上 v{published}",
+        "applyAction": "應用",
+        "notAppliedHint": "未應用：發布/回滾後置灰的舊版本可隨時重新應用"
       },
       "ratings": {
         "title": "評價申訴",
@@ -2551,11 +2891,22 @@
         "topicTitle": "話題管理",
         "colName": "話題名",
         "contentCount": "內容數",
-        "namePlaceholder": "1~64 字，建立後不可改名",
+        "namePlaceholder": "1~64 字，建立後可於本頁改名",
         "createTopic": "建立話題",
         "empty": "暫無話題",
         "created": "已創建「{name}」",
-        "existed": "「{name}」已存在（冪等）"
+        "existed": "「{name}」已存在（冪等）",
+        "manageNote": "話題名同校唯一；改名/停用都會落操作審計，停用後小程式端立即不可見。",
+        "rename": "改名",
+        "renameTitle": "修改話題名",
+        "renamed": "已改名：{from} → {to}",
+        "archive": "停用",
+        "archiveTitle": "停用話題",
+        "archivePrompt": "停用後「{name}」在小程式端立即不可見（舊帖的該話題標籤隨之下線），資料保留。請輸入停用理由（記入操作審計）：",
+        "archiveReasonPlaceholder": "例如：話題已過時 / 與其他話題重複 / 含違規內容",
+        "archiveReasonInvalid": "停用理由至少 2 個字",
+        "archived": "已停用「{name}」",
+        "alreadyArchived": "「{name}」已是停用狀態"
       },
       "users": {
         "title": "使用者管理",
@@ -2637,7 +2988,24 @@
         "timelinePrice": "價格",
         "timelineCommentsEmpty": "該作者近期沒有可展示的評論",
         "timelineErrandEmpty": "跑腿記錄時間線接口待後端接通",
-        "timelineSecondhandEmpty": "二手交易時間線接口待後端接通"
+        "timelineSecondhandEmpty": "二手交易時間線接口待後端接通",
+        "dmTab": "私訊會話",
+        "dmGateNote": "查看私訊需填寫理由，將記入操作審計（誰、何時、查了誰）：",
+        "dmReasonPlaceholder": "例如：處理用戶舉報的騷擾投訴",
+        "dmUnlock": "查看會話列表",
+        "dmEmpty": "該用戶暫無私訊會話",
+        "dmCounterpart": "對方",
+        "dmCounterpartValue": "用戶 {id}…",
+        "dmPendingRequest": "請求態",
+        "dmLastMessageAt": "最後訊息時間",
+        "dmViewMessages": "查看訊息",
+        "dmMessagesTitle": "私訊正文（治理視角）",
+        "dmMessagesEmpty": "該會話暫無訊息",
+        "dmSender": "{id}…",
+        "dmDestroyed": "已銷毀",
+        "goAuditLogs": "TA 的操作審計",
+        "goLoginLogs": "登入日誌",
+        "growth": "成長畫像"
       },
       "verification": {
         "title": "學生認證審核",
@@ -2709,7 +3077,9 @@
           "alignBottomShort": "⇩",
           "distributeHShort": "↔",
           "distributeVShort": "↕",
-          "selectedN": "已選 {n} 項"
+          "selectedN": "已選 {n} 項",
+          "duplicate": "複製",
+          "remove": "刪除"
         },
         "picker": {
           "title": "新建低碼頁面",
@@ -2748,7 +3118,16 @@
           "controlled": "受控",
           "searchPlaceholder": "搜尋元件（名稱/型別）",
           "emptySearch": "沒有符合的元件",
-          "itemHint": "{name} · v{version} · {targets}（點選插入 / 拖到頁面樹指定位置）"
+          "itemHint": "{name} · v{version} · {targets}（點選插入 / 拖到頁面樹指定位置）",
+          "saveAsTemplate": "存為模板",
+          "saveAsTemplateTitle": "存為使用者模板",
+          "saveAsTemplatePrompt": "幫這個元件模板取名（1–30 字元）",
+          "saveAsTemplateConfirm": "儲存",
+          "saveAsTemplateInvalid": "名稱需 1–30 字元且前後不含空白",
+          "saveAsTemplateSaved": "已儲存模板「{name}」",
+          "myTemplates": "我的模板",
+          "myTemplatesHint": "點選插入已儲存的元件模板（{type}）；僅本機瀏覽器可見",
+          "myTemplatesRemove": "移除此模板"
         },
         "pageSettings": {
           "title": "頁面設定",
@@ -2864,7 +3243,11 @@
           "paramsLabel": "params(JSON)",
           "selectPage": "選擇已註冊頁面…",
           "undefinedAction": "{id}（未定義）",
-          "selectAction": "選擇動作…"
+          "selectAction": "選擇動作…",
+          "mappingParamPlaceholder": "目標參數名（如 pickupPoint）",
+          "mappingFieldPlaceholder": "頁面內表單欄位 key",
+          "mappingParamForbidden": "{name} 屬於租戶上下文字段，已被拒絕",
+          "mappingAddRow": "+ 新增欄位對映"
         },
         "bindings": {
           "title": "資料繫結",
@@ -3028,7 +3411,20 @@
           "loadFailed": "修訂列表載入失敗，請稍後重試。",
           "empty": "尚無修訂。",
           "load": "載入",
-          "notSaved": "頁面尚未儲存到伺服器。"
+          "notSaved": "頁面尚未儲存到伺服器。",
+          "by": "由 {id}",
+          "byTitle": "操作人 {id}",
+          "diff": "差異",
+          "diffClose": "收起",
+          "diffTitle": "對比 r{revision} 與目前文件",
+          "diffHint": "r{revision} → 目前文件 的節點差異（唯讀，不變動目前文件）",
+          "diffLoading": "差異計算中…",
+          "diffEmpty": "無差異：該修訂與目前文件內容一致",
+          "diffAdded": "新增 {n} 個節點",
+          "diffRemoved": "刪除 {n} 個節點",
+          "diffChanged": "修改 {n} 個節點",
+          "diffSettings": "頁面設定變化：{items}",
+          "diffFailed": "差異計算失敗"
         },
         "history": {
           "title": "編輯歷史",
@@ -3109,6 +3505,7 @@
           "order-card": "訂單卡片",
           "user-card": "用戶卡片",
           "topic-chip": "話題標籤",
+          "address-picker": "地址選擇器",
           "stats-row": "資料統計行",
           "price-tag": "價格標籤",
           "status-pill": "狀態膠囊"
@@ -3127,7 +3524,8 @@
           "call-phone": "撥打電話",
           "share": "分享",
           "track-event": "埋點上報",
-          "native-business-action": "原生業務動作"
+          "native-business-action": "原生業務動作",
+          "form-submit": "表單提交"
         },
         "actionDescs": {
           "navigate": "跳轉到已登記的內部頁面、小程式/H5 路由或受限制外連",
@@ -3137,7 +3535,8 @@
           "call-phone": "喚起撥號盤撥打指定號碼",
           "share": "喚起分享面板",
           "track-event": "上報一個行為事件（可帶 literal 參數）",
-          "native-business-action": "開啟受控原生業務流程（如二手刊登）"
+          "native-business-action": "開啟受控原生業務流程（如二手刊登）",
+          "form-submit": "收集頁面內表單欄位值，跳轉原生業務流程並預填（如跑腿下單）"
         },
         "actionFieldLabels": {
           "navigate": {
@@ -3167,6 +3566,10 @@
           },
           "native-business-action": {
             "nativeActionKey": "已登記動作 key"
+          },
+          "form-submit": {
+            "nativeActionKey": "已登記動作 key",
+            "fieldMapping": "欄位映射"
           }
         },
         "dataSources": {
@@ -3181,15 +3584,21 @@
           "profile-v1": "個人中心頁",
           "campus-home-v1": "校園首頁",
           "activity-detail-v1": "活動詳情",
-          "product-detail-v1": "商品詳情"
+          "product-detail-v1": "商品詳情",
+          "forum-home-v1": "論壇首頁",
+          "errand-publish-v1": "跑腿下單頁",
+          "secondhand-list-v1": "二手閒置列表"
         },
         "templateDescs": {
           "generic-list-v1": "標題、搜尋、分類選項卡、資料列表、載入更多、空狀態",
           "content-article-v1": "封面、標題與作者、受限 Markdown 正文、相關推薦、返回/分享",
-          "profile-v1": "頭像暱稱、認證標籤、資料統計卡片、發佈/設定",
+          "profile-v1": "頭像暱稱、認證標籤、數據統計卡片、訂單/收藏/錢包/地址簿/會員/發布/通知/設定入口，全部可拖拽排序與改樣式",
           "campus-home-v1": "頁首、Banner、快捷入口、活動列表、底部操作",
           "activity-detail-v1": "封面、標題、時間與倒數、富文字、報名入口、推薦",
-          "product-detail-v1": "圖集、標題與賣點、服務承諾、詳情、推薦、原生購買入口"
+          "product-detail-v1": "圖集、標題與賣點、服務承諾、詳情、推薦、原生購買入口",
+          "forum-home-v1": "話題標籤、發文/廣場入口、貼文卡片流，全部元素可自訂",
+          "errand-publish-v1": "取件/送貨地址選擇器、費用輸入、價格標籤、下單按鈕，邊框與配色可自訂",
+          "secondhand-list-v1": "標題、搜尋、分類選項卡、閒置卡片列表（價格/成色/標題樣式全可配）、發布入口、載入更多、空態"
         },
         "themeNames": {
           "theme-campus-default-v1": "校園藍",
@@ -3197,7 +3606,8 @@
           "theme-campus-vitality-v1": "活力橙",
           "theme-campus-forest-v1": "青松綠",
           "theme-campus-night-v1": "暗夜",
-          "theme-campus-minimal-v1": "簡約灰"
+          "theme-campus-minimal-v1": "簡約灰",
+          "theme-campus-feige-v1": "肥哥外賣"
         },
         "themeDescs": {
           "theme-campus-default-v1": "預設主題，藍色主色調，適合大多數校園情境",
@@ -3205,7 +3615,8 @@
           "theme-campus-vitality-v1": "橙紅主色，適合活動與社團類頁面",
           "theme-campus-forest-v1": "綠色主色調，適合公益與環保類頁面",
           "theme-campus-night-v1": "深色底 + 亮藍主色，適合夜間瀏覽情境",
-          "theme-campus-minimal-v1": "中性灰主色，適合工具與表單類頁面"
+          "theme-campus-minimal-v1": "中性灰主色，適合工具與表單類頁面",
+          "theme-campus-feige-v1": "品牌營運配色：暖橙 CTA + 奶油底，外賣/跑腿類頁面高食慾主視覺（線上營運沉澱）"
         },
         "styleLabels": {
           "width": "寬度",
@@ -3271,7 +3682,20 @@
             "slides": "輪播圖條目列表，最多 8 張"
           },
           "data-list": {
-            "items": "資料繫結寫入的列表條目；鍵開放、單條最多 32 個欄位"
+            "items": "資料繫結寫入的列表條目；鍵開放、單條最多 32 個欄位",
+            "titleSize": "條目標題字號（rpx）",
+            "titleColor": "條目標題顏色",
+            "titleWeight": "條目標題字重（400-900）",
+            "descriptionSize": "條目描述字號（rpx）",
+            "descriptionColor": "條目描述顏色",
+            "priceSize": "條目價格字號（rpx）",
+            "priceColor": "條目價格顏色（如 token:warning）",
+            "priceWeight": "條目價格字重",
+            "statusSize": "條目狀態/成色字號（rpx）",
+            "statusColor": "條目狀態/成色顏色",
+            "cardRadius": "卡片圓角（rpx，card 版面）",
+            "cardPadding": "卡片內距（rpx，card 版面）",
+            "cardBackground": "卡片背景色"
           },
           "product-gallery": {
             "showThumbs": "顯示縮圖欄",
@@ -3305,7 +3729,8 @@
             "fontSize": "字號（rpx）",
             "borderColor": "邊框顏色（未指定時回退設計令牌）",
             "borderWidth": "邊框粗細（rpx），0=無邊框",
-            "textAlign": "文字對齊（預設 left）"
+            "textAlign": "文字對齊（預設 left）",
+            "fieldKey": "表單欄位 key（form-submit 提交對應用；未設定不參與收集）"
           },
           "form-button": {
             "label": "按鈕文案",
@@ -3451,6 +3876,25 @@
             "radius": "圓角（rpx）",
             "fontSize": "字號（rpx）",
             "padding": "橫向內邊距（rpx）"
+          },
+          "address-picker": {
+            "label": "欄位標籤（如 取件地址）",
+            "placeholder": "未選擇時的佔位提示",
+            "value": "目前選取值",
+            "options": "可選項清單（下拉選擇）",
+            "bgColor": "輸入區背景色",
+            "textColor": "文字顏色",
+            "placeholderColor": "佔位文字顏色",
+            "borderColor": "邊框顏色（配合 borderWidth 顯示）",
+            "borderWidth": "邊框粗細（rpx），0=無邊框",
+            "radius": "圓角（rpx）",
+            "height": "高度（rpx）",
+            "fontSize": "字號（rpx）",
+            "fieldKey": "表單欄位 key（form-submit 提交對應用；未設定不參與收集）"
+          },
+          "product-info": {
+            "titleSize": "標題字號（rpx）",
+            "titleColor": "標題顏色"
           }
         },
         "propItemDescs": {
@@ -3498,6 +3942,12 @@
               "value": "統計值",
               "label": "標籤"
             }
+          },
+          "address-picker": {
+            "options": {
+              "value": "選項值",
+              "label": "選項文案"
+            }
           }
         },
         "actionFieldDescs": {
@@ -3517,6 +3967,10 @@
           },
           "native-business-action": {
             "nativeActionKey": "形如 trade:secondhand:order-create"
+          },
+          "form-submit": {
+            "nativeActionKey": "形如 trade:errand:order-create",
+            "fieldMapping": "表單欄位 → 原生頁參數（逐行編輯）；欄位值即時收集；租戶上下文字段已拒絕"
           }
         },
         "validationMsgs": {
@@ -3561,6 +4015,7 @@
           "phoneShape": "電話號碼形態非法",
           "eventKeyShape": "eventKey 形態非法",
           "nativeActionKeyShape": "nativeActionKey 必須是註冊動作 key（形如 trade:secondhand:order-create）",
+          "nativeActionKeyFormSubmit": "form-submit 必須引用已登記動作 key（形如 trade:errand:order-create）",
           "actionIdDuplicated": "動作 id \"{id}\" 重複",
           "nodeObject": "節點必須是物件",
           "nodeIdFormat": "節點 id 必須符合 ^[a-z0-9][a-z0-9-]{'{'}0,63{'}'}$",
@@ -3609,7 +4064,10 @@
           "sourceIdShape": "sourceId 必須形如 ds-xxx；Schema 不允許寫 URL，是否已登錄由發布前資料來源白名單校驗",
           "bindingTargetMissing": "綁定的目標節點 \"{node}\" 不存在",
           "fieldMappingMax": "fieldMapping 必須是陣列且最多 {max} 項",
-          "fieldMappingShape": "fieldMapping 項必須是 {'{'}from, to{'}'}",
+          "paramForbiddenInMapping": "表單映射參數 {name} 屬於租戶上下文，已拒絕",
+          "fieldMappingShapeDs": "fieldMapping 項必須是 {'{'}from, to{'}'}",
+          "fieldMappingShape": "fieldMapping 必須是 {'{'}參數名: 表單欄位 key{'}'} 物件",
+          "fieldKeyShape": "表單欄位 key 必須是非空且不超過 64 字元的字串",
           "fieldPathShape": "欄位路徑形態非法",
           "compatibilityObject": "compatibility 必須是物件",
           "minSupportedVersionSemver": "minSupportedVersion 必須是 semver",
@@ -3870,7 +4328,41 @@
         "submittedToast": "{action}：已提交（v{version}）",
         "conflictReloaded": "該認證記錄已被其他管理員處理（版本衝突），已刷新列表，請基於最新狀態重試"
       },
+      "fundsLedger": {
+        "title": "資金流水",
+        "noteTitle": "入款出款一本帳：儲值、支付入帳、退款、提現出款、凍結解凍與紅沖都是同一張追加式分錄表的不可變事實；本頁唯讀，資金動作走提現佇列與訂單管理。",
+        "emptyText": "本校還沒有任何資金分錄",
+        "allDirections": "全部方向",
+        "direction": {
+          "credit": "入帳",
+          "debit": "出帳"
+        },
+        "slot": {
+          "available": "可用",
+          "frozen": "凍結"
+        },
+        "source": {
+          "OPENING": "開戶",
+          "TOP_UP": "儲值",
+          "PAYMENT_CAPTURE": "支付入帳",
+          "REFUND": "退款",
+          "SETTLEMENT": "結算",
+          "WITHDRAWAL": "提現",
+          "FREEZE": "凍結",
+          "UNFREEZE": "解凍",
+          "REVERSAL": "紅沖"
+        },
+        "colOccurredAt": "時間",
+        "colSourceType": "來源",
+        "colSlot": "槽位",
+        "colAmount": "金額",
+        "colBalanceAfter": "落帳後餘額",
+        "colBusinessEvent": "業務事件",
+        "colAccount": "帳戶尾碼",
+        "colReversalOf": "紅沖對象"
+      },
       "withdrawals": {
+        "confirmAction": "確認{action}",
         "title": "提現隊列",
         "noteTitle": "提現單來自用戶錢包凍結槽位；放款=出款給用戶，駁回=解凍回可用餘額。全部動作落 operation_audit 與資金側審計雙軌。",
         "note": "只有待處理（PENDING）的提現單可以裁決；終態再動會被服務端 409——本頁對 409 明說\"已被他人處置\"並就地刷新。裁決理由必填（2-512 字符），隨動作進操作審計與資金側結算審計。",
@@ -3887,7 +4379,6 @@
         "promptComplete": "放款說明（必填）：放款 = 解凍槽位並出款給用戶，動作不可逆；說明將寫入操作審計與資金側結算審計。",
         "promptReject": "駁回理由（必填）：駁回 = 解凍回用戶可用餘額（不出款）；理由將寫入操作審計與資金側結算審計。",
         "promptTitle": "{action} · 提現單 {id}",
-        "confirmAction": "確認{action}",
         "reasonPlaceholder": "請輸入理由（2-512 個字符）",
         "reasonLengthError": "理由需 2-512 個字符",
         "reasonLengthWarn": "理由需 2-512 個字符（進操作審計與資金側審計）",
@@ -3967,6 +4458,87 @@
         "activated": "已上線",
         "paused": "已暫停",
         "conflict": "廣告位已被他人操作，列表已刷新"
+      },
+      "navConfig": {
+        "title": "底部導航",
+        "note": "全域配置小程式/H5 底部選單列：1~5 個槽位，可配圖示（內建庫或上傳）、選中/未選中圖示與顏色、尺寸、高度、跳轉頁面。儲存需填寫變更理由，用戶端啟動後自動生效。",
+        "version": "版本",
+        "lastSaved": "最近儲存",
+        "refresh": "重新整理",
+        "cancel": "取消",
+        "save": "儲存並發布",
+        "saving": "儲存中…",
+        "dirty": "有未儲存的修改",
+        "global": "全域樣式",
+        "labelBackground": "底欄背景色",
+        "labelColor": "圖示預設色（未選中）",
+        "labelSelectedColor": "選中色",
+        "labelHeight": "底欄高度",
+        "heightUnit": "rpx（80~220，預設 120）",
+        "labelBorderStyle": "上邊框樣式",
+        "borderStyleBlack": "深色分隔線",
+        "borderStyleWhite": "淺色分隔線",
+        "borderStyleNone": "無分隔線",
+        "slots": "底部選單列",
+        "maxSlots": "最多 5 個槽位",
+        "addSlot": "新增槽位",
+        "removeSlot": "刪除",
+        "removeConfirmTitle": "刪除槽位",
+        "removeConfirmBody": "刪除後該槽位不再顯示，確認刪除？",
+        "itemLabel": "顯示名稱",
+        "itemKey": "唯一鍵",
+        "itemIcon": "未選中圖示",
+        "itemSelectedIcon": "選中圖示",
+        "sameAsIcon": "與未選中圖示相同",
+        "iconSize": "圖示尺寸",
+        "iconSizeUnit": "rpx（20~96，預設 52）",
+        "itemColor": "未選中顏色",
+        "itemSelectedColor": "選中顏色",
+        "itemPath": "跳轉頁面",
+        "itemRaised": "凸起膠囊（發布鍵）",
+        "itemBadge": "未讀紅點",
+        "badgeNone": "無",
+        "badgeUnread": "未讀紅點",
+        "iconPickerTitle": "選擇圖示",
+        "iconTabBuiltin": "內建圖示庫",
+        "iconTabLibrary": "我的圖示庫",
+        "iconLibraryEmpty": "暫無已過審素材，先上傳一個吧",
+        "iconUpload": "上傳圖示",
+        "iconUploadHint": "建議正方形 PNG/JPG/WebP，透明底更佳；上傳後需媒體審核通過才可選",
+        "iconUploaded": "已上傳，等待媒體審核通過後可在「我的圖示庫」選用",
+        "iconUploadedReady": "已上傳並通過審核，可在「我的圖示庫」選用",
+        "iconLibraryMore": "載入更多",
+        "iconUploadFailed": "上傳失敗",
+        "preview": "即時預覽",
+        "previewHint": "點擊預覽中的圖示可切換「選中」態；深淺預覽可檢查底欄在兩類環境下的觀感",
+        "previewDark": "深色預覽",
+        "previewLight": "淺色預覽",
+        "reset": "恢復預設",
+        "resetTitle": "恢復預設配置",
+        "resetConfirm": "將恢復為預設五槽與預設樣式（目前未儲存的變更將遺失），儲存後用戶端生效。確認繼續？",
+        "resetDone": "已恢復預設草稿，點擊「儲存並發布」生效",
+        "reasonLabel": "變更理由",
+        "reasonPlaceholder": "必填，2~200 字；用於營運稽核",
+        "loadFailed": "載入設定失敗",
+        "saveFailed": "儲存失敗",
+        "reasonRequired": "請填寫變更理由",
+        "invalidKey": "鍵僅支援字母/數字/底線/連字號，1~32 位",
+        "duplicateKey": "鍵重複",
+        "invalidPath": "跳轉頁面必須為 / 開頭的有效頁面路徑",
+        "invalidColor": "顏色需為 #RRGGBB 格式",
+        "minSlots": "至少保留 1 個槽位",
+        "labelRequired": "顯示名稱不能為空",
+        "conflict": "設定已被其他管理員修改，已重新載入最新版本，請檢查後重試",
+        "saved": "已儲存，用戶端啟動後自動生效"
+      },
+      "growth": {
+        "levelLabel": "等級",
+        "totalPoints": "積分",
+        "ratingLabel": "好評率",
+        "ratingValue": "好評率 {rate}%（{n} 條評價）",
+        "noRating": "暫無評價",
+        "recentSignIns": "近期簽到",
+        "streak": "連續 {n} 天"
       }
     }
   }

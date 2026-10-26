@@ -162,7 +162,11 @@ const CLIENT_UNRESOLVED_MAXIMUM = 10
 // 启发式误报，登记在案以免每次涨红）
 // + 2 处评论/举报批次（并行开发）新形态点：client.ts 重试通道与 media 直传同类的内部形态，
 // 实际业务消费在 B 段对账（151/151），此处只钉总数不逐条豁免。
-const CLIENT_DESCRIPTOR_MAXIMUM = 17
+// +34（V107 底部导航，2026-10-24）：管理端 page-registry.ts 的 28 个页面注册项 + 小程序端
+// shared/nav-config.ts 默认五槽表与解析器的 `path:` 属性——这些是**客户端导航路由**（/v2/pages/**），
+// 不是交给别人 fetch 的 API 路径（不进 apiClient、也无契约路由可对账），属该闸的登记盲区预算；
+// 命名/解析器重构把这些字面量消除后，由 STALE_ALLOWLIST 棘轮把上限再降回来。
+const CLIENT_DESCRIPTOR_MAXIMUM = 58
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   // ---- CT-A1（V94）活动报名链路的 6 条路由：后端与契约已交付，前端页面接入排期在后 ----
@@ -178,6 +182,7 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['GET /api/v2/activities/{activityId}', '低代码数据源 ds-activity-detail 的背书端点：调用点在数据源注册表（provider.path 动态拼 activityId），由 DATASOURCE_PATH_UNCONTRACTED 断言对账，A 段调用扫描天然看不见（2026-10-02 staging 实测登记的缺口补齐）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
   ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）'],
+  ['GET /api/v2/secondhand/credit-score', '前端接入排期：二手信用分展示（V2 PM 审查新增；后端/契约已闭环，页面接入后按惯例删除本登记）'],
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
   ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
   ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
@@ -808,6 +813,9 @@ const ADMIN_DOMAIN_PAIRS = [
   ['ErrandRiskAppealStatus', 'ERRAND_APPEAL_STATUS_DOMAIN'],
   // 二手商品审核队列（V43）的筛选值域抄本
   ['AdminSecondhandListingState', 'SECONDHAND_LISTING_STATE_DOMAIN'],
+  // 资金流水（本校全账本）：来源/方向两枚筛选的值域抄本
+  ['LedgerSourceType', 'LEDGER_SOURCE_TYPE_DOMAIN'],
+  ['LedgerDirection', 'LEDGER_DIRECTION_DOMAIN'],
   // 骑手列表（V4 后续）：骑手生命周期派生态的值域抄本
   ['AdminRiderState', 'RIDER_STATE_DOMAIN'],
   // 提现队列（V77）：裁决队列的筛选值域抄本
@@ -815,6 +823,9 @@ const ADMIN_DOMAIN_PAIRS = [
   // 媒体审核台（P0-4）：机审结论筛选的抄本。这枚不叫 Admin*State，派生判据
   // （/^Admin.*State$/）扫不到它，靠下面 ADMIN_ENUM_PARAM_PAIRS 那条把值域链钉住。
   ['ModerationMachineDecision', 'MODERATION_MACHINE_DECISION_DOMAIN'],
+  // V120 客户端错误上报：错误类型 / 处理状态两枚筛选值域抄本
+  ['ClientErrorReportType', 'CLIENT_ERROR_TYPE_DOMAIN'],
+  ['ClientErrorReportStatus', 'CLIENT_ERROR_STATUS_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -878,6 +889,12 @@ const ADMIN_ENUM_PARAM_PAIRS = [
   // 媒体审核台（P0-4）：入参名与行属性名同名（machineDecision），两侧共用同一枚 $ref，
   // 所以两侧一旦各抄一份枚举，"筛得出的值读不回来"立刻可见。
   ['/api/v2/admin/media/moderation-queue', 'AdminMediaModerationItem', 'machineDecision', 'ModerationMachineDecision'],
+  // 资金流水（本校全账本）：来源/方向两枚筛选与行内同格共用同一枚 $ref。
+  ['/api/v2/admin/funds/ledger', 'AdminFundsLedgerEntry', 'sourceType', 'LedgerSourceType'],
+  ['/api/v2/admin/funds/ledger', 'AdminFundsLedgerEntry', 'direction', 'LedgerDirection'],
+  // V120 客户端错误上报：errorType/status 两枚筛选与行内同格共用同一枚 $ref。
+  ['/api/v2/admin/client-errors', 'ClientErrorReport', 'errorType', 'ClientErrorReportType'],
+  ['/api/v2/admin/client-errors', 'ClientErrorReport', 'status', 'ClientErrorReportStatus'],
 ]
 
 function resolveSchema(doc, refOrSchema, problems, where) {

@@ -1,0 +1,176 @@
+package com.feige.v2.identity.application;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.feige.v2.identity.domain.GrowthLevel;
+import com.feige.v2.identity.port.GrowthRepository;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+
+/**
+ * 用户成长体系应用服务（积分 / 等级 / 签到）。
+ *
+ * <h2>积分动作与分值</h2>
+ * <p>由 {@link PointReason} 枚举固定：发帖 +5、评论 +2、点赞（给出）+1、被点赞 +1、
+ * 跑腿完成 +10、二手成交 +10、签到 +3。业务点（发帖成功 / 评论成功 / 点赞落库 /
+ * 订单完结）只负责调用 {@link #awardPoints}，分值与流水口径收敛在本服务。
+ *
+ * <h2>签到</h2>
+ * <p>每日 +3 起步，连续签到递增（第 N 天 = 3 + (N-1)），封顶 +10；昨天没签（或从未签）
+ * 断签重置为第 1 天。今天已签由 {@code uk_signin_account_date} 唯一键兜底，撞键即 409。
+ *
+ * <h2>信用分已下线</h2>
+ * <p>原 user_credit 信用分（初始 100、按时/超时/纠纷加减分、四档标签）随 V115 整体下线，
+ * 用户信誉口径改为"好评率"（见评价聚合接口），本服务不再持有任何信用分逻辑。
+ */
+public final class GrowthApplicationService {
+
+    /** 中国校园自然日口径：签到按 Asia/Shanghai 的"今天"判定。 */
+    private static final ZoneId CAMPUS_ZONE = ZoneId.of("Asia/Shanghai");
+
+    /** 签到基础分与连续递增封顶。 */
+    private static final int SIGN_IN_BASE_POINTS = 3;
+    private static final int SIGN_IN_MAX_POINTS = 10;
+
+    private final GrowthRepository growth;
+
+    public GrowthApplicationService(GrowthRepository growth) {
+        this.growth = java.util.Objects.requireNonNull(growth, "growth");
+    }
+
+    // ------------------------------------------------------------------ 我的积分
+
+    /** 我的积分 + 等级 + 距下一级进度。 */
+    public PointsView myPoints(PublicId accountId) {
+        GrowthRepository.PointsView row = growth.findPoints(accountId);
+        GrowthLevel level = GrowthLevel.of(row.totalPoints());
+        return new PointsView(row.totalPoints(), level.name(), level.label(),
+                level.pointsToNext(row.totalPoints()), row.updatedAt());
+    }
+
+    /** 我的积分流水（游标分页）。 */
+    public PointsLogPage pointsLog(PublicId accountId, UUID cursor, int limit) {
+        int safeLimit = Math.max(1, Math.min(limit <= 0 ? 20 : limit, 50));
+        GrowthRepository.PointsLogPage page = growth.listPointsLog(accountId, cursor, safeLimit);
+        List<PointsLogRow> rows = page.rows().stream()
+                .map(r -> new PointsLogRow(r.id(), r.delta(), r.reason(), r.refType(), r.createdAt()))
+                .toList();
+        return new PointsLogPage(rows, page.nextCursor(), page.hasMore());
+    }
+
+    // ------------------------------------------------------------------ 每日签到
+
+    /** 今日签到；今天已签抛 409 CONFLICT。 */
+    public SignInView signIn(PublicId accountId) {
+        LocalDate today = LocalDate.now(CAMPUS_ZONE);
+        Optional<GrowthRepository.SignInRow> latest = growth.latestSignIn(accountId);
+
+        if (latest.isPresent() && latest.get().signDate().equals(today)) {
+            throw ErrorCode.CONFLICT.of("今日已签到，明日再来");
+        }
+
+        int streak;
+        if (latest.isPresent() && latest.get().signDate().equals(today.minusDays(1))) {
+            streak = latest.get().streakDays() + 1;
+        } else {
+            streak = 1;
+        }
+
+        int points = Math.min(SIGN_IN_BASE_POINTS + (streak - 1), SIGN_IN_MAX_POINTS);
+        boolean inserted = growth.insertSignIn(accountId, today, streak, points);
+        if (!inserted) {
+            // 并发双击撞 uk_signin_account_date：与"今天已签"同一语义。
+            throw ErrorCode.CONFLICT.of("今日已签到，明日再来");
+        }
+        growth.applyPointsDelta(accountId, points, PointReason.SIGN_IN.name(), "sign_in");
+
+        GrowthLevel level = GrowthLevel.of(growth.findPoints(accountId).totalPoints());
+        return new SignInView(today, streak, points, level.label());
+    }
+
+    // ------------------------------------------------------------------ 业务接线（被内容/订单服务调用）
+
+    /**
+     * 业务点发放积分：发帖 / 评论 / 点赞 / 被点赞 / 跑腿完成 / 二手成交。
+     *
+     * <p>同一业务事实重复调用会重复加分——调用方必须保证在"事实首次成立"的那一次调用
+     * （例如订单完结事件只发一次），本服务不做业务幂等键。
+     */
+    public void awardPoints(PublicId accountId, PointReason reason, String refType) {
+        long delta = reason.delta();
+        if (delta == 0) {
+            return;
+        }
+        growth.applyPointsDelta(accountId, delta, reason.name(), refType);
+    }
+
+    // ------------------------------------------------------------------ 管理端
+
+    /** 管理端查看某用户的成长画像：积分 / 等级 / 近期签到。 */
+    public AdminGrowthView adminGrowth(PublicId accountId) {
+        GrowthRepository.PointsView points = growth.findPoints(accountId);
+        List<GrowthRepository.SignInRow> recent = growth.recentSignIns(accountId, 30);
+        return new AdminGrowthView(
+                points.totalPoints(),
+                GrowthLevel.of(points.totalPoints()).label(),
+                recent.stream()
+                        .map(r -> new AdminGrowthView.SignIn(r.signDate(), r.streakDays(), r.pointsEarned()))
+                        .toList());
+    }
+
+    // ------------------------------------------------------------------ 契约形状（视图）
+
+    /** 我的积分视图。 */
+    public record PointsView(long totalPoints, String level, String levelLabel, long pointsToNext,
+                             LocalDateTime updatedAt) {
+    }
+
+    /** 积分流水行。 */
+    public record PointsLogRow(UUID id, long delta, String reason, String refType, LocalDateTime createdAt) {
+    }
+
+    /** 积分流水分页。 */
+    public record PointsLogPage(List<PointsLogRow> rows, UUID nextCursor, boolean hasMore) {
+    }
+
+    /** 签到结果视图。 */
+    public record SignInView(LocalDate signDate, int streakDays, int pointsEarned, String levelLabel) {
+    }
+
+    /** 管理端成长画像。 */
+    public record AdminGrowthView(long totalPoints, String levelLabel,
+                                  List<SignIn> recentSignIns) {
+        /** 近期签到一行。 */
+        public record SignIn(LocalDate signDate, int streakDays, int pointsEarned) {
+        }
+    }
+
+    // ------------------------------------------------------------------ 动作枚举
+
+    /** 积分动作与分值（业务接线点唯一口径）。 */
+    public enum PointReason {
+        POST(5),
+        COMMENT(2),
+        LIKE_GIVEN(1),
+        LIKE_RECEIVED(1),
+        ERRAND_COMPLETE(10),
+        SECONDHAND_DEAL(10),
+        SIGN_IN(3),
+        ADMIN_ADJUST(0);
+
+        private final int delta;
+
+        PointReason(int delta) {
+            this.delta = delta;
+        }
+
+        public int delta() {
+            return delta;
+        }
+    }
+}

@@ -79,7 +79,7 @@ function check(what, ok, detail) {
   const src = read(path.join(lowcodeDir, 'component-registry.ts'))
   const items = blocks(src, "componentType: '([^']+)'")
   for (const item of items) set(`componentNames.${item.id}`, field(item.text, 'displayName'))
-  check('组件 displayName', items.length === 45, `抽到 ${items.length} 条（期望 45）`)
+  check('组件 displayName', items.length === 46, `抽到 ${items.length} 条（期望 46）`)
 }
 
 // ---------- 2. 动作：actionNames.<type> / actionDescs.<type> / actionFieldLabels.<type>.<key> ----------
@@ -95,7 +95,7 @@ function check(what, ok, detail) {
       set(`actionFieldLabels.${item.id}.${fm[1]}`, fm[2])
     }
   }
-  check('动作 displayName/description/字段 label', items.length === 8, `抽到 ${items.length} 个动作（期望 8）`)
+  check('动作 displayName/description/字段 label', items.length === 9, `抽到 ${items.length} 个动作（期望 9）`)
 }
 
 // ---------- 3. 数据源：dataSources.<sourceId> ----------
@@ -121,7 +121,7 @@ function check(what, ok, detail) {
     set(`templateDescs.${item.id}`, desc)
     counted += 1
   }
-  check('模板 displayName/description', counted === 6, `抽到 ${counted} 条（期望 6）`)
+  check('模板 displayName/description', counted === 9, `抽到 ${counted} 条（期望 9）`)
 }
 
 // ---------- 5. 样式：styleLabels.<key> / styleHints.<key>（有 hint 的才要 hint 键） ----------
@@ -162,7 +162,7 @@ function check(what, ok, detail) {
     set(`themeNames.${item.id}`, field(item.text, 'displayName'))
     set(`themeDescs.${item.id}`, field(item.text, 'description'))
   }
-  check('主题 displayName/description', items.length === 6, `抽到 ${items.length} 条（期望 6）`)
+  check('主题 displayName/description', items.length === 7, `抽到 ${items.length} 条（期望 7）`)
 }
 
 // ---------- 分母自检：任何一类抽不到条目都说明解析规则失效 ----------

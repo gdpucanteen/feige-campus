@@ -226,6 +226,12 @@ const MIGRATED_PAGES: Array<{ file: string; minCalls: number; goneLiterals: stri
     minCalls: 2,
     goneLiterals: ['页面暂时无法加载', '请稍后下拉刷新重试'],
   },
+  // 微信订阅消息管理页（V111 配套）：全部文案走 t()，无硬编码中文
+  {
+    file: '../pages/subscribe-manage/index.vue',
+    minCalls: 8,
+    goneLiterals: [],
+  },
   // ── 第五批：剩余低代码渲染组件 + 共享面板（.vue 静态中文清零） ──
   {
     file: '../lowcode/render/LowcodeNode.vue',
@@ -517,6 +523,16 @@ describe('迁移页面闸门（批次 1-5）', () => {
       return acc
     }
     const offenders: string[] = []
+    // 登记例外（逐行命中，非整文件放行）：shared/nav-config.ts 的 DEFAULT_NAV_ITEMS 默认槽位
+    // label 是**配置数据值**（V107 底部导航：与 R-12 门禁 CATEGORY_PRESETS 同口径——管理端
+    // 可改、经服务端下发、落 storage 后由 weapp 原生 tabBar 与 H5 原样渲染，非本端可本地化的
+    // 展示文案）。其余 shared .ts 出现中文照旧全量点名。
+    const TS_DATA_EXCEPTIONS = [
+      /^shared\/nav-config\.ts → \{ key: 'home', label: '首页'/,
+      /^shared\/nav-config\.ts → \{ key: 'dm', label: '消息'/,
+      /^shared\/nav-config\.ts → \{ key: 'notifications', label: '通知'/,
+      /^shared\/nav-config\.ts → \{ key: 'profile', label: '我的'/,
+    ]
     for (const dir of pageDirs) {
       for (const file of collectTs(dir)) {
         // 平台限制：Taro 页面配置是编译期静态对象，navigationBarTitleText 无法在 setup 里调 t()。
@@ -527,7 +543,11 @@ describe('迁移页面闸门（批次 1-5）', () => {
           .map((line) => line.replace(/\s+\/\/.*$/, ''))
           .filter((line) => /[\u4e00-\u9fff]/.test(line) && !line.trim().startsWith('//'))
         if (hardcoded.length > 0) {
-          offenders.push(`${path.relative(v2Root, file).split(path.sep).join('/')} → ${hardcoded[0]!.trim().slice(0, 80)}`)
+          for (const line of hardcoded) {
+            const label = `${path.relative(v2Root, file).split(path.sep).join('/')} → ${line.trim().slice(0, 80)}`
+            if (TS_DATA_EXCEPTIONS.some((re) => re.test(label))) continue
+            offenders.push(label)
+          }
         }
       }
     }
@@ -557,13 +577,20 @@ describe('迁移页面闸门（批次 1-5）', () => {
       const idx = line.indexOf(' // ')
       return idx >= 0 ? line.slice(0, idx) : line
     }
-    // 三条登记例外（均为协议/数据而非展示文案，必须保留中文）：
+    // 登记例外（均为协议/数据而非展示文案，必须保留中文）：
     //  1/2. errand-order 解析服务端中文消息的协议正则 `/已关闭在线接单/`、`/剩余\\s*(\\d+)\\s*次/`
     //  3. listing-publish `CATEGORY_PRESETS` 的中文分类值（作为数据提交/存储，不是文案）
+    //  4/5. errand-order POSTER_RATING_TAGS/RIDER_RATING_TAGS 中文标签词表（V101/P0-1 评价提交载荷，
+    //     服务端逐字校验，同 CATEGORY_PRESETS 口径；四语言界面均回显中文原词）
+    //  6. settings 账号注销的审计 reason 字面量（随 DELETE /auth/account 落 operation audit，
+    //     服务端存储值而非界面文案；本地化会让审计数据随界面语言漂移）
     const EXCEPTIONS = [
       /\/已关闭在线接单\//,
       /剩余\\s\*\(\\d\+\)\\s\*次/,
       /CATEGORY_PRESETS = \['教材教辅'/,
+      /POSTER_RATING_TAGS = \['送得快'/,
+      /RIDER_RATING_TAGS = \['取件方便'/,
+      /deleteAccount\('用户主动在设置页申请注销'\)/,
     ]
     let templateTotal = 0
     let scriptRaw = 0
@@ -585,8 +612,8 @@ describe('迁移页面闸门（批次 1-5）', () => {
     }
     // 模板段零中文（头像首字回退已迁 `mini.tpl.avatar-fallback*`，zh 渲染逐字不变）
     expect(templateTotal, `模板段仍有中文 ${templateTotal} 行：\n${unlisted.slice(0, 5).join('\n')}`).toBe(0)
-    // 脚本代码级：全部命中登记例外（3 行）；其余一律不许残留
-    expect(exceptionHits.length, `脚本登记例外应恰好 3 行，实际 ${exceptionHits.length}`).toBeLessThanOrEqual(3)
+    // 脚本代码级：全部命中登记例外（6 行）；其余一律不许残留
+    expect(exceptionHits.length, `脚本登记例外应恰好 6 行，实际 ${exceptionHits.length}`).toBeLessThanOrEqual(6)
     expect(unlisted, `仍有未登记脚本中文：\n${unlisted.join('\n')}`).toEqual([])
     // 行内注释不算债（口径=去注释行）；原始计数保留信息性上限，防止注释爆炸式增长掩盖回归
     expect(scriptRaw, `.vue 脚本段含注释中文行数 ${scriptRaw} 异常偏多`).toBeLessThanOrEqual(30)

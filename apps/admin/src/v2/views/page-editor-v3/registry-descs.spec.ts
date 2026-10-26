@@ -81,14 +81,14 @@ describe('注册表层 B 描述文本 ↔ i18n 键一致性', () => {
   const expected = collectExpected()
 
   it('分母自检：注册表里确实存在待本地化的描述文本（遍历失效即红）', () => {
-    // 2026-10-17 实跑基数：组件属性说明 164、条目子属性说明 17、动作字段说明 7（合计 188）。
-    // 2026-10-15 曾是 159 / 17 / 7（合计 183）：form-input +3（borderColor/borderWidth/textAlign）、
-    // form-button +2（borderColor/borderWidth）后同步上调。
-    expect(expected.size).toBe(188)
+    // 2026-10-26 form-submit 字段映射面板：form-input/address-picker 的 fieldKey 属性说明 +2、
+    // form-submit 动作字段说明 +2（此前注册表有 description 但 i18n 漏键，门禁据此钉死）。
+    // 实跑基数：组件属性说明 193、条目子属性说明 19、动作字段说明 9（合计 221）。
+    expect(expected.size).toBe(221)
     const byPrefix = (prefix: string) => [...expected.keys()].filter((k) => k.startsWith(prefix)).length
-    expect(byPrefix('propFieldDescs.')).toBe(164)
-    expect(byPrefix('propItemDescs.')).toBe(17)
-    expect(byPrefix('actionFieldDescs.')).toBe(7)
+    expect(byPrefix('propFieldDescs.')).toBe(193)
+    expect(byPrefix('propItemDescs.')).toBe(19)
+    expect(byPrefix('actionFieldDescs.')).toBe(9)
   })
 
   it('每条描述在四语言都有键，且 zh-CN 逐字等于注册表原文', () => {

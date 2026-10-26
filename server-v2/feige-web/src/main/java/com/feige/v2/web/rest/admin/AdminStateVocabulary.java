@@ -139,6 +139,18 @@ public final class AdminStateVocabulary {
      */
     public static final List<String> ORDER_STATE = concat(names(TradeOrderState.values()),
             names(ErrandOrderState.values()));
+
+    /**
+     * 资金流水（{@code AdminFundsLedgerEntry}）三枚格的事实源：分录的来源/方向/槽位都是
+     * money 域枚举在落账时固化的值（money_ledger_entry 对应列），管理端只读不改——
+     * 值域直接挂领域枚举，任何新来源都必须先在 money 域登记才会出现在管理端。
+     */
+    public static final List<String> LEDGER_SOURCE_TYPE = names(
+            com.feige.v2.money.domain.ledger.LedgerSourceType.values());
+    public static final List<String> LEDGER_DIRECTION = names(
+            com.feige.v2.money.domain.ledger.LedgerDirection.values());
+    public static final List<String> LEDGER_SLOT = names(
+            com.feige.v2.money.domain.ledger.LedgerBalanceSlot.values());
     /** 事实源：com.feige.v2.commerce.domain.errand.RiderProfile.State（骑手生命周期，派生态）。 */
     public static final List<String> RIDER_STATE = names(
             com.feige.v2.commerce.domain.errand.RiderProfile.State.values());
@@ -162,6 +174,10 @@ public final class AdminStateVocabulary {
     /** 出处：{@link com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy} 全部枚举。 */
     public static final List<String> SECONDHAND_LISTING_CONTACT_POLICY =
             names(com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.values());
+
+    /** 出处：{@link com.feige.v2.commerce.domain.trade.SecondhandListing.TradeMode} 全部枚举（P2-8 交易方式，可选格）。 */
+    public static final List<String> SECONDHAND_LISTING_TRADE_MODE =
+            names(com.feige.v2.commerce.domain.trade.SecondhandListing.TradeMode.values());
 
     /** 出处：联合派生表里那两枚常量（{@code JooqAdminReadGateway} 的 {@code order} 登记项）。 */
     public static final List<String> ORDER_BIZ_TYPE = List.of("SECONDHAND", "ERRAND");
@@ -347,6 +363,9 @@ public final class AdminStateVocabulary {
      * 翻译表一旦漏一格，原来会走 {@code default -> state} 把库里的词直接透出去（DONE 而不是 SUCCEEDED），
      * 页面拿到一个契约里没有的字符串——登记这一格就是为了让那种穿透当场红。
      */
+    /** 出处：契约 {@code NavItemConfig.badge} 的封闭枚举（V107 底部导航未读红点语义，只有 unread 一格）。 */
+    public static final List<String> NAV_BADGE = List.of("unread");
+
     public static final List<String> EXPORT_JOB_STATE = List.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "EXPIRED");
 
     /** 出处：契约 {@code ErrandAutoCompletionBlockReason} 十一格（逐字同序）。 */
@@ -357,8 +376,11 @@ public final class AdminStateVocabulary {
     /** 出处：契约 {@code ErrandRiskLevel} 四格。 */
     public static final List<String> ERRAND_RISK = List.of("LOW", "MEDIUM", "HIGH", "CRITICAL");
 
-    /** 出处：契约 {@code ErrandFulfillmentConfigView.status} 三格（配置版本链状态）。 */
-    public static final List<String> CONFIG_STATUS = List.of("DRAFT", "PUBLISHED", "SUPERSEDED");
+    /** 出处：契约 {@code ErrandFulfillmentConfigView.status} 四格（配置版本链状态；V98 加 SCHEDULED）。 */
+    public static final List<String> CONFIG_STATUS = List.of("DRAFT", "PUBLISHED", "SUPERSEDED", "SCHEDULED");
+
+    /** 出处：契约 {@code ErrandFulfillmentConfigPayload.currency} 单格（V98 费用区间币种，恒 CNY）。 */
+    public static final List<String> FEE_CURRENCY = List.of("CNY");
 
     /** 出处：契约 {@code ErrandFulfillmentConfigPayload} 证据策略三格（与领域 ErrandEvidenceRequirement 同序）。 */
     public static final List<String> EVIDENCE_REQUIREMENT = List.of("REQUIRED", "OPTIONAL", "DISABLED");
@@ -422,6 +444,36 @@ public final class AdminStateVocabulary {
             com.feige.v2.platform.operation.AdSlot.ACTIVE,
             com.feige.v2.platform.operation.AdSlot.PAUSED);
 
+    /** 出处：V119 渠道保险柜运行时视图——渠道两格（历史 MD5 天阙不经保险柜，不出现在此格）。 */
+    public static final List<String> PAYMENT_CHANNEL_RUNTIME = List.of("WECHAT", "TIANQUE");
+    /** 出处：V119 渠道装配来源两格（部署环境 / 后台保险柜）。 */
+    public static final List<String> PAYMENT_CHANNEL_SOURCE = List.of("ENV", "DB");
+
+    /** 出处：契约 {@code ClientErrorReportType} 四格（V120 客户端错误上报类型白名单，与 client_error_report.error_type CHECK 同源）。 */
+    public static final List<String> CLIENT_ERROR_TYPE =
+            List.of("JS_ERROR", "API_FAILURE", "RENDER_ERROR", "UNHANDLED_REJECTION");
+
+    /** 出处：契约 {@code ClientErrorReportStatus} 两格（V120 OPEN→RESOLVED）。 */
+    public static final List<String> CLIENT_ERROR_STATUS = List.of("OPEN", "RESOLVED");
+
+    /** 出处：{@link com.feige.v2.commerce.domain.support.ArbitrationCase.State} 三格（二手纠纷仲裁案件态）。 */
+    public static final List<String> ARBITRATION_STATE = names(
+            com.feige.v2.commerce.domain.support.ArbitrationCase.State.values());
+    /** 出处：{@link com.feige.v2.commerce.domain.support.ArbitrationCase.Ruling} 五格（仲裁裁决结论）。 */
+    public static final List<String> ARBITRATION_RULING = names(
+            com.feige.v2.commerce.domain.support.ArbitrationCase.Ruling.values());
+
+    /** 出处：契约 {@code AgreementDocKey} 四格（V109 协议/政策文档键；新增键必须同步迁移与 AgreementService.KNOWN_KEYS）。 */
+    public static final List<String> AGREEMENT_DOC_KEY = List.of(
+            com.feige.v2.platform.operation.AgreementDocument.KEY_USER_AGREEMENT,
+            com.feige.v2.platform.operation.AgreementDocument.KEY_PRIVACY_POLICY,
+            com.feige.v2.platform.operation.AgreementDocument.KEY_RIDER_AGREEMENT,
+            com.feige.v2.platform.operation.AgreementDocument.KEY_MEMBERSHIP_AGREEMENT);
+
+    /** 出处：{@link com.feige.v2.platform.operation.AgreementDocument.Status} 三格（V109 文档状态机）。 */
+    public static final List<String> AGREEMENT_STATUS =
+            names(com.feige.v2.platform.operation.AgreementDocument.Status.values());
+
     /**
      * 出参枚举格登记表：键是<b>契约里的行 schema 名 + 属性名</b>，值是那一格的可发值。
      *
@@ -451,6 +503,10 @@ public final class AdminStateVocabulary {
             Map.entry("AdminRoleView.status", ROLE_STATUS),
             Map.entry("AdminOrderRecord.bizType", ORDER_BIZ_TYPE),
             Map.entry("AdminOrderRecord.state", ORDER_STATE),
+            // 资金流水：入款出款全账本（来源/方向/槽位三枚必发格）
+            Map.entry("AdminFundsLedgerEntry.sourceType", LEDGER_SOURCE_TYPE),
+            Map.entry("AdminFundsLedgerEntry.direction", LEDGER_DIRECTION),
+            Map.entry("AdminFundsLedgerEntry.slot", LEDGER_SLOT),
             Map.entry("AdminRiderRow.state", RIDER_STATE),
             Map.entry("AdminRiderRow.qualificationLevel", RIDER_QUALIFICATION),
             Map.entry("Announcement.state", ANNOUNCEMENT),
@@ -468,6 +524,7 @@ public final class AdminStateVocabulary {
             Map.entry("AuditLog.actorRole", ROLE),
             Map.entry("AuditLog.state", AUDIT_STATE),
             Map.entry("AdminStatsOverview.scope", STATS_SCOPE),
+            Map.entry("AdminRetentionReport.scope", STATS_SCOPE),
             Map.entry("StudentVerification.status", VERIFICATION),
             Map.entry("StudentVerification.verificationType", VERIFICATION_TYPE),
             Map.entry("SchoolAccessPolicy.mode", ACCESS_MODE),
@@ -491,6 +548,8 @@ public final class AdminStateVocabulary {
             Map.entry("SecondhandListing.state", SECONDHAND_LISTING_STATE),
             Map.entry("SecondhandListing.conditionLevel", SECONDHAND_LISTING_CONDITION),
             Map.entry("SecondhandListing.contactPolicy", SECONDHAND_LISTING_CONTACT_POLICY),
+            // P2-8 交易方式（可选格，emitOrOmit：历史商品无此口径，省略合法）
+            Map.entry("SecondhandListing.tradeMode", SECONDHAND_LISTING_TRADE_MODE),
             // 二手用户 360° 档案（V45）：认证快照格与最近商品行状态格
             Map.entry("SecondhandUserProfile.verification", VERIFICATION),
             Map.entry("AdminErrandOrderRow.riskLevel", ERRAND_RISK),
@@ -503,6 +562,8 @@ public final class AdminStateVocabulary {
             Map.entry("ErrandFulfillmentConfigView.status", CONFIG_STATUS),
             Map.entry("ErrandFulfillmentConfigPayload.pickupEvidenceReq", EVIDENCE_REQUIREMENT),
             Map.entry("ErrandFulfillmentConfigPayload.deliveryEvidenceReq", EVIDENCE_REQUIREMENT),
+            // V98 费用区间币种（必发格，恒 CNY）
+            Map.entry("ErrandFulfillmentConfigPayload.currency", FEE_CURRENCY),
             // 分层 SLA 救援（6.2）/ 风险误判申诉（6.4）：行视图四枚
             Map.entry("AdminErrandSlaTaskRow.kind", ERRAND_SLA_KIND),
             Map.entry("AdminErrandSlaTaskRow.layer", ERRAND_SLA_LAYER),
@@ -521,7 +582,29 @@ public final class AdminStateVocabulary {
             Map.entry("AdminWithdrawalView.state", WITHDRAWAL_STATE),
             // V85：广告位投放状态（必发格，requireEmitted；契约队列行与动作回执同形，只此一枚键）
             Map.entry("AdminAdSlotRecord.state", AD_SLOT_STATE),
-            Map.entry("ExportJob.state", EXPORT_JOB_STATE));
+            // 治理视角评论列表（2026-10-24）：评论行状态三格（VISIBLE/DELETED/HIDDEN_BY_REPORT）
+            Map.entry("AdminCommentRow.status", COMMENT_STATE),
+            // V107 底部导航：槽位未读红点语义（可选格，emitOrOmit；只有 unread 一格）
+            Map.entry("NavItemConfig.badge", NAV_BADGE),
+            // V109 协议/政策文档：详情行（AgreementDocument）与列表行（AgreementDocumentSummary）
+            // 故意差一格（operator vs updatedBy），但两枚行的 docKey/status 枚举格值域相同。
+            Map.entry("AgreementDocument.docKey", AGREEMENT_DOC_KEY),
+            Map.entry("AgreementDocument.status", AGREEMENT_STATUS),
+            Map.entry("AgreementDocumentSummary.docKey", AGREEMENT_DOC_KEY),
+            Map.entry("AgreementDocumentSummary.status", AGREEMENT_STATUS),
+            Map.entry("ExportJob.state", EXPORT_JOB_STATE),
+            // 二手纠纷仲裁：队列行与裁决回执的状态/结论枚举格
+            Map.entry("DisputeQueueList.state", ARBITRATION_STATE),
+            Map.entry("DisputeRuling.state", ARBITRATION_STATE),
+            Map.entry("DisputeRuling.ruling", ARBITRATION_RULING),
+            // V119 渠道保险柜：运行时行与保存/启停回执（渠道/来源两枚枚举格同域）
+            Map.entry("PaymentChannelRuntimeRow.channel", PAYMENT_CHANNEL_RUNTIME),
+            Map.entry("PaymentChannelRuntimeRow.source", PAYMENT_CHANNEL_SOURCE),
+            Map.entry("PaymentChannelConfigReceipt.channel", PAYMENT_CHANNEL_RUNTIME),
+            Map.entry("PaymentChannelConfigReceipt.source", PAYMENT_CHANNEL_SOURCE),
+            // V120 客户端错误上报：行视图两枚必发格（错误类型 / 处理状态）
+            Map.entry("ClientErrorReport.errorType", CLIENT_ERROR_TYPE),
+            Map.entry("ClientErrorReport.status", CLIENT_ERROR_STATUS));
 
     /**
      * 必发格（契约 {@code required} 里的那几枚）的下发闸：域外的值当场 500 并点名是哪一行。

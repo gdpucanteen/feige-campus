@@ -29,6 +29,23 @@ public final class ForumSettingRegistry {
     public static final String SOCIAL_REVOKE_WINDOW_MINUTES = "social.revokeWindowMinutes";
     public static final String SOCIAL_UNDELIVERED_FLUSH_BATCH = "social.undeliveredFlushBatch";
     public static final String SOCIAL_MAX_FOLDERS_PER_USER = "social.maxFoldersPerUser";
+    /**
+     * 评论/楼中楼发表冷却（秒，2026-10-24 防注水）：同一用户两次发表的最小间隔。
+     * 0 = 不限制。计算含已删行——删评不能洗掉冷却计时。
+     */
+    public static final String SOCIAL_COMMENT_INTERVAL_SECONDS = "social.commentIntervalSeconds";
+    /** 每人每日（UTC 日）评论+回复总量上限（含已删/被折叠行）；0 = 不限制。 */
+    public static final String SOCIAL_COMMENT_DAILY_LIMIT = "social.commentDailyLimit";
+    /**
+     * 评论机审开关（0/1）：发表评论/回复前先过本地敏感词（词表恒可执行）；
+     * 命中即拒（COMMENT_REJECTED），不落库。0 = 关闭（治理走举报/人工）。
+     */
+    public static final String SOCIAL_COMMENT_MACHINE_REVIEW_ENABLED = "social.commentMachineReviewEnabled";
+    /**
+     * 发帖微信机审开关（0/1）：关 = 跳过微信 msg_sec_check（本地敏感词仍生效、命中照转人工）；
+     * 开 = 微信未配置时显式降级进人工队列（V69 语义不变）。
+     */
+    public static final String CONTENT_MACHINE_REVIEW_ENABLED = "content.machineReviewEnabled";
     public static final String REACTION_PUBLIC_KINDS = "reaction.publicKinds";
     public static final String REACTION_PRIMARY_KIND = "reaction.primaryKind";
 
@@ -54,6 +71,14 @@ public final class ForumSettingRegistry {
             new Entry(SOCIAL_REVOKE_WINDOW_MINUTES, "int", 2, 1, 60, false, "私信可撤回窗口（分钟）"),
             new Entry(SOCIAL_UNDELIVERED_FLUSH_BATCH, "int", 50, 1, 500, false, "离线补发单批条数"),
             new Entry(SOCIAL_MAX_FOLDERS_PER_USER, "int", 20, 1, 100, false, "每人收藏夹数量上限"),
+            new Entry(SOCIAL_COMMENT_INTERVAL_SECONDS, "int", 10, 0, 600, false,
+                    "同一用户两次发表评论/回复的最小间隔（秒，0=不限制；含已删行，删评不重置冷却）"),
+            new Entry(SOCIAL_COMMENT_DAILY_LIMIT, "int", 200, 0, 2000, false,
+                    "同一用户每日（UTC 日）评论+回复总量上限（0=不限制；含已删/被折叠行）"),
+            new Entry(SOCIAL_COMMENT_MACHINE_REVIEW_ENABLED, "int", 1, 0, 1, false,
+                    "评论/回复发表前是否先过本地敏感词机审（1=开，命中即拒；0=关，治理走举报/人工）"),
+            new Entry(CONTENT_MACHINE_REVIEW_ENABLED, "int", 1, 0, 1, false,
+                    "发帖微信机审开关（1=开，未配置时显式降级进人工队列；0=关，本地敏感词仍生效）"),
             new Entry(REACTION_PUBLIC_KINDS, "string", "LIKE,AGREE,INSIGHTFUL,FUNNY,SAD", null, null, true,
                     "表态面板可见的档位（CSV，逗号分隔 ReactionKind 名）"),
             new Entry(REACTION_PRIMARY_KIND, "string", "LIKE", null, null, true,

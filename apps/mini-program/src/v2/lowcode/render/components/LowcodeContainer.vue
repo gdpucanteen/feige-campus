@@ -28,6 +28,7 @@ const props = defineProps<{
   borderWidth?: number
   borderColor?: string
   shadow?: boolean
+  minHeight?: number
 }>()
 
 const effectiveDirection = computed(() => props.direction || 'vertical')
@@ -42,6 +43,7 @@ const containerStyle = computed(() => {
     style.border = `${props.borderWidth}rpx solid ${props.borderColor || 'var(--feige-border)'}`
   }
   if (props.shadow) style['box-shadow'] = 'var(--feige-shadow-hover)'
+  if (props.minHeight !== undefined && props.minHeight > 0) style['min-height'] = `${props.minHeight}rpx`
   return style
 })
 </script>

@@ -251,6 +251,40 @@
         >{{ t('mini.tpl.add-option-count', { p1: pollOptionInputs.length, p2: MAX_POLL_OPTIONS }) }}</text>
       </view>
 
+      <!-- 组局专属字段（组局 v1 发布闭环 2026-10-24）：仅 PARTY 类型出现；
+           时间/地点/人数上限随发布固化，发布后不可变（改组局请删帖重发，与契约注释一致）。 -->
+      <view v-if="form.kind === 'PARTY'" class="v2-publish__party">
+        <view class="v2-publish__party-row">
+          <text class="v2-publish__party-label">{{ t('mini.tpl.party-time') }}</text>
+          <view class="v2-publish__party-pickers">
+            <picker mode="date" :value="partyDate" :start="todayIso" @change="onPartyDate">
+              <view class="v2-publish__party-field">{{ partyDate || t('mini.tpl.pick-date') }}</view>
+            </picker>
+            <picker mode="time" :value="partyTime" @change="onPartyTime">
+              <view class="v2-publish__party-field">{{ partyTime || t('mini.tpl.pick-time') }}</view>
+            </picker>
+          </view>
+        </view>
+        <view class="v2-publish__party-row">
+          <text class="v2-publish__party-label">{{ t('mini.tpl.party-location') }}</text>
+          <input
+            v-model="partyLocation"
+            class="v2-publish__party-input"
+            :placeholder="t('mini.tpl.party-location-placeholder')"
+            :maxlength="PARTY_MAX_LOCATION"
+          />
+        </view>
+        <view class="v2-publish__party-row">
+          <text class="v2-publish__party-label">{{ t('mini.tpl.party-capacity') }}</text>
+          <input
+            v-model.number="partyCapacity"
+            class="v2-publish__party-input v2-publish__party-input--num"
+            type="number"
+            :placeholder="t('mini.tpl.party-capacity-placeholder')"
+          />
+        </view>
+      </view>
+
       <!-- 高级选项（F2 任务 1）：匿名、定时这类"修饰项"收在这里。
            投票选项不搬进来——它是 POLL 类型的**内容本体**（必填 2~4 项），藏进抽屉只会让
            必填项变成"找不到"；"回复权限"契约尚无字段，宁可不摆，也不能画一个收不下的开关。 -->
@@ -321,6 +355,7 @@
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { requestSubscribe } from '../../shared/subscribe'
 
 /**
  * V2 平行实现：发帖。
@@ -478,6 +513,11 @@ onMounted(() => {
       excerpt: String(params.replyToExcerpt ?? ''),
     }
   }
+  // 组局发布入口（feed "发布组局"）：路由参数 kind=PARTY 预选组局类型。
+  // 草稿恢复在其后——若草稿本身是 PARTY，草稿优先（用户上次写了一半的组局不丢）。
+  if (params?.kind === 'PARTY') {
+    form.value.kind = 'PARTY'
+  }
   restoreDraft()
   // 五态映射：草稿为空 → empty（待填写）；有草稿 → loading（就绪待发布）
   state.value = form.value.body.trim().length > 0 ? 'loading' : 'empty'
@@ -544,6 +584,8 @@ const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
   { value: 'PHOTO', get label() { return t('mini.enums.data.image') } },
   // 投票（2026-10-06 投票机制重建）：2~4 个固化选项，发布后不可变；选项口径同契约 pollOptions
   { value: 'POLL', get label() { return t('mini.enums.data.poll') } },
+  // 组局（2026-10-24 组局发布闭环）：时间/地点/人数上限随发布固化，服务端 PartyFacts 同口径兜底
+  { value: 'PARTY', get label() { return t('mini.tpl.party') } },
   // 论坛 P1-17 拍板落地：QUESTION/PHOTO 已在 ContentType 扩列（同 POST 的审核/媒体口径）。
 ]
 
@@ -551,6 +593,27 @@ const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
 const MIN_POLL_OPTIONS = 2
 const MAX_POLL_OPTIONS = 4
 const pollOptionInputs = ref<string[]>(['', ''])
+
+// ---------- 组局表单（组局 v1 发布闭环）：契约 PartyFactsInput ----------
+// 与领域 PartyFacts 同口径：partyAt 必须未来；location 1~128 码点；capacity 2~500。
+// 前端先拦一道（与 POLL 选项一致的"本地先校、服务端终审"分层），减少无效请求。
+const PARTY_MIN_CAPACITY = 2
+const PARTY_MAX_CAPACITY = 500
+const PARTY_MAX_LOCATION = 128
+const partyDate = ref('')
+const partyTime = ref('')
+const partyLocation = ref('')
+const partyCapacity = ref<number>(10)
+const partyAt = computed<Date | null>(() => {
+  if (!partyDate.value || !partyTime.value) return null
+  const [y, m, d] = partyDate.value.split('-').map(Number)
+  const [hh, mm] = partyTime.value.split(':').map(Number)
+  const at = new Date(y, m - 1, d, hh, mm)
+  return Number.isNaN(at.getTime()) ? null : at
+})
+
+function onPartyDate(e: { detail: { value: string } }): void { partyDate.value = e.detail.value }
+function onPartyTime(e: { detail: { value: string } }): void { partyTime.value = e.detail.value }
 
 function addPollOption(): void {
   if (pollOptionInputs.value.length >= MAX_POLL_OPTIONS) return
@@ -603,7 +666,6 @@ watch(() => form.value.body, (body) => {
 function canAttachMediaForKind(kind: ContentKind): boolean {
   return kind === 'POST' || kind === 'QUESTION' || kind === 'PHOTO'
 }
-
 const canAttachMedia = computed(() => canAttachMediaForKind(form.value.kind))
 const mediaUploading = computed(() => mediaItems.value.some((item) => item.status === 'uploading'))
 
@@ -993,6 +1055,21 @@ function validate(): string {
     }
     if (new Set(options).size !== options.length) return t('mini.tpl.poll-options-must-be-unique')
   }
+  // 组局本地校验（2026-10-24 组局发布闭环）：与契约 PartyFactsInput 同口径——
+  // 时间必须未来（服务端时钟终审）、地点非空、capacity 在 2~500。
+  if (form.value.kind === 'PARTY') {
+    if (!partyAt.value) return t('mini.tpl.party-time-required')
+    if (partyAt.value.getTime() <= Date.now()) return t('mini.tpl.party-time-must-be-future')
+    const location = partyLocation.value.trim()
+    if (!location) return t('mini.tpl.party-location-required')
+    if ([...location].length > PARTY_MAX_LOCATION) {
+      return t('mini.tpl.party-location-too-long', { p1: PARTY_MAX_LOCATION })
+    }
+    const capacity = Number(partyCapacity.value)
+    if (!Number.isFinite(capacity) || capacity < PARTY_MIN_CAPACITY || capacity > PARTY_MAX_CAPACITY) {
+      return t('mini.tpl.party-capacity-range', { p1: PARTY_MIN_CAPACITY, p2: PARTY_MAX_CAPACITY })
+    }
+  }
   return ''
 }
 
@@ -1109,6 +1186,15 @@ async function handlePublish(): Promise<void> {
     if (form.value.kind === 'POLL') {
       payload.pollOptions = pollOptionInputs.value.map((option) => option.trim()).filter(Boolean)
     }
+    // 组局事实（PARTY 专属）：validate() 已校验时间未来/地点非空/capacity 范围；
+    // 只在 PARTY 时携带，非 PARTY 带 party 会被服务端 400。
+    if (form.value.kind === 'PARTY' && partyAt.value) {
+      payload.party = {
+        partyAt: partyAt.value.toISOString(),
+        location: partyLocation.value.trim(),
+        capacity: Number(partyCapacity.value),
+      }
+    }
 
     // 幂等键跨重试复用（论坛 P1-21）：弱网下请求超时但服务端已落库时，"重试发布"若换新键
     // 会被当成新命令，产生重复帖子。口径：同一份载荷重试必须带同一个键（服务端按首次结果
@@ -1136,6 +1222,8 @@ async function handlePublish(): Promise<void> {
       void Taro.showToast({ title: t('mini.tpl.scheduled-for-p1-auto-publishes-after-approval', { p1: (scheduledAtText.value) }), icon: 'none', duration: 2000 })
     } else {
       void Taro.showToast({ title: t('mini.common.published'), icon: 'success', duration: 1500 })
+      // 发布成功后静默请求"评论回复提醒"订阅授权（一次性，拒绝/失败不阻塞）
+      void requestSubscribe(['SOCIAL_COMMENT'])
     }
     leaveComposer()
   } catch (cause) {
@@ -1179,6 +1267,11 @@ function resetForAnother(): void {
   pollOptionInputs.value = ['', '']
   scheduledAt.value = null
   threadRootId.value = ''
+  // 组局字段一并复位（与投票/定时同口径：放弃草稿 = 整份发布意图清空）
+  partyDate.value = ''
+  partyTime.value = ''
+  partyLocation.value = ''
+  partyCapacity.value = 10
   // 正文草稿同样要删：本函数是「取消/放弃」的唯一出口（空内容离开、放弃草稿），
   // 漏删 DRAFT_KEY 的话用户点了"放弃"，下次进页面草稿还在——按钮成了骗人的。
   draftStore.clearDraft()
@@ -1204,6 +1297,11 @@ function clearRestoredDraft(): void {
   pollOptionInputs.value = ['', '']
   scheduledAt.value = null
   threadRootId.value = ''
+  // 组局字段一并复位
+  partyDate.value = ''
+  partyTime.value = ''
+  partyLocation.value = ''
+  partyCapacity.value = 10
   draftRestored.value = false
   // 复位动作自身会触发防抖 watch（微任务），同步掐不到——等下一个 tick 再掐，
   // 否则刚清掉的草稿会被"清空表单"这件事自己写回去。
@@ -1305,6 +1403,14 @@ defineExpose({
   scheduledAt,
   threadRootId,
   MAX_TOPIC_COUNT,
+  // 组局发布闭环（2026-10-24）：用例直接驱动组局字段与构造载荷
+  partyDate,
+  partyTime,
+  partyLocation,
+  partyCapacity,
+  partyAt,
+  PARTY_MIN_CAPACITY,
+  PARTY_MAX_CAPACITY,
   // F2 任务 4：离开三选一（用例要断言"保留"与"放弃"走的是不同分支）
   cancelCompose,
   leaveSheetVisible,
@@ -1514,6 +1620,28 @@ defineExpose({
   }
   &__poll-remove { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__poll-add { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  /* ── 组局专属字段（组局 v1 发布闭环）：与投票块同口径的浅底行 ── */
+  &__party {
+    display: flex; flex-direction: column; gap: 20rpx;
+    padding: 24rpx 8rpx 0;
+  }
+  &__party-row { display: flex; align-items: center; gap: 16rpx; }
+  &__party-label {
+    flex-shrink: 0; width: 140rpx;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+  }
+  &__party-pickers { display: flex; gap: 16rpx; flex: 1; }
+  &__party-field {
+    height: 76rpx; line-height: 76rpx; padding: 0 24rpx;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+  }
+  &__party-input {
+    flex: 1; height: 76rpx; padding: 0 24rpx;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+  }
+  &__party-input--num { max-width: 200rpx; }
   &__tool { display: inline-flex; align-items: center; gap: 12rpx; }
   &__tool--disabled { opacity: 0.45; }
   &__tool-icon { width: 40rpx; height: 40rpx; }

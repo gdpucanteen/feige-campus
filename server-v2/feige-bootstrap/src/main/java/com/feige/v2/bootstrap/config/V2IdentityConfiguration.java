@@ -326,6 +326,62 @@ public class V2IdentityConfiguration {
         return new com.feige.v2.infrastructure.db.identity.JooqWechatBindingRepository(dsl);
     }
 
+    /**
+     * 用户成长体系（V111）：积分 / 积分流水 / 信用分 / 每日签到。
+     *
+     * <p>仓储跨表写（汇总 upsert + 流水追加）由 {@link UnitOfWork} 包成单事务；
+     * {@link com.feige.v2.identity.application.GrowthApplicationService} 同时暴露给
+     * C 端 {@code /api/v2/me/*} 与内容/订单业务点的积分/信用分接线。
+     */
+    @Bean
+    com.feige.v2.identity.port.GrowthRepository growthRepository(DSLContext dsl, UnitOfWork unitOfWork) {
+        return new com.feige.v2.infrastructure.db.identity.JooqGrowthRepository(dsl, unitOfWork);
+    }
+
+    @Bean
+    com.feige.v2.identity.application.GrowthApplicationService growthApplicationService(
+            com.feige.v2.identity.port.GrowthRepository growthRepository) {
+        return new com.feige.v2.identity.application.GrowthApplicationService(growthRepository);
+    }
+
+    /**
+     * 跨模块成长体系接线端口：内容/社交/订单模块不直接依赖 feige-identity。
+     *
+     * <p>适配器把字符串 reason 解析成 {@code PointReason} 枚举并委派给
+     * {@link com.feige.v2.identity.application.GrowthApplicationService}。所有 {@link RuntimeException}
+     * 在这里吞掉——积分是主业务的附属动作，失败绝不回滚发帖/评论/下单/完结主事务；
+     * 解析失败（枚举名漂移）也只丢一条积分，不影响主业务回执。
+     *
+     * <p>注：原 {@code adjustCredit}（信用分）随 V115 整体下线，本适配器只保留积分接线。
+     */
+    @Bean
+    com.feige.v2.kernel.growth.GrowthEventPort growthEventPort(
+            com.feige.v2.identity.application.GrowthApplicationService growth) {
+        return new com.feige.v2.kernel.growth.GrowthEventPort() {
+            @Override
+            public void awardPoints(com.feige.v2.kernel.id.PublicId accountId, String reason, String refType) {
+                try {
+                    growth.awardPoints(accountId,
+                            com.feige.v2.identity.application.GrowthApplicationService.PointReason.valueOf(reason),
+                            refType);
+                } catch (RuntimeException ignored) {
+                    // 积分失败不影响主业务：吞掉。
+                }
+            }
+        };
+    }
+
+    /**
+     * 付款人渠道标识查询（微信 openid）：资金下单入口（充值/二手/跑腿/会员）解析
+     * {@code payment_order.payer_channel_id} 的唯一出口。独立于微信登录通道装配——
+     * 支付需要 openid 与"无感登录是否启用"无关。
+     */
+    @Bean
+    com.feige.v2.identity.application.WechatPayerQueryService wechatPayerQueryService(
+            com.feige.v2.identity.port.WechatBindingRepository bindings) {
+        return new com.feige.v2.identity.application.WechatPayerQueryService(bindings);
+    }
+
     @Bean
     IdentityApplicationService identityApplicationService(IdentityConfiguration.IdentityServices services,
                                                           com.feige.v2.identity.port.WechatGateway wechatGateway,

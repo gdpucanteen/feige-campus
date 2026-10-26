@@ -46,8 +46,8 @@
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.secondhandProfile.auditedAtLabel')">{{ profile.auditedAt }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.secondhandProfile.creditScoreLabel')">
-            {{ profile.credit.sufficientData ? profile.credit.score : t('admin.v2.secondhandProfile.creditInsufficient') }}
+          <el-descriptions-item :label="t('admin.v2.secondhandProfile.ratingLabel')">
+            {{ ratingText }}
           </el-descriptions-item>
         </el-descriptions>
 
@@ -170,7 +170,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getSecondhandUserProfile, lookupSecondhandUserByPhone } from '@/v2/api/admin'
 import type { SecondhandUserProfile } from '@/v2/api/admin'
@@ -184,6 +184,21 @@ import {
 } from '@/v2/views/shared/format'
 
 const { t } = useI18n()
+
+/**
+ * 好评率投影（TODO(backend)）：SecondhandUserProfile.credit（信用分）随 user_credit 表下线，
+ * 契约正在换成好评率聚合（对齐 RatingView：positiveCount/totalCount/rate）。生成契约未更新前做防御性读取：
+ * 无评价显示"暂无评价"。
+ */
+const ratingText = computed(() => {
+  const raw = profile.value as unknown as { credit?: Record<string, unknown>; rating?: Record<string, unknown> } | null
+  const source = raw?.rating ?? raw?.credit
+  if (!source) return t('admin.v2.growth.noRating')
+  const total = typeof source.totalCount === 'number' ? source.totalCount : 0
+  if (total <= 0) return t('admin.v2.growth.noRating')
+  const rate = typeof source.rate === 'number' ? Math.round(source.rate) : 0
+  return t('admin.v2.growth.ratingValue', { rate, n: total })
+})
 
 /**
  * 档案视图里直接摊给运营看的英文枚举，集中映射成中文。

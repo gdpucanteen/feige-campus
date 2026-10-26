@@ -23,6 +23,7 @@ type ErrandDetail = Schemas['AdminErrandOrderDetail']
 const mockAdminApi = {
   listAdminErrandOrders: vi.fn(),
   getAdminErrandOrder: vi.fn(),
+  getAdminErrandOrderRating: vi.fn(),
   resetErrandReceiptCode: vi.fn(),
   viewAdminErrandContact: vi.fn(),
   listErrandRescueQueue: vi.fn(),
@@ -129,6 +130,7 @@ beforeEach(() => {
   mockAdminApi.listAdminErrandOrders.mockResolvedValue(pageBody([row()]))
   mockAdminApi.listErrandRescueQueue.mockResolvedValue(pageBody([]))
   mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail())
+  mockAdminApi.getAdminErrandOrderRating.mockResolvedValue([])
   mockAdminApi.resetErrandReceiptCode.mockResolvedValue({
     receiptId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00aa',
     action: 'RECEIPT_CODE_RESET',

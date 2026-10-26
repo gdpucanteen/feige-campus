@@ -463,6 +463,44 @@ public abstract class V2EndToEndFixture {
     }
 
     /**
+     * 注册 + 微信绑定 + 登录：JSAPI 收银台下单必须带付款人 openid（V104 payer_channel_id），
+     * 未绑定会在渠道外呼前被 503 拒绝。充值/支付类 E2E 必须建在"已绑定微信"的用户上，
+     * 否则测到的是"没有付款人"这条前置拒绝，而不是资金链路本身。
+     */
+    protected Session registerAndLoginWithWechatPayer(long schoolId) {
+        String phone = newPhone();
+        String accountId = register(phone, schoolId).path("accountId").asText();
+        jdbc.update("INSERT INTO wechat_binding (id, tenant_id, account_id, openid, created_at) "
+                        + "VALUES (?, ?, ?, ?, NOW(6))",
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.randomUUID()), schoolId,
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(accountId)),
+                "e2e-openid-" + accountId);
+        return login(phone, schoolId);
+    }
+
+    /**
+     * 关闭评论防注水三键（冷却间隔/每日上限）——走管理端真实保存链路，缓存同步失效。
+     *
+     * <p>并发/往返用例测的是行数与线程计数，不是限流策略；不关会把"被 429 拦下"误读成并发缺陷。
+     */
+    protected void disableCommentFloodGatesForTest() {
+        Session admin = registerAndLoginAdmin(SCHOOL_A);
+        Response current = admin.get("/api/v2/admin/forum/settings");
+        if (!current.ok()) {
+            throw new IllegalStateException("读取论坛设置失败: " + current.status() + " " + current.body());
+        }
+        Response saved = admin.put("/api/v2/admin/forum/settings", body()
+                .put("expectedVersion", current.body().path("version").asLong())
+                .put("reason", "E2E 台架：关闭评论防注水，聚焦并发/往返判据")
+                .set("overrides", body()
+                        .put("social.commentIntervalSeconds", 0)
+                        .put("social.commentDailyLimit", 0)));
+        if (saved.status() != 200) {
+            throw new IllegalStateException("关闭评论防注水失败: " + saved.status() + " " + saved.body());
+        }
+    }
+
+    /**
      * 注册一个**本校管理员**并登录——V2 的 E2E 里拿到管理端身份的唯一真路。
      *
      * <p>为什么不能"签一个带 admin 角色的 JWT"：角色不是 claim 说了算，

@@ -1,0 +1,158 @@
+{
+  "total": {
+    "files": 2206,
+    "lines": 496215,
+    "citedFiles": 78,
+    "citedLines": 43952,
+    "hitFiles": 497
+  },
+  "byModule": {
+    ".github": {
+      "files": 6,
+      "lines": 913,
+      "citedFiles": 1,
+      "citedLines": 409,
+      "hitFiles": 0
+    },
+    "apps/admin": {
+      "files": 147,
+      "lines": 50680,
+      "citedFiles": 7,
+      "citedLines": 3253,
+      "hitFiles": 28
+    },
+    "apps/mini-program": {
+      "files": 253,
+      "lines": 65364,
+      "citedFiles": 13,
+      "citedLines": 8814,
+      "hitFiles": 36
+    },
+    "docker-v2": {
+      "files": 17,
+      "lines": 2937,
+      "citedFiles": 2,
+      "citedLines": 1327,
+      "hitFiles": 2
+    },
+    "k8s-v2": {
+      "files": 21,
+      "lines": 1062,
+      "citedFiles": 6,
+      "citedLines": 462,
+      "hitFiles": 6
+    },
+    "packages/api-contract": {
+      "files": 34,
+      "lines": 45191,
+      "citedFiles": 1,
+      "citedLines": 13531,
+      "hitFiles": 0
+    },
+    "packages/api-core": {
+      "files": 5,
+      "lines": 515,
+      "citedFiles": 0,
+      "citedLines": 0,
+      "hitFiles": 1
+    },
+    "packages/i18n": {
+      "files": 64,
+      "lines": 52285,
+      "citedFiles": 0,
+      "citedLines": 0,
+      "hitFiles": 1
+    },
+    "packages/ui": {
+      "files": 12,
+      "lines": 1086,
+      "citedFiles": 2,
+      "citedLines": 287,
+      "hitFiles": 2
+    },
+    "scripts/v2": {
+      "files": 44,
+      "lines": 17378,
+      "citedFiles": 2,
+      "citedLines": 1080,
+      "hitFiles": 5
+    },
+    "server-v2/feige-bootstrap": {
+      "files": 364,
+      "lines": 41399,
+      "citedFiles": 2,
+      "citedLines": 197,
+      "hitFiles": 51
+    },
+    "server-v2/feige-commerce": {
+      "files": 172,
+      "lines": 31086,
+      "citedFiles": 4,
+      "citedLines": 2559,
+      "hitFiles": 42
+    },
+    "server-v2/feige-content": {
+      "files": 80,
+      "lines": 10132,
+      "citedFiles": 2,
+      "citedLines": 1018,
+      "hitFiles": 7
+    },
+    "server-v2/feige-contracts": {
+      "files": 15,
+      "lines": 937,
+      "citedFiles": 4,
+      "citedLines": 235,
+      "hitFiles": 0
+    },
+    "server-v2/feige-identity": {
+      "files": 111,
+      "lines": 14379,
+      "citedFiles": 4,
+      "citedLines": 2321,
+      "hitFiles": 16
+    },
+    "server-v2/feige-infrastructure": {
+      "files": 355,
+      "lines": 64116,
+      "citedFiles": 6,
+      "citedLines": 1259,
+      "hitFiles": 115
+    },
+    "server-v2/feige-kernel": {
+      "files": 14,
+      "lines": 1190,
+      "citedFiles": 3,
+      "citedLines": 320,
+      "hitFiles": 2
+    },
+    "server-v2/feige-money": {
+      "files": 83,
+      "lines": 13325,
+      "citedFiles": 6,
+      "citedLines": 2004,
+      "hitFiles": 11
+    },
+    "server-v2/feige-platform": {
+      "files": 141,
+      "lines": 25522,
+      "citedFiles": 3,
+      "citedLines": 682,
+      "hitFiles": 27
+    },
+    "server-v2/feige-social": {
+      "files": 79,
+      "lines": 10479,
+      "citedFiles": 1,
+      "citedLines": 537,
+      "hitFiles": 13
+    },
+    "server-v2/feige-web": {
+      "files": 189,
+      "lines": 46239,
+      "citedFiles": 9,
+      "citedLines": 3657,
+      "hitFiles": 132
+    }
+  }
+}

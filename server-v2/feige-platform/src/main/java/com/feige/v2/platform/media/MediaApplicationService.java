@@ -414,6 +414,9 @@ public final class MediaApplicationService {
         // 直传与代理上传都以此为最终闸门：真实字节过宽高体检（CT-D3）
         MediaImageInspector.requireWithinLimits(sniffed, payload,
                 policy.maxImagePixels(), policy.maxImageDimension());
+        // 配额以“已完成上传的字节”为准：PENDING_UPLOAD 不占额度（见 JooqMediaObjectRepository），
+        // 因此必须在完成时按真实字节再判一次；否则并发空登记可绕过 prepare 阶段的额度检查。
+        enforceQuota(object.tenantId(), object.ownerId(), object.byteSize());
 
         // 隐私闸门：公开可见图（发帖/头像）入库前剥离元数据（JPEG EXIF、PNG eXIf/XMP、WebP EXIF/XMP）。
         // 证件类用途（VERIFICATION_PROOF）stripExif=false，保留原件供审核。

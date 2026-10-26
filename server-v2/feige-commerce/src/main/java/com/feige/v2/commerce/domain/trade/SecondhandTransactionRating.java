@@ -21,6 +21,8 @@ public record SecondhandTransactionRating(
         Instant createdAt) {
 
     public static final int COMMENT_MAX_LENGTH = 500;
+    /** 好评阈值：综合 score >= 此值记好评（百分制及格即满意）。与 V115 回填口径一致。 */
+    public static final int POSITIVE_SCORE_THRESHOLD = 60;
 
     public SecondhandTransactionRating {
         Objects.requireNonNull(ratingId, "ratingId");
@@ -59,5 +61,10 @@ public record SecondhandTransactionRating(
     /** BUYER 表示买家给卖家评价；SELLER 表示卖家给买家评价。 */
     public enum RatedSide {
         BUYER, SELLER
+    }
+
+    /** 好评/差评派生口径：综合分落在好评阈值及以上即好评（写库 is_positive 列与好评率聚合共用此口径）。 */
+    public boolean isPositive() {
+        return score >= POSITIVE_SCORE_THRESHOLD;
     }
 }

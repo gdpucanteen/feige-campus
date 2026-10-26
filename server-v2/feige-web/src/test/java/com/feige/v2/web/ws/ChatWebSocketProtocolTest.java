@@ -84,6 +84,10 @@ class ChatWebSocketProtocolTest {
     private ConversationListingLinkPort listingLinks;
     @SuppressWarnings("unchecked")
     private final ObjectProvider<ChatSessionGateway> gateway = mock(ObjectProvider.class);
+    /** 全局限流器桩（R-1）：单副本语义 = 未装配（getIfAvailable 返回 null）。 */
+    @SuppressWarnings("unchecked")
+    private final ObjectProvider<com.feige.v2.social.port.ChatConnectionLimiter> connectionLimiter =
+            mock(ObjectProvider.class);
     private final JsonMapper mapper = new JsonMapper();
     private ChatWebSocketHandler handler;
 
@@ -100,7 +104,7 @@ class ChatWebSocketProtocolTest {
                         STUDENT, TENANT, VerificationStatus.VERIFIED, TENANT, SchoolAccessPolicyMode.OFF,
                         7L, null));
         handler = new ChatWebSocketHandler(messages, profiles, secondhandPolicy, secondhandListings,
-                listingLinks, gateway,
+                listingLinks, gateway, connectionLimiter,
                 new com.feige.v2.web.config.V2RealtimeJson(mapper));
     }
 
@@ -425,6 +429,21 @@ class ChatWebSocketProtocolTest {
         assertThat(session.sent).hasSize(2);
         assertThat(read(session.sent.get(0)).get("type").asText()).isEqualTo("chat.error");
         assertThat(read(session.sent.get(1)).get("type").asText()).isEqualTo("chat.error");
+    }
+
+    @Test
+    @DisplayName("body 超 2000 码点：chat.error（VALIDATION_FAILED）不进应用层——帧面与领域同口径（2026-10-24 P1-6）")
+    void bodyAbove2000CodepointsRejectedAtFrameLevel() {
+        TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
+
+        frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + PublicId.random()
+                + "\",\"clientMessageId\":\"" + PublicId.random() + "\",\"body\":\"" + "汉".repeat(2_001) + "\"}");
+
+        assertThat(session.closedWith).isNull();
+        JsonNode error = read(session.sent.get(0));
+        assertThat(error.get("type").asText()).isEqualTo("chat.error");
+        assertThat(error.get("code").asText()).isEqualTo("VALIDATION_FAILED");
+        verify(messages, never()).sendIn(any(), any(), any(), any());
     }
 
     @Test

@@ -57,6 +57,34 @@ public final class TopicQueryService {
     public record TopicCreateResult(TopicQueryPort.TopicSummary topic, boolean created) {
     }
 
+    /**
+     * 管理端话题改名（2026-10-24 话题治理）：命名归一与创建同源（trim/1~64 字）。
+     * 话题不存在或已停用 404；同名 ACTIVE 已存在由端口实现转 409。
+     */
+    public TopicQueryPort.TopicSummary renameTopic(long tenantId, PublicId topicId, String rawName) {
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty() || name.codePointCount(0, name.length()) > 64) {
+            throw ErrorCode.VALIDATION_FAILED.of("话题名必须为 1~64 字");
+        }
+        if (topics.findActiveByName(tenantId, name)
+                .map(existing -> existing.id().equals(topicId))
+                .orElse(false)) {
+            // 改成自己的现名：幂等空操作，直接返回，不惊动唯一键。
+            return topics.findActive(tenantId, topicId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("话题不存在: " + topicId.value()));
+        }
+        return topics.renameActive(tenantId, topicId, name)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("话题不存在: " + topicId.value()));
+    }
+
+    /**
+     * 管理端话题停用（软删除）：置 ARCHIVED 后全部读路径立即不可见（广场/详情 404/发布可选集）。
+     * 幂等：重复停用返回 false，调用方按"已是停用状态"回告。
+     */
+    public boolean archiveTopic(long tenantId, PublicId topicId) {
+        return topics.archiveActive(tenantId, Objects.requireNonNull(topicId, "topicId"));
+    }
+
     /** 话题详情：不存在或非 ACTIVE 统一 404，不区分两种缺失。 */
     public TopicQueryPort.TopicSummary topicDetail(long tenantId, PublicId topicId) {
         return topics.findActive(tenantId, Objects.requireNonNull(topicId, "topicId"))

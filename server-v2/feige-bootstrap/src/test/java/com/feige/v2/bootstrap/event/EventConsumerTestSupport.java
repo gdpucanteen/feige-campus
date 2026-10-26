@@ -133,6 +133,17 @@ final class EventConsumerTestSupport {
         }
 
         @Override
+        public com.feige.v2.platform.port.NotificationPreferenceGateway.UserNotificationSettings userSettingsOf(PublicId accountId) {
+            return com.feige.v2.platform.port.NotificationPreferenceGateway.UserNotificationSettings.allOn();
+        }
+
+        @Override
+        public void upsertUserSettings(PublicId accountId,
+                                       com.feige.v2.platform.port.NotificationPreferenceGateway.UserNotificationSettings settings) {
+            // event consumer 测试不关心用户设置页的写入
+        }
+
+        @Override
         public Optional<String> pushToken(PublicId accountId) {
             return Optional.of("token-" + accountId.value());
         }

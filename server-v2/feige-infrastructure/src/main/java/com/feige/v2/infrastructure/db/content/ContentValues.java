@@ -203,6 +203,16 @@ final class ContentValues {
     record PinnedCursor(boolean pinned, PublicId id) {
     }
 
+    /**
+     * 热门流的复合 keyset 游标负载：{@code (score, id)}。
+     *
+     * <p>热门流按 {@code hot_score DESC, id DESC} 排序，keyset 必须同时携带本页末行的分数——
+     * 只带 id 会在同分邻接页之间重复或漏读。score 是 SQL 实时计算的非负整数分，payload =
+     * {@code base64url("{score}:{uuid}")}，与 pinned 游标同构。
+     */
+    record HotCursor(long score, PublicId id) {
+    }
+
     /** 编码复合游标（pinned 布尔 + 行 id），格式与单键游标同构，仅负载多一位 pinned。 */
     static String encodePinnedCursor(long tenantId, ContentListQuery.Scope scope, boolean pinned,
                                     PublicId lastId) {
@@ -253,6 +263,54 @@ final class ContentValues {
             throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
         }
         return new PinnedCursor(pinned, PublicId.parse(uuid));
+    }
+
+    /** 编码热门流复合游标（热度分 + 行 id），格式与 pinned 游标同构，仅负载首段为十进制分数。 */
+    static String encodeHotCursor(long tenantId, ContentListQuery.Scope scope, long score, PublicId lastId) {
+        Objects.requireNonNull(lastId, "lastId");
+        String payload = score + CURSOR_FIELD_SEPARATOR + lastId.value();
+        String encoded = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return CURSOR_VERSION + CURSOR_FIELD_SEPARATOR
+                + streamKeyOf(tenantId, scope) + CURSOR_FIELD_SEPARATOR + encoded;
+    }
+
+    /** 解码热门流复合游标；维度不符或负载畸形一律按"从第一页重新加载"拒绝。 */
+    static HotCursor decodeHotCursor(String cursor, long expectedTenantId,
+                                     ContentListQuery.Scope expectedScope) {
+        Objects.requireNonNull(cursor, "cursor");
+        String expectedStreamKey = streamKeyOf(expectedTenantId, expectedScope);
+        int first = cursor.indexOf(CURSOR_FIELD_SEPARATOR);
+        int last = cursor.lastIndexOf(CURSOR_FIELD_SEPARATOR);
+        boolean wellFormed = first > 0 && last > first + 1
+                && cursor.substring(0, first).equals(CURSOR_VERSION)
+                && cursor.substring(first + 1, last).equals(expectedStreamKey)
+                && last < cursor.length() - 1;
+        if (!wellFormed) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标与当前查询不匹配，请从第一页重新加载");
+        }
+        String payload;
+        try {
+            payload = new String(Base64.getUrlDecoder().decode(cursor.substring(last + 1)),
+                    java.nio.charset.StandardCharsets.US_ASCII);
+        } catch (IllegalArgumentException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标编码非法");
+        }
+        int sep = payload.indexOf(CURSOR_FIELD_SEPARATOR);
+        if (sep <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
+        }
+        long score;
+        try {
+            score = Long.parseLong(payload.substring(0, sep));
+        } catch (NumberFormatException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
+        }
+        String uuid = payload.substring(sep + 1);
+        if (!PublicId.isValid(uuid)) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
+        }
+        return new HotCursor(score, PublicId.parse(uuid));
     }
 
     /**

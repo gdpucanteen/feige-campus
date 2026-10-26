@@ -176,7 +176,7 @@ class PaymentCallbackControllerTest {
     // ------------------------------------------------------------------ 天阙历史协议入口
 
     @Test
-    @DisplayName("天阙受理成功回 200 SUCCESS；原始报文与头原样到端口，且绝不进微信应用服务")
+    @DisplayName("天阙受理成功回协议应答 {code:success,msg:成功}；原始报文与头原样到端口，且绝不进微信应用服务")
     void tianqueCallbackRoutesToDedicatedPort() throws Exception {
         PaymentCallbackController.TianqueCallbackHandler handler =
                 mock(PaymentCallbackController.TianqueCallbackHandler.class);
@@ -192,8 +192,9 @@ class PaymentCallbackControllerTest {
                         .header("Tq-Notify-Id", "tq-20260301-0001")
                         .header("X-Feige-Trace-Id", "4bf92f3577b34da6a3ce929d0e0e4736"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value("SUCCESS"))
-                .andExpect(jsonPath("$.message").value("PAID"));
+                // 天阙协议钉死小写 success + 字段名 msg（PaaS 文档；旧 SUCCESS/message 是微信侧形状）
+                .andExpect(jsonPath("$.code").value("success"))
+                .andExpect(jsonPath("$.msg").value("成功"));
 
         ArgumentCaptor<Map<String, String>> headers = ArgumentCaptor.forClass(Map.class);
         ArgumentCaptor<String> raw = ArgumentCaptor.forClass(String.class);
@@ -206,7 +207,7 @@ class PaymentCallbackControllerTest {
     }
 
     @Test
-    @DisplayName("天阙重复通知同样 200 SUCCESS/DUPLICATE：判重由复用的 Inbox 完成")
+    @DisplayName("天阙重复通知同样 200 协议应答（业务结论对渠道无差别）：判重由复用的 Inbox 完成")
     void tianqueDuplicateStillAnswersSuccess() throws Exception {
         PaymentCallbackController.TianqueCallbackHandler handler =
                 mock(PaymentCallbackController.TianqueCallbackHandler.class);
@@ -218,8 +219,8 @@ class PaymentCallbackControllerTest {
                         .contentType("application/json")
                         .content(TIANQUE_BODY))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value("SUCCESS"))
-                .andExpect(jsonPath("$.message").value("DUPLICATE"));
+                .andExpect(jsonPath("$.code").value("success"))
+                .andExpect(jsonPath("$.msg").value("成功"));
     }
 
     @Test

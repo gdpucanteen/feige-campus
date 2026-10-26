@@ -147,6 +147,16 @@ public final class ContentApplicationService {
         this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
     }
 
+    // 可选（成长体系积分接线 2026-10-25）：默认 noop，纯内容单测环境零感知；
+    // bootstrap 在装配期注入吞异常适配器。发帖成功 +5 在 publishInTx 成功路径追加，失败不回滚发布。
+    private volatile com.feige.v2.kernel.growth.GrowthEventPort growth =
+            com.feige.v2.kernel.growth.GrowthEventPort.NOOP;
+
+    /** 成长体系接线端口：装配期由 bootstrap 注入。 */
+    public void setGrowthEventPort(com.feige.v2.kernel.growth.GrowthEventPort growth) {
+        this.growth = growth == null ? com.feige.v2.kernel.growth.GrowthEventPort.NOOP : growth;
+    }
+
     /**
      * 机审系统操作者：机审通过时以 AUTO_MODEL 证据落 APPROVED 审核行，
      * 与定时发布的系统操作者同一哨兵形态——只出现在事实行里，不参与访问判定。
@@ -301,6 +311,11 @@ public final class ContentApplicationService {
                 return com.feige.v2.content.port.ContentSecurityScanPort.ScanResult.risky("local-sensitive-word");
             }
         }
+        // 微信机审开关（2026-10-24 设置中心 content.machineReviewEnabled）：0 = 管理员显式关闭
+        // 微信扫描（本地敏感词在上面已扫、命中照转人工）。默认 1 = V69 语义不变。
+        if (settings.get().machineReviewEnabled() != 1) {
+            return null;
+        }
         com.feige.v2.content.port.ContentSecurityScanPort port = this.securityScan;
         if (port == null || !port.available()) {
             return null;
@@ -393,6 +408,11 @@ public final class ContentApplicationService {
                     false);
             alertIfHumanReview(content);
             metrics.contentPublish("success");
+            // 成长体系：发帖成功 +5。只对普通 POST 计（转发/投票/组局/失物招领不计积分）；
+            // 重放在 replayOf 早退，不会重复加分。积分写在同一事务内，失败由适配器吞掉。
+            if (cmd.type() == ContentType.POST) {
+                growth.awardPoints(ctx.actorId(), "POST", "content:" + contentId.value());
+            }
             return resultOf(content, policy.policyVersion(), false);
         } catch (RuntimeException ex) {
             idempotency.abandon(scope);
@@ -578,6 +598,11 @@ public final class ContentApplicationService {
             if (localHit.isPresent()) {
                 return com.feige.v2.content.port.ContentSecurityScanPort.ScanResult.risky("local-sensitive-word");
             }
+        }
+        // 微信机审开关（2026-10-24 设置中心 content.machineReviewEnabled）：0 = 管理员显式关闭
+        // 微信扫描（本地敏感词在上面已扫、命中照转人工）。默认 1 = V69 语义不变。
+        if (settings.get().machineReviewEnabled() != 1) {
+            return null;
         }
         com.feige.v2.content.port.ContentSecurityScanPort port = this.securityScan;
         if (port == null || !port.available()) {
@@ -865,6 +890,14 @@ public final class ContentApplicationService {
         return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.get().clampPageSize(limit), kind));
     }
 
+    /**
+     * 学校热门流（{@code GET /api/v2/feed?tab=HOT}）：近 14 天已发布内容按实时互动热度分倒序。
+     * 候选收窄与逐条策略判定与时间线同链——差别只在仓储排序键（热度分）与随项下发的 hotScore。
+     */
+    public CursorPage<ContentListItem> hotFeed(ViewerAccess viewer, long tenantId, String cursor, int limit) {
+        return outlets.hotList(viewer, ContentListQuery.hot(tenantId, cursor, settings.get().clampPageSize(limit)));
+    }
+
     public CursorPage<ContentListItem> followingFeed(ViewerAccess viewer, long tenantId, PublicId viewerId,
                                                      String cursor, int limit) {
         if (!viewer.actorId().equals(viewerId)) {
@@ -895,7 +928,7 @@ public final class ContentApplicationService {
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
                     content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
-                    List.of(), null));
+                    List.of(), null, null));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }

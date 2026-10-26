@@ -403,6 +403,16 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 .and(CANCELLED_AT.le(utc(requestedBefore))), cursor, limit);
     }
 
+    @Override
+    public CursorPage<SecondhandOrder> findConfirmedAwaitingReleaseBefore(Instant receivedBefore, String cursor,
+                                                                          int limit) {
+        return scan(ORDER_STATE.eq(TradeOrderState.COMPLETED.name())
+                .and(ESCROW_STATE.eq(TradeEscrowState.RELEASE_READY.name()))
+                .and(SETTLEMENT_STATE.eq(SettlementState.NOT_SETTLED.name()))
+                .and(RECEIVED_AT.isNotNull())
+                .and(RECEIVED_AT.le(utc(receivedBefore))), cursor, limit);
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private CursorPage<SecondhandOrder> scan(Condition predicate, String cursor, int limit) {
@@ -415,7 +425,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 .where(condition)
                 .orderBy(ID)
                 .limit(limit + 1)
-                .fetch(this::map);
+                .fetch(this::mapRow);
         return pageOf(fetched, limit, order -> order.orderId().value());
     }
 
@@ -434,7 +444,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 .where(condition)
                 .orderBy(ID.desc())
                 .limit(limit + 1)
-                .fetch(this::map);
+                .fetch(this::mapRow);
         return pageOf(fetched, limit, order -> order.orderId().value());
     }
 
@@ -444,12 +454,13 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ID))
                 .where(condition)
                 .limit(1)
-                .fetch(this::map)
+                .fetch(this::mapRow)
                 .stream()
                 .findFirst();
     }
 
-    private SecondhandOrder map(Record row) {
+    /** 包内可见：仲裁队列读端口复用同一行映射（列顺序漂移时只改这一处）。 */
+    SecondhandOrder mapRow(Record row) {
         PublicId orderId = requireColumn(id(row.get(ID)), "id", "二手订单", null);
         List<ArbitrationCase> arbitrations = ArbitrationDocCodec.fromJson(
                 decryptArbitrationDoc(row.get(ARBITRATIONS_CIPHERTEXT), orderId), orderId);

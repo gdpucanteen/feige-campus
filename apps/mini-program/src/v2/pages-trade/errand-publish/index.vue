@@ -8,8 +8,38 @@
       <text class="v2-epub__title">{{ t('mini.common.publishErrand') }}</text>
       <view class="v2-epub__topbar-spacer" />
     </view>
+    <!-- 预览开关：原生表单 ⇄ 低代码模板预览（预览态只做展示与提交预填，真实下单仍回原生表单） -->
+    <view class="v2-epub__mode-switch">
+      <text class="v2-epub__mode-label" :class="{ 'is-active': !previewLowcode }" @tap="previewLowcode = false">{{ t('mini.errandPublish.modeNative') }}</text>
+      <text class="v2-epub__mode-divider">|</text>
+      <text class="v2-epub__mode-label" :class="{ 'is-active': previewLowcode }" @tap="previewLowcode = true">{{ t('mini.errandPublish.modePreview') }}</text>
+    </view>
     <!-- ══════ 顶部壳 end ══════ -->
 
+    <!-- ══════ 低代码模板预览（form-submit 提交预填原生表单） start ══════ -->
+    <template v-if="previewLowcode">
+      <view class="v2-epub__preview">
+        <view
+          v-for="region in previewRegions"
+          :key="region.id"
+          class="lowcode-page__region"
+          :style="previewRegionStyle(region.layout)"
+        >
+          <lowcode-node
+            v-for="node in region.nodes"
+            :key="String(node.id)"
+            :node="node"
+            :theme="previewTheme"
+            :resolve-asset="previewResolveAsset"
+            @action="onPreviewAction"
+            @form-field="onPreviewFormField"
+          />
+        </view>
+      </view>
+    </template>
+    <!-- ══════ 低代码模板预览 end ══════ -->
+
+    <template v-if="!previewLowcode">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view class="v2-epub__notice">
       <text class="v2-epub__hint">{{ t('mini.errandPublish.introHint') }}</text>
@@ -85,6 +115,7 @@
       <input v-model="feeYuanText" class="v2-epub__input v2-epub__price-input" type="digit" :placeholder="t('mini.errandPublish.feePlaceholder')" />
       <text class="v2-epub__hint">{{ feeHint }}</text>
       <text class="v2-epub__hint">{{ suggestedFeeText }}</text>
+      <text v-if="suggestedEtaText" class="v2-epub__hint">{{ suggestedEtaText }}</text>
     </view>
 
     <text v-if="submitError" class="v2-epub__error">{{ submitError }}</text>
@@ -98,6 +129,7 @@
       </button>
     </view>
     <!-- ══════ 底部壳 end ══════ -->
+    </template>
 
     <FeigeAddressPicker :visible="addressPickerVisible" @close="addressPickerVisible = false" @select="onAddressPicked" />
   </view>
@@ -107,12 +139,18 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
-import { createErrandOrder } from '../../services/api/trade'
+import { createErrandOrder, getErrandQuote } from '../../services/api/trade'
 import type { AddressBookEntry, ErrandOrder } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { requestSubscribe } from '../../shared/subscribe'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
+import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
+import { resolveThemeTokens } from '../../lowcode/render/theme'
+import { regionStyle } from '../../lowcode/render/region-style'
+import { createActionRunner } from '../../lowcode/action/action-executor'
+import { instantiateTemplate } from '../../../../../../packages/api-contract/src/lowcode/templates'
 
 /**
  * 发布跑腿单（POST /api/v2/errand/orders，契约 201 = UNPAID 待支付）。
@@ -190,6 +228,65 @@ const distanceMeters = ref<number>(1000)
 const feeYuanText = ref('')
 const submitting = ref(false)
 const submitError = ref('')
+
+/**
+ * 低代码 form-submit 预填：跑腿模板的提交动作把表单字段收集后带 query 跳到本页，
+ * 这里在初始化时把可信参数写入对应输入框（地址/物品/费用），用户可继续编辑再下单。
+ * 参数键白名单在 action-executor 的 trade:errand:order-create allowedParams；租户上下文键
+ * 双端均被拒绝，此处只按声明键取值，不做任何透传。
+ */
+{
+  const params = Taro.useRouter().params ?? {}
+  const prefill = (key: string): string => {
+    const raw = params[key]
+    return typeof raw === 'string' ? raw.trim().slice(0, 120) : ''
+  }
+  const prefillItemType = prefill('itemType')
+  if (ITEM_TYPES.some((opt) => opt.value === prefillItemType)) {
+    itemType.value = prefillItemType as ItemTypeValue
+  }
+  pickUpPoint.value = prefill('pickupPoint')
+  deliverToPoint.value = prefill('deliverToPoint')
+  itemDescription.value = prefill('itemDescription')
+  itemValueYuanText.value = prefill('itemValueYuanText')
+  feeYuanText.value = prefill('tipYuanText')
+}
+
+// ---------- 低代码版预览（顶部开关切换；提交经 form-submit 预填回本页原生表单） ----------
+
+const previewLowcode = ref(false)
+const previewSchema = computed(() => instantiateTemplate('errand-publish-v1'))
+const previewTheme = computed(() => resolveThemeTokens(previewSchema.value.themeRef))
+const previewRegions = computed(() => previewSchema.value.regions)
+const previewFormValues = ref<Record<string, string>>({})
+const previewRunner = computed(() => createActionRunner(previewSchema.value, {
+  navigateTo: (path) => { void Taro.navigateTo({ url: path }) },
+  currentPath: () => '/v2/pages-trade/errand-publish/index',
+  navigateToLogin: () => { /* 预览态提交目标即本页原生表单，鉴权由原生下单链路负责 */ },
+  isAuthenticated: () => true,
+  showModal: (title, content) => Taro.showModal({ title, content }).then((r) => r.confirm),
+  setClipboard: (text) => { void Taro.setClipboardData({ data: text }) },
+  callPhone: (phoneNumber) => { void Taro.makePhoneCall({ phoneNumber }) },
+  openExternal: (url) => { void Taro.navigateTo({ url }) },
+  sharePage: () => { /* 预览态不触发分享面板 */ },
+  track: (eventKey, params) => { void Taro.reportAnalytics(eventKey, params ?? {}) },
+  toast: (message) => { void Taro.showToast({ title: message, icon: 'none' }) },
+  getFormValues: () => previewFormValues.value,
+}))
+
+/** 预览区节点渲染与表单收集：模板节点静态渲染，输入实时写入 previewFormValues。 */
+function previewResolveAsset(assetId: string): string {
+  return assetId
+}
+function previewRegionStyle(layout: unknown): Record<string, string> {
+  return regionStyle(layout as Parameters<typeof regionStyle>[0])
+}
+function onPreviewAction(payload: { actionId: string }): void {
+  previewRunner.value.run(payload.actionId)
+}
+function onPreviewFormField(payload: { key: string; value: string }): void {
+  if (payload.key) previewFormValues.value = { ...previewFormValues.value, [payload.key]: payload.value }
+}
 
 // ---------- 地址簿（对标美团跑腿：取/送两点都可从地址簿带入，支持一键交换） ----------
 
@@ -273,6 +370,7 @@ const issuedAtMs = ref(0)
 onMounted(() => {
   issuedAtMs.value = Date.now()
   restoreDraft()
+  void refreshSuggestedFee()
 })
 
 // ---------- 时间与金额的展示口径 ----------
@@ -303,10 +401,28 @@ const feeHint = computed(() => {
   return t('mini.tpl.estimated-payment-p1-cny-platform-escrow-riders-', { p1: (formatMoney(feeMinor.value)) })
 })
 
-const suggestedFeeText = computed(() => {
-  const option = DISTANCE_OPTIONS.find((item) => item.meters === distanceMeters.value) ?? DISTANCE_OPTIONS[1]
-  return t('mini.errandPublish.suggestedFee', { amount: option.suggestedYuan })
-})
+// 建议价（V100/P0-3）：优先取服务端配置系数的报价（运营可在配置中心调参、随费用区间夹取）；
+// 服务端不可达/未发布策略时回退到前端静态档位参考价——显式降级，绝不阻塞发布主流程。
+const suggestedFeeText = ref('')
+const suggestedEtaText = ref('')
+
+async function refreshSuggestedFee(): Promise<void> {
+  const fallback = (): string => {
+    const option = DISTANCE_OPTIONS.find((item) => item.meters === distanceMeters.value) ?? DISTANCE_OPTIONS[1]
+    return t('mini.errandPublish.suggestedFee', { amount: option.suggestedYuan })
+  }
+  try {
+    const quote = await getErrandQuote(distanceMeters.value)
+    suggestedFeeText.value = t('mini.errandPublish.suggestedFee',
+      { amount: (quote.suggestedFeeMinor / 100).toFixed(2) })
+    suggestedEtaText.value = t('mini.errandPublish.suggestedEta', { minutes: quote.etaMinutes })
+  } catch {
+    suggestedFeeText.value = fallback()
+    suggestedEtaText.value = ''
+  }
+}
+
+watch(distanceMeters, () => { void refreshSuggestedFee() })
 
 function validate(): string {
   if (!pickUpPoint.value.trim()) return t('mini.errandPublish.pickupRequired')
@@ -350,6 +466,8 @@ async function submit(): Promise<void> {
     })
     void Taro.showToast({ title: t('mini.common.published'), icon: 'success' })
     clearDraft()
+    // 发单成功后静默请求"跑腿订单/接单提醒"订阅授权（骑手接单后通知发布者；拒绝/失败不阻塞）
+    void requestSubscribe(['ERRAND_ACCEPTED'])
     // 详情页如实显示 UNPAID 待支付；支付托管接入前不入接单广场
     setTimeout(() => {
       void Taro.redirectTo({ url: `/v2/pages-trade/errand-order/index?id=${order.id}` })
@@ -386,6 +504,22 @@ async function submit(): Promise<void> {
   &__cancel { flex-shrink: 0; font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
   &__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__topbar-spacer { flex-shrink: 0; width: 68rpx; height: 1rpx; }
+
+  /* 预览开关：原生表单 ⇄ 低代码版预览（胶囊分段，切换即时生效） */
+  &__mode-switch {
+    display: flex; align-items: center; justify-content: center; gap: 20rpx;
+    padding: 16rpx 0 4rpx;
+  }
+  &__mode-label {
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    padding: 6rpx 4rpx;
+    &.is-active { color: var(--feige-cta); font-weight: 600; }
+  }
+  &__mode-divider { color: var(--feige-border); }
+
+  /* 低代码模板预览区：与运行时宿主同款平铺流 */
+  &__preview { padding-top: 12rpx; }
 
   /* 说明提示条：浅底通栏，不抢表单视觉 */
   &__notice {

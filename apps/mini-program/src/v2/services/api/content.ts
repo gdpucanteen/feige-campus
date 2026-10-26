@@ -46,16 +46,20 @@ export const CONTENT_PATHS = {
   userRelationship: (id: string) => `/api/v2/users/${seg(id)}/relationship`,
   usersSearch: '/api/v2/users',
   dmConversations: '/api/v2/dm/conversations',
+  dmUnreadSummary: '/api/v2/dm/unread-summary',
   dmRequestAccept: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-accept`,
   dmRequestHide: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-hide`,
   dmRequestUnhide: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-unhide`,
   dmMessages: (id: string) => `/api/v2/dm/conversations/${seg(id)}/messages`,
+  dmMessagesSearch: (id: string) => `/api/v2/dm/conversations/${seg(id)}/search`,
   dmRecall: (id: string) => `/api/v2/dm/messages/${seg(id)}/recall`,
   dmRead: (id: string) => `/api/v2/dm/messages/${seg(id)}/read`,
+  dmForward: '/api/v2/dm/messages/forward',
   notifications: '/api/v2/notifications',
   notificationRead: (id: string) => `/api/v2/notifications/${seg(id)}/read`,
   notificationReadAll: '/api/v2/notifications/read-all',
   notificationPreferences: '/api/v2/notification-preferences',
+  userNotificationSettings: '/api/v2/users/notification-settings',
   forumSettingsClient: '/api/v2/forum-settings/client',
   media: '/api/v2/media',
   mediaComplete: (id: string) => `/api/v2/media/${seg(id)}/complete`,
@@ -66,7 +70,10 @@ export const CONTENT_PATHS = {
 
 // ---------- 内容 ----------
 
-export function feedPager(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}, options?: RequestOptions): CursorPager<Content> {
+/** feed 分栏：RECOMMEND/SCHOOL 同一条时间线查询；FOLLOWING 关注过滤；HOT 近 14 天热度分倒序。 */
+export type FeedTab = 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' | 'HOT'
+
+export function feedPager(query: { cursor?: string; limit?: number; tab?: FeedTab } = {}, options?: RequestOptions): CursorPager<Content> {
   return apiClient.pager<Content>(CONTENT_PATHS.feed, query as QueryParams, options)
 }
 
@@ -108,7 +115,7 @@ export function topicContentsPager(topicId: string, query: { cursor?: string; li
   return apiClient.pager<Content>(CONTENT_PATHS.topicContents(topicId), query as QueryParams, options)
 }
 
-export function listFeed(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}): Promise<CursorPage<Content>> {
+export function listFeed(query: { cursor?: string; limit?: number; tab?: FeedTab } = {}): Promise<CursorPage<Content>> {
   return apiClient.page<Content>(CONTENT_PATHS.feed, query as QueryParams)
 }
 
@@ -292,11 +299,11 @@ export function setUserBlocked(body: Schemas['UserBlockRequest'], options?: Requ
  * 会话列表（scope=INBOX 收件箱 / REQUESTS 陌生消息请求 / HIDDEN 已隐藏请求）。
  * DmConversation 自 2026-10-08 批次携带 lastMessagePreview/blocked/pendingRequest 真实取值。
  */
-export function listDmConversations(query: { cursor?: string; limit?: number; scope?: 'INBOX' | 'REQUESTS' | 'HIDDEN' } = {}): Promise<CursorPage<Schemas['DmConversation']>> {
+export function listDmConversations(query: { cursor?: string; limit?: number; scope?: 'INBOX' | 'REQUESTS' | 'HIDDEN'; query?: string } = {}): Promise<CursorPage<Schemas['DmConversation']>> {
   return apiClient.page<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, query)
 }
 
-export function listDmConversationsPager(query: { cursor?: string; limit?: number; scope?: 'INBOX' | 'REQUESTS' | 'HIDDEN' } = {}): CursorPager<Schemas['DmConversation']> {
+export function listDmConversationsPager(query: { cursor?: string; limit?: number; scope?: 'INBOX' | 'REQUESTS' | 'HIDDEN'; query?: string } = {}): CursorPager<Schemas['DmConversation']> {
   return apiClient.pager<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, query)
 }
 
@@ -317,6 +324,14 @@ export function unhideDmRequest(conversationId: string, options?: RequestOptions
 
 export function createDmConversation(body: Schemas['DmConversationCreateRequest'], options?: RequestOptions): Promise<Schemas['DmConversation']> {
   return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, body, options)
+}
+
+/**
+ * 跨会话未读总览（R-3，2026-10-24）：tabBar 红点与请求角标的事实源——
+ * totalUnread 排除我隐藏的请求与我限制的对端；pendingRequests 是等待我处理的请求数。
+ */
+export function getDmUnreadSummary(options?: RequestOptions): Promise<Schemas['DmUnreadSummary']> {
+  return apiClient.get<Schemas['DmUnreadSummary']>(CONTENT_PATHS.dmUnreadSummary, undefined, options)
 }
 
 export function dmMessagesPager(conversationId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<DmMessage> {
@@ -341,6 +356,22 @@ export function recallDmMessage(messageId: string, options?: RequestOptions): Pr
 
 export function markDmMessageRead(messageId: string, options?: RequestOptions): Promise<Schemas['DmReadReceipt']> {
   return apiClient.put<Schemas['DmReadReceipt']>(CONTENT_PATHS.dmRead(messageId), undefined, options)
+}
+
+/**
+ * 会话内消息搜索（V113）：按正文关键词在指定会话内 LIKE 子串匹配，最新优先。
+ * 用于聊天页右上角搜索入口；返回游标分页，前端点击结果定位到对应消息。
+ */
+export function searchDmMessages(conversationId: string, query: { keyword: string; cursor?: string; limit?: number }): Promise<CursorPage<DmMessage>> {
+  return apiClient.page<DmMessage>(CONTENT_PATHS.dmMessagesSearch(conversationId), query as QueryParams)
+}
+
+/**
+ * 转发消息到多个会话（V113）：在每个目标会话新建一条文本消息，正文与原消息一致。
+ * 原消息必须是当前用户参与的会话里的消息；目标会话必须已存在且当前用户参与其中。
+ */
+export function forwardDmMessage(body: Schemas['DmMessageForwardRequest'], options?: RequestOptions): Promise<Schemas['DmMessageForwardResponse']> {
+  return apiClient.post<Schemas['DmMessageForwardResponse']>(CONTENT_PATHS.dmForward, body, options)
 }
 
 // ---------- 通知 / 媒体 ----------
@@ -400,6 +431,25 @@ export function updateNotificationPreferences(
   options?: RequestOptions,
 ): Promise<Schemas['NotificationPreference']> {
   return apiClient.put<Schemas['NotificationPreference']>(CONTENT_PATHS.notificationPreferences, body, options)
+}
+
+// ---------- 用户侧通知设置页（总开关 + 免打扰时段） ----------
+
+/** 读当前账号通知设置：未配置返回全开 + "00:00"。 */
+export function getUserNotificationSettings(
+  options?: RequestOptions,
+): Promise<Schemas['UserNotificationSettings']> {
+  return apiClient.get<Schemas['UserNotificationSettings']>(
+    CONTENT_PATHS.userNotificationSettings, undefined, options)
+}
+
+/** 全量保存通知设置；quietStart/quietEnd 为 "HH:mm"，"00:00" 表示关闭免打扰。 */
+export function updateUserNotificationSettings(
+  body: Schemas['UserNotificationSettingsUpdateRequest'],
+  options?: RequestOptions,
+): Promise<Schemas['UserNotificationSettings']> {
+  return apiClient.put<Schemas['UserNotificationSettings']>(
+    CONTENT_PATHS.userNotificationSettings, body, options)
 }
 
 export function createMedia(body: Schemas['MediaCreateRequest'], options?: RequestOptions): Promise<Schemas['Media']> {

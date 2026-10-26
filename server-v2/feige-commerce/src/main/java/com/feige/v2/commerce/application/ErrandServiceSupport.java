@@ -129,6 +129,10 @@ abstract class ErrandServiceSupport {
     volatile com.feige.v2.kernel.observability.V2Metrics metrics =
             com.feige.v2.kernel.observability.V2Metrics.noop();
 
+    // 成长体系积分/信用分接线（2026-10-25）：默认 noop，纯单测零感知；bootstrap 注入吞异常适配器。
+    volatile com.feige.v2.kernel.growth.GrowthEventPort growth =
+            com.feige.v2.kernel.growth.GrowthEventPort.NOOP;
+
     ErrandServiceSupport(
             ErrandOrderRepository orders,
             SettlementCommandPort settlements,
@@ -190,6 +194,7 @@ abstract class ErrandServiceSupport {
         this.campusZones = other.campusZones;
         this.slaTasks = other.slaTasks;
         this.metrics = other.metrics;
+        this.growth = other.growth;
     }
 
 

@@ -34,6 +34,8 @@ import com.feige.v2.commerce.domain.errand.ErrandRiskLevel;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.commerce.port.ErrandOrderRepository.EarningsBucket;
+import com.feige.v2.commerce.port.ErrandOrderRepository.UrgeFacts;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -106,6 +108,9 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     private static final Field<Long> RIDER_DEBIT_MINOR =
             field(name("errand_order", "rider_debit_minor"), Long.class);
     private static final Field<String> ORDER_STATE = field(name("errand_order", "order_state"), String.class);
+    private static final Field<Integer> URGE_COUNT = field(name("errand_order", "urge_count"), Integer.class);
+    private static final Field<java.time.LocalDateTime> LAST_URGE_AT =
+            field(name("errand_order", "last_urge_at"), java.time.LocalDateTime.class);
     private static final Field<String> PAYMENT_STATE =
             field(name("errand_order", "payment_state"), String.class);
     private static final Field<String> SETTLEMENT_STATE =
@@ -815,5 +820,61 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             }
         }
         return latest;
+    }
+
+    @Override
+    public Optional<UrgeFacts> findUrgeFacts(long tenantId, PublicId orderId) {
+        return Optional.ofNullable(dsl.select(PUBLISHER_ID, RIDER_ID, ORDER_STATE, URGE_COUNT, LAST_URGE_AT)
+                .from(ORDERS)
+                .where(ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .limit(1)
+                .fetchOne())
+                .map(row -> {
+                    PublicId publisher = requireColumn(id(row.get(PUBLISHER_ID)),
+                            "publisher_id", "跑腿订单", null);
+                    PublicId rider = id(row.get(RIDER_ID));
+                    Integer urgeCount = requireColumn(row.get(URGE_COUNT), "urge_count", "跑腿订单", publisher);
+                    Instant lastUrgeAt = instant(row.get(LAST_URGE_AT));
+                    String state = requireColumn(row.get(ORDER_STATE), "order_state", "跑腿订单", publisher);
+                    return new UrgeFacts(orderId, tenantId, publisher, rider, state, urgeCount, lastUrgeAt);
+                });
+    }
+
+    @Override
+    public boolean casUrge(long tenantId, PublicId orderId, List<String> fulfillmentStates,
+                           Instant now, java.time.Duration cooldown) {
+        Instant cooldownDeadline = now.minus(cooldown);
+        return dsl.update(ORDERS)
+                .set(URGE_COUNT, URGE_COUNT.add(1))
+                .set(LAST_URGE_AT, utc(now))
+                .where(ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(ORDER_STATE.in(fulfillmentStates))
+                .and(LAST_URGE_AT.isNull().or(LAST_URGE_AT.le(utc(cooldownDeadline))))
+                .execute() > 0;
+    }
+
+    @Override
+    public EarningsBucket riderEarningsSince(long tenantId, PublicId riderId, Instant from) {
+        // SUM(bigint) 在 MySQL 回 DECIMAL，按 Number 取避免类型踩坑；空集 coalesce 0
+        org.jooq.Field<?> income = org.jooq.impl.DSL.coalesce(
+                org.jooq.impl.DSL.sum(RIDER_INCOME_MINOR), org.jooq.impl.DSL.val(0L)).as("income");
+        org.jooq.Record row = dsl.select(org.jooq.impl.DSL.count().as("cnt"), income)
+                .from(ORDERS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(RIDER_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .and(ORDER_STATE.like("COMPLETED%"))
+                .and(COMPLETED_AT.ge(utc(from)))
+                .fetchOne();
+        if (row == null) {
+            return EarningsBucket.empty();
+        }
+        Number count = row.get(0, Number.class);
+        Number sum = row.get(1, Number.class);
+        if (count == null || count.longValue() == 0) {
+            return EarningsBucket.empty();
+        }
+        return new EarningsBucket(count.longValue(), sum == null ? 0L : sum.longValue());
     }
 }

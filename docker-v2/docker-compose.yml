@@ -511,6 +511,14 @@ services:
       TIANQUE_PAY_ENABLED: ${TIANQUE_PAY_ENABLED:-false}
       TIANQUE_MCH_ID: ${TIANQUE_MCH_ID:-}
       TIANQUE_MCH_KEY: ${TIANQUE_MERCHANT_KEY:-}
+      # ---- 天阙 PaaS 开放平台（protocol=paas 时生效；键名与 application.yml 一一对应）----
+      TIANQUE_PROTOCOL: ${TIANQUE_PROTOCOL:-legacy-md5}
+      TIANQUE_ORG_ID: ${TIANQUE_ORG_ID:-}
+      TIANQUE_GATEWAY_URL: ${TIANQUE_GATEWAY_URL:-}
+      TIANQUE_APPID: ${TIANQUE_APPID:-}
+      TIANQUE_PAY_NOTIFY_URL: ${TIANQUE_PAY_NOTIFY_URL:-}
+      TIANQUE_MERCHANT_PRIVATE_KEY_PEM: ${TIANQUE_MERCHANT_PRIVATE_KEY_PEM:-}
+      TIANQUE_PLATFORM_PUBLIC_KEY_PEM: ${TIANQUE_PLATFORM_PUBLIC_KEY_PEM:-}
       # ---- 边缘与身份 ----
       # 刻意没有 TRUSTED_PROXY_PREFIXES（X-15 清理）：V2 没有任何代码读它。XFF 采信由后端
       # server.forward-headers-strategy=native（Tomcat RemoteIpValve）+ remoteip.internal-proxies

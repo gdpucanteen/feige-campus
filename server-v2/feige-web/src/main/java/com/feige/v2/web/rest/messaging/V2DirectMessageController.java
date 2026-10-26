@@ -100,15 +100,32 @@ public class V2DirectMessageController {
     public DmConversationListResponse conversations(@RequestParam(required = false) String cursor,
                                                     @RequestParam(defaultValue = "20") int limit,
                                                     @RequestParam(required = false) String scope,
+                                                    @RequestParam(name = "query", required = false) String query,
                                                     HttpServletRequest request) {
         SocialCommandContext ctx = readContext(request);
         ConversationListScope listScope = ConversationListScope.parse(scope);
-        CursorPage<DmConversationView> page = messages.conversationViews(ctx, listScope, cursor, limit);
+        CursorPage<DmConversationView> page = messages.conversationViews(ctx, listScope, cursor, limit,
+                query == null || query.isBlank() ? null : query.strip());
         Map<PublicId, PublicId> listings = listingLinks.listingIds(ctx.tenantId(),
                 page.items().stream().map(DmConversationView::conversationId).toList());
         return new DmConversationListResponse(page.items().stream()
                 .map(view -> toWire(view, listings.get(view.conversationId()))).toList(),
                 page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 契约 {@code getDmUnreadSummary}（IM 打磨 2026-10-24 R-3）：跨会话未读总览——
+     * tabBar 红点（totalUnread + pendingRequests 任一非零即亮）与消息页请求 Tab 角标的事实源。
+     * 单对象响应，不翻页；读路径现造幂等键（见类注释口径）。
+     */
+    @GetMapping("/unread-summary")
+    public DmUnreadSummary unreadSummary(HttpServletRequest request) {
+        DirectMessageApplicationService.UnreadSummaryView view = messages.unreadSummary(readContext(request));
+        return new DmUnreadSummary(view.totalUnread(), view.pendingRequests());
+    }
+
+    /** 契约 {@code DmUnreadSummary}。 */
+    public record DmUnreadSummary(long totalUnread, long pendingRequests) {
     }
 
     /** 契约 {@code acceptDmRequest}：接受陌生消息请求（幂等，仅接收方语义生效）。 */
@@ -201,12 +218,58 @@ public class V2DirectMessageController {
                 page.nextCursor(), page.hasMore());
     }
 
+    /**
+     * 会话内消息搜索（V113，契约 {@code GET /dm/conversations/{id}/search}）：
+     * 按 body_search（小写归一化正文副本）做 LIKE，最新优先；参与者与租户闸与 thread 同口径。
+     */
+    @GetMapping("/conversations/{conversationId}/search")
+    public DmMessageListResponse searchThread(@PathVariable String conversationId,
+                                              @RequestParam String keyword,
+                                              @RequestParam(required = false) String cursor,
+                                              @RequestParam(defaultValue = "20") int limit,
+                                              HttpServletRequest request) {
+        PublicId id = parseId(conversationId);
+        SocialCommandContext ctx = readContext(request);
+        requireSecondhandConversationAccess(ctx, id);
+        CursorPage<MessageView> page = messages.searchThread(ctx, id, keyword, cursor, limit);
+        return new DmMessageListResponse(page.items().stream().map(V2DirectMessageController::toWire).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 消息转发（V113，契约 {@code POST /dm/messages/forward}）：
+     * 在每个目标会话新建一条文本消息，正文与原消息一致，forwardedFromMessageId 指向原消息。
+     */
+    @PostMapping("/messages/forward")
+    @ResponseStatus(HttpStatus.CREATED)
+    public DmMessageForwardResponse forward(@RequestBody @Valid DmMessageForwardRequest body,
+                                            HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        List<MessageView> views = messages.forward(ctx, body.messageId(),
+                body.targetConversationIds());
+        return new DmMessageForwardResponse(views.stream().map(V2DirectMessageController::toWire).toList());
+    }
+
+    /** 契约 {@code DmMessageForwardRequest}：转发一条消息到若干目标会话。 */
+    public record DmMessageForwardRequest(@NotNull PublicId messageId,
+                                          @Size(min = 1, max = 20) List<@NotNull PublicId> targetConversationIds) {
+    }
+
+    /** 契约 {@code DmMessageForwardResponse}：按入参顺序返回每个目标会话创建的新消息。 */
+    public record DmMessageForwardResponse(List<DmMessage> items) {
+    }
+
     @PostMapping("/conversations/{conversationId}/messages")
     @ResponseStatus(HttpStatus.CREATED)
     public DmMessage send(@PathVariable String conversationId, @RequestBody @Valid DmMessageSendRequest body,
                           HttpServletRequest request) {
         PublicId id = parseId(conversationId);
-        SocialCommandContext ctx = commandContext(request);
+        if (V2Requests.idempotencyKey(request) == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("私信写操作必须携带 Idempotency-Key");
+        }
+        // 幂等键以 clientMessageId 为准：WS 帧没有 HTTP 头，只能用这个字段；REST 若继续用头，
+        // 同一条消息在 WS ack 丢失后回退 REST 会因换键而落第二行（P1-29）。
+        SocialCommandContext ctx = context(request, IdempotencyKey.of(body.clientMessageId().value()));
         // 会话绑定了二手商品：双方均须认证学生（现行绑定口径，历史绑定不参与发送闸门）
         List<PublicId> linkedListings = listingLinks.listingIdsForConversations(ctx.tenantId(), List.of(id))
                 .getOrDefault(id, List.of());
@@ -230,18 +293,20 @@ public class V2DirectMessageController {
      * （已读位点挂在会话上、不回填单条消息），一律缺席而不是补一个假值。
      */
     public record DmMessage(String id, String conversationId, MessageKind kind, String body, String senderUserId,
-                            boolean recalled, Instant sentAt, String readStatus, Instant readAt) {
+                            boolean recalled, Instant sentAt, String readStatus, Instant readAt,
+                            String forwardedFromMessageId) {
     }
 
     /**
      * 契约 {@code DmMessageSendRequest}（required：clientMessageId + kind）。
      *
-     * <p>{@code clientMessageId} 按契约收下但<b>不参与去重</b>：私信域的去重键是
-     * {@code Idempotency-Key} 与 (会话, 动作) 组成的作用域键，消息聚合没有客户端消息 ID 这一列。
-     * 把它当第二把锁需要领域先落这个事实；交付层单方面写会造出"看着双保险、实际只有幂等头生效"的假象。
+     * <p>{@code clientMessageId} 就是跨传输幂等键：REST 与 WS 都以它构造领域 scope，
+     * 同一帧在 ack 丢失后回退 REST 只会重放首次结果，不会落第二条消息。
+     * {@code body} 上限 2000（IM 打磨 2026-10-24 P1-6）：与领域 2000 码点同口径——
+     * UTF-16 计 2000 字符内必然满足 2000 码点，消掉"过 4000 校验却被领域 400 拒"的双口径。
      */
     public record DmMessageSendRequest(@NotNull PublicId clientMessageId, @NotNull MessageKind kind,
-                                       @Size(max = 4000) String body, CardType cardType, PublicId cardId) {
+                                       @Size(max = 2000) String body, CardType cardType, PublicId cardId) {
     }
 
     /** 契约 {@code DmMessageSendRequest.kind} 的取值域。 */
@@ -310,7 +375,8 @@ public class V2DirectMessageController {
         return new DmMessage(view.messageId().value(), view.conversationId().value(),
                 view.quotedContentId() == null ? MessageKind.TEXT : MessageKind.CARD,
                 view.body(), view.senderId().value(), view.revoked(), view.createdAt(),
-                view.readStatus(), view.readAt());
+                view.readStatus(), view.readAt(),
+                view.forwardedFromMessageId() == null ? null : view.forwardedFromMessageId().value());
     }
 
     /**

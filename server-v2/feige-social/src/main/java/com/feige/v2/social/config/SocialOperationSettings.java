@@ -15,12 +15,25 @@ import com.feige.v2.kernel.error.ErrorCode;
  * （1000 码点），放进这里只会得到一份"看起来可调、实际没人读"的配置——而配置与不变量不一致时，
  * 运维改数字、代码按硬编码走，比没有配置更糟。要改长度上限就改编那条不变量（并同步契约 maxLength）。
  *
- * @param reportFoldThreshold 触发自动折叠所需的去重举报人数
- * @param revokeWindow        私信可撤回窗口；窗口外只允许管理员按治理流程处理
+ * @param reportFoldThreshold        触发自动折叠所需的去重举报人数
+ * @param revokeWindow               私信可撤回窗口；窗口外只允许管理员按治理流程处理
+ * @param commentIntervalSeconds     评论/回复发表冷却（秒）；0 = 不限制（防注水，2026-10-24）
+ * @param commentDailyLimit          每人每日（UTC 日）评论+回复总量上限；0 = 不限制
+ * @param commentMachineReviewEnabled 评论机审开关（0/1）：发表前过本地敏感词，命中即拒
  */
 public record SocialOperationSettings(int commentPageSize, int replyPageSize,
                                       int reportFoldThreshold, Duration revokeWindow, Duration notificationTtl,
-                                      int undeliveredFlushBatch, int maxFoldersPerUser) {
+                                      int undeliveredFlushBatch, int maxFoldersPerUser,
+                                      int commentIntervalSeconds, int commentDailyLimit,
+                                      int commentMachineReviewEnabled) {
+
+    /** 兼容旧构造（测试/既有调用方）：新增三枚防注水参数按出厂默认补齐。 */
+    public SocialOperationSettings(int commentPageSize, int replyPageSize,
+                                   int reportFoldThreshold, Duration revokeWindow, Duration notificationTtl,
+                                   int undeliveredFlushBatch, int maxFoldersPerUser) {
+        this(commentPageSize, replyPageSize, reportFoldThreshold, revokeWindow, notificationTtl,
+                undeliveredFlushBatch, maxFoldersPerUser, 10, 200, 1);
+    }
 
     public SocialOperationSettings {
         Objects.requireNonNull(revokeWindow, "revokeWindow");
@@ -38,10 +51,20 @@ public record SocialOperationSettings(int commentPageSize, int replyPageSize,
         if (maxFoldersPerUser < 1) {
             throw ErrorCode.VALIDATION_FAILED.of("收藏夹数量上限非法");
         }
+        if (commentIntervalSeconds < 0 || commentIntervalSeconds > 600) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论冷却间隔必须落在 0~600 秒");
+        }
+        if (commentDailyLimit < 0 || commentDailyLimit > 2000) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论每日上限必须落在 0~2000");
+        }
+        if (commentMachineReviewEnabled != 0 && commentMachineReviewEnabled != 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论机审开关只能取 0 或 1");
+        }
     }
 
     public static SocialOperationSettings productionDefaults() {
-        return new SocialOperationSettings(20, 10, 5, Duration.ofMinutes(2), Duration.ofDays(90), 50, 20);
+        return new SocialOperationSettings(20, 10, 5, Duration.ofMinutes(2), Duration.ofDays(90), 50, 20,
+                10, 200, 1);
     }
 
     public int clamp(int requested, int ceiling) {

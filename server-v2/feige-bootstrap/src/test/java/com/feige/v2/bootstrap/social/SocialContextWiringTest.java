@@ -51,6 +51,12 @@ class SocialContextWiringTest {
     @Configuration(proxyBeanMethods = false)
     static class SupportBeans {
 
+        /** 成长事件端口（V112）：各竖切片服务的可选协作者；生产由身份配置装配，装配测试用 NOOP。 */
+        @Bean
+        com.feige.v2.kernel.growth.GrowthEventPort growthEventPort() {
+            return com.feige.v2.kernel.growth.GrowthEventPort.NOOP;
+        }
+
         @Bean
         V2Secrets v2Secrets() {
             return new V2Secrets(

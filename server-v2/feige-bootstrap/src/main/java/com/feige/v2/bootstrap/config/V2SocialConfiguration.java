@@ -204,8 +204,7 @@ public class V2SocialConfiguration {
     /**
      * 单实例部署的实时投递（有界队列 + 每会话专用守护线程；慢消费者塞满队列后退离线路径，
      * 不拖住调用方线程）。实例标识每次启动随机生成——令牌属于其它实例时退回
-     * {@code OFFLINE_QUEUED}，由上线补发兜底；<b>跨实例路由待 rabbit 传输轮</b>接入转发通道。
-     * 实现 {@code AutoCloseable}，Spring 停机时自动收尾排空线程。
+     * {@code OFFLINE_QUEUED}，由上线补发兜底。实现 {@code AutoCloseable}，Spring 停机时自动收尾排空线程。
      *
      * <p>以具体类型声明：WS 会话桥（下行 Bean）要拿它的 {@code instanceId()} 签发路由令牌
      * （JooqReactionRepository 同款口径——端口注入与具体注入命中同一实例）。
@@ -220,6 +219,67 @@ public class V2SocialConfiguration {
         delivery.onUndelivered(receipt -> directMessages.ifAvailable(
                 service -> service.recordUndeliveredFromDelivery(receipt)));
         return delivery;
+    }
+
+    /**
+     * 跨副本聊天扇出（IM 打磨 2026-10-24 R-1）：{@code feige.v2.realtime.fanout=true} 时
+     * 端口换装为 Redis pub/sub 装饰器——收件人挂在其它副本时广播 {@code feige.v2.ws.chat}，
+     * 各副本订阅侧把落在自己连接表的收件人本地写（并补齐投递事实）；Redis 不可达时降级
+     * 离线补发。单副本（默认关）端口直绑本地半区，行为与历史版本一致。
+     * 通知扇出订阅器（V2PlatformConfiguration）注入的是具体类型——通知永远只做本地推送，
+     * 不经本装饰器（否则通知负载会被当聊天帧二次广播）。
+     */
+    @Bean
+    // 端口注入必须唯一：本地半区 Bean（InMemoryRealtimeDelivery）同样实现了该端口，两个候选并存时
+    // 容器无法按类型裁决。扇出开关保证这两个端口 Bean 同时只有一个在场，@Primary 只消歧不改变选择。
+    @org.springframework.context.annotation.Primary
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.realtime", name = "fanout", havingValue = "true")
+    com.feige.v2.social.port.RealtimeDeliveryPort socialRealtimeDeliveryWithFanout(
+            InMemoryRealtimeDelivery local,
+            org.springframework.data.redis.core.StringRedisTemplate redis) {
+        return new com.feige.v2.infrastructure.realtime.RedisChatFanoutPublisher(local, redis);
+    }
+
+    /** 单副本（默认）：端口直绑本地半区。 */
+    @Bean
+    @org.springframework.context.annotation.Primary
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.realtime", name = "fanout", havingValue = "false", matchIfMissing = true)
+    com.feige.v2.social.port.RealtimeDeliveryPort socialRealtimeDeliverySingleInstance(
+            InMemoryRealtimeDelivery local) {
+        return local;
+    }
+
+    /**
+     * 聊天扇出订阅侧（R-1）：与发布侧同开关。每副本订阅 {@code feige.v2.ws.chat}，
+     * 收件人落在自己连接表才本地写；本地成功后补记投递事实（delivered_at 真源在连接所在副本）。
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.realtime", name = "fanout", havingValue = "true")
+    org.springframework.data.redis.listener.RedisMessageListenerContainer redisChatFanoutListenerContainer(
+            org.springframework.data.redis.connection.RedisConnectionFactory connectionFactory,
+            InMemoryRealtimeDelivery local,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.social.application.DirectMessageApplicationService> directMessages) {
+        org.springframework.data.redis.listener.RedisMessageListenerContainer container =
+                new org.springframework.data.redis.listener.RedisMessageListenerContainer();
+        container.setConnectionFactory(connectionFactory);
+        container.addMessageListener(
+                new com.feige.v2.infrastructure.realtime.RedisChatFanoutSubscriber(local,
+                        receipt -> directMessages.ifAvailable(service -> service.markDeliveredFromFanout(receipt))),
+                new org.springframework.data.redis.listener.ChannelTopic(
+                        com.feige.v2.infrastructure.realtime.RedisChatFanoutPublisher.CHANNEL));
+        return container;
+    }
+
+    /** 跨副本连接上限（R-1）：与扇出同开关；fail-open 实现，Redis 故障时只受实例级约束。 */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.realtime", name = "fanout", havingValue = "true")
+    com.feige.v2.social.port.ChatConnectionLimiter socialChatConnectionLimiter(
+            org.springframework.data.redis.core.StringRedisTemplate redis) {
+        return new com.feige.v2.infrastructure.realtime.RedisChatConnectionLimiter(redis);
     }
 
     /**
@@ -344,7 +404,15 @@ public class V2SocialConfiguration {
                     com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
                             com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_UNDELIVERED_FLUSH_BATCH),
                     com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_MAX_FOLDERS_PER_USER));
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_MAX_FOLDERS_PER_USER),
+                    // 防注水三键（2026-10-24）：冷却间隔 / 每日上限 / 评论机审开关——
+                    // 与上面 6 键同源解析，设置中心保存即热生效。
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_INTERVAL_SECONDS),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_DAILY_LIMIT),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_MACHINE_REVIEW_ENABLED));
         });
     }
 
@@ -366,17 +434,25 @@ public class V2SocialConfiguration {
 
     @Bean
     CommentApplicationService socialCommentApplicationService(SocialConfiguration.SocialServices services,
-                                                              ObjectProvider<V2Metrics> metrics) {
+                                                              ObjectProvider<V2Metrics> metrics,
+                                                              ObjectProvider<com.feige.v2.social.port.SensitiveWordScanPort> sensitiveWords,
+                                                              com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
         CommentApplicationService service = services.comments();
         service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        // 评论机审（2026-10-24 防注水）：与私信共用同一只 JooqSensitiveWordRepository Bean；
+        // 未装配（词表能力缺失）时跳过扫描，与内容/私信链降级语义一致。
+        service.setSensitiveWordScanPort(sensitiveWords.getIfAvailable());
+        service.setGrowthEventPort(growthEventPort);
         return service;
     }
 
     @Bean
     ReactionApplicationService socialReactionApplicationService(SocialConfiguration.SocialServices services,
-                                                                ObjectProvider<V2Metrics> metrics) {
+                                                                ObjectProvider<V2Metrics> metrics,
+                                                                com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
         ReactionApplicationService service = services.reactions();
         service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        service.setGrowthEventPort(growthEventPort);
         return service;
     }
 
@@ -416,6 +492,18 @@ public class V2SocialConfiguration {
     ProfilePrivacyApplicationService socialProfilePrivacyApplicationService(
             SocialConfiguration.SocialServices services) {
         return services.profilePrivacy();
+    }
+
+    /**
+     * 私信治理视角（2026-10-24）：管理员查看指定用户的会话列表与消息正文。读取面纯组合
+     * （会话仓储 + 用户查询 + 管理端消息只读端口），理由必填与审计在交付层控制器强制。
+     */
+    @Bean
+    com.feige.v2.social.application.DirectMessageGovernanceService socialDirectMessageGovernanceService(
+            ConversationRepository conversations,
+            SocialActorQueryPort actors,
+            DirectMessageAdminReadPort messages) {
+        return new com.feige.v2.social.application.DirectMessageGovernanceService(conversations, actors, messages);
     }
 
     @Bean

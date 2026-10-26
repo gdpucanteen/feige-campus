@@ -59,12 +59,15 @@ const allIconNames = [
 
 // 通用 stubs
 export const commonStubs: Record<string, Component> = {
+  // stub 行的字段集是"各页面列插槽读过的字段的并集"：页面模板对 stub 行求值，
+  // 缺谁谁就在渲染期抛 unhandled error（vitest --coverage 会把它判成失败）——
+  // 新页面的列字段请顺手补进来。
   ElTable: defineComponent({
-    data() { return { row: { changeType: 1, averageScore: 4.5, amount: 100, score: 10, balance: 100, status: 1, type: 'spam', level: 1, sort: 1, postCount: 0 } } },
+    data() { return { row: { changeType: 1, averageScore: 4.5, amount: 100, score: 10, balance: 100, status: 1, type: 'spam', level: 1, sort: 1, postCount: 0, direction: 'CREDIT', slot: 'AVAILABLE', sourceType: 'TOP_UP', amountMinor: 0, currency: 'CNY', balanceAfterMinor: 0, businessEventId: '', occurredAt: '', accountTail: '', reversalOfTail: '' } } },
     template: '<div class="el-table"><slot :row="row" :index="0" /><slot name="default" :row="row" /></div>',
   }),
   ElTableColumn: defineComponent({
-    data() { return { row: { changeType: 1, averageScore: 4.5, amount: 100, score: 10, balance: 100, status: 1, type: 'spam', level: 1, sort: 1, postCount: 0 } } },
+    data() { return { row: { changeType: 1, averageScore: 4.5, amount: 100, score: 10, balance: 100, status: 1, type: 'spam', level: 1, sort: 1, postCount: 0, direction: 'CREDIT', slot: 'AVAILABLE', sourceType: 'TOP_UP', amountMinor: 0, currency: 'CNY', balanceAfterMinor: 0, businessEventId: '', occurredAt: '', accountTail: '', reversalOfTail: '' } } },
     template: '<div class="el-table-column"><slot :row="row" :index="0" /></div>',
   }),
   ElPagination: defineComponent({ template: '<div class="el-pagination" />' }),

@@ -72,7 +72,7 @@ public final class WxOfficialWechatGateway implements WechatGateway {
     public String phoneNumber(String phoneCode) {
         Objects.requireNonNull(phoneCode, "phoneCode");
         requireConfigured();
-        String token = accessToken();
+        String token = getAccessToken();
         JsonNode node = postJson(
                 "https://api.weixin.qq.com/wxa/business/getuserphonenumber?access_token=" + urlEncode(token),
                 Map.of("code", phoneCode));
@@ -90,8 +90,14 @@ public final class WxOfficialWechatGateway implements WechatGateway {
 
     // ------------------------------------------------------------------ 私有
 
-    /** 接口调用凭据（access_token）：不缓存——v1 频次极低（仅新客注册/授权时），缓存留二期。 */
-    private String accessToken() {
+    /**
+     * 接口调用凭据（access_token）：供同进程的微信订阅消息渠道复用（{@code WechatSubscribeMessageChannelAdapter}）。
+     *
+     * <p>当前不缓存——v1 频次极低（仅新客注册/授权/订阅消息下发时），缓存留二期；
+     * 若未来订阅消息量上来，应在此处加 token 桶缓存（微信 access_token 有效期 7200s，
+     * 提前 5 分钟刷新）而不是让每个调用方各自缓存。
+     */
+    public String getAccessToken() {
         String url = "https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid="
                 + urlEncode(appId) + "&secret=" + urlEncode(appSecret);
         JsonNode node = getJson(url);

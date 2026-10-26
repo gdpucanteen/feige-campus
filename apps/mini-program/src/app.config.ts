@@ -40,6 +40,13 @@ export default defineAppConfig({
     'v2/pages/editor-preview-v3/index',
     // → 账号 →
     'v2/pages/settings/index',
+    'v2/pages/notification-settings/index',
+    // 微信订阅消息管理（一次性授权重新触发入口）
+    'v2/pages/subscribe-manage/index',
+    // V109 协议/政策文档展示页（公开读，免登录）：settings 法律卡片与骑手入驻共用
+    'v2/pages/agreement/index',
+    // V112 用户成长体系：积分/等级/签到/信用分聚合页
+    'v2/pages/growth/index',
     // 2026-10-09 主包瘦身：security 移入 pages-trade 分包
     'v2/pages/feedback/index',
   ],
@@ -70,6 +77,9 @@ export default defineAppConfig({
         'search/index',
         'dm-new/index',
         'follows/index',
+        // 二手 V2 P2-1/P2-2：我的关注卖家列表 / 浏览足迹
+        'followed-sellers/index',
+        'browse-history/index',
         'security/index',
       ],
     },
@@ -84,6 +94,16 @@ export default defineAppConfig({
     backgroundColorTop: '@bgColor',
     backgroundColorBottom: '@bgColor',
     onReachBottomDistance: 100,
+  },
+  // 微信隐私接口声明：getLocation 在 auth 就近校区与跑腿接单/心跳中使用。
+  requiredPrivateInfos: ['getLocation'],
+  // 微信小程序隐私合规：开启后调用隐私接口时需用户同意隐私保护指引。
+  // 弹窗与授权逻辑在 app.ts 的 weapp 分支处理（getPrivacySetting + onNeedPrivacyAuthorization）。
+  __usePrivacyCheck__: true,
+  permission: {
+    'scope.userLocation': {
+      desc: '用于就近选择校区、跑腿接单与履约期位置共享',
+    },
   },
   darkmode: true,
   // 切页动画改由 app.scss 在 CSS 层压到 0.001s（保留 router 的 animationend 提交时序，

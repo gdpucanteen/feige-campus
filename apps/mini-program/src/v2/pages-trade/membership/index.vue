@@ -38,10 +38,13 @@
         </template>
       </view>
 
-      <!-- 信用分：与买家评价分开展示；数据不足显示提示而不是初始分 -->
+      <!-- 好评率：与买家评价分开展示；无评价显示"暂无评价"而不是 0% -->
       <view class="v2-mv__card">
-        <text class="v2-mv__title">{{ t('mini.tpl.secondhand-credit-score') }}</text>
-        <text v-if="credit" class="v2-mv__score">{{ credit.sufficientData ? credit.score : t('mini.tpl.insufficient-transaction-data-yet') }}</text>
+        <text class="v2-mv__title">{{ t('mini.tpl.secondhand-rating') }}</text>
+        <text v-if="rating && rating.totalCount > 0" class="v2-mv__score">
+          {{ t('mini.growth.ratingValue', { rate: Math.round(rating.rate), n: rating.totalCount }) }}
+        </text>
+        <text v-else-if="rating" class="v2-mv__meta">{{ t('mini.growth.noRating') }}</text>
         <text v-else class="v2-mv__meta">{{ t('mini.tpl.loading-2') }}</text>
       </view>
 
@@ -76,18 +79,18 @@ import { useFontScale } from '../../shared/theme'
 
 /**
  * V2 平行实现：二手会员（GET /secondhand/membership + POST /secondhand/membership/orders）
- * 与信用分（GET /secondhand/credit-score）。
+ * 与好评率（GET /secondhand/rating）。
  *
  * 口径（执行文档 §1.3/§4.3）：
  *  - 周期与价格全部来自后台配置（响应的 plans），页面不写死任何周期或价格；
  *  - 购买只创建支付意图（PaymentOrder），成功 ≠ 已开通：生效由渠道回调与 PAYMENT_SUCCEEDED 决定；
- *  - 信用分 sufficientData=false 时显示"暂无足够交易数据"，不把初始分当满分展示。
+ *  - 好评率 totalCount=0 时显示"暂无评价"，不把 0% 当事实展示。
  */
 import { computed, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
-import { getCreditScore, getExpiryPreview, getMembership, purchaseMembership } from '../../services/api/trade'
-import type { SecondhandCreditScore, SecondhandExpiryPreview, SecondhandMembershipView } from '../../services/api/trade'
+import { getExpiryPreview, getMembership, getMyRating, purchaseMembership } from '../../services/api/trade'
+import type { SecondhandExpiryPreview, SecondhandMembershipView, UserRatingSummary } from '../../services/api/trade'
 import { errorTextOf, describePageError, type PageErrorKind } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
@@ -108,7 +111,7 @@ const state = ref<'loading' | 'ready' | 'error'>('loading')
 const errorText = ref('')
 const errorKind = ref<PageErrorKind>('error')
 const view = ref<SecondhandMembershipView | null>(null)
-const credit = ref<SecondhandCreditScore | null>(null)
+const rating = ref<UserRatingSummary | null>(null)
 const expiryPreview = ref<SecondhandExpiryPreview | null>(null)
 
 const selectedPlan = ref<string>('')
@@ -124,10 +127,10 @@ async function load(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
   try {
-    const [membership, score, preview] = await Promise.all([getMembership(), getCreditScore(),
+    const [membership, myRating, preview] = await Promise.all([getMembership(), getMyRating(),
       getExpiryPreview().catch(() => null)])
     view.value = membership
-    credit.value = score
+    rating.value = myRating
     // 预览失败不挡会员页（纯提示性信息），如实置空
     expiryPreview.value = preview
     if (purchasablePlans.value.length > 0 && !selectedPlan.value) {
@@ -202,7 +205,7 @@ function cashierParamsOf(params: Record<string, string> | undefined): {
 
 void load()
 
-defineExpose({ state, errorText, view, entitlement, credit, expiryPreview, selectedPlan, purchasablePlans, load, purchase, formatYuan, formatDate })
+defineExpose({ state, errorText, view, entitlement, rating, expiryPreview, selectedPlan, purchasablePlans, load, purchase, formatYuan, formatDate })
 </script>
 
 <style lang="scss">

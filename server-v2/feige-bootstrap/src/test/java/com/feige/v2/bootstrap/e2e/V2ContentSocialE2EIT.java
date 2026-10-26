@@ -132,6 +132,7 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
     @Test
     @DisplayName("评论链路：发表 201 → 列表可见 → 楼中楼回复挂到父评论")
     void commentThreadRoundTrip() {
+        disableCommentFloodGatesForTest();
         Session author = registerAndLogin(SCHOOL_A);
         String contentId = author.publishText("可评论的 E2E 内容 " + randomHex(6));
 

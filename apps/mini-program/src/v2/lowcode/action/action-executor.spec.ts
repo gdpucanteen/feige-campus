@@ -26,6 +26,7 @@ function fakePlatform(overrides: Partial<ActionPlatform> = {}): ActionPlatform &
     sharePage: vi.fn(),
     track: vi.fn(),
     toast: vi.fn(),
+    getFormValues: vi.fn(() => ({})),
     ...overrides,
   }
   return platform as ActionPlatform & Record<string, ReturnType<typeof vi.fn>>
@@ -165,5 +166,146 @@ describe('createActionRunner', () => {
     ]), platform)
     expect(runner.run('missing').code).toBe('ACTION_NOT_FOUND')
     expect(runner.run('x1').code).toBe('ACTION_TYPE_FORBIDDEN')
+  })
+
+  it('form-submit：收集表单字段映射到原生页参数并预填跳转', () => {
+    const platform = fakePlatform({
+      getFormValues: vi.fn(() => ({
+        errandPickupPoint: '宿舍楼 A 栋',
+        errandDeliverToPoint: '图书馆',
+        errandTipYuan: '5',
+        unusedField: 'x',
+      })),
+    })
+    const runner = createActionRunner(schemaWithActions([
+      {
+        id: 'fs1',
+        actionType: 'form-submit',
+        config: {
+          nativeActionKey: 'trade:errand:order-create',
+          fieldMapping: {
+            pickupPoint: 'errandPickupPoint',
+            deliverToPoint: 'errandDeliverToPoint',
+            tipYuanText: 'errandTipYuan',
+          },
+        },
+      },
+    ]), platform)
+    const result = runner.run('fs1')
+    expect(result.ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith(
+      '/v2/pages-trade/errand-publish/index?pickupPoint=%E5%AE%BF%E8%88%8D%E6%A5%BC%20A%20%E6%A0%8B&deliverToPoint=%E5%9B%BE%E4%B9%A6%E9%A6%86&tipYuanText=5',
+    )
+  })
+
+  it('form-submit：空表单字段不携带参数；未填映射不报错', () => {
+    const platform = fakePlatform({ getFormValues: vi.fn(() => ({})) })
+    const runner = createActionRunner(schemaWithActions([
+      {
+        id: 'fs2',
+        actionType: 'form-submit',
+        config: {
+          nativeActionKey: 'trade:errand:order-create',
+          fieldMapping: { pickupPoint: 'errandPickupPoint' },
+        },
+      },
+    ]), platform)
+    expect(runner.run('fs2').ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages-trade/errand-publish/index')
+  })
+
+  it('form-submit：未注册原生动作与缺失 fieldMapping 显式失败', () => {
+    const platform = fakePlatform()
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'fs3', actionType: 'form-submit', config: { nativeActionKey: 'pay:hack', fieldMapping: { a: 'b' } } },
+      { id: 'fs4', actionType: 'form-submit', config: { nativeActionKey: 'trade:errand:order-create' } },
+    ]), platform)
+    expect(runner.run('fs3').code).toBe('NATIVE_ACTION_NOT_REGISTERED')
+    expect(runner.run('fs4').code).toBe('FORM_MAPPING_INVALID')
+  })
+
+  it('form-submit：目标页参数白名单外字段运行时拒绝', () => {
+    const platform = fakePlatform({
+      getFormValues: vi.fn(() => ({ injected: 'x' })),
+    })
+    const runner = createActionRunner(schemaWithActions([
+      {
+        id: 'fs5',
+        actionType: 'form-submit',
+        config: { nativeActionKey: 'trade:errand:order-create', fieldMapping: { schoolId: 'injected' } },
+      },
+    ]), platform)
+    const result = runner.run('fs5')
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('NAV_PARAM_NOT_ALLOWED')
+    expect(platform.navigateTo).not.toHaveBeenCalled()
+  })
+
+  it('h5/mini-program 路由：登记 route + 白名单参数拼 query 跳转（非 internal-page 通道）', () => {
+    const platform = fakePlatform()
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'r1', actionType: 'navigate', config: { target: 'h5-route', route: '/activity', params: { activityId: { type: 'literal', value: 'abc123' }, from: { type: 'literal', value: 'banner' } } } },
+      { id: 'r2', actionType: 'navigate', config: { target: 'mini-program-route', route: '/v2/pages/lowcode/index' } },
+    ]), platform)
+    expect(runner.run('r1').ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith('/activity?activityId=abc123&from=banner')
+    expect(runner.run('r2').ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages/lowcode/index')
+  })
+
+  it('路由通道：requiresAuth 页面未登录 → LOGIN_REQUIRED；导航目标非法 → ACTION_CONFIG_INVALID', () => {
+    const unauth = fakePlatform({ isAuthenticated: vi.fn(() => false) })
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'r3', actionType: 'navigate', config: { target: 'mini-program-route', route: '/v2/pages/publish/index' } },
+      { id: 'r4', actionType: 'navigate', config: { target: 'wechat-mini', appId: 'wx123' } },
+    ]), unauth)
+    expect(runner.run('r3').code).toBe('LOGIN_REQUIRED')
+    expect(unauth.navigateTo).not.toHaveBeenCalled()
+    expect(runner.run('r4').code).toBe('ACTION_CONFIG_INVALID')
+  })
+
+  it('登录闸门：continueActionId 缺失 → ACTION_NOT_FOUND；链深超限 → LOGIN_CHAIN_TOO_DEEP', () => {
+    const platform = fakePlatform()
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'g4', actionType: 'login-gate', config: { continueActionId: '' } },
+      { id: 'g5', actionType: 'login-gate', config: { continueActionId: 'g6' } },
+      { id: 'g6', actionType: 'login-gate', config: { continueActionId: 'g7' } },
+      { id: 'g7', actionType: 'login-gate', config: { continueActionId: 'g8' } },
+      { id: 'g8', actionType: 'login-gate', config: { continueActionId: 'g9' } },
+      { id: 'g9', actionType: 'login-gate', config: { continueActionId: 'g10' } },
+      { id: 'g10', actionType: 'login-gate', config: { continueActionId: 'g11' } },
+      { id: 'g11', actionType: 'track-event', config: { eventKey: 'deep.end' } },
+    ]), platform)
+    expect(runner.run('g4').code).toBe('ACTION_NOT_FOUND')
+    // MAX_LOGIN_CHAIN_DEPTH=4：g5→g6→g7→g8→g9（第 5 层）超限
+    expect(runner.run('g5').code).toBe('LOGIN_CHAIN_TOO_DEEP')
+  })
+
+  it('原生业务动作：白名单外参数运行时拒绝；requiresAuth 未登录 → LOGIN_REQUIRED', () => {
+    const platform = fakePlatform({ isAuthenticated: vi.fn(() => false) })
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'n3', actionType: 'native-business-action', config: { nativeActionKey: 'trade:secondhand:order-create', params: { schoolId: { type: 'literal', value: '42' } } } },
+      { id: 'n4', actionType: 'native-business-action', config: { nativeActionKey: 'trade:secondhand:order-create', params: { listingId: { type: 'literal', value: 'L1' } } } },
+    ]), platform)
+    expect(runner.run('n3').code).toBe('NAV_PARAM_NOT_ALLOWED')
+    expect(platform.navigateTo).not.toHaveBeenCalled()
+    expect(runner.run('n4').code).toBe('LOGIN_REQUIRED')
+    expect(platform.navigateTo).not.toHaveBeenCalled()
+  })
+
+  it('form-submit：requiresAuth 原生页未登录 → LOGIN_REQUIRED（预填跳转也受登录闸门约束）', () => {
+    const platform = fakePlatform({
+      isAuthenticated: vi.fn(() => false),
+      getFormValues: vi.fn(() => ({ errandPickupPoint: '宿舍楼 A 栋' })),
+    })
+    const runner = createActionRunner(schemaWithActions([
+      {
+        id: 'fs6',
+        actionType: 'form-submit',
+        config: { nativeActionKey: 'trade:errand:order-create', fieldMapping: { pickupPoint: 'errandPickupPoint' } },
+      },
+    ]), platform)
+    expect(runner.run('fs6').code).toBe('LOGIN_REQUIRED')
+    expect(platform.navigateTo).not.toHaveBeenCalled()
   })
 })

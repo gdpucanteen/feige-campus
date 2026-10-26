@@ -118,7 +118,8 @@ public class SecondhandListingApplicationService {
     public record PublishListing(long tenantId, String title, String description,
                                  SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
                                  List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy,
-                                 boolean anonymous, String tradeLocation) {
+                                 boolean anonymous, String tradeLocation, Long originalPriceMinor,
+                                 SecondhandListing.TradeMode tradeMode) {
 
         public PublishListing {
             mediaIds = List.copyOf(mediaIds == null ? List.of() : mediaIds);
@@ -127,6 +128,14 @@ public class SecondhandListingApplicationService {
 
     /** 卖家下架（或管理员违规下架）命令。 */
     public record RemoveListing(long tenantId, PublicId listingId, String approvalRef) {
+    }
+
+    /** 卖家重新上架命令（P2-4）：下架商品回 ON_SALE（或 REVIEWING，审核开关裁决）。 */
+    public record RelistListing(long tenantId, PublicId listingId) {
+    }
+
+    /** 卖家删除命令（P2-4）：REMOVED 商品软删（deleted_at），仅卖家本人。 */
+    public record DeleteListing(long tenantId, PublicId listingId) {
     }
 
     /**
@@ -138,7 +147,8 @@ public class SecondhandListingApplicationService {
                                 SecondhandListing.ConditionLevel conditionLevel, Long priceAmountMinor,
                                 String currency, String category, java.util.List<PublicId> mediaIds,
                                 SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous,
-                                String tradeLocation) {
+                                String tradeLocation, Long originalPriceMinor,
+                                SecondhandListing.TradeMode tradeMode) {
 
         /** null = 不修改媒体；非 null 时防御性拷贝（SpotBugs EI_EXPOSE_REP/REP2）。 */
         public UpdateListing {
@@ -214,7 +224,10 @@ public class SecondhandListingApplicationService {
         SecondhandListing published = SecondhandListing.publish(new SecondhandListing.NewListing(listingId,
                 command.tenantId(), actor.actorId(), command.title(), command.description(),
                 command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
-                command.contactPolicy(), command.anonymous(), reviewRequired, now, command.tradeLocation()));
+                command.contactPolicy(), command.anonymous(), reviewRequired, now, command.tradeLocation(),
+                command.originalPriceMinor() == null ? null
+                        : Money.ofMinor(command.originalPriceMinor(), Money.CNY),
+                command.tradeMode()));
         if (!listings.insert(published)) {
             // 主键撞车只可能是同一次发布被另一个实例抢先落库（ID 由幂等记录预生成），直接返回既有事实。
             SecondhandListing concurrent = load(published.listingId(), command.tenantId());
@@ -282,6 +295,73 @@ public class SecondhandListingApplicationService {
     }
 
     /**
+     * 卖家重新上架（P2-4）：REMOVED → ON_SAE/REVIEWING。
+     *
+     * <p>只允许卖家本人（下架是卖家自己的决定，没有"他人帮我上架"的场景）；目标态按租户审核开关
+     * 裁决（开启 = REVIEWING 重新过审，与编辑同一口径）。回到 ON_SALE 会重新占在线额度：
+     * CAS 落库后以服务端口径复核，超限即回退为 REMOVED 并 QUOTA_EXCEEDED（与发布同一补偿形状）。
+     */
+    public SecondhandListing relist(ActiveTenant actor, RelistListing command) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> {
+            SecondhandListing current = load(command.listingId(), command.tenantId());
+            Invariant.check(current.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED,
+                    "只能重新上架自己的商品");
+            SecondhandListing.State target = policy.settings(command.tenantId()).moderation().reviewEnabled()
+                    ? SecondhandListing.State.REVIEWING
+                    : SecondhandListing.State.ON_SALE;
+            Instant now = time.now();
+            SecondhandListing relisted = current.relistTo(current.state(), current.version(), target, now);
+            if (!listings.compareAndSet(relisted, current.state(), current.version())) {
+                SecondhandListing concurrent = load(relisted.listingId(), command.tenantId());
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("重新上架条件更新失败，商品已被并发修改: "
+                        + concurrent.state() + "/v" + concurrent.version());
+            }
+            // 回到 ON_SALE 才占额度；REVIEWING 不计入在线额度，无需复核。
+            if (target == SecondhandListing.State.ON_SALE) {
+                PublishDecision.Result post = policy.publishPolicy(actor);
+                if (!post.unlimited() && post.onlineCount() > post.effectiveQuota()) {
+                    SecondhandListing withdrawn =
+                            relisted.remove(relisted.state(), relisted.version(), now);
+                    if (listings.compareAndSet(withdrawn, relisted.state(), relisted.version())) {
+                        throw ErrorCode.QUOTA_EXCEEDED.of("在线商品数已达额度上限（并发保护，请稍后重试）");
+                    }
+                    // CAS 落败 = 刚上架的商品已被并发方推进（被下单锁定等），按实际状态放行。
+                    return load(relisted.listingId(), command.tenantId());
+                }
+            }
+            return relisted;
+        });
+    }
+
+    /**
+     * 卖家删除自己的下架商品（P2-4）：软删（{@code deleted_at}），只允许 REMOVED 状态。
+     *
+     * <p>软删后全部读路径的 {@code deleted_at IS NULL} 固定过滤自动生效，商品从"我发布的"等所有视图
+     * 消失；删除是物理不可见而不是状态机迁移，因此不占用 ON_SALE 额度复核。他人商品 403；
+     * 非 REMOVED（在售/已售/审核中）商品 409——在售商品请先下架，已售历史不可删（成交事实要留痕）。
+     */
+    public SecondhandListing delete(ActiveTenant actor, DeleteListing command) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> {
+            SecondhandListing current = load(command.listingId(), command.tenantId());
+            Invariant.check(current.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED,
+                    "只能删除自己的商品");
+            Invariant.check(current.state() == SecondhandListing.State.REMOVED, ErrorCode.CONFLICT,
+                    "只有已下架的商品可以删除，当前状态: " + current.state());
+            if (!listings.softDelete(current.listingId(), command.tenantId(),
+                    SecondhandListing.State.REMOVED, current.version(), time.now())) {
+                SecondhandListing concurrent = load(command.listingId(), command.tenantId());
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("删除条件更新失败，商品已被并发修改: "
+                        + concurrent.state() + "/v" + concurrent.version());
+            }
+            return current;
+        });
+    }
+
+    /**
      * 卖家编辑自己的在售商品（契约 {@code updateSecondhandListing}，V65 批次）。
      *
      * <p>判定次序固定：<b>owner 校验先于状态校验</b>——非 owner 一律 {@code ACCESS_DENIED}（403，
@@ -327,9 +407,12 @@ public class SecondhandListingApplicationService {
         Money price = command.priceAmountMinor() == null ? null
                 : Money.ofMinor(command.priceAmountMinor(),
                         command.currency() == null ? current.price().currency() : command.currency());
+        Money originalPrice = command.originalPriceMinor() == null ? null
+                : Money.ofMinor(command.originalPriceMinor(),
+                        command.currency() == null ? current.price().currency() : command.currency());
         SecondhandListing.EditSpec spec = new SecondhandListing.EditSpec(command.title(), command.description(),
                 command.conditionLevel(), price, command.category(), command.mediaIds(), command.contactPolicy(),
-                command.anonymous(), nextState, command.tradeLocation());
+                command.anonymous(), nextState, command.tradeLocation(), originalPrice, command.tradeMode());
         Invariant.check(!spec.changesNothing(), ErrorCode.VALIDATION_FAILED,
                 "编辑商品至少携带一个待修改字段");
         return spec;

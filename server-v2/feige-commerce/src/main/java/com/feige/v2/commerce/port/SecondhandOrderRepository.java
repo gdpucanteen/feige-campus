@@ -116,4 +116,7 @@ public interface SecondhandOrderRepository {
 
     /** 待退款审核但命令未投递的扫描。 */
     CursorPage<SecondhandOrder> findPendingRefundBefore(Instant requestedBefore, String cursor, int limit);
+
+    /** 已确认收货、担保可放款但长期未申请放款的扫描（自动放款兜底）。 */
+    CursorPage<SecondhandOrder> findConfirmedAwaitingReleaseBefore(Instant receivedBefore, String cursor, int limit);
 }

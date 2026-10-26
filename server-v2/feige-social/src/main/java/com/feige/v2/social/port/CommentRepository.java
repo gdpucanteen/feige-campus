@@ -51,4 +51,24 @@ public interface CommentRepository {
      * <p>实现方必须限制批次大小，不能全表扫描。
      */
     List<Comment> recentOf(PublicId contentId, int limit);
+
+    // ------------------------------------------------------------------ 防注水与治理视角（2026-10-24）
+
+    /**
+     * 该作者在本校最近一次发表评论/回复的时刻（含已删行：删评不能洗掉冷却计时，
+     * 否则"发一条删一条"就能绕过间隔闸）。从未发表过返回 empty。
+     */
+    Optional<java.time.Instant> lastAuthoredAt(long tenantId, PublicId authorId);
+
+    /**
+     * 该作者在本校自 {@code since}（含）以来发表的评论+回复总数（含已删/被折叠行：
+     * 每日上限防的是"产出量"，被治理回收的产出同样是注水产出）。
+     */
+    long countAuthoredSince(long tenantId, PublicId authorId, java.time.Instant since);
+
+    /**
+     * 治理视角（管理端）按内容取评论：<b>不过滤状态</b>——已删/被举报折叠的楼层对管理员
+     * 同样可见（治理不重演读者视角）。实现方必须带 tenant 谓词，游标按 id 倒序。
+     */
+    CursorPage<Comment> adminPageOfContent(long tenantId, PublicId contentId, String cursor, int limit);
 }

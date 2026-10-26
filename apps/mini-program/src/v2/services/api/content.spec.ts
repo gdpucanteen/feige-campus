@@ -38,6 +38,7 @@ import {
   listContents,
   listDmConversations,
   listDmConversationsPager,
+  getDmUnreadSummary,
   listDmMessages,
   listFavoriteFolders,
   listFavoriteItems,
@@ -91,6 +92,7 @@ describe('content 模块接线', () => {
     ['listFavoriteFolders', () => listFavoriteFolders(), CONTENT_PATHS.favoriteFolders],
     ['listFavoriteItems', () => listFavoriteItems('f-1'), CONTENT_PATHS.favoriteItems('f-1')],
     ['listDmConversations', () => listDmConversations(), CONTENT_PATHS.dmConversations],
+    ['getDmUnreadSummary', () => getDmUnreadSummary(), CONTENT_PATHS.dmUnreadSummary],
     ['listDmMessages', () => listDmMessages('dm-1'), CONTENT_PATHS.dmMessages('dm-1')],
     ['getMediaDownloadUrl', () => getMediaDownloadUrl('m-1'), CONTENT_PATHS.mediaDownloadUrl('m-1')],
   ])('%s：GET 契约路径 + Bearer', async (_name, call, path) => {

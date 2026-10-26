@@ -84,7 +84,10 @@ export function createDataSourceFetcher(
         if (typeof value !== 'string' || !shape.test(value)) {
           throw new LowcodeDataSourceError('CONTEXT_PARAM_INVALID', `数据源 ${sourceId} 缺少合法上下文参数 ${contextParam.key}`)
         }
-        path = path.split('{' + contextParam.key + '}').join(encodeURIComponent(value))
+        // 路径占位符按 pathParam（缺省=key）替换：契约参数名与前端 query 名解耦，
+        // 改任一侧不互相打断（见 data-source-registry 的 pathParam 注释）。
+        const placeholder = contextParam.pathParam ?? contextParam.key
+        path = path.split('{' + placeholder + '}').join(encodeURIComponent(value))
       }
 
       // 缓存键必须把**整条查询串**算进去：limit 不同就是不同的一页，

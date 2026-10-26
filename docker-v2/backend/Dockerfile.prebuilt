@@ -1,0 +1,37 @@
+# ============================
+# 预构建 jar 镜像（本地交付用）
+# 与 backend/Dockerfile 的 Runtime Stage 完全一致，只是跳过容器内 Maven 构建：
+# 工作树被并行会话持续写入时，容器内全量构建会撞上瞬时不一致的测试桩；
+# 本地已通过 mvn test 的 jar（server-v2/feige-bootstrap/target/feige-campus-v2.jar）
+# 直接 COPY 进同一套运行时（JRE 21 + 同 uid/gid + 同健康检查），产物等价。
+# 构建上下文 = 仓库根：
+#   docker build -f docker-v2/backend/Dockerfile.prebuilt -t feige-campus-v2-backend:local .
+# ============================
+
+FROM eclipse-temurin:21-jre-alpine
+LABEL maintainer="feige-campus-v2"
+WORKDIR /app
+
+# 固定 uid/gid=10001，与 k8s-v2 的 securityContext（runAsUser/fsGroup）严格一致，
+# 否则挂 emptyDir 时会出现属主不匹配导致的写 /tmp 失败
+RUN apk add --no-cache curl tzdata \
+    && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && echo "Asia/Shanghai" > /etc/timezone \
+    && addgroup -S -g 10001 appgroup && adduser -S -u 10001 -G appgroup appuser \
+    && mkdir -p /tmp && chown -R 10001:10001 /app /tmp
+
+# feige-bootstrap/pom.xml 配置 <finalName>feige-campus-v2</finalName>
+COPY --chown=appuser:appgroup server-v2/feige-bootstrap/target/feige-campus-v2.jar app.jar
+
+ENV JAVA_OPTS="-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/heapdump.hprof -XX:MaxMetaspaceSize=256m" \
+    TZ=Asia/Shanghai \
+    SERVER_PORT=8082
+
+USER appuser
+EXPOSE 8082
+
+# 只读就绪探针：切换窗口内判定该副本能否接流量
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 --start-period=90s \
+  CMD curl -sf http://localhost:8082/actuator/health/readiness || exit 1
+
+# exec 形式确保 PID1 是 java，SIGTERM 能触发优雅停机（先摘流量再退出）
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]

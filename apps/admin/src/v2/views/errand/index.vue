@@ -187,6 +187,31 @@
           </el-descriptions-item>
         </el-descriptions>
 
+        <!-- 双向评价（P0-1，裁决/客诉依据）：互不可见策略不适用于管理端，展示双方评价全集 -->
+        <h4 class="v2-errand__section">{{ t('admin.v2.errand.sectionRatings') }}</h4>
+        <p v-if="orderRatings.length === 0" class="v2-errand__note">{{ t('admin.v2.errand.noRatings') }}</p>
+        <el-table v-else :data="orderRatings" size="small" border>
+          <el-table-column :label="t('admin.v2.errand.colRaterRole')" width="110">
+            <template #default="{ row }">
+              <el-tag :type="row.raterRole === 'POSTER' ? 'primary' : 'success'">
+                {{ row.raterRole === 'POSTER' ? t('admin.v2.errand.rolePoster') : t('admin.v2.errand.roleRider') }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.errand.colStars')" width="90">
+            <template #default="{ row }">{{ row.stars }} ★</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.errand.colTags')" min-width="140">
+            <template #default="{ row }">{{ (row.tags ?? []).join('、') || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.errand.colComment')" min-width="160">
+            <template #default="{ row }">{{ row.comment ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.errand.colCreatedAt')" min-width="150">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
+        </el-table>
+
         <h4 class="v2-errand__section">{{ t('admin.v2.errand.sectionEvidence') }}</h4>
         <p v-if="detail.evidence.length === 0" class="v2-errand__note">{{ t('admin.v2.errand.noEvidence') }}</p>
         <div v-for="group in evidenceGroups" :key="group.stage" class="v2-errand__evidence">
@@ -474,6 +499,7 @@ import { useI18n } from 'vue-i18n'
 import {
   declareErrandRiderDefault,
   getAdminErrandOrder,
+  getAdminErrandOrderRating,
   getAdminUserErrandProfile,
   listAdminErrandOrders,
   listErrandRescueQueue,
@@ -608,6 +634,7 @@ const drawerVisible = ref(false)
 const detailPhase = ref<DetailPhase>('idle')
 const detailErrorText = ref('')
 const detail = shallowRef<AdminErrandOrderDetail | null>(null)
+const orderRatings = ref<Schemas['AdminErrandRatingView'][]>([])
 const activeOrderId = ref('')
 const activeAction = ref<null | 'reset' | 'contact' | 'dispute' | 'risk' | 'default'>(null)
 const submitting = computed(() => activeAction.value !== null)
@@ -638,8 +665,11 @@ async function loadDetail(orderId: string): Promise<void> {
   detailPhase.value = 'loading'
   detailErrorText.value = ''
   detail.value = null
+  orderRatings.value = []
   try {
     detail.value = await getAdminErrandOrder(orderId)
+    // 评价（P0-1）非详情主链：失败不阻断抽屉，仅该段显示为空态
+    orderRatings.value = await getAdminErrandOrderRating(orderId).catch(() => [])
     detailPhase.value = 'success'
   } catch (cause) {
     detailErrorText.value = describeLoadFailure(cause)

@@ -300,4 +300,96 @@ describe('editor-preview-v3', () => {
     expect(main().attributes('data-editor-theme')).toBe('dark')
     wrapper.unmount()
   })
+
+  it('画布动作：action 事件显示 toast（含动作 id），超时自动清除，卸载清定时器', async () => {
+    vi.useFakeTimers()
+    const wrapper = await mountPreview('?sourceId=editor-9')
+    pushDocument('editor-9', 1)
+    await flushPromises()
+
+    const stub = wrapper.findComponent({ name: 'LowcodeNode' })
+    stub.vm.$emit('action', { actionId: 'go-errand-form' })
+    await flushPromises()
+    expect(wrapper.find('.preview-toast').text()).toContain('go-errand-form')
+
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(wrapper.find('.preview-toast').exists()).toBe(false)
+
+    // 再触发一次后卸载：onBeforeUnmount 清理 timer 不抛错
+    stub.vm.$emit('action', { actionId: 'share-home' })
+    await flushPromises()
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+
+  it('画布资产解析：resolveAsset prop 转发到 resolveLowcodeAsset（不自己拼 URL）', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-1')
+    pushDocument('editor-1', 1)
+    await flushPromises()
+    const resolveAsset = wrapper.findComponent({ name: 'LowcodeNode' }).props('resolveAsset') as (id: string) => string
+    expect(typeof resolveAsset).toBe('function')
+    expect(resolveAsset('asset_home_banner_1')).toBe('asset://mock')
+    wrapper.unmount()
+  })
+
+  it('画布深色主题：同步页面 body 背景；卸载恢复原状', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-1')
+    pushDocument('editor-1', 1)
+    await flushPromises()
+    // 浅色初始不写 body 背景（保持原样）
+    expect(document.body.style.background).toBe('')
+
+    const night = { ...instantiateTemplate('campus-home-v1'), themeRef: 'theme-campus-night-v1' }
+    pageChannel().emit(createLowcodePreviewMessage({ schema: night, theme: 'dark', sourceId: 'editor-1', revision: 2 }))
+    await flushPromises()
+    // theme ref 确实变为 dark（模板 data-editor-theme 同步）；watch 应同步 body 背景
+    expect(wrapper.find('main').attributes('data-editor-theme')).toBe('dark')
+    expect(document.body.style.background).toBe('rgb(9, 9, 11)')
+
+    wrapper.unmount()
+    expect(document.body.style.background).toBe('')
+  })
+
+  it('画布拖排边界：拖到自身不发 move；无会话时 drop/resize/absolute-move 均不回传', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-9')
+    pushDocument('editor-9', 1)
+    await flushPromises()
+    const stub = wrapper.findComponent({ name: 'LowcodeNode' })
+    // 拖到自身：moved === payload.nodeId → 静默忽略（不是移动也不是插入）
+    stub.vm.$emit('shell-dragstart', { nodeId: 'home-title' })
+    stub.vm.$emit('shell-drop', { nodeId: 'home-title', targetParentId: 'header-region', beforeNodeId: null })
+    await flushPromises()
+    expect(pageChannel().sent.filter((m) => (m as { type?: string }).type === 'lowcode-v3-move')).toEqual([])
+    wrapper.unmount()
+
+    // 无会话（无 sourceId）：拖拽/缩放/自由坐标都不回传
+    const standalone = await mountPreview('')
+    pushDocument('editor-1', 1)
+    await flushPromises()
+    const soloStub = standalone.findComponent({ name: 'LowcodeNode' })
+    soloStub.vm.$emit('shell-dragstart', { nodeId: 'home-title' })
+    soloStub.vm.$emit('shell-drop', { nodeId: 'home-banner', targetParentId: 'banner-region', beforeNodeId: null })
+    await standalone.find('[data-region-id="header-region"]').trigger('drop')
+    soloStub.vm.$emit('shell-resize', { nodeId: 'home-banner', width: '640px', height: null })
+    soloStub.vm.$emit('shell-absolute-move', { nodeId: 'home-banner', left: '10px', top: '20px' })
+    await flushPromises()
+    const types = pageChannel().sent.map((m) => (m as { type?: string }).type)
+    expect(types).toEqual([])
+    standalone.unmount()
+  })
+
+  it('arm-insert 空组件类型：预备被清空（不 armed），后续 drop 不产生 insert', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-9')
+    pushDocument('editor-9', 1)
+    await flushPromises()
+    pageChannel().emit(createLowcodePreviewArmInsertMessage({
+      sourceId: 'editor-9', componentType: '', componentVersion: '',
+    }))
+    await flushPromises()
+    const stub = wrapper.findComponent({ name: 'LowcodeNode' })
+    stub.vm.$emit('shell-drop', { nodeId: 'home-banner', targetParentId: 'banner-region', beforeNodeId: null })
+    await flushPromises()
+    expect(pageChannel().sent.filter((m) => (m as { type?: string }).type === 'lowcode-v3-insert')).toEqual([])
+    wrapper.unmount()
+  })
 })

@@ -11,7 +11,7 @@
  */
 
 /** 低代码运行时页面的对外固定路径（低代码页面由 pageKey 决定内容）。 */
-export const H5_LOWCODE_ALIASES = ['/home', '/activity', '/product'] as const
+export const H5_LOWCODE_ALIASES = ['/home', '/activity', '/product', '/forum', '/errand', '/list', '/article', '/profile', '/secondhand'] as const
 
 /** 低代码编辑器画布/预览宿主（admin 编辑器 iframe 打开它）。 */
 export const H5_EDITOR_PREVIEW_ALIAS = '/editor-preview-v3'

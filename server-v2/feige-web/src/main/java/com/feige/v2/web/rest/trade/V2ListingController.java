@@ -22,6 +22,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -65,15 +66,19 @@ public class V2ListingController {
     private final com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants;
     /** 媒体归属核验（与内容发帖同一端口）：商品图片 ID 是客户端可任意填写的标识，不核验就是越权入口。 */
     private final com.feige.v2.content.port.MediaAccessPort mediaAccess;
+    /** 浏览足迹（V117）：详情读取后 upsert，失败静默不影响读取。 */
+    private final com.feige.v2.commerce.application.BrowseHistoryApplicationService browseHistory;
 
     public V2ListingController(SecondhandListingApplicationService listings,
                                com.feige.v2.content.port.AuthorQueryPort authors,
                                com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants,
-                               com.feige.v2.content.port.MediaAccessPort mediaAccess) {
+                               com.feige.v2.content.port.MediaAccessPort mediaAccess,
+                               com.feige.v2.commerce.application.BrowseHistoryApplicationService browseHistory) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.wants = Objects.requireNonNull(wants, "wants");
         this.mediaAccess = Objects.requireNonNull(mediaAccess, "mediaAccess");
+        this.browseHistory = Objects.requireNonNull(browseHistory, "browseHistory");
     }
 
     /**
@@ -93,7 +98,8 @@ public class V2ListingController {
                 moneyOf(body.priceAmountMinor(), body.currency()), body.category(),
                 attachableImages(actor, body.mediaIds()),
                 contactPolicyOf(body.contactPolicy()), Boolean.TRUE.equals(body.anonymous()),
-                body.tradeLocation()), key);
+                body.tradeLocation(), body.originalPriceMinor(),
+                body.tradeMode() == null ? null : SecondhandListing.TradeMode.valueOf(body.tradeMode().name())), key);
         // 刚发布的商品不可能有"想要"事实：单查一次计数是浪费，0 是构造性事实。
         return viewOf(published, actor, 0L);
     }
@@ -117,7 +123,8 @@ public class V2ListingController {
                 body.priceAmountMinor(), null, body.category(), body.mediaIds() == null ? null
                         : attachableImages(actor, body.mediaIds()),
                 body.contactPolicy() == null ? null : contactPolicyOf(body.contactPolicy()),
-                body.anonymous(), body.tradeLocation()), key);
+                body.anonymous(), body.tradeLocation(), body.originalPriceMinor(),
+                body.tradeMode() == null ? null : SecondhandListing.TradeMode.valueOf(body.tradeMode().name())), key);
         return viewOf(updated, actor, wants.countFor(actor, updated.listingId()));
     }
 
@@ -134,6 +141,8 @@ public class V2ListingController {
         // 浏览数是读路径副作用：详情已裁决可见性后原子 +1（失败不影响本次读取）。
         // 本次响应仍回显读取时的 viewCount（+1 在下一次读取可见），与计数器的最终一致口径一致。
         listings.recordView(listing.listingId());
+        // 浏览足迹（V117）：详情可见性已裁决，写 (user, listing) upsert；失败静默。
+        browseHistory.record(actor, listing.listingId());
         // 可见性已由 detail 裁决，wantCount 是公开计数事实，单查即可（不经 stateOf 再走一遍 detail）。
         return viewOf(listing, actor, wants.countFor(actor, listing.listingId()));
     }
@@ -150,7 +159,11 @@ public class V2ListingController {
      * <p>候选只由领域给出：本校 + {@code ON_SALE}（{@code browse}），可见范围不是请求参数；
      * {@code keyword}/{@code category} 按标题/类目模糊匹配（不区分大小写，% 与 _ 按字面量处理，
      * 超过 64 码点 400），{@code conditionLevel}/{@code minPriceMinor}/{@code maxPriceMinor}
-     * 精确/闭区间（min > max 400）。游标是商品 ID（UUIDv7）。
+     * 精确/闭区间（min > max 400）。
+     *
+     * <p>{@code sort}（P1）默认 {@code LATEST}（游标=商品 ID，UUIDv7 即创建序，与历史客户端兼容）；
+     * {@code PRICE_ASC/PRICE_DESC/RATING_DESC} 走 (排序键, id) 复合键游标，游标编码形状随之变化
+     * （{@code "<键>|<UUIDv7>"}），因此非 LATEST 时不再要求裸 UUID 形状——形状错误由仓储解码期 400。
      */
     @GetMapping
     public ListingPageView listListings(@RequestParam(required = false) String cursor,
@@ -160,17 +173,27 @@ public class V2ListingController {
                                         @RequestParam(required = false) ConditionLevel conditionLevel,
                                         @RequestParam(required = false) Long minPriceMinor,
                                         @RequestParam(required = false) Long maxPriceMinor,
+                                        @RequestParam(required = false) Sort sort,
                                         HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        // 游标是资源 ID：拼错的游标 400，不让脏值透进领域深处炸成 500
+        SecondhandListingRepository.Sort effectiveSort =
+                sort == null ? SecondhandListingRepository.Sort.LATEST : SecondhandListingRepository.Sort.valueOf(sort.name());
+        // LATEST 游标是资源 ID：拼错 400，不让脏值透进领域深处炸成 500。
+        // 复合排序的游标是 "<键>|<uuid>" 不透明串，这里不做形状校验（仓储解码期会 400）。
         String trimmedCursor = blankToNull(cursor);
-        if (trimmedCursor != null && !PublicId.isValid(trimmedCursor)) {
+        if (trimmedCursor != null && effectiveSort == SecondhandListingRepository.Sort.LATEST
+                && !PublicId.isValid(trimmedCursor)) {
             throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
         }
         CursorPage<SecondhandListing> page = listings.browse(actor, filterOf(keyword, category, conditionLevel,
-                        minPriceMinor, maxPriceMinor),
+                        minPriceMinor, maxPriceMinor, effectiveSort),
                 new SecondhandListingApplicationService.ListingPage(trimmedCursor, limit));
         return pageView(page, actor);
+    }
+
+    /** 契约 {@code listSecondhandListings.sort}（P1）。 */
+    public enum Sort {
+        LATEST, PRICE_ASC, PRICE_DESC, RATING_DESC
     }
 
     /** 契约 {@code SecondhandListingListResponse}（游标三件套），items 复用 {@link ListingView}。 */
@@ -214,6 +237,36 @@ public class V2ListingController {
         return viewOf(removed, actor, wants.countFor(actor, removed.listingId()));
     }
 
+    /**
+     * 卖家重新上架自己的下架商品（P2-4，200）。
+     *
+     * <p>幂等键必填（与下架/发布同一口径）；只允许卖家本人；目标态由租户审核开关裁决
+     * （开启 = REVIEWING 重新过审）。已下架状态 CAS 不匹配（已被成交/已删除）→ 409。
+     */
+    @PostMapping("/{id}/relist")
+    public ListingView relistListing(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request, "重新上架二手商品");
+        SecondhandListing relisted = listings.relist(actor,
+                new SecondhandListingApplicationService.RelistListing(actor.tenantId(), requireId(id)));
+        return viewOf(relisted, actor, wants.countFor(actor, relisted.listingId()));
+    }
+
+    /**
+     * 卖家删除自己的下架商品（P2-4，200）。
+     *
+     * <p>软删（{@code deleted_at}）：商品从"我发布的"等全部视图消失，不做物理删除、不影响已成交
+     * 的订单事实。只允许卖家本人且状态为 REMOVED（在售请先下架；已售历史不可删）。
+     */
+    @DeleteMapping("/{id}")
+    public ListingView deleteListing(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request, "删除二手商品");
+        SecondhandListing deleted = listings.delete(actor,
+                new SecondhandListingApplicationService.DeleteListing(actor.tenantId(), requireId(id)));
+        return viewOf(deleted, actor, wants.countFor(actor, deleted.listingId()));
+    }
+
     private static String blankToNull(String raw) {
         return raw == null || raw.isBlank() ? null : raw;
     }
@@ -230,7 +283,8 @@ public class V2ListingController {
     /** 浏览过滤组装：keyword/category 超宽 400，游标必须是合法资源 ID（脏值 400 不进领域）。 */
     private static SecondhandListingRepository.ListingFilter filterOf(String keyword, String category,
                                                                       ConditionLevel conditionLevel,
-                                                                      Long minPriceMinor, Long maxPriceMinor) {
+                                                                      Long minPriceMinor, Long maxPriceMinor,
+                                                                      SecondhandListingRepository.Sort sort) {
         String trimmedKeyword = blankToNull(keyword == null ? null : keyword.strip());
         // 上限按码点数判（契约与本方法所在类的注释都写"64 码点"）：emoji 占两个 UTF-16 code unit，
         // 按 length() 判会让带表情的关键词提前一半就被拒
@@ -248,7 +302,7 @@ public class V2ListingController {
         }
         return new SecondhandListingRepository.ListingFilter(trimmedKeyword, trimmedCategory,
                 conditionLevel == null ? null : SecondhandListing.ConditionLevel.valueOf(conditionLevel.name()),
-                minPriceMinor, maxPriceMinor);
+                minPriceMinor, maxPriceMinor, sort);
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）
@@ -263,7 +317,9 @@ public class V2ListingController {
                                        @Size(max = 9) List<PublicId> mediaIds,
                                        ContactPolicy contactPolicy,
                                        Boolean anonymous,
-                                       @Size(max = 120) String tradeLocation) {
+                                       @Size(max = 120) String tradeLocation,
+                                       @PositiveOrZero Long originalPriceMinor,
+                                       TradeMode tradeMode) {
     }
 
     /** 契约 {@code SecondhandListingUpdateRequest}（PATCH：字段全可选，全 null 由应用服务 400）。 */
@@ -275,7 +331,9 @@ public class V2ListingController {
                                        @Size(max = 9) List<PublicId> mediaIds,
                                        ContactPolicy contactPolicy,
                                        Boolean anonymous,
-                                       @Size(max = 120) String tradeLocation) {
+                                       @Size(max = 120) String tradeLocation,
+                                       @PositiveOrZero Long originalPriceMinor,
+                                       TradeMode tradeMode) {
     }
 
     /** 契约 {@code SecondhandListing.conditionLevel}。 */
@@ -288,6 +346,11 @@ public class V2ListingController {
         DM_ONLY, DM_OR_VERIFY
     }
 
+    /** 契约 {@code SecondhandListing.tradeMode}（P2-8）：F2F=面交 / EXPRESS=快递自理 / EXPRESS_PAID=包邮。 */
+    public enum TradeMode {
+        F2F, EXPRESS, EXPRESS_PAID
+    }
+
     // ------------------------------------------------------------------ 契约形状（响应）
 
     /** 契约 {@code SecondhandListing}。{@code wantCount} 是公开计数（列表与详情均携带）。 */
@@ -295,7 +358,8 @@ public class V2ListingController {
                               String conditionLevel, Long priceAmountMinor, String currency, String category,
                               String contactPolicy, List<String> mediaIds, String state, String tenantId,
                               Long viewCount, Long wantCount, Instant createdAt, Instant updatedAt,
-                              String tradeLocation) {
+                              String tradeLocation, Boolean escrowSupported, Long originalPriceMinor,
+                              String tradeMode) {
     }
 
     /**
@@ -361,7 +425,13 @@ public class V2ListingController {
                 listing.price().currency(), listing.category(), listing.contactPolicy().name(),
                 listing.mediaIds().isEmpty() ? null : listing.mediaIds().stream().map(PublicId::value).toList(),
                 listing.state().name(), V2Wire.tenant(listing.tenantId()), listing.viewCount(), wantCount,
-                listing.createdAt(), listing.updatedAt(), listing.tradeLocation());
+                listing.createdAt(), listing.updatedAt(), listing.tradeLocation(),
+                // 校园担保交易标识（V2 PM 审查 C 新增）：本平台二手交易一律走 escrow 担保资金流，
+                // 恒 true；C 端列表/详情据此渲染"校园担保交易"信任徽章。
+                Boolean.TRUE,
+                // 原价（划线价，P2-3）与交易方式（P2-8）是选填：历史行/未填写如实回 null，不编默认值。
+                listing.originalPrice() == null ? null : listing.originalPrice().minor(),
+                listing.tradeMode() == null ? null : listing.tradeMode().name());
     }
 
     // ------------------------------------------------------------------ 私有

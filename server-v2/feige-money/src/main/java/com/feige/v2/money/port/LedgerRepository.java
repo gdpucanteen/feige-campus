@@ -15,6 +15,7 @@ import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerAccountType;
 import com.feige.v2.money.domain.ledger.LedgerBalance;
 import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
+import com.feige.v2.money.domain.ledger.LedgerDirection;
 import com.feige.v2.money.domain.ledger.LedgerEntry;
 import com.feige.v2.money.domain.ledger.LedgerPosting;
 import com.feige.v2.money.domain.ledger.LedgerSourceType;
@@ -95,6 +96,16 @@ public interface LedgerRepository {
      */
     CursorPage<LedgerEntry> findEntriesByAccount(PublicId accountId, LedgerBalanceSlot slot,
                                                  Set<LedgerSourceType> sourceTypes, String cursor, int pageSize);
+
+    /**
+     * 管理端资金流水：按租户读全部分录（跨账户，含平台现金/担保户/钱包各腿）。
+     * 租户谓词来自服务端可信身份上下文，不是调用方参数——跨租户在此结构性不可达。
+     *
+     * @param sourceTypes 只取这些来源的分录；空集合表示不按来源过滤
+     * @param direction   只取该方向的分录；null 表示不过滤
+     */
+    CursorPage<LedgerEntry> findTenantEntries(long tenantId, Set<LedgerSourceType> sourceTypes,
+                                              LedgerDirection direction, String cursor, int pageSize);
 
     /** 追加结果：首次写入或幂等重放。 */
     record AppendResult(List<LedgerEntry> entries, boolean replayed) {

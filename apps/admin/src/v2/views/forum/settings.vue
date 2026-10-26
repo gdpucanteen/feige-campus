@@ -10,9 +10,17 @@
       </template>
 
       <el-alert type="info" :closable="false" class="v2-forum-settings__note"
-                :title="t('admin.v2.forumSettings.restartNote')" />
+                :title="t('admin.v2.forumSettings.effectiveNote')" />
 
-      <el-form v-if="values" label-width="220px">
+      <el-form v-if="values" label-width="260px">
+        <h4 class="v2-forum-settings__group">{{ t('admin.v2.forumSettings.groupFlood') }}</h4>
+        <el-form-item v-for="meta in FLOOD_KEYS" :key="meta.key" :label="t(meta.label)">
+          <el-switch v-if="meta.binary" v-model="binaryDraft[meta.key]"
+                     :active-text="t('admin.v2.forumSettings.switchOn')"
+                     :inactive-text="t('admin.v2.forumSettings.switchOff')" />
+          <el-input-number v-else v-model="draft[meta.key]" :min="meta.min" :max="meta.max" />
+          <span class="v2-forum-settings__hint">{{ meta.hint }}</span>
+        </el-form-item>
         <h4 class="v2-forum-settings__group">{{ t('admin.v2.forumSettings.groupSocial') }}</h4>
         <el-form-item v-for="meta in SOCIAL_KEYS" :key="meta.key" :label="t(meta.label)">
           <el-input-number v-model="draft[meta.key]" :min="meta.min" :max="meta.max" />
@@ -20,7 +28,10 @@
         </el-form-item>
         <h4 class="v2-forum-settings__group">{{ t('admin.v2.forumSettings.groupContent') }}</h4>
         <el-form-item v-for="meta in CONTENT_KEYS" :key="meta.key" :label="t(meta.label)">
-          <el-input-number v-model="draft[meta.key]" :min="meta.min" :max="meta.max" />
+          <el-switch v-if="meta.binary" v-model="binaryDraft[meta.key]"
+                     :active-text="t('admin.v2.forumSettings.switchOn')"
+                     :inactive-text="t('admin.v2.forumSettings.switchOff')" />
+          <el-input-number v-else v-model="draft[meta.key]" :min="meta.min" :max="meta.max" />
           <span class="v2-forum-settings__hint">{{ meta.hint }}</span>
         </el-form-item>
         <el-form-item :label="t('admin.v2.forumSettings.labelReason')">
@@ -57,7 +68,22 @@ import { describeActionFailure } from '../shared/errors'
 
 const { t } = useI18n()
 
-type KeyMeta = { key: string; label: string; min: number; max: number; hint: string }
+type KeyMeta = { key: string; label: string; min: number; max: number; hint: string; binary?: boolean }
+
+/**
+ * 防注水/机审（2026-10-24 新增四键）：摆在最前（运营最常调的治理旋钮）。
+ * binary 键是 0/1 语义，前端用开关渲染、提交时折算回整数。
+ */
+const FLOOD_KEYS: KeyMeta[] = [
+  { key: 'social.commentIntervalSeconds', label: 'admin.v2.forumSettings.commentInterval',
+    min: 0, max: 600, hint: t('admin.v2.forumSettings.commentIntervalHint') },
+  { key: 'social.commentDailyLimit', label: 'admin.v2.forumSettings.commentDailyLimit',
+    min: 0, max: 2000, hint: t('admin.v2.forumSettings.commentDailyLimitHint') },
+  { key: 'social.commentMachineReviewEnabled', label: 'admin.v2.forumSettings.commentMachineReview',
+    min: 0, max: 1, hint: t('admin.v2.forumSettings.commentMachineReviewHint'), binary: true },
+  { key: 'content.machineReviewEnabled', label: 'admin.v2.forumSettings.contentMachineReview',
+    min: 0, max: 1, hint: t('admin.v2.forumSettings.contentMachineReviewHint'), binary: true },
+]
 
 const SOCIAL_KEYS: KeyMeta[] = [
   { key: 'social.commentPageSize', label: 'admin.v2.forumSettings.commentPageSize', min: 1, max: 100, hint: '1~100' },
@@ -78,17 +104,24 @@ const CONTENT_KEYS: KeyMeta[] = [
   { key: 'content.commentPageSize', label: 'admin.v2.forumSettings.detailCommentPageSize', min: 1, max: 100, hint: '1~100' },
 ]
 
-const ALL_KEYS = [...SOCIAL_KEYS, ...CONTENT_KEYS].map((meta) => meta.key)
+const ALL_KEYS = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].map((meta) => meta.key)
 
 const loading = ref(false)
 const saving = ref(false)
 const version = ref(0)
 const values = ref<AdminForumSettings['values'] | null>(null)
 const draft = ref<Record<string, number>>({})
+/** 0/1 语义键的开关镜像（switch 只吃 boolean，提交前折算回整数）。 */
+const binaryDraft = ref<Record<string, boolean>>({})
 const reason = ref('')
 
-const dirty = computed(() => ALL_KEYS.some((key) => values.value
-  && Number(draft.value[key]) !== Number(values.value?.[key])))
+const dirty = computed(() => ALL_KEYS.some((key) => {
+  if (!values.value) return false
+  const current = Number(values.value?.[key] ?? 0)
+  const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
+  const proposed = meta?.binary ? (binaryDraft.value[key] ? 1 : 0) : Number(draft.value[key])
+  return proposed !== current
+}))
 
 async function load(): Promise<void> {
   loading.value = true
@@ -97,8 +130,15 @@ async function load(): Promise<void> {
     values.value = data.values
     version.value = data.version
     const next: Record<string, number> = {}
-    for (const key of ALL_KEYS) next[key] = Number(data.values?.[key] ?? 0)
+    const binaries: Record<string, boolean> = {}
+    for (const key of ALL_KEYS) {
+      const value = Number(data.values?.[key] ?? 0)
+      next[key] = value
+      const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
+      if (meta?.binary) binaries[key] = value === 1
+    }
     draft.value = next
+    binaryDraft.value = binaries
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
   } finally {
@@ -117,8 +157,10 @@ async function save(): Promise<void> {
     return
   }
   const overrides: Record<string, number> = {}
-  for (const key of ALL_KEYS) {
-    if (Number(draft.value[key]) !== Number(values.value?.[key] ?? 0)) overrides[key] = Number(draft.value[key])
+  for (const meta of [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS]) {
+    const current = Number(values.value?.[meta.key] ?? 0)
+    const proposed = meta.binary ? (binaryDraft.value[meta.key] ? 1 : 0) : Number(draft.value[meta.key])
+    if (proposed !== current) overrides[meta.key] = proposed
   }
   saving.value = true
   try {
@@ -126,10 +168,16 @@ async function save(): Promise<void> {
     version.value = saved.version
     values.value = saved.values
     const next: Record<string, number> = {}
-    for (const key of ALL_KEYS) next[key] = Number(saved.values?.[key] ?? 0)
+    const binaries: Record<string, boolean> = {}
+    for (const meta of [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS]) {
+      const value = Number(saved.values?.[meta.key] ?? 0)
+      next[meta.key] = value
+      if (meta.binary) binaries[meta.key] = value === 1
+    }
     draft.value = next
+    binaryDraft.value = binaries
     reason.value = ''
-    ElMessage.success(`${t('admin.v2.forumSettings.saved')}（${t('admin.v2.forumSettings.version')} ${version.value}）；${t('admin.v2.forumSettings.restartNote')}`)
+    ElMessage.success(`${t('admin.v2.forumSettings.saved')}（${t('admin.v2.forumSettings.version')} ${version.value}）；${t('admin.v2.forumSettings.effectiveNote')}`)
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
   } finally {
@@ -137,7 +185,7 @@ async function save(): Promise<void> {
   }
 }
 
-defineExpose({ load, save, values, draft, version, reason, dirty, SOCIAL_KEYS, CONTENT_KEYS })
+defineExpose({ load, save, values, draft, binaryDraft, version, reason, dirty, FLOOD_KEYS, SOCIAL_KEYS, CONTENT_KEYS })
 
 onMounted(() => {
   void load()

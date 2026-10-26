@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.operation.AdminAuditService;
@@ -50,31 +51,35 @@ public class V2AdminErrandConfigController {
 
     // ------------------------------------------------------------------ 配置中心（E08）
 
-    /** 契约 {@code ErrandFulfillmentConfigView}（payload 十二格平铺自 {@code ConfigPayload}）。 */
+    /** 契约 {@code ErrandFulfillmentConfigView}（payload 十四格平铺自 {@code ConfigPayload}；V98 加 effectiveAt）。 */
     public record ErrandFulfillmentConfigView(java.util.UUID id, int version, String status, ErrandFulfillmentConfigPayload payload,
                                    String changeReason, java.util.UUID createdBy, java.util.UUID approvedBy,
-                                   String checksum, Instant createdAt, Instant publishedAt) {
+                                   String checksum, Instant createdAt, Instant publishedAt, Instant effectiveAt) {
     }
 
-    /** 契约 {@code ErrandFulfillmentConfigPayload}。 */
+    /** 契约 {@code ErrandFulfillmentConfigPayload}（V98 费用区间 + V100 建议价系数 + currency；币种恒 CNY）。 */
     public record ErrandFulfillmentConfigPayload(String pickupEvidenceReq, int pickupEvidenceMin, int pickupEvidenceMax,
                                     String deliveryEvidenceReq, int deliveryEvidenceMin, int deliveryEvidenceMax,
                                     int phoneVisibleMinutes, int autoCompleteHours, int receiptCodeMaxAttempts,
-                                    int evidenceRetentionDays, int postSaleWindowDays, boolean riskExempt) {
+                                    int evidenceRetentionDays, int postSaleWindowDays, boolean riskExempt,
+                                    long minFeeMinor, long maxFeeMinor, String currency,
+                                    int quoteBaseFeeMinor, int quotePerKmFeeMinor,
+                                    int urgeCooldownMinutes) {
     }
 
-    /** 契约 {@code ErrandConfigBoard}：有界集合（当前发布 + 草稿 + 历史），不是游标分页。 */
-    public record ErrandConfigBoard(ErrandFulfillmentConfigView published, List<ErrandFulfillmentConfigView> drafts,
-                                    List<ErrandFulfillmentConfigView> history) {
+    /** 契约 {@code ErrandConfigBoard}：有界集合（当前发布 + 待生效 + 草稿 + 历史），不是游标分页。 */
+    public record ErrandConfigBoard(ErrandFulfillmentConfigView published, List<ErrandFulfillmentConfigView> scheduled,
+                                    List<ErrandFulfillmentConfigView> drafts, List<ErrandFulfillmentConfigView> history) {
     }
 
-    /** 配置看板：当前发布 + 草稿 + 版本历史（最近 50）。 */
+    /** 配置看板：当前发布 + 待生效 + 草稿 + 版本历史（最近 50）。 */
     @GetMapping("/config")
     public ErrandConfigBoard getErrandConfig(HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         long tenantId = admin.tenantId();
         return new ErrandConfigBoard(configs.published(tenantId).map(V2AdminErrandConfigController::configViewOf)
                 .orElse(null),
+                configs.scheduled(tenantId).stream().map(V2AdminErrandConfigController::configViewOf).toList(),
                 configs.drafts(tenantId).stream().map(V2AdminErrandConfigController::configViewOf).toList(),
                 configs.history(tenantId).stream().map(V2AdminErrandConfigController::configViewOf).toList());
     }
@@ -86,12 +91,15 @@ public class V2AdminErrandConfigController {
                                                     HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
+        // 币种闸（V98）：费用区间的币种标注恒 CNY（V2 跑腿费锁 CNY），契约 enum 之外的值 400。
+        Invariant.check("CNY".equals(body.currency()), ErrorCode.VALIDATION_FAILED,
+                "费用区间币种只支持 CNY: " + body.currency());
         var view = configs.draft(admin.tenantId(), payloadOf(body), body.changeReason().trim(), admin.actorId(),
                 TraceIdFilter.of(request));
         return configViewOf(view);
     }
 
-    /** 发布草稿：分配新版本号；旧发布行退位 SUPERSEDED；CONFIG_PUBLISH 审计。 */
+    /** 发布草稿：立即生效或按 effectiveAt 定时生效（SCHEDULED，到点由调度 worker 切换）；CONFIG_PUBLISH 审计。 */
     @PostMapping("/config/drafts/{id}/publish")
     @ResponseStatus(HttpStatus.CREATED)
     public ErrandFulfillmentConfigView publishErrandConfig(@PathVariable String id,
@@ -100,11 +108,28 @@ public class V2AdminErrandConfigController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId draftId = requireId(id);
-        var view = configs.publish(admin.tenantId(), draftId, admin.actorId(), TraceIdFilter.of(request));
+        var view = configs.publish(admin.tenantId(), draftId, admin.actorId(), body.effectiveAt(),
+                TraceIdFilter.of(request));
+        String action = body.effectiveAt() == null ? "发布履约配置 v" + view.version()
+                : "定时发布履约配置 v" + view.version() + "（" + body.effectiveAt() + " 生效）";
         adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_PUBLISH, "errand_fulfillment_config",
-                draftId, "发布履约配置 v" + view.version(), body.approvalId().value(), null,
+                draftId, action, body.approvalId().value(), null,
                 "checksum=" + view.checksum(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return configViewOf(view);
+    }
+
+    /** 撤销待生效行：SCHEDULED → SUPERSEDED，当前发布不受影响；CONFIG_SCHEDULE_CANCEL 审计。 */
+    @PostMapping("/config/scheduled/{id}/cancel")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void cancelScheduledConfig(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId rowId = requireId(id);
+        boolean cancelled = configs.cancelScheduled(admin.tenantId(), rowId, admin.actorId());
+        Invariant.check(cancelled, ErrorCode.RESOURCE_NOT_FOUND, "待生效配置不存在或已不在待生效状态: " + rowId);
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_SCHEDULE_CANCEL,
+                "errand_fulfillment_config", rowId, "撤销定时生效配置", null, null, null,
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
     }
 
     /** 回滚 = 以历史 payload 发布新版本（不改写旧行）；CONFIG_ROLLBACK 审计。 */
@@ -123,7 +148,7 @@ public class V2AdminErrandConfigController {
         return configViewOf(view);
     }
 
-    /** 契约 {@code ErrandConfigDraftRequest}（payload + changeReason 同层）。 */
+    /** 契约 {@code ErrandConfigDraftRequest}（payload + changeReason 同层；V98 加费用区间）。 */
     public record ErrandConfigDraftRequest(
             @NotBlank @Pattern(regexp = "REQUIRED|OPTIONAL|DISABLED") String pickupEvidenceReq,
             @NotNull @Min(0) @Max(9) Integer pickupEvidenceMin,
@@ -137,11 +162,17 @@ public class V2AdminErrandConfigController {
             @NotNull @Min(1) @Max(3650) Integer evidenceRetentionDays,
             @NotNull @Min(0) @Max(30) Integer postSaleWindowDays,
             @NotNull Boolean riskExempt,
+            @NotNull @Min(1) @Max(10_000_000) Integer minFeeMinor,
+            @NotNull @Min(1) @Max(10_000_000) Integer maxFeeMinor,
+            @NotBlank @Pattern(regexp = "CNY") String currency,
+            @NotNull @Min(0) @Max(10_000_000) Integer quoteBaseFeeMinor,
+            @NotNull @Min(0) @Max(10_000_000) Integer quotePerKmFeeMinor,
+            @NotNull @Min(0) @Max(1440) Integer urgeCooldownMinutes,
             @NotBlank @Size(min = 2, max = 500) String changeReason) {
     }
 
-    /** 契约 {@code ErrandConfigPublishRequest}。 */
-    public record ErrandConfigPublishRequest(@NotNull PublicId approvalId) {
+    /** 契约 {@code ErrandConfigPublishRequest}（V98：effectiveAt 缺省 = 立即生效；未来时刻 = 定时生效）。 */
+    public record ErrandConfigPublishRequest(@NotNull PublicId approvalId, Instant effectiveAt) {
     }
 
     /** 契约 {@code ErrandConfigRollbackRequest}。 */
@@ -156,7 +187,10 @@ public class V2AdminErrandConfigController {
                 body.pickupEvidenceReq(), body.pickupEvidenceMin(), body.pickupEvidenceMax(),
                 body.deliveryEvidenceReq(), body.deliveryEvidenceMin(), body.deliveryEvidenceMax(),
                 body.phoneVisibleMinutes(), body.autoCompleteHours(), body.receiptCodeMaxAttempts(),
-                body.evidenceRetentionDays(), body.postSaleWindowDays(), body.riskExempt());
+                body.evidenceRetentionDays(), body.postSaleWindowDays(), body.riskExempt(),
+                body.minFeeMinor(), body.maxFeeMinor(),
+                body.quoteBaseFeeMinor(), body.quotePerKmFeeMinor(),
+                body.urgeCooldownMinutes());
     }
 
     private static ErrandFulfillmentConfigView configViewOf(
@@ -175,10 +209,15 @@ public class V2AdminErrandConfigController {
                         payload.deliveryEvidenceMin(), payload.deliveryEvidenceMax(),
                         payload.phoneVisibleMinutes(), payload.autoCompleteHours(),
                         payload.receiptCodeMaxAttempts(), payload.evidenceRetentionDays(),
-                        payload.postSaleWindowDays(), payload.riskExempt()),
+                        payload.postSaleWindowDays(), payload.riskExempt(),
+                        payload.minFeeMinor(), payload.maxFeeMinor(),
+                        AdminStateVocabulary.requireEmitted("ErrandFulfillmentConfigPayload.currency",
+                                "CNY", view.id()),
+                        payload.quoteBaseFeeMinor(), payload.quotePerKmFeeMinor(),
+                        payload.urgeCooldownMinutes()),
                 view.changeReason(), view.createdBy().uuid(),
                 view.approvedBy() == null ? null : view.approvedBy().uuid(), view.checksum(), view.createdAt(),
-                view.publishedAt());
+                view.publishedAt(), view.effectiveAt());
     }
 
     private static void requireIdempotency(HttpServletRequest request) {

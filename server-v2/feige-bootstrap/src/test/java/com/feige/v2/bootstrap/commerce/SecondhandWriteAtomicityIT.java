@@ -137,7 +137,7 @@ class SecondhandWriteAtomicityIT {
     void failedReviewRollsBackListingState() {
         SecondhandListing pending = seed(SecondhandListing.State.REVIEWING);
         SecondhandListingReviewApplicationService service = new SecondhandListingReviewApplicationService(listings,
-                new ExplodingReviews(), time, unitOfWork);
+                new ExplodingReviews(), noopFeeSnapshots(), time, unitOfWork);
 
         assertThatThrownBy(() -> service.review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
@@ -155,7 +155,7 @@ class SecondhandWriteAtomicityIT {
     void successfulReviewPersistsBothFacts() {
         SecondhandListing pending = seed(SecondhandListing.State.REVIEWING);
         SecondhandListingReviewApplicationService service = new SecondhandListingReviewApplicationService(listings,
-                plainReviews, time, unitOfWork);
+                plainReviews, noopFeeSnapshots(), time, unitOfWork);
 
         SecondhandListing after = service.review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
@@ -212,13 +212,13 @@ class SecondhandWriteAtomicityIT {
         UnitOfWork noBoundary = UnitOfWork.passthrough();
 
         assertThatThrownBy(() -> new SecondhandListingReviewApplicationService(listings, new ExplodingReviews(),
-                time, noBoundary).review(admin(),
+                noopFeeSnapshots(), time, noBoundary).review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
                         SecondhandListingReviewRepository.ReviewRecord.Decision.APPROVE, "成色与描述一致")))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(stateOf(pending.listingId())).as("半条事实：状态已迁移而决策行没落").isEqualTo("ON_SALE");
         assertThat(count("secondhand_listing_review")).isZero();
-        assertThatThrownBy(() -> new SecondhandListingReviewApplicationService(listings, plainReviews, time,
+        assertThatThrownBy(() -> new SecondhandListingReviewApplicationService(listings, plainReviews, noopFeeSnapshots(), time,
                 noBoundary).review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
                         SecondhandListingReviewRepository.ReviewRecord.Decision.REJECT, "补一条审计")))
@@ -252,7 +252,7 @@ class SecondhandWriteAtomicityIT {
         SecondhandListing listing = new SecondhandListing(PublicId.random(), TENANT, SELLER, "真库IT二手商品",
                 "回滚用例描述正文", SecondhandListing.ConditionLevel.GOOD, Money.ofCnyMinor(1_990L), "books",
                 List.of(PublicId.random()), SecondhandListing.ContactPolicy.DM_ONLY, false, state, 0L,
-                now, now, 1L, null);
+                now, now, 1L, null, null, null);
         assertThat(listings.insert(listing)).as("种子行必须真的落库").isTrue();
         return listing;
     }
@@ -310,4 +310,32 @@ class SecondhandWriteAtomicityIT {
             return plainComments.softDelete(commentId, tenantId, at);
         }
     }
+    /** noop 快照端口替身：审核回滚用例不触碰费用快照面。 */
+    private static com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository noopFeeSnapshots() {
+        return new com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository() {
+            @Override public boolean insert(com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot snapshot) {
+                return true;
+            }
+
+            @Override public java.util.Optional<com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot> find(
+                    long tenantId, PublicId orderId) {
+                return java.util.Optional.empty();
+            }
+
+            @Override public boolean update(com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot snapshot) {
+                return true;
+            }
+
+            @Override public com.feige.v2.kernel.pagination.CursorPage<
+                    com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot> listForAdmin(
+                    long tenantId, PublicId cursor, int limit) {
+                return com.feige.v2.kernel.pagination.CursorPage.empty();
+            }
+
+            @Override public long sumPlatformRevenueMinor(long tenantId) {
+                return 0L;
+            }
+        };
+    }
+
 }

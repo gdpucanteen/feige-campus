@@ -52,6 +52,11 @@ public final class JooqNotificationPreferenceGateway implements NotificationPref
     private static final Field<byte[]> P_ACCOUNT_ID = field(name("account_id"), byte[].class);
     private static final Field<Long> P_TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<String> MUTED_KINDS = field(name("muted_kinds"), String.class);
+    private static final Field<Boolean> COMMENT_ENABLED = field(name("comment_enabled"), Boolean.class);
+    private static final Field<Boolean> LIKE_ENABLED = field(name("like_enabled"), Boolean.class);
+    private static final Field<Boolean> MESSAGE_ENABLED = field(name("message_enabled"), Boolean.class);
+    private static final Field<Boolean> FOLLOW_ENABLED = field(name("follow_enabled"), Boolean.class);
+    private static final Field<Boolean> ANNOUNCEMENT_ENABLED = field(name("announcement_enabled"), Boolean.class);
     private static final Field<LocalTime> QUIET_START = field(name("quiet_start"), LocalTime.class);
     private static final Field<LocalTime> QUIET_END = field(name("quiet_end"), LocalTime.class);
     private static final Field<String> QUIET_ZONE = field(name("quiet_zone"), String.class);
@@ -65,6 +70,7 @@ public final class JooqNotificationPreferenceGateway implements NotificationPref
     private static final Field<byte[]> A_PHONE = field(name("account", "phone_ciphertext"), byte[].class);
 
     private static final Field<?>[] PREFERENCE_COLUMNS = {P_ACCOUNT_ID, P_TENANT_ID, MUTED_KINDS,
+            COMMENT_ENABLED, LIKE_ENABLED, MESSAGE_ENABLED, FOLLOW_ENABLED, ANNOUNCEMENT_ENABLED,
             QUIET_START, QUIET_END, QUIET_ZONE, SMS_DISABLED, PUSH_DISABLED, PUSH_TOKEN};
 
     private static final String TOKEN_AAD_SUFFIX = ":push_token";
@@ -114,6 +120,56 @@ public final class JooqNotificationPreferenceGateway implements NotificationPref
                 .set(UPDATED_AT, now)
                 .onDuplicateKeyUpdate()
                 .set(MUTED_KINDS, csv)
+                .set(UPDATED_AT, now)
+                .execute();
+    }
+
+    @Override
+    public UserNotificationSettings userSettingsOf(PublicId accountId) {
+        Objects.requireNonNull(accountId, "accountId");
+        Record row = dsl.select(COMMENT_ENABLED, LIKE_ENABLED, MESSAGE_ENABLED, FOLLOW_ENABLED,
+                ANNOUNCEMENT_ENABLED, QUIET_START, QUIET_END)
+                .from(PREFERENCE)
+                .where(P_ACCOUNT_ID.eq(bytes(accountId)))
+                .limit(1)
+                .fetchOne();
+        if (row == null) {
+            return UserNotificationSettings.allOn();
+        }
+        return new UserNotificationSettings(
+                Boolean.TRUE.equals(row.get(COMMENT_ENABLED)),
+                Boolean.TRUE.equals(row.get(LIKE_ENABLED)),
+                Boolean.TRUE.equals(row.get(MESSAGE_ENABLED)),
+                Boolean.TRUE.equals(row.get(FOLLOW_ENABLED)),
+                Boolean.TRUE.equals(row.get(ANNOUNCEMENT_ENABLED)),
+                row.get(QUIET_START),
+                row.get(QUIET_END));
+    }
+
+    @Override
+    public void upsertUserSettings(PublicId accountId, UserNotificationSettings settings) {
+        Objects.requireNonNull(accountId, "accountId");
+        Objects.requireNonNull(settings, "settings");
+        java.time.OffsetDateTime now = java.time.OffsetDateTime.now(clock);
+        // 只写 5 个总开关列 + 免打扰时段；muted_kinds / quiet_zone / 渠道开关 / push token 一律不动。
+        dsl.insertInto(PREFERENCE)
+                .set(P_ACCOUNT_ID, bytes(accountId))
+                .set(COMMENT_ENABLED, settings.commentEnabled())
+                .set(LIKE_ENABLED, settings.likeEnabled())
+                .set(MESSAGE_ENABLED, settings.messageEnabled())
+                .set(FOLLOW_ENABLED, settings.followEnabled())
+                .set(ANNOUNCEMENT_ENABLED, settings.announcementEnabled())
+                .set(QUIET_START, settings.quietStart())
+                .set(QUIET_END, settings.quietEnd())
+                .set(UPDATED_AT, now)
+                .onDuplicateKeyUpdate()
+                .set(COMMENT_ENABLED, settings.commentEnabled())
+                .set(LIKE_ENABLED, settings.likeEnabled())
+                .set(MESSAGE_ENABLED, settings.messageEnabled())
+                .set(FOLLOW_ENABLED, settings.followEnabled())
+                .set(ANNOUNCEMENT_ENABLED, settings.announcementEnabled())
+                .set(QUIET_START, settings.quietStart())
+                .set(QUIET_END, settings.quietEnd())
                 .set(UPDATED_AT, now)
                 .execute();
     }

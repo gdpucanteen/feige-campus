@@ -618,6 +618,10 @@ foreach ($f in $scannedFiles) {
     }) -join "`n"
     foreach ($token in $forbidden) {
         if ($scanText -match [regex]::Escape($token)) {
+            # 封闭例外：TIANQUE_PROTOCOL 的取值 legacy-md5 是天阙渠道的协议枚举名
+            # （feige.v2.payment.tianque.protocol 仅支持 paas / legacy-md5，见 V2MoneyConfiguration），
+            # 是支付协议取值而非旧运行环境残留 —— 其余任何位置的 legacy 照样判红。
+            if ($token -eq 'legacy' -and $scanText -match 'TIANQUE_PROTOCOL[^\r\n]*legacy-md5') { continue }
             $hits += ("{0} :: {1}" -f $f.FullName.Substring($Root.Length + 1), $token)
         }
     }

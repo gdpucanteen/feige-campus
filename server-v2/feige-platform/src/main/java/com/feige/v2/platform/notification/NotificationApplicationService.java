@@ -97,8 +97,8 @@ public final class NotificationApplicationService {
         NotificationFact fact = new NotificationFact(notificationId, command.tenantId(), command.recipientId(),
                 NotificationFact.dedupeKeyOf(command.actorId(), command.action(), command.targetType(),
                         command.targetId(), command.dedupeToken()),
-                command.kind(), rendered.title(), rendered.body(), rendered.masked(), command.targetType(),
-                command.targetId(), command.sourceEventId(), null, now);
+                command.kind(), rendered.title(), rendered.body(), command.route(), rendered.masked(),
+                command.targetType(), command.targetId(), command.sourceEventId(), null, now);
 
         // 2) 站内事实（幂等落点，先于任何外部渠道）
         boolean created = facts.appendIfAbsent(fact);
@@ -131,7 +131,7 @@ public final class NotificationApplicationService {
             }
             NotificationDelivery delivery = new NotificationDelivery(fact.id(), fact.tenantId(),
                     command.recipientId(), channel, command.kind(), rendered.title(), rendered.body(),
-                    rendered.masked(), tokenFor(channel, command.recipientId(), preference),
+                    fact.route(), rendered.masked(), tokenFor(channel, command.recipientId(), preference),
                     phoneFor(channel, command.recipientId(), preference), command.traceId(), now);
             try {
                 gateway.deliver(delivery);
@@ -218,7 +218,7 @@ public final class NotificationApplicationService {
         }
         NotificationPreferenceGateway.Preference preference = preferences.of(fact.recipientId());
         NotificationDelivery delivery = new NotificationDelivery(fact.id(), fact.tenantId(), fact.recipientId(),
-                channel, fact.kind(), fact.title(), fact.body(), fact.masked(),
+                channel, fact.kind(), fact.title(), fact.body(), fact.route(), fact.masked(),
                 tokenFor(channel, fact.recipientId(), preference),
                 phoneFor(channel, fact.recipientId(), preference), null, time.now());
         return retryChannel(delivery);
@@ -270,6 +270,50 @@ public final class NotificationApplicationService {
         preferences.upsertMutedKinds(accountId, Set.copyOf(mutedKinds));
     }
 
+    // ------------------------------------------------------------------ 用户侧通知设置页
+
+    /** 读取本人通知设置（缺失行 = 全开 + 无免打扰）。 */
+    public NotificationPreferenceGateway.UserNotificationSettings userSettingsOf(PublicId accountId) {
+        Objects.requireNonNull(accountId, "accountId");
+        return preferences.userSettingsOf(accountId);
+    }
+
+    /**
+     * 全量保存用户侧通知设置：5 个总开关 + 免打扰时段。
+     *
+     * <p>免打扰时段入参为 {@code "HH:mm"} 字符串：{@code "00:00"} 或二者相同 = 关闭免打扰
+     * （写 null）；其余值必须是 00:00–23:59 的合法时刻，否则 400。跨零点由列语义自解释
+     * （start > end），不在此做额外校验。
+     */
+    public NotificationPreferenceGateway.UserNotificationSettings updateUserSettings(PublicId accountId,
+            boolean commentEnabled, boolean likeEnabled, boolean messageEnabled, boolean followEnabled,
+            boolean announcementEnabled, String quietStartRaw, String quietEndRaw) {
+        Objects.requireNonNull(accountId, "accountId");
+        LocalTime start = parseQuietTime(quietStartRaw, "quietStart");
+        LocalTime end = parseQuietTime(quietEndRaw, "quietEnd");
+        // "00:00" 或起止相同 = 关闭免打扰：与列上 NULL（未设置）同口径，避免写一个永远
+        // 命中的空窗口。
+        if (start == null || end == null || start.equals(end)) {
+            start = null;
+            end = null;
+        }
+        var settings = new NotificationPreferenceGateway.UserNotificationSettings(
+                commentEnabled, likeEnabled, messageEnabled, followEnabled, announcementEnabled, start, end);
+        preferences.upsertUserSettings(accountId, settings);
+        return settings;
+    }
+
+    private static LocalTime parseQuietTime(String raw, String field) {
+        if (raw == null || raw.isBlank() || "00:00".equals(raw.trim())) {
+            return null;
+        }
+        try {
+            return LocalTime.parse(raw.trim());
+        } catch (java.time.DateTimeException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of(field + " 必须是 HH:mm 格式（00:00 = 关闭）: " + raw);
+        }
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private Set<NotificationDelivery.Channel> selectChannels(NotificationCommand command,
@@ -290,6 +334,10 @@ public final class NotificationApplicationService {
                 }
                 // WebSocket 不需要凭据：按连接是否存在决定，离线时由渠道实现静默跳过
                 case WEBSOCKET -> selected.add(channel);
+                // 微信订阅消息：收件人是否已绑 openid、是否已订阅模板，由渠道实现查
+                // WechatBindingRepository 与模板配置判定；查不到绑定时渠道抛非重试异常降级，
+                // 这里不预筛（预筛需要回查绑定表，等于把端口依赖倒灌进编排层）。
+                case WECHAT_SUBSCRIBE, WECHAT_OFFICIAL -> selected.add(channel);
             }
         }
         return selected;
@@ -394,6 +442,7 @@ public final class NotificationApplicationService {
         private final String sourceEventId;
         private final String title;
         private final String body;
+        private final String route;
         private final PublicId notificationId;
         private final ViewerAccess recipientViewer;
         private final Set<NotificationDelivery.Channel> requestedChannels;
@@ -406,7 +455,7 @@ public final class NotificationApplicationService {
                                    ViewerAccess recipientViewer, Set<NotificationDelivery.Channel> requestedChannels,
                                    String traceId) {
             this(tenantId, recipientId, actorId, action, kind, targetType, targetId, contentId, sourceEventId,
-                    title, body, notificationId, recipientViewer, requestedChannels, traceId, null);
+                    title, body, null, notificationId, recipientViewer, requestedChannels, traceId, null);
         }
 
         /**
@@ -417,6 +466,21 @@ public final class NotificationApplicationService {
                                    String kind, String targetType, PublicId targetId, PublicId contentId,
                                    String sourceEventId, String title, String body, PublicId notificationId,
                                    ViewerAccess recipientViewer, Set<NotificationDelivery.Channel> requestedChannels,
+                                   String traceId, String dedupeToken) {
+            this(tenantId, recipientId, actorId, action, kind, targetType, targetId, contentId, sourceEventId,
+                    title, body, null, notificationId, recipientViewer, requestedChannels, traceId, dedupeToken);
+        }
+
+        /**
+         * @param route 小程序跳转路由（含查询串）：事件处理器按目标类型拼好，落到通知事实并
+         *              透传给微信渠道作为跳转页面、给 WS 负载供前端点击跳转。null = 前端按
+         *              targetType/targetId 自行推导。
+         */
+        public NotificationCommand(long tenantId, PublicId recipientId, PublicId actorId, String action,
+                                   String kind, String targetType, PublicId targetId, PublicId contentId,
+                                   String sourceEventId, String title, String body, String route,
+                                   PublicId notificationId, ViewerAccess recipientViewer,
+                                   Set<NotificationDelivery.Channel> requestedChannels,
                                    String traceId, String dedupeToken) {
             this.tenantId = tenantId;
             this.recipientId = recipientId;
@@ -429,6 +493,7 @@ public final class NotificationApplicationService {
             this.sourceEventId = sourceEventId;
             this.title = title;
             this.body = body;
+            this.route = route;
             this.notificationId = notificationId;
             this.recipientViewer = recipientViewer;
             this.requestedChannels = requestedChannels == null
@@ -479,6 +544,10 @@ public final class NotificationApplicationService {
 
         public String body() {
             return body;
+        }
+
+        public String route() {
+            return route;
         }
 
         public PublicId notificationId() {

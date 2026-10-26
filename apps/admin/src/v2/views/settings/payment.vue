@@ -125,6 +125,63 @@
           :title="t('admin.v2.paymentSettings.whitelistTitle')"
         />
 
+        <!-- V119 凭据保险柜：运行时状态 + 启停 + 上传保存（平台级权限；写操作 403 时如实提示） -->
+        <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentVault.title') }}</h3>
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          class="v2-payment-settings__alert"
+          :title="t('admin.v2.paymentVault.noteTitle')"
+        />
+        <div v-if="runtimePhase === 'loading'" class="v2-payment-settings__phase">{{ t('admin.v2.common.loading') }}</div>
+        <el-card
+          v-else-if="runtime"
+          v-for="row in runtime.items"
+          :key="row.channel"
+          shadow="never"
+          class="v2-payment-settings__channel"
+        >
+          <template #header>
+            <div class="v2-payment-settings__channel-head">
+              <span>{{ channelLabelOf(row.channel) }}</span>
+              <el-tag :type="row.enabled ? 'success' : 'danger'">
+                {{ row.enabled ? t('admin.v2.paymentVault.collecting') : t('admin.v2.paymentVault.stopped') }}
+              </el-tag>
+              <el-tag type="info" size="small">
+                {{ row.source === 'DB' ? t('admin.v2.paymentVault.sourceVault') : t('admin.v2.paymentVault.sourceEnv') }}
+              </el-tag>
+            </div>
+          </template>
+          <el-alert
+            v-if="row.decryptFailure"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="row.decryptFailure"
+            class="v2-payment-settings__alert"
+          />
+          <div class="v2-payment-settings__vault-bar">
+            <el-button size="small" type="primary" @click="openUpload(row.channel)">
+              {{ t('admin.v2.paymentVault.upload') }}
+            </el-button>
+            <el-button
+              v-if="row.enabled"
+              size="small"
+              type="warning"
+              :disabled="toggling"
+              @click="toggle(row.channel, false)"
+            >{{ t('admin.v2.paymentVault.disable') }}</el-button>
+            <el-button
+              v-else
+              size="small"
+              type="success"
+              :disabled="toggling"
+              @click="toggle(row.channel, true)"
+            >{{ t('admin.v2.paymentVault.enable') }}</el-button>
+          </div>
+        </el-card>
+
         <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.stepsTitle') }}</h3>
         <ol class="v2-payment-settings__steps">
           <li>{{ t('admin.v2.paymentSettings.step1') }}</li>
@@ -140,6 +197,54 @@
         </ul>
       </template>
     </el-card>
+
+    <!-- V119 上传/保存凭据对话框：机密字段只出不回（写入后表单清空，永不回显） -->
+    <el-dialog
+      v-model="uploadVisible"
+      :title="t('admin.v2.paymentVault.dialogTitle', { channel: uploadChannelLabel })"
+      width="640px"
+      :close-on-click-modal="false"
+    >
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
+        class="v2-payment-settings__alert"
+        :title="t('admin.v2.paymentVault.dialogNote')"
+      />
+      <el-form label-width="180px">
+        <template v-if="uploadChannel === 'WECHAT'">
+          <el-form-item label="AppID"><el-input v-model="uploadForm.appId" /></el-form-item>
+          <el-form-item :label="t('admin.v2.paymentVault.f.merchantId')"><el-input v-model="uploadForm.merchantId" /></el-form-item>
+          <el-form-item :label="t('admin.v2.paymentVault.f.serial')"><el-input v-model="uploadForm.certificateSerial" /></el-form-item>
+          <el-form-item :label="t('admin.v2.paymentVault.f.apiV3Key')"><el-input v-model="uploadForm.apiV3Key" type="password" show-password /></el-form-item>
+          <el-form-item :label="t('admin.v2.paymentVault.f.privatePem')">
+            <el-input v-model="uploadForm.merchantPrivateKeyPem" type="textarea" :rows="4" />
+          </el-form-item>
+          <el-form-item :label="t('admin.v2.paymentVault.f.platformCert')">
+            <el-input v-model="uploadForm.platformCertificatePem" type="textarea" :rows="4" />
+          </el-form-item>
+        </template>
+        <template v-else>
+          <el-form-item :label="t('admin.v2.paymentVault.f.orgId')"><el-input v-model="uploadForm.orgId" /></el-form-item>
+          <el-form-item :label="t('admin.v2.paymentVault.f.gatewayUrl')"><el-input v-model="uploadForm.gatewayUrl" placeholder="https://" /></el-form-item>
+          <el-form-item label="AppID"><el-input v-model="uploadForm.appid" /></el-form-item>
+          <el-form-item :label="t('admin.v2.paymentVault.f.privatePem')">
+            <el-input v-model="uploadForm.merchantPrivateKeyPem" type="textarea" :rows="4" />
+          </el-form-item>
+          <el-form-item :label="t('admin.v2.paymentVault.f.platformPub')">
+            <el-input v-model="uploadForm.platformPublicKeyPem" type="textarea" :rows="4" />
+          </el-form-item>
+        </template>
+        <el-form-item :label="t('admin.v2.paymentVault.f.reason')">
+          <el-input v-model="uploadForm.reason" :placeholder="t('admin.v2.paymentVault.reasonPlaceholder')" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="uploadVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="submitUpload">{{ t('admin.v2.paymentVault.save') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -154,11 +259,20 @@
  * （UnconfiguredPaymentGateway / CAPABILITY_NOT_CONFIGURED），不会伪装成功——
  * 页面把"缺哪些变量、填在哪、怎么验证"讲清楚，宁可少一个按钮也不给一个假按钮。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
-import { getPaymentChannelSettings, type PaymentChannelsView } from '../../api/admin'
-import { describeLoadFailure } from '../shared/errors'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  getPaymentChannelRuntime,
+  getPaymentChannelSettings,
+  savePaymentChannelConfig,
+  enablePaymentChannel,
+  disablePaymentChannel,
+  type PaymentChannelRuntimeRow,
+  type PaymentChannelRuntimeStatus,
+  type PaymentChannelsView,
+} from '../../api/admin'
+import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 
 type ChannelSettings = PaymentChannelsView['items'][number]
 type ChannelField = ChannelSettings['fields'][number]
@@ -214,10 +328,122 @@ async function reload(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- V119 凭据保险柜
+
+const runtimePhase = ref<'loading' | 'ready' | 'error'>('loading')
+const runtime = ref<PaymentChannelRuntimeStatus | null>(null)
+const toggling = ref(false)
+const saving = ref(false)
+const uploadVisible = ref(false)
+const uploadChannel = ref<'WECHAT' | 'TIANQUE'>('WECHAT')
+
+const emptyUpload = {
+  appId: '', merchantId: '', certificateSerial: '', apiV3Key: '',
+  merchantPrivateKeyPem: '', platformCertificatePem: '',
+  orgId: '', gatewayUrl: '', appid: '', platformPublicKeyPem: '', reason: '',
+}
+const uploadForm = reactive({ ...emptyUpload })
+
+const uploadChannelLabel = computed(() => channelLabelOf(uploadChannel.value))
+
+function channelLabelOf(channel: string): string {
+  return channel === 'WECHAT' ? t('admin.v2.paymentVault.channelWechat') : t('admin.v2.paymentVault.channelTianque')
+}
+
+async function reloadRuntime(): Promise<void> {
+  runtimePhase.value = 'loading'
+  try {
+    runtime.value = await getPaymentChannelRuntime()
+    runtimePhase.value = 'ready'
+  } catch {
+    // 运行时状态拉不到（旧权限/旧版本）：管理区静默降级为 loading 占位，不影响上方只读区。
+    runtime.value = null
+    runtimePhase.value = 'error'
+  }
+}
+
+function openUpload(channel: string): void {
+  uploadChannel.value = channel === 'WECHAT' ? 'WECHAT' : 'TIANQUE'
+  Object.assign(uploadForm, emptyUpload)
+  uploadVisible.value = true
+}
+
+/** 提交保存：材料只进不出——无论成败，表单立即清空（不回显、不留浏览器内存）。 */
+async function submitUpload(): Promise<void> {
+  if (saving.value) return
+  if (!uploadForm.reason || uploadForm.reason.trim().length < 2) {
+    ElMessage.warning(t('admin.v2.paymentVault.reasonRequired'))
+    return
+  }
+  saving.value = true
+  try {
+    const receipt = await savePaymentChannelConfig(uploadChannel.value, {
+      ...uploadForm,
+      reason: uploadForm.reason.trim(),
+    })
+    ElMessage.success(t('admin.v2.paymentVault.saved', {
+      channel: channelLabelOf(receipt.channel), version: receipt.version,
+    }))
+    uploadVisible.value = false
+    await reloadRuntime()
+  } catch (cause) {
+    // 403=非平台管理员；400=材料校验失败——服务端原话透出，材料绝不在错误里回显。
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    Object.assign(uploadForm, emptyUpload)
+    saving.value = false
+  }
+}
+
+async function toggle(channel: string, enabled: boolean): Promise<void> {
+  if (toggling.value) return
+  const label = channelLabelOf(channel)
+  try {
+    await ElMessageBox.confirm(
+      enabled ? t('admin.v2.paymentVault.enableConfirm', { channel: label })
+        : t('admin.v2.paymentVault.disableConfirm', { channel: label }),
+      t('admin.v2.paymentVault.toggleTitle'),
+      { type: 'warning', confirmButtonText: t('admin.v2.common.confirm'), cancelButtonText: t('admin.v2.common.cancel') },
+    )
+  } catch {
+    return
+  }
+  let reason: string
+  try {
+    const answer = await ElMessageBox.prompt(
+      t('admin.v2.paymentVault.reasonPrompt'),
+      t('admin.v2.paymentVault.toggleTitle', { action: '' }),
+      {
+        inputPlaceholder: t('admin.v2.paymentVault.reasonPlaceholder'),
+        inputPattern: /^[\s\S]{2,200}$/,
+        inputErrorMessage: t('admin.v2.paymentVault.reasonLengthError'),
+      },
+    )
+    reason = (answer.value ?? '').trim()
+  } catch {
+    return
+  }
+  toggling.value = true
+  try {
+    const receipt = enabled
+      ? await enablePaymentChannel(channel as 'WECHAT' | 'TIANQUE', reason)
+      : await disablePaymentChannel(channel as 'WECHAT' | 'TIANQUE', reason)
+    ElMessage.success(receipt.enabled
+      ? t('admin.v2.paymentVault.enabledMsg', { channel: label })
+      : t('admin.v2.paymentVault.disabledMsg', { channel: label }))
+    await reloadRuntime()
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    toggling.value = false
+  }
+}
+
 defineExpose({ phase, errorText, view, reload, envSnippet, copySnippet })
 
 onMounted(() => {
   void reload()
+  void reloadRuntime()
 })
 </script>
 

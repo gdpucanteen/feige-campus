@@ -1,0 +1,28 @@
+BUG-4(硬编码用户可见文案)：49 个 .vue，ui=151（基线 151）、other=0（基线 0）
+
+❌ BUG-4 回潮 24 项：
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\layout\index.vue ui=12
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\content-review\index.vue ui=40
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\courses\index.vue ui=1
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\errand\sla-tasks.vue ui=27
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\overview\index.vue ui=4
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\page-editor-v3\ColorPicker.vue ui=6
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\page-editor-v3\FontControls.vue ui=9
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\page-editor-v3\index.vue ui=1
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\page-editor-v3\SizeInput.vue ui=4
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\riders\index.vue ui=30
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\secondhand\user-profile.vue ui=13
+  - 新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\users\index.vue ui=4
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\layout\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\content-review\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\courses\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\errand\sla-tasks.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\overview\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\page-editor-v3\ColorPicker.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\page-editor-v3\FontControls.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\page-editor-v3\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\page-editor-v3\SizeInput.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\riders\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\secondhand\user-profile.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\users\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  （确有理由改动时：node scripts/check-hardcoded-ui-text.mjs --update-baseline）

@@ -138,6 +138,8 @@ public enum ErrorCode {
     ERRAND_LOCATION_REJECTED(60_016, 422, "定位上报未通过校验", false),
     ERRAND_CONTACT_WINDOW_CLOSED(60_017, 403, "手机号展示窗口已关闭", false),
     ERRAND_DISPUTE_ALREADY_OPEN(60_018, 409, "异议已打开，请等待裁决", false),
+    /** 履约配置的费用区间依赖违规（起送价 > 上限等）：与证据依赖违规同为 422，页面按改配置提示。 */
+    ERRAND_FEE_POLICY_VIOLATED(60_019, 422, "费用区间配置非法", false),
 
     // ---- 内容策略与审核 (65xxx) ----
     CONTENT_STATE_TRANSITION_DENIED(65_001, 409, "内容状态迁移非法", false),
@@ -149,6 +151,12 @@ public enum ErrorCode {
     USER_BLOCKED(65_006, 403, "拉黑关系生效中，无法进行该操作", false),
     /** 私信正文命中本地敏感词表（R-82）：发送被拒，不落库不投递；修改文案后重发即可。 */
     DM_SENSITIVE_WORD_REJECTED(65_007, 422, "消息内容包含敏感词，发送已拦截", false),
+    /**
+     * 评论正文未通过机审（2026-10-24 防注水：本地敏感词命中即拒）：不落库不通知，
+     * 修改文案后重发即可。与私信同型——内容侧 RISKY 走人工队列，评论没有人工队列，
+     * 拒绝是唯一不产生"静默折叠"体验的降级。
+     */
+    COMMENT_REJECTED(65_008, 422, "评论内容未通过安全审核，请修改后再试", false),
 
     // ---- 限流与配额 (70xxx) ----
     RATE_LIMITED(70_001, 429, "请求过于频繁，请稍后重试", true),

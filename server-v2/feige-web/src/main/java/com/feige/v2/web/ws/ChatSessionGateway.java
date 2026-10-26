@@ -24,6 +24,13 @@ public interface ChatSessionGateway {
     /** 连接关闭：按会话代次注销；代次不匹配（陈旧连接的迟到注销）被忽略。 */
     void unregisterSession(PublicId recipientId, long sessionGeneration);
 
+    /**
+     * 路由续期（IM 打磨 2026-10-24 E2）：客户端 ping 即连接活性证明——网关实现方顺延
+     * 该代次令牌的过期点，长连接不再因令牌先过期而掉进离线补发。代次不匹配/无路由为
+     * 幂等空操作；实现不得抛出（续期失败只损失"活连接续命"，下次 ping 再试）。
+     */
+    void renewSession(PublicId recipientId, long sessionGeneration);
+
     /** 投递出口：{@code payloadText} 已过访问判定，原样写入该收件人的连接。 */
     interface ChatFrameSink {
 

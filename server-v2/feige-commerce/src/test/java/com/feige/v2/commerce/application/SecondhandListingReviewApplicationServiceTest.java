@@ -50,7 +50,7 @@ class SecondhandListingReviewApplicationServiceTest {
                     identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop(),
                     com.feige.v2.kernel.tx.UnitOfWork.passthrough());
     private final SecondhandListingReviewApplicationService service =
-            new SecondhandListingReviewApplicationService(listings, reviews, time,
+            new SecondhandListingReviewApplicationService(listings, reviews, noopFeeSnapshots(), time,
                     com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private ActiveTenant admin;
@@ -77,7 +77,7 @@ class SecondhandListingReviewApplicationServiceTest {
     private SecondhandListing publishUnderCurrentSwitch() {
         return publishService.publish(seller, new SecondhandListingApplicationService.PublishListing(
                 TENANT, "审核流测试商品", "描述正文", SecondhandListing.ConditionLevel.GOOD, PRICE, null,
-                List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, null),
+                List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, null, null, null),
                 IdempotencyKey.of("review-flow-" + identifiers.hashCode() + "-" + reviews.all().size()
                         + "-" + listings.all().size()));
     }
@@ -163,7 +163,7 @@ class SecondhandListingReviewApplicationServiceTest {
         enableReview(true);
         RecordingUnitOfWork tx = new RecordingUnitOfWork();
         SecondhandListingReviewApplicationService guarded =
-                new SecondhandListingReviewApplicationService(listings, reviews, time, tx);
+                new SecondhandListingReviewApplicationService(listings, reviews, noopFeeSnapshots(), time, tx);
         SecondhandListing listing = publishUnderCurrentSwitch();
 
         // 边界外拒绝：三条前置闸都不该惊动事务——它们不写任何东西。
@@ -195,7 +195,7 @@ class SecondhandListingReviewApplicationServiceTest {
         // 决策行写入抛错必须原样穿透边界（生产实现据此回滚 CAS）
         RecordingUnitOfWork counting = new RecordingUnitOfWork();
         SecondhandListingReviewApplicationService broken = new SecondhandListingReviewApplicationService(
-                listings, new InsertFails(), time, counting);
+                listings, new InsertFails(), noopFeeSnapshots(), time, counting);
         SecondhandListing pending = publishUnderCurrentSwitch();
         IllegalStateException boom = (IllegalStateException) catchThrowable(() -> broken.review(admin,
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
@@ -228,4 +228,32 @@ class SecondhandListingReviewApplicationServiceTest {
             throw new IllegalStateException("审核决策行落不下去");
         }
     }
+    /** noop 快照端口替身：本用例只盯审核写入面，费用快照面不参与。 */
+    private static com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository noopFeeSnapshots() {
+        return new com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository() {
+            @Override public boolean insert(com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot snapshot) {
+                return true;
+            }
+
+            @Override public java.util.Optional<com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot> find(
+                    long tenantId, com.feige.v2.kernel.id.PublicId orderId) {
+                return java.util.Optional.empty();
+            }
+
+            @Override public boolean update(com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot snapshot) {
+                return true;
+            }
+
+            @Override public com.feige.v2.kernel.pagination.CursorPage<
+                    com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot> listForAdmin(
+                    long tenantId, com.feige.v2.kernel.id.PublicId cursor, int limit) {
+                return com.feige.v2.kernel.pagination.CursorPage.empty();
+            }
+
+            @Override public long sumPlatformRevenueMinor(long tenantId) {
+                return 0L;
+            }
+        };
+    }
+
 }

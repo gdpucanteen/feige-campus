@@ -477,8 +477,26 @@ const PROFILE_SCHEMA: LowcodePageSchemaV3 = {
       id: 'menu-region',
       layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
       nodes: [
+        { id: 'profile-menu-order', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-order' }], visibleWhen: null, nodes: [
+          { id: 'profile-menu-order-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '我的订单', lines: 1 }, style: {}, events: [], visibleWhen: null },
+        ] },
+        { id: 'profile-menu-favorites', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-favorites' }], visibleWhen: null, nodes: [
+          { id: 'profile-menu-favorites-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '我的收藏', lines: 1 }, style: {}, events: [], visibleWhen: null },
+        ] },
+        { id: 'profile-menu-wallet', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-wallet' }], visibleWhen: null, nodes: [
+          { id: 'profile-menu-wallet-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '我的钱包', lines: 1 }, style: {}, events: [], visibleWhen: null },
+        ] },
+        { id: 'profile-menu-address', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-address' }], visibleWhen: null, nodes: [
+          { id: 'profile-menu-address-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '地址簿', lines: 1 }, style: {}, events: [], visibleWhen: null },
+        ] },
+        { id: 'profile-menu-membership', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-membership' }], visibleWhen: null, nodes: [
+          { id: 'profile-menu-membership-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '会员中心', lines: 1 }, style: {}, events: [], visibleWhen: null },
+        ] },
         { id: 'profile-menu-publish', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-publish' }], visibleWhen: null, nodes: [
           { id: 'profile-menu-publish-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '我的发布', lines: 1 }, style: {}, events: [], visibleWhen: null },
+        ] },
+        { id: 'profile-menu-notifications', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-notifications' }], visibleWhen: null, nodes: [
+          { id: 'profile-menu-notifications-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '通知中心', lines: 1 }, style: {}, events: [], visibleWhen: null },
         ] },
         { id: 'profile-menu-settings', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-settings' }], visibleWhen: null, nodes: [
           { id: 'profile-menu-settings-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '设置', lines: 1 }, style: {}, events: [], visibleWhen: null },
@@ -487,8 +505,14 @@ const PROFILE_SCHEMA: LowcodePageSchemaV3 = {
     },
   ],
   actions: [
+    { id: 'go-order', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'secondhand-order' } },
+    { id: 'go-favorites', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'favorites' } },
+    { id: 'go-wallet', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'wallet' } },
+    { id: 'go-address', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'address-book' } },
+    { id: 'go-membership', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'membership' } },
     { id: 'go-publish', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'publish' } },
-    { id: 'go-settings', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'campus' } },
+    { id: 'go-notifications', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'notifications' } },
+    { id: 'go-settings', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'settings' } },
   ],
   dataBindings: [],
   compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
@@ -496,6 +520,235 @@ const PROFILE_SCHEMA: LowcodePageSchemaV3 = {
   releaseMeta: { createdBy: 'template:profile-v1', createdAt: '2026-10-14T00:00:00Z' },
 }
 
+
+/**
+ * 论坛首页：标题 + 话题标签行 + 发帖/广场入口 + 帖子卡片流（静态示例，帖子数据源见后续）。
+ * 全部元素可自由编排/换色/改字号；发帖与广场跳转走登记动作。
+ */
+const FORUM_HOME_SCHEMA: LowcodePageSchemaV3 = {
+  schemaVersion: '3.0',
+  pageKey: 'forum-home',
+  target: ['h5', 'mini-program'],
+  pageMeta: {
+    title: '论坛首页',
+    route: { h5: '/forum', miniProgram: '/v2/pages/lowcode/index' },
+    templateKey: 'forum-home-v1',
+  },
+  themeRef: THEME_CAMPUS,
+  regions: [
+    {
+      id: 'header-region',
+      layout: { type: 'stack', gap: { value: 8, unit: 'rpx' } },
+      nodes: [
+        { id: 'forum-title', componentType: 'text', componentVersion: '1.0.0', props: { content: '校园论坛', lines: 1 }, style: { fontSize: 40, fontWeight: 'bold', margin: { value: 24, unit: 'rpx' } }, events: [], visibleWhen: null },
+        { id: 'forum-lead', componentType: 'text', componentVersion: '1.0.0', props: { content: '热点话题 · 互助答疑 · 组队拼单', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 24, margin: { value: 24, unit: 'rpx' } }, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'topics-region',
+      layout: { type: 'row', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        { id: 'topic-hot', componentType: 'topic-chip', componentVersion: '1.0.0', props: { name: '热门', count: 128 }, style: {}, events: [], visibleWhen: null },
+        { id: 'topic-help', componentType: 'topic-chip', componentVersion: '1.0.0', props: { name: '求助', count: 36 }, style: {}, events: [], visibleWhen: null },
+        { id: 'topic-secondhand', componentType: 'topic-chip', componentVersion: '1.0.0', props: { name: '闲置', count: 52 }, style: {}, events: [], visibleWhen: null },
+        { id: 'topic-group', componentType: 'topic-chip', componentVersion: '1.0.0', props: { name: '组局', count: 18 }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'actions-region',
+      layout: { type: 'row', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'forum-publish', componentType: 'button', componentVersion: '1.0.0', props: { label: '发帖', size: 'medium', tone: 'primary' }, style: {}, events: [{ event: 'tap', actionId: 'go-publish' }], visibleWhen: null },
+        { id: 'forum-feed', componentType: 'button', componentVersion: '1.0.0', props: { label: '去广场', size: 'medium', tone: 'ghost' }, style: {}, events: [{ event: 'tap', actionId: 'go-feed' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'posts-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        {
+          id: 'forum-post-1', componentType: 'post-card', componentVersion: '1.0.0',
+          props: {
+            authorName: '校草', content: '有人一起去图书馆自习吗？组队打卡', time: '10 分钟前',
+            likeCount: 23, commentCount: 5, nameColor: 'token:primary', contentSize: 28,
+          },
+          style: {}, events: [], visibleWhen: null,
+        },
+        {
+          id: 'forum-post-2', componentType: 'post-card', componentVersion: '1.0.0',
+          props: {
+            authorName: '匿名同学', content: '求推荐食堂最好吃的窗口，在线等', time: '半小时前',
+            likeCount: 11, commentCount: 8,
+          },
+          style: {}, events: [], visibleWhen: null,
+        },
+      ],
+    },
+  ],
+  actions: [
+    { id: 'go-publish', actionType: 'native-business-action', config: { nativeActionKey: 'content:post:create' } },
+    { id: 'go-feed', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'feed' } },
+  ],
+  dataBindings: [],
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  fallback: { mode: 'page-safe-fallback', message: '论坛首页暂时无法加载' },
+  releaseMeta: { createdBy: 'template:forum-home-v1', createdAt: '2026-10-24T00:00:00Z' },
+}
+
+/**
+ * 跑腿下单页：取件/送货地址选择器 + 物品描述/期望费用输入 + 价格标签 + 下单按钮。
+ * 下单按钮走登记的原生业务动作（trade:errand:order-create），在低代码页定制完外观后
+ * 仍能直达真实跑腿下单流程；边框/地址选项/价格颜色等全部可编辑。
+ */
+const ERRAND_PUBLISH_SCHEMA: LowcodePageSchemaV3 = {
+  schemaVersion: '3.0',
+  pageKey: 'errand-publish',
+  target: ['h5', 'mini-program'],
+  pageMeta: {
+    title: '跑腿下单',
+    route: { h5: '/errand', miniProgram: '/v2/pages/lowcode/index' },
+    templateKey: 'errand-publish-v1',
+  },
+  themeRef: THEME_CAMPUS,
+  regions: [
+    {
+      id: 'header-region',
+      layout: { type: 'stack', gap: { value: 8, unit: 'rpx' } },
+      nodes: [
+        { id: 'errand-title', componentType: 'text', componentVersion: '1.0.0', props: { content: '校园跑腿', lines: 1 }, style: { fontSize: 40, fontWeight: 'bold', margin: { value: 24, unit: 'rpx' } }, events: [], visibleWhen: null },
+        { id: 'errand-lead', componentType: 'text', componentVersion: '1.0.0', props: { content: '校内取送 · 全程可追踪', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 24, margin: { value: 24, unit: 'rpx' } }, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'form-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        {
+          id: 'errand-form-card', componentType: 'card', componentVersion: '1.0.0', props: { padded: true, headerTitle: '下单信息' }, style: { borderRadius: 16 }, events: [], visibleWhen: null,
+          nodes: [
+            { id: 'errand-pickup', componentType: 'address-picker', componentVersion: '1.0.0', props: { label: '取件地址', placeholder: '请选择取件地址', fieldKey: 'errandPickupPoint', options: [{ value: 'dorm-a', label: '宿舍楼 A 栋' }, { value: 'dorm-b', label: '宿舍楼 B 栋' }, { value: 'lib', label: '图书馆' }, { value: 'canteen', label: '第一食堂' }, { value: 'express', label: '快递站' }], borderColor: 'token:primary', borderWidth: 1, radius: 12, height: 88, fontSize: 28 }, style: {}, events: [], visibleWhen: null },
+            { id: 'errand-dropoff', componentType: 'address-picker', componentVersion: '1.0.0', props: { label: '送货地址', placeholder: '请选择送货地址', fieldKey: 'errandDeliverToPoint', options: [{ value: 'dorm-a', label: '宿舍楼 A 栋' }, { value: 'dorm-b', label: '宿舍楼 B 栋' }, { value: 'lib', label: '图书馆' }, { value: 'canteen', label: '第一食堂' }, { value: 'express', label: '快递站' }], borderColor: 'token:primary', borderWidth: 1, radius: 12, height: 88, fontSize: 28 }, style: {}, events: [], visibleWhen: null },
+            { id: 'errand-desc', componentType: 'form-input', componentVersion: '1.0.0', props: { placeholder: '物品名称/规格（可选）', type: 'text', fieldKey: 'errandItemDescription', borderColor: 'token:border', borderWidth: 1, radius: 12, height: 96, fontSize: 28 }, style: {}, events: [], visibleWhen: null },
+            { id: 'errand-fee', componentType: 'form-input', componentVersion: '1.0.0', props: { placeholder: '期望配送费（元）', type: 'number', fieldKey: 'errandTipYuan', borderColor: 'token:border', borderWidth: 1, radius: 12, height: 96, fontSize: 28 }, style: {}, events: [], visibleWhen: null },
+          ],
+        },
+        {
+          id: 'errand-price-row', componentType: 'row', componentVersion: '1.0.0', props: { gap: 12 }, style: {}, events: [], visibleWhen: null,
+          nodes: [
+            { id: 'errand-price', componentType: 'price-tag', componentVersion: '1.0.0', props: { price: 3, unit: ' 起', priceColor: 'token:warning', priceSize: 40, priceWeight: 700 }, style: {}, events: [], visibleWhen: null },
+            { id: 'errand-price-note', componentType: 'text', componentVersion: '1.0.0', props: { content: '基础配送费，实际以接单页为准', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 22 }, events: [], visibleWhen: null },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'cta-region',
+      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        {
+          id: 'errand-submit', componentType: 'form-button', componentVersion: '1.0.0',
+          props: { label: '立即下单', bgColor: 'token:cta', textColor: '#ffffff', radius: 16, height: 96, fontSize: 32, fontWeight: '600' },
+          style: {}, events: [{ event: 'tap', actionId: 'go-errand-form' }], visibleWhen: null,
+        },
+        { id: 'errand-tip', componentType: 'text', componentVersion: '1.0.0', props: { content: '发布后由校内跑腿员接单配送', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 22, textAlign: 'center' }, events: [], visibleWhen: null },
+      ],
+    },
+  ],
+  actions: [
+    {
+      id: 'go-errand-form',
+      actionType: 'form-submit',
+      config: {
+        nativeActionKey: 'trade:errand:order-create',
+        fieldMapping: {
+          pickupPoint: 'errandPickupPoint',
+          deliverToPoint: 'errandDeliverToPoint',
+          itemDescription: 'errandItemDescription',
+          tipYuanText: 'errandTipYuan',
+        },
+      },
+    },
+    { id: 'track-errand', actionType: 'track-event', config: { eventKey: 'errand.submit.tap' } },
+  ],
+  dataBindings: [],
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  fallback: { mode: 'page-safe-fallback', message: '跑腿下单页暂时无法加载' },
+  releaseMeta: { createdBy: 'template:errand-publish-v1', createdAt: '2026-10-24T00:00:00Z' },
+}
+
+/**
+ * 二手闲置列表：标题 + 搜索入口 + 分类选项卡 + 闲置卡片流 + 发布入口（绑定 ds-product-list 真实契约数据源）。
+ * 全部元素可自由编排/换色/改字号；点击卡片进二手商品详情，发布按钮进原生发布页。
+ */
+const SECONDHAND_LIST_SCHEMA: LowcodePageSchemaV3 = {
+  schemaVersion: '3.0',
+  pageKey: 'secondhand-list',
+  target: ['h5', 'mini-program'],
+  pageMeta: {
+    title: '二手闲置',
+    route: { h5: '/secondhand', miniProgram: '/v2/pages/lowcode/index' },
+    templateKey: 'secondhand-list-v1',
+  },
+  themeRef: THEME_CAMPUS,
+  regions: [
+    {
+      id: 'header-region',
+      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        { id: 'sh-title', componentType: 'text', componentVersion: '1.0.0', props: { content: '二手闲置', lines: 1 }, style: { fontSize: 40, fontWeight: 'bold', margin: { value: 24, unit: 'rpx' } }, events: [], visibleWhen: null },
+        { id: 'sh-search', componentType: 'button', componentVersion: '1.0.0', props: { label: '搜索', size: 'medium', tone: 'secondary' }, style: {}, events: [{ event: 'tap', actionId: 'track-search' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'tabs-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'sh-tabs', componentType: 'tabs', componentVersion: '1.0.0', props: { items: [{ key: 'all', label: '全部' }, { key: 'digital', label: '数码' }, { key: 'book', label: '图书' }, { key: 'life', label: '生活' }] }, style: {}, events: [{ event: 'tap', actionId: 'track-tab' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'list-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'sh-items', componentType: 'data-list', componentVersion: '1.0.0', props: { itemLayout: 'card', showDivider: false, titleSize: 30, titleWeight: 700, priceSize: 34, priceColor: 'token:danger', priceWeight: 700, statusSize: 22, statusColor: 'token:success', cardRadius: 16, cardPadding: 24, cardBackground: 'token:surface' }, style: {}, events: [{ event: 'tap', actionId: 'go-detail' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'publish-region',
+      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        { id: 'sh-publish', componentType: 'button', componentVersion: '1.0.0', props: { label: '发布闲置', size: 'large', tone: 'primary' }, style: {}, events: [{ event: 'tap', actionId: 'go-publish-listing' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'loadmore-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'sh-loadmore', componentType: 'load-more', componentVersion: '1.0.0', props: { text: '加载更多', exhaustedText: '没有更多了', state: 'idle' }, style: {}, events: [{ event: 'tap', actionId: 'track-loadmore' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'empty-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'sh-empty', componentType: 'empty-state', componentVersion: '1.0.0', props: { title: '还没有闲置', description: '点击下方按钮发布第一件' }, style: { fontSize: 28, color: 'token:text-tertiary' }, events: [], visibleWhen: null },
+      ],
+    },
+  ],
+  actions: [
+    { id: 'go-detail', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'product-detail', params: { listingId: { type: 'literal', value: '0197aaaa' } } } },
+    { id: 'go-publish-listing', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'listing-publish' } },
+    { id: 'track-search', actionType: 'track-event', config: { eventKey: 'secondhand.search.tap' } },
+    { id: 'track-tab', actionType: 'track-event', config: { eventKey: 'secondhand.tab.switch' } },
+    { id: 'track-loadmore', actionType: 'track-event', config: { eventKey: 'secondhand.loadmore.tap' } },
+  ],
+  dataBindings: [
+    { sourceId: 'ds-product-list', targetNodeId: 'sh-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
+  ],
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  fallback: { mode: 'page-safe-fallback', message: '二手闲置页暂时无法加载' },
+  releaseMeta: { createdBy: 'template:secondhand-list-v1', createdAt: '2026-10-24T00:00:00Z' },
+}
 
 export const LOWCODE_TEMPLATES: readonly LowcodePageTemplate[] = [
   {
@@ -531,8 +784,26 @@ export const LOWCODE_TEMPLATES: readonly LowcodePageTemplate[] = [
   {
     templateKey: 'profile-v1',
     displayName: '个人中心页',
-    description: '头像昵称、认证标签、数据统计卡片、发布/设置入口',
+    description: '头像昵称、认证标签、数据统计卡片、订单/收藏/钱包/地址簿/会员/发布/通知/设置入口，全部可拖拽排序与改样式',
     schema: PROFILE_SCHEMA,
+  },
+  {
+    templateKey: 'forum-home-v1',
+    displayName: '论坛首页',
+    description: '话题标签、发帖/广场入口、帖子卡片流，全部元素可自定义',
+    schema: FORUM_HOME_SCHEMA,
+  },
+  {
+    templateKey: 'errand-publish-v1',
+    displayName: '跑腿下单页',
+    description: '取件/送货地址选择器、费用输入、价格标签、下单按钮，边框与配色可自定义',
+    schema: ERRAND_PUBLISH_SCHEMA,
+  },
+  {
+    templateKey: 'secondhand-list-v1',
+    displayName: '二手闲置列表',
+    description: '标题、搜索、分类选项卡、闲置卡片列表（价格/成色/标题样式全可配）、发布入口、加载更多、空态',
+    schema: SECONDHAND_LIST_SCHEMA,
   },
 ]
 

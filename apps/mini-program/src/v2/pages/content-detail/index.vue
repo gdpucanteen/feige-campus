@@ -116,6 +116,27 @@
           <text class="v2-detail__poll-total">{{ poll.totalVoters }} {{ t('mini.tpl.voted') }}<template v-if="poll.myOptionId">{{ t('mini.tpl.you-voted-for') }}{{ myOptionLabel }}」</template></text>
         </view>
 
+        <!-- 组局卡（组局 v1 发布闭环 2026-10-24）：仅 kind=PARTY 出现；
+             展示时间/地点/报名进度，作者本人不显示报名按钮（服务端 403）。 -->
+        <view v-if="party" class="v2-detail__party">
+          <view class="v2-detail__party-head">
+            <text class="v2-detail__party-tag">{{ t('mini.tpl.party') }}</text>
+            <text v-if="party.full" class="v2-detail__party-full">{{ t('mini.tpl.party-full') }}</text>
+            <text v-else class="v2-detail__party-count">
+              {{ t('mini.tpl.party-signed-up-count', { p1: party.signedUpCount, p2: party.capacity }) }}
+            </text>
+          </view>
+          <view class="v2-detail__party-row">🕒 {{ party.partyAt }}</view>
+          <view class="v2-detail__party-row">📍 {{ party.location }}</view>
+          <button
+            v-if="!isSelfContent"
+            class="v2-detail__party-btn feige-press"
+            :class="{ 'v2-detail__party-btn--joined': party.viewerJoined }"
+            :disabled="partyActionSubmitting || party.full"
+            @tap="onPartyAction"
+          >{{ partyActionLabel }}</button>
+        </view>
+
         <!-- 串文链（V60 串文 v1）：当前帖之后（含自身作为首环）的追加帖，叙事正序。
              Threads 式串联排版：小头像 + 竖向连接线 + 昵称/正文行（对标 threads.com 作者续串的串联视图） -->
         <view v-if="threadItems.length > 0" class="v2-detail__thread">
@@ -701,6 +722,8 @@ import {
   getContent,
   contentThreadPager,
   votePoll,
+  joinParty,
+  quitParty,
   getMediaDownloadUrl,
   getMediaDownloadUrls,
   listComments,
@@ -734,6 +757,7 @@ import { REPORT_REASONS, reportReasonLabel as reasonText } from '../shared/repor
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
 import { adminModeEnabled, isAdminRole, resetAdminMode } from '../shared/admin-mode'
 import { alertAccountRestrictionOnEnter, assertWriteAllowed } from '../shared/account-restriction'
+import { requestSubscribe } from '../../shared/subscribe'
 import {
   adminBanUser,
   adminDeleteComment,
@@ -950,6 +974,46 @@ async function castVote(optionId: string): Promise<void> {
     void Taro.showToast?.({ title: errorTextOf(cause, t('mini.contentDetail.voteFailed')), icon: 'none' })
   } finally {
     pollVoting.value = false
+  }
+}
+
+// ---------- 组局卡（组局 v1 发布闭环 2026-10-24）----------
+// 本地态独立于 content.party：joinParty/quitParty 响应只回 signedUpCount，
+// 与详情出口返回的 ContentPartyState（含 viewerJoined/full）合并，避免乐观漂移。
+const party = ref<NonNullable<Content['party']> | null>(null)
+const partyActionSubmitting = ref(false)
+
+function syncPartyFromContent(): void {
+  party.value = content.value?.party ?? null
+}
+
+const partyActionLabel = computed(() => {
+  if (partyActionSubmitting.value) return t('mini.common.publishing')
+  if (party.value?.viewerJoined) return t('mini.tpl.party-quit')
+  return t('mini.tpl.party-join')
+})
+
+async function onPartyAction(): Promise<void> {
+  const current = party.value
+  if (!current || partyActionSubmitting.value) return
+  const contentId = content.value?.id
+  if (!contentId) return
+  partyActionSubmitting.value = true
+  try {
+    const receipt = current.viewerJoined
+      ? await quitParty(contentId, { idempotencyKey: generateIdempotencyKey() })
+      : await joinParty(contentId, { idempotencyKey: generateIdempotencyKey() })
+    // 服务端回执只带 signedUpCount：viewerJoined 按本次动作语义翻转，full 按容量重算
+    party.value = {
+      ...current,
+      signedUpCount: receipt.signedUpCount,
+      viewerJoined: !current.viewerJoined,
+      full: receipt.signedUpCount >= current.capacity,
+    }
+  } catch (cause) {
+    void Taro.showToast?.({ title: errorTextOf(cause, t('mini.contentDetail.voteFailed')), icon: 'none' })
+  } finally {
+    partyActionSubmitting.value = false
   }
 }
 
@@ -1850,6 +1914,7 @@ async function load(): Promise<void> {
     const loaded = await getContent(contentId.value)
     content.value = loaded
     syncPollFromContent()
+    syncPartyFromContent()
     void loadThreadChain(loaded)
     // 契约：命中访问策略时服务端不下发正文，只下发 excerpt 占位
     if (loaded.accessGranted === false || (!loaded.body && loaded.excerpt)) {
@@ -2001,6 +2066,8 @@ async function submitComment(): Promise<void> {
       Taro.showToast({ title: t('mini.tpl.comment-posted'), icon: 'none' })
     }
     commentLoadError.value = ''
+    // 评论/回复成功后静默请求"评论回复提醒"订阅授权（拒绝/失败不阻塞）
+    void requestSubscribe(['SOCIAL_COMMENT'])
   } catch (cause) {
     commentError.value = errorTextOf(cause, t('mini.tpl.failed-to-post-comment-2'))
     composerRemedy.value = remedyLabelOf(cause) ?? ''
@@ -2068,6 +2135,8 @@ async function submitReply(): Promise<void> {
       const result = Taro.pageScrollTo?.({ selector: `#c-${target.commentId}`, duration: 300 })
       result?.catch?.(() => undefined)
     })
+    // 回复成功后同样静默请求"评论回复提醒"订阅授权
+    void requestSubscribe(['SOCIAL_COMMENT'])
   } catch (cause) {
     replyError.value = errorTextOf(cause, t('mini.tpl.reply-failed'))
     composerRemedy.value = remedyLabelOf(cause) ?? ''
@@ -2574,6 +2643,32 @@ onMounted(() => {
 .v2-detail__poll-label { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
 .v2-detail__poll-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-variant-numeric: tabular-nums; }
 .v2-detail__poll-total { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+
+/* ── 组局卡（组局 v1 发布闭环）：与投票卡同口径的浅底信息块 + 报名按钮 ── */
+.v2-detail__party {
+  display: flex; flex-direction: column; gap: 12rpx;
+  margin: 16rpx 0 0; padding: 20rpx 24rpx;
+  background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg);
+}
+.v2-detail__party-head { display: flex; align-items: center; gap: 14rpx; }
+.v2-detail__party-tag {
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  color: var(--feige-primary); background: var(--feige-primary-soft);
+  padding: 2rpx 14rpx; border-radius: var(--feige-radius-md);
+}
+.v2-detail__party-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-variant-numeric: tabular-nums; }
+.v2-detail__party-full { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); font-weight: 600; }
+.v2-detail__party-row { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; }
+.v2-detail__party-btn {
+  margin-top: 8rpx; height: 72rpx; line-height: 72rpx;
+  background: var(--feige-text); color: var(--feige-bg);
+  border: 0; border-radius: var(--feige-radius-lg);
+  font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  &::after { border: 0; }
+  &:active { transform: scale(0.98); }
+  &[disabled] { opacity: 0.45; }
+  &--joined { background: var(--feige-surface); color: var(--feige-text); border: 2rpx solid var(--feige-border-strong); }
+}
 .v2-detail__thread { display: flex; flex-direction: column; gap: 12rpx; margin-top: 24rpx; }
 .v2-detail__thread-title { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
 /* 串文项：Threads 式串联行（无卡片底）——头像列下挂竖线连到下一环，正文行右侧展开 */

@@ -21,6 +21,7 @@ const { taro, identity, contentApi, sockets } = vi.hoisted(() => {
       showToast: vi.fn(),
       showModal: vi.fn(),
       navigateTo: vi.fn(),
+      redirectTo: vi.fn(),
       connectSocket: vi.fn(() => {
         const handlers: Record<string, (payload?: unknown) => void> = {}
         const task = {
@@ -41,6 +42,10 @@ const { taro, identity, contentApi, sockets } = vi.hoisted(() => {
     markDmMessageRead: vi.fn(),
     recallDmMessage: vi.fn(),
     sendDmMessage: vi.fn(),
+    // 深链开聊（targetUserId 无会话 id 时先建/复用会话再原地重定向）
+    createDmConversation: vi.fn(() => Promise.resolve({ id: 'c-new', peerUserId: 'peer-u-1', lastMessageAt: '2026-09-19T08:00:00Z', unreadCount: 0, pendingRequest: false })),
+    // tabBar 红点（R-3）：load() 进会话同步一次未读总览
+    getDmUnreadSummary: vi.fn(() => Promise.resolve({ totalUnread: 0, pendingRequests: 0 })),
     // 名片卡依赖（Threads 会话页口径）：反查会话、关系聚合、关注写操作
     // （默认实现给宽松数组类型，避免 vi.fn 推导把 mockResolvedValue 收窄成 never）
     listDmConversations: vi.fn(() => Promise.resolve({ items: [] as unknown[] })),
@@ -140,7 +145,7 @@ describe('v2 私聊会话页', () => {
     emptyChat.unmount()
   })
 
-  it('有历史消息 → success；发送失败保留 clientMessageId（重试不换 ID，幂等去重）', async () => {
+  it('有历史消息 → success；发送失败入列失败气泡（R-6a），点击重试复用同一 clientMessageId 幂等重发', async () => {
     contentApi.dmMessagesPager.mockReturnValue(makePager([
       { items: [message('m-1', 'u-other', '在吗', { readAt: '2026-09-19T08:00:30Z' })], hasMore: false },
     ]))
@@ -151,49 +156,69 @@ describe('v2 私聊会话页', () => {
     const vm = wrapper.vm as unknown as {
       state: string
       draft: string
-      sendingId: string
+      messages: Array<{ id: string; body: string; failed?: boolean; senderUserId: string }>
       sendError: string
       handleSend: () => Promise<void>
+      retryFailed: (target: { id: string }) => Promise<void>
     }
     expect(vm.state).toBe('success')
 
     vm.draft = '在的'
     await vm.handleSend()
     await flushPromises()
-    // NetworkError 走网络专属文案（优先于页面 fallback），消息草稿/幂等 ID 均保留
+    // NetworkError 走网络专属文案；失败消息以占位入列（红叹号 + 点击重试），不再只靠红字
     expect(vm.sendError).toBe('网络不稳定，请检查网络后重试')
-    const firstClientMessageId = vm.sendingId
-    expect(firstClientMessageId).not.toBe('')
+    const failedRow = vm.messages.find((item) => item.failed)
+    expect(failedRow).toBeDefined()
+    const firstClientMessageId = failedRow!.id
+    expect(failedRow!.body).toBe('在的')
+    expect(vm.draft).toBe('')
 
-    await vm.handleSend()
+    // 点击失败气泡重试：复用原 clientMessageId 与原文（幂等去重，不会出现第二条）
+    await vm.retryFailed(failedRow!)
     await flushPromises()
     const calls = contentApi.sendDmMessage.mock.calls
     expect(calls[0][1].clientMessageId).toBe(firstClientMessageId)
     expect(calls[1][1].clientMessageId).toBe(firstClientMessageId)
-    expect(vm.sendingId).toBe('')
-    expect(vm.draft).toBe('')
+    expect(calls[1][1].body).toBe('在的')
+    // REST 与 WS 跨传输幂等（IM 打磨 2026-10-24）：REST 必须显式带同一 clientMessageId 作
+    // Idempotency-Key——服务端 REST 幂等只认头，不带键的回退/重试会产生第二条消息事实。
+    expect(calls[0][2]?.idempotencyKey).toBe(firstClientMessageId)
+    expect(calls[1][2]?.idempotencyKey).toBe(firstClientMessageId)
+    // 重试成功：占位移除，落服务端消息
+    expect(vm.messages.find((item) => item.failed)).toBeUndefined()
+    expect(vm.messages.some((item) => item.id === 'm-2')).toBe(true)
     wrapper.unmount()
   })
 
-  it('ACCESS_DENIED 发送失败（§13.3 私信准入统一码）→ 私信权限专属文案', async () => {
+  it('ACCESS_DENIED 发送失败（§13.3 私信准入统一码）→ 专属文案且不入列失败气泡（重试无意义）', async () => {
     contentApi.dmMessagesPager.mockReturnValue(makePager([
       { items: [message('m-1', 'u-other', '在吗')], hasMore: false },
     ]))
     contentApi.sendDmMessage.mockRejectedValue(apiError('ACCESS_DENIED', '对方设置了私信准入范围'))
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { draft: string; sendError: string; handleSend: () => Promise<void> }
+    const vm = wrapper.vm as unknown as {
+      draft: string
+      sendError: string
+      messages: Array<{ failed?: boolean }>
+      handleSend: () => Promise<void>
+    }
     vm.draft = '你好'
     await vm.handleSend()
     await flushPromises()
+    // 准入拒绝不入列：草稿保留（用户换个对象还能发），只显专属红字
+    expect(vm.draft).toBe('你好')
     expect(vm.sendError).toBe('对方设置了私信权限，无法发送')
+    expect(vm.messages.some((item) => item.failed)).toBe(false)
     wrapper.unmount()
   })
 
-  it('已读回执：进入会话即上报对端未读消息；自己的消息与已读消息不触发', async () => {
+  it('已读回执：位点式整读——对端多条未读只发 1 个 PUT（取最新未读），整批回填 readAt', async () => {
     contentApi.dmMessagesPager.mockReturnValue(makePager([
       {
         items: [
-          message('m-peer-unread', 'u-other', '没读的'),
+          message('m-peer-old', 'u-other', '早的没读', { sentAt: '2026-09-19T07:58:00Z' }),
+          message('m-peer-new', 'u-other', '晚的没读'),
           message('m-peer-read', 'u-other', '读过的', { readAt: '2026-09-19T08:00:30Z' }),
           message('m-self', 'u-me', '我自己发的'),
         ],
@@ -202,10 +227,37 @@ describe('v2 私聊会话页', () => {
     ]))
     const wrapper = await mountPage()
     await flushPromises()
-    const calls = contentApi.markDmMessageRead.mock.calls.map((call) => call[0])
-    expect(calls).toEqual(['m-peer-unread'])
+    // 服务端 markConversationRead 是整会话置读：客户端逐条扇出 N 个 PUT 是纯浪费（IM 打磨 2026-10-24）
+    expect(contentApi.markDmMessageRead).toHaveBeenCalledTimes(1)
+    expect(contentApi.markDmMessageRead.mock.calls[0][0]).toBe('m-peer-new')
     const vm = wrapper.vm as unknown as { messages: Array<{ id: string; readAt?: string }> }
-    expect(vm.messages.find((item) => item.id === 'm-peer-unread')?.readAt).toBeDefined()
+    expect(vm.messages.find((item) => item.id === 'm-peer-old')?.readAt).toBeDefined()
+    expect(vm.messages.find((item) => item.id === 'm-peer-new')?.readAt).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('深链开聊：无会话 id 但带 targetUserId → 建会话后原地重定向到 ?id 形态', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { targetUserId: 'peer-u-1' } } })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(contentApi.createDmConversation).toHaveBeenCalledWith({ peerUserId: 'peer-u-1', source: 'PROFILE' })
+    expect(taro.redirectTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=c-new' })
+    expect(contentApi.dmMessagesPager).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('商品上下文：入口带 listingId/listingTitle → 顶部钉住商品条，点击回商品页', async () => {
+    taro.getCurrentInstance.mockReturnValue({
+      router: { params: { id: 'c-1', listingId: 'l-9', listingTitle: '九成新自行车' } },
+    })
+    contentApi.dmMessagesPager.mockReturnValue(makePager([
+      { items: [message('m-1', 'u-other', '还在吗', { readAt: '2026-09-19T08:00:30Z' })], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.text()).toContain('九成新自行车')
+    await wrapper.find('.v2-chat__listing').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/secondhand-order/index?listingId=l-9' })
     wrapper.unmount()
   })
 

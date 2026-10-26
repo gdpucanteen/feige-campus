@@ -287,4 +287,38 @@ class InMemoryRealtimeDeliveryTest {
         assertThat(delivery.routeOf(recipient)).isPresent();
         delivery.close();
     }
+
+    @Test
+    @DisplayName("路由续期（E2）：同代次顺延过期点；异代次幂等空操作；过期令牌不复活")
+    void renewRouteExtendsSameGenerationOnly() {
+        PublicId self = PublicId.random();
+        PublicId recipient = PublicId.random();
+        Instant issued = T0;
+        TimeProvider clock = TimeProvider.fixed(issued);
+        InMemoryRealtimeDelivery delivery = new InMemoryRealtimeDelivery(self, clock);
+        delivery.registerSession(new RealtimeRouteToken(recipient, self, 1L, issued,
+                issued.plus(Duration.ofHours(1))), payload -> true);
+        Instant mid = issued.plus(Duration.ofMinutes(30));
+
+        delivery.renewRoute(recipient, 1L, mid, Duration.ofHours(1));
+        RealtimeRouteToken renewed = delivery.routeOf(recipient).orElseThrow();
+        assertThat(renewed.expiresAt()).as("同代次续期到 now+ttl").isEqualTo(mid.plus(Duration.ofHours(1)));
+        assertThat(renewed.sessionGeneration()).isEqualTo(1L);
+
+        // 异代次：不续
+        delivery.renewRoute(recipient, 99L, mid, Duration.ofHours(1));
+        assertThat(delivery.routeOf(recipient).orElseThrow().expiresAt()).isEqualTo(mid.plus(Duration.ofHours(1)));
+
+        // 过期令牌不复活：registerSession 落一条已过期令牌，续期空操作、投递走离线
+        InMemoryRealtimeDelivery lateDelivery = new InMemoryRealtimeDelivery(self,
+                TimeProvider.fixed(issued.plus(Duration.ofHours(2))));
+        lateDelivery.registerSession(new RealtimeRouteToken(recipient, self, 1L, issued,
+                issued.plus(Duration.ofHours(1))), payload -> true);
+        lateDelivery.renewRoute(recipient, 1L, clock.now().plus(Duration.ofHours(2)), Duration.ofHours(1));
+        assertThat(lateDelivery.routeOf(recipient).orElseThrow().expiresAt())
+                .as("过期令牌不被续期复活").isEqualTo(issued.plus(Duration.ofHours(1)));
+        var result = lateDelivery.deliver(new RealtimeDeliveryPort.Receipt(recipient, PublicId.random(),
+                PublicId.random(), "x", "e"));
+        assertThat(result.outcome()).isEqualTo(RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED);
+    }
 }

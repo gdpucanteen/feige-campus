@@ -79,7 +79,7 @@ class V2DirectMessageControllerTest {
     @Test
     @DisplayName("GET /dm/conversations：游标分页 + 契约字段；limit 原样下传（上限由私信域 clamp）")
     void listsConversations() throws Exception {
-        when(messages.conversationViews(any(), any(), any(), anyInt()))
+        when(messages.conversationViews(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(conversation()), "next-1", true));
 
         mvc.perform(get("/api/v2/dm/conversations").header("Authorization", "Bearer student-token")
@@ -96,7 +96,7 @@ class V2DirectMessageControllerTest {
 
         ArgumentCaptor<SocialCommandContext> ctx = ArgumentCaptor.forClass(SocialCommandContext.class);
         ArgumentCaptor<Integer> limit = ArgumentCaptor.forClass(Integer.class);
-        verify(messages).conversationViews(ctx.capture(), eq(ConversationListScope.INBOX), eq("first-1"), limit.capture());
+        verify(messages).conversationViews(ctx.capture(), eq(ConversationListScope.INBOX), eq("first-1"), limit.capture(), eq(null));
         assertThat(limit.getValue()).isEqualTo(500);
         assertThat(ctx.getValue().tenantId()).isEqualTo(V2MessagingEndpointHarness.TENANT);
         assertThat(ctx.getValue().actorId()).isEqualTo(V2MessagingEndpointHarness.STUDENT);
@@ -106,9 +106,23 @@ class V2DirectMessageControllerTest {
     }
 
     @Test
+    @DisplayName("GET /dm/unread-summary：跨会话未读总览（R-3，tabBar 红点事实源）；契约闭包字段")
+    void rendersUnreadSummary() throws Exception {
+        when(messages.unreadSummary(any()))
+                .thenReturn(new DirectMessageApplicationService.UnreadSummaryView(7L, 2L));
+
+        mvc.perform(get("/api/v2/dm/unread-summary").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalUnread").value(7))
+                .andExpect(jsonPath("$.pendingRequests").value(2));
+
+        verify(messages).unreadSummary(any());
+    }
+
+    @Test
     @DisplayName("GET /dm/conversations：预览/拉黑/请求态取真实值；列表未携带 listingId 时该键缺席")
     void rendersFieldsTheDomainHolds() throws Exception {
-        when(messages.conversationViews(any(), any(), any(), anyInt()))
+        when(messages.conversationViews(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(conversation()), null, false));
 
         mvc.perform(get("/api/v2/dm/conversations").header("Authorization", "Bearer student-token"))

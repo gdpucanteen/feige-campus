@@ -275,6 +275,55 @@ SELECT HEX(aggregate_id) AS order_id, tenant_id, reason, approval_ref, moved_at
 此前那条 `tenant_id IS NULL` 回退是纸面功能（真有一行 NULL 时查询会报缺列而不是回退）。
 所以"全平台一个收入户"不是可配置项：要么按校各一个（当前形状），要么以后做"上划"归集。
 
+### 2.8 天阙（随行付）渠道：两套协议与按校商户号
+
+天阙渠道有**两套并列协议**，由 `feige.v2.payment.tianque.protocol` 二选一，装配语义完全不同：
+
+- `paas`（PaaS 开放平台 `paas.tianquetech.com`，RSA 通用报文，金额单位**元**）：出站全量
+  （统一下单 `/order/jsapiScan`、支付查询、退款、退款查询）+ 平台公钥 RSA 回调验签。
+  必填六项（org-id / gateway-url / appid / notify-url / merchant-private-key / platform-public-key）
+  缺一**启动即失败**（fail-closed）；商户号按校独立登记：`merchant-tenants`（mno→租户，回调归属）
+  与 `tenant-merchants`（租户→mno，下单收单主体）两向必须互相印证，半配置起不来。
+  学校收款账号挂天阙时另需 `feige.v2.payment.tenant-channels.<租户ID>=TIANQUE`（渠道覆盖，
+  客户端建议渠道被改写，小程序无需感知）。网关地址必须 https 公网——内网/环回/保留地址在
+  外呼前被 `GatewayUrlGuard` 拒绝（含 DNS 重绑定形态）。
+- `legacy-md5`（历史聚合渠道，**缺省**）：只有 MD5 回调半区，出站显式拒绝（503）；单商户号
+  `merchant-id`/`merchant-key`，且商户号必须同时钉进 `wechat.merchant-tenants`。**配了
+  PaaS 的商户号映射却停在 legacy-md5 会启动失败**（配置意图与协议矛盾，明确报错而不是静默忽略）。
+
+回调应答是渠道文档钉死的 `{"code":"success","msg":"成功"}`（字段名 `msg`、小写 success），
+未正确应答渠道重试 10 次——幂等由回调收件箱三元组承担。管理端"系统设置 → 支付渠道配置"页
+按协议渲染各自字段的配置状态与商户路由（只读，密钥只存在部署环境）。
+
+### 2.9 凭据保险柜与收款开关（V119，管理后台自助）
+
+后台"系统设置 → 支付渠道配置"页除了只读的环境变量状态区，还有 **凭据保险柜区**（V119）：
+
+- **上传/更新凭据**（平台管理员，`settings.payment.manage`）：微信（AppID/商户号/证书序列号/
+  APIv3 密钥/商户私钥 PEM/平台证书 PEM）与天阙 PaaS（机构编号/网关地址/AppID/私钥/平台公钥）
+  在对话框粘贴保存。服务端**先验证材料**（构造网关即解析 PEM/密钥，坏材料 400 拒绝且现网
+  装配不变）→ AES-256-GCM 加密落库（`payment_channel_config`，密钥从部署密钥域分离派生
+  `feige.v2.payment.config.v1`，AAD 绑定渠道名）→ 原子换入运行时注册表 → **立即生效，无需重启**。
+- **明文只进不出**：任何响应/审计/日志不回显材料；页面表单提交后即清空；状态视图只有
+  来源（ENV=部署环境 / DB=保险柜）、启停、非机密标识尾缀。每次变更落 operation_audit
+  （PAYMENT_CONFIG_SAVE / PAYMENT_CONFIG_TOGGLE，只记渠道与版本）。
+- **收款开关（kill switch）**：每渠道可随时启用/停用（也仅平台管理员）。停用后新支付意图
+  立即 503（充值/二手/跑腿/会员入口的 ChannelPaymentSupport 可用性闸）；**在途订单的回调
+  确认、退款、查询链路不受影响**。开关落库，重启不丢。
+- **优先级**：保险柜行存在且启用时覆盖环境变量装配；只翻开关不传凭据时落"空束行"
+  （凭据仍只在部署环境）。**解密失败（如部署密钥轮换后）fail-closed 到环境装配**，状态页
+  点名"解密失败需重存"，绝不带着空网关假装可用。
+- **密钥轮换的代价**：轮换 `JWT_REFRESH_SECRET` 等派生源后，旧密文解不开 → 全部渠道回退
+  环境装配；在后台逐渠道重新保存一次凭据即完成迁移。
+
+### 2.10 资金流水（管理端只读全景）
+
+`GET /api/v2/admin/funds/ledger`（管理后台"交易与订单 → 资金流水"，`finance.ledger` 细粒度权限键）
+按管理员令牌里的租户读本校全部账本分录：充值、支付入账、退款、提现出款、结算、冻结解冻、
+红冲同表呈现，金额恒正、方向由 `direction` 表达、`balanceAfter` 是落账后槽位余额。
+跨校读取在该端点结构性不可达（租户谓词钉在仓储层）。排查"钱对不对"时先看这张表，
+再按 `businessEventId` 去对支付单/结算单——分录是追加式不可变事实，页面上没有任何写动作。
+
 ## 3. 构建与门禁（这台机器上会反复咬人的几件事）
 
 ### 3.1 共用 `~/.m2` 造成的"找不到符号"

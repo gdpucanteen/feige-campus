@@ -37,6 +37,7 @@ import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.domain.trade.PriceChange;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
+import com.feige.v2.commerce.domain.trade.TradeEscrowState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.port.DomainEventPublisher;
@@ -113,6 +114,10 @@ final class SecondhandOrderService {
 
     /** 可选（退款申请结果埋点）：默认 noop，纯交易单测环境零感知；装配期由门面转发注入。 */
     private volatile V2Metrics metrics = V2Metrics.noop();
+
+    // 成长体系积分/信用分接线（2026-10-25）：默认 noop，纯交易单测零感知；装配期由门面转发注入。
+    volatile com.feige.v2.kernel.growth.GrowthEventPort growth =
+            com.feige.v2.kernel.growth.GrowthEventPort.NOOP;
 
     SecondhandOrderService(SecondhandOrderRepository orders,
                            ReservationRepository reservations,
@@ -315,7 +320,19 @@ final class SecondhandOrderService {
                 new CompletedPayload(received.orderId(), received.buyerId(), received.sellerId(),
                         received.heldBalance().minor()));
         notify(received.sellerId(), received, "secondhand.order.completed");
+        onSecondhandCompleted(received);
         return received;
+    }
+
+    /**
+     * 二手成交成长体系接线：确认收货（人工或自动）→ 卖家 +10 积分。
+     *
+     * <p>状态机 CAS 保证订单只会从 SHIPPED 迁到 COMPLETED 一次；重放/重复确认由领域层拒绝，
+     * 不在这里做额外幂等键。放款（release）是资金动作不是成交事件，不重复加分。
+     * 注：原"二手成交 +1 信用分"随 user_credit（V115）整体下线，这里只保留积分接线。
+     */
+    private void onSecondhandCompleted(SecondhandOrder order) {
+        growth.awardPoints(order.sellerId(), "SECONDHAND_DEAL", "secondhand:" + order.orderId().value());
     }
 
     /** 退货登记整链（CAS + 审计）一个工作单元。 */
@@ -545,6 +562,13 @@ final class SecondhandOrderService {
                     || order.settlementState() == SettlementState.SETTLEMENT_FAILED)
                     && !order.refundInFlight()
                     ? Optional.of(release(order, system, traceId).order()) : Optional.empty();
+            case AUTO_RELEASE -> order.orderState() == TradeOrderState.COMPLETED
+                    && order.escrowState() == TradeEscrowState.RELEASE_READY
+                    && order.settlementState() == SettlementState.NOT_SETTLED
+                    && order.receivedAt() != null
+                    && !time.now().isBefore(order.receivedAt().plus(java.time.Duration.ofDays(7)))
+                    && !order.refundInFlight()
+                    ? Optional.of(release(order, system, traceId).order()) : Optional.empty();
         };
     }
 
@@ -664,6 +688,7 @@ final class SecondhandOrderService {
         publish(EventKind.SECONDHAND_COMPLETED, received, traceId,
                 new CompletedPayload(received.orderId(), received.buyerId(), received.sellerId(),
                         received.heldBalance().minor()));
+        onSecondhandCompleted(received);
         return received;
     }
 

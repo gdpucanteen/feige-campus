@@ -30,12 +30,14 @@ import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
+import com.feige.v2.commerce.domain.trade.TradeEscrowState;
 import com.feige.v2.commerce.domain.trade.TradeShippingState;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.port.DomainEventPublisher;
 import com.feige.v2.commerce.port.ErrandCampusZoneRepository;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.commerce.port.ErrandOrderRepository.EarningsBucket;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
@@ -201,6 +203,18 @@ public final class CommerceFakes {
                     .toList(), SecondhandOrder::orderId, cursor, limit);
         }
 
+        /** 与 jOOQ 实现同口径：COMPLETED + RELEASE_READY + 未放款、签收时刻在扫描线之前（自动放款兜底扫描）。 */
+        @Override
+        public synchronized CursorPage<SecondhandOrder> findConfirmedAwaitingReleaseBefore(Instant receivedBefore,
+                                                                                           String cursor, int limit) {
+            return page(store.values().stream()
+                    .filter(order -> order.orderState() == TradeOrderState.COMPLETED)
+                    .filter(order -> order.escrowState() == TradeEscrowState.RELEASE_READY)
+                    .filter(order -> order.settlementState() == SettlementState.NOT_SETTLED)
+                    .filter(order -> order.receivedAt() != null && !order.receivedAt().isAfter(receivedBefore))
+                    .toList(), SecondhandOrder::orderId, cursor, limit);
+        }
+
         public synchronized List<SecondhandOrder> all() {
             return store.values().stream().sorted(Comparator.comparing(SecondhandOrder::orderId, BY_ID)).toList();
         }
@@ -262,6 +276,8 @@ public final class CommerceFakes {
     public static final class SecondhandListings implements SecondhandListingRepository {
 
         private final Map<PublicId, SecondhandListing> store = new ConcurrentHashMap<>();
+        /** 软删集合（P2-4）：与真库 deleted_at IS NULL 同口径，所有读路径固定排除。 */
+        private final Set<PublicId> deleted = ConcurrentHashMap.newKeySet();
 
         public synchronized void put(SecondhandListing listing) {
             store.put(listing.listingId(), listing);
@@ -269,7 +285,7 @@ public final class CommerceFakes {
 
         @Override
         public synchronized Optional<SecondhandListing> findById(PublicId listingId) {
-            return Optional.ofNullable(store.get(listingId));
+            return Optional.ofNullable(store.get(listingId)).filter(item -> !deleted.contains(listingId));
         }
 
         @Override
@@ -303,6 +319,7 @@ public final class CommerceFakes {
         public synchronized CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId,
                                                                           String cursor, int pageSize) {
             return page(store.values().stream()
+                    .filter(listing -> !deleted.contains(listing.listingId()))
                     .filter(listing -> listing.tenantId() == tenantId && sellerId.equals(listing.sellerId()))
                     .toList(), SecondhandListing::listingId, cursor, pageSize);
         }
@@ -316,7 +333,9 @@ public final class CommerceFakes {
             SecondhandListing.ConditionLevel conditionLevel = filter == null ? null : filter.conditionLevel();
             Long minPrice = filter == null ? null : filter.minPriceMinor();
             Long maxPrice = filter == null ? null : filter.maxPriceMinor();
-            return page(store.values().stream()
+            ListingFilter filterRef = filter == null ? new ListingFilter(null, null, null, null, null, null) : filter;
+            List<SecondhandListing> candidates = store.values().stream()
+                    .filter(listing -> !deleted.contains(listing.listingId()))
                     .filter(listing -> listing.tenantId() == tenantId)
                     .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE)
                     .filter(listing -> keyword == null || keyword.isBlank()
@@ -330,7 +349,80 @@ public final class CommerceFakes {
                             || listing.price().minor() >= minPrice)
                     .filter(listing -> maxPrice == null
                             || listing.price().minor() <= maxPrice)
-                    .toList(), SecondhandListing::listingId, cursor, pageSize);
+                    .toList();
+            if (filterRef.sort() == Sort.LATEST) {
+                return page(candidates, SecondhandListing::listingId, cursor, pageSize);
+            }
+            // P1 复合键游标（与真库 (key, id) 同语义）：fake 无评分事实，RATING_DESC 评分统一 0，
+            // 排序退化为 id 倒序——价格排序的翻页不重不漏由分页正确性用例直接覆盖。
+            return compositePage(candidates, filterRef.sort(), cursor, pageSize);
+        }
+
+        /** (排序键, id) 双键集游标：与 jOOQ 侧字典序谓词同一口径，供分页正确性用例演练。 */
+        private static CursorPage<SecondhandListing> compositePage(List<SecondhandListing> candidates,
+                                                                   Sort sort, String cursor,
+                                                                   int limit) {
+            boolean ascending = sort == Sort.PRICE_ASC;
+            final long cursorKey;
+            final PublicId cursorId;
+            if (cursor != null && !cursor.isBlank()) {
+                int sep = cursor.indexOf('|');
+                if (sep <= 0 || !PublicId.isValid(cursor.substring(sep + 1))) {
+                    throw ErrorCode.VALIDATION_FAILED.of("复合游标形状非法: " + cursor);
+                }
+                cursorKey = Long.parseLong(cursor.substring(0, sep));
+                cursorId = PublicId.parse(cursor.substring(sep + 1));
+            } else {
+                cursorKey = 0L;
+                cursorId = null;
+            }
+            Comparator<SecondhandListing> byKeyAsc =
+                    Comparator.comparingLong((SecondhandListing l) -> sortKeyOf(sort, l));
+            Comparator<SecondhandListing> order = ascending
+                    ? byKeyAsc.thenComparing(SecondhandListing::listingId, BY_ID)
+                    : byKeyAsc.reversed().thenComparing(SecondhandListing::listingId, BY_ID.reversed());
+            List<SecondhandListing> sorted = candidates.stream().sorted(order).toList();
+            List<SecondhandListing> after = sorted.stream()
+                    .filter(listing -> cursorId == null || positionAfter(sort, sortKeyOf(sort, listing),
+                            listing.listingId(), cursorKey, cursorId, ascending))
+                    .toList();
+            boolean hasMore = after.size() > limit;
+            List<SecondhandListing> items = after.subList(0, Math.min(limit, after.size())).stream().toList();
+            String nextCursor = null;
+            if (hasMore && !items.isEmpty()) {
+                nextCursor = sortKeyOf(sort, items.get(items.size() - 1)) + "|"
+                        + items.get(items.size() - 1).listingId().value();
+            }
+            return CursorPage.of(items, nextCursor);
+        }
+
+        private static long sortKeyOf(Sort sort, SecondhandListing listing) {
+            // RATING_DESC 在 fake 里无评分事实：键恒 0，退化为 id 序（与真库 COALESCE(0) 同形）。
+            return sort == Sort.RATING_DESC ? 0L : listing.price().minor();
+        }
+
+        /** 双键位置比较：升序 (key↑, id↑)，降序 (key↓, id↓)。after = 在游标严格之后。 */
+        private static boolean positionAfter(Sort sort, long key, PublicId id,
+                                             long cursorKey, PublicId cursorId, boolean ascending) {
+            int keyCmp = ascending ? Long.compare(key, cursorKey) : Long.compare(cursorKey, key);
+            if (keyCmp != 0) {
+                return keyCmp > 0;
+            }
+            int idCmp = ascending ? PublicId.compare(id, cursorId) : PublicId.compare(cursorId, id);
+            return idCmp > 0;
+        }
+
+        @Override
+        public synchronized boolean softDelete(PublicId listingId, long tenantId,
+                                               SecondhandListing.State expectedState, long expectVersion,
+                                               java.time.Instant at) {
+            SecondhandListing current = store.get(listingId);
+            if (current == null || current.tenantId() != tenantId || current.state() != expectedState
+                    || current.version() != expectVersion || deleted.contains(listingId)) {
+                return false;
+            }
+            deleted.add(listingId);
+            return true;
         }
 
         /** 橱窗（V65 在途批次）：ON_SALE、非匿名、未软删（内存 fake 无软删行），ID 升序。 */
@@ -339,6 +431,7 @@ public final class CommerceFakes {
                                                                                       PublicId sellerId,
                                                                                       String cursor, int pageSize) {
             return page(store.values().stream()
+                    .filter(listing -> !deleted.contains(listing.listingId()))
                     .filter(listing -> listing.tenantId() == tenantId && sellerId.equals(listing.sellerId()))
                     .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE)
                     .filter(listing -> !listing.anonymous())
@@ -969,6 +1062,51 @@ public final class CommerceFakes {
                     .filter(order -> order.acceptedAt() != null
                             && !order.acceptedAt().isBefore(from) && order.acceptedAt().isBefore(to))
                     .count();
+        }
+
+        /** 催单旁路状态（P1）：urge_count/last_urge_at 不在聚合 record 上，fake 用旁路 map 存。 */
+        private final Map<PublicId, java.time.Instant> lastUrgeAtByOrder = new ConcurrentHashMap<>();
+        private final Map<PublicId, Integer> urgeCountByOrder = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized Optional<UrgeFacts> findUrgeFacts(long tenantId, PublicId orderId) {
+            ErrandOrder order = store.get(orderId);
+            if (order == null || order.tenantId() != tenantId) {
+                return Optional.empty();
+            }
+            return Optional.of(new UrgeFacts(orderId, tenantId, order.publisherId(), order.riderId(),
+                    order.orderState().name(), urgeCountByOrder.getOrDefault(orderId, 0),
+                    lastUrgeAtByOrder.get(orderId)));
+        }
+
+        @Override
+        public synchronized boolean casUrge(long tenantId, PublicId orderId, List<String> fulfillmentStates,
+                                            Instant now, java.time.Duration cooldown) {
+            ErrandOrder order = store.get(orderId);
+            if (order == null || order.tenantId() != tenantId
+                    || !fulfillmentStates.contains(order.orderState().name())) {
+                return false;
+            }
+            Instant last = lastUrgeAtByOrder.get(orderId);
+            if (last != null && last.plus(cooldown).isAfter(now)) {
+                return false;
+            }
+            urgeCountByOrder.merge(orderId, 1, Integer::sum);
+            lastUrgeAtByOrder.put(orderId, now);
+            return true;
+        }
+
+        @Override
+        public synchronized EarningsBucket riderEarningsSince(long tenantId, PublicId riderId, Instant from) {
+            List<ErrandOrder> hits = store.values().stream()
+                    .filter(o -> o.tenantId() == tenantId && riderId.equals(o.riderId()))
+                    .filter(o -> o.orderState().name().startsWith("COMPLETED"))
+                    .filter(o -> o.completedAt() != null && !o.completedAt().isBefore(from))
+                    .toList();
+            long income = hits.stream()
+                    .mapToLong(o -> o.riderEarning() == null ? 0L : o.riderEarning().minor())
+                    .sum();
+            return new EarningsBucket(hits.size(), income);
         }
 
         @Override

@@ -56,6 +56,13 @@ public final class SocialNotificationEventHandler {
     private static final Set<String> KNOWN_ACTIONS = Set.of("COMMENT", "REPLY", "LIKE", "COLLECT", "REPOST",
             "FOLLOW", "REPORT", "MENTION", "DIRECT_MESSAGE", "SYSTEM");
 
+    /**
+     * 走微信订阅消息渠道的动作白名单（E1）：评论/回复/举报结果。
+     * 微信订阅消息是"用户每点一次允许才能下发一条"的配额制，必须留给需要及时处理的通知，
+     * 点赞/收藏/转发/关注/提及/私信不挤占配额。
+     */
+    private static final Set<String> WECHAT_ACTIONS = Set.of("COMMENT", "REPLY", "REPORT");
+
     private final NotificationApplicationService notifications;
 
     public SocialNotificationEventHandler(NotificationApplicationService notifications) {
@@ -73,14 +80,45 @@ public final class SocialNotificationEventHandler {
         }
         ScopedKey scoped = scopedKeyOf(scopedKey, recipientId, action, targetId);
 
+        // 微信订阅消息仅接"需要用户及时处理"的动作：评论/回复/举报结果。
+        // 点赞/收藏/转发/关注/提及/私信不挤占订阅消息配额（微信订阅消息是一次性配额，
+        // 用户每点一次"允许"才能下发一条，必须留给高价值通知）。
+        String kind = kindOf(action);
+        String route = routeOf(action, targetId);
+        java.util.Set<NotificationDelivery.Channel> channels =
+                WECHAT_ACTIONS.contains(action)
+                        ? java.util.Set.of(NotificationDelivery.Channel.WEBSOCKET,
+                                NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                                NotificationDelivery.Channel.WECHAT_OFFICIAL)
+                        : java.util.Set.of(NotificationDelivery.Channel.WEBSOCKET);
         NotificationApplicationService.NotificationOutcome outcome = notifications.notifyRecipient(
                 new NotificationApplicationService.NotificationCommand(
-                        EventPayloads.requireTenant(envelope), recipientId, scoped.actorId(), action, KIND,
-                        null, targetId, null, envelope.eventId(), titleOf(action), null,
-                        null, null, Set.of(NotificationDelivery.Channel.WEBSOCKET), envelope.traceId(),
+                        EventPayloads.requireTenant(envelope), recipientId, scoped.actorId(), action, kind,
+                        null, targetId, null, envelope.eventId(), titleOf(action), null, route,
+                        null, null, channels, envelope.traceId(),
                         scoped.dedupeToken()));
         return "notification-issued:" + outcome.status()
                 + (outcome.notificationId() == null ? "" : ":" + outcome.notificationId().value());
+    }
+
+    /**
+     * 通知类型（配置表 lookup key）：评论/回复归 SOCIAL_COMMENT、举报结果归 SOCIAL_REPORT，
+     * 其余社交动作归 SOCIAL（不发微信，只是站内事实）。与 notification_channel_config 的种子行对齐。
+     */
+    private static String kindOf(String action) {
+        return switch (action) {
+            case "COMMENT", "REPLY" -> "SOCIAL_COMMENT";
+            case "REPORT" -> "SOCIAL_REPORT";
+            default -> "SOCIAL";
+        };
+    }
+
+    /** 跳转路由：评论/回复/举报结果 → 内容详情页带 targetId；其余不提供路由（前端按 targetType 推导）。 */
+    private static String routeOf(String action, PublicId targetId) {
+        if (WECHAT_ACTIONS.contains(action)) {
+            return "/pages/content-detail/index?id=" + targetId.value();
+        }
+        return null;
     }
 
     /** 解析产物：操作者 + 可选去重令牌（逐消息口径，仅 DM 携带）。 */

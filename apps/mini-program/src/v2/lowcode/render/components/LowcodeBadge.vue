@@ -1,12 +1,22 @@
 <template>
-  <text class="lowcode-badge" :class="`lowcode-badge--${tone}`">{{ text }}</text>
+  <text class="lowcode-badge" :class="`lowcode-badge--${tone}`" :style="overrideStyle">{{ text }}</text>
 </template>
 
 <script setup lang="ts">
-defineProps<{
+import { computed, type CSSProperties } from 'vue'
+
+/** 标签：tone 决定语义配色；节点级 style.fontSize 以行内样式覆盖 class 默认字号。 */
+const props = defineProps<{
   text: string
   tone: string
+  fontSize?: number
 }>()
+
+const overrideStyle = computed<CSSProperties>(() =>
+  props.fontSize !== undefined
+    ? { fontSize: `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))` }
+    : {},
+)
 </script>
 
 <style>

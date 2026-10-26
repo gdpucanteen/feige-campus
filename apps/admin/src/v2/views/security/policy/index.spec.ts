@@ -94,9 +94,10 @@ describe('安全中心 · 安全策略设置', () => {
     await vm.onSave()
 
     expect(mockAdminApi.updateSecurityPolicy).toHaveBeenCalledTimes(1)
+    // 2026-10-24 页面新增 MFA 码输入（高风险动作走 X-MFA-Code 头）：第二参是 MFA 码，空串=未填。
     expect(mockAdminApi.updateSecurityPolicy).toHaveBeenCalledWith({
       values: { login_max_failed_attempts: '7' },
-    })
+    }, '')
     // 保存成功后基线更新：不再算脏，按钮回禁用
     expect(vm.hasDirty).toBe(false)
     wrapper.unmount()
@@ -114,7 +115,7 @@ describe('安全中心 · 安全策略设置', () => {
         alert_on_new_ip: 'false',
         alert_dispute_rate_threshold: '6.5',
       },
-    })
+    }, '')
     wrapper.unmount()
   })
 

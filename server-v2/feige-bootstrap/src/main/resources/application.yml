@@ -305,13 +305,31 @@ feige:
         # 反向把回调归属钉死到具体租户。两向不一致时装配期直接失败（见 MerchantRouting）。
         merchant-tenants: {}                       # 商户号 → 租户 ID：{ "1900000109": 101 }
         tenant-merchants: {}                       # 租户 ID → 商户号：{ "101": "1900000109" }
-      # 天阙校园（历史聚合渠道）：只有回调半区（契约 tianquePayCallback，MD5 历史协议）。
-      # enabled=true 时 merchant-id/merchant-key 缺一即启动失败；商户号必须同时登记进
-      # 上面 wechat.merchant-tenants（天阙回调报文没有商户号字段，归属取这里的配置值）。
+      # 天阙校园（随行付）：两套协议二选一（protocol）。
+      #   paas       —— PaaS 开放平台（paas.tianquetech.com，RSA 通用报文）：统一下单/支付查询/
+      #                退款/退款查询出站 + 平台公钥回调验签。enabled=true 时 org-id/gateway-url/
+      #                appid/notify-url/merchant-private-key/platform-public-key 缺一即启动失败；
+      #                商户号两向映射按租户独立登记（一个学校一个天阙商户号），两向不一致装配期失败。
+      #   legacy-md5 —— 历史聚合渠道（缺省）：只有回调半区，出站显式拒绝；商户号必须同时登记进
+      #                上面 wechat.merchant-tenants（历史协议回调报文没有商户号字段）。
       tianque:
         enabled: ${TIANQUE_PAY_ENABLED:false}
+        protocol: ${TIANQUE_PROTOCOL:legacy-md5}
+        # legacy-md5 专用
         merchant-id: ${TIANQUE_MCH_ID:}
         merchant-key: ${TIANQUE_MCH_KEY:}
+        # paas 专用（开放平台网关地址以签约交付为准；必须 https 且公网，内网/环回拒绝外呼）
+        org-id: ${TIANQUE_ORG_ID:}
+        gateway-url: ${TIANQUE_GATEWAY_URL:}
+        appid: ${TIANQUE_APPID:}
+        notify-url: ${TIANQUE_PAY_NOTIFY_URL:}
+        merchant-private-key: ${TIANQUE_MERCHANT_PRIVATE_KEY_PEM:}
+        platform-public-key: ${TIANQUE_PLATFORM_PUBLIC_KEY_PEM:}
+        merchant-tenants: {}                       # 商户号(mno) → 租户 ID：{ "399190513665034": 102 }
+        tenant-merchants: {}                       # 租户 ID → 商户号(mno)：{ "102": "399190513665034" }
+      # 「租户 → 收单渠道」覆盖：学校收款账号挂天阙收单时把该租户改写为 TIANQUE，
+      # 充值/二手/跑腿/会员下单入口按租户解析最终渠道，客户端无需感知。缺省 = 客户端建议渠道。
+      tenant-channels: {}                          # 租户 ID → 渠道：{ "102": "TIANQUE" }
     cache:
       # 内容读缓存（Redis）。缺省 false 走拒绝式实现：详情/投影一律 503，
       # 而不是静默退化成"零缓存全量穿透 MySQL"——见 V2ContentConfiguration.contentCachePort。
@@ -379,6 +397,23 @@ feige:
         read-timeout: ${PUSH_READ_TIMEOUT:5s}
       websocket:
         enabled: ${WS_NOTIFY_ENABLED:false}                  # WS 渠道经 Redis pub/sub 跨副本扇出
+      # 微信小程序订阅消息渠道（E1）。access_token 复用 feige.v2.identity.wechat.app-id/app-secret。
+      # enabled=true 时注册真适配器；templates 按通知 kind 映射到微信公众平台申请到的模板 ID。
+      # 模板 ID 需在微信公众平台「订阅消息」类目申请后填入；未配置模板的 kind 在投递时 fail-closed
+      # （非重试，降级为仅站内信），不阻塞启动——可灰度：先申请一个模板接一个事件。
+      wechat:
+        enabled: ${WECHAT_SUBSCRIBE_ENABLED:false}
+        default-page: ${WECHAT_SUBSCRIBE_DEFAULT_PAGE:pages/index/index}
+        connect-timeout: ${WECHAT_SUBSCRIBE_CONNECT_TIMEOUT:2s}
+        read-timeout: ${WECHAT_SUBSCRIBE_READ_TIMEOUT:5s}
+        # 占位模板 ID：上线前需在微信公众平台申请订阅消息模板后替换为真实模板 ID。
+        # kind 与 notification.kind 列一致（TRADE/SOCIAL）；REPORT/REPLY 等具体动作通过
+        # kind 粒度不够时，二期可细化为 action 粒度映射。
+        templates:
+          # TRADE: 订单状态变化 / 骑手接单（TradeOrderNotificationHandler）
+          trade: ${WECHAT_TEMPLATE_TRADE:}
+          # SOCIAL: 评论回复 / 举报结果（SocialNotificationEventHandler）
+          social: ${WECHAT_TEMPLATE_SOCIAL:}
     capabilities:
       # 生产能力矩阵：留空=按 profile 推断（prod/staging 强制）；required 留空=全部必需。
       # 仅允许显式降档（如本地诊断），生产部署清单不得出现 FEIGE_V2_CAPABILITY_ENFORCE=false。

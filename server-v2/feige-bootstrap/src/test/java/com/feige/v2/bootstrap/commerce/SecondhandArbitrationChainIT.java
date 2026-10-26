@@ -338,7 +338,7 @@ class SecondhandArbitrationChainIT {
                         tenant, title, "IT 全链夹具商品",
                         com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel.GOOD,
                         price, null, java.util.List.of(),
-                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY, false, null),
+                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY, false, null, null, null),
                 com.feige.v2.contracts.idempotency.IdempotencyKey.of(keyPrefix
                         + sellerActor.actorId().value().substring(0, 8)));
     }

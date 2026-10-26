@@ -2,6 +2,7 @@ package com.feige.v2.platform.operation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -27,6 +28,8 @@ import com.feige.v2.platform.port.AdminReadGateway;
 import com.feige.v2.platform.port.AdminReadGateway.AdminField;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
 import com.feige.v2.platform.port.BlobStorageGateway;
+import com.feige.v2.platform.port.CrossTenantReadGateway;
+import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.platform.port.V2PlatformTestFakes;
 
 /**
@@ -117,6 +120,76 @@ class AdminExportJobWorkerTest {
                                                   java.time.Instant from, java.time.Instant to) {
             return java.util.List.of();
         }
+
+        @Override
+        public java.util.List<AdminReadGateway.RetentionCohortRow> retentionCohorts(TenantScoped scope,
+                Instant cohortFrom, Instant to) {
+            return java.util.List.of();
+        }
+    }
+
+    /**
+     * 按序号生成行的读替身：游标即上一行 id，用于验证"全量扫描"类判据而不必预先排好整张表。
+     */
+    static final class CountingRead implements AdminReadGateway {
+
+        private final java.util.List<AdminRow> rows = new java.util.ArrayList<>();
+        private final java.util.Map<String, Integer> positions = new java.util.HashMap<>();
+
+        CountingRead(int total) {
+            for (int index = 0; index < total; index += 1) {
+                AdminRow row = row(PublicId.random(), TENANT_A, "138****0000", false);
+                rows.add(row);
+                positions.put(row.recordId().value(), index);
+            }
+        }
+
+        @Override
+        public java.util.List<AdminRow> exportBatch(TenantScoped scope, String subjectType,
+                                                    PublicId cursor, int limit) {
+            int start = cursor == null ? 0 : positions.getOrDefault(cursor.value(), -1) + 1;
+            int end = Math.min(rows.size(), start + limit);
+            return start >= end ? java.util.List.of() : java.util.List.copyOf(rows.subList(start, end));
+        }
+
+        @Override
+        public java.util.Set<String> subjectTypes() {
+            return java.util.Set.of("user");
+        }
+
+        @Override
+        public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, Instant now) {
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public java.util.List<AdminReadGateway.DailySeriesRow> dailySeries(TenantScoped scope,
+                Instant from, Instant to) {
+            return java.util.List.of();
+        }
+
+        @Override
+        public java.util.List<AdminStatRow> overviewMetrics(TenantScoped scope, Instant from, Instant to) {
+            return java.util.List.of();
+        }
+
+        @Override
+        public CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit,
+                                         AdminFilter filter) {
+            return new CursorPage<>(java.util.List.of(), null, false);
+        }
+
+        @Override
+        public java.util.List<AdminStatRow> stats(TenantScoped scope, String subjectType,
+                                                  Instant from, Instant to) {
+            return java.util.List.of();
+        }
+
+        @Override
+        public java.util.List<AdminReadGateway.RetentionCohortRow> retentionCohorts(TenantScoped scope,
+                Instant cohortFrom, Instant to) {
+            return java.util.List.of();
+        }
     }
 
     private ExportJob queuedJob() {
@@ -157,6 +230,35 @@ class AdminExportJobWorkerTest {
         String csv = new String(storage.objects.get(artifactOf(job)), StandardCharsets.UTF_8);
         assertThat(csv).startsWith("recordId,tenantId,state,createdAt,phone,nickname");
         assertThat(csv).contains("[MASKED]").contains("138****0000");
+    }
+
+    @Test
+    @DisplayName("超过单任务行数上限：worker 终态 FAILED 且不落产物（P2-35）")
+    void rowLimitFailsWorkerJob() {
+        AdminExportJobWorker capped = new AdminExportJobWorker(jobs,
+                new CountingRead(AdminQueryService.EXPORT_ROW_LIMIT + 1), storage, time, 500, URL_TTL, URL_TTL, 1);
+        ExportJob job = queuedJob();
+
+        AdminExportJobWorker.BatchSummary summary = capped.runDueBatch("w1", 10);
+
+        assertThat(summary.failed()).isEqualTo(1);
+        ExportJob failed = jobs.rows.get(job.id());
+        assertThat(failed.state()).isEqualTo(ExportJob.STATE_FAILED);
+        assertThat(failed.failureReason()).contains("上限");
+        assertThat(storage.objects).as("超限不产出半截 CSV").isEmpty();
+    }
+
+    @Test
+    @DisplayName("创建导出时的预扫同样受行数上限约束（P2-35）")
+    void preScanRowLimitRejectsCreation() {
+        AdminQueryService service = new AdminQueryService(new CountingRead(AdminQueryService.EXPORT_ROW_LIMIT + 1),
+                mock(CrossTenantReadGateway.class), jobs, mock(OperationAuditGateway.class), time);
+
+        assertThatThrownBy(() -> service.createExportJob(ActiveTenant.of(TENANT_A, PublicId.random()),
+                "user", "scope=all", "filter", List.of("phone")))
+                .isInstanceOfSatisfying(com.feige.v2.kernel.error.V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.QUOTA_EXCEEDED));
+        assertThat(jobs.rows).as("超限任务不落库").isEmpty();
     }
 
     @Test

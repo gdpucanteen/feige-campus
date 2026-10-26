@@ -142,7 +142,8 @@ class NotificationOutboxIdentityIT {
         ProfilePrivacySettingsPort privacyRows = new JooqProfilePrivacySettingsAdapter(dsl, time);
         ProfilePrivacyApplicationService privacyCases = new ProfilePrivacyApplicationService(privacyRows,
                 followRows);
-        follows = new FollowApplicationService(followRows, privacy(), actors(), notifications, time, unitOfWork);
+        follows = new FollowApplicationService(followRows, privacy(), privacyRows, actors(), notifications, time,
+                unitOfWork);
         var userBlocks = new com.feige.v2.social.application.UserBlockApplicationService(
                 new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl), actors(), time);
         directMessages = new DirectMessageApplicationService(new JooqConversationRepository(dsl),
@@ -388,6 +389,16 @@ class NotificationOutboxIdentityIT {
             @Override
             public Result deliver(Receipt receipt) {
                 return new Result(Outcome.DELIVERED_LOCAL, receipt.recipientId(), null);
+            }
+
+            @Override
+            public Outcome planFor(PublicId recipientId) {
+                return Outcome.DELIVERED_LOCAL;
+            }
+
+            @Override
+            public void renewRoute(PublicId recipientId, long sessionGeneration, java.time.Instant now,
+                                   java.time.Duration ttl) {
             }
 
             @Override

@@ -123,7 +123,8 @@ describe('状态文案', () => {
     expect(auditStateText('DENIED')).toBe('被拒绝')
     // UNKNOWN 是"有值但不可考"（V28 之前的审计行），必须与"已执行"肉眼分得开；
     // 直出原文会把它读成一种普通结论，所以它得有自己的文案与中性色。
-    expect(auditStateText('UNKNOWN')).toBe('结论不可考（早于 V28）')
+    // 2026-10-24：文案里的内部版本号尾注（早于 V28）已从用户界面移除，语义不变。
+    expect(auditStateText('UNKNOWN')).toBe('结论不可考')
     expect(auditStateTag('UNKNOWN')).toBe('info')
     expect(auditStateTag('APPLIED')).toBe('success')
     expect(exportStateText('EXPIRED')).toBe('链接已过期')

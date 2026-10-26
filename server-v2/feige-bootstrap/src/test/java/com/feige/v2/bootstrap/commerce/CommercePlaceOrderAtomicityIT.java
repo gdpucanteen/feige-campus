@@ -126,7 +126,7 @@ class CommercePlaceOrderAtomicityIT {
                         TENANT, "真库发布闭环商品", "发布→下单→售罄全程走真实链路",
                         com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel.GOOD,
                         price, null, java.util.List.of(),
-                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY, false, null),
+                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY, false, null, null, null),
                 IdempotencyKey.of("it-publish-" + seller.value().substring(0, 8)));
         PublicId listingId = published.listingId();
         assertThat(jdbc.queryForObject(

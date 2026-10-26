@@ -63,7 +63,8 @@ class V2SecondhandPolicyControllerTest {
     void setUp() {
         Mockito.reset(policy, membership, credit, wallets, ledger, payments);
         mvc = V2TradeEndpointHarness.mvc(new V2SecondhandPolicyController(policy, membership, credit,
-                wallets, ledger, payments));
+                wallets, ledger, payments,
+                com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L)));
     }
 
     private ActiveTenant actor() {
@@ -116,12 +117,16 @@ class V2SecondhandPolicyControllerTest {
                         new Entitlement.Plan(SecondhandGlobalSettings.PlanCode.MONTHLY, 30),
                         Entitlement.State.ACTIVE, 800, "CNY", 10, start, start.plusSeconds(30L * 24 * 3600),
                         PublicId.random(), start, start, 2L)));
+        when(membership.feeBenefits(any())).thenReturn(
+                new SecondhandMembershipApplicationService.MemberFeeBenefits(2_000, 2_000));
 
         mvc.perform(get("/api/v2/secondhand/membership")
                         .header("Authorization", "Bearer seller-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.plans[0].planCode").value("MONTHLY"))
-                .andExpect(jsonPath("$.entitlement.status").value("ACTIVE"));
+                .andExpect(jsonPath("$.entitlement.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.benefits.memberServiceFeeDiscountBps").value(2000))
+                .andExpect(jsonPath("$.benefits.memberCommissionDiscountBps").value(2000));
     }
 
     @Test
@@ -196,7 +201,7 @@ class V2SecondhandPolicyControllerTest {
                 com.feige.v2.kernel.money.Money.ofCnyMinor(800L), PaymentState.AUTHORIZED,
                 com.feige.v2.kernel.money.Money.ZERO_CNY, null, null, "trace-it",
                 T0, T0.plusSeconds(900), null, T0, 1L, java.util.Map.of(),
-                com.feige.v2.contracts.money.PaymentBizType.VIP.name(), entitlementId);
+                com.feige.v2.contracts.money.PaymentBizType.VIP.name(), entitlementId, null);
         when(payments.findForTenant(TENANT, paymentOrderId)).thenReturn(intent);
 
         mvc.perform(post("/api/v2/secondhand/membership/orders")

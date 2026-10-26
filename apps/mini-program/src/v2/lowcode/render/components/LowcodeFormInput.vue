@@ -33,6 +33,8 @@ const props = defineProps<{
   placeholder?: string
   value?: string
   type?: string
+  /** 表单字段 key：节点 props 透传，供页面级 formState 收集（form-submit 动作读取）。 */
+  fieldKey?: string
   bgColor?: string
   radius?: number
   textColor?: string

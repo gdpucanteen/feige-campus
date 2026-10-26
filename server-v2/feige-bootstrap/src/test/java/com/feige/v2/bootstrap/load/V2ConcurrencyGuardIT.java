@@ -93,6 +93,7 @@ class V2ConcurrencyGuardIT extends V2EndToEndFixture {
     @Test
     @DisplayName("100 并发评论同一内容：行数精确，父计数不被读改写打乱")
     void concurrentCommentsKeepThreadCountsExact() {
+        disableCommentFloodGatesForTest();
         Session author = registerAndLogin(SCHOOL_A);
         String contentId = author.publishText("评论区并发 " + randomHex(6));
         byte[] contentKey = UuidBytes.toBytes(UUID.fromString(contentId));
@@ -131,7 +132,7 @@ class V2ConcurrencyGuardIT extends V2EndToEndFixture {
     @Test
     @DisplayName("100 并发同一把幂等键充值：库里恰好一张订单，成功者看到同一个订单号")
     void concurrentTopUpOnOneIdempotencyKeyCreatesOneOrder() {
-        Session payer = registerAndLogin(SCHOOL_A);
+        Session payer = registerAndLoginWithWechatPayer(SCHOOL_A);
         String sharedKey = newKey("topup");
         long baseline = count("SELECT COUNT(*) FROM payment_order");
 
@@ -156,7 +157,7 @@ class V2ConcurrencyGuardIT extends V2EndToEndFixture {
     @Test
     @DisplayName("100 并发同一把幂等键充值：无 5xx，全部按 2xx 收敛到同一个订单号")
     void concurrentTopUpOnOneKeyIsNotDeadlocked() {
-        Session payer = registerAndLogin(SCHOOL_A);
+        Session payer = registerAndLoginWithWechatPayer(SCHOOL_A);
         // 键必须取在 lambda 之外：写在里面就成了"100 把各异的键"，那是另一条用例
         // （concurrentTopUpWithDistinctKeysOpensWalletOnce）的形状，测不出同键争用。
         String sharedKey = newKey("topup-availability");
@@ -175,7 +176,7 @@ class V2ConcurrencyGuardIT extends V2EndToEndFixture {
     @Test
     @DisplayName("100 并发各用各的键充值：订单 100 张，但钱包账户只开一次")
     void concurrentTopUpWithDistinctKeysOpensWalletOnce() {
-        Session payer = registerAndLogin(SCHOOL_A);
+        Session payer = registerAndLoginWithWechatPayer(SCHOOL_A);
         byte[] payerKey = UuidBytes.toBytes(UUID.fromString(payer.accountId));
         V2LoadHarness.LoadResult result = strict.run("top-up distinct-keys x100", CONCURRENCY, CONCURRENCY,
                 iteration -> post("/api/v2/wallet/top-up", payer.accessToken, newKey("topup"), body()

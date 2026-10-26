@@ -73,8 +73,10 @@ public final class AdminSecurityAlertNotifier implements SecurityAlertPort {
             for (PublicId adminId : admins) {
                 notifications.notifyRecipient(new NotificationApplicationService.NotificationCommand(
                         alert.tenantId(), adminId, null, action, KIND, "login_audit", alert.accountId(),
-                        null, PublicId.random().value(), title, body, null, null,
-                        Set.of(NotificationDelivery.Channel.WEBSOCKET), alert.traceId()));
+                        null, PublicId.random().value(), title, body,
+                        "/pages/security/login-logs/index",
+                        null, null,
+                        Set.of(NotificationDelivery.Channel.WEBSOCKET), alert.traceId(), null));
             }
         } catch (RuntimeException ex) {
             // 告警是旁路：不能让一次成功登录变成 500；但失败不再静默吞——留一条不含 PII 的

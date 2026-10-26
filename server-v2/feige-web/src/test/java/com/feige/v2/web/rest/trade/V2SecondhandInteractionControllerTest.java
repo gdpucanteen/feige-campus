@@ -306,6 +306,6 @@ class V2SecondhandInteractionControllerTest {
         return new SecondhandListing(V2TradeEndpointHarness.LISTING, V2TradeEndpointHarness.TENANT,
                 V2TradeEndpointHarness.SELLER, "橱窗里的商品", "描述", SecondhandListing.ConditionLevel.GOOD,
                 Money.ofCnyMinor(1500L), null, List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false,
-                SecondhandListing.State.ON_SALE, 0L, at, at, 1L, null);
+                SecondhandListing.State.ON_SALE, 0L, at, at, 1L, null, null, null);
     }
 }

@@ -40,6 +40,12 @@ class MoneyContextWiringTest {
     @Configuration(proxyBeanMethods = false)
     static class SupportBeans {
 
+        /** 成长事件端口（V112）：各竖切片服务的可选协作者；生产由身份配置装配，装配测试用 NOOP。 */
+        @Bean
+        com.feige.v2.kernel.growth.GrowthEventPort growthEventPort() {
+            return com.feige.v2.kernel.growth.GrowthEventPort.NOOP;
+        }
+
         @Bean
         V2Secrets v2Secrets() {
             return new V2Secrets(
@@ -83,14 +89,19 @@ class MoneyContextWiringTest {
     @Test
     @DisplayName("无微信配置：网关与验签器都是拒绝式桩（CAPABILITY_NOT_CONFIGURED，fail-closed）")
     void unconfiguredChannelIsFailClosed() {
+        // V119 起主端口是注册表背书的动态委托（支持后台保险柜热切换）：
+        // "未配置渠道"的判据从"主 bean 是拒绝式桩"改为"注册表为空 + 每次调用拒绝"。
         runner().run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context.getBean(PaymentGatewayPort.class))
-                    .as("未配置渠道时网关必须是拒绝式桩，而不是缺 Bean 或假装受理")
-                    .isInstanceOf(UnconfiguredPaymentGateway.class);
+                    .as("未配置渠道时主端口必须是注册表背书的拒绝委托，而不是缺 Bean 或假装受理")
+                    .isInstanceOf(com.feige.v2.money.port.RegistryBackedPaymentGateway.class);
+            assertThat(context.getBean(com.feige.v2.money.config.RuntimeChannelRegistry.class).snapshot())
+                    .as("未配置任何渠道时运行时注册表必须为空")
+                    .isEmpty();
             assertThat(context.getBean(CallbackSignatureVerifier.class))
-                    .as("未配置验签材料时验签器必须是拒绝式桩，与真验签器 Bean 互斥存在")
-                    .isInstanceOf(UnconfiguredCallbackSignatureVerifier.class);
+                    .as("验签主端口同样是注册表背书的拒绝委托")
+                    .isInstanceOf(com.feige.v2.money.port.RegistryBackedCallbackVerifier.class);
         });
     }
 

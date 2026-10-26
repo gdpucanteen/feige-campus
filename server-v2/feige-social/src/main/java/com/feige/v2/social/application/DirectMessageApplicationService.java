@@ -105,13 +105,14 @@ public final class DirectMessageApplicationService {
     public record MessageView(PublicId messageId, PublicId conversationId, PublicId senderId, PublicId recipientId,
                               String body, boolean revoked, java.time.Instant createdAt,
                               java.time.Instant revokedAt, PublicId quotedContentId, String quotedText,
-                              boolean quotedDenied, String readStatus, java.time.Instant readAt) {
+                              boolean quotedDenied, PublicId forwardedFromMessageId,
+                              String readStatus, java.time.Instant readAt) {
         public MessageView(PublicId messageId, PublicId conversationId, PublicId senderId, PublicId recipientId,
                            String body, boolean revoked, java.time.Instant createdAt,
                            java.time.Instant revokedAt, PublicId quotedContentId, String quotedText,
                            boolean quotedDenied) {
             this(messageId, conversationId, senderId, recipientId, body, revoked, createdAt, revokedAt,
-                    quotedContentId, quotedText, quotedDenied, revoked ? "READ" : "UNREAD", null);
+                    quotedContentId, quotedText, quotedDenied, null, revoked ? "READ" : "UNREAD", null);
         }
     }
 
@@ -173,23 +174,36 @@ public final class DirectMessageApplicationService {
         // 准入判定放在"复用已有会话"之前：收件人后来关掉私信时，老会话也必须立刻停止投递，
         // 否则"不接受任何私信"只对陌生人有效、对聊过的人无效，而设置页写的是无例外。
         privacySettings.requireDirectMessageAllowed(ctx.viewerAccess(), ctx.tenantId(), recipientId);
-        return conversations.findBetween(ctx.actorId(), recipientId, ctx.tenantId())
+        // 锁读（IM 打磨 2026-10-24）：同一对用户的并发开聊/发送在会话行上串行化——
+        // 3 条请求硬闸的 COUNT-then-INSERT 从此没有竞态窗口，并发首开也由唯一键兜底。
+        return conversations.findBetweenForUpdate(ctx.actorId(), recipientId, ctx.tenantId())
                 .orElseGet(() -> {
                     // 陌生消息请求态（Threads requests 同型）：对方未关注发起方 → 请求态，
                     // 落接收方的 scope=REQUESTS；接收方回复或显式接受后转常规。互关/被关注 → 直接常规。
                     boolean pending = !follows.findActive(recipientId, ctx.actorId()).isPresent();
                     Conversation fresh = Conversation.open(PublicId.random(), ctx.tenantId(), ctx.actorId(),
                             recipientId, time.now(), pending);
-                    conversations.insert(fresh);
-                    return fresh;
+                    try {
+                        conversations.insert(fresh);
+                        return fresh;
+                    } catch (V2Exception raced) {
+                        // 并发首开（IM 打磨 2026-10-24）：对方事务抢先插入了同一对会话。
+                        // uk_conversation_pair 已把"两个会话"挡在门外，这里按 get-or-create
+                        // 取回既有会话即可——把 1062 分类出的 409 原样甩给用户没有业务含义。
+                        if (raced.errorCode() != ErrorCode.CONFLICT) {
+                            throw raced;
+                        }
+                        return conversations.findBetweenForUpdate(ctx.actorId(), recipientId, ctx.tenantId())
+                                .orElseThrow(() -> raced);
+                    }
                 });
     }
 
     public CursorPage<Conversation> listConversations(SocialCommandContext ctx, ConversationListScope scope,
                                                       java.util.Set<PublicId> peersRestrictedByViewer,
-                                                      String cursor, int limit) {
+                                                      String cursor, int limit, String query) {
         return conversations.pageOf(ctx.actorId(), ctx.tenantId(), scope, peersRestrictedByViewer, cursor,
-                settings.get().clamp(limit, 100));
+                settings.get().clamp(limit, 100), query);
     }
 
     /**
@@ -200,10 +214,10 @@ public final class DirectMessageApplicationService {
      * 渲染走读者视角的 {@code renderedBody}（撤回为占位文案），码点截断 200 贴合契约上限。
      */
     public CursorPage<DmConversationView> conversationViews(SocialCommandContext ctx, ConversationListScope scope,
-                                                            String cursor, int limit) {
+                                                            String cursor, int limit, String query) {
         java.util.Set<PublicId> restrictedPeers = userRestricts.restrictedPeerIdsOf(ctx.viewerAccess(),
                 ctx.tenantId());
-        CursorPage<Conversation> page = listConversations(ctx, scope, restrictedPeers, cursor, limit);
+        CursorPage<Conversation> page = listConversations(ctx, scope, restrictedPeers, cursor, limit, query);
         List<DmConversationView> views = new ArrayList<>(page.items().size());
         for (Conversation conversation : page.items()) {
             views.add(conversationView(ctx, conversation));
@@ -341,13 +355,12 @@ public final class DirectMessageApplicationService {
         // 本地敏感词扫描（R-82）：与内容发布链同一词表、同一"命中即拒、绝不静默放行"语义。
         // 放在任何落库之前——命中即整链拒绝，不留消息行、不推进会话位点、不投递不通知；
         // 端口未装配（null）= 跳过扫描不阻断发送，与 content 链 words==null→不阻断 同语义。
+        // 不回显命中的词（IM 打磨 2026-10-24 P1-5）：错误文案带词等于把词表逐字回给探测方，
+        // 抓取者可用候选词逐字测出整张词表。
         com.feige.v2.social.port.SensitiveWordScanPort words = this.sensitiveWords;
-        if (words != null && body != null && !body.isBlank()) {
-            words.firstHit(conversation.tenantId(), body)
-                    .ifPresent(hit -> {
-                        throw ErrorCode.DM_SENSITIVE_WORD_REJECTED
-                                .of("消息内容包含敏感词，发送已拦截: " + hit);
-                    });
+        if (words != null && body != null && !body.isBlank()
+                && words.firstHit(conversation.tenantId(), body).isPresent()) {
+            throw ErrorCode.DM_SENSITIVE_WORD_REJECTED.of("消息内容包含敏感词，发送已拦截，请修改后重试");
         }
         String scope = "dm:" + ctx.scopedKey("dm.send:" + conversation.id().value());
         DirectMessage candidate = DirectMessage.send(PublicId.random(), conversation.id(), ctx.actorId(),
@@ -365,13 +378,16 @@ public final class DirectMessageApplicationService {
         conversations.touchLastMessageAt(conversation.id(), time.now());
 
         // WS 直推移出事务（B2 尾巴）：事务内推 WS，后续步骤失败回滚后收件人会看到
-        // "幽灵消息"——推送注册为 afterCommit 动作；outbox 事件仍随事务落库，
-        // outcome 记录投递计划（实际投递结果由 RealtimeDeliveryPort 离线补发兜底）。
+        // "幽灵消息"——推送注册为 afterCommit 动作；outbox 事件仍随事务落库。
+        // outcome 如实化（IM 打磨 2026-10-24 R-1）：按发送时刻的路由令牌计算<b>投递计划</b>
+        // （本副本连接 → DELIVERED_LOCAL 计划；其它副本 → ROUTED_REMOTE；离线 → OFFLINE_QUEUED），
+        // 不再恒写 ROUTED_REMOTE——实际投递结果由 RealtimeDeliveryPort（含 R-1 跨副本扇出）落地。
+        RealtimeDeliveryPort.Outcome plan = realtime.planFor(recipientId);
         unitOfWork.afterCommit(() -> deliverToRecipient(recipientId, conversation, stored));
         events.publish(DomainEventEnvelope.of(EventKind.CHAT_MESSAGE_ROUTED, eventIdOf(stored),
                 stored.id().value(), conversation.tenantId(), time.now(), ctx.traceId(),
                 new RoutedPayload(conversation.id().value(), stored.id().value(),
-                        RealtimeDeliveryPort.Outcome.ROUTED_REMOTE.name(), quotedContentId == null)));
+                        plan.name(), quotedContentId == null)));
         // 逐消息通知（论坛 P1-3，PM 拍板）：dedupeToken=消息 ID——同会话每条消息各自成键，
         // 通知中心未读随消息增长；targetId 保持会话 ID（客户端跳转会话不受影响）。
         // 被限制方的消息静默（V68）：落请求视角但不打扰——不产生站内通知。
@@ -381,8 +397,7 @@ public final class DirectMessageApplicationService {
                     conversation.id(), quotedContentId, conversation.tenantId(), "dm:" + stored.id().value(),
                     ctx.actorId(), stored.id().value()));
         }
-        return new SendReceipt(stored.id(), conversation.id(),
-                RealtimeDeliveryPort.Outcome.ROUTED_REMOTE, false);
+        return new SendReceipt(stored.id(), conversation.id(), plan, false);
     }
 
     // ------------------------------------------------------------------ 撤回 / 已读
@@ -482,6 +497,24 @@ public final class DirectMessageApplicationService {
         return messages.unreadCount(conversationId, ctx.actorId(), null);
     }
 
+    /**
+     * 跨会话未读总览（IM 打磨 2026-10-24 R-3，契约 {@code GET /api/v2/dm/unread-summary}）：
+     * tabBar 红点与消息页角标的聚合口径。限制集合在服务层取（关系事实单源在限制仓储），
+     * 会话级排除（隐藏请求/限制对端）的谓词语义见
+     * {@link DirectMessageRepository#unreadSummaryOf}。
+     */
+    public UnreadSummaryView unreadSummary(SocialCommandContext ctx) {
+        java.util.Set<PublicId> restrictedPeers = userRestricts.restrictedPeerIdsOf(ctx.viewerAccess(),
+                ctx.tenantId());
+        DirectMessageRepository.UnreadSummary summary =
+                messages.unreadSummaryOf(ctx.tenantId(), ctx.actorId(), restrictedPeers);
+        return new UnreadSummaryView(summary.totalUnread(), summary.pendingRequests());
+    }
+
+    /** 契约 {@code DmUnreadSummary}。 */
+    public record UnreadSummaryView(long totalUnread, long pendingRequests) {
+    }
+
     // ------------------------------------------------------------------ 读取与投递
 
     /**
@@ -504,6 +537,143 @@ public final class DirectMessageApplicationService {
             views.add(toView(ctx.viewerAccess(), message));
         }
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 会话内消息搜索（V113，契约 {@code GET /dm/conversations/{id}/search}）：
+     * 按 body_search（小写归一化正文副本）做 LIKE，最新优先；参与者与租户闸与 {@link #thread} 同口径。
+     * 撤回/销毁消息由仓储层排除；关键词归一化在交付层完成（小写 + trim），这里只做非空校验。
+     */
+    public CursorPage<MessageView> searchThread(SocialCommandContext ctx, PublicId conversationId, String keyword,
+                                                String cursor, int limit) {
+        Conversation conversation = loadConversation(conversationId);
+        conversation.requireParticipant(ctx.actorId());
+        ctx.tenant().requireSameTenant(conversation.tenantId());
+        if (keyword == null || keyword.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("搜索关键词不能为空");
+        }
+        String normalized = keyword.strip().toLowerCase(java.util.Locale.ROOT);
+        if (normalized.length() > 100) {
+            throw ErrorCode.VALIDATION_FAILED.of("搜索关键词过长");
+        }
+        CursorPage<DirectMessage> page = messages.searchInConversation(conversationId, normalized, cursor,
+                settings.get().clamp(limit, 50));
+        List<MessageView> views = new ArrayList<>(page.items().size());
+        for (DirectMessage message : page.items()) {
+            views.add(toView(ctx.viewerAccess(), message));
+        }
+        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 消息转发（V113，契约 {@code POST /dm/messages/forward}）：
+     * 在每个目标会话新建一条文本消息，正文与原消息一致，{@code forwarded_from_message_id} 指向原消息。
+     *
+     * <p>口径：
+     * <ul>
+     *   <li>原消息必须是当前用户参与的会话里的消息（我发的或对方发的都行——转发是把我已经读到的
+     *       文本复制到另一个会话，不是分享外部内容）；</li>
+     *   <li>目标会话必须是当前用户参与的会话（参与者闸）；转发不打开新会话——目标会话应当已存在；</li>
+     *   <li>原消息已撤回时拒绝转发（撤回事实不应被复制扩散）；</li>
+     *   <li>转发走既有 {@link #send} 链路（禁言/拉黑/敏感词/请求态 3 条闸全部复用），不另写投递路径。</li>
+     * </ul>
+     *
+     * @return 每个目标会话创建的新消息视图（按入参顺序）
+     */
+    public List<MessageView> forward(SocialCommandContext ctx, PublicId sourceMessageId,
+                                     List<PublicId> targetConversationIds) {
+        if (targetConversationIds == null || targetConversationIds.isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("转发目标会话不能为空");
+        }
+        if (targetConversationIds.size() > 20) {
+            throw ErrorCode.VALIDATION_FAILED.of("单次转发最多 20 个会话");
+        }
+        DirectMessage source = load(sourceMessageId);
+        Conversation sourceConversation = loadConversation(source.conversationId());
+        sourceConversation.requireParticipant(ctx.actorId());
+        ctx.tenant().requireSameTenant(sourceConversation.tenantId());
+        if (source.revoked()) {
+            throw ErrorCode.VALIDATION_FAILED.of("已撤回的消息不可转发");
+        }
+        String body = source.renderedBody();
+        if (body == null || body.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("该消息无可转发的文本内容");
+        }
+        List<MessageView> results = new ArrayList<>(targetConversationIds.size());
+        for (PublicId targetConversationId : targetConversationIds) {
+            Conversation target = loadConversation(targetConversationId);
+            target.requireParticipant(ctx.actorId());
+            ctx.tenant().requireSameTenant(target.tenantId());
+            // 在目标会话发送：复用 send 链路的禁言/拉黑/敏感词/请求态闸；
+            // forwarded_from_message_id 由 sendIn 下方的专用入口注入。
+            SentMessage sent = forwardInTx(ctx, target, body, sourceMessageId);
+            results.add(sent.message());
+        }
+        return results;
+    }
+
+    /**
+     * 转发专用发送：与 {@link #sendIn} 同口径，但在目标会话里以"转发"身份落库
+     * （{@code forwarded_from_message_id} 非空）。复用 sendInTx 的全部闸门与投递路径。
+     */
+    private SentMessage forwardInTx(SocialCommandContext ctx, Conversation target, String body,
+                                    PublicId sourceMessageId) {
+        // 转发 = 在目标会话给对端发一条消息；复用 open/send 链路的全部闸门
+        PublicId recipient = target.otherParticipant(ctx.actorId());
+        SendReceipt receipt = unitOfWork.inTransaction(() -> forwardSendInTx(ctx, target, recipient, body,
+                sourceMessageId));
+        DirectMessage stored = load(receipt.messageId());
+        return new SentMessage(receipt.conversationId(), toView(ctx.viewerAccess(), stored), receipt.replay());
+    }
+
+    private SendReceipt forwardSendInTx(SocialCommandContext ctx, Conversation target, PublicId recipient,
+                                        String body, PublicId sourceMessageId) {
+        // 禁言/拉黑/敏感词闸：与 sendInTx 同口径，抽不出来这里就复制最小必要集
+        AuthorSnapshot sender = actors.findActor(ctx.actorId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("发送者不存在"));
+        if (sender.mutedNow(time.now())) {
+            throw new V2Exception(ErrorCode.ACCOUNT_MUTED, sender.mutedMessage(time.now()));
+        }
+        userBlocks.requireNotBlocked(ctx.tenantId(), ctx.actorId(), recipient);
+        // 目标会话已存在，直接在其中发送；请求态 3 条闸由 sendInTx 的等价判定覆盖
+        boolean restrictedByRecipient = userRestricts.restrictedBy(target.tenantId(), recipient, ctx.actorId());
+        if (!restrictedByRecipient && target.pendingRequest() && target.isOpener(ctx.actorId())
+                && messages.countActiveBySender(target.id(), ctx.actorId())
+                        >= Conversation.REQUEST_MESSAGE_LIMIT) {
+            throw ErrorCode.DM_REQUEST_LIMIT.of("对方接受前最多发送 3 条私信");
+        }
+        if (target.pendingRequest() && !target.isOpener(ctx.actorId()) && !restrictedByRecipient) {
+            long versionBeforeAccept = target.lockVersion();
+            target.acceptRequest(ctx.actorId(), time.now());
+            conversations.update(target, versionBeforeAccept);
+        }
+        com.feige.v2.social.port.SensitiveWordScanPort words = this.sensitiveWords;
+        if (words != null && body != null && !body.isBlank()
+                && words.firstHit(target.tenantId(), body).isPresent()) {
+            throw ErrorCode.DM_SENSITIVE_WORD_REJECTED.of("消息内容包含敏感词，发送已拦截，请修改后重试");
+        }
+        String scope = "dm:fwd:" + ctx.scopedKey("dm.forward:" + target.id().value() + ":" + sourceMessageId.value());
+        DirectMessage candidate = DirectMessage.send(PublicId.random(), target.id(), ctx.actorId(),
+                recipient, target.tenantId(), null, sourceMessageId, body, scope, time.now());
+        DirectMessage stored = messages.insertIfNew(candidate).orElse(null);
+        if (stored == null) {
+            DirectMessage original = messages.findByScope(scope)
+                    .orElseThrow(() -> ErrorCode.CONFLICT.of("私信幂等状态异常"));
+            return new SendReceipt(original.id(), target.id(), null, true);
+        }
+        conversations.touchLastMessageAt(target.id(), time.now());
+        RealtimeDeliveryPort.Outcome plan = realtime.planFor(recipient);
+        unitOfWork.afterCommit(() -> deliverToRecipient(recipient, target, stored));
+        events.publish(DomainEventEnvelope.of(EventKind.CHAT_MESSAGE_ROUTED, eventIdOf(stored),
+                stored.id().value(), target.tenantId(), time.now(), ctx.traceId(),
+                new RoutedPayload(target.id().value(), stored.id().value(), plan.name(), true)));
+        if (!restrictedByRecipient) {
+            notifications.issue(new NotificationApplicationService.Issuance(recipient,
+                    ctx.actorId(), Notification.NotificationAction.DIRECT_MESSAGE,
+                    Notification.NotificationTargetType.CONVERSATION, target.id(), null, target.tenantId(),
+                    "dm:" + stored.id().value(), ctx.actorId(), stored.id().value()));
+        }
+        return new SendReceipt(stored.id(), target.id(), plan, false);
     }
 
     /**
@@ -542,6 +712,38 @@ public final class DirectMessageApplicationService {
         return delivered;
     }
 
+    /**
+     * 重连补发（IM 打磨 2026-10-24 R-2）：跨会话一次性补投"我离线期间落库、尚未投递"的消息。
+     *
+     * <p>此前补发无生产入口——离线消息只能等用户逐个打开会话靠 15s 轮询对账；现在 WS 连接建立即触发。
+     * 每条仍逐条重判（deliverToRecipient 内按收件人快照过访问判定）：等待期间被撤回/撤权的内容不会泄漏；
+     * 本地送达即置 delivered_at（补发真源），跨实例令牌（ROUTED_REMOTE）由对端实例落位。
+     * 单批上限取 {@code undeliveredFlushBatch}（与单会话补发同一运营参数），积压多于一批时
+     * 下次重连/下一条消息的补发路径继续消化——不在连接线程上无界拉取。
+     */
+    public int flushAllUndelivered(SocialCommandContext ctx) {
+        List<DirectMessage> pending = messages.undeliveredFor(ctx.actorId(),
+                settings.get().undeliveredFlushBatch());
+        int delivered = 0;
+        for (DirectMessage message : pending) {
+            Conversation conversation = conversations.findById(message.conversationId())
+                    .orElse(null);
+            if (conversation == null || !conversation.hasParticipant(ctx.actorId())) {
+                continue;
+            }
+            // 租户闸：补发按当前令牌租户收口，切校令牌不补旧校会话（同 flushUndelivered 的 D-FA-020 口径）
+            if (conversation.tenantId() != ctx.tenantId()) {
+                continue;
+            }
+            RealtimeDeliveryPort.Outcome outcome = deliverToRecipient(ctx.actorId(), conversation, message);
+            if (outcome == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL
+                    || outcome == RealtimeDeliveryPort.Outcome.ROUTED_REMOTE) {
+                delivered++;
+            }
+        }
+        return delivered;
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private RealtimeDeliveryPort.Outcome deliverToRecipient(PublicId recipientId, Conversation conversation,
@@ -561,6 +763,15 @@ public final class DirectMessageApplicationService {
         if (result.outcome() == RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED
                 || result.outcome() == RealtimeDeliveryPort.Outcome.NO_SESSION) {
             conversation.recordUndelivered(recipientId);
+        }
+        if (result.outcome() == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL) {
+            // 投递事实落库（IM 打磨 2026-10-24 R-2）：delivered_at 是离线补发真源，本地送达即置位。
+            // 发送链的本方法在 afterCommit 里跑（原事务已提交），这里开新事务只写消息行；
+            // 置位失败不反推推送结果——漏置位只影响补发多推一次（eventId 客户端去重兜住）。
+            unitOfWork.inTransaction(() -> {
+                messages.markConversationDelivered(conversation.id(), recipientId, time.now());
+                return null;
+            });
         }
         return result.outcome();
     }
@@ -584,6 +795,23 @@ public final class DirectMessageApplicationService {
         });
     }
 
+    /**
+     * 跨副本扇出订阅侧的投递事实补记（IM 打磨 2026-10-24 R-1）：连接所在副本本地写成功后
+     * 由订阅器调用——发送方一侧拿到的是 ROUTED_REMOTE（不落投递事实），真源必须在连接
+     * 所在副本落库，否则 delivered_at 失真、重连补发会重复推（客户端 eventId 去重可兜，
+     * 但账面要诚实）。幂等：markConversationDelivered 是条件 UPDATE，重复调用只前进一次。
+     */
+    public void markDeliveredFromFanout(RealtimeDeliveryPort.Receipt receipt) {
+        Objects.requireNonNull(receipt, "receipt");
+        if (receipt.conversationId() == null) {
+            return;
+        }
+        unitOfWork.inTransaction(() -> {
+            messages.markConversationDelivered(receipt.conversationId(), receipt.recipientId(), time.now());
+            return null;
+        });
+    }
+
     private MessageView toView(ViewerAccess viewer, DirectMessage message) {
         if (message.carriesContent()) {
             AccessDecision decision = contentAccess.decideReadSafely(viewer, message.quotedContentId());
@@ -591,17 +819,18 @@ public final class DirectMessageApplicationService {
                 return new MessageView(message.id(), message.conversationId(), message.senderId(),
                         message.recipientId(), message.renderedBody(), message.revoked(), message.createdAt(),
                         message.revokedAt(), message.quotedContentId(), AccessDecision.MASKED_EXCERPT, true,
-                        readStatus(viewer, message), message.readAt());
+                        message.forwardedFromMessageId(), readStatus(viewer, message), message.readAt());
             }
             ContentSummary summary = contentSummaries.summaryFor(viewer, message.quotedContentId());
             return new MessageView(message.id(), message.conversationId(), message.senderId(), message.recipientId(),
                     message.renderedBody(), message.revoked(), message.createdAt(), message.revokedAt(),
                     message.quotedContentId(), summary.gated() ? AccessDecision.MASKED_EXCERPT : summary.text(),
-                    summary.gated(), readStatus(viewer, message), message.readAt());
+                    summary.gated(), message.forwardedFromMessageId(),
+                    readStatus(viewer, message), message.readAt());
         }
         return new MessageView(message.id(), message.conversationId(), message.senderId(), message.recipientId(),
                 message.renderedBody(), message.revoked(), message.createdAt(), message.revokedAt(), null, null,
-                false, readStatus(viewer, message), message.readAt());
+                false, message.forwardedFromMessageId(), readStatus(viewer, message), message.readAt());
     }
 
     /** 服务端组装收件人读取快照：角色按学生处理，管理员审核走独立治理入口。 */

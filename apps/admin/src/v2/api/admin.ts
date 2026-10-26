@@ -20,8 +20,15 @@ export type SchoolAccessPolicy = Schemas['SchoolAccessPolicy']
 export const ADMIN_PATHS = {
   contents: '/api/v2/admin/contents',
   content: (contentId: string) => `/api/v2/admin/contents/${contentId}`,
+  // 2026-10-24 治理视角评论列表（查看全文的评论区半区）
+  contentComments: (contentId: string) => `/api/v2/admin/contents/${contentId}/comments`,
   // 2026-10-06 话题管理：幂等创建 + 全量列表（与 C 端广场同投影）
   topics: '/api/v2/admin/topics',
+  // 2026-10-24 话题治理：改名 / 停用（软删除）
+  topic: (topicId: string) => `/api/v2/admin/topics/${topicId}`,
+  // 2026-10-24 私信治理查看：指定用户的会话列表 / 某会话的消息正文（查看即审计）
+  userDmConversations: (accountId: string) => `/api/v2/admin/users/${accountId}/dm-conversations`,
+  userDmMessages: (accountId: string) => `/api/v2/admin/users/${accountId}/dm-messages`,
   // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
   reports: '/api/v2/admin/reports',
   reportDecision: (reportId: string) => `/api/v2/admin/reports/${reportId}/decision`,
@@ -29,6 +36,8 @@ export const ADMIN_PATHS = {
   adminComment: (commentId: string) => `/api/v2/admin/comments/${commentId}`,
   // 2026-10-02 论坛设置中心（B5）：13 键运行参数管理端读写
   forumSettings: '/api/v2/admin/forum/settings',
+  // V107 底部导航配置：全局底栏（items≤5 + 全局样式）管控页读写（乐观锁 + 理由）
+  navConfig: '/api/v2/admin/nav-config',
   users: '/api/v2/admin/users',
   orders: '/api/v2/admin/orders',
   // 2026-10-15 订单沟通记录（V86）：买卖双方私信会话只读，查看即审计
@@ -53,6 +62,7 @@ export const ADMIN_PATHS = {
   auditLogs: '/api/v2/admin/audit-logs',
   exports: '/api/v2/admin/exports',
   statsOverview: '/api/v2/admin/stats/overview',
+  statsRetention: '/api/v2/admin/stats/retention',
   verifications: '/api/v2/admin/verifications',
   verificationApprove: (id: string) => `/api/v2/admin/verifications/${id}/approve`,
   verificationReject: (id: string) => `/api/v2/admin/verifications/${id}/reject`,
@@ -67,14 +77,28 @@ export const ADMIN_PATHS = {
   // 2026-09-30 二手闲置审核流（V43）：待审核队列 + 审核决策
   secondhandListings: '/api/v2/admin/secondhand/listings',
   secondhandListingReview: (id: string) => `/api/v2/admin/secondhand/listings/${id}/review`,
+  // 2026-10-25 PM 审查 C：管理员违规下架 + 佣金对账
+  secondhandListingTakedown: (id: string) => `/api/v2/admin/secondhand/listings/${id}/takedown`,
+  secondhandFeeSnapshots: '/api/v2/admin/secondhand/fee-snapshots',
   // 2026-09-30 二手 360° 档案（V45）：查看即审计
   secondhandUserProfile: (id: string) => `/api/v2/admin/secondhand/users/${id}/profile`,
   secondhandUserLookup: '/api/v2/admin/secondhand/users/lookup',
+  // 2026-10-25 P2-5：类目/成色字典 CRUD（V118）
+  secondhandCategories: '/api/v2/admin/secondhand/categories',
+  secondhandCategory: (code: string) => `/api/v2/admin/secondhand/categories/${encodeURIComponent(code)}`,
+  secondhandConditions: '/api/v2/admin/secondhand/conditions',
+  secondhandCondition: (code: string) => `/api/v2/admin/secondhand/conditions/${encodeURIComponent(code)}`,
+  // 2026-10-25 P2-7：开放仲裁队列 + 裁决（V117）
+  secondhandDisputes: '/api/v2/admin/secondhand/disputes',
+  secondhandDisputeRuling: (orderId: string) => `/api/v2/admin/secondhand/disputes/${orderId}/ruling`,
   errandConfigDrafts: '/api/v2/admin/errand/config/drafts',
   errandConfigPublish: (draftId: string) => `/api/v2/admin/errand/config/drafts/${draftId}/publish`,
   errandConfigRollback: '/api/v2/admin/errand/config/rollback',
+  errandConfigScheduledCancel: (id: string) => `/api/v2/admin/errand/config/scheduled/${id}/cancel`,
   errandUserProfile: (userId: string) => `/api/v2/admin/users/${userId}/errand-profile`,
+  userGrowth: (userId: string) => `/api/v2/admin/users/${userId}/growth`,
   errandOrder: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}`,
+  errandOrderRating: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/rating`,
   errandReceiptReset: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/receipt-code/reset`,
   errandContact: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/contact`,
   errandRescueQueue: '/api/v2/admin/errand/rescue-queue',
@@ -105,6 +129,8 @@ export const ADMIN_PATHS = {
   adminWithdrawals: '/api/v2/admin/withdrawals',
   adminWithdrawalComplete: (id: string) => `/api/v2/admin/withdrawals/${id}/complete`,
   adminWithdrawalReject: (id: string) => `/api/v2/admin/withdrawals/${id}/reject`,
+  // 资金流水（本校全账本分录）：只读，sourceType/direction 服务端筛选
+  adminFundsLedger: '/api/v2/admin/funds/ledger',
   media: '/api/v2/media',
   mediaDownloadUrl: (id: string) => `/api/v2/media/${id}/download-url`,
   aiConversations: '/api/v2/ai/conversations',
@@ -138,6 +164,54 @@ export function listAdminTopics(query: ListQuery<'adminListTopics'> = {}): Promi
 export function createAdminTopic(name: string, options?: RequestOptions): Promise<Schemas['AdminTopicCreated']> {
   return apiClient.post<Schemas['AdminTopicCreated']>(ADMIN_PATHS.topics, { name },
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/**
+ * 话题治理（2026-10-24）：改名 / 停用。改名 409 = 同名 ACTIVE 已存在；
+ * 停用是软删除（C 端立即不可见），理由必填随操作审计落库。
+ */
+export function updateAdminTopic(topicId: string, name: string, options?: RequestOptions)
+  : Promise<Schemas['AdminTopicUpdated']> {
+  return apiClient.patch<Schemas['AdminTopicUpdated']>(ADMIN_PATHS.topic(topicId), { name },
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function deleteAdminTopic(topicId: string, reason: string, options?: RequestOptions)
+  : Promise<Schemas['AdminTopicArchived']> {
+  return apiClient.del<Schemas['AdminTopicArchived']>(ADMIN_PATHS.topic(topicId),
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }, { reason } as QueryParams)
+}
+
+/**
+ * 治理视角评论列表（2026-10-24）：不过滤状态、正文给原文、作者给真实 ID。
+ * 审核台"查看全文"抽屉的评论区半区。
+ */
+export type AdminCommentRow = Schemas['AdminCommentRow']
+
+export function listAdminContentComments(contentId: string, query: ListQuery<'adminListContentComments'> = {},
+                                         options?: RequestOptions): Promise<CursorPage<AdminCommentRow>> {
+  return apiClient.page<AdminCommentRow>(ADMIN_PATHS.contentComments(contentId), query as QueryParams, options)
+}
+
+/**
+ * 私信治理查看（2026-10-24）：理由必填，服务端按动作码 DM_CONVERSATIONS_VIEW / DM_CHAT_VIEW
+ * 落操作审计。会话列表是游标分页；消息正文单页返回（服务端上限 200）。
+ */
+export type AdminDmConversationView = Schemas['AdminDmConversationView']
+export type AdminDmMessageView = Schemas['AdminDmMessageView']
+
+export function listUserDmConversations(accountId: string, reason: string,
+                                        query: Omit<ListQuery<'adminListUserDmConversations'>, 'reason'> = {},
+                                        options?: RequestOptions): Promise<CursorPage<AdminDmConversationView>> {
+  return apiClient.page<AdminDmConversationView>(ADMIN_PATHS.userDmConversations(accountId),
+    { reason, ...query } as QueryParams, { skipCache: true, ...options })
+}
+
+export function listUserDmMessages(accountId: string, reason: string, conversationId: string,
+                                   limit = 200, options?: RequestOptions)
+  : Promise<Schemas['AdminDmMessagesResponse']> {
+  return apiClient.get<Schemas['AdminDmMessagesResponse']>(ADMIN_PATHS.userDmMessages(accountId),
+    { reason, conversationId, limit } as QueryParams, { skipCache: true, ...options })
 }
 
 /**
@@ -187,6 +261,21 @@ export function getForumSettings(options?: RequestOptions): Promise<AdminForumSe
 export function updateForumSettings(body: Schemas['AdminForumSettingsUpdateRequest'],
                                     options?: RequestOptions): Promise<AdminForumSettings> {
   return apiClient.put<AdminForumSettings>(ADMIN_PATHS.forumSettings, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export type AdminNavConfig = Schemas['AdminNavConfig']
+export type AdminNavConfigUpdateRequest = Schemas['AdminNavConfigUpdateRequest']
+
+/** 底部导航配置读取（V107）：未配置时服务端回落默认五槽 + version 0。 */
+export function getNavConfig(options?: RequestOptions): Promise<AdminNavConfig> {
+  return apiClient.get<AdminNavConfig>(ADMIN_PATHS.navConfig, undefined, { skipCache: true, ...options })
+}
+
+/** 底部导航配置保存：expectedVersion 乐观锁 + 理由必填（全量替换 items + 全局样式）。 */
+export function updateNavConfig(body: Schemas['AdminNavConfigUpdateRequest'],
+                                options?: RequestOptions): Promise<AdminNavConfig> {
+  return apiClient.put<AdminNavConfig>(ADMIN_PATHS.navConfig, body,
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
@@ -268,6 +357,105 @@ export function reviewSecondhandListing(id: string, body: SecondhandListingRevie
   return apiClient.post<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListingReview(id), body, options)
 }
 
+/** 管理员违规下架（POST /listings/{id}/takedown，V2 PM 审查 C 新增）：ON_SALE/LOCKED → REMOVED。 */
+export function takedownSecondhandListing(id: string, body: Schemas['SecondhandListingTakedownRequest'],
+                                          options?: RequestOptions): Promise<Schemas['SecondhandListing']> {
+  return apiClient.post<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListingTakedown(id), body, options)
+}
+
+/** 佣金对账列表（GET /fee-snapshots，V2 PM 审查 C 新增）：分页明细 + 平台收入合计。 */
+export function listSecondhandFeeSnapshots(query: ListQuery<'adminListSecondhandFeeSnapshots'> = {},
+                                           options?: RequestOptions)
+  : Promise<CursorPage<Schemas['AdminSecondhandFeeSnapshot']> & { platformRevenueTotalMinor: number }> {
+  return apiClient.page<Schemas['AdminSecondhandFeeSnapshot']>(ADMIN_PATHS.secondhandFeeSnapshots,
+    query as QueryParams, options) as Promise<CursorPage<Schemas['AdminSecondhandFeeSnapshot']> & { platformRevenueTotalMinor: number }>
+}
+
+// ---------- P2-5：类目/成色字典维护（V118） ----------
+
+export type AdminCatalogItem = Schemas['AdminCatalogItem']
+export type AdminCatalogList = Schemas['AdminCatalogList']
+
+/** 新建/修改请求体：code 在创建时由客户端填写，修改时不允许改 code。 */
+export interface AdminCatalogUpsertRequest {
+  code: string
+  name: string
+  sortOrder: number
+  enabled: boolean
+}
+
+export interface AdminCatalogUpdateRequest {
+  name: string
+  sortOrder: number
+  enabled: boolean
+}
+
+/** 类目列表（含停用）。 */
+export function listSecondhandCategories(options?: RequestOptions): Promise<AdminCatalogList> {
+  return apiClient.get<AdminCatalogList>(ADMIN_PATHS.secondhandCategories, undefined, options)
+}
+
+export function createSecondhandCategory(body: AdminCatalogUpsertRequest,
+                                         options?: RequestOptions): Promise<AdminCatalogItem> {
+  return apiClient.post<AdminCatalogItem>(ADMIN_PATHS.secondhandCategories, body, options)
+}
+
+export function updateSecondhandCategory(code: string, body: AdminCatalogUpdateRequest,
+                                         options?: RequestOptions): Promise<AdminCatalogItem> {
+  return apiClient.put<AdminCatalogItem>(ADMIN_PATHS.secondhandCategory(code), body, options)
+}
+
+export function deleteSecondhandCategory(code: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(ADMIN_PATHS.secondhandCategory(code), options)
+}
+
+/** 成色列表（含停用）。 */
+export function listSecondhandConditions(options?: RequestOptions): Promise<AdminCatalogList> {
+  return apiClient.get<AdminCatalogList>(ADMIN_PATHS.secondhandConditions, undefined, options)
+}
+
+export function createSecondhandCondition(body: AdminCatalogUpsertRequest,
+                                          options?: RequestOptions): Promise<AdminCatalogItem> {
+  return apiClient.post<AdminCatalogItem>(ADMIN_PATHS.secondhandConditions, body, options)
+}
+
+export function updateSecondhandCondition(code: string, body: AdminCatalogUpdateRequest,
+                                          options?: RequestOptions): Promise<AdminCatalogItem> {
+  return apiClient.put<AdminCatalogItem>(ADMIN_PATHS.secondhandCondition(code), body, options)
+}
+
+export function deleteSecondhandCondition(code: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(ADMIN_PATHS.secondhandCondition(code), options)
+}
+
+// ---------- P2-7：开放仲裁队列（V117） ----------
+
+export type DisputeQueueList = Schemas['DisputeQueueList']
+export type DisputeQueueItem = DisputeQueueList['items'][number]
+export type DisputeRuling = Schemas['DisputeRuling']
+
+/**
+ * 裁决请求体（契约未显式声明 requestBody，按后端 controller RulingRequest record 对齐）：
+ * judgement=BUYER → 全额退款给买家；SELLER → 放款给卖家；PLATFORM → 驳回申请。reason 必填。
+ */
+export interface DisputeRulingRequest {
+  judgement: 'BUYER' | 'SELLER' | 'PLATFORM'
+  reason: string
+  approvalRef?: string
+}
+
+/** 仲裁队列（GET /disputes，游标分页）：只返回 state=FILED 的未决案件。 */
+export function listSecondhandDisputes(query: ListQuery<'adminListDisputes'> = {},
+                                        options?: RequestOptions): Promise<CursorPage<DisputeQueueItem>> {
+  return apiClient.page<DisputeQueueItem>(ADMIN_PATHS.secondhandDisputes, query as QueryParams, options)
+}
+
+/** 裁决（POST /disputes/{orderId}/ruling）：重复裁决由状态机拒绝（409）。 */
+export function ruleSecondhandDispute(orderId: string, body: DisputeRulingRequest,
+                                      options?: RequestOptions): Promise<DisputeRuling> {
+  return apiClient.post<DisputeRuling>(ADMIN_PATHS.secondhandDisputeRuling(orderId), body, options)
+}
+
 export type AdminErrandOrderRow = Schemas['AdminErrandOrderRow']
 export type AdminErrandOrderDetail = Schemas['AdminErrandOrderDetail']
 /** 敏感查看联系方式回执：phone 缺席 = 事实缺失或策略隐藏，不得伪装成"查到了"。 */
@@ -280,6 +468,13 @@ export function listAdminErrandOrders(query: ListQuery<'listAdminErrandOrders'> 
 /** 单单处置详情（行事实 + 证据全量 + 争议/轨迹/窗口/收货码计数）。敏感事实不做缓存，每次进抽屉都重取。 */
 export function getAdminErrandOrder(orderId: string, options?: RequestOptions): Promise<AdminErrandOrderDetail> {
   return apiClient.get<AdminErrandOrderDetail>(ADMIN_PATHS.errandOrder(orderId), undefined, { skipCache: true, ...options })
+}
+
+/** 双方评价（P0-1，裁决/客诉依据）：互不可见策略不适用于管理端，返回全集（创建时间升序）。 */
+export function getAdminErrandOrderRating(orderId: string,
+                                          options?: RequestOptions): Promise<Schemas['AdminErrandRatingView'][]> {
+  return apiClient.get<Schemas['AdminErrandRatingView'][]>(ADMIN_PATHS.errandOrderRating(orderId), undefined,
+    { skipCache: true, ...options })
 }
 
 /**
@@ -372,6 +567,14 @@ export function getAdminUserErrandProfile(userId: string, query: ListQuery<'getA
     query as QueryParams, { skipCache: true, ...options })
 }
 
+/** 用户成长画像（V112）：积分/等级/好评率/近期签到，只读投影。
+ *  TODO(backend): 契约正在把 creditScore/creditTier 换成好评率聚合（positiveRate/totalCount）。 */
+export function getAdminUserGrowth(userId: string,
+                                   options?: RequestOptions): Promise<Schemas['AdminUserGrowth']> {
+  return apiClient.get<Schemas['AdminUserGrowth']>(ADMIN_PATHS.userGrowth(userId), undefined,
+    { skipCache: true, ...options })
+}
+
 /** 配置看板：当前发布 + 草稿 + 版本历史（有界集合，非游标分页）。 */
 export function getErrandConfig(options?: RequestOptions): Promise<Schemas['ErrandConfigBoard']> {
   return apiClient.get<Schemas['ErrandConfigBoard']>(ADMIN_PATHS.errandConfig, undefined,
@@ -396,6 +599,13 @@ export function publishErrandConfig(draftId: string, body: Schemas['ErrandConfig
 export function rollbackErrandConfig(body: Schemas['ErrandConfigRollbackRequest'],
                                      options?: RequestOptions): Promise<Schemas['ErrandFulfillmentConfigView']> {
   return apiClient.post<Schemas['ErrandFulfillmentConfigView']>(ADMIN_PATHS.errandConfigRollback, body,
+    { skipRetry: true, ...options })
+}
+
+/** 撤销待定时生效行：SCHEDULED → SUPERSEDED，当前发布不受影响（404 = 行不存在或已不在待生效）。 */
+export function cancelScheduledErrandConfig(id: string,
+                                            options?: RequestOptions): Promise<void> {
+  return apiClient.post<void>(ADMIN_PATHS.errandConfigScheduledCancel(id), undefined,
     { skipRetry: true, ...options })
 }
 
@@ -499,6 +709,13 @@ export function listAuditLogs(query: { cursor?: string; limit?: number; actorId?
 
 export function statsOverview(query: ListQuery<'adminStatsOverview'> = {}, options?: RequestOptions): Promise<AdminStatsOverview> {
   return apiClient.get<AdminStatsOverview>(ADMIN_PATHS.statsOverview, query as QueryParams, { skipCache: true, ...options })
+}
+
+/** 留存报表（运营报表扩展）：返回近 N 天 cohort 的次日/第 7 日留存。 */
+export type AdminRetentionReport = Schemas['AdminRetentionReport']
+export type AdminRetentionCohort = Schemas['AdminRetentionCohort']
+export function statsRetention(query: ListQuery<'adminStatsRetention'> = {}, options?: RequestOptions): Promise<AdminRetentionReport> {
+  return apiClient.get<AdminRetentionReport>(ADMIN_PATHS.statsRetention, query as QueryParams, { skipCache: true, ...options })
 }
 
 // ---------- 治理动作 ----------
@@ -925,6 +1142,47 @@ export function getPaymentChannelSettings(options?: RequestOptions): Promise<Pay
     { skipCache: true, ...options })
 }
 
+// ---------------- V119 凭据保险柜：运行时状态 / 保存凭据 / 启停收款 ----------------
+
+export type PaymentChannelRuntimeStatus = Schemas['PaymentChannelRuntimeStatus']
+export type PaymentChannelRuntimeRow = Schemas['PaymentChannelRuntimeRow']
+export type PaymentChannelConfigReceipt = Schemas['PaymentChannelConfigReceipt']
+export type PaymentChannelConfigSaveRequest = Schemas['PaymentChannelConfigSaveRequest']
+
+/** 运行时状态（脱敏）：来源（ENV/DB）、启停、尾缀掩码与解密障碍；无任何材料形态。 */
+export function getPaymentChannelRuntime(options?: RequestOptions): Promise<PaymentChannelRuntimeStatus> {
+  return apiClient.get<PaymentChannelRuntimeStatus>('/api/v2/admin/settings/payment-channels/runtime',
+    undefined, { skipCache: true, ...options })
+}
+
+/**
+ * 保存渠道凭据（平台级）：材料只进不出——请求体经 HTTPS 直达服务端验证加密，
+ * 响应只有脱敏回执。skipRetry 保证机密材料不进重试队列。
+ */
+export function savePaymentChannelConfig(channel: 'WECHAT' | 'TIANQUE',
+                                          body: PaymentChannelConfigSaveRequest,
+                                          options?: RequestOptions): Promise<PaymentChannelConfigReceipt> {
+  // 全字面起头 + 渠道段插值：契约对账把 ${x} 归一为参数段，与 {channel} 路由对上。
+  return apiClient.put<PaymentChannelConfigReceipt>(
+    `/api/v2/admin/settings/payment-channels/${channel}/config`, body,
+    { skipRetry: true, skipCache: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 启/停收款（kill switch：停用即新支付意图 503，在途退款不受影响）。 */
+export function enablePaymentChannel(channel: 'WECHAT' | 'TIANQUE', reason: string,
+                                        options?: RequestOptions): Promise<PaymentChannelConfigReceipt> {
+  return apiClient.post<PaymentChannelConfigReceipt>(
+    `/api/v2/admin/settings/payment-channels/${channel}/enable`, { reason },
+    { skipRetry: true, skipCache: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function disablePaymentChannel(channel: 'WECHAT' | 'TIANQUE', reason: string,
+                                       options?: RequestOptions): Promise<PaymentChannelConfigReceipt> {
+  return apiClient.post<PaymentChannelConfigReceipt>(
+    `/api/v2/admin/settings/payment-channels/${channel}/disable`, { reason },
+    { skipRetry: true, skipCache: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
 /** 凭证原图短时签名 URL：url 是 bearer 凭证，只在内存中转手给 <img>，绝不落日志/存储。 */
 export type EvidenceUrlView = Schemas['EvidenceUrlView']
 
@@ -1086,6 +1344,16 @@ export function listAdminWithdrawals(query: ListQuery<'adminListWithdrawals'> = 
   return apiClient.page<AdminWithdrawalRecord>(ADMIN_PATHS.adminWithdrawals, query as QueryParams)
 }
 
+export type AdminFundsLedgerEntry = Schemas['AdminFundsLedgerEntry']
+
+/**
+ * 资金流水（GET /admin/funds/ledger）：本校全账本分录（充值/支付入账/退款/提现出款/
+ * 冻结解冻/红冲同表），时间倒序 keyset 游标；sourceType 与 direction 服务端筛选，只读。
+ */
+export function listAdminFundsLedger(query: ListQuery<'adminListFundsLedger'> = {}): Promise<CursorPage<AdminFundsLedgerEntry>> {
+  return apiClient.page<AdminFundsLedgerEntry>(ADMIN_PATHS.adminFundsLedger, query as QueryParams)
+}
+
 /**
  * 放款（POST /admin/withdrawals/{id}/complete）：解冻槽位出款给用户，领域内 CAS；
  * reason 必填并双轨落审计（operation_audit + 资金侧结算审计）。只有 PENDING 可动，终态再动 409。
@@ -1171,6 +1439,12 @@ export function listAdminLoginLogs(
 
 // ---------- 安全策略设置（登录安全 / 密码策略 / IP 白名单 / 登录告警） ----------
 
+/** 管理端高风险配置：MFA 码走请求头，不进入契约请求体。 */
+function mfaRequestOptions(otpCode: string | undefined, options: RequestOptions): RequestOptions {
+  if (!otpCode || otpCode.trim() === '') return options
+  return { ...options, headers: { ...(options.headers ?? {}), 'X-MFA-Code': otpCode.trim() } }
+}
+
 /** 单条策略项：契约行 `AdminSecurityPolicyView`（key/value/description/updatedAt，值统一为字符串）。 */
 export type SecurityPolicyItem = Schemas['AdminSecurityPolicyView']
 
@@ -1185,10 +1459,10 @@ export function getSecurityPolicy(options?: RequestOptions): Promise<SecurityPol
     { skipCache: true, ...options })
 }
 
-export function updateSecurityPolicy(body: SecurityPolicyUpdate,
+export function updateSecurityPolicy(body: SecurityPolicyUpdate, otpCode?: string,
   options?: RequestOptions): Promise<SecurityPolicyList> {
   return apiClient.put<SecurityPolicyList>(ADMIN_PATHS_SECURITY.policy, body,
-    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+    mfaRequestOptions(otpCode, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }))
 }
 
 /** IP 白名单行：契约行 `AdminIpWhitelistView`（id 为 UUIDv7 字符串、note 可空）。 */
@@ -1202,16 +1476,16 @@ export function listSecurityIpWhitelist(options?: RequestOptions): Promise<Secur
     { skipCache: true, ...options })
 }
 
-export function createSecurityIpWhitelistEntry(body: Schemas['AdminIpWhitelistAddRequest'],
+export function createSecurityIpWhitelistEntry(body: Schemas['AdminIpWhitelistAddRequest'], otpCode?: string,
   options?: RequestOptions): Promise<SecurityIpWhitelistEntry> {
   return apiClient.post<SecurityIpWhitelistEntry>(ADMIN_PATHS_SECURITY.ipWhitelist, body,
-    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+    mfaRequestOptions(otpCode, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }))
 }
 
-export function deleteSecurityIpWhitelistEntry(id: string,
+export function deleteSecurityIpWhitelistEntry(id: string, otpCode?: string,
   options?: RequestOptions): Promise<void> {
   return apiClient.del<void>(ADMIN_PATHS_SECURITY.ipWhitelistEntry(id),
-    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+    mfaRequestOptions(otpCode, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }))
 }
 
 // ---------- V85：广告位投放管理（域/仓储 V7 已有，本批出 REST 面） ----------

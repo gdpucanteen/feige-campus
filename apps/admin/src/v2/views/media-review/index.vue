@@ -55,7 +55,7 @@
           </el-table-column>
           <el-table-column :label="t('admin.v2.mediaReview.colItemState')" width="110">
             <template #default="{ row }">
-              <span>{{ row.state === 'OPEN' ? t('admin.v2.mediaReview.stateOpen') : row.state }}</span>
+              <span>{{ itemStateText(row.state) }}</span>
               <el-tag v-if="row.escalationDepth > 0" size="small" type="warning">{{ t('admin.v2.mediaReview.escalated') }}</el-tag>
             </template>
           </el-table-column>
@@ -124,6 +124,16 @@ function machineTagType(decision: string): 'danger' | 'warning' | 'info' {
 }
 
 const { t } = useI18n()
+
+/** 审核条目状态中文映射（2026-10-24）：此前只翻 OPEN，CLOSED 等其余值英文直出。 */
+const ITEM_STATE_LABEL: Record<string, string> = {
+  OPEN: '待审核',
+  CLOSED: '已结案',
+}
+
+function itemStateText(state: string): string {
+  return ITEM_STATE_LABEL[state] ?? state
+}
 
 const phase = ref<'loading' | 'ready' | 'error'>('loading')
 const errorText = ref('')

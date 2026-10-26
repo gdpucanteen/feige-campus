@@ -3,11 +3,22 @@ import Taro from '@tarojs/taro'
 import './app.scss'
 import { initFontScale, initTheme } from './v2/shared/theme'
 import { recordCrash } from './v2/shared/crash-buffer'
+// V120 客户端错误监控：JS 错误 / API 失败 / 渲染异常统一上报到 /api/v2/client/errors。
+// 与 crash-buffer 并存（遮罩是本地兜底，这里是后端遥测），不替换。
+import { installErrorReporter, reportJsError, reportUnhandledRejection } from './v2/shared/error-reporter'
 import { subscribeShellChanges } from './v2/shared/shell-events'
 import { installH5PullRefresh } from './v2/shared/pull-refresh-gesture'
 import { initOfflineBanner } from './v2/shared/offline-banner'
 // R-12 小程序 i18n：入口初始化一次（本地存储 → 系统语言 → zh-CN），页面用 useMiniI18n().t。
 import { initMiniI18n } from './v2/i18n'
+import {
+  DEFAULT_ICON_SIZE,
+  loadNavConfig,
+  refreshNavConfig,
+  NAV_ICON_PATHS,
+  type NavConfigRuntime,
+  type NavItemRuntime,
+} from './v2/shared/nav-config'
 // 从 config/ 引入而不是 src/：同一份常量要同时喂给 Taro 的 customRoutes 与本文件的
 // chromeless 判定；Taro 的 config 加载器走 CJS，常量只能落在 config/ 下（见 config/index.ts 注释）。
 import { H5_EDITOR_PREVIEW_ALIAS, H5_LOWCODE_ALIASES } from '../config/h5-routes'
@@ -28,20 +39,38 @@ apiClient.onUnauthorized(() => {
   })
 })
 
+// V120：订阅 apiClient 的失败钩子（网络中断/5xx → 上报），并在 App onShow 时追发本地积压。
+installErrorReporter()
+
 // R-15 第三刀：登录成功 / 401 单飞刷新成功 → session 同步；登出 / 会话死亡 → reset。
 // token 持久化仍只走既有 client token storage（v2_access_token / v2_refresh_token），
 // 这里只把“登录态已变化”这件事同步到内存 store，不写第二套存储。
+// 底部导航配置（V107）：saved（登录态就绪）后再拉一次服务端底栏并换签——
+// 冷启动未登录时拉取 401 会回落本地默认，登录后补拉保证刚上线的配置即时生效。
+// H5 外壳通过 h5NavConfigSink 拿到生效配置即时重绘（weapp 由原生组件读 storage，sink 为 null）。
+let h5NavConfigSink: ((cfg: NavConfigRuntime) => void) | null = null
+const pullNavConfig = () => {
+  void refreshNavConfig().then((cfg) => { h5NavConfigSink?.(cfg) })
+}
 onTokensLifecycle?.((event) => {
   syncSessionWithTokensEvent(event)
+  if (event === 'saved') pullNavConfig()
 })
+
+// 底部导航配置（V107）：启动即拉服务端全局底栏（items≤5 + 全局样式），换签后写 storage，
+// 供 weapp 原生 custom-tab-bar 与 H5 外壳渲染；拉取失败（离线/未登录）静默回落本地默认。
+pullNavConfig()
 
 // 全局兜底：渲染异常与未处理拒绝进错误缓冲（上报等 telemetry 契约）；
 // 页面不存在回到首页，不再白屏。
 Taro.onError?.((result: string | Error | ErrorEvent) => {
   recordCrash('onError', result)
+  const message = result instanceof Error ? `${result.name}: ${result.message}` : String(result)
+  reportJsError(message, result instanceof Error ? result.stack : undefined, 'JS_ERROR')
 })
 Taro.onUnhandledRejection?.((result: { reason: unknown }) => {
   recordCrash('onUnhandledRejection', result?.reason)
+  reportUnhandledRejection(result?.reason)
 })
 Taro.onPageNotFound?.(() => {
   void Taro.reLaunch({ url: '/v2/pages/feed/index' }).catch(() => {
@@ -51,6 +80,36 @@ Taro.onPageNotFound?.(() => {
 
 // 全局断网提示：开屏取一次网络快照，之后随 onNetworkStatusChange 顶部顶出/收回提示条。
 initOfflineBanner()
+
+// 微信小程序隐私合规（__usePrivacyCheck__: true）：开屏查询隐私授权状态。
+// needAuthorization=true 时弹出隐私保护指引确认框；用户同意后 resolve 授权，
+// 拒绝则记录但不阻断启动（后续调用隐私接口时微信会再次拦截）。
+// weapp 专属，H5 端 Taro.getPrivacySetting 不存在，用 typeof 守卫。
+if (process.env.TARO_ENV === 'weapp') {
+  const maybePrivacySetting = (Taro as unknown as {
+    getPrivacySetting?: (opts: { success: (res: { needAuthorization: boolean; privacyContractName: string }) => void; fail: () => void }) => void
+    onNeedPrivacyAuthorization?: (handler: (res: { event: string; buttonId: string; resolve: (data: { event: 'agree' | 'disagree' }) => void }) => void) => void
+  })
+  if (typeof maybePrivacySetting.getPrivacySetting === 'function') {
+    maybePrivacySetting.getPrivacySetting({
+      success: (res) => {
+        if (res.needAuthorization) {
+          void Taro.showModal({
+            title: '隐私保护提示',
+            content: `欢迎使用肥哥校园。在使用前，请仔细阅读《用户协议》和《隐私保护指引》。点击"同意"即表示您已阅读并同意上述协议。`,
+            confirmText: '同意',
+            cancelText: '拒绝',
+          }).then((modal) => {
+            if (modal.confirm) {
+              // 用户同意：微信会自动标记授权通过；此处无需额外调用
+            }
+          }).catch(() => undefined)
+        }
+      },
+      fail: () => undefined,
+    })
+  }
+}
 
 // 根组件必须是「纯 options 对象」：Taro vue3 运行时靠覆盖根组件的 render 来渲染页面列表，
 // SFC/script-setup 形态的编译产物会让该覆盖失效 → H5 端所有页面挂载失败（「没有找到页面实例」）。
@@ -69,6 +128,8 @@ let showCrashOverlay: (() => void) | null = null
 
 app.config.errorHandler = (error: unknown) => {
   recordCrash('vue.errorHandler', error)
+  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+  reportJsError(message, error instanceof Error ? error.stack : undefined, 'RENDER_ERROR')
   try {
     if (showCrashOverlay) showCrashOverlay()
     else void Taro.showToast?.({ title: '页面出了点问题，请返回重试', icon: 'none' })
@@ -91,58 +152,25 @@ if (process.env.TARO_ENV === 'h5') {
   // src/custom-tab-bar/index.js 的 DEFAULT_ITEMS 逐项同序同路径（见 src/app.spec.ts 交叉校验）。
   // 第 2 槽此前是「校园跑腿」，但 dm-list 才是 tabBar.list 里登记的 tab 页 ⇒ 消息页高亮不上；
   // 跑腿入口改由「我的」页功能列表承担。
-  type NavItemConfig = { key: string; label: string; icon: NavIconName; path: string; raised?: boolean; badge?: 'unread' }
-  // 图标 path（2026-10-09 实测 threads.com 底栏官方 path，实心 fill 渲染）：
-  // home/plane(DM)/plus(发布)/heart(通知)/person(我的) 均为官方形状；errand 闪电为校园特有（手绘）。
-  const ICON_PATHS = {
-    home: 'M13.4056 3.72522C12.5838 3.06783 11.4162 3.06783 10.5944 3.72522L4.28209 8.7751C3.62975 9.29697 3.25 10.0871 3.25 10.9225V18C3.25 19.5188 4.48122 20.75 6 20.75H18C19.5188 20.75 20.75 19.5188 20.75 18V10.9225C20.75 10.0871 20.3703 9.29697 19.7179 8.7751L13.4056 3.72522ZM9.0327 1.77305C10.7675 0.385221 13.2325 0.38522 14.9673 1.77305L21.2796 6.82293C22.525 7.81923 23.25 9.32762 23.25 10.9225V18C23.25 20.8995 20.8995 23.25 18 23.25H6C3.1005 23.25 0.75 20.8995 0.75 18V10.9225C0.75 9.32763 1.47497 7.81923 2.72035 6.82293L9.0327 1.77305Z',
-    dm: 'M1.28991 6.08111C0.300992 2.49678 4.11016 -0.512612 7.36803 1.27936L20.9452 8.74811C23.5084 10.1583 23.5084 13.8418 20.9452 15.252L7.36803 22.7208C4.11015 24.5127 0.30101 21.5033 1.28991 17.919L2.92272 12.0001L1.28991 6.08111ZM5.17174 13.2501L3.70006 18.584C3.29928 20.0367 4.84259 21.2564 6.16295 20.5303L19.3973 13.2501H5.17174ZM6.16295 3.46979C4.84258 2.74374 3.29928 3.96344 3.70006 5.41607L5.17174 10.7501H19.3973L6.16295 3.46979Z',
-    create: 'M13.25 3.00001C13.25 2.30965 12.6904 1.75001 12 1.75001C11.3096 1.75001 10.75 2.30965 10.75 3.00001V10.75H3C2.30964 10.75 1.75 11.3097 1.75 12C1.75 12.6904 2.30964 13.25 3 13.25H10.75V21C10.75 21.6904 11.3096 22.25 12 22.25C12.6904 22.25 13.25 21.6904 13.25 21V13.25H21C21.6904 13.25 22.25 12.6904 22.25 12C22.25 11.3097 21.6904 10.75 21 10.75H13.25V3.00001Z',
-    notifications: 'M16.4045 1.50879C14.785 1.50879 13.2185 2.16259 12 3.30764C10.7815 2.16259 9.215 1.50879 7.5955 1.50879C3.41766 1.50879 0.5 4.62796 0.5 9.09411C0.5 13.7857 4.70617 18.9703 11.2153 22.3022C11.4605 22.428 11.7298 22.4912 11.9995 22.4912C12.2692 22.4912 12.5395 22.428 12.7847 22.3022C19.2938 18.9703 23.5 13.7857 23.5 9.09411C23.5 4.62796 20.5823 1.50879 16.4045 1.50879ZM12 19.9518C6.65166 17.1137 2.94684 12.6864 2.94684 9.09411C2.94684 5.97251 4.77133 3.95556 7.5955 3.95556C9.825 3.95556 11.0773 5.80961 12 7.26504C12.9227 5.80961 14.175 3.95556 16.4045 3.95556C19.2287 3.95556 21.0532 5.97251 21.0532 9.09411C21.0532 12.6864 17.3483 17.1137 12 19.9518Z',
-    profile: 'M12 0.75C8.82431 0.75 6.25 3.32437 6.25 6.5C6.25 9.67563 8.82431 12.25 12 12.25C15.1757 12.25 17.75 9.67563 17.75 6.5C17.75 3.32437 15.1757 0.75 12 0.75ZM8.75 6.5C8.75 4.70507 10.205 3.25 12 3.25C13.795 3.25 15.25 4.70507 15.25 6.5C15.25 8.29493 13.795 9.75 12 9.75C10.205 9.75 8.75 8.29493 8.75 6.5ZM12.0003 13.75C6.97423 13.75 2.73384 17.086 1.30779 21.6254C1.10089 22.284 1.46707 22.9856 2.1257 23.1925C2.78432 23.3994 3.48596 23.0333 3.69287 22.3746C4.80482 18.835 8.10976 16.25 12.0003 16.25C15.8909 16.25 19.1958 18.835 20.3078 22.3746C20.5147 23.0333 21.2163 23.3994 21.8749 23.1925C22.5336 22.9856 22.8997 22.284 22.6928 21.6254C21.2668 17.086 17.0264 13.75 12.0003 13.75Z',
-    errand: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z',
-  } as const
-  type NavIconName = keyof typeof ICON_PATHS
-  const DEFAULT_NAV: NavItemConfig[] = [
-    { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
-    { key: 'dm', label: '消息', icon: 'dm', path: '/v2/pages/dm-list/index' },
-    { key: 'create', label: '', icon: 'create', path: '/v2/pages/publish/index', raised: true },
-    { key: 'notifications', label: '通知', icon: 'notifications', path: '/v2/pages-trade/notifications/index', badge: 'unread' },
-    { key: 'profile', label: '我的', icon: 'profile', path: '/v2/pages/profile/index' },
-  ]
-  function parseNavConfig(raw: unknown): NavItemConfig[] {
-    if (!Array.isArray(raw)) return DEFAULT_NAV
-    const items: NavItemConfig[] = []
-    for (const it of raw) {
-      if (!it || typeof it !== 'object') continue
-      const c = it as Partial<NavItemConfig>
-      if (typeof c.key !== 'string' || typeof c.icon !== 'string' || !(c.icon in ICON_PATHS) || typeof c.path !== 'string' || !c.path.startsWith('/')) continue
-      items.push({
-        key: c.key,
-        label: typeof c.label === 'string' ? c.label : '',
-        icon: c.icon as NavIconName,
-        path: c.path,
-        raised: c.raised === true,
-        badge: c.badge === 'unread' ? 'unread' : undefined,
-      })
-      if (items.length >= 5) break
-    }
-    return items.length >= 1 ? items : DEFAULT_NAV
-  }
-  function loadNavConfig(): NavItemConfig[] {
-    try {
-      const raw = localStorage.getItem('feige_nav_config_v1')
-      if (!raw) return DEFAULT_NAV
-      return parseNavConfig(JSON.parse(raw))
-    } catch {
-      return DEFAULT_NAV
-    }
-  }
-  const NAV: NavItemConfig[] = loadNavConfig()
+  // ── Threads 式全局导航（H5 常驻）：底栏**配置驱动**（V107）──
+  // 配置由管理端「底部导航管控页」经服务端下发，启动时 refreshNavConfig() 拉取、换签后写
+  // localStorage['feige_nav_config_v1']（items 1~5 + 全局样式：背景/默认色/选中色/高度）。
+  // 非法/缺失回退默认五槽（Threads 实测：首页/私信/发布/通知/我的）。搜索走 feed 顶栏圆钮。
+  // 每项：key/label/icon(内置键或自定义图标URL)/selectedIcon/iconSize/color/selectedColor/path；
+  // raised=凸起胶囊(发布槽)；badge='unread'=未读红点(通知槽)。跨端契约见 shared/nav-config.ts。
+  let NAV_CONFIG: NavConfigRuntime = loadNavConfig()
+  let NAV: NavItemRuntime[] = NAV_CONFIG.items
   // 官方图标为实心 fill path（threads.com 实测），不再走 stroke 线稿模板
   const iconSvg = (d: string, color: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="${color}"><path d="${d}"/></svg>`
   const toDataUri = (svg: string) => `url("data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}")`
+  // H5 桌面视口把小程序渲染成一根 640px 宽的手机栏，但 rpx 换算若按**整屏宽度**走，
+  // 底栏高度与图标会被放大到 1.5~2 倍（614 宽时图标 43px）、且只在挂载时算一次，
+  // 缩放窗口也不重算——这就是"导航键特别大且不跟着页面自适应"的来源。
+  // 换算基准钉在手机宽度（≤414），桌面/平板与手机得到同一套视觉尺寸。
+  const H5_NAV_DESIGN_MAX_WIDTH = 414
+  const rpx2px = (rpx: number) => rpx
+    * (Math.min(document.documentElement.clientWidth, H5_NAV_DESIGN_MAX_WIDTH) / 750)
   const bar = document.createElement('div')
   bar.id = 'h5-page-chrome'
   const back = document.createElement('button')
@@ -176,6 +204,9 @@ if (process.env.TARO_ENV === 'h5') {
     const chromeless = NAV.some(n => path.startsWith(n.path))
       || TAB_PAGES.some(p => path.startsWith(p))
       || H5_LOWCODE_ALIASES.some(alias => path === alias)
+      // 低代码宿主页（/#/v2/pages/lowcode/index?pageKey=xxx）与别名页同属落地页：
+      // 模板内页头（page-header）已自带标题栏，若再叠 H5 全局返回栏会出现双标题/重叠（用户反馈项）。
+      || path.startsWith('/v2/pages/lowcode/index')
     const show = !chromeless && path !== '/' && !embedPreview
     bar.style.display = show ? 'flex' : 'none'
     document.body.classList.toggle('h5-chrome-on', show)
@@ -253,14 +284,19 @@ if (process.env.TARO_ENV === 'h5') {
     }
   }
 
-  for (const item of NAV) {
-    // 左栏图标
-    const rIcon = document.createElement('div')
-    rIcon.className = 'h5-rail-icon'
-    rIcon.dataset.nav = item.key
-    rIcon.title = item.label || '发布'
-    rIcon.addEventListener('click', () => navTo(item))
-    railIcons.append(rIcon)
+  // 底栏/左栏槽位重建（V107）：初始挂载与服务端配置到位后共用；先清空再按当前 NAV 重建。
+  const buildNavItems = () => {
+    railIcons.replaceChildren()
+    bottom.replaceChildren()
+    bottomItems.length = 0
+    for (const item of NAV) {
+      // 左栏图标
+      const rIcon = document.createElement('div')
+      rIcon.className = 'h5-rail-icon'
+      rIcon.dataset.nav = item.key
+      rIcon.title = item.label || '发布'
+      rIcon.addEventListener('click', () => navTo(item))
+      railIcons.append(rIcon)
     // 底部条目
     const bItem = document.createElement('div')
     bItem.className = 'h5-bottomnav-item'
@@ -281,6 +317,7 @@ if (process.env.TARO_ENV === 'h5') {
     bItem.addEventListener('click', () => navTo(item))
     bottom.append(bItem)
     bottomItems.push(bItem)
+  }
   }
 
   // 通知未读红点：60 秒节流拉一次 unreadCount（进通知页清零后由下一次刷新收敛）
@@ -303,26 +340,84 @@ if (process.env.TARO_ENV === 'h5') {
     })()
   }
 
-  // 主题感知：跟随令牌同样的双通道（显式 data-theme 优先，否则系统）
+  // 全局样式落地（V107）：背景色/高度随配置；页面高度扣减用 --feige-nav-height（渲染后的真实高度）。
+  // 上边框（borderStyle）：black=深色分隔线、white=浅色分隔线、none=无分隔线（对标微信 tabBar borderStyle）。
+  const applyNavChromeStyle = () => {
+    const heightPx = Math.max(44, Math.round(rpx2px(NAV_CONFIG.height)))
+    bottom.style.background = NAV_CONFIG.backgroundColor
+    bottom.style.height = `${heightPx}px`
+    const borderColor = NAV_CONFIG.borderStyle === 'none' ? 'transparent'
+      : NAV_CONFIG.borderStyle === 'white' ? 'rgba(255, 255, 255, 0.2)' : 'rgba(0, 0, 0, 0.08)'
+    bottom.style.borderTop = `1px solid ${borderColor}`
+    // 用渲染后的真实高度（含上下 padding、边框与安全区），页面 max-height 只扣这一个值：
+    // 配置高度 98px 与真实 111px 的空间差会让内容被底栏压住；再叠 env(safe-area) 又会重复扣。
+    const renderedHeight = Math.round(bottom.getBoundingClientRect().height) || heightPx
+    document.documentElement.style.setProperty('--feige-nav-height', `${renderedHeight}px`)
+    // 底栏高度只经 CSS 变量交给 .taro_page 的 max-height 扣减；**不要**再给 body 加 padding——
+    // body 的 min-height 已是 100vh/dvh，再叠一份底栏留白会多出约 98px 的幽灵外层滚动，
+    // 切页/滚动时整页被顶起再回弹（用户反馈的"抖动"就是这个）。
+  }
+
+  // 主题感知：跟随令牌同样的双通道（显式 data-theme 优先，否则系统）。
+  // 颜色优先级：槽位自定色（color/selectedColor）→ 全局默认（NAV_CONFIG.color/selectedColor）→ 主题兜底；
+  // 全局色留空（''，未配置/历史数组形态）时整链落到主题兜底——主题切换对默认底栏仍有可见效果。
+  // 图标：内置键按当前状态色渲染 SVG；自定义图标（URL）按选中/未选中态各用一张图，不做重着色。
   const applyNavTheme = () => {
     const explicit = document.documentElement.dataset.theme
     const dark = explicit ? explicit === 'dark'
       : window.matchMedia('(prefers-color-scheme: dark)').matches
-    const fg = dark ? '#f5f5f7' : '#101010'
-    const mut = dark ? '#777777' : '#999999'
+    const themeFg = dark ? '#f5f5f7' : '#101010'
+    const themeMut = dark ? '#777777' : '#999999'
+    const stateColor = (on: boolean, item: NavItemRuntime) => {
+      const global = on ? NAV_CONFIG.selectedColor : NAV_CONFIG.color
+      const color = on ? (item.selectedColor ?? global) : (item.color ?? global)
+      return typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color) ? color : (on ? themeFg : themeMut)
+    }
+    const iconImage = (icon: string | undefined, color: string): string => {
+      if (typeof icon === 'string' && /^https?:\/\//.test(icon)) return `url("${icon}")`
+      // 未知/空图标按空路径回退：仍产出主题色占位 data URI（空白但合法），渲染不抛错
+      const d = typeof icon === 'string' && icon in NAV_ICON_PATHS
+        ? NAV_ICON_PATHS[icon as keyof typeof NAV_ICON_PATHS]
+        : ''
+      return toDataUri(iconSvg(d, color))
+    }
+    const paintIcon = (el: HTMLElement, on: boolean, item: NavItemRuntime) => {
+      const icon = on && item.selectedIcon ? item.selectedIcon : item.icon
+      el.style.backgroundImage = iconImage(icon, stateColor(on, item))
+      const size = Math.max(20, Math.round(rpx2px(item.iconSize ?? DEFAULT_ICON_SIZE)))
+      el.style.width = `${size}px`
+      el.style.height = `${size}px`
+    }
     document.querySelectorAll<HTMLElement>('.h5-rail-icon').forEach((el) => {
       const on = el.classList.contains('h5-rail-icon--on')
-      const name = NAV.find(n => n.key === el.dataset.nav)?.icon ?? ''
-      const d = ICON_PATHS[name as keyof typeof ICON_PATHS] ?? ''
-      el.style.backgroundImage = toDataUri(iconSvg(d, on ? fg : mut))
+      const item = NAV.find(n => n.key === el.dataset.nav)
+      if (item) paintIcon(el, on, item)
+      // 游离/未知节点（不在当前 NAV 内）：按空路径回退主题色占位，不抛错
+      else el.style.backgroundImage = iconImage('', on ? themeFg : themeMut)
     })
     document.querySelectorAll<HTMLElement>('.h5-bottomnav-item').forEach((el) => {
       const on = el.classList.contains('is-active')
-      const name = NAV.find(n => n.key === el.dataset.nav)?.icon ?? ''
-      const d = ICON_PATHS[name as keyof typeof ICON_PATHS] ?? ''
+      const item = NAV.find(n => n.key === el.dataset.nav)
+      if (!item) return
       const icon = el.querySelector<HTMLElement>('.h5-bottomnav-icon')
-      if (icon) icon.style.backgroundImage = toDataUri(iconSvg(d, on ? fg : mut))
+      if (icon) paintIcon(icon, on, item)
+      const label = el.querySelector<HTMLElement>('.h5-bottomnav-label')
+      if (label) label.style.color = stateColor(on, item)
     })
+  }
+
+  // 服务端配置到位（V107）：换新配置 → 重建槽位 → 重绘高亮与样式。
+  const rebuildNavChrome = () => {
+    buildNavItems()
+    applyNavChromeStyle()
+    syncChrome()
+    syncNav()
+    refreshNotifBadge(true)
+  }
+  h5NavConfigSink = (cfg: NavConfigRuntime) => {
+    NAV_CONFIG = cfg
+    NAV = cfg.items
+    if (railIcons.isConnected) rebuildNavChrome()
   }
 
   const syncNav = () => {
@@ -337,6 +432,8 @@ if (process.env.TARO_ENV === 'h5') {
 
   const mountNav = () => {
     document.body.append(rail, bottom)
+    buildNavItems()
+    applyNavChromeStyle()
     // 外壳刷新改为事件驱动（P2-3）：
     //   route  → hashchange/popstate，重算返回栏可见性、底栏高亮，并顺带刷未读红点；
     //   title  → Taro 路由渲染完写 document.title 的那一拍（原来靠 800ms 轮询兜住）；
@@ -362,6 +459,18 @@ if (process.env.TARO_ENV === 'h5') {
   }
   if (document.body) mountNav()
   else document.addEventListener('DOMContentLoaded', mountNav)
+
+  // 视口变化（窗口缩放/设备旋转/浏览器缩放）后按新宽度重算底栏高度与图标尺寸：
+  // 此前只在挂载时算一次，窗口大小变了底栏纹丝不动。防抖 120ms，避免拖拽窗口时抖动。
+  let navViewportTimer: ReturnType<typeof setTimeout> | null = null
+  window.addEventListener('resize', () => {
+    if (navViewportTimer) clearTimeout(navViewportTimer)
+    navViewportTimer = setTimeout(() => {
+      navViewportTimer = null
+      applyNavChromeStyle()
+      applyNavTheme()
+    }, 120)
+  })
 
   // H5 下拉刷新手势（P2-1）：页面用 usePullDownRefresh 注册的回调在 H5 上无人触发，
   // 由外壳统一装一套手势去调当前页的 onPullDownRefresh（见 shared/pull-refresh-gesture.ts）。

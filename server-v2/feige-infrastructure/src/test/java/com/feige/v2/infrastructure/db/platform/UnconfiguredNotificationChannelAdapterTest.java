@@ -23,7 +23,7 @@ class UnconfiguredNotificationChannelAdapterTest {
 
     private NotificationDelivery delivery() {
         return new NotificationDelivery(PublicId.random(), 7L, PublicId.random(),
-                NotificationDelivery.Channel.PUSH, "LIKE", "标题", "正文", false,
+                NotificationDelivery.Channel.PUSH, "LIKE", "标题", "正文", null, false,
                 "device-token", null, "trace-1", Instant.parse("2026-09-19T02:00:00Z"));
     }
 

@@ -7,7 +7,7 @@
  */
 import type { ActionRule } from './page-schema-v3'
 
-export type LowcodeActionFieldType = 'string' | 'enum' | 'route' | 'phone' | 'url' | 'action-ref'
+export type LowcodeActionFieldType = 'string' | 'enum' | 'route' | 'phone' | 'url' | 'action-ref' | 'field-mapping'
 
 export interface LowcodeActionFieldDescriptor {
   key: string
@@ -114,6 +114,17 @@ export const LOWCODE_ACTION_TYPES: readonly LowcodeActionTypeManifest[] = [
       { key: 'nativeActionKey', label: '注册动作 key', type: 'string', required: true, description: '形如 trade:secondhand:order-create' },
     ],
     defaultConfig: { nativeActionKey: '' },
+    supportsParams: false,
+  },
+  {
+    actionType: 'form-submit',
+    displayName: '表单提交',
+    description: '收集页面内表单字段值，跳转原生业务流程并预填（如跑腿下单）',
+    fields: [
+      { key: 'nativeActionKey', label: '注册动作 key', type: 'string', required: true, description: '形如 trade:errand:order-create' },
+      { key: 'fieldMapping', label: '字段映射', type: 'field-mapping', required: true, description: '表单字段 → 原生页参数映射（面板逐行编辑）；字段值由用户输入实时收集；租户上下文字段被拒绝' },
+    ],
+    defaultConfig: { nativeActionKey: 'trade:errand:order-create', fieldMapping: {} },
     supportsParams: false,
   },
 ]

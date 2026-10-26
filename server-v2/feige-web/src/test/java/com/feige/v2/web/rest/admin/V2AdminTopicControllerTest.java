@@ -4,9 +4,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -22,12 +25,16 @@ import com.feige.v2.content.application.TopicQueryService;
 import com.feige.v2.content.port.TopicQueryPort;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.operation.AdminAuditService;
 
 /**
- * 管理端话题维护：{@code POST /api/v2/admin/topics}（幂等创建）与 {@code GET /api/v2/admin/topics}（全集列表）。
+ * 管理端话题维护：{@code POST /api/v2/admin/topics}（幂等创建）、{@code GET /api/v2/admin/topics}
+ * （全集列表）、{@code PATCH /topics/{id}}（改名，2026-10-24）与 {@code DELETE /topics/{id}?reason=}
+ * （停用软删除，理由必填）。
  *
- * <p>覆盖：创建回执（created=true/false 幂等重放）、列表投影 + 游标透传、非管理角色 403、
- * 未认证 401、空名 400。admin-token = 101 校 SCHOOL_ADMIN。
+ * <p>覆盖：创建回执（created=true/false 幂等重放）、列表投影 + 游标透传、改名回执与审计动作码、
+ * 停用回执（archived 双态）与"无理由 400 不进服务"、非管理角色 403、未认证 401。
+ * admin-token = 101 校 SCHOOL_ADMIN。
  */
 @DisplayName("管理端 · 话题维护")
 class V2AdminTopicControllerTest {
@@ -35,12 +42,14 @@ class V2AdminTopicControllerTest {
     private static final PublicId TOPIC_ID = PublicId.random();
 
     private TopicQueryService topics;
+    private AdminAuditService audit;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         topics = mock(TopicQueryService.class);
-        mvc = V2AdminEndpointHarness.mvc(new V2AdminTopicController(topics), V2AdminEndpointHarness.tenants());
+        audit = mock(AdminAuditService.class);
+        mvc = V2AdminEndpointHarness.mvc(new V2AdminTopicController(topics, audit), V2AdminEndpointHarness.tenants());
     }
 
     private static TopicQueryService.TopicCreateResult result(boolean created) {
@@ -62,6 +71,9 @@ class V2AdminTopicControllerTest {
                 .andExpect(jsonPath("$.topic.name").value("校园二手"))
                 .andExpect(jsonPath("$.topic.contentCount").value(0))
                 .andExpect(jsonPath("$.created").value(true));
+        // 契约 description 一直声称创建写审计：回执之外还必须落一行 TOPIC_CREATE
+        verify(audit).record(any(), eq(AdminAuditService.SensitiveAction.TOPIC_CREATE), eq("topic"),
+                eq(TOPIC_ID), any(), isNull(), isNull(), any(), any(), any());
     }
 
     @Test
@@ -92,6 +104,52 @@ class V2AdminTopicControllerTest {
                 .andExpect(jsonPath("$.items[0].contentCount").value(7))
                 .andExpect(jsonPath("$.nextCursor").value("cur-1"))
                 .andExpect(jsonPath("$.hasMore").value(true));
+    }
+
+    @Test
+    @DisplayName("PATCH /admin/topics/{id}：改名回执 + TOPIC_RENAME 审计")
+    void renamesTopic() throws Exception {
+        PublicId before = PublicId.random();
+        when(topics.topicDetail(V2AdminEndpointHarness.TENANT_A, TOPIC_ID))
+                .thenReturn(new TopicQueryPort.TopicSummary(TOPIC_ID, "旧名", 3L, V2AdminEndpointHarness.T0));
+        when(topics.renameTopic(eq(V2AdminEndpointHarness.TENANT_A), eq(TOPIC_ID), eq("新名")))
+                .thenReturn(new TopicQueryPort.TopicSummary(TOPIC_ID, "新名", 3L, V2AdminEndpointHarness.T0));
+
+        mvc.perform(patch("/api/v2/admin/topics/" + TOPIC_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"name\":\"新名\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.topic.name").value("新名"));
+        verify(audit).record(any(), eq(AdminAuditService.SensitiveAction.TOPIC_RENAME), eq("topic"),
+                eq(TOPIC_ID), any(), isNull(), eq("旧名"), eq("新名"), any(), any());
+    }
+
+    @Test
+    @DisplayName("DELETE /admin/topics/{id}：理由必填；无理由 400 不进服务")
+    void archiveRequiresReason() throws Exception {
+        mvc.perform(delete("/api/v2/admin/topics/" + TOPIC_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(topics);
+    }
+
+    @Test
+    @DisplayName("DELETE /admin/topics/{id}：停用回执 archived 双态 + TOPIC_ARCHIVE 审计")
+    void archivesTopic() throws Exception {
+        when(topics.topicDetail(V2AdminEndpointHarness.TENANT_A, TOPIC_ID))
+                .thenReturn(new TopicQueryPort.TopicSummary(TOPIC_ID, "旧名", 3L, V2AdminEndpointHarness.T0));
+        when(topics.archiveTopic(V2AdminEndpointHarness.TENANT_A, TOPIC_ID)).thenReturn(true);
+
+        mvc.perform(delete("/api/v2/admin/topics/" + TOPIC_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .queryParam("reason", "话题已重复"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.topic.name").value("旧名"))
+                .andExpect(jsonPath("$.archived").value(true));
+        verify(audit).record(any(), eq(AdminAuditService.SensitiveAction.TOPIC_ARCHIVE), eq("topic"),
+                eq(TOPIC_ID), eq("话题已重复"), isNull(), any(), any(), any(), any());
     }
 
     @Test

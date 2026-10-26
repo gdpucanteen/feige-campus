@@ -138,6 +138,19 @@ public interface AdminReadGateway {
     }
 
     /**
+     * 留存队列（运营报表扩展）：以 device_session 反推每日 DAU 队列（去重 account_id），
+     * 计算次日与第 7 日留存。cohortDate+7 仍在未来时 retainedDay7 为 null。
+     *
+     * @param cohortFrom 队列起点（含，UTC 日）
+     * @param to         窗口终点（不含，UTC）；第 7 日判定会自然延伸到 to+7d
+     */
+    List<RetentionCohortRow> retentionCohorts(TenantScoped scope, Instant cohortFrom, Instant to);
+
+    /** @param retainedDay7 第 7 日留存数；队列未成熟（cohortDate+7 在未来）时为 null */
+    record RetentionCohortRow(String cohortDate, long cohortSize, long retainedNextDay, Long retainedDay7) {
+    }
+
+    /**
      * 六个待办队列的存量计数（V69）。
      * {@code overdueContentCount} 是 UNDER_REVIEW 且 review_due_at 已过的子集——
      * "待审核"与"已超时"是包含关系，页面分别渲染，不在这里合并。

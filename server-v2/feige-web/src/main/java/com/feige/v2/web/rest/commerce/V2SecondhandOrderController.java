@@ -116,17 +116,23 @@ public class V2SecondhandOrderController {
     private final PaymentApplicationService payments;
     private final WalletApplicationService wallets;
     private final LedgerApplicationService ledger;
+    private final com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport;
+    private final com.feige.v2.commerce.config.CommercePolicy commercePolicy;
 
     public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings,
                                        com.feige.v2.content.port.AuthorQueryPort authors,
                                        PaymentApplicationService payments, WalletApplicationService wallets,
-                                       LedgerApplicationService ledger) {
+                                       LedgerApplicationService ledger,
+                                       com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport,
+                                       com.feige.v2.commerce.config.CommercePolicy commercePolicy) {
         this.trades = Objects.requireNonNull(trades, "trades");
         this.listings = Objects.requireNonNull(listings, "listings");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.payments = Objects.requireNonNull(payments, "payments");
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.ledger = Objects.requireNonNull(ledger, "ledger");
+        this.channelSupport = Objects.requireNonNull(channelSupport, "channelSupport");
+        this.commercePolicy = Objects.requireNonNull(commercePolicy, "commercePolicy");
     }
 
     // ------------------------------------------------------------------ 下单
@@ -433,16 +439,20 @@ public class V2SecondhandOrderController {
             throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("订单当前不可支付: "
                     + stateOf(order) + "（仅待支付的订单可以发起）");
         }
-        String merchantId = payments.merchantIdOf(actor.tenantId(), PaymentChannel.WECHAT);
+        // 收单渠道按租户解析（学校收款账号可挂天阙收单），付款人 openid 缺绑定即拒绝建单。
+        com.feige.v2.money.domain.payment.PaymentChannel channel =
+                channelSupport.channelOf(actor.tenantId(), com.feige.v2.money.domain.payment.PaymentChannel.WECHAT);
+        String merchantId = payments.merchantIdOf(actor.tenantId(), channel);
+        String payerOpenid = channelSupport.payerOpenidOf(actor.tenantId(), actor.actorId());
         Money amount = order.price();
         LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId())
                 .orElseGet(() -> wallets.openWalletAccount(actor.tenantId(), actor.actorId(), amount.currency()));
         LedgerAccount escrow = escrowAccountOf(actor.tenantId(), amount.currency());
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
                 new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),
-                        wallet.accountId(), escrow.accountId(), merchantId, PaymentChannel.WECHAT, amount,
+                        wallet.accountId(), escrow.accountId(), merchantId, channel, amount,
                         com.feige.v2.contracts.money.PaymentBizType.SECONDHAND.name(), orderId, key,
-                        TraceIdFilter.of(request)));
+                        TraceIdFilter.of(request), payerOpenid));
         return com.feige.v2.web.rest.money.V2PaymentController.viewOf(
                 payments.findForTenant(actor.tenantId(), created.paymentOrderId()));
     }
@@ -513,7 +523,8 @@ public class V2SecondhandOrderController {
                                       PublicId arbitrationCaseId, String deliveryMode, String trackingNo,
                                       String remark, String shipNote,
                                       Long version, Instant createdAt, Instant paidAt, Instant shippedAt,
-                                      Instant confirmedAt, Instant completedAt, String pickupAddress) {
+                                      Instant confirmedAt, Instant completedAt, String pickupAddress,
+                                      Instant autoConfirmDeadlineAt) {
 
         /** 契约 {@code SecondhandOrderState}。 */
         public enum State {
@@ -556,6 +567,8 @@ public class V2SecondhandOrderController {
      */
     SecondhandOrderView viewOf(SecondhandOrder order, java.util.Map<PublicId, PublicId> covers) {
         Money price = order.price();
+        // 自动确认收货截止时刻：仅发货后（shippedAt 非空）才有意义；未发货/已终态缺席（领域方法本身已守卫）。
+        Instant autoConfirmDeadline = order.autoConfirmDeadline(commercePolicy.timeouts());
         return new SecondhandOrderView(order.orderId(), order.listingId(), order.orderNo(), order.itemTitle(),
                 covers.get(order.listingId()), PartyView.of(authors, order.buyerId()),
                 PartyView.of(authors, order.sellerId()), stateOf(order), price.minor(),
@@ -563,7 +576,8 @@ public class V2SecondhandOrderController {
                 order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
                 order.latestArbitrationCaseId(), order.carrierCode(), order.trackingNo(),
                 order.remark(), order.shipNote(), order.version(), order.createdAt(), order.paidAt(),
-                order.shippedAt(), order.receivedAt(), order.completedAt(), order.pickupAddress());
+                order.shippedAt(), order.receivedAt(), order.completedAt(), order.pickupAddress(),
+                autoConfirmDeadline);
     }
 
     /**

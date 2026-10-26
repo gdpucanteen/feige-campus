@@ -51,7 +51,7 @@
         >
           <template #default="{ row }">
             <el-tag :type="asRow(row).status === 'ACTIVE' ? 'success' : 'info'">
-              {{ asRow(row).status }}
+              {{ campusStatusText(asRow(row).status) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -257,6 +257,11 @@ import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { formatRfc3339 } from '../shared/format'
 
 const { t } = useI18n()
+
+/** 校区状态中文映射（2026-10-24）：此前英文枚举直出（ACTIVE/DISABLED）。 */
+function campusStatusText(status: string): string {
+  return status === 'ACTIVE' ? '启用' : status === 'DISABLED' ? '停用' : status
+}
 
 const rows = ref<CampusRecord[]>([])
 const loading = ref(false)

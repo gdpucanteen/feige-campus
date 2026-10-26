@@ -32,7 +32,9 @@ public interface IdempotentCommandRepository {
      * @param resultId 预生成的聚合 ID：抢占成功即可对外返回，崩溃后重放仍指向同一条记录
      */
     record Claim(String scopedKey, PublicId actorId, long tenantId, String action, PublicId resultId,
-                 Instant claimedAt, Instant completedAt) {
+                 Instant claimedAt, Instant completedAt,
+                 /** 请求指纹（规范化命令摘要）：重放时与本值比较，不同即为"同键不同体"；NULL = 该写入方尚未接入。 */
+                 String requestFingerprint) {
 
         public Claim {
             scopedKey = Invariant.requireText(scopedKey, ErrorCode.VALIDATION_FAILED, "幂等键不能为空");
@@ -43,6 +45,17 @@ public interface IdempotentCommandRepository {
             if (tenantId <= 0) {
                 throw ErrorCode.VALIDATION_FAILED.of("幂等记录缺少租户归属");
             }
+            requestFingerprint = requestFingerprint == null || requestFingerprint.isBlank()
+                    ? null : requestFingerprint;
+        }
+
+        /**
+         * 过渡构造器：尚未接入请求指纹的调用点暂走这里（卡 #4 收口时必须清零，
+         * 否则"同键不同体 409"只对部分路径生效）。新代码一律用带指纹的规范构造器。
+         */
+        public Claim(String scopedKey, PublicId actorId, long tenantId, String action, PublicId resultId,
+                     Instant claimedAt, Instant completedAt) {
+            this(scopedKey, actorId, tenantId, action, resultId, claimedAt, completedAt, null);
         }
 
         public boolean completed() {
@@ -50,7 +63,7 @@ public interface IdempotentCommandRepository {
         }
 
         public Claim completed(Instant when) {
-            return new Claim(scopedKey, actorId, tenantId, action, resultId, claimedAt, when);
+            return new Claim(scopedKey, actorId, tenantId, action, resultId, claimedAt, when, requestFingerprint);
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.feige.v2.commerce.application;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.util.List;
@@ -178,6 +179,34 @@ public class RiderApplicationService {
         Objects.requireNonNull(actor, "actor");
         Instant now = time.now();
         return viewOf(requireProfile(actor, now), now);
+    }
+
+    /** 收益区间桶（契约 {@code ErrandRiderEarningsView} 逐字段对应；金额为分，未结算单计 0）。 */
+    public record EarningsBucketView(long completedCount, long incomeMinor) {
+    }
+
+    /**
+     * 骑手收益看板（P1）：今日 / 近 7 天 / 近 30 天三档的完结单量与收入合计。
+     * 口径 = 完结订单的 rider_income_minor 合计（结算事实）；未结算单计 0，不虚计未到账收益。
+     * 本人视角（actor 即骑手），无档案行也回零值桶——新骑手首屏不报错。
+     */
+    public record EarningsView(EarningsBucketView today, EarningsBucketView week, EarningsBucketView month) {
+    }
+
+    public EarningsView myEarnings(ActiveTenant actor) {
+        Objects.requireNonNull(actor, "actor");
+        Instant now = time.now();
+        Instant todayStart = now.truncatedTo(java.time.temporal.ChronoUnit.DAYS);
+        return new EarningsView(
+                bucketOf(actor, todayStart),
+                bucketOf(actor, now.minus(Duration.ofDays(7))),
+                bucketOf(actor, now.minus(Duration.ofDays(30))));
+    }
+
+    private EarningsBucketView bucketOf(ActiveTenant actor, Instant from) {
+        ErrandOrderRepository.EarningsBucket bucket = orders.riderEarningsSince(actor.tenantId(),
+                actor.actorId(), from);
+        return new EarningsBucketView(bucket.completedCount(), bucket.incomeMinor());
     }
 
     /**

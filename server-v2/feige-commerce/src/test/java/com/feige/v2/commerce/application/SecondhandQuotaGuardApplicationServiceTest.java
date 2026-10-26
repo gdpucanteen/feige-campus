@@ -79,7 +79,7 @@ class SecondhandQuotaGuardApplicationServiceTest {
             listings.insert(new SecondhandListing(PublicId.random(), TENANT, seller.actorId(),
                     "在线商品" + index, "描述", SecondhandListing.ConditionLevel.GOOD, PRICE, null,
                     List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, state, 0L,
-                    createdAt, createdAt, 1L, null));
+                    createdAt, createdAt, 1L, null, null, null));
             sequence++;
         }
     }
@@ -220,7 +220,7 @@ class SecondhandQuotaGuardApplicationServiceTest {
             listings.insert(new SecondhandListing(PublicId.random(), TENANT, otherSeller,
                     "商品" + index, "描述", SecondhandListing.ConditionLevel.GOOD, PRICE, null,
                     List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, SecondhandListing.State.ON_SALE,
-                    0L, createdAt, createdAt, 1L, null));
+                    0L, createdAt, createdAt, 1L, null, null, null));
         }
 
         var summary = service.enforceTenant(TENANT);
@@ -278,6 +278,13 @@ class SecondhandQuotaGuardApplicationServiceTest {
             this.delegate = delegate;
             this.staleOnline = List.copyOf(staleOnline);
             this.staleCount = staleCount;
+        }
+
+        @Override
+        public boolean softDelete(PublicId listingId, long tenantId,
+                                  SecondhandListing.State expectedState, long expectVersion,
+                                  java.time.Instant at) {
+            return delegate.softDelete(listingId, tenantId, expectedState, expectVersion, at);
         }
 
         @Override

@@ -1,9 +1,10 @@
 /**
  * 支付渠道配置页（V2）测试。
  *
- * 这页的验收标准是"诚实"：它消费 GET /api/v2/admin/settings/payment-channels 的只读视图，
- * 把每个渠道缺哪些变量、回调路由、商户路由如实摆出来——但绝不能出现填写/保存入口，
- * 也不能引导管理员把密钥填进浏览器；复制出来的 .env 片段值必须全部留空。
+ * 这页的验收标准是"诚实 + 只写不读"：
+ *  - 环境变量区（GET payment-channels）：只读，缺什么摆什么；.env 片段值全部留空。
+ *  - V119 凭据保险柜区（GET runtime + PUT config + enable/disable）：平台管理员可上传
+ *    凭据并启停收款，但材料只进不出——提交后表单清空、任何响应/页面不回显材料本体。
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -11,10 +12,50 @@ import { createGlobalConfig } from '@/test/mount-helper'
 
 
 const ElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
-vi.mock('element-plus', () => ({ ElMessage }))
+const confirmMock = vi.fn()
+const promptMock = vi.fn()
+vi.mock('element-plus', () => ({
+  ElMessage,
+  ElMessageBox: {
+    confirm: (...args: unknown[]) => confirmMock(...args),
+    prompt: (...args: unknown[]) => promptMock(...args),
+  },
+}))
 
 const getPaymentChannelSettings = vi.fn()
-vi.mock('../../api/admin', () => ({ getPaymentChannelSettings }))
+const getPaymentChannelRuntime = vi.fn()
+const savePaymentChannelConfig = vi.fn()
+const enablePaymentChannel = vi.fn()
+const disablePaymentChannel = vi.fn()
+vi.mock('../../api/admin', () => ({
+  getPaymentChannelSettings,
+  getPaymentChannelRuntime,
+  savePaymentChannelConfig,
+  enablePaymentChannel,
+  disablePaymentChannel,
+}))
+
+/** V119 运行时状态抄本：WECHAT 走保险柜收款中；TIANQUE 环境装配已停用。 */
+const RUNTIME = {
+  items: [
+    {
+      channel: 'WECHAT',
+      enabled: true,
+      source: 'DB',
+      dbConfigured: true,
+      decryptFailure: undefined,
+      maskedFields: { appId: '****xpid', merchantId: '****chid', merchantPrivateKeyPem: null },
+    },
+    {
+      channel: 'TIANQUE',
+      enabled: false,
+      source: 'ENV',
+      dbConfigured: false,
+      decryptFailure: undefined,
+      maskedFields: {},
+    },
+  ],
+}
 
 /** 服务端只读视图的形状抄本：两渠道、字段含已配置/缺失/密钥（maskedValue 恒 null）三类。 */
 const VIEW = {
@@ -53,6 +94,13 @@ async function mountPage() {
 beforeEach(() => {
   getPaymentChannelSettings.mockReset()
   getPaymentChannelSettings.mockResolvedValue(VIEW)
+  getPaymentChannelRuntime.mockReset()
+  getPaymentChannelRuntime.mockResolvedValue(RUNTIME)
+  savePaymentChannelConfig.mockReset()
+  enablePaymentChannel.mockReset()
+  disablePaymentChannel.mockReset()
+  confirmMock.mockReset()
+  promptMock.mockReset()
   for (const fn of Object.values(ElMessage)) fn.mockClear()
 })
 
@@ -109,16 +157,86 @@ describe('支付渠道配置页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('不提供任何填写/保存入口：密钥永远不经过浏览器', async () => {
+  it('环境变量口径说明原样在场（保险柜之外，部署环境仍是第一等配置面）', async () => {
     const wrapper = await mountPage()
     const html = wrapper.html()
-    // 顶部口径说明必须原样在场：这页的"没有表单"是设计事实，不是没来得及做
     expect(html).toContain('出于密钥安全（只从环境变量/密钥服务读取），本页面不提供在线填写与保存；请把变量填入部署环境 docker-v2/.env 后重启服务，本页实时反映配置状态。')
-    // 页面上没有任何输入控件（无 input/textarea），唯一的按钮是复制骨架
-    expect(wrapper.findAll('input')).toHaveLength(0)
-    expect(wrapper.findAll('textarea')).toHaveLength(0)
-    // 暴露面没有任何 save/submit/persist 类成员
-    expect(Object.keys(wrapper.vm).filter((key) => /save|submit|persist/i.test(key))).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('V119 运行时区：来源/启停/解密障碍如实渲染，密钥字段恒不回显', async () => {
+    const wrapper = await mountPage()
+    const text = wrapper.text()
+    expect(text).toContain('收款中')            // WECHAT enabled
+    expect(text).toContain('已停用')            // TIANQUE disabled
+    expect(text).toContain('后台保险柜')        // source=DB
+    expect(text).toContain('部署环境')          // source=ENV
+    // 机密字段掩码恒 null：渲染为"已配置不展示"，绝不出现在页面文本
+    expect(text).not.toContain('merchantPrivateKeyPem')
+    wrapper.unmount()
+  })
+
+  it('上传对话框只写不读：提交走保存 API，成功后表单清空且刷新运行时状态', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      uploadForm: Record<string, string>
+      openUpload: (channel: string) => void
+      submitUpload: () => Promise<void>
+    }
+    vm.openUpload('WECHAT')
+    vm.uploadForm.appId = 'wx-app-1'
+    vm.uploadForm.reason = '更换商户号'
+    savePaymentChannelConfig.mockResolvedValue({
+      channel: 'WECHAT', enabled: true, source: 'DB', version: 2,
+    })
+    await vm.submitUpload()
+    await flushPromises()
+
+    expect(savePaymentChannelConfig).toHaveBeenCalledWith('WECHAT',
+      expect.objectContaining({ appId: 'wx-app-1', reason: '更换商户号' }))
+    // 只写不读：提交后表单立即清空（成功失败都清），已存材料不回显
+    expect(vm.uploadForm.appId).toBe('')
+    expect(vm.uploadForm.reason).toBe('')
+    expect(getPaymentChannelRuntime).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('缺变更说明不提交：材料不离开浏览器（服务端审计要求 reason 2-200）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      uploadForm: Record<string, string>
+      openUpload: (channel: string) => void
+      submitUpload: () => Promise<void>
+    }
+    vm.openUpload('TIANQUE')
+    vm.uploadForm.orgId = '6047'
+    await vm.submitUpload()
+    expect(savePaymentChannelConfig).not.toHaveBeenCalled()
+    expect(ElMessage.warning).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('停用走 disable API（两段确认 + 审计说明）；启用走 enable API', async () => {
+    const wrapper = await mountPage()
+    confirmMock.mockResolvedValue(undefined)
+    promptMock.mockResolvedValue({ value: '渠道年检暂停' })
+    disablePaymentChannel.mockResolvedValue({
+      channel: 'WECHAT', enabled: false, source: 'DB', version: 3,
+    })
+
+    const vm = wrapper.vm as unknown as { toggle: (c: string, e: boolean) => Promise<void> }
+    await vm.toggle('WECHAT', false)
+    await flushPromises()
+    expect(disablePaymentChannel).toHaveBeenCalledWith('WECHAT', '渠道年检暂停')
+    expect(getPaymentChannelRuntime).toHaveBeenCalled()
+
+    enablePaymentChannel.mockResolvedValue({
+      channel: 'TIANQUE', enabled: true, source: 'ENV', version: 1,
+    })
+    promptMock.mockResolvedValue({ value: '恢复收款' })
+    await vm.toggle('TIANQUE', true)
+    await flushPromises()
+    expect(enablePaymentChannel).toHaveBeenCalledWith('TIANQUE', '恢复收款')
     wrapper.unmount()
   })
 

@@ -173,6 +173,7 @@ beforeEach(() => {
 })
 
 describe('运营概况页（V2）', () => {
+  // 首屏重挂载（echarts 真实渲染）在并行负载下单跑约 4.5s，贴 5s 默认上限会假红——显式放宽到 15s。
   it('首屏默认近7天：显式 from/to 优先于 rangeDays，六路队列参数逐一对齐契约', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.statsOverview).toHaveBeenCalledTimes(1)
@@ -189,7 +190,7 @@ describe('运营概况页（V2）', () => {
     expect(mockAdminApi.listErrandRescueQueue).toHaveBeenCalledWith({ limit: 5 })
     expect(wrapper.vm.queues.length).toBe(6)
     wrapper.unmount()
-  })
+  }, 15_000)
 
   it('KPI 卡渲染 totals 七项；缺省指标按未下发口径显示，不补造数字', async () => {
     const wrapper = await mountPage()

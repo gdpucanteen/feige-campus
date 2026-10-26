@@ -35,7 +35,8 @@ class JooqIdempotentCommandRepositoryTest {
             field(name("action"), String.class),
             field(name("result_id"), byte[].class),
             field(name("claimed_at"), LocalDateTime.class),
-            field(name("completed_at"), LocalDateTime.class)};
+            field(name("completed_at"), LocalDateTime.class),
+            field(name("request_fingerprint"), String.class)};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
 
@@ -52,10 +53,12 @@ class JooqIdempotentCommandRepositoryTest {
         assertThat(db.lastSql().toLowerCase(java.util.Locale.ROOT))
                 .startsWith("insert into `commerce_command_claim`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(7);
+        assertThat(bindings).hasSize(8);
         assertThat(bindings[0]).isEqualTo("account-1:secondhand.place:key-1");
         assertThat(bindings[3]).isEqualTo("secondhand.place");
         assertThat(bindings[6]).isNull();
+        // 过渡构造器不写指纹：这一列必须是 NULL，重放时才不会误判"同键不同体"
+        assertThat(bindings[7]).isNull();
     }
 
     @Test
@@ -75,7 +78,7 @@ class JooqIdempotentCommandRepositoryTest {
         PublicId resultId = PublicId.random();
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(actorId.uuid()), 1001L, "secondhand.place",
                 UuidBytes.toBytes(resultId.uuid()), LocalDateTime.ofInstant(T0, ZoneOffset.UTC),
-                LocalDateTime.ofInstant(T0.plusSeconds(5), ZoneOffset.UTC)});
+                LocalDateTime.ofInstant(T0.plusSeconds(5), ZoneOffset.UTC), "fp-abc"});
 
         Optional<IdempotentCommandRepository.Claim> found = repository.lookup("account-1:secondhand.place:key-1");
 
@@ -84,9 +87,10 @@ class JooqIdempotentCommandRepositoryTest {
         assertThat(found.get().resultId()).isEqualTo(resultId);
         assertThat(found.get().completed()).isTrue();
         assertThat(found.get().completedAt()).isEqualTo(T0.plusSeconds(5));
+        assertThat(found.get().requestFingerprint()).as("指纹必须随行读回").isEqualTo("fp-abc");
 
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(actorId.uuid()), 1001L, "secondhand.place",
-                UuidBytes.toBytes(resultId.uuid()), LocalDateTime.ofInstant(T0, ZoneOffset.UTC), null});
+                UuidBytes.toBytes(resultId.uuid()), LocalDateTime.ofInstant(T0, ZoneOffset.UTC), null, null});
         assertThat(repository.lookup("account-1:secondhand.place:key-1").orElseThrow().completed()).isFalse();
     }
 
@@ -116,5 +120,18 @@ class JooqIdempotentCommandRepositoryTest {
     private static IdempotentCommandRepository.Claim claim(Instant completedAt) {
         return new IdempotentCommandRepository.Claim("account-1:secondhand.place:key-1", PublicId.random(), 1001L,
                 "secondhand.place", PublicId.random(), T0, completedAt);
+    }
+
+    @Test
+    @DisplayName("completed() 必须保留请求指纹：结算时丢掉它，重放就无法判断同键换体")
+    void completedKeepsFingerprint() {
+        IdempotentCommandRepository.Claim claim = new IdempotentCommandRepository.Claim(
+                "account-1:secondhand.place:key-1", PublicId.random(), 1001L, "secondhand.place",
+                PublicId.random(), T0, null, "fp-keep");
+
+        assertThat(claim.completed(T0.plusSeconds(1)).requestFingerprint()).isEqualTo("fp-keep");
+        assertThat(new IdempotentCommandRepository.Claim("k", PublicId.random(), 1001L, "a",
+                PublicId.random(), T0, null, "  ").requestFingerprint()).as("空白指纹归一为 null")
+                .isNull();
     }
 }

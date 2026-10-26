@@ -40,6 +40,24 @@ public interface TopicQueryPort {
     /** 按名称取活跃话题（幂等创建后回读用）。 */
     Optional<TopicSummary> findActiveByName(long tenantId, String name);
 
+    /**
+     * 改名（2026-10-24 话题治理）：只允许改 ACTIVE 行；目标租户外/非 ACTIVE 返回 empty。
+     * 实现方负责把 uk_topic_tenant_name 撞键转成领域异常（CONFLICT），不让 SQL 异常裸穿。
+     */
+    Optional<TopicSummary> renameActive(long tenantId, PublicId topicId, String name);
+
+    /**
+     * 停用（软删除）：state 置 ARCHIVED，全部读路径立即不可见，关联 content_topic 行保留——
+     * 重新启用是 DBA 手工改回 ACTIVE（审计留痕），不是本端点的职责。
+     *
+     * <p><b>名字保留语义（2026-10-24 真库 IT 钉住）</b>：uk_topic_tenant_name 唯一键覆盖含
+     * ARCHIVED 行，停用话题的名字在本校<b>永久保留</b>——同名"重建"走幂等 false（不是复活
+     * 也不是新行）。这是安全侧取舍：避免旧 content_topic 关联复活到新话题上的歧义。
+     *
+     * @return true = 本调用完成停用；false = 话题不存在或已非 ACTIVE（幂等空操作）
+     */
+    boolean archiveActive(long tenantId, PublicId topicId);
+
     /** 话题广场/详情的最小投影。 */
     record TopicSummary(PublicId id, String name, long contentCount, Instant createdAt) {
     }

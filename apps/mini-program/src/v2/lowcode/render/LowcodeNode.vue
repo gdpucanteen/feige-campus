@@ -25,28 +25,30 @@
     <lowcode-rich-text
       v-else-if="type === 'rich-text'"
       :markdown="richTextMarkdown"
-      :font-size="numProp('fontSize')"
-      :line-height="numProp('lineHeight')"
-      :text-color="strProp('textColor')"
-      :text-align="strProp('textAlign')"
+      :font-size="numProp('fontSize') ?? styleNumProp('fontSize')"
+      :line-height="numProp('lineHeight') ?? styleNumProp('lineHeight')"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :text-align="strProp('textAlign') || styleStrProp('textAlign')"
     />
     <lowcode-image
       v-else-if="type === 'image'"
       :asset="assetProp()"
       :fit="strProp('fit') || 'cover'"
       :lazy="boolProp('lazy')"
+      :radius="styleNumProp('borderRadius')"
       :resolve-asset="resolveAsset"
       @asset-failed="reportAssetFailed"
     />
     <lowcode-icon
       v-else-if="type === 'icon'"
       :icon-key="strProp('iconKey')"
-      :size="numProp('size') || 32"
+      :size="numProp('size') || styleNumProp('fontSize') || 32"
     />
     <lowcode-badge
       v-else-if="type === 'badge'"
       :text="strProp('text')"
       :tone="strProp('tone') || 'neutral'"
+      :font-size="styleNumProp('fontSize')"
     />
     <lowcode-button
       v-else-if="type === 'button'"
@@ -54,43 +56,68 @@
       :size="strProp('size') || 'medium'"
       :tone="strProp('tone') || 'primary'"
       :disabled="boolProp('disabled')"
+      :font-size="styleNumProp('fontSize')"
+      :font-weight="styleStrProp('fontWeight')"
+      :text-color="styleStrProp('color')"
+      :text-align="styleStrProp('textAlign')"
       :action-id="buttonActionId"
       @press="onButtonPress"
     />
     <lowcode-divider
       v-else-if="type === 'divider'"
       :orientation="strProp('orientation') || 'horizontal'"
-      :color="strProp('color')"
-      :thickness="numProp('thickness')"
+      :color="strProp('color') || styleStrProp('color')"
+      :thickness="numProp('thickness') ?? styleNumProp('borderWidth')"
       :dashed="boolProp('dashed')"
       :margin="strProp('margin')"
+      :inset="boolProp('inset')"
     />
     <lowcode-spacer v-else-if="type === 'spacer'" />
     <lowcode-form-input
       v-else-if="type === 'form-input'"
+      :field-key="strProp('fieldKey')"
       :placeholder="strProp('placeholder')"
       :value="strProp('value')"
       :type="strProp('type') || 'text'"
-      :bg-color="strProp('bgColor')"
-      :radius="numProp('radius')"
-      :text-color="strProp('textColor')"
-      :height="numProp('height')"
-      :font-size="numProp('fontSize')"
-      :border-color="strProp('borderColor')"
-      :border-width="numProp('borderWidth')"
-      :text-align="strProp('textAlign')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :radius="numProp('radius') ?? styleNumProp('borderRadius')"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :height="numProp('height') ?? styleNumProp('height')"
+      :font-size="numProp('fontSize') ?? styleNumProp('fontSize')"
+      :border-color="nodeStyleColor(strProp('borderColor') || styleStrProp('borderColor'))"
+      :border-width="numProp('borderWidth') ?? styleNumProp('borderWidth')"
+      :text-align="strProp('textAlign') || styleStrProp('textAlign')"
+      @input="onFormFieldInput"
     />
     <lowcode-form-button
       v-else-if="type === 'form-button'"
       :label="strProp('label')"
-      :bg-color="strProp('bgColor')"
-      :text-color="strProp('textColor')"
-      :radius="numProp('radius')"
-      :height="numProp('height')"
-      :font-size="numProp('fontSize')"
-      :font-weight="strProp('fontWeight')"
-      :border-color="strProp('borderColor')"
-      :border-width="numProp('borderWidth')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :radius="numProp('radius') ?? styleNumProp('borderRadius')"
+      :height="numProp('height') ?? styleNumProp('height')"
+      :font-size="numProp('fontSize') ?? styleNumProp('fontSize')"
+      :font-weight="strProp('fontWeight') || styleStrProp('fontWeight')"
+      :border-color="nodeStyleColor(strProp('borderColor') || styleStrProp('borderColor'))"
+      :border-width="numProp('borderWidth') ?? styleNumProp('borderWidth')"
+    />
+    <lowcode-address-picker
+      v-else-if="type === 'address-picker'"
+      :field-key="strProp('fieldKey')"
+      :label="strProp('label')"
+      :placeholder="strProp('placeholder')"
+      :value="strProp('value')"
+      :options="addressPickerOptions"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :placeholder-color="strProp('placeholderColor')"
+      :border-color="nodeStyleColor(strProp('borderColor') || styleStrProp('borderColor'))"
+      :border-width="numProp('borderWidth') ?? styleNumProp('borderWidth')"
+      :radius="numProp('radius') ?? styleNumProp('borderRadius')"
+      :height="numProp('height') ?? styleNumProp('height')"
+      :font-size="numProp('fontSize') ?? styleNumProp('fontSize')"
+      :text-align="strProp('textAlign') || styleStrProp('textAlign')"
+      @change="(value, label) => onFormFieldChange(String(label || value))"
     />
     <lowcode-container
       v-else-if="type === 'container'"
@@ -102,6 +129,7 @@
       :border-width="numProp('borderWidth')"
       :border-color="strProp('borderColor')"
       :shadow="boolProp('shadow')"
+      :min-height="numProp('minHeight')"
     >
       <LowcodeNode
         v-for="(child, ci) in containerChildren"
@@ -116,6 +144,7 @@
         :selected-id="selectedId"
         @action="(payload) => emit('action', payload)"
         @render-issue="(payload) => emit('render-issue', payload)"
+        @form-field="(payload) => emit('form-field', payload)"
         @shell-tap="(payload) => emit('shell-tap', payload)"
         @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
         @shell-dragover="(payload) => emit('shell-dragover', payload)"
@@ -130,7 +159,7 @@
       :class="childrenLayoutClasses"
       :style="childrenLayoutStyle"
     >
-      <text v-if="type === 'card' && strProp('headerTitle')" class="lowcode-layout__title">{{ strProp('headerTitle') }}</text>
+      <text v-if="type === 'card' && strProp('headerTitle')" class="lowcode-layout__title" :style="layoutTitleStrongStyle">{{ strProp('headerTitle') }}</text>
       <!-- 选项卡页头：条目来自 props.items，激活页为本地 UI 态；子节点即当前激活页内容 -->
       <view v-if="type === 'tabs'" class="lowcode-tabs__bar">
         <text
@@ -138,13 +167,14 @@
           :key="String(item.key ?? '')"
           class="lowcode-tabs__item"
           :class="{ 'is-active': String(item.key ?? '') === tabActiveKey }"
+          :style="String(item.key ?? '') === tabActiveKey ? tabsActiveItemStyle : tabsItemStyle"
           @tap.stop="tabActiveKeyDraft = String(item.key ?? '')"
         >{{ String(item.label ?? item.key ?? '') }}</text>
       </view>
       <!-- 折叠面板头：点击切换展开/收起（本地 UI 态，defaultOpen 给初值） -->
       <view v-if="type === 'collapse'" class="lowcode-collapse__head" @tap.stop="collapseOpen = !collapseOpen">
-        <text class="lowcode-collapse__title">{{ strProp('title') }}</text>
-        <text class="lowcode-collapse__state">{{ collapseOpen ? t('mini.lowcode.collapseOpen') : t('mini.lowcode.collapseClose') }}</text>
+        <text class="lowcode-collapse__title" :style="collapseTitleStyle">{{ strProp('title') }}</text>
+        <text class="lowcode-collapse__state" :style="collapseStateStyle">{{ collapseOpen ? t('mini.lowcode.collapseOpen') : t('mini.lowcode.collapseClose') }}</text>
       </view>
       <!-- 折叠体单独包一层（收起即不渲染）；其余布局子节点直接平铺——网格的格子必须是网格元素的直接子元素 -->
       <view v-if="type === 'collapse' && collapseOpen" class="lowcode-collapse__body">
@@ -161,6 +191,7 @@
           :selected-id="selectedId"
           @action="(payload) => emit('action', payload)"
           @render-issue="(payload) => emit('render-issue', payload)"
+          @form-field="(payload) => emit('form-field', payload)"
           @shell-tap="(payload) => emit('shell-tap', payload)"
           @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
           @shell-dragover="(payload) => emit('shell-dragover', payload)"
@@ -182,6 +213,7 @@
           :selected-id="selectedId"
           @action="(payload) => emit('action', payload)"
           @render-issue="(payload) => emit('render-issue', payload)"
+          @form-field="(payload) => emit('form-field', payload)"
           @shell-tap="(payload) => emit('shell-tap', payload)"
           @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
           @shell-dragover="(payload) => emit('shell-dragover', payload)"
@@ -194,7 +226,7 @@
       v-else-if="type === 'swiper-banner'"
       :autoplay="boolProp('autoplay')"
       :interval-ms="numProp('intervalMs')"
-      :height="numProp('height')"
+      :height="numProp('height') ?? styleNumProp('height')"
       :slides="swiperSlides"
       :resolve-asset="resolveAsset"
       @asset-failed="reportAssetFailed"
@@ -203,14 +235,14 @@
     <lowcode-page-header
       v-else-if="type === 'page-header'"
       :title="strProp('title')"
-      :title-color="strProp('titleColor')"
-      :title-size="numProp('titleSize')"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :title-size="numProp('titleSize') ?? styleNumProp('fontSize')"
       :show-back="boolPropOn('showBack')"
       :back-icon="strProp('backIcon')"
       :right-text="strProp('rightText')"
       :right-icon="strProp('rightIcon')"
-      :bg-color="strProp('bgColor')"
-      :height="numProp('height')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :height="numProp('height') ?? styleNumProp('height')"
       :show-border="boolPropOn('showBorder')"
       @back="onShellZoneTap"
       @right-tap="onShellZoneTap"
@@ -218,15 +250,15 @@
     <lowcode-page-footer
       v-else-if="type === 'page-footer'"
       :buttons="footerButtons"
-      :bg-color="strProp('bgColor')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
       :show-safe-area="boolPropOn('showSafeArea')"
       @press="onButtonPress"
     />
     <lowcode-banner-carousel
       v-else-if="type === 'banner-carousel'"
       :images="bannerImages"
-      :height="numProp('height')"
-      :radius="numProp('radius')"
+      :height="numProp('height') ?? styleNumProp('height')"
+      :radius="numProp('radius') ?? styleNumProp('borderRadius')"
       :auto-play="boolPropOn('autoPlay')"
       :interval="numProp('interval')"
       :show-dots="boolPropOn('showDots')"
@@ -236,8 +268,8 @@
       v-else-if="type === 'quick-entry-grid'"
       :entries="quickEntries"
       :columns="numProp('columns')"
-      :icon-size="numProp('iconSize')"
-      :bg-color="strProp('bgColor')"
+      :icon-size="numProp('iconSize') ?? styleNumProp('fontSize')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
       @tap="onShellZoneTap"
     />
     <lowcode-operation-slot
@@ -263,6 +295,19 @@
       :item-layout="dataListLayout"
       :show-divider="boolProp('showDivider')"
       :items="dataListItems"
+      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :title-weight="nodeStyleWeight(numProp('titleWeight') ?? styleNumProp('fontWeight'))"
+      :description-size="nodeStyleFontSize(numProp('descriptionSize'))"
+      :description-color="nodeStyleColor(strProp('descriptionColor'))"
+      :price-size="nodeStyleFontSize(numProp('priceSize') ?? styleNumProp('fontSize'))"
+      :price-color="nodeStyleColor(strProp('priceColor') || styleStrProp('color'))"
+      :price-weight="nodeStyleWeight(numProp('priceWeight') ?? styleNumProp('fontWeight'))"
+      :status-size="nodeStyleFontSize(numProp('statusSize'))"
+      :status-color="nodeStyleColor(strProp('statusColor'))"
+      :card-radius="numProp('cardRadius')"
+      :card-padding="numProp('cardPadding')"
+      :card-background="nodeStyleColor(strProp('cardBackground'))"
     />
     <lowcode-data-card
       v-else-if="type === 'data-card'"
@@ -270,15 +315,15 @@
       :data="dataCardData"
     />
     <view v-else-if="type === 'empty-state'" class="lowcode-state lowcode-state--empty">
-      <text class="lowcode-state__title">{{ strProp('title') }}</text>
-      <text v-if="strProp('description')" class="lowcode-state__description">{{ strProp('description') }}</text>
+      <text class="lowcode-state__title" :style="stateTitleStyle">{{ strProp('title') }}</text>
+      <text v-if="strProp('description')" class="lowcode-state__description" :style="stateDescriptionStyle">{{ strProp('description') }}</text>
     </view>
-    <view v-else-if="type === 'loading-state'" class="lowcode-state lowcode-state--loading"><text>{{ strProp('text') || t('mini.common.loading') }}</text></view>
-    <view v-else-if="type === 'error-state'" class="lowcode-state lowcode-state--error">
+    <view v-else-if="type === 'loading-state'" class="lowcode-state lowcode-state--loading" :style="stateDescriptionStyle"><text>{{ strProp('text') || t('mini.common.loading') }}</text></view>
+    <view v-else-if="type === 'error-state'" class="lowcode-state lowcode-state--error" :style="stateDescriptionStyle">
       <text>{{ strProp('title') }}</text><text v-if="boolProp('retryable')">{{ t('mini.lowcode.clickRetry') }}</text>
     </view>
-    <view v-else-if="type === 'load-more'" class="lowcode-load-more"><text>{{ strProp('state') === 'exhausted' ? (strProp('exhaustedText') || t('mini.common.noMore')) : (strProp('text') || t('mini.common.loadMore')) }}</text></view>
-    <view v-else-if="type === 'activity-entry'" class="lowcode-business-entry">
+    <view v-else-if="type === 'load-more'" class="lowcode-load-more" :style="loadMoreStyle"><text>{{ strProp('state') === 'exhausted' ? (strProp('exhaustedText') || t('mini.common.noMore')) : (strProp('text') || t('mini.common.loadMore')) }}</text></view>
+    <view v-else-if="type === 'activity-entry'" class="lowcode-business-entry" @tap="onActivityEntryTap">
       <lowcode-image v-if="strProp('coverAssetId')" :asset="{ assetId: strProp('coverAssetId') }" fit="cover" :resolve-asset="resolveAsset" @asset-failed="reportAssetFailed" />
       <text class="lowcode-business-entry__title">{{ strProp('title') || t('mini.lowcode.activityEntry') }}</text>
     </view>
@@ -292,11 +337,16 @@
       variant="login"
       :label="t('mini.lowcode.loginGateLabel')"
       :hint="strProp('hint')"
+      :action-key="strProp('gateActionKey')"
+      @press="onEntryPress"
     />
     <lowcode-controlled-entry
       v-else-if="type === 'signup-entry'"
       variant="signup"
       :label="strProp('label')"
+      :action-key="strProp('signupActionKey')"
+      :require-verified="boolProp('requireVerified')"
+      @press="onEntryPress"
     />
     <lowcode-product-info
       v-else-if="type === 'product-info'"
@@ -304,6 +354,8 @@
       :selling-points="stringArrayProp('sellingPoints')"
       :show-selling-points="boolProp('showSellingPoints')"
       :title-lines="numProp('titleLines')"
+      :title-size="numProp('titleSize') ?? styleNumProp('fontSize')"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
     />
     <lowcode-product-gallery
       v-else-if="type === 'product-gallery'"
@@ -317,10 +369,12 @@
       v-else-if="type === 'product-purchase-entry'"
       variant="purchase"
       :label="strProp('label')"
+      :action-key="strProp('purchaseActionKey')"
+      @press="onEntryPress"
     />
     <view v-else-if="type === 'native-order-status'" class="lowcode-order-status">
       <text class="lowcode-order-status__label">{{ strProp('statusLabel') || t('mini.lowcode.orderStatusLabel') }}</text>
-      <text v-for="(item, index) in orderTimeline" :key="String(item.id ?? index)" class="lowcode-order-status__item">{{ String(item.label ?? item.status ?? '') }}</text>
+      <text v-if="boolProp('showTimeline')" v-for="(item, index) in orderTimeline" :key="String(item.id ?? index)" class="lowcode-order-status__item">{{ String(item.label ?? item.status ?? '') }}</text>
     </view>
     <!-- 业务展示族：帖子卡片/订单卡片/用户卡片/话题标签/统计行/价格标签/状态胶囊 -->
     <lowcode-post-card
@@ -334,11 +388,11 @@
       :comment-count="numProp('commentCount') ?? 0"
       :avatar-size="numProp('avatarSize')"
       :avatar-radius="numProp('avatarRadius')"
-      :name-size="numProp('nameSize')"
-      :name-color="strProp('nameColor')"
-      :content-size="numProp('contentSize')"
-      :content-line-height="numProp('contentLineHeight')"
-      :content-color="strProp('contentColor')"
+      :name-size="numProp('nameSize') ?? styleNumProp('fontSize')"
+      :name-color="nodeStyleColor(strProp('nameColor') || styleStrProp('color'))"
+      :content-size="numProp('contentSize') ?? styleNumProp('fontSize')"
+      :content-line-height="numProp('contentLineHeight') ?? styleNumProp('lineHeight')"
+      :content-color="nodeStyleColor(strProp('contentColor') || styleStrProp('color'))"
       :image-radius="numProp('imageRadius')"
       :bg-color="strProp('bgColor')"
       :padding="numProp('padding')"
@@ -350,11 +404,11 @@
       :status="strProp('status')"
       :product-title="strProp('productTitle')"
       :price="numProp('price') ?? 0"
-      :status-color="strProp('statusColor')"
+      :status-color="nodeStyleColor(strProp('statusColor'))"
       :status-bg-color="strProp('statusBgColor')"
       :status-radius="numProp('statusRadius')"
-      :price-color="strProp('priceColor')"
-      :price-size="numProp('priceSize')"
+      :price-color="nodeStyleColor(strProp('priceColor') || styleStrProp('color'))"
+      :price-size="numProp('priceSize') ?? styleNumProp('fontSize')"
       :bg-color="strProp('bgColor')"
       :padding="numProp('padding')"
       @tap="onShellZoneTap"
@@ -368,8 +422,8 @@
       :follow-status="strProp('followStatus')"
       :avatar-size="numProp('avatarSize')"
       :avatar-border="strProp('avatarBorder')"
-      :name-size="numProp('nameSize')"
-      :name-color="strProp('nameColor')"
+      :name-size="numProp('nameSize') ?? styleNumProp('fontSize')"
+      :name-color="nodeStyleColor(strProp('nameColor') || styleStrProp('color'))"
       :bio-color="strProp('bioColor')"
       :bio-size="numProp('bioSize')"
       :button-bg-color="strProp('buttonBgColor')"
@@ -384,19 +438,19 @@
       :name="strProp('name')"
       :count="numProp('count')"
       :bg-color="strProp('bgColor')"
-      :text-color="strProp('textColor')"
       :radius="numProp('radius')"
       :padding="numProp('padding')"
-      :font-size="numProp('fontSize')"
+      :font-size="numProp('fontSize') ?? styleNumProp('fontSize')"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
       @tap="onShellZoneTap"
     />
     <lowcode-stats-row
       v-else-if="type === 'stats-row'"
       :stats="statsRowData"
       :layout="strProp('layout') || 'horizontal'"
-      :value-size="numProp('valueSize')"
-      :value-color="strProp('valueColor')"
-      :value-weight="numProp('valueWeight')"
+      :value-size="numProp('valueSize') ?? styleNumProp('fontSize')"
+      :value-color="nodeStyleColor(strProp('valueColor') || styleStrProp('color'))"
+      :value-weight="numProp('valueWeight') ?? styleNumProp('fontWeight')"
       :label-color="strProp('labelColor')"
       :label-size="numProp('labelSize')"
       :bg-color="strProp('bgColor')"
@@ -407,9 +461,9 @@
       :price="numProp('price') ?? 0"
       :original-price="numProp('originalPrice')"
       :unit="strProp('unit')"
-      :price-color="strProp('priceColor')"
-      :price-size="numProp('priceSize')"
-      :price-weight="numProp('priceWeight')"
+      :price-size="numProp('priceSize') ?? styleNumProp('fontSize')"
+      :price-color="nodeStyleColor(strProp('priceColor') || styleStrProp('color'))"
+      :price-weight="numProp('priceWeight') ?? styleNumProp('fontWeight')"
       :original-price-color="strProp('originalPriceColor')"
       :bg-color="strProp('bgColor')"
       :radius="numProp('radius')"
@@ -419,9 +473,9 @@
       :text="strProp('text')"
       :tone="strProp('tone') || 'neutral'"
       :bg-color="strProp('bgColor')"
-      :text-color="strProp('textColor')"
       :radius="numProp('radius')"
-      :font-size="numProp('fontSize')"
+      :font-size="numProp('fontSize') ?? styleNumProp('fontSize')"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
       :padding="numProp('padding')"
     />
     <span
@@ -442,9 +496,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, type CSSProperties } from 'vue'
 import type { components } from '@api-schema'
 import { computeNodeView } from './node-view'
+import { resolveTokenValue } from './tokens'
 import type { LowcodeThemeTokens } from './tokens'
 import LowcodeText from './components/LowcodeText.vue'
 import LowcodeRichText from './components/LowcodeRichText.vue'
@@ -477,6 +532,7 @@ import LowcodeStatusPill from './components/LowcodeStatusPill.vue'
 import LowcodeContainer from './components/LowcodeContainer.vue'
 import LowcodeFormInput from './components/LowcodeFormInput.vue'
 import LowcodeFormButton from './components/LowcodeFormButton.vue'
+import LowcodeAddressPicker, { type AddressOption } from './components/LowcodeAddressPicker.vue'
 import { useMiniI18n } from '../../i18n'
 
 const { t } = useMiniI18n()
@@ -510,6 +566,7 @@ const emit = defineEmits<{
   (e: 'shell-drop', payload: { nodeId: string; parentNodeId: string | null; targetParentId: string; beforeNodeId: string | null }): void
   (e: 'shell-resize', payload: { nodeId: string; width: string | null; height: string | null }): void
   (e: 'shell-absolute-move', payload: { nodeId: string; left: string | null; top: string | null }): void
+  (e: 'form-field', payload: { nodeId: string; key: string; value: string }): void
 }>()
 
 const type = computed(() => String(props.node.componentType))
@@ -779,6 +836,22 @@ function strProp(key: string): string {
   const value = propOf(key)
   return typeof value === 'string' ? value : ''
 }
+
+/**
+ * 表单字段收集：fieldKey 在节点 props 上声明（模板/编辑器均通过 fieldKey 建立
+ * 提交映射），输入/选择变化时上抛 form-field，由宿主写入页面级 formState。
+ * 未声明 fieldKey 的输入框不参与收集，行为与先前一致（纯展示输入）。
+ */
+function onFormFieldInput(value: string): void {
+  const key = strProp('fieldKey')
+  if (!key) return
+  emit('form-field', { nodeId: nodeId.value, key, value })
+}
+function onFormFieldChange(value: string): void {
+  const key = strProp('fieldKey')
+  if (!key) return
+  emit('form-field', { nodeId: nodeId.value, key, value })
+}
 function numProp(key: string): number | undefined {
   const value = propOf(key)
   return typeof value === 'number' ? value : undefined
@@ -786,6 +859,29 @@ function numProp(key: string): number | undefined {
 function boolProp(key: string): boolean {
   return propOf(key) === true
 }
+/**
+ * 节点级样式读取：编辑器把字号/字重/颜色/对齐写在 node.style 上。
+ * 组件若内部 class 固定了这些值，编辑器改了看不见——这里统一取出，
+ * 由组件以行内样式覆盖（行内 > class），保证 styleSchema 里声明的字段
+ * 在运行时全部真实生效（此前 button 的 color/fontSize 是"假能力"）。
+ */
+function styleNumProp(key: string): number | undefined {
+  const style = (props.node.style as Record<string, unknown> | undefined) ?? {}
+  const value = style[key]
+  return typeof value === 'number' ? value : undefined
+}
+function styleStrProp(key: string): string | undefined {
+  const style = (props.node.style as Record<string, unknown> | undefined) ?? {}
+  const value = style[key]
+  return typeof value === 'string' ? value : undefined
+}
+/** 地址选择器选项：schema 数组 → 归一化后的 {value,label} 列表。 */
+const addressPickerOptions = computed<AddressOption[]>(() =>
+  arrayProp('options')
+    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
+    .map((v) => ({ value: String(v.value ?? ''), label: String(v.label ?? '') }))
+    .filter((o) => o.label.length > 0),
+)
 /** 布尔 props：未配置时回退 true（页面壳开关类：返回/分隔线/安全区/自动播放/指示点默认开）。 */
 function boolPropOn(key: string): boolean {
   const value = propOf(key)
@@ -853,6 +949,50 @@ const statsRowData = computed<{ value: string; label: string }[]>(() =>
       label: typeof v.label === 'string' ? v.label : String(v.label ?? ''),
     })))
 
+// ---------- 布局壳/状态组件节点级样式（编辑器写在 node.style 的字号/颜色/字重，行内覆盖 class 固定值） ----------
+type InlineTextStyle = CSSProperties
+/** 字号统一 calc(Nrpx * var(--feige-font-scale,1))，与 normalize-style 同口径（全局字体缩放必须跟随）。 */
+function nodeStyleFontSize(raw: unknown, fallbackRpx?: number): string | undefined {
+  const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? parseFloat(raw) : NaN
+  if (Number.isFinite(num) && num > 0) return `calc(${num}rpx * var(--feige-font-scale, 1))`
+  if (fallbackRpx !== undefined) return `calc(${fallbackRpx}rpx * var(--feige-font-scale, 1))`
+  return undefined
+}
+/** 颜色走主题 token 解析（token:xxx → 实际色值），与 normalize-style 同源；解析失败丢弃。 */
+function nodeStyleColor(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const resolved = resolveTokenValue(raw, props.theme)
+  return resolved.issue !== undefined ? undefined : resolved.value
+}
+function nodeStyleWeight(raw: unknown): string | undefined {
+  const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? parseFloat(raw) : NaN
+  return Number.isFinite(num) && num >= 400 && num <= 900 ? String(num) : undefined
+}
+const layoutTitleStyle = computed<InlineTextStyle>(() => {
+  const style = (props.node.style as Record<string, unknown> | undefined) ?? {}
+  const out: InlineTextStyle = {}
+  const size = nodeStyleFontSize(style.fontSize)
+  if (size) out.fontSize = size
+  const color = nodeStyleColor(typeof style.color === 'string' ? style.color : undefined)
+  if (color) out.color = color
+  const weight = nodeStyleWeight(style.fontWeight)
+  if (weight) out.fontWeight = weight
+  return out
+})
+const layoutTitleStrongStyle = computed<InlineTextStyle>(() => ({ ...layoutTitleStyle.value, ...(layoutTitleStyle.value.fontWeight ? {} : { fontWeight: '600' }) }))
+const tabsItemStyle = computed<InlineTextStyle>(() => ({ ...layoutTitleStyle.value, color: undefined }))
+const tabsActiveItemStyle = computed<InlineTextStyle>(() => ({
+  ...layoutTitleStyle.value,
+  color: layoutTitleStyle.value.color ?? '#1677ff',
+  fontWeight: layoutTitleStyle.value.fontWeight ?? '600',
+}))
+const collapseTitleStyle = computed<InlineTextStyle>(() => layoutTitleStrongStyle.value)
+const collapseStateStyle = computed<InlineTextStyle>(() => layoutTitleStyle.value)
+const stateTitleStyle = computed<InlineTextStyle>(() => layoutTitleStrongStyle.value)
+const stateDescriptionStyle = computed<InlineTextStyle>(() => layoutTitleStyle.value)
+const loadMoreStyle = computed<InlineTextStyle>(() => layoutTitleStyle.value)
+
+
 function fire(actionId: string | undefined, event: 'tap' | 'long-press'): void {
   if (!actionId) return
   if (!view.value.manifest?.eventSchema.some((item) => item.event === event)) return
@@ -863,6 +1003,16 @@ function onRootLongPress(): void { fire(view.value.rootLongPressActionId, 'long-
 function onButtonPress(actionId: string): void { fire(actionId, 'tap') }
 /** 页面壳族交互区（返回/右侧区/轮播/入口/运营位/公告条）点击：统一走 node 级 tap action。 */
 function onShellZoneTap(): void { fire(view.value.rootTapActionId, 'tap') }
+
+/** 受控入口点击：事件系统 tap actionId 优先，否则回退组件预设 actionKey（页面动作表存在对应 id 时执行）。 */
+function onEntryPress(actionKey: string | undefined): void {
+  fire(view.value.rootTapActionId ?? actionKey, 'tap')
+}
+
+/** 活动入口点击：entryActionKey 预设动作（事件系统 tap 优先）。 */
+function onActivityEntryTap(): void {
+  fire(view.value.rootTapActionId ?? strProp('entryActionKey'), 'tap')
+}
 function reportAssetFailed(message: string): void {
   emit('render-issue', { nodeId: nodeId.value, kind: 'asset', message })
 }

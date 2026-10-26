@@ -119,7 +119,21 @@ public class PaymentApplicationService {
             String bizType,
             PublicId bizId,
             IdempotencyKey idempotencyKey,
-            String traceId) {
+            String traceId,
+            String payerChannelId) {
+
+        /**
+         * 无渠道付款人形态（{@code payerChannelId=null}）：余额/线下语义与既有测试世界使用；
+         * 生产渠道入口（充值/二手/跑腿/会员）一律走十二参构造显式传入 openid，
+         * 缺值由渠道网关在下单时以 CAPABILITY_NOT_CONFIGURED 拒绝。
+         */
+        public CreatePaymentCommand(long tenantId, PublicId userId, PublicId walletAccountId,
+                                    PublicId payeeAccountId, String merchantId, PaymentChannel channel,
+                                    Money amount, String bizType, PublicId bizId,
+                                    IdempotencyKey idempotencyKey, String traceId) {
+            this(tenantId, userId, walletAccountId, payeeAccountId, merchantId, channel, amount, bizType, bizId,
+                    idempotencyKey, traceId, null);
+        }
 
         public CreatePaymentCommand {
             Objects.requireNonNull(userId, "userId");
@@ -147,7 +161,8 @@ public class PaymentApplicationService {
             // IDEMPOTENT_KEY_REUSED 而不是重放首次结果；V2 无生产流量，不做兼容分支。
             return String.join("|", String.valueOf(tenantId), walletAccountId.value(), payeeAccountId.value(),
                     String.valueOf(merchantId), channel.name(), amount.currency() + ':' + amount.minor(),
-                    String.valueOf(bizType), bizId == null ? "" : bizId.value());
+                    String.valueOf(bizType), bizId == null ? "" : bizId.value(),
+                    payerChannelId == null ? "" : payerChannelId);
         }
     }
 
@@ -251,7 +266,7 @@ public class PaymentApplicationService {
         PaymentOrder order = PaymentOrder.create(ids.next(), command.tenantId(), command.userId(),
                 command.walletAccountId(), command.payeeAccountId(), command.merchantId(), command.channel(),
                 command.amount(), policy.paymentOrderTtl(), now, command.traceId(),
-                command.bizType(), command.bizId());
+                command.bizType(), command.bizId(), command.payerChannelId());
         try {
             orders.insert(order);
         } catch (V2Exception ex) {
@@ -614,8 +629,14 @@ public class PaymentApplicationService {
     /** 收款入账：借平台备付金，贷入账账户（钱包或担保户）；两者都是"余额增加"方向的腿。 */
     private LedgerApplicationService.PostResult postCaptureFact(PaymentOrder order, Instant now) {
         LedgerAccount payee = ledger.account(order.payeeAccountId());
-        LedgerAccount cash = ledger.platformAccount(order.tenantId(), LedgerAccountType.USER_WALLET,
-                AccountNature.ASSET);
+        // 平台现金户按"缺才开"解析：空库首笔 capture 必须自我完备，不能要求运维预置。
+        // 账户按 (tenant, kind, currency) 定位；V103 的唯一键与读取谓词同源，跨校不会串户。
+        LedgerAccount cash = ledger.findPlatformAccount(order.tenantId(), LedgerAccountType.USER_WALLET,
+                        AccountNature.ASSET)
+                .filter(account -> order.amount().currency().equals(account.currency()))
+                .orElseGet(() -> ledger.openAccount(LedgerAccount.openPlatformAccount(ids.next(),
+                        order.tenantId(), LedgerAccountType.USER_WALLET, AccountNature.ASSET,
+                        order.amount().currency())));
         payee.requireCurrency(order.amount().currency());
         cash.requireCurrency(order.amount().currency());
         List<LedgerLeg> legs = new ArrayList<>(2);

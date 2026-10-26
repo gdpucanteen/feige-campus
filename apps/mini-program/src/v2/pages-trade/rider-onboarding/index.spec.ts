@@ -29,6 +29,8 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     submitMyRiderEligibility: vi.fn(),
     submitMyRiderTrainingExam: vi.fn(),
     updateMyRiderProfile: vi.fn(),
+    // 收益看板（P1 尽力而为旁路）：页面 onMounted 会调一次，失败静默隐藏该卡
+    getMyRiderEarnings: vi.fn().mockRejectedValue(new Error('earnings-not-configured')),
   },
   mediaApi: {
     uploadMediaFile: vi.fn(),

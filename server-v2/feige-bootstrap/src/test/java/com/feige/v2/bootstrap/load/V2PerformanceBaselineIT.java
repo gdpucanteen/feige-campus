@@ -84,7 +84,7 @@ class V2PerformanceBaselineIT extends V2EndToEndFixture {
                 iteration -> author.get("/api/v2/contents?limit=20").status()));
 
         // 充值是"订单 + 两张任务 + 幂等占有/完成 + 审计"的多写事务，单列一条
-        Session payer = registerAndLogin(SCHOOL_A);
+        Session payer = registerAndLoginWithWechatPayer(SCHOOL_A);
         report(harness.run("POST /wallet/top-up", 1, 60,
                 iteration -> post("/api/v2/wallet/top-up", payer.accessToken, newKey("perf"), body()
                         .put("amountMinor", 1_000 + iteration)

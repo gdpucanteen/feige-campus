@@ -46,6 +46,9 @@ const { taro, identity, contentApi, tradeApi } = vi.hoisted(() => ({
   },
   tradeApi: {
     listUserListings: vi.fn(),
+    // 好评率外显（GET /users/{id}/rating）：默认空态，页面 totalCount=0 显示"暂无评价"
+    getUserRating: vi.fn((): Promise<{ positiveCount: number; totalCount: number; rate: number; rating: string }> =>
+      Promise.resolve({ positiveCount: 0, totalCount: 0, rate: 0, rating: '暂无评价' })),
   },
 }))
 
@@ -424,7 +427,8 @@ describe('v2 用户主页 · 在售橱窗（#3）', () => {
     const wrapper = await mountPage()
     await flushPromises()
     const counts = wrapper.findAll('.v2-user__count')
-    expect(counts.length).toBe(2)
+    // counts[0]=关注 counts[1]=粉丝 counts[2]=好评率行（只读展示，不跳 follows）
+    expect(counts.length).toBe(3)
     await counts[0]!.trigger('tap')
     await counts[1]!.trigger('tap')
     expect(taro.navigateTo).toHaveBeenCalledWith({

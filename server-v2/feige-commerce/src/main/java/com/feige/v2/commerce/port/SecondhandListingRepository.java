@@ -68,21 +68,30 @@ public interface SecondhandListingRepository {
      * {@code conditionLevel} 精确匹配，价格是闭区间。min > max 在构造期即拒绝：
      * 一个空集语义的区间要么 400 要么返回空页，静默吞掉区间只会让调用方把"筛选无结果"
      * 当成"库里没货"。
+     *
+     * <p>{@code sort}（P1）默认 {@link Sort#LATEST}（UUIDv7 时间倒序，历史游标即资源 ID）；
+     * 价格/好评排序走 (排序键, id) 复合键游标，游标编码随排序方式变化，调用方不得跨排序方式混用游标。
      */
     record ListingFilter(String keyword, String category, SecondhandListing.ConditionLevel conditionLevel,
-                         Long minPriceMinor, Long maxPriceMinor) {
+                         Long minPriceMinor, Long maxPriceMinor, Sort sort) {
 
         public ListingFilter {
             if (minPriceMinor != null && maxPriceMinor != null && minPriceMinor > maxPriceMinor) {
                 throw ErrorCode.VALIDATION_FAILED.of("价格区间非法：下限 " + minPriceMinor + " 大于上限 "
                         + maxPriceMinor);
             }
+            sort = sort == null ? Sort.LATEST : sort;
         }
 
         public boolean isEmpty() {
             return keyword == null && category == null && conditionLevel == null
-                    && minPriceMinor == null && maxPriceMinor == null;
+                    && minPriceMinor == null && maxPriceMinor == null && sort == Sort.LATEST;
         }
+    }
+
+    /** 浏览列表排序口径（P1）。LATEST 为历史默认，其余三种启用复合键集游标。 */
+    enum Sort {
+        LATEST, PRICE_ASC, PRICE_DESC, RATING_DESC
     }
 
     /**
@@ -102,6 +111,16 @@ public interface SecondhandListingRepository {
      * description 密文按同一 AES-GCM 组件重加密（AAD 绑商品 ID，与 insert 同路径）。
      */
     boolean updateFields(SecondhandListing next, SecondhandListing.State expectedState, long expectVersion);
+
+    /**
+     * 软删（P2-4）：REMOVED 商品的删除出口——只写 {@code deleted_at}，不改 state。
+     *
+     * <p>条件谓词与 CAS 同规约：{@code id + tenant + state=REMOVED + version + deleted_at IS NULL}，
+     * 影响行数 0 = 并发已被别人推进（重复删除/状态被改），由应用层翻译成 409。
+     * 删除后所有读路径的 {@code deleted_at IS NULL} 固定过滤自动生效，商品从"我发布的"等全部视图消失。
+     */
+    boolean softDelete(PublicId listingId, long tenantId, SecondhandListing.State expectedState,
+                       long expectVersion, java.time.Instant at);
 
     /**
      * 想要计数批量（列表页 wantCount 的 N+1 收口）：一条 GROUP BY，

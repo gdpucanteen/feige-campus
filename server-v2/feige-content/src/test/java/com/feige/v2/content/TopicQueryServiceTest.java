@@ -94,6 +94,18 @@ class TopicQueryServiceTest {
                 return List.of();
             }
 
+            /** 编译补齐（在途工作树新增的端口方法）：本测试不消费改名语义，恒 empty。 */
+            @Override
+            public Optional<TopicSummary> renameActive(long tenantId, PublicId topicId, String name) {
+                return Optional.empty();
+            }
+
+            /** 编译补齐（在途工作树新增的端口方法）：本测试不消费归档语义，恒 false。 */
+            @Override
+            public boolean archiveActive(long tenantId, PublicId topicId) {
+                return false;
+            }
+
             @Override
             public boolean createIfActiveAbsent(long tenantId, String name) {
                 return true;
@@ -136,6 +148,18 @@ class TopicQueryServiceTest {
             @Override
             public List<TopicSummary> findActiveByIds(long tenantId, java.util.Collection<PublicId> topicIds) {
                 return topicIds.contains(TOPIC) ? List.of(summary("校园树洞")) : List.of();
+            }
+
+            /** 编译补齐（在途工作树新增的端口方法）：本测试不消费改名语义，恒 empty。 */
+            @Override
+            public Optional<TopicSummary> renameActive(long tenantId, PublicId topicId, String name) {
+                return Optional.empty();
+            }
+
+            /** 编译补齐（在途工作树新增的端口方法）：本测试不消费归档语义，恒 false。 */
+            @Override
+            public boolean archiveActive(long tenantId, PublicId topicId) {
+                return false;
             }
 
             @Override

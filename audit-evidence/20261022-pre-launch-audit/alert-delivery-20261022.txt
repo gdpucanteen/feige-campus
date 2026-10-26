@@ -1,0 +1,13 @@
+✓ Alertmanager v0.27.0（compose 里同一个镜像 tag）装载仓里那份配置后 /-/ready 通过
+✓ /api/v2/receivers = ["v2-critical","v2-default"]｜仓里声明的 = ["v2-critical","v2-default"]
+✓ 在跑的配置里确实带着那条抑制规则（config.original 已补全默认值，比原文没有意义：实测 webhook url 被显示成 <secret>）
+  … 轮询等投递（critical 子路由 group_wait 10s / 默认路由 30s；不写死 sleep，否则一次 CI 慢就把这条判据晃成假红）
+✓ 替身桥接收到 2 次 webhook（耗时 31s；收到 0 次就是"投递面断了"，这条判据必须能红）
+✓ critical → /dingtalk/critical 1 次｜warning → /dingtalk/default 1 次
+✓ payload.receiver = v2-critical
+✓ R12 那条 runbook_url 跟着告警走到了出口：docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook
+  注：payload 里没有 external_labels（stack 那一格）——本脚本直接 POST 给 Alertmanager，不经 Prometheus，而 external_labels 是 Prometheus 侧附上的。那一档仍未证。
+✓ 抑制之前那条 warning 的 state = active
+✓ readiness 告警活跃后，一条与后端可达性无关的 warning 变成 state=suppressed（inhibitedBy 1 条）⇒ §8 那句"equal: [] 抑制所有 warning"是实测，不是推断
+✓ 同一条 critical 没被抑制（state=active）——target_matchers 只圈 warning
+✓ 清场：残留容器 0 个、网络 0 个

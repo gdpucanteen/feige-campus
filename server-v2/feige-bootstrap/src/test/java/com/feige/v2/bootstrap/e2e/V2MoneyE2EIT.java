@@ -41,7 +41,7 @@ class V2MoneyE2EIT extends V2EndToEndFixture {
     @Test
     @DisplayName("钱包未开户时 GET /wallet 是 404：读路径不开户，开户只发生在真实资金动作上")
     void walletIsHonestAboutNoAccount() {
-        Session session = registerAndLogin(SCHOOL_A);
+        Session session = registerAndLoginWithWechatPayer(SCHOOL_A);
         Response response = session.get("/api/v2/wallet");
         assertThat(response.status()).as("没有落账事实就不假装有一个零余额钱包").isEqualTo(404);
         assertThat(response.code()).isEqualTo("RESOURCE_NOT_FOUND");
@@ -50,7 +50,7 @@ class V2MoneyE2EIT extends V2EndToEndFixture {
     @Test
     @DisplayName("充值 201：订单落库、出生即排两张任务、详情回读带 bizType/bizId")
     void topUpCreatesPaymentAndTwoDurableJobs() {
-        Session session = registerAndLogin(SCHOOL_A);
+        Session session = registerAndLoginWithWechatPayer(SCHOOL_A);
         String key = newKey("topup");
         JsonNode command = body().put("amountMinor", 5_000).put("currency", "CNY").put("channel", "WECHAT");
 
@@ -91,7 +91,7 @@ class V2MoneyE2EIT extends V2EndToEndFixture {
     @Test
     @DisplayName("同一把幂等键重放回同一订单；换金额复用同一把键判 409")
     void idempotencyKeyIsReplayedAndGuarded() {
-        Session session = registerAndLogin(SCHOOL_A);
+        Session session = registerAndLoginWithWechatPayer(SCHOOL_A);
         String key = newKey("topup");
         Response first = post("/api/v2/wallet/top-up", session.accessToken, key,
                 body().put("amountMinor", 1_200).put("currency", "CNY").put("channel", "WECHAT"));
@@ -115,7 +115,7 @@ class V2MoneyE2EIT extends V2EndToEndFixture {
     @Test
     @DisplayName("缺 Idempotency-Key 的写请求 400：资金动作不允许无键重试")
     void topUpRequiresIdempotencyKey() {
-        Session session = registerAndLogin(SCHOOL_A);
+        Session session = registerAndLoginWithWechatPayer(SCHOOL_A);
         Response response = post("/api/v2/wallet/top-up", session.accessToken, null,
                 body().put("amountMinor", 800).put("currency", "CNY").put("channel", "WECHAT"));
         assertThat(response.status()).isEqualTo(400);
@@ -125,7 +125,7 @@ class V2MoneyE2EIT extends V2EndToEndFixture {
     @Test
     @DisplayName("未配置渠道时 worker 领取后按可重试故障退避重投，而不是把订单伪造成已受理")
     void workerRetriesWhenChannelIsNotConfigured() {
-        Session session = registerAndLogin(SCHOOL_A);
+        Session session = registerAndLoginWithWechatPayer(SCHOOL_A);
         Response created = post("/api/v2/wallet/top-up", session.accessToken, newKey("topup"),
                 body().put("amountMinor", 3_300).put("currency", "CNY").put("channel", "WECHAT"));
         assertThat(created.status()).isEqualTo(201);
@@ -153,7 +153,7 @@ class V2MoneyE2EIT extends V2EndToEndFixture {
     @Test
     @DisplayName("另一所学校的用户查不到这笔订单：租户谓词在 HTTP 面上成立")
     void paymentIsNotReadableAcrossTenants() {
-        Session owner = registerAndLogin(SCHOOL_A);
+        Session owner = registerAndLoginWithWechatPayer(SCHOOL_A);
         String paymentId = post("/api/v2/wallet/top-up", owner.accessToken, newKey("topup"),
                 body().put("amountMinor", 700).put("currency", "CNY").put("channel", "WECHAT"))
                 .body().path("paymentId").asText();

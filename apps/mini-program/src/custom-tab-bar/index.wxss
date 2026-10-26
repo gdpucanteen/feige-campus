@@ -1,5 +1,6 @@
-/* 飞鸽校园 weapp 自定义 tabBar（Threads 式五槽）：与 H5 底栏同构的视觉
-   浅色为基准，深色随系统（app.json darkmode:true 时 prefers-color-scheme 生效） */
+/* 飞鸽校园 weapp 自定义 tabBar（Threads 式、服务端配置驱动 V107）：
+   背景色/高度由配置经内联 style 落地（wxss 里仅保留深色兜底），
+   图标与文案颜色由 JS 按激活态+配置渲染为内联样式。 */
 .tabbar {
   position: fixed;
   left: 0;
@@ -11,12 +12,13 @@
   justify-content: space-around;
   background: #ffffff;
   border-top: 1rpx solid rgba(0, 0, 0, 0.08);
-  padding: 12rpx 16rpx calc(12rpx + env(safe-area-inset-bottom));
+  padding: 8rpx 16rpx calc(8rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
 
 @media (prefers-color-scheme: dark) {
   .tabbar {
-    background: #101010;
+    background: #141414;
     border-top-color: rgba(255, 255, 255, 0.08);
   }
 }
@@ -32,7 +34,7 @@
   position: relative;
 }
 
-/* 发布键：中央凸起浅底胶囊（Threads mobile 口径） */
+/* 发布键：中央凸起浅底胶囊（Threads mobile 口径）；深色主题随系统翻转 */
 .tabbar__item--raised {
   background: #ffffff;
   border-radius: 32rpx;
@@ -56,8 +58,14 @@
   background-size: 100% 100%;
 }
 
+/* 内置图标在凸起胶囊上做反色（白加号压深底）；自定义图标是运营上传的成品图，
+   不做反色（否则彩色图会被翻成负片）——由 JS 挂 customIcon 类豁免 */
 .tabbar__item--raised .tabbar__icon {
   filter: invert(1);
+}
+
+.tabbar__item--raised-custom .tabbar__icon {
+  filter: none;
 }
 
 .tabbar__label {
@@ -67,12 +75,8 @@
   line-height: 1.2;
 }
 
-.tabbar__label--on {
-  color: #141414;
-  font-weight: 700;
-}
-
-/* 通知槽未读红点（Threads 对齐：有未读即亮；状态由应用层写回 setData({ notifDot })） */
+/* 未读红点（Threads 对齐：有未读即亮；状态由应用层写回 setData({ notifDot })）
+   或消息槽（feige_dm_badge_v1 驱动） */
 .tabbar__dot {
   position: absolute;
   top: 2rpx;
@@ -81,13 +85,4 @@
   height: 16rpx;
   border-radius: 50%;
   background: #e5484d;
-}
-
-@media (prefers-color-scheme: dark) {
-  .tabbar__label {
-    color: #9aa3b5;
-  }
-  .tabbar__label--on {
-    color: #f5f5f7;
-  }
 }

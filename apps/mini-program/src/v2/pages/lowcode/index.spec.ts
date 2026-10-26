@@ -7,6 +7,9 @@ const mocks = vi.hoisted(() => ({
   didShow: undefined as (() => void) | undefined,
   shareFactory: undefined as (() => { title?: string; path?: string; imageUrl?: string }) | undefined,
   useLowcodePage: vi.fn(),
+  resolveLowcodeAsset: vi.fn((): unknown => undefined),
+  setNavigationBarColor: vi.fn(() => Promise.resolve()),
+  setNavigationBarTitle: vi.fn(() => Promise.resolve()),
 }))
 
 vi.mock('@tarojs/taro', () => ({
@@ -14,24 +17,32 @@ vi.mock('@tarojs/taro', () => ({
   useDidShow: (callback: () => void) => { mocks.didShow = callback },
   useShareAppMessage: (factory: () => unknown) => { mocks.shareFactory = factory as typeof mocks.shareFactory },
   default: {
-    setNavigationBarColor: vi.fn(() => Promise.resolve()),
-    setNavigationBarTitle: vi.fn(() => Promise.resolve()),
+    setNavigationBarColor: mocks.setNavigationBarColor,
+    setNavigationBarTitle: mocks.setNavigationBarTitle,
   },
 }))
 
 vi.mock('../../lowcode/render/use-lowcode-page', () => ({
-  useLowcodePage: (...args: unknown[]) => mocks.useLowcodePage(...args),
+  useLowcodePage: (...args: unknown[]) =>
+    (mocks.useLowcodePage as unknown as (...a: unknown[]) => unknown)(...args),
 }))
 
 vi.mock('../../services/api/lowcode', () => ({
-  resolveLowcodeAsset: vi.fn(),
+  resolveLowcodeAsset: (...args: unknown[]) =>
+    (mocks.resolveLowcodeAsset as unknown as (...a: unknown[]) => unknown)(...args),
 }))
+
+const LowcodeNodeStub = {
+  name: 'LowcodeNode',
+  emits: ['action', 'render-issue', 'form-field'],
+  template: '<view />',
+}
 
 async function mountHost() {
   const mod = await import('./index.vue')
   return mount(mod.default, {
     global: {
-      stubs: { LowcodeNode: true },
+      stubs: { LowcodeNode: LowcodeNodeStub },
     },
   })
 }
@@ -52,6 +63,8 @@ beforeEach(() => {
     refresh: vi.fn(),
     runAction: vi.fn(),
     reportRenderIssue: vi.fn(),
+    formValues: ref({}),
+    setFormField: vi.fn(),
   })
 })
 
@@ -168,6 +181,109 @@ describe('lowcode page host', () => {
     schema.value = null
     await flushPromises()
     expect(mocks.shareFactory!().title).toBe('home')
+    wrapper.unmount()
+  })
+
+  /** 宿主转发：LowcodeNode 的 form-field 事件必须落到组合式 setFormField（表单收集闭环）。 */
+  it('表单字段事件转发：form-field 负载写入 setFormField', async () => {
+    const setFormField = vi.fn()
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('loaded'),
+      theme: ref({}),
+      regions: ref([{ id: 'r1', layout: {}, nodes: [{ node: { id: 'n1' } }] }]),
+      dataErrors: ref([]),
+      page: ref(null),
+      refresh: vi.fn(),
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+      formValues: ref({}),
+      setFormField,
+    })
+
+    const wrapper = await mountHost()
+    wrapper.findComponent(LowcodeNodeStub).vm.$emit('form-field', { key: 'errandPickupPoint', value: '宿舍楼 A 栋' })
+    await flushPromises()
+    expect(setFormField).toHaveBeenCalledWith('errandPickupPoint', '宿舍楼 A 栋')
+    wrapper.unmount()
+  })
+
+  /** 宿主转发：action 与 render-issue 事件必须落到组合式 runAction / reportRenderIssue（动作分发与渲染问题上报）。 */
+  it('事件转发：action 走 runAction、render-issue 走 reportRenderIssue', async () => {
+    const runAction = vi.fn()
+    const reportRenderIssue = vi.fn()
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('loaded'),
+      theme: ref({}),
+      regions: ref([{ id: 'r1', layout: {}, nodes: [{ node: { id: 'n1' } }] }]),
+      dataErrors: ref([]),
+      page: ref(null),
+      refresh: vi.fn(),
+      runAction,
+      reportRenderIssue,
+      formValues: ref({}),
+      setFormField: vi.fn(),
+    })
+
+    const wrapper = await mountHost()
+    wrapper.findComponent(LowcodeNodeStub).vm.$emit('action', { actionId: 'go-errand-form' })
+    wrapper.findComponent(LowcodeNodeStub).vm.$emit('render-issue', { kind: 'unknown-type', message: '暂不支持的组件' })
+    await flushPromises()
+    expect(runAction).toHaveBeenCalledWith('go-errand-form')
+    expect(reportRenderIssue).toHaveBeenCalledWith({ kind: 'unknown-type', message: '暂不支持的组件' })
+    wrapper.unmount()
+  })
+
+  /** 分享卡片带图：pageMeta.share.imageAssetId 解析出同步 URL 时进 imageUrl；解析不出不带图。 */
+  it('分享卡片：imageAssetId 解析成功带图；解析失败回落无图卡片', async () => {
+    const schema = ref<Record<string, unknown> | null>({
+      pageMeta: { title: '页面标题', share: { title: '分享标题', imageAssetId: 'asset_share_1' } },
+    })
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('loaded'),
+      theme: ref({}),
+      regions: ref([]),
+      dataErrors: ref([]),
+      page: schema,
+      refresh: vi.fn(),
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+    })
+
+    const wrapper = await mountHost()
+    mocks.resolveLowcodeAsset.mockReturnValue('https://cdn.feige.com/share.png')
+    expect(mocks.shareFactory!()).toMatchObject({
+      title: '分享标题',
+      imageUrl: 'https://cdn.feige.com/share.png',
+    })
+
+    mocks.resolveLowcodeAsset.mockReturnValue(undefined)
+    schema.value = { pageMeta: { title: '页面标题', share: { title: '分享标题', imageAssetId: 'asset_share_1' } } }
+    await flushPromises()
+    expect(mocks.shareFactory!().imageUrl).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  /** 导航栏：H5 下 TARO_ENV 非 weapp 直接返回（API 无实现会 reject，导航栏是锦上添花不打断渲染）。 */
+  it('导航栏：非 weapp 环境不调用平台配色 API（H5 分支）', async () => {
+    const schema = ref<Record<string, unknown> | null>({
+      pageMeta: { navigation: { style: 'custom', textColor: '#ffffff', backgroundColor: '#1677ff', title: '飞鸽校园' } },
+    })
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('loaded'),
+      theme: ref({}),
+      regions: ref([]),
+      dataErrors: ref([]),
+      page: schema,
+      refresh: vi.fn(),
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+    })
+
+    const wrapper = await mountHost()
+    await flushPromises()
+    // 测试环境 TARO_ENV 非 weapp：applyNavigationBar 在 130 行直接返回，平台 API 不被调用
+    expect(mocks.setNavigationBarColor).not.toHaveBeenCalled()
+    expect(mocks.setNavigationBarTitle).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

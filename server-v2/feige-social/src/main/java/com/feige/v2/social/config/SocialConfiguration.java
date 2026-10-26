@@ -88,7 +88,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
         ReportApplicationService reports = new ReportApplicationService(ports.reports(), ports.comments(), comments,
                 ports.contentAccess(), ports.moderation(), ports.actors(), settings, ports.time(), unitOfWork);
         FollowApplicationService follows = new FollowApplicationService(ports.follows(), ports.privacy(),
-                ports.actors(), notifications, ports.time(), unitOfWork);
+                ports.profilePrivacy(), ports.actors(), notifications, ports.time(), unitOfWork);
         // 隐私设置必须在私信之前组装：会话创建的唯一入口要用收件人的准入策略判放行，
         // 一个只有读写、没有执行点的设置等于把"不接受私信"写成客户端可改的展示文案。
         ProfilePrivacyApplicationService privacySettings = new ProfilePrivacyApplicationService(

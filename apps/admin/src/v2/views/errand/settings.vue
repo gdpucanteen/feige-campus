@@ -42,8 +42,35 @@
             {{ t('admin.v2.errandConfig.evidenceRetentionInline', { n: published.payload.evidenceRetentionDays }) }}
             {{ published.payload.riskExempt ? t('admin.v2.errandConfig.riskExemptYes') : t('admin.v2.errandConfig.riskExemptNo') }}
           </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descFeeBounds')">
+            {{ t('admin.v2.errandConfig.feeBoundsInline', {
+              minYuan: (published.payload.minFeeMinor / 100).toFixed(2),
+              maxYuan: (published.payload.maxFeeMinor / 100).toFixed(2) }) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descQuote')">
+            {{ t('admin.v2.errandConfig.quoteInline', {
+              baseYuan: (published.payload.quoteBaseFeeMinor / 100).toFixed(2),
+              perKmYuan: (published.payload.quotePerKmFeeMinor / 100).toFixed(2) }) }}
+          </el-descriptions-item>
         </el-descriptions>
         <el-empty v-else :description="t('admin.v2.errandConfig.noPublished')" />
+
+        <h4>{{ t('admin.v2.errandConfig.scheduledTitle') }}</h4>
+        <el-table v-if="scheduled.length" :data="scheduled">
+          <el-table-column :label="t('admin.v2.errandConfig.colVersion')" width="80">
+            <template #default="{ row }">v{{ row.version }}</template>
+          </el-table-column>
+          <el-table-column prop="changeReason" :label="t('admin.v2.errandConfig.colChangeReason')" min-width="180" />
+          <el-table-column :label="t('admin.v2.errandConfig.colEffectiveAt')" min-width="160">
+            <template #default="{ row }">{{ row.effectiveAt || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colActions')" width="120">
+            <template #default="{ row }">
+              <el-button size="small" @click="cancelScheduled(row as ConfigView)">{{ t('admin.v2.errandConfig.cancelScheduled') }}</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-empty v-else :description="t('admin.v2.errandConfig.noScheduled')" />
 
         <h4>{{ t('admin.v2.errandConfig.draftsTitle') }}</h4>
         <el-table v-if="drafts.length" :data="drafts">
@@ -67,7 +94,7 @@
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colState')" width="110">
             <template #default="{ row }">
-              <el-tag :type="row.status === 'PUBLISHED' ? 'success' : 'info'">{{ row.status }}</el-tag>
+              <el-tag :type="row.status === 'PUBLISHED' ? 'success' : 'info'">{{ configStatusText(row.status) }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column prop="changeReason" :label="t('admin.v2.errandConfig.colChangeReason')" min-width="180" />
@@ -122,6 +149,20 @@
         <el-form-item :label="t('admin.v2.errandConfig.labelRiskExempt')">
           <el-switch v-model="draftForm.riskExempt" />
         </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelFeeBounds')">
+          <el-input-number v-model="minFeeYuan" :min="0.01" :max="100000" :precision="2" :step="1" />
+          <span class="v2-errand-config__fee-sep">~</span>
+          <el-input-number v-model="maxFeeYuan" :min="0.01" :max="100000" :precision="2" :step="10" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelQuoteBase')">
+          <el-input-number v-model="quoteBaseYuan" :min="0" :max="100000" :precision="2" :step="1" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelQuotePerKm')">
+          <el-input-number v-model="quotePerKmYuan" :min="0" :max="100000" :precision="2" :step="0.5" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelUrgeCooldown')">
+          <el-input-number v-model="draftForm.urgeCooldownMinutes" :min="0" :max="1440" :step="5" />
+        </el-form-item>
         <el-form-item :label="t('admin.v2.errandConfig.labelChangeReason')">
           <el-input v-model="draftForm.changeReason" type="textarea" :rows="2" maxlength="500" />
         </el-form-item>
@@ -132,13 +173,25 @@
       </template>
     </el-dialog>
 
-    <!-- 发布 / 回滚：approvalId + 二次确认；回滚另收一条独立理由（写入审计，不复用草稿弹窗的输入） -->
-    <el-dialog v-model="approvalOpen" :title="approvalTitle" width="420px">
+    <!-- 发布 / 回滚：approvalId + 二次确认；发布可选立即或定时生效；回滚另收一条独立理由（写入审计） -->
+    <el-dialog v-model="approvalOpen" :title="approvalTitle" width="460px">
       <p>{{ approvalHint }}</p>
       <el-form label-width="88px">
         <el-form-item v-if="rollbackMode" :label="t('admin.v2.errandConfig.labelRollbackReason')" required>
           <el-input v-model="approvalReasonInput" type="textarea" :rows="2" maxlength="500"
                     show-word-limit :placeholder="t('admin.v2.errandConfig.rollbackReasonPlaceholder')" />
+        </el-form-item>
+        <el-form-item v-if="!rollbackMode" :label="t('admin.v2.errandConfig.labelEffectMode')">
+          <el-radio-group v-model="effectMode">
+            <el-radio value="immediate">{{ t('admin.v2.errandConfig.effectImmediate') }}</el-radio>
+            <el-radio value="scheduled">{{ t('admin.v2.errandConfig.effectScheduled') }}</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="!rollbackMode && effectMode === 'scheduled'"
+                      :label="t('admin.v2.errandConfig.labelEffectiveAt')" required>
+          <el-date-picker v-model="effectiveAtDate" type="datetime"
+                          :shortcuts="effectiveShortcuts"
+                          :placeholder="t('admin.v2.errandConfig.effectiveAtPlaceholder')" />
         </el-form-item>
         <el-form-item :label="t('admin.v2.errandConfig.labelApprovalId')">
           <el-input v-model="approvalIdInput" :placeholder="t('admin.v2.errandConfig.approvalIdPlaceholder')" />
@@ -157,6 +210,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
 import {
+  cancelScheduledErrandConfig,
   createErrandConfigDraft,
   getErrandConfig,
   publishErrandConfig,
@@ -175,12 +229,21 @@ const EVIDENCE_REQ_OPTIONS = ['REQUIRED', 'OPTIONAL', 'DISABLED'] as const
 
 const { t } = useI18n()
 
+/** 配置版本状态中文映射（2026-10-24）：此前英文枚举直出（PUBLISHED/SUPERSEDED），用户看不懂。 */
+function configStatusText(status: string): string {
+  if (status === 'DRAFT') return '草稿'
+  if (status === 'PUBLISHED') return '已发布'
+  if (status === 'SUPERSEDED') return '已被新版本替换'
+  return status
+}
+
 const phase = ref<'loading' | 'error' | 'ready'>('loading')
 const errorText = ref('')
 const busy = computed(() => phase.value === 'loading' || submitting.value)
 const submitting = ref(false)
 
 const published = ref<ConfigView | null>(null)
+const scheduled = ref<ConfigView[]>([])
 const drafts = ref<ConfigView[]>([])
 const history = ref<ConfigView[]>([])
 
@@ -198,8 +261,41 @@ const draftForm = ref({
   evidenceRetentionDays: 180,
   postSaleWindowDays: 7,
   riskExempt: false,
+  minFeeMinor: 200,
+  maxFeeMinor: 10000000,
+  currency: 'CNY' as const,
+  quoteBaseFeeMinor: 300,
+  quotePerKmFeeMinor: 100,
+  urgeCooldownMinutes: 30,
   changeReason: '',
 })
+
+// 费用区间表单用元展示（管理员口径），提交前折回分（Money 最小单位，与契约一致）。
+const minFeeYuan = computed({
+  get: () => draftForm.value.minFeeMinor / 100,
+  set: (v: number | null) => { draftForm.value.minFeeMinor = Math.round((v ?? 0) * 100) },
+})
+const maxFeeYuan = computed({
+  get: () => draftForm.value.maxFeeMinor / 100,
+  set: (v: number | null) => { draftForm.value.maxFeeMinor = Math.round((v ?? 0) * 100) },
+})
+const quoteBaseYuan = computed({
+  get: () => draftForm.value.quoteBaseFeeMinor / 100,
+  set: (v: number | null) => { draftForm.value.quoteBaseFeeMinor = Math.round((v ?? 0) * 100) },
+})
+const quotePerKmYuan = computed({
+  get: () => draftForm.value.quotePerKmFeeMinor / 100,
+  set: (v: number | null) => { draftForm.value.quotePerKmFeeMinor = Math.round((v ?? 0) * 100) },
+})
+
+// 发布生效方式（V98）：立即 / 定时（到点由服务端调度器切换，此处只负责把未来时刻交给契约）。
+const effectMode = ref<'immediate' | 'scheduled'>('immediate')
+const effectiveAtDate = ref<Date | null>(null)
+const effectiveShortcuts = [
+  { text: '+1 小时', value: () => new Date(Date.now() + 60 * 60 * 1000) },
+  { text: '+24 小时', value: () => new Date(Date.now() + 24 * 60 * 60 * 1000) },
+  { text: '+7 天', value: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+]
 
 const approvalOpen = ref(false)
 const approvalTitle = ref('')
@@ -223,6 +319,7 @@ async function reload() {
   try {
     const board: ConfigBoard = await getErrandConfig()
     published.value = board.published ?? null
+    scheduled.value = board.scheduled ?? []
     drafts.value = board.drafts ?? []
     history.value = board.history ?? []
     phase.value = 'ready'
@@ -261,6 +358,8 @@ function openPublish(row: ConfigView) {
   approvalHint.value = t('admin.v2.errandSettings.publishMessage')
   approvalIdInput.value = ''
   approvalReasonInput.value = ''
+  effectMode.value = 'immediate'
+  effectiveAtDate.value = null
   approvalOpen.value = true
 }
 
@@ -273,6 +372,25 @@ function openRollback(row: ConfigView) {
   approvalIdInput.value = ''
   approvalReasonInput.value = ''
   approvalOpen.value = true
+}
+
+/** 撤销待生效行：确认后调契约端点；当前发布不受影响。 */
+async function cancelScheduled(row: ConfigView) {
+  try {
+    await ElMessageBox.confirm(t('admin.v2.errandConfig.cancelScheduledConfirm'),
+      t('admin.v2.errandConfig.cancelScheduled'))
+  } catch {
+    return
+  }
+  submitting.value = true
+  try {
+    await cancelScheduledErrandConfig(row.id)
+    await reload()
+  } catch (error) {
+    ElMessageBox.alert(describeActionFailure(error), t('admin.v2.errandSettings.opIncomplete'))
+  } finally {
+    submitting.value = false
+  }
 }
 
 async function submitApproval() {
@@ -289,10 +407,25 @@ async function submitApproval() {
     ElMessageBox.alert(t('admin.v2.errandSettings.rollbackReasonRequired'), t('admin.v2.errandSettings.rollbackReasonMissing'))
     return
   }
+  // 定时生效（V98）：时刻必填且必须在未来（服务端同样校验，前端先拦省一次 422）
+  let effectiveAt: string | undefined
+  if (!rollbackMode.value && effectMode.value === 'scheduled') {
+    if (!effectiveAtDate.value) {
+      ElMessageBox.alert(t('admin.v2.errandConfig.effectiveAtRequired'), t('admin.v2.errandSettings.approvalMissing'))
+      return
+    }
+    const iso = effectiveAtDate.value.toISOString()
+    if (new Date(iso).getTime() <= Date.now()) {
+      ElMessageBox.alert(t('admin.v2.errandConfig.effectiveAtMustBeFuture'), t('admin.v2.errandSettings.approvalMissing'))
+      return
+    }
+    effectiveAt = iso
+  }
   submitting.value = true
   try {
     if (pendingPublishDraftId.value) {
-      await publishErrandConfig(pendingPublishDraftId.value, { approvalId })
+      await publishErrandConfig(pendingPublishDraftId.value,
+        effectiveAt === undefined ? { approvalId } : { approvalId, effectiveAt })
     } else if (pendingRollbackVersion.value !== null) {
       // 不造兜底理由：审计字段必须来自操作者本次的真实输入
       await rollbackErrandConfig({
@@ -311,9 +444,10 @@ async function submitApproval() {
 }
 
 defineExpose({
-  phase, published, drafts, history, draftForm, approvalOpen, approvalTitle,
+  phase, published, scheduled, drafts, history, draftForm, approvalOpen, approvalTitle,
   approvalIdInput, approvalReasonInput, rollbackMode, pendingPublishDraftId, pendingRollbackVersion,
-  submitting, reload, submitDraft, openPublish, openRollback, submitApproval, evidenceText,
+  submitting, effectMode, effectiveAtDate, minFeeYuan, maxFeeYuan, quoteBaseYuan, quotePerKmYuan,
+  reload, submitDraft, openPublish, openRollback, submitApproval, cancelScheduled, evidenceText,
 })
 </script>
 
@@ -339,6 +473,10 @@ defineExpose({
 }
 .v2-errand-config__actions {
   margin-top: 16px;
+}
+.v2-errand-config__fee-sep {
+  margin: 0 8px;
+  color: var(--el-text-color-secondary);
 }
 h4 {
   margin: 16px 0 8px;

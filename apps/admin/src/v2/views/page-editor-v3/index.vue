@@ -58,6 +58,12 @@
           <el-button :disabled="!canUndo" data-test="undo" :title="pe('shortcuts.undo')" @click="undo">{{ pe('toolbar.undo') }}</el-button>
           <el-button :disabled="!canRedo" data-test="redo" :title="pe('shortcuts.redo')" @click="redo">{{ pe('toolbar.redo') }}</el-button>
         </span>
+        <!-- 选中节点的结构操作：复制 / 删除（快捷键 Ctrl+D / Delete 的工具栏同位入口） -->
+        <span class="pe3__tool-group" data-test="selection-node-group">
+          <el-button :disabled="!selectedNodeId" data-test="toolbar-duplicate" :title="pe('shortcuts.duplicate')" @click="onToolbarDuplicate">{{ pe('toolbar.duplicate') }}</el-button>
+          <el-button :disabled="!selectedNodeId" data-test="toolbar-remove" :title="pe('shortcuts.delete')" @click="onToolbarRemove">{{ pe('toolbar.remove') }}</el-button>
+          <el-button :disabled="!selectedNodeId" data-test="toolbar-save-template" :title="pe('panel.saveAsTemplateTitle')" @click="onSaveSelectedAsTemplate">{{ pe('panel.saveAsTemplate') }}</el-button>
+        </span>
         <!-- 对齐 / 分布：多选同一绝对定位容器内可用；不可用时置灰（把"为什么"留在界面上） -->
         <span class="pe3__tool-group" data-test="align-group">
           <el-button data-test="align-left" :disabled="!selectionGeometry.canAlignHorizontal" :title="pe('toolbar.alignLeft')" @click="alignSelected('left')">{{ pe('toolbar.alignLeftShort') }}</el-button>
@@ -210,6 +216,28 @@
               >
                 {{ componentNameOf(item.componentType) }}
                 <em v-if="item.orchestration === 'controlled'">{{ pe('panel.controlled') }}</em>
+              </span>
+            </div>
+          </div>
+          <!-- 我的模板（本机）：选中组件"存为模板"后在此分组，点击插入节点快照 -->
+          <div v-if="userTemplates.length > 0" class="pe3__panel-group pe3__panel-group--custom" data-test="panel-group-user-templates">
+            <h4 class="pe3__panel-group-head">{{ pe('panel.myTemplates') }}</h4>
+            <div>
+              <span
+                v-for="tpl in userTemplates"
+                :key="tpl.name"
+                class="pe3__component-item"
+                :data-test="`user-template-${tpl.name}`"
+                :title="pe('panel.myTemplatesHint', { type: componentNameOf(tpl.componentType) })"
+                @click="onInsertUserTemplate(tpl)"
+              >
+                {{ tpl.name }}
+                <span
+                  class="pe3__component-star"
+                  :data-test="`user-template-remove-${tpl.name}`"
+                  :title="pe('panel.myTemplatesRemove')"
+                  @click.stop="onRemoveUserTemplate(tpl.name)"
+                >✕</span>
               </span>
             </div>
           </div>
@@ -1076,6 +1104,35 @@
                 >
                   <el-option v-for="registration in pageRoutes" :key="registration.pageKey" :value="registration.pageKey" :label="registration.pageKey" />
                 </el-select>
+                <div v-else-if="field.type === 'field-mapping'" class="pe3__field-mapping" data-test="field-mapping-editor">
+                  <div v-for="(row, rowIndex) in actionEdit.fieldMappingRows ?? []" :key="rowIndex" class="pe3__mapping-row">
+                    <el-input
+                      :data-test="`mapping-param-${rowIndex}`"
+                      class="pe3__mapping-param"
+                      :model-value="row.paramKey"
+                      :placeholder="pe('pageActions.mappingParamPlaceholder')"
+                      @change="(value: string) => onFieldMappingRowInput(rowIndex, { paramKey: value })"
+                    />
+                    <span class="pe3__mapping-arrow">→</span>
+                    <el-select
+                      :data-test="`mapping-field-${rowIndex}`"
+                      class="pe3__mapping-field"
+                      :model-value="row.fieldKey"
+                      :placeholder="pe('pageActions.mappingFieldPlaceholder')"
+                      filterable
+                      allow-create
+                      default-first-option
+                      @change="(value: string) => onFieldMappingRowInput(rowIndex, { fieldKey: String(value) })"
+                    >
+                      <el-option v-for="key in formFieldKeyOptions" :key="key" :value="key" :label="key" />
+                    </el-select>
+                    <el-button class="pe3__mapping-remove" :data-test="`mapping-remove-${rowIndex}`" @click="removeFieldMappingRow(rowIndex)">✕</el-button>
+                    <p v-if="isForbiddenMappingParam(row.paramKey)" class="pe3__field-error" :data-test="`mapping-forbidden-${rowIndex}`">
+                      {{ pe('pageActions.mappingParamForbidden', { name: row.paramKey }) }}
+                    </p>
+                  </div>
+                  <el-button class="pe3__array-add" data-test="mapping-add" @click="addFieldMappingRow">{{ pe('pageActions.mappingAddRow') }}</el-button>
+                </div>
                 <el-input
                   v-else
                   :data-test="`action-field-${field.key}`"
@@ -1161,7 +1218,33 @@
           <div v-for="item in serverRevisions" :key="item.revision" class="pe3__event-row" :data-test="`server-revision-${item.revision}`">
             <span class="pe3__event-name">r{{ item.revision }}</span>
             <span class="pe3__event-target">{{ String(item.createdAt).replace('T', ' ').slice(0, 19) }}</span>
-            <el-button :data-test="`server-revision-load-${item.revision}`" @click="onLoadServerRevision(item.revision)">{{ pe('revisions.load') }}</el-button>
+            <span class="pe3__event-by" :title="pe('revisions.byTitle', { id: item.createdBy })">{{ pe('revisions.by', { id: shortActorId(item.createdBy) }) }}</span>
+            <el-button size="small" :data-test="`server-revision-diff-${item.revision}`" :title="pe('revisions.diffTitle', { revision: item.revision })" @click="onPreviewRevisionDiff(item.revision)">
+              {{ revisionDiffRevision === item.revision ? pe('revisions.diffClose') : pe('revisions.diff') }}
+            </el-button>
+            <el-button size="small" type="primary" :data-test="`server-revision-load-${item.revision}`" @click="onLoadServerRevision(item.revision)">{{ pe('revisions.load') }}</el-button>
+          </div>
+          <!-- 修订差异预览：只读展示"历史 r{n} → 当前"动了哪些节点，与载入动作分离 -->
+          <div v-if="revisionDiffRevision !== null" class="pe3__diff" :data-test="`revision-diff-panel-${revisionDiffRevision}`">
+            <p class="pe3__hint">{{ pe('revisions.diffHint', { revision: revisionDiffRevision }) }}</p>
+            <p v-if="revisionDiffLoading" class="pe3__hint" data-test="revision-diff-loading">{{ pe('revisions.diffLoading') }}</p>
+            <template v-else-if="revisionDiff">
+              <p v-if="isEmptyDiff(revisionDiff)" class="pe3__hint" data-test="revision-diff-empty">{{ pe('revisions.diffEmpty') }}</p>
+              <ul v-else class="pe3__diff-list">
+                <li v-if="revisionDiff.nodesAdded.length" class="pe3__diff-add" :data-test="`revision-diff-add-${revisionDiffRevision}`">
+                  {{ pe('revisions.diffAdded', { n: revisionDiff.nodesAdded.length }) }}：{{ revisionDiff.nodesAdded.join('、') }}
+                </li>
+                <li v-if="revisionDiff.nodesRemoved.length" class="pe3__diff-remove" :data-test="`revision-diff-remove-${revisionDiffRevision}`">
+                  {{ pe('revisions.diffRemoved', { n: revisionDiff.nodesRemoved.length }) }}：{{ revisionDiff.nodesRemoved.join('、') }}
+                </li>
+                <li v-if="revisionDiff.nodesChanged.length" class="pe3__diff-change" :data-test="`revision-diff-change-${revisionDiffRevision}`">
+                  {{ pe('revisions.diffChanged', { n: revisionDiff.nodesChanged.length }) }}：{{ revisionDiff.nodesChanged.join('、') }}
+                </li>
+                <li v-if="revisionDiff.settingsChanged.length" class="pe3__diff-settings" :data-test="`revision-diff-settings-${revisionDiffRevision}`">
+                  {{ pe('revisions.diffSettings', { items: revisionDiff.settingsChanged.join('、') }) }}
+                </li>
+              </ul>
+            </template>
           </div>
 
           <h3>{{ pe('savedPoints.title') }}</h3>
@@ -1195,11 +1278,16 @@ import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/a
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { LOWCODE_STYLE_FIELDS, styleFieldSpec } from '../../../../../../packages/api-contract/src/lowcode/style-spec'
 import { LOWCODE_ACTION_TYPES, resolveActionType } from '../../../../../../packages/api-contract/src/lowcode/action-registry'
+import { FORBIDDEN_PARAM_NAMES } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 import { LOWCODE_DATA_SOURCES, findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
 import { LOWCODE_THEME_DEFINITIONS, LOWCODE_THEME_TOKEN_NAMES, findThemeDefinition } from '../../../../../../packages/api-contract/src/lowcode/theme-registry'
 import { componentPanelGroups, lockedStyleDescriptors, propFieldDescriptors, searchPanelItems, styleFieldDescriptors, recordRecentComponent, toggleFavoriteComponent, customPanelGroup, RECENT_COMPONENT_LIMIT } from './panel'
 import { buildContextMenu, contextMenuPosition } from './context-menu'
 import type { ContextMenuActionId, ContextMenuItem } from './context-menu'
+import { diffPageSchemas, isEmptyDiff } from './diff'
+import type { PageDiffSummary } from './diff'
+import { loadUserTemplates, removeUserTemplate, upsertUserTemplate } from './user-templates'
+import type { UserComponentTemplate } from './user-templates'
 import type { ComponentPanelGroup, PropFieldDescriptor, PropFieldDescResolver } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
 import type { HistoryStepLabel, LowcodePageSettingResult, LowcodePageTarget } from './composables/useLowcodeDocument'
@@ -1240,6 +1328,11 @@ function componentNameOf(componentType: string): string {
   const resolution = resolveComponent(componentType)
   const fallback = resolution.status === 'ok' ? resolution.manifest.displayName : componentType
   return registryLabel(`componentNames.${componentType}`, fallback)
+}
+/** 操作人 UUID 缩显：完整 UUID 占满行宽，展示前 8 位即可辨识；空值回落占位符。 */
+function shortActorId(id: string): string {
+  if (!id) return '—'
+  return id.length > 8 ? id.slice(0, 8) : id
 }
 /** 组件面板类目标签（基础展示 / 布局 / 数据 / 业务（受控））。 */
 function componentCategoryOf(category: string): string {
@@ -1440,7 +1533,7 @@ const {
   page, dirty, selectedRegionId, selectedNodeId, selectedNode,
   selectedNodeIds, selectionGeometry,
   nodeSummaries, locateNode, validationReport: report, byteSize, canUndo, canRedo,
-  undo, redo, moveNodeTo, markSaved, updateNodeStyle, pasteNode,
+  undo, redo, moveNodeTo, markSaved, updateNodeStyle, pasteNode, insertNodeSnapshot,
   clearSelection, selectAll, alignSelected, distributeSelected, nudgeSelected, removeSelected, duplicateSelected,
   siblingBounds, nodeParentInfo,
   pageActions, bindNodeEvent, unbindNodeEvent, upsertAction, removeAction,
@@ -1467,6 +1560,41 @@ const loadingExisting = ref(false)
 const serverPageId = ref<string | null>(null)
 const serverVersion = ref<number | null>(null)
 const serverRevision = ref<number | null>(null)
+
+// ---------- 用户自定义组件模板（本机 localStorage） ----------
+const userTemplates = ref<UserComponentTemplate[]>(loadUserTemplates())
+
+/** 选中节点"存为模板"：ElMessageBox 命名 → 深拷贝快照入本机列表。 */
+async function onSaveSelectedAsTemplate(): Promise<void> {
+  const nodeId = selectedNodeId.value
+  if (!nodeId) return
+  const located = locateNode(nodeId)
+  if (!located) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      pe('panel.saveAsTemplatePrompt'),
+      pe('panel.saveAsTemplateTitle'),
+      { confirmButtonText: pe('panel.saveAsTemplateConfirm'), cancelButtonText: pe('common.cancel'), inputValue: componentNameOf(String(located.node.componentType)), inputPattern: /^\S.{0,29}$/, inputErrorMessage: pe('panel.saveAsTemplateInvalid') },
+    )
+    userTemplates.value = upsertUserTemplate(userTemplates.value, value, located.node)
+    ElMessage.success(pe('panel.saveAsTemplateSaved', { name: value.trim() }))
+  } catch {
+    // 取消：静默
+  }
+}
+
+function onRemoveUserTemplate(name: string): void {
+  userTemplates.value = removeUserTemplate(userTemplates.value, name)
+}
+
+/** 从"我的模板"分组插入：与面板点击插入同一落点（选中容器内，否则选中区域）。 */
+function onInsertUserTemplate(tpl: UserComponentTemplate): void {
+  const targetParentId = selectedNode.value && Array.isArray(selectedNode.value.nodes)
+    ? String(selectedNode.value.id)
+    : null
+  const result = insertNodeSnapshot(tpl.node, targetParentId, null, null)
+  if (!result.ok) ElMessage.warning(coreMsg(result))
+}
 const previewTheme = ref<'light' | 'dark'>('light')
 const selectedPageRoute = computed(() => findPageRoute(pageKeyDraft.value))
 const previewWindow = ref<Window | null>(null)
@@ -2543,6 +2671,17 @@ function remove(nodeId: string): void {
   editor.removeNode(nodeId)
 }
 
+/** 工具栏复制：多选走批量 duplicateSelected，单选走 duplicateNode（与 Ctrl+D 同径）。 */
+function onToolbarDuplicate(): void {
+  if (selectedNodeIds.value.length > 1) duplicateSelected()
+  else if (selectedNodeId.value) editor.duplicateNode(selectedNodeId.value)
+}
+/** 工具栏删除：多选走批量 removeSelected，单选走 removeNode（与 Delete 同径）。 */
+function onToolbarRemove(): void {
+  if (selectedNodeIds.value.length > 1) removeSelected()
+  else if (selectedNodeId.value) editor.removeNode(selectedNodeId.value)
+}
+
 const selectedManifest = computed(() => {
   const node = selectedNode.value
   if (!node) return null
@@ -3134,6 +3273,8 @@ interface ActionEditState {
   config: Record<string, unknown>
   paramsText: string
   paramsError: string
+  /** form-submit 字段映射行视图（独立于 config；保存时按行生成对象，空行不写入）。 */
+  fieldMappingRows?: FieldMappingRow[]
 }
 
 const selectedNodeEvents = computed(() =>
@@ -3225,6 +3366,7 @@ function onStartBindEvent(): void {
     paramsText: '{}',
     paramsError: '',
   }
+  initFieldMappingRows(actionEdit.value)
 }
 
 function onUnbindEvent(event: string): void {
@@ -3246,6 +3388,7 @@ function onEditAction(actionId: string): void {
     paramsText: params ? JSON.stringify(params, null, 2) : '{}',
     paramsError: '',
   }
+  initFieldMappingRows(actionEdit.value)
 }
 
 function onCreateAction(): void {
@@ -3258,6 +3401,7 @@ function onCreateAction(): void {
     paramsText: '{}',
     paramsError: '',
   }
+  initFieldMappingRows(actionEdit.value)
 }
 
 function onActionTypeChange(actionType: string): void {
@@ -3268,12 +3412,96 @@ function onActionTypeChange(actionType: string): void {
   edit.config = { ...(manifest?.defaultConfig ?? {}) }
   edit.paramsText = '{}'
   edit.paramsError = ''
+  initFieldMappingRows(edit)
 }
 
 function setActionField(key: string, value: unknown): void {
   const edit = actionEdit.value
   if (!edit) return
   edit.config[key] = value
+}
+
+// ---------- form-submit 字段映射：结构化行编辑（替代手写 JSON，保存即对象） ----------
+interface FieldMappingRow {
+  paramKey: string
+  fieldKey: string
+}
+
+/** 页面内已声明 fieldKey 的表单节点候选（form-input / address-picker，任意深度）——与运行时收集来源一致。 */
+const formFieldKeyOptions = computed<string[]>(() => {
+  const out = new Set<string>()
+  for (const region of page.value?.regions ?? []) {
+    forEachNodeDeepInView(region.nodes, (node) => {
+      const type = String(node.componentType)
+      if (type !== 'form-input' && type !== 'address-picker') return
+      const key = String((node.props as Record<string, unknown> | null)?.fieldKey ?? '')
+      if (key) out.add(key)
+    })
+  }
+  return [...out]
+})
+
+function forEachNodeDeepInView(nodes: Array<Record<string, unknown>>, visit: (node: Record<string, unknown>) => void): void {
+  for (const node of nodes) {
+    visit(node)
+    const children = node.nodes
+    if (Array.isArray(children)) forEachNodeDeepInView(children as Array<Record<string, unknown>>, visit)
+  }
+}
+
+/** 面板内 config.fieldMapping 始终以对象存储（契约要求）；行视图独立于 config，空行可停留编辑态。 */
+function fieldMappingRowsFrom(config: Record<string, unknown>): FieldMappingRow[] {
+  const raw = config.fieldMapping
+  if (!raw || typeof raw !== 'object') return []
+  return Object.entries(raw as Record<string, unknown>).map(([paramKey, fieldKey]) => ({
+    paramKey,
+    fieldKey: String(fieldKey ?? ''),
+  }))
+}
+
+function initFieldMappingRows(edit: ActionEditState): void {
+  edit.fieldMappingRows = fieldMappingRowsFrom(edit.config)
+}
+
+function onFieldMappingRowInput(rowIndex: number, patch: Partial<FieldMappingRow>): void {
+  const edit = actionEdit.value
+  if (!edit) return
+  const rows = edit.fieldMappingRows ?? []
+  const current = rows[rowIndex] ?? { paramKey: '', fieldKey: '' }
+  rows[rowIndex] = { ...current, ...patch }
+}
+
+function addFieldMappingRow(): void {
+  const edit = actionEdit.value
+  if (!edit) return
+  const rows = edit.fieldMappingRows ?? []
+  rows.push({ paramKey: '', fieldKey: '' })
+  edit.fieldMappingRows = [...rows]
+}
+
+function removeFieldMappingRow(index: number): void {
+  const edit = actionEdit.value
+  if (!edit) return
+  const rows = edit.fieldMappingRows ?? []
+  rows.splice(index, 1)
+  edit.fieldMappingRows = [...rows]
+}
+
+/** 保存时由行视图生成对象：空行/空键不写入（契约 fieldMapping 必须对象且键值非空）。 */
+function fieldMappingFromRows(rows: FieldMappingRow[]): Record<string, string> {
+  const mapping: Record<string, string> = {}
+  for (const row of rows) {
+    const paramKey = row.paramKey.trim()
+    const fieldKey = row.fieldKey.trim()
+    if (!paramKey || !fieldKey) continue
+    mapping[paramKey] = fieldKey
+  }
+  return mapping
+}
+
+/** 面板即时拒绝租户上下文字段（与契约 checkAction 同名单，早于发布暴露问题）。 */
+function isForbiddenMappingParam(paramKey: string): boolean {
+  return FORBIDDEN_PARAM_NAMES.includes(paramKey.trim())
 }
 
 function onActionParamsInput(raw: string): void {
@@ -3292,6 +3520,11 @@ function onSaveActionEdit(): void {
     return
   }
   const config: Record<string, unknown> = { ...edit.config }
+  // form-submit 字段映射：仅注册表声明 field-mapping 字段的动作才写回（保存时由行视图生成对象，
+  // 空行/空键不写入；config 始终是对象，契约层可过）。其他动作不携带 fieldMapping 键。
+  if (manifest.fields.some((field) => field.type === 'field-mapping') && edit.fieldMappingRows !== undefined) {
+    config.fieldMapping = fieldMappingFromRows(edit.fieldMappingRows)
+  }
   // navigate 条件字段按 target 裁剪：校验器禁止携带非当前 target 的键
   for (const field of manifest.fields) {
     if (field.showForTargets && !field.showForTargets.includes(String(config.target ?? ''))) {
@@ -3722,6 +3955,50 @@ async function onLoadServerRevision(revision: number): Promise<void> {
   }
 }
 
+// ---------- 修订差异预览：把 diff.ts 从孤儿模块接入 UI ----------
+// 与"载入"拆开：先看清 r{n} 相对当前文档动了哪些节点，再决定要不要载回。
+// 差异是只读计算，不写文档、不改脏态。
+const revisionDiffRevision = ref<number | null>(null)
+const revisionDiffLoading = ref(false)
+const revisionDiff = ref<PageDiffSummary | null>(null)
+
+/** 切换某个修订的差异预览；再次点击同一条 = 收起。 */
+async function onPreviewRevisionDiff(revision: number): Promise<void> {
+  if (!serverPageId.value) return
+  if (revisionDiffRevision.value === revision) {
+    revisionDiffRevision.value = null
+    revisionDiff.value = null
+    return
+  }
+  revisionDiffRevision.value = revision
+  revisionDiff.value = null
+  revisionDiffLoading.value = true
+  try {
+    const draft = await getPageRevision(serverPageId.value, revision)
+    if (!draft.schema) throw new Error(pe('messages.revisionSchemaMissing'))
+    let historySchema: unknown = null
+    try {
+      historySchema = JSON.parse(draft.schema)
+    } catch {
+      throw new Error(pe('messages.revisionSchemaMissing'))
+    }
+    let currentSchema: unknown = null
+    try {
+      currentSchema = JSON.parse(editor.toJson())
+    } catch {
+      // 空文档：toJson 会抛；与历史比较时空文档当作空 schema
+      currentSchema = { regions: [] }
+    }
+    // before = 历史修订，after = 当前文档（diff.ts 命名口径）
+    revisionDiff.value = diffPageSchemas(historySchema, currentSchema)
+  } catch (error) {
+    revisionDiff.value = null
+    ElMessage.error(error instanceof Error ? error.message : pe('revisions.diffFailed'))
+  } finally {
+    revisionDiffLoading.value = false
+  }
+}
+
 async function onLoadSavedPoint(point: SavedPoint): Promise<void> {
   if (!page.value) return
   if (dirty.value && !(await confirmDiscardChanges())) return
@@ -3835,8 +4112,15 @@ onMounted(() => {
   if (pageId) {
     void loadExistingDraft(pageId)
   } else {
-    const autosave = readAutosave()
-    if (autosave) pendingRestore.value = autosave
+    // 发布中心"从模板新建"深链：?templateKey=xxx 直接实例化模板进入编辑态
+    // （与模板选择器同路径：草稿保存、命名、发布都在编辑器内完成，见 onPickTemplate）。
+    const templateKey = typeof route.query.templateKey === 'string' ? route.query.templateKey.trim() : ''
+    if (templateKey && LOWCODE_TEMPLATES.some((tpl) => tpl.templateKey === templateKey)) {
+      onPickTemplate(templateKey)
+    } else {
+      const autosave = readAutosave()
+      if (autosave) pendingRestore.value = autosave
+    }
   }
 })
 
@@ -4040,8 +4324,23 @@ onBeforeUnmount(() => {
 .pe3__array-actions { display: flex; gap: 2px; }
 .pe3__array-add.el-button { align-self: flex-start; border-style: dashed; font-size: 12px; }
 .pe3__event-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; padding: 4px 6px; border: 1px solid #ebeef5; border-radius: 4px; font-size: 12px; }
+/* form-submit 字段映射：逐行编辑（目标参数名 → 表单字段 key），保存即对象 */
+.pe3__field-mapping { flex: 1 100%; display: flex; flex-direction: column; gap: 4px; }
+.pe3__mapping-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; padding: 4px 6px; border: 1px solid #ebeef5; border-radius: 4px; }
+.pe3__mapping-param { flex: 0 0 160px; }
+.pe3__mapping-field { flex: 1; min-width: 140px; }
+.pe3__mapping-arrow { line-height: 32px; color: #909399; font-size: 13px; }
+.pe3__mapping-remove.el-button { flex: none; line-height: 1; padding: 6px 8px; }
+.pe3__mapping-row .pe3__field-error { flex: 1 100%; margin-top: 2px; }
 .pe3__event-name { font-weight: 600; }
 .pe3__event-target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #606266; }
+.pe3__event-by { flex-shrink: 0; font-size: 11px; color: #909399; font-family: ui-monospace, monospace; }
+.pe3__diff { margin: 4px 0 8px; padding: 8px; border: 1px dashed #c6d0e0; border-radius: 6px; background: #f8fafc; }
+.pe3__diff-list { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; }
+.pe3__diff-add { color: #20a05c; word-break: break-all; }
+.pe3__diff-remove { color: #d03050; word-break: break-all; }
+.pe3__diff-change { color: #b88230; word-break: break-all; }
+.pe3__diff-settings { color: #4f46e5; word-break: break-all; }
 .pe3__event-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .pe3__event-add .el-select { flex: 1; min-width: 0; }
 .pe3__action-editor { margin-top: 8px; padding: 10px; border: 1px solid #d9ecff; border-radius: 6px; background: #f6fafe; }

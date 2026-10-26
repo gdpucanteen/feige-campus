@@ -52,7 +52,8 @@ class V2ListingControllerTest {
 
     @BeforeEach
     void setUp() {
-        mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors(), wants, mediaAccess));
+        mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors(), wants, mediaAccess,
+                browseHistory()));
     }
 
     @Test
@@ -113,7 +114,7 @@ class V2ListingControllerTest {
         // 一个从未提交过认证的账号发匿名商品：买家读到的认证状态必须是 UNVERIFIED
         com.feige.v2.content.port.AuthorQueryPort unverifiedAuthor = unverifiedAuthorStub(pseudonym);
         MockMvc asStranger = V2TradeEndpointHarness.mvc(
-                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess));
+                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory()));
         when(listings.detail(any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of(), true));
         when(wants.countFor(any(), any())).thenReturn(0L);
 
@@ -130,7 +131,7 @@ class V2ListingControllerTest {
 
         // 卖家本人读同一条匿名商品仍拿到真实昵称——匿名只对外人改展示口径，不改归属事实
         MockMvc asSeller = V2TradeEndpointHarness.mvc(
-                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess));
+                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory()));
         asSeller.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
                         .header("Authorization", "Bearer seller-token"))
                 .andExpect(status().isOk())
@@ -601,7 +602,12 @@ class V2ListingControllerTest {
         return new SecondhandListing(V2TradeEndpointHarness.LISTING, V2TradeEndpointHarness.TENANT,
                 V2TradeEndpointHarness.SELLER, "九成新高数教材", "无笔记", SecondhandListing.ConditionLevel.LIKE_NEW,
                 Money.ofCnyMinor(1500L), "教材", mediaIds, SecondhandListing.ContactPolicy.DM_ONLY, anonymous, state,
-                0L, at, at, 1L, "东区教学楼一层大厅");
+                0L, at, at, 1L, "东区教学楼一层大厅", null, null);
+    }
+
+    /** 浏览历史用例属社交运营域并行批次：本测试不断言其行为，给一个空 mock 满足构造器即可。 */
+    private static com.feige.v2.commerce.application.BrowseHistoryApplicationService browseHistory() {
+        return org.mockito.Mockito.mock(com.feige.v2.commerce.application.BrowseHistoryApplicationService.class);
     }
 
     private static com.feige.v2.content.port.AuthorQueryPort authors() {

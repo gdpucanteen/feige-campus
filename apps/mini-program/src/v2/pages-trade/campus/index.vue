@@ -29,6 +29,7 @@
         :resolve-asset="resolveAsset"
         @action="onLowcodeAction"
         @render-issue="onLowcodeRenderIssue"
+        @form-field="onLowcodeFormField"
       />
     </view>
   </view>
@@ -165,6 +166,10 @@ function onLowcodeAction(payload: { actionId: string }): void {
 
 function onLowcodeRenderIssue(issue: { kind: string; message: string }): void {
   lowcode.reportRenderIssue(issue)
+}
+
+function onLowcodeFormField(payload: { key: string; value: string }): void {
+  lowcode.setFormField(payload.key, payload.value)
 }
 
 const TABS = [

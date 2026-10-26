@@ -9,12 +9,19 @@ body {
   background: var(--feige-bg);
 }
 
+/* Taro 运行时给 .taro_page 写死白底；深色主题下每次换页会先闪一帧白。
+   背景跟着令牌走，换页时底色与内容一致。 */
+.taro_page {
+  background-color: var(--feige-bg) !important;
+}
+
 /* iOS Safari 地址栏（P3-1）：`100vh` 是**最大**视口高度——地址栏展开时可视区变小，
    但 vh 不变，于是底部一截被压到屏幕外（底栏/底部按钮点不到）。`dvh` 是动态视口单位，
    随地址栏伸缩变化。宿主注入的 `.taro_page{max-height:100vh}` 是运行期 <style>，
    插入晚于本文件，同特异性下会赢，故覆盖必须带 !important（与下方 .taro_page 转场
    覆盖同一手法）。不支持 dvh 的浏览器保留上面的 100vh，行为与改前一致。
-   tabBar 页还要扣掉底栏高度与安全区（镜像宿主自己的两条 calc 声明）。 */
+   底栏高度的扣减在窄屏媒体查询里统一处理（--feige-nav-height 是渲染后的真实高度，
+   已含 padding 与安全区）。 */
 @supports (height: 100dvh) {
   page,
   body {
@@ -23,11 +30,6 @@ body {
 
   .taro_page {
     max-height: 100dvh !important;
-  }
-
-  .taro-tabbar__container > .taro-tabbar__panel > .taro_page.taro_tabbar_page {
-    max-height: calc(100dvh - var(--taro-tabbar-height, 0px) - constant(safe-area-inset-bottom)) !important;
-    max-height: calc(100dvh - var(--taro-tabbar-height, 0px) - env(safe-area-inset-bottom)) !important;
   }
 }
 
@@ -133,9 +135,11 @@ taro-tabbar { display: none !important; }
   background: var(--feige-surface-muted);
   border: 1PX solid var(--feige-border);
   border-radius: 16PX;
+  /* 凸起胶囊是固定宽度的第五槽：flex:1 会让它随视口长成一条宽胶囊（桌面实测 121px） */
+  flex: 0 0 56PX;
   width: 56PX;
+  min-width: 56PX;
   margin: 4PX auto 0;
-  flex-shrink: 0;
 }
 .h5-bottomnav-item--create .h5-bottomnav-icon {
   filter: none;
@@ -336,6 +340,12 @@ body.h5-chrome-on .taro_page {
 body.h5-embed-preview {
   padding-bottom: 0 !important;
 
+  /* 预览里没有底栏：页面不再扣底栏高度，铺满 iframe 可视区 */
+  .taro_page {
+    max-height: 100vh !important;
+    max-height: 100dvh !important;
+  }
+
   #h5-bottomnav,
   #h5-page-chrome,
   #h5-page-chrome-back {
@@ -343,9 +353,16 @@ body.h5-embed-preview {
   }
 }
 
-/* 窄屏：内容底部给常驻底栏留出空间（含安全区） */
+/* 窄屏：底栏是 fixed 覆盖层。页面自己扣掉底栏高度与安全区；body 不再重复留白——
+   两份留白叠加会造出约 98px 的幽灵外层滚动（切页/滑动时整页被顶起再回弹，表现为抖动）。 */
 @media screen and (max-width: 899px) {
-  body { padding-bottom: calc(64PX + env(safe-area-inset-bottom)); }
+  body { padding-bottom: 0; }
+  .taro_page {
+    /* 只扣"底栏真实高度"这一个已含安全区的值；不写 px 字面量——Taro pxtransform 会改写
+       var() 里的 fallback，连变量名一起换掉（实测 --taro-tabbar-height 被写成 --50PX）。 */
+    max-height: calc(100vh - var(--feige-nav-height)) !important;
+    max-height: calc(100dvh - var(--feige-nav-height)) !important;
+  }
 }
 
 /* ── 平板三栏（≥900px，Threads 口径）：底部 tabBar 收起，左栏导航（FeigeSideRail）接管 ── */

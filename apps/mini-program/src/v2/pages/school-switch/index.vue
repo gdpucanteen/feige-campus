@@ -97,14 +97,6 @@ async function handleSwitch(): Promise<void> {
   feedback.value = ''
   try {
     await switchSchool({ targetTenantId: target }, { skipRetry: true })
-    switchOk.value = true
-    feedback.value = t('mini.tpl.switched-refreshing-campus-info')
-    currentUser.value = await me()
-    state.value = 'success'
-    Taro.showToast({ title: t('mini.tpl.campus-switched'), icon: 'success' })
-    // 常驻 tab 页（feed/dm-list/profile）的数据还停留在旧租户：reLaunch 重置页面栈，
-    // 让三个 tab 重新挂载拉新校数据，避免返回后短暂展示跨租户内容。
-    void Taro.reLaunch({ url: '/v2/pages/feed/index' }).catch(() => undefined)
   } catch (cause) {
     switchOk.value = false
     feedback.value = cause instanceof V2ApiError
@@ -112,7 +104,20 @@ async function handleSwitch(): Promise<void> {
       ? t('mini.tpl.this-account-cannot-switch-to-that-campus')
       : errorTextOf(cause, t('mini.tpl.switch-failed-try-again-later'))
     state.value = 'success'
+    return
   }
+  // switchSchool 成功即服务端已换租户；me() 只影响展示。即使资料刷新失败也必须 reLaunch，
+  // 否则常驻 tab 仍渲染旧校本地状态（P2-37）。
+  switchOk.value = true
+  try {
+    currentUser.value = await me()
+    feedback.value = t('mini.tpl.switched-refreshing-campus-info')
+  } catch (cause) {
+    feedback.value = errorTextOf(cause, t('mini.tpl.switched-refreshing-campus-info'))
+  }
+  state.value = 'success'
+  Taro.showToast({ title: t('mini.tpl.campus-switched'), icon: 'success' })
+  void Taro.reLaunch({ url: '/v2/pages/feed/index' }).catch(() => undefined)
 }
 
 defineExpose({

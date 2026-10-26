@@ -26,6 +26,8 @@ export interface ActionPlatform {
   sharePage(title: string): void
   track(eventKey: string, params?: Record<string, string>): void
   toast(message: string): void
+  /** 页面内表单字段收集值（form-submit 动作读取；宿主用 use-lowcode-page 的 formValues 提供） */
+  getFormValues(): Record<string, string>
 }
 
 export interface NativeActionRegistration {
@@ -41,6 +43,7 @@ export const NATIVE_BUSINESS_ACTIONS: readonly NativeActionRegistration[] = [
   { key: 'content:post:create', path: '/v2/pages/publish/index', requiresAuth: true, allowedParams: [] },
   { key: 'trade:secondhand:order-create', path: '/v2/pages-trade/secondhand-order/index', requiresAuth: true, allowedParams: ['listingId', 'mode'] },
   { key: 'trade:secondhand:contact-dm', path: '/v2/pages/chat/index', requiresAuth: true, allowedParams: ['targetUserId'] },
+  { key: 'trade:errand:order-create', path: '/v2/pages-trade/errand-publish/index', requiresAuth: true, allowedParams: ['pickupPoint', 'deliverToPoint', 'itemType', 'itemDescription', 'itemValueYuanText', 'tipYuanText'] },
 ]
 
 export function findNativeAction(key: string): NativeActionRegistration | null {
@@ -199,6 +202,33 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
           return reject('NATIVE_ACTION_NOT_REGISTERED', `原生动作 ${key} 未注册`)
         }
         const { query, error } = buildQuery(action.config.params, registration.allowedParams)
+        if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
+        if (!requireAuthOrLogin(registration.requiresAuth)) return { ok: true, code: 'LOGIN_REQUIRED' }
+        platform.navigateTo(registration.path + query)
+        return { ok: true }
+      }
+      case 'form-submit': {
+        // 表单提交：收集页面内表单字段值（用户实时输入），按 fieldMapping 映射到
+        // 原生业务页参数并预填跳转。字段值运行时收集，租户上下文字段在 Schema 层已被拒绝，
+        // 此处仍与 buildQuery 的白名单做双保险。
+        const key = String(action.config.nativeActionKey ?? '')
+        const registration = findNativeAction(key)
+        if (!registration) {
+          return reject('NATIVE_ACTION_NOT_REGISTERED', `原生动作 ${key} 未注册`)
+        }
+        const fieldMapping = action.config.fieldMapping as Record<string, string> | undefined
+        if (!fieldMapping || typeof fieldMapping !== 'object') {
+          return reject('FORM_MAPPING_INVALID', 'form-submit 缺少 fieldMapping')
+        }
+        const formValues = platform.getFormValues()
+        const params: Record<string, { type: 'literal'; value: string }> = {}
+        for (const [paramKey, fieldKey] of Object.entries(fieldMapping)) {
+          const value = formValues[fieldKey]
+          if (value !== undefined && value !== '') {
+            params[paramKey] = { type: 'literal', value }
+          }
+        }
+        const { query, error } = buildQuery(params, registration.allowedParams)
         if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
         if (!requireAuthOrLogin(registration.requiresAuth)) return { ok: true, code: 'LOGIN_REQUIRED' }
         platform.navigateTo(registration.path + query)

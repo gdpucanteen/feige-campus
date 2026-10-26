@@ -37,6 +37,14 @@ public final class AdminQueryService {
     public static final int MAX_PAGE_SIZE = 200;
     public static final int EXPORT_BATCH_SIZE = 500;
 
+    /**
+     * 单次导出的行数上限（P2-35）：预扫与执行共用。
+     *
+     * <p>请求线程内的预扫与 worker 的全量扫描此前都没有上界，大租户导出会把整表读进内存并长时间占用连接。
+     * 超限 fail-closed 让任务明确失败，而不是等到 OOM 或连接超时才暴露。
+     */
+    public static final int EXPORT_ROW_LIMIT = 100_000;
+
 
     private final AdminReadGateway read;
     private final CrossTenantReadGateway crossTenant;
@@ -101,6 +109,19 @@ public final class AdminQueryService {
         requireWindow(from, to);
         return read.dailySeries(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()),
                 from, to);
+    }
+
+    /** 留存队列（运营报表扩展）：窗口上限 92 天（足够覆盖次日 + 第 7 日判定）。 */
+    public List<AdminReadGateway.RetentionCohortRow> retentionCohortsWithinTenant(ActiveTenant tenant,
+                                                                                  Instant from, Instant to) {
+        Objects.requireNonNull(tenant, "tenant");
+        requireWindow(from, to);
+        long days = java.time.Duration.between(from, to).toDays();
+        if (days > 92) {
+            throw ErrorCode.VALIDATION_FAILED.of("留存窗口不得超过 92 天");
+        }
+        return read.retentionCohorts(
+                AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()), from, to);
     }
 
     /** 单个 subject 的行数统计（按租户分组）。 */
@@ -177,6 +198,9 @@ public final class AdminQueryService {
                     throw ErrorCode.TENANT_MISMATCH.of("导出了收窄集合之外的学校数据: " + row.tenantId());
                 }
                 rowCount++;
+                if (rowCount > EXPORT_ROW_LIMIT) {
+                    throw ErrorCode.QUOTA_EXCEEDED.of("导出超过单任务上限 " + EXPORT_ROW_LIMIT + " 行，请缩小筛选范围");
+                }
                 actual.addAll(row.maskedFieldNames());
             }
             if (!batch.isEmpty()) {

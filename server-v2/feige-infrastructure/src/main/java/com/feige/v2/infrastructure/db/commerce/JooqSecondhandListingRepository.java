@@ -77,6 +77,12 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
             field(name("secondhand_listing", "anonymous"), Boolean.class);
     private static final Field<Long> VIEW_COUNT = field(name("secondhand_listing", "view_count"), Long.class);
     private static final Field<Long> PRICE_MINOR = field(name("secondhand_listing", "price_minor"), Long.class);
+    /** V116：原价（划线价，分，可空）；非空时必须大于 price_minor（构造器不变式）。 */
+    private static final Field<Long> ORIGINAL_PRICE_MINOR =
+            field(name("secondhand_listing", "original_price_minor"), Long.class);
+    /** V116：交易方式 F2F/EXPRESS/EXPRESS_PAID，历史行 NULL=未指定。 */
+    private static final Field<String> TRADE_MODE =
+            field(name("secondhand_listing", "trade_mode"), String.class);
     private static final Field<String> CURRENCY = field(name("secondhand_listing", "currency"), String.class);
     private static final Field<String> STATE = field(name("secondhand_listing", "state"), String.class);
     private static final Field<java.time.LocalDateTime> CREATED_AT =
@@ -88,8 +94,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private static final Field<Long> VERSION = field(name("secondhand_listing", "version"), Long.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, SELLER_ID, TITLE, DESCRIPTION, CONDITION_LEVEL, CATEGORY,
-            MEDIA_IDS, CONTACT_POLICY, ANONYMOUS, VIEW_COUNT, PRICE_MINOR, CURRENCY, STATE, CREATED_AT, UPDATED_AT,
-            VERSION, TRADE_LOCATION};
+            MEDIA_IDS, CONTACT_POLICY, ANONYMOUS, VIEW_COUNT, PRICE_MINOR, ORIGINAL_PRICE_MINOR, TRADE_MODE,
+            CURRENCY, STATE, CREATED_AT, UPDATED_AT, VERSION, TRADE_LOCATION};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -149,6 +155,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                     .set(CONTACT_POLICY, listing.contactPolicy().name())
                     .set(ANONYMOUS, listing.anonymous())
                     .set(PRICE_MINOR, listing.price().minor())
+                    .set(ORIGINAL_PRICE_MINOR, listing.originalPrice() == null ? null : listing.originalPrice().minor())
+                    .set(TRADE_MODE, listing.tradeMode() == null ? null : listing.tradeMode().name())
                     .set(CURRENCY, listing.price().currency())
                     .set(STATE, listing.state().name())
                     .set(CREATED_AT, utc(listing.createdAt()))
@@ -188,10 +196,36 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .set(TRADE_LOCATION, next.tradeLocation())
                 .set(MEDIA_IDS, mediaCsv)
                 .set(CONTACT_POLICY, next.contactPolicy().name())
+                .set(ORIGINAL_PRICE_MINOR, next.originalPrice() == null ? null : next.originalPrice().minor())
+                .set(TRADE_MODE, next.tradeMode() == null ? null : next.tradeMode().name())
                 .set(STATE, next.state().name())
                 .set(UPDATED_AT, utc(next.updatedAt()))
                 .set(VERSION, expectVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.listingId().uuid())))
+                .and(STATE.eq(expectedState.name()))
+                .and(VERSION.eq(expectVersion))
+                .and(DELETED_AT.isNull())
+                .execute();
+        return affected > 0;
+    }
+
+    /**
+     * 软删（P2-4）：只写 deleted_at/updated_at/version，不动 state。
+     *
+     * <p>WHERE 谓词与 CAS 同规约（id + tenant + state=REMOVED + version + deleted_at IS NULL）：
+     * 并发双删只有一方成功；状态不是 REMOVED 的行（在售/已售/审核中）不会被误删。
+     */
+    @Override
+    public boolean softDelete(PublicId listingId, long tenantId, SecondhandListing.State expectedState,
+                              long expectVersion, java.time.Instant at) {
+        Objects.requireNonNull(listingId, "listingId");
+        Objects.requireNonNull(expectedState, "expectedState");
+        int affected = dsl.update(LISTINGS)
+                .set(DELETED_AT, utc(Objects.requireNonNull(at, "at")))
+                .set(UPDATED_AT, utc(at))
+                .set(VERSION, expectVersion + 1)
+                .where(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
                 .and(STATE.eq(expectedState.name()))
                 .and(VERSION.eq(expectVersion))
                 .and(DELETED_AT.isNull())
@@ -227,7 +261,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                                                                    String cursor, int pageSize) {
         // null = 不过滤（契约 ListingFilter.isEmpty() 同语义；调用方无筛选参数时直传 null）
         SecondhandListingRepository.ListingFilter effective =
-                filter == null ? new SecondhandListingRepository.ListingFilter(null, null, null, null, null) : filter;
+                filter == null ? new SecondhandListingRepository.ListingFilter(null, null, null, null, null, null)
+                        : filter;
         Condition predicate = TENANT_ID.eq(tenantId)
                 .and(STATE.eq(SecondhandListing.State.ON_SALE.name()));
         // keyword 只搜标题明文列：描述是密文列，密文不参与 LIKE（与 admin 读模型同一口径）。
@@ -249,7 +284,113 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         if (effective.maxPriceMinor() != null) {
             predicate = predicate.and(PRICE_MINOR.le(effective.maxPriceMinor()));
         }
-        return scanDesc(predicate, cursor, pageSize);
+        // P1：默认 LATEST 走历史 ID 倒序游标；其余三种排序走 (排序键, id) 复合键集游标。
+        // 游标编码随排序方式变化，跨排序方式混用游标在解码期即 400。
+        if (effective.sort() == SecondhandListingRepository.Sort.LATEST) {
+            return scanDesc(predicate, cursor, pageSize);
+        }
+        return compositeScan(tenantId, predicate, effective.sort(), cursor, pageSize);
+    }
+
+    /**
+     * 复合键集游标分页（P1）：价格/好评排序。
+     *
+     * <p>排序列不是唯一键——同价商品多行、同卖家评分多行都存在——因此排序键必须与 id 组成双键：
+     * {@code (sortKey, id)}。游标谓词为 {@code (key <op> cKey) OR (key = cKey AND id <op> cId)}，
+     * 翻页不重不漏的前提是 id 为 PK（唯一）。
+     *
+     * <p>RATING_DESC 的评分键不在商品表：卖家好评平均分来自 {@code secondhand_transaction_rating}
+     * （rated_side='BUYER'，与卖家档案聚合同一谓词、同一 ROUND 口径），LEFT JOIN 一个租户内的
+     * 派生表；无评分的卖家 COALESCE 为 0。该聚合是租户级的小集合（一个学校的卖家数），
+     * 浏览查询本身已被租户+ON_SALE 收口，不在全表上做 join。
+     */
+    private CursorPage<SecondhandListing> compositeScan(long tenantId, Condition predicate,
+                                                        SecondhandListingRepository.Sort sort, String cursor,
+                                                        int limit) {
+        boolean ascending = sort == SecondhandListingRepository.Sort.PRICE_ASC;
+        CompositeCursor decoded = cursor == null || cursor.isBlank() ? null : decodeCompositeCursor(cursor);
+        boolean byRating = sort == SecondhandListingRepository.Sort.RATING_DESC;
+        // 排序键表达式：价格排序即 price_minor 列；好评排序是 LEFT JOIN 派生表后的卖家平均分（无评分 COALESCE 0）。
+        Field<Long> sortKeyExpr;
+        org.jooq.SelectJoinStep<?> query;
+        if (byRating) {
+            Field<byte[]> rateeId = field(name("sr", "ratee_id"), byte[].class);
+            Field<Integer> sellerScore = field(name("sr", "seller_score"), Integer.class);
+            Table<?> sellerScores = dsl.select(
+                            field(name("secondhand_transaction_rating", "ratee_id"), byte[].class)
+                                    .as("ratee_id"),
+                            org.jooq.impl.DSL.round(org.jooq.impl.DSL.avg(
+                                            field(name("secondhand_transaction_rating", "score"), Integer.class)))
+                                    .cast(Integer.class).as("seller_score"))
+                    .from(table(name("secondhand_transaction_rating")))
+                    .where(field(name("secondhand_transaction_rating", "tenant_id"), Long.class).eq(tenantId))
+                    .and(field(name("secondhand_transaction_rating", "rated_side"), String.class).eq("BUYER"))
+                    .groupBy(field(name("secondhand_transaction_rating", "ratee_id"), byte[].class))
+                    .asTable("sr");
+            sortKeyExpr = org.jooq.impl.DSL.coalesce(sellerScore.cast(Long.class), org.jooq.impl.DSL.inline(0L));
+            query = dsl.select(appendColumn(sortKeyExpr)).from(LISTINGS)
+                    .leftJoin(sellerScores).on(SELLER_ID.eq(rateeId));
+        } else {
+            sortKeyExpr = PRICE_MINOR;
+            query = dsl.select(appendColumn(sortKeyExpr)).from(LISTINGS);
+        }
+        Condition condition = predicate.and(DELETED_AT.isNull());
+        if (decoded != null) {
+            // 双键谓词：(key, id) 字典序——方向随排序升降翻转。
+            java.util.List<org.jooq.Condition> pair = ascending
+                    ? java.util.List.<org.jooq.Condition>of(
+                            sortKeyExpr.gt(decoded.sortKey()),
+                            sortKeyExpr.eq(decoded.sortKey()).and(ID.gt(decoded.id())))
+                    : java.util.List.<org.jooq.Condition>of(
+                            sortKeyExpr.lt(decoded.sortKey()),
+                            sortKeyExpr.eq(decoded.sortKey()).and(ID.lt(decoded.id())));
+            condition = condition.and(org.jooq.impl.DSL.or(pair));
+        }
+        var rows = query.where(condition)
+                .orderBy(ascending ? sortKeyExpr.asc() : sortKeyExpr.desc(),
+                        ascending ? ID.asc() : ID.desc())
+                .limit(limit + 1)
+                .fetch();
+        List<SecondhandListing> fetched = rows.stream().map(this::map).toList();
+        boolean hasMore = fetched.size() > limit;
+        List<SecondhandListing> items = hasMore ? List.copyOf(fetched.subList(0, limit)) : List.copyOf(fetched);
+        String nextCursor = null;
+        if (hasMore && !items.isEmpty()) {
+            // 游标必须按本页末条"实际排到的键值"编码：RATING 的键是 join 出来的，从投影列 sort_key 取，
+            // 不从聚合反推（那样会丢掉 COALESCE(0) 的无评分卖家的真实位次）。
+            long lastKey = rows.get(items.size() - 1).get("sort_key", Long.class);
+            nextCursor = lastKey + "|" + items.get(items.size() - 1).listingId().value();
+        }
+        return new CursorPage<>(items, nextCursor, hasMore);
+    }
+
+    /** 投影列追加：COLUMNS + 排序键（别名 sort_key，供游标回读末条实际键值）。 */
+    private static Field<?>[] appendColumn(Field<Long> sortKeyExpr) {
+        Field<?>[] selection = java.util.Arrays.copyOf(COLUMNS, COLUMNS.length + 1);
+        selection[COLUMNS.length] = sortKeyExpr.as("sort_key");
+        return selection;
+    }
+
+    /** 复合游标解码：{@code "<排序键数值>|<UUIDv7>"}；任何形状不对的游标 400，不透进领域。 */
+    private static CompositeCursor decodeCompositeCursor(String cursor) {
+        int sep = cursor.indexOf('|');
+        if (sep <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标格式非法（复合键游标）: " + cursor);
+        }
+        long key;
+        try {
+            key = Long.parseLong(cursor.substring(0, sep));
+        } catch (NumberFormatException malformed) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标排序键非法: " + cursor, malformed);
+        }
+        String idPart = cursor.substring(sep + 1);
+        if (!PublicId.isValid(idPart)) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标 ID 非法: " + cursor);
+        }
+        return new CompositeCursor(key, UuidBytes.toBytes(PublicId.parse(idPart).uuid()));
+    }
+
+    private record CompositeCursor(long sortKey, byte[] id) {
     }
 
     /** 用户主页橱窗（V65 批次）：ON_SALE + 非匿名 + 未软删，匿名过滤固定在端口内；契约要求时间倒序。 */
@@ -289,6 +430,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .set(MEDIA_IDS, mediaCsv)
                 .set(CONTACT_POLICY, next.contactPolicy().name())
                 .set(ANONYMOUS, next.anonymous())
+                .set(ORIGINAL_PRICE_MINOR, next.originalPrice() == null ? null : next.originalPrice().minor())
+                .set(TRADE_MODE, next.tradeMode() == null ? null : next.tradeMode().name())
                 .set(STATE, next.state().name())
                 .set(UPDATED_AT, utc(next.updatedAt()))
                 .set(VERSION, expectVersion + 1)
@@ -537,6 +680,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
 
     private SecondhandListing map(Record row) {
         PublicId listingId = requireColumn(id(row.get(ID)), "id", "二手商品", null);
+        Long originalPriceMinor = row.get(ORIGINAL_PRICE_MINOR);
         return new SecondhandListing(
                 listingId,
                 requireColumn(row.get(TENANT_ID), "tenant_id", "二手商品", listingId),
@@ -558,7 +702,25 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 requireInstant(row.get(CREATED_AT), "created_at", "二手商品", listingId),
                 requireInstant(row.get(UPDATED_AT), "updated_at", "二手商品", listingId),
                 requireColumn(row.get(VERSION), "version", "二手商品", listingId),
-                row.get(TRADE_LOCATION));
+                row.get(TRADE_LOCATION),
+                // 原价/交易方式是 V116 新增选填列：历史行 NULL 如实读成 null，不编造默认值。
+                originalPriceMinor == null ? null
+                        : Money.ofMinor(originalPriceMinor,
+                                requireColumn(row.get(CURRENCY), "currency", "二手商品", listingId)),
+                tradeModeOf(row.get(TRADE_MODE), listingId));
+    }
+
+    /** 交易方式枚举读侧：NULL=历史行未指定（合法）；非空但不在枚举内 = 数据漂移，报错而不是静默放行。 */
+    private static SecondhandListing.TradeMode tradeModeOf(String raw, PublicId listingId) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return SecondhandListing.TradeMode.valueOf(raw);
+        } catch (IllegalArgumentException unknown) {
+            throw ErrorCode.INTERNAL_ERROR.of("二手商品 " + listingId + " 的 trade_mode 取值 " + raw
+                    + " 不在 TradeMode 之内（需要数据回填或补映射）", unknown);
+        }
     }
 
     /**

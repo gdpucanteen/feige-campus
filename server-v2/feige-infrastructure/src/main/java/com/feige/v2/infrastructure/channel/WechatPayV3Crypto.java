@@ -69,6 +69,16 @@ public final class WechatPayV3Crypto {
         return sign(message, merchantPrivateKey);
     }
 
+    /**
+     * 小程序调起支付（{@code wx.requestPayment}）的 {@code paySign}：对
+     * {@code appId\ntimeStamp\nnonceStr\npackage\n} 的商户私钥 RSA-SHA256 签名
+     * （微信支付 V3「小程序调起支付数据签名」，串尾有换行、无 prepayId 字段）。
+     */
+    public String signClientPayment(String appId, String timeStamp, String nonceStr, String prepayId) {
+        String message = appId + "\n" + timeStamp + "\n" + nonceStr + "\n" + "prepay_id=" + prepayId + "\n";
+        return sign(message, merchantPrivateKey);
+    }
+
     /** @param signature base64 的平台签名 */
     public boolean verifyCallback(String timestamp, String nonce, String ciphertext, String signature) {
         if (platformCertificatePublicKey == null) {

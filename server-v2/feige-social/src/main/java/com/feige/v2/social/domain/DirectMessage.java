@@ -32,6 +32,8 @@ public final class DirectMessage {
     private final Instant createdAt;
     private final String scopedIdempotencyKey;
     private final PublicId quotedContentId;
+    /** 转发来源消息 ID（V113）：转发 = 在目标会话新建一条文本消息，正文与原消息一致；本列仅作展示/审计回链。 */
+    private final PublicId forwardedFromMessageId;
 
     private String body;
     private DirectMessageStatus status;
@@ -41,7 +43,8 @@ public final class DirectMessage {
     private long lockVersion;
 
     private DirectMessage(PublicId id, PublicId conversationId, PublicId senderId, PublicId recipientId,
-                          long tenantId, PublicId quotedContentId, String body, DirectMessageStatus status,
+                          long tenantId, PublicId quotedContentId, PublicId forwardedFromMessageId,
+                          String body, DirectMessageStatus status,
                           String scopedIdempotencyKey, Instant createdAt, Instant revokedAt, Instant deliveredAt,
                           Instant readAt, long lockVersion) {
         this.id = Objects.requireNonNull(id, "id");
@@ -58,6 +61,7 @@ public final class DirectMessage {
         }
         this.tenantId = tenantId;
         this.quotedContentId = quotedContentId;
+        this.forwardedFromMessageId = forwardedFromMessageId;
         this.body = requireBody(body);
         this.status = status;
         this.revokedAt = revokedAt;
@@ -69,16 +73,36 @@ public final class DirectMessage {
     public static DirectMessage send(PublicId id, PublicId conversationId, PublicId senderId, PublicId recipientId,
                                      long tenantId, PublicId quotedContentId, String body,
                                      String scopedIdempotencyKey, Instant createdAt) {
-        return new DirectMessage(id, conversationId, senderId, recipientId, tenantId, quotedContentId, body,
-                DirectMessageStatus.SENT, scopedIdempotencyKey, createdAt, null, null, null, 1L);
+        return send(id, conversationId, senderId, recipientId, tenantId, quotedContentId, null, body,
+                scopedIdempotencyKey, createdAt);
+    }
+
+    /** 发送入口（V113）：{@code forwardedFromMessageId} 非空时标记此消息为转发自某条原消息。 */
+    public static DirectMessage send(PublicId id, PublicId conversationId, PublicId senderId, PublicId recipientId,
+                                     long tenantId, PublicId quotedContentId, PublicId forwardedFromMessageId,
+                                     String body, String scopedIdempotencyKey, Instant createdAt) {
+        return new DirectMessage(id, conversationId, senderId, recipientId, tenantId, quotedContentId,
+                forwardedFromMessageId, body, DirectMessageStatus.SENT, scopedIdempotencyKey, createdAt,
+                null, null, null, 1L);
     }
 
     public static DirectMessage restore(PublicId id, PublicId conversationId, PublicId senderId,
                                         PublicId recipientId, long tenantId, PublicId quotedContentId, String body,
                                         DirectMessageStatus status, String scopedIdempotencyKey, Instant createdAt,
                                         Instant revokedAt, Instant deliveredAt, Instant readAt, long lockVersion) {
-        return new DirectMessage(id, conversationId, senderId, recipientId, tenantId, quotedContentId, body, status,
+        return restore(id, conversationId, senderId, recipientId, tenantId, quotedContentId, null, body, status,
                 scopedIdempotencyKey, createdAt, revokedAt, deliveredAt, readAt, lockVersion);
+    }
+
+    /** 恢复入口（V113）：携带 {@code forwardedFromMessageId} 的持久化事实回放。 */
+    public static DirectMessage restore(PublicId id, PublicId conversationId, PublicId senderId,
+                                        PublicId recipientId, long tenantId, PublicId quotedContentId,
+                                        PublicId forwardedFromMessageId, String body,
+                                        DirectMessageStatus status, String scopedIdempotencyKey, Instant createdAt,
+                                        Instant revokedAt, Instant deliveredAt, Instant readAt, long lockVersion) {
+        return new DirectMessage(id, conversationId, senderId, recipientId, tenantId, quotedContentId,
+                forwardedFromMessageId, body, status, scopedIdempotencyKey, createdAt, revokedAt, deliveredAt,
+                readAt, lockVersion);
     }
 
     /**
@@ -164,6 +188,11 @@ public final class DirectMessage {
 
     public PublicId quotedContentId() {
         return quotedContentId;
+    }
+
+    /** 转发来源消息 ID（V113）；普通发送消息返回 null。 */
+    public PublicId forwardedFromMessageId() {
+        return forwardedFromMessageId;
     }
 
     public DirectMessageStatus status() {

@@ -5,12 +5,14 @@ import java.util.List;
 import java.util.Objects;
 
 import com.feige.v2.commerce.application.SecondhandListingReviewApplicationService;
+import com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.SecondhandListingReviewRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.web.error.TraceIdFilter;
@@ -90,6 +92,9 @@ public class V2AdminSecondhandReviewController {
         }
         PublicId listingId = requireId(id);
         var decision = SecondhandListingReviewRepository.ReviewRecord.Decision.valueOf(body.decision().name());
+        if (decision == SecondhandListingReviewRepository.ReviewRecord.Decision.TAKEDOWN) {
+            throw ErrorCode.VALIDATION_FAILED.of("违规下架请走 POST /listings/{id}/takedown");
+        }
         SecondhandListing after = reviews.review(admin, new SecondhandListingReviewApplicationService.ReviewCommand(
                 admin.tenantId(), listingId, decision, body.reason().trim()));
         adminAudit.record(admin, AdminAuditService.SensitiveAction.SECONDHAND_LISTING_REVIEW,
@@ -97,6 +102,59 @@ public class V2AdminSecondhandReviewController {
                 "state=REVIEWING", "state=" + after.state(),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return viewOf(after);
+    }
+
+    /**
+     * 管理员违规下架（V2 PM 审查 C 新增）：ON_SALE/LOCKED → REMOVED，必带理由。
+     *
+     * <p>与审核队列的 review 端点并列：review 只处理 REVIEWING 商品，takedown 处理已上架商品。
+     * 决策记录固定为 TAKEDOWN，进 SECONDHAND_LISTING_REVIEW 审计（reason 同时是下架理由）。
+     */
+    @PostMapping("/listings/{id}/takedown")
+    public ListingView takedown(@PathVariable String id, @RequestBody @Valid TakedownRequest body,
+                                HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.schoolAdministrator(request);
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("违规下架必须携带 Idempotency-Key 头");
+        }
+        PublicId listingId = requireId(id);
+        SecondhandListing after = reviews.adminDelist(admin,
+                new SecondhandListingReviewApplicationService.AdminDelistCommand(
+                        admin.tenantId(), listingId, body.reason().trim()));
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.SECONDHAND_LISTING_REVIEW,
+                "secondhand_listing", listingId, body.reason().trim(), listingId.value(),
+                "state=" + "ON_SALE/LOCKED", "state=" + after.state(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return viewOf(after);
+    }
+
+    /**
+     * 佣金对账列表（V2 PM 审查 C 新增）：按租户拉全部费用快照，倒序（最新订单在前）。
+     *
+     * <p>只读本端点：费用事实由下单/降价写路径产生，管理端不提供改写。
+     * 汇总字段 {@code platformRevenueTotalMinor} 是该租户全部快照的平台收入合计（不分页），
+     * 与列表同谓词；运营对账时一眼看到总盘，再翻页看明细。
+     */
+    @GetMapping("/fee-snapshots")
+    public FeeSnapshotPageView feeSnapshots(@RequestParam(required = false) String cursor,
+                                             @RequestParam(defaultValue = "20") int limit,
+                                             HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.schoolAdministrator(request);
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须落在 1~" + MAX_PAGE_SIZE + "，收到 " + limit);
+        }
+        PublicId cursorId = null;
+        if (cursor != null && !cursor.isBlank()) {
+            if (!PublicId.isValid(cursor)) {
+                throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
+            }
+            cursorId = PublicId.parse(cursor);
+        }
+        CursorPage<SecondhandFeeSnapshot> page = reviews.feeSnapshotPage(admin.tenantId(), cursorId, limit);
+        long total = reviews.feeSnapshotPlatformRevenueTotal(admin.tenantId());
+        List<FeeSnapshotView> items = page.items().stream().map(FeeSnapshotView::of).toList();
+        return new FeeSnapshotPageView(items, page.nextCursor(), page.hasMore(), total);
     }
 
     // ------------------------------------------------------------------ 契约形状
@@ -109,7 +167,9 @@ public class V2AdminSecondhandReviewController {
     public record ListingView(String id, SellerView seller, Boolean anonymous, String title, String description,
                               String conditionLevel, Long priceAmountMinor, String currency, String category,
                               String contactPolicy, List<String> mediaIds, String state, String tenantId,
-                              Long viewCount, Instant createdAt, Instant updatedAt) {
+                              Long viewCount, Instant createdAt, Instant updatedAt,
+                              Long originalPriceMinor, String tradeMode,
+                              Boolean escrowSupported) {
     }
 
     /** 契约 {@code AuthorSnapshotPublic} 的可交付子集（与 V2ListingController 同口径）。 */
@@ -140,6 +200,27 @@ public class V2AdminSecondhandReviewController {
         }
     }
 
+    /** 契约 {@code SecondhandListingTakedownRequest}（V2 PM 审查 C 新增）。 */
+    public record TakedownRequest(@NotBlank @Size(min = 4, max = 200) String reason) {
+    }
+
+    /** 契约 {@code AdminSecondhandFeeSnapshotListResponse}（V2 PM 审查 C 新增）。 */
+    public record FeeSnapshotPageView(List<FeeSnapshotView> items, String nextCursor, boolean hasMore,
+                                      long platformRevenueTotalMinor) {
+    }
+
+    /** 契约 {@code AdminSecondhandFeeSnapshot}（V2 PM 审查 C 新增）。 */
+    public record FeeSnapshotView(String orderId, Long itemAmountMinor, Long buyerServiceFeeMinor,
+                                  Long sellerCommissionMinor, Long buyerTotalMinor, Long sellerNetMinor,
+                                  Long platformRevenueMinor, String currency, Instant createdAt) {
+        static FeeSnapshotView of(SecondhandFeeSnapshot s) {
+            return new FeeSnapshotView(s.orderId().value(), s.itemAmount().minor(),
+                    s.buyerServiceFee().minor(), s.sellerCommission().minor(),
+                    s.buyerTotal().minor(), s.sellerNet().minor(),
+                    s.platformRevenue().minor(), s.itemAmount().currency(), s.createdAt());
+        }
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private ListingView viewOf(SecondhandListing listing) {
@@ -161,7 +242,14 @@ public class V2AdminSecondhandReviewController {
                 AdminStateVocabulary.requireEmitted("SecondhandListing.state",
                         listing.state().name(), listing.listingId()),
                 V2Wire.tenant(listing.tenantId()), listing.viewCount(),
-                listing.createdAt(), listing.updatedAt());
+                listing.createdAt(), listing.updatedAt(),
+                // P2-3 原价（可选格）/ P2-8 交易方式（可选格，出参闸：域外存量值省略，不是打死整页）
+                listing.originalPrice() == null ? null : listing.originalPrice().minor(),
+                AdminStateVocabulary.emitOrOmit("SecondhandListing.tradeMode",
+                        listing.tradeMode() == null ? null : listing.tradeMode().name()),
+                // 校园担保交易标识（V2 PM 审查 C 新增）：本平台二手交易一律走 escrow 担保资金流，
+                // 恒 true；未来若开放线下当面交易可按 listing 维度关。
+                Boolean.TRUE);
     }
 
     private static PublicId requireId(String raw) {

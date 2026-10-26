@@ -162,6 +162,37 @@ public class V2CommerceConfiguration {
         return new JooqErrandFulfillmentConfigRepository(dsl);
     }
 
+    /** 跑腿双向评价仓储（P0-1）：append-only，唯一键 (order_id, rater_account_id)。 */
+    @Bean
+    com.feige.v2.commerce.port.ErrandRatingRepository commerceErrandRatingRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqErrandRatingRepository(dsl);
+    }
+
+    /** 催单应用服务（P1）：冷却窗读本校配置（0 = 禁用），CAS 在仓储实现里，通知走交易通知端口。 */
+    @Bean
+    com.feige.v2.commerce.application.ErrandUrgeService errandUrgeService(
+            com.feige.v2.commerce.port.ErrandOrderRepository orders,
+            com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs,
+            NotificationPort notifier, TimeProvider time) {
+        return new com.feige.v2.commerce.application.ErrandUrgeService(orders, configs, notifier, time);
+    }
+
+    /**
+     * 双向评价应用服务（P0-1）：敏感词端口经 ObjectProvider 可选装配（缺席 = 不扫，
+     * 与 DM R-82 同语义）。social 域端口在接线处适配为 commerce 同形端口——
+     * commerce 不反向依赖 social，模块边界由 bootstrap 的这段代码独自承担。
+     */
+    @Bean
+    com.feige.v2.commerce.application.ErrandRatingService errandRatingService(
+            com.feige.v2.commerce.port.ErrandRatingRepository ratings, TimeProvider time,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.social.port.SensitiveWordScanPort> sensitiveWords) {
+        com.feige.v2.social.port.SensitiveWordScanPort socialPort = sensitiveWords.getIfAvailable();
+        com.feige.v2.commerce.port.SensitiveWordScanPort commercePort = socialPort == null ? null
+                : (tenantId, text) -> socialPort.firstHit(tenantId, text);
+        return new com.feige.v2.commerce.application.ErrandRatingService(ratings, time, unitOfWork, commercePort);
+    }
+
     /** 分层 SLA 救援任务仓储（6.2）：同单同类型唯一，重复告警不重复建任务。 */
     @Bean
     com.feige.v2.commerce.port.ErrandSlaTaskRepository commerceErrandSlaTaskRepository(DSLContext dsl) {
@@ -445,14 +476,28 @@ public class V2CommerceConfiguration {
             TimeProvider time) {
         return new com.feige.v2.commerce.application.SecondhandTransactionRatingApplicationService(ratings, time);
     }
+
+    /** 好评率聚合读仓储（V115）：跨校汇总 errand_rating + secondhand_transaction_rating 的被评人统计。 */
+    @Bean
+    com.feige.v2.commerce.port.UserReputationQuery userReputationQuery(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqUserReputationQuery(dsl);
+    }
+
+    /** 好评率应用服务（V115）：好评数/总数 → rate 与展示文案，替代原信用分。 */
+    @Bean
+    com.feige.v2.commerce.application.UserReputationApplicationService userReputationApplicationService(
+            com.feige.v2.commerce.port.UserReputationQuery query) {
+        return new com.feige.v2.commerce.application.UserReputationApplicationService(query);
+    }
     /** 商品审核用例（V43）：恰好一次在商品状态 CAS，本服务只编排决策与留痕。 */
     @Bean
     com.feige.v2.commerce.application.SecondhandListingReviewApplicationService secondhandListingReviewService(
             SecondhandListingRepository listings,
             com.feige.v2.commerce.port.SecondhandListingReviewRepository reviews,
+            com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository feeSnapshots,
             TimeProvider time, UnitOfWork unitOfWork) {
         return new com.feige.v2.commerce.application.SecondhandListingReviewApplicationService(listings, reviews,
-                time, unitOfWork);
+                feeSnapshots, time, unitOfWork);
     }
 
     /** 会话 ↔ 商品绑定：二手咨询会话在 conversation.listing_id 登记商品归属。 */
@@ -552,13 +597,19 @@ public class V2CommerceConfiguration {
     }
 
     @Bean
-    TradeApplicationService tradeApplicationService(CommerceConfiguration.CommerceServices services) {
-        return services.trades();
+    TradeApplicationService tradeApplicationService(CommerceConfiguration.CommerceServices services,
+            com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
+        TradeApplicationService trades = services.trades();
+        trades.setGrowthEventPort(growthEventPort);
+        return trades;
     }
 
     @Bean
-    ErrandApplicationService errandApplicationService(CommerceConfiguration.CommerceServices services) {
-        return services.errands();
+    ErrandApplicationService errandApplicationService(CommerceConfiguration.CommerceServices services,
+            com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
+        ErrandApplicationService errands = services.errands();
+        errands.setGrowthEventPort(growthEventPort);
+        return errands;
     }
 
     /** 履约子服务从同一 compose 出口取，保证与 ErrandApplicationService 共享同一批端口实例。 */
@@ -597,6 +648,17 @@ public class V2CommerceConfiguration {
             com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository configs, TimeProvider time,
             com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         return new com.feige.v2.commerce.application.ErrandFulfillmentConfigService(configs, time, unitOfWork);
+    }
+
+    /**
+     * 配置「定时生效」切换调度器（V98）：把 {@code activateDueConfigs} 接进
+     * {@code @EnableScheduling} 的调度循环。在此之前定时发布没有生产调用方——
+     * SCHEDULED 行永远停在待生效，配置中心的定时承诺不会兑现。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.ErrandConfigScheduledPublishWorker errandConfigScheduledPublishWorker(
+            com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs, TimeProvider time) {
+        return new com.feige.v2.bootstrap.event.ErrandConfigScheduledPublishWorker(configs, time);
     }
 
     /**
@@ -842,5 +904,56 @@ public class V2CommerceConfiguration {
         return new CommerceSettlementWorker(settlements, settlementGateway,
                 CommerceSettlementWorker.SecondhandSettlementReceipts.of(trades),
                 CommerceSettlementWorker.ErrandSettlementReceipts.of(errands), effectiveWorkerId, batchSize);
+    }
+
+    // ------------------------------------------------------------------ V117/V118 二手社交运营域
+
+    /** 卖家关注关系仓储（V117）。 */
+    @Bean
+    com.feige.v2.commerce.port.SellerFollowRepository commerceSellerFollows(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSellerFollowRepository(dsl);
+    }
+
+    /** 浏览足迹仓储（V117）。 */
+    @Bean
+    com.feige.v2.commerce.port.BrowseHistoryRepository commerceBrowseHistory(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqBrowseHistoryRepository(dsl);
+    }
+
+    /** 类目/成色字典仓储（V118）。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandCatalogRepository commerceSecondhandCatalog(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandCatalogRepository(dsl);
+    }
+
+    /** 仲裁队列读端口（P2-7）：复用订单仓储的行映射解密。 */
+    @Bean
+    com.feige.v2.commerce.port.DisputeQueueReadPort commerceDisputeQueue(
+            DSLContext dsl, com.feige.v2.commerce.port.SecondhandOrderRepository orders) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqDisputeQueueReadPort(dsl,
+                (com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository) orders);
+    }
+
+    /** 关注卖家用例（P2-1）。禁言/拉黑校验在社交域；此处默认放行，自我关注已在应用层拦截。 */
+    @Bean
+    com.feige.v2.commerce.application.SellerFollowApplicationService sellerFollowService(
+            com.feige.v2.commerce.port.SellerFollowRepository follows, TimeProvider time) {
+        com.feige.v2.commerce.application.SellerFollowApplicationService.SocialBlockCheck blockCheck =
+                (tenantId, actorId, targetId) -> { /* 社交域拉黑校验不在二手域复制 */ };
+        return new com.feige.v2.commerce.application.SellerFollowApplicationService(follows, time, blockCheck);
+    }
+
+    /** 浏览足迹用例（P2-2）。 */
+    @Bean
+    com.feige.v2.commerce.application.BrowseHistoryApplicationService browseHistoryService(
+            com.feige.v2.commerce.port.BrowseHistoryRepository history, TimeProvider time) {
+        return new com.feige.v2.commerce.application.BrowseHistoryApplicationService(history, time);
+    }
+
+    /** 类目/成色用例（P2-5）。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandCatalogApplicationService secondhandCatalogService(
+            com.feige.v2.commerce.port.SecondhandCatalogRepository catalog, TimeProvider time) {
+        return new com.feige.v2.commerce.application.SecondhandCatalogApplicationService(catalog, time);
     }
 }

@@ -50,6 +50,15 @@ public interface DirectMessageRepository {
     int markConversationRead(PublicId conversationId, PublicId readerId, Instant readAt);
 
     /**
+     * 批量置已投递（IM 打磨 2026-10-24 R-2）：把该会话内"对方发的、尚未投递、未撤回"的消息
+     * 一次置 delivered_at，与 {@link #markConversationRead} 同型（无版本谓词、只前进）。
+     * delivered_at 是离线补发的真源（{@link #undeliveredFor}/{@link #undeliveredInConversation}
+     * 均以 IS NULL 判定）——本地投递成功即落库；此前从不持久化，所有消息永远"未投递"，
+     * 一旦补发接线就会全量重推。
+     */
+    int markConversationDelivered(PublicId conversationId, PublicId recipientId, Instant deliveredAt);
+
+    /**
      * 会话内某发送方已发出的消息数（含撤回、不含已销毁）：陌生消息请求态的 3 条硬闸计数
      * （{@code ErrorCode.DM_REQUEST_LIMIT}）。撤回不释放名额（Threads 口径：已发出的请求不因
      * 撤回返还，防止骚扰者撤回重发绕过限制）；90 天销毁的消息历史事实已清除才不计入。
@@ -58,4 +67,31 @@ public interface DirectMessageRepository {
 
     /** 会话最新一条消息（列表预览用，按 ID 倒序取一；无消息为 empty）。 */
     Optional<DirectMessage> latestFor(PublicId conversationId);
+
+    /**
+     * 会话内消息搜索（V113）：按 {@code body_search}（小写归一化正文副本）做 LIKE '%keyword%'，
+     * 按 ID 倒序（最新优先），游标语义与 {@link #pageOf} 一致（{@code id < cursor} 取更早一页）。
+     * 实现方必须按 {@code conversation_id} 收敛后再过滤；撤回/销毁的消息不参与搜索（与列表口径一致）。
+     *
+     * @param keyword 归一化后（小写、去首尾空白）的关键词；调用方保证非空
+     */
+    CursorPage<DirectMessage> searchInConversation(PublicId conversationId, String keyword, String cursor, int limit);
+
+    /**
+     * 跨会话未读总览（IM 打磨 2026-10-24 R-3）：tabBar 红点与消息页角标的聚合口径。
+     * <ul>
+     *   <li>{@code totalUnread}：我参与的会话里"对方发的、未读、未撤回、未销毁"的消息总数——
+     *       排除<b>我隐藏的请求会话</b>（隐藏即不打扰，Threads 同口径）与我限制的对端的会话
+     *       （V68 静默语义：不产生任何提醒面）；</li>
+     *   <li>{@code pendingRequests}：等待我处理的陌生消息请求数（请求态、我是接收方、未隐藏）——
+     *       请求 Tab 的角标事实。</li>
+     * </ul>
+     * 实现方必须带 tenant 谓词；限制集合由调用方传入（关系事实单源在限制仓储）。
+     */
+    UnreadSummary unreadSummaryOf(long tenantId, PublicId participantId,
+                                  java.util.Set<PublicId> restrictedPeers);
+
+    /** {@link #unreadSummaryOf} 的结果投影（契约 {@code DmUnreadSummary}）。 */
+    record UnreadSummary(long totalUnread, long pendingRequests) {
+    }
 }

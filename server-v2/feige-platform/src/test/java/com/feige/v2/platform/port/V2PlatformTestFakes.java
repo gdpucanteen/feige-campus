@@ -1036,6 +1036,7 @@ public final class V2PlatformTestFakes {
     public static final class FakePreferences implements NotificationPreferenceGateway {
 
         private final Map<PublicId, Preference> byAccount = new LinkedHashMap<>();
+        private final Map<PublicId, UserNotificationSettings> userSettings = new LinkedHashMap<>();
         public Set<PublicId> withoutPhone = new LinkedHashSet<>();
 
         public FakePreferences put(PublicId account, Preference preference) {
@@ -1054,6 +1055,16 @@ public final class V2PlatformTestFakes {
             Preference base = byAccount.getOrDefault(accountId, Preference.allOn(accountId));
             byAccount.put(accountId, new Preference(accountId, mutedKinds, base.quietStart(),
                     base.quietEnd(), base.quietZone(), base.smsDisabled(), base.pushDisabled()));
+        }
+
+        @Override
+        public UserNotificationSettings userSettingsOf(PublicId accountId) {
+            return userSettings.getOrDefault(accountId, UserNotificationSettings.allOn());
+        }
+
+        @Override
+        public void upsertUserSettings(PublicId accountId, UserNotificationSettings settings) {
+            userSettings.put(accountId, settings);
         }
 
         @Override
@@ -1134,6 +1145,12 @@ public final class V2PlatformTestFakes {
 
         @Override
         public List<AdminReadGateway.DailySeriesRow> dailySeries(TenantScoped scope, Instant from, Instant to) {
+            return List.of();
+        }
+
+        @Override
+        public List<AdminReadGateway.RetentionCohortRow> retentionCohorts(TenantScoped scope, Instant cohortFrom,
+                                                                          Instant to) {
             return List.of();
         }
 

@@ -31,7 +31,21 @@ export const CAMPUS_PATHS = {
   boards: '/api/v2/boards',
   feedback: '/api/v2/feedback',
   campuses: '/api/v2/campuses',
+  // V109 公开协议/政策文档（免登录，只回 PUBLISHED；DRAFT/OFFLINE/未登记 docKey 一律 404）
+  agreement: (docKey: string) => `/api/v2/agreements/${docKey}`,
 } as const
+
+// ---------- 公开协议/政策文档（V109，注册页与登录弹窗在拿到令牌前就要展示） ----------
+
+export type PublicAgreement = Schemas['AgreementDocument']
+
+/**
+ * 公开协议文档（GET /api/v2/agreements/{docKey}）：免登录，只回 PUBLISHED。
+ * 404 = 未发布或未登记，调用方按"未发布提示"处理，不向匿名调用者泄漏草稿存在。
+ */
+export function getPublicAgreement(docKey: string, options?: RequestOptions): Promise<PublicAgreement> {
+  return apiClient.get<PublicAgreement>(CAMPUS_PATHS.agreement(docKey), undefined, { anonymous: true, ...options })
+}
 
 // ---------- 公开校区列表（注册选校用，匿名可访问） ----------
 

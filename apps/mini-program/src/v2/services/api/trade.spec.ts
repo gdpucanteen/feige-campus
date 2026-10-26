@@ -28,7 +28,7 @@ import {
   deleteListingComment,
   deliverErrandOrder,
   errandOrdersPager,
-  getCreditScore,
+  getMyRating,
   getErrandOrder,
   getErrandOrderContact,
   getErrandOrderEvidence,
@@ -63,6 +63,22 @@ import {
   shipSecondhandOrder,
   submitErrandReceiptCode,
   submitMyRiderEligibility,
+  getMyRiderEarnings,
+  urgeErrandOrder,
+  getErrandQuote,
+  submitErrandRating,
+  getErrandOrderRating,
+  getErrandRatingSummary,
+  releaseErrandOrder,
+  getErrandLocation,
+  getErrandReceiptCode,
+  submitMyRiderTrainingExam,
+  listAddresses,
+  createAddress,
+  updateAddress,
+  deleteAddress,
+  pinAddress,
+  useAddress,
   TRADE_PATHS,
   unwantListing,
   updateListing,
@@ -102,7 +118,7 @@ describe('trade 模块补面：二手', () => {
   it.each([
     ['getPublishPolicy', () => getPublishPolicy(), TRADE_PATHS.publishPolicy],
     ['getMembership', () => getMembership(), TRADE_PATHS.membership],
-    ['getCreditScore', () => getCreditScore(), TRADE_PATHS.creditScore],
+    ['getMyRating', () => getMyRating(), TRADE_PATHS.myRating],
     ['getExpiryPreview', () => getExpiryPreview(), TRADE_PATHS.expiryPreview],
     ['getListing', () => getListing('l-1'), TRADE_PATHS.listing('l-1')],
     ['getSecondhandOrder', () => getSecondhandOrder('so-1'), TRADE_PATHS.secondhandOrder('so-1')],
@@ -398,5 +414,86 @@ describe('trade 模块补面：二手互动层（#1 想要 / #2 编辑降价 / #
     expect(request.url).toContain('conditionLevel=LIKE_NEW')
     expect(request.url).toContain('minPriceMinor=1000')
     expect(request.url).toContain('maxPriceMinor=9950')
+  })
+})
+
+describe('trade 模块补面：跑腿评价/收益/地址簿/定位与收货码（2026-10-24 覆盖棘轮补测）', () => {
+  it('getMyRiderEarnings：本人收益看板 GET（skipCache）', async () => {
+    taro.request.mockImplementation(() => ok({ todayCount: 2, todayIncomeMinor: 1500 }))
+    await getMyRiderEarnings()
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('GET')
+    expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.riderEarnings}`)
+  })
+
+  it('urgeErrandOrder：催单 POST 不幂等重试', async () => {
+    taro.request.mockImplementation(() => ok({ urgedAt: '2026-10-24T00:00:00Z' }))
+    await urgeErrandOrder('eo-1')
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.errandOrderUrge('eo-1')}`)
+  })
+
+  it('getErrandQuote：悬赏报价查询串带距离', async () => {
+    taro.request.mockImplementation(() => ok({ quoteMinor: 300 }))
+    await getErrandQuote(1200)
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toContain(TRADE_PATHS.errandQuote)
+    expect(request.url).toContain('distanceMeters=1200')
+  })
+
+  it('评价三件套：提交/本人+对方读/聚合分', async () => {
+    taro.request.mockImplementation(() => ok({ stars: 5 }))
+    await submitErrandRating('eo-2', bodyFixture({ stars: 5, tags: ['PUNCTUAL'] }))
+    let request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.errandOrderRating('eo-2')}`)
+
+    await getErrandOrderRating('eo-2')
+    await getErrandRatingSummary('acc-1')
+    const urls = taro.request.mock.calls.slice(1).map((call) => (call[0] as RequestOptions).url)
+    expect(urls[0]).toBe(`http://localhost:8092${TRADE_PATHS.errandOrderRating('eo-2')}`)
+    expect(urls[1]).toBe(`http://localhost:8092${TRADE_PATHS.errandRatingSummary('acc-1')}`)
+  })
+
+  it('releaseErrandOrder：违约回退 POST 请求体透传', async () => {
+    taro.request.mockImplementation(() => ok({ id: 'eo-3' }))
+    await releaseErrandOrder('eo-3', bodyFixture({ note: 'rider default' }) as never)
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.errandRelease('eo-3')}`)
+  })
+
+  it('getErrandLocation / getErrandReceiptCode：定位与收货码只读端点', async () => {
+    taro.request.mockImplementation(() => ok({ lat: 30, lng: 120 }))
+    await getErrandLocation('eo-4')
+    await getErrandReceiptCode('eo-4')
+    const urls = taro.request.mock.calls.map((call) => (call[0] as RequestOptions).url)
+    expect(urls[0]).toBe(`http://localhost:8092${TRADE_PATHS.errandLocation('eo-4')}`)
+    expect(urls[1]).toBe(`http://localhost:8092${TRADE_PATHS.errandReceiptCode('eo-4')}`)
+  })
+
+  it('submitMyRiderTrainingExam：培训成绩回传 POST', async () => {
+    taro.request.mockImplementation(() => ok({ passed: true, passedAt: '2026-10-24T00:00:00Z' }))
+    await submitMyRiderTrainingExam(bodyFixture({ score: 100 }) as never)
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.riderTrainingPass}`)
+  })
+
+  it('地址簿六件套：列表/新建/编辑/删除/置顶/标记使用', async () => {
+    taro.request.mockImplementation(() => ok({ items: [] }))
+    await listAddresses()
+    await createAddress(bodyFixture({ label: '家', address: 'xx' }) as never)
+    await updateAddress('ad-1', bodyFixture({ label: '公司' }) as never)
+    await deleteAddress('ad-1')
+    await pinAddress('ad-1')
+    await useAddress('ad-1')
+    const methods = taro.request.mock.calls.map((call) => (call[0] as RequestOptions).method)
+    expect(methods).toEqual(['GET', 'POST', 'PATCH', 'DELETE', 'POST', 'POST'])
+    const pinUrl = (taro.request.mock.calls[4][0] as RequestOptions).url
+    expect(pinUrl).toBe(`http://localhost:8092${TRADE_PATHS.addressPin('ad-1')}`)
+    const useUrl = (taro.request.mock.calls[5][0] as RequestOptions).url
+    expect(useUrl).toBe(`http://localhost:8092${TRADE_PATHS.addressUse('ad-1')}`)
   })
 })

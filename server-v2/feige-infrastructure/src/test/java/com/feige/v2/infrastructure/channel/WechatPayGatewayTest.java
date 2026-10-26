@@ -41,8 +41,9 @@ class WechatPayGatewayTest {
     private static final String MCHID = "1900000001";
     private static final String SERIAL = "SERIAL-2026-001";
 
-    private static KeyPair merchantKey;
-    private static KeyPair platformKey;
+    /** 包可见：天阙 PaaS 协议测试复用同一批进程内测试密钥（generateKeys 也是包可见）。 */
+    static KeyPair merchantKey;
+    static KeyPair platformKey;
     private static WechatPayV3Crypto crypto;
 
     private FakeTransport transport;
@@ -76,11 +77,16 @@ class WechatPayGatewayTest {
         assertThat(ticket.channelTransactionId())
                 .as("V2 契约：渠道交易锚 = out_trade_no = 本地订单号")
                 .isEqualTo(order.orderId().value());
-        assertThat(ticket.clientParams()).containsEntry("prepayId", "wx-prepay-1");
+        // 五要素（V104 后的收银台参数形状）：package 携带 prepay_id，paySign 是客户端签名。
+        assertThat(ticket.clientParams())
+                .containsEntry("package", "prepay_id=wx-prepay-1")
+                .containsEntry("signType", "RSA")
+                .containsKeys("timeStamp", "nonceStr", "paySign");
         String authorization = transport.requests.get(0).headers().get(WechatPayGateway.HEADER_AUTHORIZATION);
         assertThat(authorization).startsWith("WECHATPAY2-SHA256-RSA2048").contains(MCHID, SERIAL);
         assertThat(new String(transport.requests.get(0).body())).contains(order.orderId().value())
-                .contains("\"total\":2500");
+                .contains("\"total\":2500")
+                .contains("\"openid\":\"openid-test-payer\"");
     }
 
     @Test
@@ -92,7 +98,7 @@ class WechatPayGatewayTest {
 
         PaymentGatewayPort.CheckoutTicket ticket = gateway.createPayment(newOrder());
 
-        assertThat(ticket.clientParams()).containsEntry("prepayId", "wx-prepay-2");
+        assertThat(ticket.clientParams()).containsEntry("package", "prepay_id=wx-prepay-2");
         assertThat(transport.requests).hasSize(2);
     }
 
@@ -292,9 +298,10 @@ class WechatPayGatewayTest {
     // ---------------------------------------------------------------- 工具
 
     private static PaymentOrder newOrder() {
+        // payerChannelId=openid：JSAPI 下单必传 payer.openid（V104），网关对缺值按能力未配置拒绝。
         return PaymentOrder.create(PublicId.random(), 3301L, PublicId.random(), PublicId.random(),
                 PublicId.random(), MCHID, PaymentChannel.WECHAT, Money.ofCnyMinor(2500L),
-                Duration.ofMinutes(30), T0, "trace-g", null, null);
+                Duration.ofMinutes(30), T0, "trace-g", null, null, "openid-test-payer");
     }
 
     /** 用平台证书私钥对响应签名（生产中签名来自微信平台；测试自签以驱动同一验签路径）。 */

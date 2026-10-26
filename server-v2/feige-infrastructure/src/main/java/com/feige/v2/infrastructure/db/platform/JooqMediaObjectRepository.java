@@ -155,12 +155,16 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
 
     @Override
     public long usedBytesByOwner(long tenantId, PublicId ownerId) {
-        return sumBytes(TENANT_ID.eq(tenantId).and(OWNER_ID.eq(bytes(ownerId))).and(DELETED_AT.isNull()));
+        return sumBytes(TENANT_ID.eq(tenantId).and(OWNER_ID.eq(bytes(ownerId))).and(DELETED_AT.isNull())
+                // 只登记未上传的行不占配额：它们没有真实字节，按声明值计费会让空登记
+                // 无限期占住用户/学校额度；完成上传时再按真实字节复核（MediaApplicationService#completeUpload）。
+                .and(MODERATION_STATE.ne(MediaObject.PENDING_UPLOAD)));
     }
 
     @Override
     public long usedBytesByTenant(long tenantId) {
-        return sumBytes(TENANT_ID.eq(tenantId).and(DELETED_AT.isNull()));
+        return sumBytes(TENANT_ID.eq(tenantId).and(DELETED_AT.isNull())
+                .and(MODERATION_STATE.ne(MediaObject.PENDING_UPLOAD)));
     }
 
     @Override

@@ -131,6 +131,52 @@ describe('app.ts H5 外壳 · 装配', () => {
     expect(pullRefresh).toHaveBeenCalledTimes(1)
   })
 
+  it('未配置导航背景：内联留空，交 CSS 令牌（深浅主题自适应）', async () => {
+    await importApp()
+    const navBar = document.getElementById('h5-bottomnav') as HTMLElement | null
+    expect(navBar).not.toBeNull()
+    // shared 层 DEFAULT backgroundColor=''（与 color/selectedColor 的"未设→跟随主题"同语义）：
+    // 内联不写死白底，深浅主题由 app.scss 的 var(--feige-bg) 令牌接管；管理端下发后恒为 #RRGGBB。
+    expect(navBar!.style.background).toBe('')
+  })
+
+  it('上边框样式：默认 black 深色分隔线；配置 none 无边框；white 浅色分隔线', async () => {
+    await importApp()
+    const bar = () => document.getElementById('h5-bottomnav') as HTMLElement | null
+    expect(bar()?.style.borderTop).toBe('1px solid rgba(0, 0, 0, 0.08)')
+
+    // none：对象形态配置 borderStyle='none' → 无边框
+    vi.resetModules()
+    document.body.innerHTML = ''
+    window.localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify({
+      items: [
+        { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
+        { key: 'dm', label: '消息', icon: 'dm', path: '/v2/pages/dm-list/index' },
+        { key: 'profile', label: '我的', icon: 'profile', path: '/v2/pages/profile/index' },
+      ],
+      borderStyle: 'none',
+      height: 120,
+    }))
+    await importApp()
+    // jsdom 把 borderTop='transparent' 序列化为 "1px solid transparent"（补齐默认宽度/样式）
+    expect(bar()?.style.borderTop).toBe('1px solid transparent')
+
+    // white：浅色分隔线
+    vi.resetModules()
+    document.body.innerHTML = ''
+    window.localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify({
+      items: [
+        { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
+        { key: 'dm', label: '消息', icon: 'dm', path: '/v2/pages/dm-list/index' },
+        { key: 'profile', label: '我的', icon: 'profile', path: '/v2/pages/profile/index' },
+      ],
+      borderStyle: 'white',
+      height: 120,
+    }))
+    await importApp()
+    expect(bar()?.style.borderTop).toBe('1px solid rgba(255, 255, 255, 0.2)')
+  })
+
   it('mountNav：订阅外壳事件；me() 昵称首字写入侧栏头像', async () => {
     await importApp()
     expect(typeof shell.handler).toBe('function')
@@ -468,8 +514,7 @@ describe('app.ts H5 外壳 · 导航配置解析', () => {
     expect(items[2]!.querySelector('.h5-bottomnav-label')?.textContent).toBe('跑腿')
   })
 
-  it('非法 JSON / 非数组 / 全非法条目：一律回落默认五槽', async () => {
-    window.localStorage.setItem(NAV_CONFIG_KEY, '{not json')
+  it('非法 JSON / 非数组 / 全非法条目：一律回落默认五槽', async () => {    window.localStorage.setItem(NAV_CONFIG_KEY, '{not json')
     await importApp()
     expect(document.querySelectorAll('#h5-bottomnav .h5-bottomnav-item')).toHaveLength(5)
 

@@ -172,11 +172,16 @@ public final class JooqLedgerRepository implements LedgerRepository {
         return accountCas.update(account, expectedVersion);
     }
 
-    /** 同一 (kind, owner, currency) 的既有账户；owner 为空的平台科目按 IS NULL 匹配。 */
+    /** 同一 (tenant, kind, owner, currency) 的既有账户；owner 为空的平台科目按 IS NULL 匹配。 */
     private Optional<LedgerAccount> findByKindOwnerCurrency(LedgerAccount account) {
-        org.jooq.Condition condition = KIND.eq(account.type().name())
+        // 租户必须在谓词里：账本是一校一本账，跨校回读会把别人的账户当成自己的幂等结果。
+        org.jooq.Condition condition = ACCOUNT_TENANT.eq(account.tenantId())
+                .and(KIND.eq(account.type().name()))
                 .and(account.ownerId() == null ? OWNER_ID.isNull() : OWNER_ID.eq(bytes(account.ownerId())))
-                .and(CURRENCY.eq(account.currency()));
+                .and(CURRENCY.eq(account.currency()))
+                // 性质也是定位坐标的一部分（平台现金 ASSET vs 额度池 LIABILITY），
+                // 与 findPlatformAccount(tenant, type, nature) 和 V106 唯一键同源。
+                .and(NATURE.eq(account.nature().name()));
         return dsl.select(ACCOUNT_COLUMNS).from(ACCOUNT)
                 .where(condition)
                 .limit(1)
@@ -318,6 +323,39 @@ public final class JooqLedgerRepository implements LedgerRepository {
         if (sourceTypes != null && !sourceTypes.isEmpty()) {
             condition = condition.and(SOURCE_TYPE.in(
                     sourceTypes.stream().map(LedgerSourceType::name).sorted().toList()));
+        }
+        if (cursorKey != null) {
+            condition = condition.and(OCCURRED_AT.lt(cursorKey.occurredAt())
+                    .or(OCCURRED_AT.eq(cursorKey.occurredAt()).and(ENTRY_ID.lt(cursorKey.entryId))));
+        }
+        List<LedgerEntry> fetched = dsl.select(ENTRY_COLUMNS).from(ENTRY)
+                .where(condition)
+                .orderBy(OCCURRED_AT.desc(), ENTRY_ID.desc())
+                .limit(pageSize + 1)
+                .fetch(this::mapEntry);
+        return pageOf(fetched, pageSize, entry ->
+                encodeCursor(cursors, entryCursorPayload(entry.occurredAt(), entry.entryId()), time.now()));
+    }
+
+    @Override
+    public CursorPage<LedgerEntry> findTenantEntries(long tenantId, Set<LedgerSourceType> sourceTypes,
+                                                      LedgerDirection direction, String cursor, int pageSize) {
+        if (tenantId <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("资金流水查询必须限定租户");
+        }
+        if (pageSize < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须为正");
+        }
+        EntryCursorKey cursorKey = decodeEntryCursor(cursor);
+        // 租户谓词钉死在仓储层：管理端拿到的每一行都带本租户 tenant_id（分录写侧同列），
+        // 跨租户读取在这里结构性不可达，而不是靠调用方自觉传参。
+        Condition condition = ENTRY_TENANT.eq(tenantId);
+        if (sourceTypes != null && !sourceTypes.isEmpty()) {
+            condition = condition.and(SOURCE_TYPE.in(
+                    sourceTypes.stream().map(LedgerSourceType::name).sorted().toList()));
+        }
+        if (direction != null) {
+            condition = condition.and(DIRECTION.eq(direction.name()));
         }
         if (cursorKey != null) {
             condition = condition.and(OCCURRED_AT.lt(cursorKey.occurredAt())

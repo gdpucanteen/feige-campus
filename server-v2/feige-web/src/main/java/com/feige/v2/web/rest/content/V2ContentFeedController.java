@@ -59,6 +59,8 @@ public class V2ContentFeedController {
      * （{@code ContentListQuery.Scope.FEED} = 本校信息流）：候选生成里没有任何个性化端口参与，
      * 把两个标签翻成同一份按时间倒序的本校内容是当前事实，如实写在注释里而不是在交付层假装排序不同。
      * {@code FOLLOWING} 按当前租户内的有效关注关系取候选，并复用同一套游标分页与可见性策略。
+     * {@code HOT} 走 {@code ContentListQuery.Scope.HOT}：近 14 天已发布内容按实时热度分倒序，
+     * 逐条策略判定与时间线同链；响应项随附 {@code hotScore}（仅此出口下发）。
      */
     @GetMapping("/feed")
     public ContentPage listFeed(@RequestParam(required = false) String cursor,
@@ -69,6 +71,10 @@ public class V2ContentFeedController {
         if (tab == FeedTab.FOLLOWING) {
             return V2ContentController.pageOf(contents.followingFeed(viewer, viewer.activeTenantId(),
                     viewer.actorId(), blankToNull(cursor), limit));
+        }
+        if (tab == FeedTab.HOT) {
+            return V2ContentController.pageOf(contents.hotFeed(viewer, viewer.activeTenantId(),
+                    blankToNull(cursor), limit));
         }
         return V2ContentController.pageOf(contents.feed(viewer, viewer.activeTenantId(), blankToNull(cursor), limit));
     }
@@ -129,7 +135,10 @@ public class V2ContentFeedController {
 
     /** 契约 {@code listFeed.tab} 的取值集合。 */
     public enum FeedTab {
-        RECOMMEND, FOLLOWING, SCHOOL
+        /** 推荐/本校：本租户已发布内容时间线（pinned 优先 + id 倒序）。 */
+        RECOMMEND, FOLLOWING, SCHOOL,
+        /** 热门：近 14 天已发布内容按实时互动热度分（浏览 + 3×表态 + 5×回复）倒序。 */
+        HOT
     }
 
     // ------------------------------------------------------------------ 私有

@@ -133,7 +133,7 @@ public class V2AdapterConfiguration {
             }
         }
 
-        public record Notification(Sms sms, Push push, Websocket websocket) {
+        public record Notification(Sms sms, Push push, Websocket websocket, Wechat wechat) {
         }
 
         public record Sms(boolean enabled, String endpoint, String authHeaderName, String authHeaderValue,
@@ -165,6 +165,33 @@ public class V2AdapterConfiguration {
         }
 
         public record Websocket(boolean enabled) {
+        }
+
+        /**
+         * 微信小程序订阅消息渠道。
+         *
+         * <p><b>enabled=true 时不强制要求 templates 非空</b>：与 SMS/PUSH 不同，订阅消息的
+         * 模板 ID 是按"通知 kind"逐个在微信公众平台申请的（订单状态/骑手接单/评论回复/举报结果
+         * 各一个模板），申请周期由产品侧走。配置缺失模板 ID 的 kind 时，适配器在投递时对该 kind
+         * 显式 fail-closed（非重试，降级站内信），而不是启动失败——这样产品可以先申请一个模板、
+         * 灰度接一个事件，其余 kind 继续走站内信，不用等四类模板全部申请完才开渠道。
+         *
+         * <p>access_token 复用 {@code feige.v2.identity.wechat.app-id/app-secret}（同小程序 appid），
+         * 此处不重复配。
+         */
+        public record Wechat(boolean enabled,
+                             java.util.Map<String, String> templates,
+                             String defaultPage,
+                             Duration connectTimeout,
+                             Duration readTimeout) {
+
+            public Wechat {
+                templates = templates == null ? java.util.Map.of() : java.util.Map.copyOf(templates);
+                if (enabled) {
+                    connectTimeout = requirePositive("notification.wechat.connect-timeout", connectTimeout);
+                    readTimeout = requirePositive("notification.wechat.read-timeout", readTimeout);
+                }
+            }
         }
 
         private static void requireText(String name, String value) {

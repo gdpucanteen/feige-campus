@@ -175,6 +175,12 @@ html, body, #app {
   width: 100%;
 }
 
+/* 弹层（dialog/drawer 打开）锁滚动时补偿滚动条占位：没有这条，每次开弹窗页面整体
+   左右窜一下（宽屏高表页尤其明显）——"点新建板块闪一下"的另一半来源。 */
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans SC', sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -424,6 +430,19 @@ body {
   --el-table-row-hover-bg-color: rgba(var(--feige-primary-rgb), 0.04);
   border-radius: var(--feige-radius-lg);
   overflow: hidden;
+}
+
+/* 悬浮固定列表头不透明化（2026-10-24 修"表头字体重叠"）：
+   EP 2.x 的固定列是 sticky 悬浮格，浮在其它表头之上；而本主题的表头底色刻意做成
+   半透明层叠（浅色 2% 墨色 / 暗色 3% 白色）——透明悬浮格浮上去时被覆盖列的表头
+   文字会透出来（"AUTHOR"+"ACTIONS" 叠印）。合成同一套层叠色但以不透明的表格
+   底色打底，视觉与普通表头完全一致且不透底。
+   特异性必须压过 EP 的 .el-table__header-wrapper tr th.el-table-fixed-column--*（0,3,2），
+   否则半透明表头底色照旧透出——这里用 (0,4,2)。 */
+.el-table .el-table__header-wrapper tr th.el-table-fixed-column--left,
+.el-table .el-table__header-wrapper tr th.el-table-fixed-column--right {
+  background-color: var(--el-table-bg-color);
+  background-image: linear-gradient(var(--el-table-header-bg-color), var(--el-table-header-bg-color));
 }
 
 .el-table th.el-table__cell {

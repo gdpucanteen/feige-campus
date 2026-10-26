@@ -31,8 +31,8 @@ export const IMPLEMENTED_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   'page-header', 'page-footer', 'banner-carousel', 'quick-entry-grid', 'operation-slot', 'notice-bar',
   // 业务展示族（3.4）：帖子卡片/订单卡片/用户卡片/话题标签/统计行/价格标签/状态胶囊
   'post-card', 'order-card', 'user-card', 'topic-chip', 'stats-row', 'price-tag', 'status-pill',
-  // 表单族：输入框/表单按钮
-  'form-input', 'form-button',
+  // 表单族：输入框/表单按钮/地址选择器
+  'form-input', 'form-button', 'address-picker',
 ])
 
 export type LowcodeNodeViewStatus =

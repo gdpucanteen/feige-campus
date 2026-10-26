@@ -89,7 +89,7 @@ class NotificationEventHandlersTest {
         // 操作者从 scopedIdempotencyKey 解析：幂等键不可把不同 actor 合并
         assertThat(fact.dedupeKey())
                 .isEqualTo(actor.value() + ":COMMENT:-:" + target.value());
-        assertThat(fact.kind()).isEqualTo(SocialNotificationEventHandler.KIND);
+        assertThat(fact.kind()).isEqualTo("SOCIAL_COMMENT");
         assertThat(fact.title()).isEqualTo("你的内容收到了新评论");
         assertThat(fact.targetId()).isEqualTo(target);
         assertThat(fact.sourceEventId()).isEqualTo(eventId);
@@ -365,7 +365,7 @@ class NotificationEventHandlersTest {
         assertThat(fact.recipientId()).isEqualTo(buyer);
         assertThat(fact.dedupeKey())
                 .isEqualTo(seller.value() + ":SECONDHAND_SHIPPED:secondhand_order:" + orderId.value());
-        assertThat(fact.kind()).isEqualTo(TradeOrderNotificationHandler.KIND);
+        assertThat(fact.kind()).isEqualTo(TradeOrderNotificationHandler.KIND_TRADE_ORDER);
         assertThat(fact.title()).isEqualTo("您的二手订单已发货");
         assertThat(fact.body()).isEqualTo("快递单号：SF123456789");
         assertThat(wiring.websocket.sent).hasSize(1);

@@ -163,6 +163,38 @@ public class V2AdminModerationController {
         return new AdminContentDetail.Author(exposed == null ? null : exposed.value(), handle, masked);
     }
 
+    /**
+     * 治理视角评论列表（契约 {@code adminListContentComments}，2026-10-24）：审核台"查看全文"
+     * 此前只有正文与图片，评论区里藏着的违规楼层管理员根本看不到——评论区是"内容正文的延伸"
+     * （评论可见性问内容闸的同一设计），正文可审、评论必须同样可审。
+     *
+     * <p>与 {@code adminGetContent} 同口径：查看本身不落审计行（处置的前置读取），随后的
+     * 治理动作才携带可追责理由。治理视角不过滤状态、正文给原文、作者给真实 ID（领域
+     * {@code CommentApplicationService#adminThread} 裁决，这里只做形状映射）。
+     */
+    @GetMapping("/contents/{id}/comments")
+    public AdminContentCommentsResponse getContentComments(@PathVariable String id,
+                                                           @RequestParam(required = false) String cursor,
+                                                           @RequestParam(defaultValue = "50") int limit,
+                                                           HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        var page = comments.adminThread(admin.tenantId(), requireContentId(id), blankToNull(cursor), limit);
+        return new AdminContentCommentsResponse(page.items().stream()
+                .map(row -> new AdminCommentRow(row.commentId().value(), row.contentId().value(),
+                        row.parentId() == null ? null : row.parentId().value(),
+                        // rootId 是聚合构造期必发事实（顶层指向自身，requireNonNull）：契约必发格直接取值，
+                        // 值缺席 = 读模型说谎，让 NPE 响而不是静默把必发格洗成 null。
+                        row.rootId().value(),
+                        row.body(), row.authorId().value(), row.anonymous(),
+                        AdminStateVocabulary.requireEmitted("AdminCommentRow.status", row.status(), row.contentId()),
+                        row.replyCount(), row.createdAt()))
+                .toList(), page.nextCursor(), page.hasMore());
+    }
+
+    private static String blankToNull(String raw) {
+        return raw == null || raw.isBlank() ? null : raw;
+    }
+
     /** 详情路径的 ID 校验：非法即 400（管理端读路径与全站口径一致）。 */
     private static PublicId requireContentId(String raw) {
         if (!PublicId.isValid(raw)) {
@@ -182,6 +214,19 @@ public class V2AdminModerationController {
 
         public record AdminMedia(String mediaId, String url) {
         }
+    }
+
+    /** 契约 {@code AdminContentCommentsResponse}：治理视角评论行（status 是原文状态词）。 */
+    public record AdminContentCommentsResponse(List<AdminCommentRow> items, String nextCursor, boolean hasMore) {
+
+        public AdminContentCommentsResponse {
+            items = List.copyOf(items);
+        }
+    }
+
+    public record AdminCommentRow(String commentId, String contentId, String parentId, String rootId,
+                                  String body, String authorId, boolean anonymous, String status,
+                                  int replyCount, Instant createdAt) {
     }
 
     @PostMapping("/contents")
@@ -613,7 +658,7 @@ public class V2AdminModerationController {
                 "校园账号密码重置",
                 "管理员已重置您的登录密码，一次性临时密码：" + reset.temporaryPassword()
                         + "。该密码仅本次有效，请首次登录后立即修改。",
-                false, null, phoneE164, TraceIdFilter.of(request), reset.occurredAt());
+                null, false, null, phoneE164, TraceIdFilter.of(request), reset.occurredAt());
         try {
             sms.deliver(delivery);
         } catch (NotificationChannelGateway.ChannelException failure) {

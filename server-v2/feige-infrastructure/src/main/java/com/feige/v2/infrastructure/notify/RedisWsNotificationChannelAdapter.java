@@ -58,6 +58,7 @@ public final class RedisWsNotificationChannelAdapter implements NotificationChan
         payload.put("kind", delivery.kind());
         payload.put("title", delivery.title());
         payload.put("body", delivery.body());
+        payload.put("route", delivery.route());
         payload.put("masked", delivery.masked());
         payload.put("traceId", delivery.traceId());
         try {

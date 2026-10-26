@@ -137,6 +137,42 @@ public final class JooqTopicQueryAdapter implements TopicQueryPort {
                 .fetchOptional(row -> toSummary(row, contentCount));
     }
 
+    @Override
+    public Optional<TopicSummary> renameActive(long tenantId, PublicId topicId, String name) {
+        // 租户 + ACTIVE 双谓词都在 UPDATE 里：跨租户/已停用的话题改名等于无操作（empty），
+        // 不给"先查后改"留 TOCTOU 窗口。
+        int updated;
+        try {
+            updated = dsl.update(TOPIC)
+                    .set(NAME, name)
+                    .where(TENANT_ID.eq(tenantId))
+                    .and(STATE.eq("ACTIVE"))
+                    .and(ID.eq(UuidBytes.toBytes(topicId.uuid())))
+                    .execute();
+        } catch (RuntimeException ex) {
+            // 撞 uk_topic_tenant_name = 已有 ACTIVE 同名话题：按端口契约转领域冲突，不让 SQL 裸穿。
+            if (!com.feige.v2.infrastructure.db.DuplicateKeys.isDuplicateKey(ex)) {
+                throw ex;
+            }
+            throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("同名话题已存在: " + name);
+        }
+        if (updated == 0) {
+            return Optional.empty();
+        }
+        return findActive(tenantId, topicId);
+    }
+
+    @Override
+    public boolean archiveActive(long tenantId, PublicId topicId) {
+        int updated = dsl.update(TOPIC)
+                .set(STATE, "ARCHIVED")
+                .where(TENANT_ID.eq(tenantId))
+                .and(STATE.eq("ACTIVE"))
+                .and(ID.eq(UuidBytes.toBytes(topicId.uuid())))
+                .execute();
+        return updated > 0;
+    }
+
     /** 相关子查询：该话题在本租户下的内容关联数（topic.id 为外层引用）。 */
     private Field<Integer> usageCount(long tenantId) {
         return DSL.field(DSL.selectCount().from(CONTENT_TOPIC)

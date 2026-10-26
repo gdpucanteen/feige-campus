@@ -612,6 +612,52 @@ public class V2AdminReadController {
                 List.of(new TenantStat(V2Wire.tenant(actor.tenantId()), null, totals)), false);
     }
 
+    /**
+     * 留存报表（运营报表扩展）：基于 device_session 反推每日 DAU 队列，
+     * 计算次日与第 7 日留存。窗口上限 92 天（与 AdminQueryService#retentionCohortsWithinTenant 同闸）。
+     *
+     * <p>诚实边界：cohortDate+7 仍在未来时 retainedDay7 下发 null（不是 0），前端显示"—"；
+     * 首次上线后开始累积，早期 cohort 的第 7 日留存为 null 属正常，不是故障。
+     */
+    @GetMapping("/stats/retention")
+    public RetentionReportView statsRetention(@RequestParam(required = false) Integer rangeDays,
+                                              @RequestParam(required = false) Instant from,
+                                              @RequestParam(required = false) Instant to,
+                                              HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.administrator(request);
+        Instant resolvedTo = to != null ? to : Instant.now();
+        Instant resolvedFrom;
+        if (from != null) {
+            if (!resolvedTo.isAfter(from)) {
+                throw ErrorCode.VALIDATION_FAILED.of("留存时间窗非法：to 必须晚于 from");
+            }
+            resolvedFrom = from;
+        } else {
+            int days = rangeDays == null ? 30 : rangeDays;
+            if (days < 1 || days > 92) {
+                throw ErrorCode.VALIDATION_FAILED.of("rangeDays 必须在 1~92");
+            }
+            resolvedFrom = resolvedTo.minus(java.time.Duration.ofDays(days));
+        }
+        List<RetentionCohortView> cohorts = adminQueries
+                .retentionCohortsWithinTenant(actor, resolvedFrom, resolvedTo)
+                .stream()
+                .map(row -> new RetentionCohortView(row.cohortDate(), row.cohortSize(),
+                        row.retainedNextDay(), row.retainedDay7()))
+                .toList();
+        return new RetentionReportView(resolvedTo, V2Wire.tenant(actor.tenantId()),
+                AdminStateVocabulary.requireEmitted("AdminRetentionReport.scope", "CURRENT_TENANT"),
+                cohorts);
+    }
+
+    public record RetentionReportView(Instant generatedAt, String tenantId, String scope,
+                                      List<RetentionCohortView> cohorts) {
+    }
+
+    public record RetentionCohortView(String cohortDate, long cohortSize, long retainedNextDay,
+                                      Long retainedDay7) {
+    }
+
     private static List<SeriesPoint> dailySeriesView(List<AdminReadGateway.DailySeriesRow> rows, String currency) {
         Map<String, Map<String, Long>> byDate = new LinkedHashMap<>();
         for (AdminReadGateway.DailySeriesRow row : rows) {
@@ -625,7 +671,12 @@ public class V2AdminReadController {
                     values.getOrDefault("newVerificationCount", 0L),
                     values.getOrDefault("newSessionCount", 0L),
                     values.getOrDefault("orderCount", 0L),
-                    values.getOrDefault("gmvAmountMinor", 0L), currency));
+                    values.getOrDefault("gmvAmountMinor", 0L), currency,
+                    values.getOrDefault("newCommentCount", 0L),
+                    values.getOrDefault("errandOrderCount", 0L),
+                    values.getOrDefault("errandGmvAmountMinor", 0L),
+                    values.getOrDefault("secondhandOrderCount", 0L),
+                    values.getOrDefault("secondhandGmvAmountMinor", 0L)));
         }
         return List.copyOf(points);
     }
@@ -654,10 +705,12 @@ public class V2AdminReadController {
                              long openFeedbackCount) {
     }
 
-    /** 按天序列点（UTC 日界）；没发生事实的日期由前端补零。 */
+    /** 按天序列点（UTC 日界）；没发生事实的日期由前端补零。运营报表扩展格均为 0（无事实即 0，不下发 null）。 */
     public record SeriesPoint(String date, long newContentCount, long newVerificationCount,
                               long newSessionCount, long orderCount, long gmvAmountMinor,
-                              String currency) {
+                              String currency,
+                              long newCommentCount, long errandOrderCount, long errandGmvAmountMinor,
+                              long secondhandOrderCount, long secondhandGmvAmountMinor) {
     }
 
     public record StatMetrics(Long publishedContentCount, Long newContentCount, Long activeUserCount,

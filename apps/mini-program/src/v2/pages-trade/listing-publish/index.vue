@@ -106,11 +106,22 @@
       <text class="v2-listing__hint">{{ t('mini.tpl.converted-to-integer-minor-units-cents-on-submit') }}</text>
 
       <view class="v2-listing__section-head">
+        <text class="v2-listing__label">{{ t('mini.secondhandV2.originalPriceLabel') }}</text>
+        <text class="v2-listing__label v2-listing__label--optional">{{ t('mini.tpl.optional') }}</text>
+      </view>
+      <view class="v2-listing__price-row">
+        <text class="v2-listing__price-symbol">¥</text>
+        <input v-model="originalPriceYuan" class="v2-listing__price-input" type="digit" :placeholder="t('mini.secondhandV2.originalPricePlaceholder')" />
+      </view>
+      <text v-if="fieldErrors.originalPriceYuan" class="v2-listing__error">{{ fieldErrors.originalPriceYuan }}</text>
+      <text class="v2-listing__hint">{{ t('mini.secondhandV2.originalPriceHint') }}</text>
+
+      <view class="v2-listing__section-head">
         <text class="v2-listing__label">{{ t('mini.tpl.category-optional') }}</text>
       </view>
       <view class="v2-listing__chips">
         <text
-          v-for="preset in CATEGORY_PRESETS"
+          v-for="preset in (dynamicCategories.length ? dynamicCategories : CATEGORY_PRESETS)"
           :key="preset"
           class="v2-listing__chip"
           :class="{ 'v2-listing__chip--on': category === preset }"
@@ -133,11 +144,24 @@
       </view>
       <view class="v2-listing__chips">
         <text
-          v-for="option in CONDITION_OPTIONS"
+          v-for="option in (dynamicConditions.length ? dynamicConditions : CONDITION_OPTIONS)"
           :key="option.value"
           class="v2-listing__chip"
           :class="{ 'v2-listing__chip--on': conditionLevel === option.value }"
-          @tap="conditionLevel = option.value"
+          @tap="conditionLevel = option.value as ListingCreateInput['conditionLevel']"
+        >{{ option.label }}</text>
+      </view>
+
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">{{ t('mini.secondhandV2.tradeModeLabel') }}</text>
+      </view>
+      <view class="v2-listing__chips">
+        <text
+          v-for="option in TRADE_MODE_OPTIONS"
+          :key="option.value"
+          class="v2-listing__chip"
+          :class="{ 'v2-listing__chip--on': tradeMode === option.value }"
+          @tap="tradeMode = option.value"
         >{{ option.label }}</text>
       </view>
 
@@ -190,6 +214,7 @@
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { requestSubscribe } from '../../shared/subscribe'
 
 /**
  * V2 平行实现：发布二手商品（POST /api/v2/secondhand/listings）。
@@ -206,8 +231,9 @@ import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
 import { getMediaDownloadUrl } from '../../services/api/content'
-import { createListing, getListing, getPublishPolicy, updateListing } from '../../services/api/trade'
+import { createListing, getListing, getPublishPolicy, updateListing, listPublicCategories, listPublicConditions } from '../../services/api/trade'
 import type { SecondhandListing, SecondhandPublishPolicy } from '../../services/api/trade'
+import type { CatalogList } from '../../services/api/trade'
 import type { components } from '@api-schema'
 import { errorTextOf } from '../../pages/shared/page-utils'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
@@ -249,9 +275,34 @@ const title = ref('')
 const description = ref('')
 const conditionLevel = ref<ListingCreateInput['conditionLevel']>('GOOD')
 const priceYuan = ref('')
+// P2-3 原价/划线价（选填，元字符串；填写时必须严格高于售价）
+const originalPriceYuan = ref('')
 const category = ref('')
 const tradeLocation = ref('')
 const contactPolicy = ref<ListingCreateInput['contactPolicy']>('DM_ONLY')
+// P2-8 交易方式：F2F=面交 / EXPRESS=快递运费自理 / EXPRESS_PAID=包邮
+type TradeMode = 'F2F' | 'EXPRESS' | 'EXPRESS_PAID'
+const tradeMode = ref<TradeMode>('F2F')
+
+const TRADE_MODE_OPTIONS = [
+  { value: 'F2F', get label() { return t('mini.secondhandV2.tradeModeMeetup') } },
+  { value: 'EXPRESS', get label() { return t('mini.secondhandV2.tradeModeShippingBuyer') } },
+  { value: 'EXPRESS_PAID', get label() { return t('mini.secondhandV2.tradeModeFreeShipping') } },
+] as const
+
+// P2-5 动态类目/成色：从公开目录拉取（enabled=1），失败降级本地枚举
+const dynamicCategories = ref<string[]>([])
+const dynamicConditions = ref<Array<{ value: string; label: string }>>([])
+
+async function loadCatalog(): Promise<void> {
+  try {
+    const [cats, conds] = await Promise.all([listPublicCategories(), listPublicConditions()])
+    dynamicCategories.value = (cats.items ?? []).map((item) => item.name).filter((name) => name)
+    dynamicConditions.value = (conds.items ?? []).map((item) => ({ value: item.code, label: item.name }))
+  } catch {
+    // 目录拉取失败：保持空数组，模板回落到 CATEGORY_PRESETS / CONDITION_OPTIONS
+  }
+}
 
 // ---- 地址簿（V70）：交易地点从常用地址带入，选中即触达 lastUsedAt（组件内处理） ----
 const addressPickerVisible = ref(false)
@@ -308,6 +359,9 @@ async function loadForEdit(): Promise<void> {
     // contactPolicy 由契约回显，编辑态读回当前选择：回落默认值会让"保存一次文案"把
     // 卖家选过的「可当面验货」静默降回「仅私信」，而 PATCH 体总是带上表单当前值
     contactPolicy.value = (listing.contactPolicy ?? 'DM_ONLY') as ListingCreateInput['contactPolicy']
+    // P2-3/P2-8：原价划线价与交易方式同样回显当前选择，避免 PATCH 静默降回默认
+    originalPriceYuan.value = listing.originalPriceMinor ? minorToYuanInput(listing.originalPriceMinor) : ''
+    tradeMode.value = (listing.tradeMode ?? 'F2F') as TradeMode
     anonymous.value = Boolean(listing.anonymous)
     const ids = listing.mediaIds ?? []
     imageMediaIds.value = [...ids]
@@ -406,7 +460,8 @@ const hasFailedImage = computed(() => imageTiles.value.some((tile) => tile.statu
 
 const draftFields = (): ListingPublishDraft => ({
   title: title.value, description: description.value, conditionLevel: conditionLevel.value,
-  priceYuan: priceYuan.value, category: category.value, contactPolicy: contactPolicy.value,
+  priceYuan: priceYuan.value, originalPriceYuan: originalPriceYuan.value, category: category.value,
+  contactPolicy: contactPolicy.value, tradeMode: tradeMode.value,
   anonymous: anonymous.value, tradeLocation: tradeLocation.value,
   imagePaths: imagePaths.value, imageMediaIds: imageMediaIds.value,
 })
@@ -418,8 +473,10 @@ function restoreDraft(): boolean {
   description.value = draft.description
   conditionLevel.value = draft.conditionLevel
   priceYuan.value = draft.priceYuan
+  originalPriceYuan.value = draft.originalPriceYuan
   category.value = draft.category
   contactPolicy.value = draft.contactPolicy
+  tradeMode.value = draft.tradeMode
   anonymous.value = draft.anonymous
   tradeLocation.value = draft.tradeLocation
   imagePaths.value = draft.imagePaths
@@ -433,7 +490,7 @@ function restoreDraft(): boolean {
 // 草稿写入防抖：原来每个字符都同步写一次 storage，输入长文案时频繁 IO。
 // 300ms 内连续改动合并为最后一次落盘；卸载/提交时由调用方直接写盘保证不丢。
 let draftSaveTimer: ReturnType<typeof setTimeout> | undefined
-watch([title, description, conditionLevel, priceYuan, category, contactPolicy, anonymous, tradeLocation, imagePaths, imageMediaIds], () => {
+watch([title, description, conditionLevel, priceYuan, originalPriceYuan, category, contactPolicy, tradeMode, anonymous, tradeLocation, imagePaths, imageMediaIds], () => {
   // 编辑模式不落草稿：商品事实以服务端为真源，本地草稿只服务"新发布"场景
   if (published.value || editing.value) return
   if (draftSaveTimer) clearTimeout(draftSaveTimer)
@@ -442,6 +499,7 @@ watch([title, description, conditionLevel, priceYuan, category, contactPolicy, a
   }, 300)
 }, { deep: true })
 onMounted(() => {
+  void loadCatalog()
   if (editing.value) {
     void loadForEdit()
     return
@@ -621,6 +679,12 @@ function validate(): boolean {
   const minor = parseYuanToMinor(priceYuan.value)
   if (minor === null) errors.priceYuan = t('mini.tpl.invalid-price-format-up-to-2-decimals-e-g-12-50')
   else if (minor <= 0) errors.priceYuan = t('mini.tpl.price-must-be-greater-than-0')
+  // P2-3 原价选填：填了才校验格式与"严格高于售价"，不填=不划线
+  if (originalPriceYuan.value.trim()) {
+    const originalMinor = parseYuanToMinor(originalPriceYuan.value)
+    if (originalMinor === null) errors.originalPriceYuan = t('mini.tpl.invalid-price-format-up-to-2-decimals-e-g-12-50')
+    else if (minor !== null && minor > 0 && originalMinor <= minor) errors.originalPriceYuan = t('mini.secondhandV2.originalPriceMustGreater')
+  }
   fieldErrors.value = errors
   return Object.keys(errors).length === 0
 }
@@ -657,6 +721,10 @@ async function submit(): Promise<void> {
         ...(imageMediaIds.value.length > 0 ? { mediaIds: imageMediaIds.value } : {}),
         contactPolicy: contactPolicy.value,
         anonymous: anonymous.value,
+        tradeMode: tradeMode.value,
+        ...(originalPriceYuan.value.trim()
+          ? { originalPriceMinor: parseYuanToMinor(originalPriceYuan.value) ?? 0 }
+          : {}),
         ...(tradeLocation.value.trim() ? { tradeLocation: tradeLocation.value.trim() } : {}),
       })
       Taro.showToast({ title: t('mini.tpl.changes-saved'), icon: 'success' })
@@ -675,6 +743,10 @@ async function submit(): Promise<void> {
       currency: CURRENCY_CNY,
       contactPolicy: contactPolicy.value,
       anonymous: anonymous.value,
+      tradeMode: tradeMode.value,
+      ...(originalPriceYuan.value.trim()
+        ? { originalPriceMinor: parseYuanToMinor(originalPriceYuan.value) ?? 0 }
+        : {}),
       ...(category.value.trim() ? { category: category.value.trim() } : {}),
       ...(imageMediaIds.value.length > 0 ? { mediaIds: imageMediaIds.value } : {}),
       ...(tradeLocation.value.trim() ? { tradeLocation: tradeLocation.value.trim() } : {}),

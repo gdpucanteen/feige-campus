@@ -52,7 +52,7 @@ export const LOWCODE_SCHEMA_LIMITS = {
 } as const
 
 /** 与 src/index.ts 的 FORBIDDEN_TENANT_FIELDS 同源并额外覆盖 tenantId：页面参数不得触碰租户上下文。 */
-const FORBIDDEN_PARAM_NAMES: readonly string[] = ['tenantId', 'schoolId', 'school_id', 'targetSchoolId']
+export const FORBIDDEN_PARAM_NAMES: readonly string[] = ['tenantId', 'schoolId', 'school_id', 'targetSchoolId']
 
 const DANGEROUS_SUBSTRINGS: readonly string[] = ['javascript:', 'vbscript:', 'data:text/html', '<script']
 
@@ -138,7 +138,7 @@ const EVENT_FIELDS: readonly string[] = ['event', 'actionId']
 const ACTION_FIELDS: readonly string[] = ['id', 'actionType', 'config']
 const ACTION_CONFIG_FIELDS: readonly string[] = [
   'target', 'pageKey', 'route', 'externalUrl', 'params', 'continueActionId',
-  'title', 'content', 'text', 'phoneNumber', 'eventKey', 'nativeActionKey',
+  'title', 'content', 'text', 'phoneNumber', 'eventKey', 'nativeActionKey', 'fieldMapping',
 ]
 const PARAM_VALUE_FIELDS: readonly string[] = ['type', 'value']
 const BINDING_FIELDS: readonly string[] = ['sourceId', 'targetNodeId', 'fieldMapping']
@@ -150,6 +150,7 @@ const RELEASE_META_FIELDS: readonly string[] = ['createdBy', 'createdAt']
 /** 动作类型白名单；action-registry（编辑器表单派生源）与本清单由契约测试钉住同步。 */
 export const ACTION_TYPES: readonly string[] = [
   'navigate', 'login-gate', 'open-modal', 'copy-text', 'call-phone', 'share', 'track-event', 'native-business-action',
+  'form-submit',
 ]
 
 export interface ActionRule {
@@ -166,6 +167,7 @@ export const ACTION_RULES: Record<string, ActionRule> = {
   share: { required: [], allowed: ['title'] },
   'track-event': { required: ['eventKey'], allowed: ['eventKey', 'params'] },
   'native-business-action': { required: ['nativeActionKey'], allowed: ['nativeActionKey'] },
+  'form-submit': { required: ['nativeActionKey', 'fieldMapping'], allowed: ['nativeActionKey', 'fieldMapping'] },
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -562,6 +564,25 @@ function checkAction(
       ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.nativeActionKey`, 'nativeActionKey 必须是注册动作 key（形如 trade:secondhand:order-create）', 'validationMsgs.nativeActionKeyShape')
     }
   }
+  if (actionType === 'form-submit') {
+    if (typeof config.nativeActionKey !== 'string' || !NATIVE_ACTION_RE.test(config.nativeActionKey)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.nativeActionKey`, 'form-submit 必须引用注册动作 key（形如 trade:errand:order-create）', 'validationMsgs.nativeActionKeyFormSubmit')
+    }
+    // fieldMapping：目标参数名 → 页面内表单字段 key（字段值由端侧 formState 收集）。
+    // 值必须是字符串键值对象，禁止租户上下文键（与 navigate.params 同规则）。
+    if (!isPlainObject(config.fieldMapping)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.fieldMapping`, 'fieldMapping 必须是 { 参数名: 表单字段 key } 对象', 'validationMsgs.fieldMappingShape')
+    } else {
+      for (const [paramKey, fieldKey] of Object.entries(config.fieldMapping)) {
+        if (FORBIDDEN_PARAM_NAMES.includes(paramKey)) {
+          ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.fieldMapping.${paramKey}`, `表单映射参数 ${paramKey} 属于租户上下文，已拒绝`, 'validationMsgs.paramForbiddenInMapping', { name: paramKey })
+        }
+        if (typeof fieldKey !== 'string' || fieldKey.length === 0 || fieldKey.length > 64) {
+          ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.fieldMapping.${paramKey}`, '表单字段 key 必须是非空且不超过 64 字符的字符串', 'validationMsgs.fieldKeyShape')
+        }
+      }
+    }
+  }
   if (!checkParams(config.params, `${p}.config.params`, issues)) ok = false
   if (typeof action.id === 'string') {
     if (actionIds.has(action.id)) {
@@ -873,7 +894,7 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
           for (const [mi, mapping] of binding.fieldMapping.entries()) {
             const mp = `${bp}.fieldMapping[${mi}]`
             if (!isPlainObject(mapping)) {
-              fail(issues, 'DATA_SOURCE_INVALID', mp, 'fieldMapping 项必须是 {from, to}', 'validationMsgs.fieldMappingShape')
+              fail(issues, 'DATA_SOURCE_INVALID', mp, 'fieldMapping 项必须是 {from, to}', 'validationMsgs.fieldMappingShapeDs')
               continue
             }
             rejectUnknownFields(mapping, MAPPING_FIELDS, mp, issues)

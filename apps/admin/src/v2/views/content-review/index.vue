@@ -53,10 +53,11 @@
           <el-table-column :label="t('admin.v2.contentReview.colKind')" width="90">
             <template #default="{ row }">{{ contentKindText(asRow(row).kind) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colState')" width="150">
+          <el-table-column :label="t('admin.v2.common.colState')" width="150" class-name="v2-content-review__state-col">
             <template #default="{ row }">
               <el-tag :type="contentStateTag(asRow(row).state)">{{ contentStateText(asRow(row).state) }}</el-tag>
-              <!-- 置顶/折叠是标志位不是状态：不显示出来的话，「折叠」与「取消折叠」两枚按钮摆在一起就是猜 -->
+              <!-- 置顶/折叠是标志位不是状态：不显示出来的话，「折叠」与「取消折叠」两枚按钮摆在一起就是猜。
+                   标志串独占一行（block），不再与状态标签挤在同一行里互相推挤重叠。 -->
               <span class="v2-content-review__flags">{{ flagText(asRow(row)) }}</span>
             </template>
           </el-table-column>
@@ -119,7 +120,8 @@
             <!-- V69 下发的行创建时刻：submittedAt 是"最近一次送审"，通过后仍会变；createdAt 才是行的年龄。 -->
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) || '—' }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="320" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="420" fixed="right"
+                           class-name="v2-content-review__actions-col">
             <template #default="{ row }">
               <el-button size="small" :disabled="list.busy.value"
                          @click="openBody(asRow(row))">{{ t('admin.v2.contentReview.viewBody') }}</el-button>
@@ -215,6 +217,41 @@
           </div>
         </template>
         <p class="v2-content-review__body-text">{{ bodyRow?.body }}</p>
+        <!-- 治理视角评论列表（2026-10-24）：正文可审、评论必须同样可审——评论区是"内容正文的延伸"。
+             不过滤状态（已删/被举报折叠楼层给原文，供取证），作者给真实 ID。 -->
+        <div class="v2-content-review__comments">
+          <div class="v2-content-review__comments-head">
+            <h4 class="v2-content-review__comments-title">{{ t('admin.v2.contentReview.commentsTitle') }}</h4>
+            <el-tag v-if="!commentsLoading && !commentsError" size="small" type="info">
+              {{ t('admin.v2.contentReview.commentsCount', { n: comments.length }) }}
+            </el-tag>
+          </div>
+          <p v-if="commentsLoading" class="v2-content-review__note">{{ t('admin.v2.common.loading') }}</p>
+          <p v-else-if="commentsError" class="v2-content-review__phase--error">{{ commentsError }}</p>
+          <el-empty v-else-if="comments.length === 0" :description="t('admin.v2.contentReview.commentsEmpty')"
+                    :image-size="48" />
+          <template v-else>
+            <div v-for="item in comments" :key="item.commentId"
+                 class="v2-content-review__comment" :class="{ 'v2-content-review__comment--reply': item.parentId }">
+              <div class="v2-content-review__comment-meta">
+                <span class="v2-content-review__comment-author">
+                  {{ t('admin.v2.contentReview.commentAuthor', { id: item.authorId.slice(0, 8) }) }}
+                  <el-tag v-if="item.anonymous" size="small" type="info">
+                    {{ t('admin.v2.contentReview.commentAnonymous') }}
+                  </el-tag>
+                </span>
+                <el-tag size="small" :type="commentStateTag(item.status)">{{ commentStateText(item.status) }}</el-tag>
+                <span class="v2-content-review__comment-time">{{ formatRfc3339(item.createdAt) || '—' }}</span>
+              </div>
+              <p class="v2-content-review__comment-body">{{ item.body }}</p>
+            </div>
+            <div v-if="commentsHasMore" class="v2-content-review__comments-more">
+              <el-button size="small" :loading="commentsLoading" @click="loadMoreComments">
+                {{ t('admin.v2.common.loadMore') }}
+              </el-button>
+            </div>
+          </template>
+        </div>
         <!-- 媒体可见（论坛 B1.5）：带图违规内容必须能人工复核图片；地址按请求短时效签发 -->
         <div v-if="bodyRow?.media?.length" class="v2-content-review__media">
           <el-image v-for="item in bodyRow.media" :key="item.mediaId" :src="item.url" fit="cover" lazy
@@ -265,8 +302,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getAdminContent, listAdminContents, moderateContent, batchModerateContents } from '../../api/admin'
-import type { AdminContentDetail } from '../../api/admin'
+import { getAdminContent, listAdminContents, listAdminContentComments, moderateContent, batchModerateContents } from '../../api/admin'
+import type { AdminContentDetail, AdminCommentRow } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import {
   CONTENT_STATE_DOMAIN,
@@ -632,11 +669,13 @@ async function openBody(row: { contentId: string }): Promise<void> {
   bodyError.value = ''
   bodyRow.value = null
   realIdentityVisible.value = false
+  resetComments()
   try {
     const detail = await getAdminContent(row.contentId, { skipCache: true })
     // 已被更新的请求取代（又点了别的行 / 深链变化）：整包丢弃，不覆盖当前行。
     if (seq !== bodyRequestSeq) return
     bodyRow.value = detail
+    void loadComments(row.contentId)
   } catch (cause) {
     if (seq !== bodyRequestSeq) return
     bodyError.value = describeActionFailure(cause)
@@ -644,6 +683,65 @@ async function openBody(row: { contentId: string }): Promise<void> {
     // 只有最新代次才能收起 loading；旧代次不得动新请求的加载态。
     if (seq === bodyRequestSeq) bodyLoading.value = false
   }
+}
+
+// ---------- 治理视角评论列表（2026-10-24）：正文可审、评论同样可审 ----------
+
+const comments = ref<AdminCommentRow[]>([])
+const commentsLoading = ref(false)
+const commentsError = ref('')
+const commentsHasMore = ref(false)
+const commentsNextCursor = ref('')
+/** 与正文请求同一代次闸：快速切行时旧内容的评论不许灌进新抽屉。 */
+let commentsRequestSeq = 0
+
+function resetComments(): void {
+  commentsRequestSeq += 1
+  comments.value = []
+  commentsError.value = ''
+  commentsHasMore.value = false
+  commentsNextCursor.value = ''
+}
+
+async function loadComments(contentId: string, cursor?: string): Promise<void> {
+  const seq = ++commentsRequestSeq
+  commentsLoading.value = true
+  if (cursor === undefined) commentsError.value = ''
+  try {
+    const page = await listAdminContentComments(contentId,
+      { ...(cursor ? { cursor } : {}), limit: 20 }, { skipCache: true })
+    if (seq !== commentsRequestSeq) return
+    comments.value = cursor ? [...comments.value, ...page.items] : page.items
+    commentsHasMore.value = page.hasMore
+    commentsNextCursor.value = page.nextCursor ?? ''
+  } catch (cause) {
+    if (seq !== commentsRequestSeq) return
+    commentsError.value = describeActionFailure(cause)
+  } finally {
+    if (seq === commentsRequestSeq) commentsLoading.value = false
+  }
+}
+
+function loadMoreComments(): void {
+  const contentId = bodyRow.value?.id
+  if (!contentId || !commentsHasMore.value) return
+  void loadComments(contentId, commentsNextCursor.value)
+}
+
+const COMMENT_STATE_TEXT: Record<string, string> = {
+  VISIBLE: '可见',
+  DELETED: '已删除',
+  HIDDEN_BY_REPORT: '被举报折叠',
+}
+
+function commentStateText(status: string): string {
+  return COMMENT_STATE_TEXT[status] ?? status
+}
+
+function commentStateTag(status: string): TagType {
+  if (status === 'VISIBLE') return 'success'
+  if (status === 'HIDDEN_BY_REPORT') return 'warning'
+  return 'info'
 }
 
 /**
@@ -758,6 +856,14 @@ defineExpose({
   bodyVisible,
   bodyRow,
   openBody,
+  comments,
+  commentsLoading,
+  commentsError,
+  commentsHasMore,
+  loadComments,
+  loadMoreComments,
+  commentStateText,
+  commentStateTag,
   realIdentityVisible,
   isAnonymousBodyAuthor,
   revealRealIdentity,
@@ -820,6 +926,55 @@ onMounted(() => {
 .v2-content-review__noop {
   color: #a8abb2;
   font-size: 12px;
+}
+/* 状态列：标志串独占一行，不再与状态标签同行推挤（字体重叠来源之一）。 */
+.v2-content-review__flags {
+  display: block;
+  margin-top: 2px;
+  color: #909399;
+  font-size: 12px;
+  white-space: normal;
+}
+/* 操作列（420px + 可换行）：待审行最多 6 枚小按钮（查看全文+通过/拒绝/强制删除/折叠/置顶），
+   此前 320px 且不换行，按钮溢出单元格互相堆叠——重叠的另一半来源。 */
+.v2-content-review__table :deep(.v2-content-review__actions-col .cell) {
+  white-space: normal;
+  word-break: keep-all;
+  line-height: 1.4;
+}
+.v2-content-review__table :deep(.v2-content-review__actions-col .el-button + .el-button) {
+  margin-left: 8px;
+}
+.v2-content-review__table :deep(.v2-content-review__actions-col .el-button) {
+  margin-bottom: 4px;
+}
+.v2-content-review__comments { margin-top: 16px; }
+.v2-content-review__comments-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.v2-content-review__comments-title { margin: 0; font-size: 14px; }
+.v2-content-review__comments-more { display: flex; justify-content: center; padding-top: 8px; }
+.v2-content-review__comment {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #f7f8fa;
+  margin-bottom: 8px;
+}
+.v2-content-review__comment--reply { margin-left: 24px; }
+.v2-content-review__comment-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #646a73;
+  flex-wrap: wrap;
+}
+.v2-content-review__comment-author { color: #303133; }
+.v2-content-review__comment-time { color: #a8abb2; margin-left: auto; }
+.v2-content-review__comment-body {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .v2-content-review__more {
   display: flex;

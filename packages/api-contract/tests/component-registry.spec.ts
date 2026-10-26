@@ -45,14 +45,14 @@ function blockingCodes(schema: LowcodePageSchemaV3, registry?: readonly LowcodeC
 }
 
 describe('组件注册表自检', () => {
-  it('45 个组件全部通过注册表自检（首期 30 + 页面壳 6 + 业务展示族 7 + 表单族 2）', () => {
-    expect(LOWCODE_COMPONENTS).toHaveLength(45)
+  it('46 个组件全部通过注册表自检（首期 30 + 页面壳 6 + 业务展示族 7 + 表单族 2 + 地址选择器 1）', () => {
+    expect(LOWCODE_COMPONENTS).toHaveLength(46)
     expect(validateComponentRegistry(LOWCODE_COMPONENTS)).toEqual([])
   })
 
-  it('分层规模与手册 §4.2 一致：基础18/布局9/数据10/业务8（3.1 容器归入布局；3.3 页面壳 5 入基础、banner-carousel 入布局；3.4 业务展示族 7 入基础/数据；表单族 2 入基础）', () => {
+  it('分层规模与手册 §4.2 一致：基础19/布局9/数据10/业务8（3.1 容器归入布局；3.3 页面壳 5 入基础、banner-carousel 入布局；3.4 业务展示族 7 入基础/数据；表单族 2 入基础；2026-10-24 新增地址选择器入基础）', () => {
     const byCategory = (c: string) => LOWCODE_COMPONENTS.filter((m) => m.category === c).length
-    expect(byCategory('basic')).toBe(18)
+    expect(byCategory('basic')).toBe(19)
     expect(byCategory('layout')).toBe(9)
     expect(byCategory('data')).toBe(10)
     expect(byCategory('business')).toBe(8)

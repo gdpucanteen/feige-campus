@@ -8,6 +8,8 @@ import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot;
+import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
 import com.feige.v2.commerce.port.SecondhandListingReviewRepository;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -32,17 +34,33 @@ public class SecondhandListingReviewApplicationService {
 
     private final SecondhandListingRepository listings;
     private final SecondhandListingReviewRepository reviews;
+    private final SecondhandFeeSnapshotRepository feeSnapshots;
     private final TimeProvider time;
     private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
 
     public SecondhandListingReviewApplicationService(SecondhandListingRepository listings,
                                                      SecondhandListingReviewRepository reviews,
+                                                     SecondhandFeeSnapshotRepository feeSnapshots,
                                                      TimeProvider time,
                                                      com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.reviews = Objects.requireNonNull(reviews, "reviews");
+        this.feeSnapshots = Objects.requireNonNull(feeSnapshots, "feeSnapshots");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+    }
+
+    /**
+     * 费用快照管理页（V2 PM 审查 C）：按租户游标翻页（架构约束：web 层不得直依赖
+     * *Repository 端口，读路径统一经应用服务）。
+     */
+    public CursorPage<SecondhandFeeSnapshot> feeSnapshotPage(long tenantId, PublicId cursor, int limit) {
+        return feeSnapshots.listForAdmin(tenantId, cursor, limit);
+    }
+
+    /** 该租户全部快照的平台收入合计（与列表同租户谓词，不分页）。 */
+    public long feeSnapshotPlatformRevenueTotal(long tenantId) {
+        return feeSnapshots.sumPlatformRevenueMinor(tenantId);
     }
 
     /**
@@ -76,11 +94,46 @@ public class SecondhandListingReviewApplicationService {
         SecondhandListing target = switch (command.decision()) {
             case APPROVE -> current.approveReview(time.now());
             case REJECT -> current.rejectReview(command.reason(), time.now());
+            case TAKEDOWN -> throw ErrorCode.VALIDATION_FAILED.of("违规下架请走 adminDelist 入口");
         };
         // 商品状态迁移与审核决策行必须同提交同回滚：分成两条自动提交时，
         // "CAS 赢了、决策行没落"就是一条商品已上架而库里查不到谁批的、为什么批的事实，
         // 而且没有任何一处能自愈（重放会撞 CAS 而不是补上审计）。
         return unitOfWork.inTransaction(() -> decide(target, current, admin, command));
+    }
+
+    /**
+     * 管理员违规下架（V2 PM 审查 C 新增）：ON_SALE/LOCKED → REMOVED，必带理由。
+     *
+     * <p>与 {@link #review} 的区别：
+     * <ul>
+     *   <li>适用状态不是 REVIEWING，而是在售/锁定中的商品（管理员巡查/投诉触发）；</li>
+     *   <li>决策记录固定为 {@link SecondhandListingReviewRepository.ReviewRecord.Decision#TAKEDOWN}，
+     *       与卖家主动下架区分审计口径；</li>
+     *   <li>LOCKED 商品仍可下架：已下单未付款的锁定单会在订单超时/取消路径里自然释放，
+     *       商品下架后新买家无法再下单；已付款订单的退款/仲裁走订单域，不在此处理。</li>
+     * </ul>
+     */
+    public SecondhandListing adminDelist(ActiveTenant admin, AdminDelistCommand command) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(command, "command");
+        Invariant.check(admin.role().administrative(), ErrorCode.ACCESS_DENIED, "违规下架需要管理员身份");
+        Invariant.check(command.reason() != null && !command.reason().isBlank(), ErrorCode.VALIDATION_FAILED,
+                "违规下架必须写明理由");
+        SecondhandListing current = listings.findById(command.listingId())
+                .filter(listing -> listing.tenantId() == command.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手商品不存在: " + command.listingId()));
+        Invariant.check(current.state() == SecondhandListing.State.ON_SALE
+                        || current.state() == SecondhandListing.State.LOCKED,
+                ErrorCode.CONFLICT, "只有在售或锁定中的商品可以违规下架（当前 " + current.state() + "）");
+        SecondhandListing target = current.remove(current.state(), current.version(), time.now());
+        ReviewCommand record = new ReviewCommand(command.tenantId(), command.listingId(),
+                SecondhandListingReviewRepository.ReviewRecord.Decision.TAKEDOWN, command.reason());
+        return unitOfWork.inTransaction(() -> decide(target, current, admin, record));
+    }
+
+    /** 管理员违规下架命令（reason 契约 4~200 字，领域再校验非空白）。 */
+    public record AdminDelistCommand(long tenantId, PublicId listingId, String reason) {
     }
 
     /** 审核落库段（CAS + 决策记录）：整段在一个工作单元里，失败即整体回滚。 */

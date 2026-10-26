@@ -17,6 +17,7 @@ type OrderAction = Schemas['AdminOrderActionRequest']['action']
 const mockAdminApi = {
   listAdminOrders: vi.fn(),
   actOnOrder: vi.fn(),
+  listOrderConversation: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -332,6 +333,68 @@ describe('订单管理页（V2）', () => {
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'EXECUTE_ARBITRATION')
     expect(wrapper.vm.caseId).toBe('')
     expect(wrapper.vm.ruling).toBe('')
+    wrapper.unmount()
+  })
+
+  // ── 沟通记录查看器（IM 打磨 2026-10-24）：理由闸先行（查看即审计），失败如实展示 ──
+
+  it('沟通记录：理由闸先行——不填理由不发请求；填好理由后带 orderId+reason 拉取并渲染买家/卖家标注', async () => {
+    const buyer = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1'
+    mockAdminApi.listOrderConversation.mockResolvedValue({
+      conversationId: '0197eeee-7bbb-7ccc-8ddd-eeeeffff00d1',
+      buyerUserId: buyer,
+      sellerUserId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b2',
+      messages: [
+        { id: '0197eeee-7bbb-7ccc-8ddd-eeeeffff00m1', senderId: buyer, body: '什么时候发货？', sentAt: '2026-09-18T03:00:00Z', readAt: '2026-09-18T03:05:00Z' },
+        { id: '0197eeee-7bbb-7ccc-8ddd-eeeeffff00m2', senderId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b2', sentAt: '2026-09-18T04:00:00Z', destroyedAt: '2026-10-18T04:00:00Z' },
+      ],
+    })
+    const wrapper = await mountPage()
+    wrapper.vm.openConversation(wrapper.vm.list.rows.value[0])
+    expect(wrapper.vm.conversationVisible).toBe(true)
+    expect(wrapper.vm.conversationUnlocked).toBe(false)
+    expect(mockAdminApi.listOrderConversation).not.toHaveBeenCalled()
+
+    wrapper.vm.conversationReason = '客'
+    await wrapper.vm.loadConversation().catch(() => undefined)
+    expect(wrapper.vm.conversationUnlocked, '理由不足由按钮禁用挡住；即便绕过 UI 也不得发请求').toBe(false)
+    expect(mockAdminApi.listOrderConversation).not.toHaveBeenCalled()
+
+    wrapper.vm.conversationReason = '  客诉取证：买家举报未发货  '
+    await wrapper.vm.loadConversation()
+    await flushPromises()
+    expect(mockAdminApi.listOrderConversation).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.listOrderConversation).toHaveBeenCalledWith('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001', '客诉取证：买家举报未发货')
+    expect(wrapper.vm.conversationUnlocked).toBe(true)
+    expect(wrapper.vm.conversationMessages).toHaveLength(2)
+    // 已销毁消息只回元数据：正文为空、行带 destroyed 标记；已读消息带 read 标记
+    expect(wrapper.vm.conversationMessages[0].body).toBe('什么时候发货？')
+    expect(wrapper.vm.conversationMessages[1].body).toBeUndefined()
+    expect(wrapper.vm.conversationMessages[1].destroyedAt).toBeDefined()
+    expect(wrapper.text()).toContain('什么时候发货？')
+    wrapper.unmount()
+  })
+
+  it('沟通记录：拉取失败如实展示错误态，不伪装成"无沟通记录"', async () => {
+    mockAdminApi.listOrderConversation.mockRejectedValue(failure('ACCESS_DENIED', '无权限', 403))
+    const wrapper = await mountPage()
+    wrapper.vm.openConversation(wrapper.vm.list.rows.value[0])
+    wrapper.vm.conversationReason = '仲裁取证'
+    await wrapper.vm.loadConversation()
+    await flushPromises()
+    expect(wrapper.vm.conversationUnlocked).toBe(false)
+    expect(wrapper.vm.conversationError).toContain('无权限')
+    wrapper.unmount()
+  })
+
+  it('沟通记录：跑腿行没有买卖家对，入口不打开', async () => {
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([
+      row({ orderId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0009', bizType: 'ERRAND' }),
+    ]))
+    const wrapper = await mountPage()
+    wrapper.vm.openConversation(wrapper.vm.list.rows.value[0])
+    expect(wrapper.vm.conversationVisible).toBe(false)
+    expect(mockAdminApi.listOrderConversation).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

@@ -202,6 +202,9 @@ public final class AdminAuditService {
         CONFIG_PUBLISH(true),
         /** 管理员回滚跑腿履约配置到历史版本（回滚即新发布，不覆盖旧行；审批引用必带） */
         CONFIG_ROLLBACK(true),
+        /** 管理员撤销跑腿配置的定时生效（SCHEDULED→SUPERSEDED；当前发布不受影响，审批引用不强制——
+         *  撤销只是让"尚未生效的变更"作废，不改变任何已生效行为） */
+        CONFIG_SCHEDULE_CANCEL(false),
         /** 管理员关闭分层 SLA 救援任务（OPEN→DONE，处置结论即审计理由） */
         SLA_TASK_CLOSE(false),
         /** 管理员裁决风险误判申诉（UPHELD=维持高风险 / OVERTURNED=误判翻案，结论即审计理由） */
@@ -271,7 +274,29 @@ public final class AdminAuditService {
          */
         SENSITIVE_WORD_ADD(false),
         /** 敏感词删除 / 停用（V82）：把词移出生效池；停用留档可追溯，删除连同词表行一并移除 */
-        SENSITIVE_WORD_REMOVE(false);
+        SENSITIVE_WORD_REMOVE(false),
+        /** 管理端创建话题（2026-10-24 补审计：契约 description 早已声称，实现此前缺席） */
+        TOPIC_CREATE(false),
+        /** 管理端话题改名（before/after 摘要落新旧名） */
+        TOPIC_RENAME(false),
+        /** 管理端话题停用（软删除；理由必填，停用后 C 端全部读路径立即不可见） */
+        TOPIC_ARCHIVE(false),
+        /** 管理员查看某用户参与的私信会话列表（理由必填；一次查看一行审计） */
+        DM_CONVERSATIONS_VIEW(false),
+        /** 管理员查看指定会话的私信正文（PII；理由必填，一次查看一行审计，销毁消息只回元数据） */
+        DM_CHAT_VIEW(false),
+        /** 管理员改写协议/政策文档标题/正文/版本（V109；仅 DRAFT/OFFLINE 态允许，理由必填） */
+        AGREEMENT_UPDATE(false),
+        /** 管理员发布协议/政策文档（V109；DRAFT 或 OFFLINE → PUBLISHED，C 端立即可见，理由必填） */
+        AGREEMENT_PUBLISH(false),
+        /** 管理员下线协议/政策文档（V109；PUBLISHED → OFFLINE，C 端立即 404，理由必填） */
+        AGREEMENT_OFFLINE(false),
+        /** 平台管理员保存支付渠道凭据（V119 保险柜；审计只记渠道与版本，绝不记材料本体） */
+        PAYMENT_CONFIG_SAVE(false),
+        /** 平台管理员启/停支付渠道收款（V119 kill switch；停用即时生效，在途退款不受影响） */
+        PAYMENT_CONFIG_TOGGLE(false),
+        /** 管理员把一条客户端错误上报标记为已处理（V120 monitoring/errors；只改状态，不改内容） */
+        CLIENT_ERROR_RESOLVE(false);
 
         private final boolean requiresApproval;
 

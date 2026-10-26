@@ -50,6 +50,15 @@ public final class ReactionApplicationService {
         this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
     }
 
+    // 可选（成长体系积分接线 2026-10-25）：点赞 +1（给出）/ 被点赞 +1（收到）。默认 noop。
+    private volatile com.feige.v2.kernel.growth.GrowthEventPort growth =
+            com.feige.v2.kernel.growth.GrowthEventPort.NOOP;
+
+    /** 成长体系接线端口：装配期由 bootstrap 注入。 */
+    public void setGrowthEventPort(com.feige.v2.kernel.growth.GrowthEventPort growth) {
+        this.growth = growth == null ? com.feige.v2.kernel.growth.GrowthEventPort.NOOP : growth;
+    }
+
     /** kind 标签只分 like / bookmark 两桶，其余档位（REPOST/AGREE 等）归 other。 */
     private static String metricKind(ReactionKind kind) {
         return switch (kind) {
@@ -122,6 +131,14 @@ public final class ReactionApplicationService {
             return new Result(false, kind, targetId, reactions.tally(targetId, targetType, kind), scope);
         }
         notifyOwner(ctx, facts, kind, targetId, targetType);
+        // 成长体系：点赞事实首次落库才加分（inserted.isPresent() 即新事实；重复点赞走上面空分支）。
+        // 取消点赞不回扣积分（与"点赞是一次性事实"口径一致，避免刷分/反刷分对冲）。
+        if (kind == ReactionKind.LIKE) {
+            growth.awardPoints(ctx.actorId(), "LIKE_GIVEN", "reaction:" + targetId.value());
+            if (facts.ownerId() != null && !facts.ownerId().equals(ctx.actorId())) {
+                growth.awardPoints(facts.ownerId(), "LIKE_RECEIVED", "reaction:" + targetId.value());
+            }
+        }
         metrics.reaction(metricKind(kind), "success");
         return new Result(true, kind, targetId, reactions.tally(targetId, targetType, kind), scope);
     }

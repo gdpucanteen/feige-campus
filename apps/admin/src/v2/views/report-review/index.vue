@@ -89,7 +89,7 @@
       <template v-else-if="targetComment">
         <p class="v2-report-review__dialog-fact">
           {{ t('admin.v2.reportReview.targetKindComment') }}
-          <el-tag size="small" type="warning">{{ targetComment.state }}</el-tag>
+          <el-tag size="small" type="warning">{{ COMMENT_STATE_LABEL[targetComment.state] ?? targetComment.state }}</el-tag>
         </p>
         <p class="v2-report-review__target-body">{{ targetComment.body }}</p>
         <!-- 评论配图（V64）：与正文同抽屉复核，点开大图；签名失败的图如实缺席 -->
@@ -155,6 +155,13 @@ type AdminContentDetail = Schemas['AdminContentDetail']
 type DecisionOutcome = Schemas['AdminReportDecisionRequest']['outcome']
 
 const { t } = useI18n()
+
+/** 被举报评论状态中文映射（2026-10-24）：此前英文枚举直出（VISIBLE/DELETED/HIDDEN_BY_REPORT）。 */
+const COMMENT_STATE_LABEL: Record<string, string> = {
+  VISIBLE: '可见',
+  DELETED: '已删除',
+  HIDDEN_BY_REPORT: '被举报折叠',
+}
 
 const STATUS_LABEL: Record<ReportRow['status'], string> = {
   PENDING: t('admin.v2.reportReview.stateOpen'),

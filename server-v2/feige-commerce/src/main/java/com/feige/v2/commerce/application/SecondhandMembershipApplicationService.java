@@ -72,6 +72,23 @@ public class SecondhandMembershipApplicationService {
         return entitlements.findActive(actor.tenantId(), actor.actorId(), time.now());
     }
 
+    /**
+     * 会员已配置的费率减免（只读展示口径）：直接来自全局 FeePolicy，不复制计费逻辑。
+     *
+     * <p>这两个百分点就是下单时 {@code SecondhandFeeCalculator} 对生效会员实际减免的比例
+     * （买家服务费、卖家佣金各乘 (1 - discount/10000)）。返回给 C 端用于展示"权益明细"：
+     * 为 0 表示该减免项<b>未配置</b>，生效会员在该项上与普通用户同价。本方法不参与任何资金计算。
+     */
+    public MemberFeeBenefits feeBenefits(ActiveTenant actor) {
+        Objects.requireNonNull(actor, "actor");
+        var fee = policy.settings(actor.tenantId()).feePolicy();
+        return new MemberFeeBenefits(fee.memberServiceFeeDiscountBps(), fee.memberCommissionDiscountBps());
+    }
+
+    /** 会员费率减免（万分比）；0 = 该项未配置减免。 */
+    public record MemberFeeBenefits(int memberServiceFeeDiscountBps, int memberCommissionDiscountBps) {
+    }
+
     // ------------------------------------------------------------------ 购买
 
     /**

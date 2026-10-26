@@ -63,16 +63,19 @@ public class PaymentCallbackController {
     /**
      * 天阙校园支付回调（契约 {@code tianquePayCallback}）。原始报文透传给独立端口，
      * 验签/幂等/收件箱全在端口实现内，与微信同一套 Inbox 但不同验签协议。
+     *
+     * <p>应答按天阙协议钉死 {@code {"code":"success","msg":"成功"}}（PaaS 文档要求，
+     * 未正确应答会重试 10 次）：本路由走到这里就意味着验签/归属/收件箱都已受理，
+     * 业务结论（首收/重复/忽略）对渠道无差别，都回同一句成功应答。
      */
     @PostMapping(value = "/tianque/pay", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public CallbackAck tianquePay(@RequestBody String rawBody, HttpServletRequest request) {
+    public TianqueCallbackAck tianquePay(@RequestBody String rawBody, HttpServletRequest request) {
         TianqueCallbackHandler handler = tianque.getIfAvailable();
         if (handler == null) {
             throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("天阙回调通道未装配");
         }
-        PaymentApplicationService.CallbackResult result =
-                handler.handleTianquePayNotification(collectHeaders(request), rawBody);
-        return new CallbackAck("SUCCESS", result.status().name());
+        handler.handleTianquePayNotification(collectHeaders(request), rawBody);
+        return new TianqueCallbackAck("success", "成功");
     }
 
     private static Map<String, String> collectHeaders(HttpServletRequest request) {
@@ -103,5 +106,13 @@ public class PaymentCallbackController {
 
     /** 契约 {@code ProviderCallbackAck}：供应商协议应答码，与 V2 错误码无关。 */
     public record CallbackAck(String code, String message) {
+    }
+
+    /**
+     * 契约 {@code TianqueCallbackAck}：天阙协议的受理应答（字段名 {@code msg}、code 小写
+     * success，均为渠道文档钉死的字面量；与 {@link CallbackAck} 的 code/message 形状不同，
+     * 不能复用——字段名对不上渠道就当未受理，重试 10 次）。
+     */
+    public record TianqueCallbackAck(String code, String msg) {
     }
 }

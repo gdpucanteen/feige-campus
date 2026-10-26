@@ -54,6 +54,17 @@ class RedisWsNotifySubscriberTest {
         }
 
         @Override
+        public void renewRoute(PublicId recipientId, long sessionGeneration, java.time.Instant now,
+                               java.time.Duration ttl) {
+            throw new UnsupportedOperationException("本用例不驱动路由续期");
+        }
+
+        @Override
+        public RealtimeDeliveryPort.Outcome planFor(PublicId recipientId) {
+            return RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED;
+        }
+
+        @Override
         public java.util.Optional<RealtimeRouteToken> routeOf(PublicId recipientId) {
             return java.util.Optional.empty();
         }
@@ -72,7 +83,7 @@ class RedisWsNotifySubscriberTest {
     private NotificationDelivery delivery(PublicId notificationId, PublicId recipientId) {
         return new NotificationDelivery(notificationId, 71L, recipientId,
                 NotificationDelivery.Channel.WEBSOCKET, "direct_message", "新私信", "你有一条新私信",
-                false, null, null, "trace-ws-notify", Instant.parse("2026-10-06T08:00:00Z"));
+                null, false, null, null, "trace-ws-notify", Instant.parse("2026-10-06T08:00:00Z"));
     }
 
     @Test

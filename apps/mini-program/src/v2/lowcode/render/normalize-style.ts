@@ -66,7 +66,10 @@ export function normalizeLowcodeStyle(style: LowcodeStyle | undefined, theme: Lo
   const color = colorToCss(style.color, theme, issues, 'style.color')
   if (color !== undefined) result.color = color
 
-  if (style.fontSize !== undefined) result['font-size'] = `${style.fontSize}rpx`
+  // 字号跟随全局字体缩放：组件内部字号均以 calc(Nrpx * var(--feige-font-scale, 1)) 消费，
+  // 节点级 style.fontSize 此前输出裸 rpx——用户把全局字号调到 1.3 时，组件内文字同步放大、
+  // 编辑器设的字号纹丝不动，端上出现两种字号混排。这里统一成同一算式，双通道同源。
+  if (style.fontSize !== undefined) result['font-size'] = `calc(${style.fontSize}rpx * var(--feige-font-scale, 1))`
   if (style.fontWeight !== undefined) result['font-weight'] = style.fontWeight
   if (style.textAlign !== undefined) result['text-align'] = style.textAlign
 

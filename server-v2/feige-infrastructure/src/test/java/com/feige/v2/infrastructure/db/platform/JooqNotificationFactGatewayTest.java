@@ -43,12 +43,13 @@ class JooqNotificationFactGatewayTest {
     private static final Field<Boolean> MASKED = field(name("masked"), Boolean.class);
     private static final Field<String> TARGET_TYPE = field(name("target_type"), String.class);
     private static final Field<byte[]> TARGET_ID = field(name("target_id"), byte[].class);
+    private static final Field<String> ROUTE = field(name("route"), String.class);
     private static final Field<LocalDateTime> READ_AT = field(name("read_at"), LocalDateTime.class);
     private static final Field<String> DELIVERED_CHANNELS = field(name("delivered_channels"), String.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND,
-            TITLE, BODY, MASKED, TARGET_TYPE, TARGET_ID, READ_AT, DELIVERED_CHANNELS, CREATED_AT};
+            TITLE, BODY, MASKED, TARGET_TYPE, TARGET_ID, ROUTE, READ_AT, DELIVERED_CHANNELS, CREATED_AT};
 
     private static final Function<String, byte[]> BYTES =
             text -> text == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(text);
@@ -77,7 +78,7 @@ class JooqNotificationFactGatewayTest {
     private NotificationFact fact() {
         return new NotificationFact(notificationId, 7L, recipientId,
                 NotificationFact.dedupeKeyOf(actorId, "LIKE", "CONTENT", targetId),
-                "LIKE", "有人赞了你的内容", "正文", false, "CONTENT", targetId,
+                "LIKE", "有人赞了你的内容", "正文", null, false, "CONTENT", targetId,
                 "evt-1", null, T0);
     }
 
@@ -87,7 +88,9 @@ class JooqNotificationFactGatewayTest {
                 source.kind(),
                 cipher.encrypt(source.title(), "notification:" + source.id().value() + ":title"),
                 cipher.encrypt(source.body(), "notification:" + source.id().value() + ":body"),
-                source.masked(), source.targetType(), BYTES.apply(source.targetId().value()), null,
+                source.masked(), source.targetType(), BYTES.apply(source.targetId().value()),
+                source.route(),
+                null,
                 "WEBSOCKET",
                 LocalDateTime.ofInstant(source.createdAt(), ZoneOffset.UTC)};
     }

@@ -38,6 +38,7 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
 
     private static final Table<?> ACCOUNT = table(name("account"));
     private static final Table<?> VERIFICATION = table(name("student_verification"));
+    private static final Table<?> PRIVACY = table(name("profile_privacy_setting"));
 
     private static final Field<byte[]> ACCOUNT_ID = field(name("account", "id"), byte[].class);
     private static final Field<String> STATUS = field(name("account", "status"), String.class);
@@ -59,6 +60,9 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
             .as("latest_verification_expires_at");
 
     private static final Field<byte[]> SV_ID = field(name("student_verification", "id"), byte[].class);
+    private static final Field<byte[]> PRIVACY_ACCOUNT = field(name("profile_privacy_setting", "account_id"), byte[].class);
+    private static final Field<Long> PRIVACY_TENANT = field(name("profile_privacy_setting", "tenant_id"), Long.class);
+    private static final Field<Boolean> PRIVACY_SEARCH = field(name("profile_privacy_setting", "allow_search_indexing"), Boolean.class);
 
     private final DSLContext dsl;
     private final com.feige.v2.kernel.time.TimeProvider time;
@@ -113,7 +117,12 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
         String escaped = trimmed.replace("'", "''").replace("%", "\\%").replace("_", "\\_");
         org.jooq.Condition condition = HOME_SCHOOL_ID.eq(tenantId)
                 .and(STATUS.in(ACTIVE_STATUSES))
-                .and(DISPLAY_NAME.like(escaped + "%", '\\'));
+                .and(DISPLAY_NAME.like(escaped + "%", '\\'))
+                // 设置页“允许被搜索”的执行点：存在该账号在该校的关闭行才排除；无行按默认 true。
+                .and(org.jooq.impl.DSL.notExists(org.jooq.impl.DSL.selectOne().from(PRIVACY)
+                        .where(PRIVACY_ACCOUNT.eq(ACCOUNT_ID))
+                        .and(PRIVACY_TENANT.eq(tenantId))
+                        .and(PRIVACY_SEARCH.isFalse())));
         if (excludeId != null) {
             condition = condition.and(ACCOUNT_ID.ne(com.feige.v2.infrastructure.db.UuidBytes.toBytes(excludeId.uuid())));
         }

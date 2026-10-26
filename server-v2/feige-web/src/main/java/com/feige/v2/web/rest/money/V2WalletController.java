@@ -27,6 +27,7 @@ import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -78,10 +79,13 @@ public class V2WalletController {
 
     private final WalletApplicationService wallets;
     private final PaymentApplicationService payments;
+    private final ChannelPaymentSupport channelSupport;
 
-    public V2WalletController(WalletApplicationService wallets, PaymentApplicationService payments) {
+    public V2WalletController(WalletApplicationService wallets, PaymentApplicationService payments,
+                              ChannelPaymentSupport channelSupport) {
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.payments = Objects.requireNonNull(payments, "payments");
+        this.channelSupport = Objects.requireNonNull(channelSupport, "channelSupport");
     }
 
     // ------------------------------------------------------------------ 余额快照
@@ -128,7 +132,7 @@ public class V2WalletController {
      * 订单 AUTHORIZED 后收银台参数随详情下发（V20 checkout_params 落点）。
      *
      * <p>守卫顺序：401（未认证）→ 400（缺 Idempotency-Key，契约把 400 列在本操作上，
-     * 漏带头是客户端可自纠的错误，不该被 503 掩盖）→ 503（TIANQUE 通道未迁入 V2、
+     * 漏带头是客户端可自纠的错误，不该被 503 掩盖）→ 503（付款人未绑定微信、
      * {@code clientBackUrl} 无落点、商户号未登记）。
      */
     @PostMapping("/top-up")
@@ -137,13 +141,14 @@ public class V2WalletController {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request, "钱包充值下单");
         requireNoDestinationHint(body.clientBackUrl());
-        // 契约的 TopUpRequest.channel 是 [WECHAT, TIANQUE]，域内 PaymentChannel 只有
-        // WECHAT / WECHAT_FALLBACK：天阙通道尚未迁入 V2。
-        if (body.channel() == TopUpChannel.TIANQUE) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("充值渠道 TIANQUE 未装配：支付渠道枚举只有微信主渠道与备用渠道");
-        }
-        PaymentChannel channel = PaymentChannel.WECHAT;
+        // 客户端的 channel 是建议值：学校收款账号挂在天阙收单时由部署配置
+        // （feige.v2.payment.tenant-channels）按租户改写为 TIANQUE，客户端无需感知渠道差异。
+        PaymentChannel channel = channelSupport.channelOf(actor.tenantId(), switch (body.channel()) {
+            case WECHAT -> PaymentChannel.WECHAT;
+            case TIANQUE -> PaymentChannel.TIANQUE;
+        });
         String merchantId = payments.merchantIdOf(actor.tenantId(), channel);
+        String payerOpenid = channelSupport.payerOpenidOf(actor.tenantId(), actor.actorId());
         Money amount = Money.ofMinor(body.amountMinor(), body.currency());
         LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId())
                 .orElseGet(() -> wallets.openWalletAccount(actor.tenantId(), actor.actorId(), amount.currency()));
@@ -151,7 +156,7 @@ public class V2WalletController {
                 new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),
                         wallet.accountId(), wallet.accountId(), merchantId, channel, amount,
                         com.feige.v2.contracts.money.PaymentBizType.WALLET_TOP_UP.name(), wallet.accountId(),
-                        V2Requests.idempotencyKey(request), TraceIdFilter.of(request)));
+                        V2Requests.idempotencyKey(request), TraceIdFilter.of(request), payerOpenid));
         PaymentOrder order = payments.findForTenant(actor.tenantId(), created.paymentOrderId());
         // 幂等重放回读的订单若已 AUTHORIZED，收银台参数随首次响应下发；新单为空（worker 尚未外呼），
         // 客户端随后轮询 GET /payments/{id} 获取。
@@ -185,7 +190,7 @@ public class V2WalletController {
     // ------------------------------------------------------------------ 契约形状（请求）
 
     /** 契约 {@code TopUpRequest}；未声明字段由 {@code fail-on-unknown-properties} 拒成 400。 */
-    public record TopUpRequest(@NotNull Long amountMinor,
+    public record TopUpRequest(@NotNull @Min(value = 100, message = "充值金额至少 1 元") Long amountMinor,
                                @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency,
                                @NotNull TopUpChannel channel,
                                @Size(max = 512) String clientBackUrl) {

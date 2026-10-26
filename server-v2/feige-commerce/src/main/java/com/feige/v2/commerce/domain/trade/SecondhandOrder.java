@@ -826,7 +826,12 @@ public record SecondhandOrder(
     public SecondhandOrder failSettlement(String businessEventId, Supervision channel, TradeOrderState expectedState,
                                           long expectVersion) {
         requireConditional(expectedState, expectVersion, orderState, "放款失败回执");
-        requireMatchingEventId(businessEventId);
+        // 失败回执可能来自放款腿，也可能来自佣金腿：两者都表示“这次放款流程没有完成”，
+        // 必须退回可重试态，下一轮 release() 按同一对幂等键重投。成功回执仍只认放款腿
+        // （见 confirmSettlement），否则佣金到账会把订单提前标成已结算。
+        Invariant.check(escrowReleaseEventId().equals(businessEventId)
+                        || secondhandPlatformFeeEventId().equals(businessEventId),
+                ErrorCode.VALIDATION_FAILED, "放款/佣金回执幂等键与订单不匹配: " + businessEventId);
         Invariant.check(!settlementState.alreadyDone(), ErrorCode.SETTLEMENT_ALREADY_DONE, "担保资金已放款，失败回执过期");
         return with(orderState, paymentState, shippingState, escrowState, SettlementState.SETTLEMENT_FAILED,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, channel.at(), arbitrations);

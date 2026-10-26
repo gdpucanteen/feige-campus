@@ -120,6 +120,7 @@ beforeEach(() => {
 })
 
 describe('骑手列表页（V2）', () => {
+  // 首屏重挂载在并行负载下单跑约 4.5s，贴 5s 默认上限会假红——显式放宽到 15s。
   it('首屏拉取骑手列表：行事实（余额 *Minor + currency）原样进行视图状态', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAdminRiders).toHaveBeenCalledWith({ state: undefined, limit: 20 })
@@ -130,7 +131,7 @@ describe('骑手列表页（V2）', () => {
     expect(row.walletAvailableMinor).toBe(12500)
     expect(row.currency).toBe('CNY')
     wrapper.unmount()
-  })
+  }, 15_000)
 
   it('无钱包读模型的骑手：余额显示「未开通」，绝不渲染成 0', async () => {
     mockAdminApi.listAdminRiders.mockResolvedValue(page([

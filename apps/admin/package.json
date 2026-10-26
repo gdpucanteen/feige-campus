@@ -22,6 +22,8 @@
     "@feige/i18n": "workspace:*",
     "@feige/ui": "workspace:*",
     "@sentry/vue": "^9.0.0",
+    "@wangeditor/editor": "^5.1.23",
+    "@wangeditor/editor-for-vue": "^5.1.12",
     "echarts": "^6.1.0",
     "element-plus": "^2.14.7",
     "pinia": "^4.0.2",

@@ -91,7 +91,8 @@ class V2ErrandOrderControllerTest {
         ledger = mock(com.feige.v2.money.application.LedgerApplicationService.class);
         mvc = V2CommerceEndpointHarness.mvc(
                 new V2ErrandOrderController(errands, evidence, locations, receiptCodes, fulfillmentConfigs,
-                        payments, wallets, ledger, authors()),
+                        payments, wallets, ledger, authors(),
+                        com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L)),
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -566,6 +567,9 @@ class V2ErrandOrderControllerTest {
         ErrandFulfillmentPolicy policy = disabledEvidencePolicy();
         when(fulfillmentConfigs.publishedPolicy(V2CommerceEndpointHarness.TENANT_A))
                 .thenReturn(Optional.of(policy));
+        // V98：费用闸门与策略同源——控制器会再读本校配置的费用区间
+        when(fulfillmentConfigs.publishedFeeBounds(V2CommerceEndpointHarness.TENANT_A))
+                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.FeeBounds(200, 10_000_000L)));
         when(errands.placeOrder(any(), any(), any())).thenReturn(
                 V2CommerceEndpointHarness.errandOrder(ErrandOrderState.UNPAID,
                         V2CommerceEndpointHarness.STUDENT, null, null));
@@ -601,6 +605,8 @@ class V2ErrandOrderControllerTest {
     void unknownItemTypeIsRejected() throws Exception {
         when(fulfillmentConfigs.publishedPolicy(V2CommerceEndpointHarness.TENANT_A))
                 .thenReturn(Optional.of(disabledEvidencePolicy()));
+        when(fulfillmentConfigs.publishedFeeBounds(V2CommerceEndpointHarness.TENANT_A))
+                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.FeeBounds(200, 10_000_000L)));
         mvc.perform(post("/api/v2/errand/orders")
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
@@ -626,6 +632,8 @@ class V2ErrandOrderControllerTest {
 
         when(fulfillmentConfigs.publishedPolicy(V2CommerceEndpointHarness.TENANT_A))
                 .thenReturn(Optional.of(disabledEvidencePolicy()));
+        when(fulfillmentConfigs.publishedFeeBounds(V2CommerceEndpointHarness.TENANT_A))
+                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.FeeBounds(200, 10_000_000L)));
         // 缺幂等键：发单是资金相关写操作，不允许静默重试换新键
         mvc.perform(post("/api/v2/errand/orders")
                         .header("Authorization", "Bearer student-token")
@@ -684,7 +692,7 @@ class V2ErrandOrderControllerTest {
                 com.feige.v2.money.domain.payment.PaymentState.CREATED, Money.ZERO_CNY,
                 null, null, "trace-1", V2CommerceEndpointHarness.T0,
                 V2CommerceEndpointHarness.T0.plusSeconds(1_800), null, V2CommerceEndpointHarness.T0, 1L,
-                null, "ERRAND", V2CommerceEndpointHarness.ORDER);
+                null, "ERRAND", V2CommerceEndpointHarness.ORDER, null);
     }
 
     @Test

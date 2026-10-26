@@ -208,7 +208,10 @@ public class V2ContentConfiguration {
                     com.feige.v2.platform.operation.ForumSettingRegistry.durationDays(values,
                             com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_SHARE_TTL_DAYS),
                     com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_COMMENT_PAGE_SIZE));
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_COMMENT_PAGE_SIZE),
+                    // 发帖机审开关（2026-10-24）：0=跳过微信 msg_sec_check（本地敏感词仍生效、命中照转人工）。
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_MACHINE_REVIEW_ENABLED));
         };
     }
 
@@ -250,11 +253,13 @@ public class V2ContentConfiguration {
             com.feige.v2.content.port.PartyRepository partyRepository,
             org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ContentSecurityScanPort> securityScan,
             org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.SensitiveWordPort> sensitiveWords,
-            org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ReviewQueueAlertPort> reviewAlerts) {
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ReviewQueueAlertPort> reviewAlerts,
+            com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
         ContentApplicationService contents = services.contents();
         contents.setTopicQueryPort(topicQueryPort);
         contents.setPollVoteRepository(pollVoteRepository);
         contents.setPartyRepository(partyRepository);
+        contents.setGrowthEventPort(growthEventPort);
         // 机审端口缺席（切片装配/显式排除）= 未接入，按"未配置"降级，不阻断上下文启动。
         com.feige.v2.content.port.ContentSecurityScanPort scan = securityScan.getIfAvailable();
         if (scan != null) {

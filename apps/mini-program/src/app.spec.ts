@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-// F1 任务 1：五槽导航两端（H5 app.ts / weapp custom-tab-bar）必须同序同路径同 key。
-// 两端默认表都写在各文件的过程里、不可直接 import（app.ts 的常量在 TARO_ENV 分支内，
-// custom-tab-bar 是原生组件），只能源扫描——这与本文件对 app.scss 的兜底方式一致。
+// F1 任务 1：五槽导航两端（H5 shared/nav-config.ts / weapp custom-tab-bar）必须同序同路径同 key。
+// 两端默认表都写在各文件的过程里、不可直接 import（nav-config.ts 依赖 Taro，app.ts 的
+// 常量在 TARO_ENV 分支内，custom-tab-bar 是原生组件），只能源扫描——这与本文件对
+// app.scss 的兜底方式一致。
 function navDefaultsOf(file: string, marker: string): Array<{ key: string; path: string }> {
   const src = readFileSync(resolve(process.cwd(), 'src', file), 'utf8')
   const block = src.match(new RegExp(`${marker}[^=]*=\\s*\\[([\\s\\S]*?)\\n\\s*\\]`))?.[1] ?? ''
@@ -83,9 +84,19 @@ describe('app entry', () => {
     expect(supportsBlock).not.toBe('')
     expect(supportsBlock).toContain('min-height: 100dvh')
     expect(supportsBlock).toMatch(/max-height: 100dvh !important/)
-    // tabBar 页要扣掉底栏高度与安全区，否则底栏把内容顶出可视区
-    expect(supportsBlock).toContain('--taro-tabbar-height')
-    expect(supportsBlock).toContain('safe-area-inset-bottom')
+    // 底栏扣减只在窄屏媒体查询里做一次：页面 max-height 减去"渲染后的底栏真实高度"，
+    // body 不再留第二份 padding（两份叠加会造出约 98px 的幽灵外层滚动，切页抖动）。
+    const narrowBlock = scss.match(/@media screen and \(max-width: 899px\) \{[\s\S]*?\n\}/)?.[0] ?? ''
+    expect(narrowBlock).toContain('--feige-nav-height')
+    expect(narrowBlock).toContain('body { padding-bottom: 0')
+    const shell = readFileSync(resolve(process.cwd(), 'src', 'app.ts'), 'utf8')
+    // 变量必须是"渲染后的真实高度"（含 padding/边框/安全区），写死配置值会让内容被底栏压住
+    expect(shell).toContain('--feige-nav-height')
+    expect(shell).toContain('getBoundingClientRect')
+    // rpx 换算基准钉在手机宽度：按整屏宽度算会把桌面底栏放大到 1.5~2 倍
+    expect(shell).toContain('H5_NAV_DESIGN_MAX_WIDTH')
+    // 视口变化（窗口缩放/旋转/浏览器缩放）后必须重算底栏尺寸，不能只在挂载时算一次
+    expect(shell).toContain("addEventListener('resize'")
     // 100vh 必须保留在 @supports 之外，作为不支持 dvh 的浏览器兜底
     expect(scss).toMatch(/(?<!d)100vh/)
   })
@@ -93,8 +104,10 @@ describe('app entry', () => {
   // F1 任务 1：底栏五槽 = 广场 / 消息 / 发布 / 通知 / 我的，两端顺序、路径、key 必须一致。
   // 漂移的代价是"看得见但摸不着"：weapp 第 2 槽曾写死「校园跑腿」，而 dm-list 才是 tabBar
   // 登记页 ⇒ 站在消息页时底栏没有任何一槽高亮，且 H5/weapp 两底栏槽位语义不同。
-  it('五槽导航两端同序同路径（H5 app.ts 与 weapp custom-tab-bar）', () => {
-    const h5 = navDefaultsOf('app.ts', 'DEFAULT_NAV')
+  // V107 起 H5 默认表收敛到 shared/nav-config.ts（DEFAULT_NAV_ITEMS），weapp 仍为
+  // custom-tab-bar/index.js（原生组件独立副本，不参与编译）。
+  it('五槽导航两端同序同路径（H5 shared/nav-config.ts 与 weapp custom-tab-bar）', () => {
+    const h5 = navDefaultsOf('v2/shared/nav-config.ts', 'DEFAULT_NAV_ITEMS')
     const weapp = navDefaultsOf('custom-tab-bar/index.js', 'DEFAULT_ITEMS')
     expect(h5.length).toBe(5)
     expect(weapp.length).toBe(5)

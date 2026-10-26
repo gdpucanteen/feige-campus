@@ -21,6 +21,7 @@ import com.feige.v2.money.domain.ledger.AccountNature;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerAccountType;
 import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
+import com.feige.v2.money.domain.ledger.LedgerDirection;
 import com.feige.v2.money.domain.ledger.LedgerEntry;
 import com.feige.v2.money.domain.ledger.LedgerLeg;
 import com.feige.v2.money.domain.ledger.LedgerSourceType;
@@ -403,6 +404,24 @@ public class WalletApplicationService {
         }
         return ledgerStore.findEntriesByAccount(walletAccountId, slot,
                 sourceTypes == null ? Set.of() : Set.copyOf(sourceTypes), cursor, size);
+    }
+
+    /**
+     * 管理端资金流水（契约 {@code adminListFundsLedger}）：按租户读全部分录——入款
+     * （充值/支付 capture）、出款（提现出账/退款）、冻结解冻与结算各腿都在同一张
+     * 追加式分录表里，方向与来源是分录落账时固化的事实。
+     *
+     * <p>租户谓词由交付层从管理员令牌解出后传入（仓储再钉一次）：校级管理员只见本校区，
+     * 平台管理员切到哪个校区就看哪个校区的账。
+     */
+    public CursorPage<LedgerEntry> tenantLedgerOf(long tenantId, Set<LedgerSourceType> sourceTypes,
+                                                  LedgerDirection direction, String cursor, int pageSize) {
+        if (tenantId <= 0) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("资金流水查询必须限定租户");
+        }
+        int size = MoneyPage.requireSize(pageSize, "资金流水");
+        return ledgerStore.findTenantEntries(tenantId,
+                sourceTypes == null ? Set.of() : Set.copyOf(sourceTypes), direction, cursor, size);
     }
 
     private WalletActionResult slotTransfer(SlotCommand command, boolean freezing) {

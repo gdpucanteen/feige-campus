@@ -14,10 +14,11 @@ import {
 } from '../src/lowcode/templates'
 
 describe('低代码模板集', () => {
-  it('六模板齐备且 key 冻结（首页/活动/商品 + 列表/图文/个人中心）', () => {
+  it('九模板齐备且 key 冻结（首页/活动/商品 + 列表/图文/个人中心 + 论坛首页/跑腿下单/二手闲置列表）', () => {
     expect(LOWCODE_TEMPLATES.map((t) => t.templateKey)).toEqual([
       'campus-home-v1', 'activity-detail-v1', 'product-detail-v1',
       'generic-list-v1', 'content-article-v1', 'profile-v1',
+      'forum-home-v1', 'errand-publish-v1', 'secondhand-list-v1',
     ])
   })
 
@@ -138,7 +139,7 @@ describe('低代码模板集', () => {
       expect(t.schema.actions?.some((a) => a.actionType === 'share')).toBe(true)
     })
 
-    it('profile-v1：头像/昵称 + 统计卡片 + 发布/设置入口', () => {
+    it('profile-v1：头像/昵称 + 统计卡片 + 八宫格业务入口（订单/收藏/钱包/地址簿/会员/发布/通知/设置）', () => {
       const t = LOWCODE_TEMPLATES.find((x) => x.templateKey === 'profile-v1')!
       const collect = (nodes: readonly { componentType: string; nodes?: readonly unknown[] }[]): string[] =>
         nodes.flatMap((n) => [n.componentType, ...(n.nodes ? collect(n.nodes as never) : [])])
@@ -146,10 +147,64 @@ describe('低代码模板集', () => {
       expect(types).toContain('image')
       expect(types).toContain('badge')
       expect(types).toContain('card')
+      const menuActions = t.schema.actions?.filter((a) => a.id.startsWith('go-')) ?? []
+      expect(menuActions).toHaveLength(8)
+      const pageKeys = menuActions.map((a) => (a.config as Record<string, unknown>).pageKey)
+      expect(pageKeys).toEqual(expect.arrayContaining(['secondhand-order', 'favorites', 'wallet', 'address-book', 'membership', 'publish', 'notifications', 'settings']))
+    })
+  })
+
+  describe('2026-10-24 新增页面原型（论坛首页 / 跑腿下单 / 二手闲置列表）', () => {
+    it('forum-home-v1：话题标签 + 发帖/广场入口 + 帖子卡片流', () => {
+      const t = LOWCODE_TEMPLATES.find((x) => x.templateKey === 'forum-home-v1')!
+      const collect = (nodes: readonly { componentType: string; nodes?: readonly unknown[] }[]): string[] =>
+        nodes.flatMap((n) => [n.componentType, ...(n.nodes ? collect(n.nodes as never) : [])])
+      const types = collect(t.schema.regions.flatMap((r) => r.nodes))
+      expect(types).toContain('topic-chip')
+      expect(types).toContain('post-card')
+      expect(types).toContain('button')
       const goPublish = t.schema.actions?.find((a) => a.id === 'go-publish')
-      expect((goPublish?.config as Record<string, unknown>)?.pageKey).toBe('publish')
-      const goSettings = t.schema.actions?.find((a) => a.id === 'go-settings')
-      expect((goSettings?.config as Record<string, unknown>)?.pageKey).toBe('campus')
+      expect((goPublish?.config as Record<string, unknown>)?.nativeActionKey).toBe('content:post:create')
+      const goFeed = t.schema.actions?.find((a) => a.id === 'go-feed')
+      expect((goFeed?.config as Record<string, unknown>)?.pageKey).toBe('feed')
+    })
+
+    it('errand-publish-v1：取件/送货地址选择器 + 费用输入 + 价格标签 + 下单按钮（原生动作）', () => {
+      const t = LOWCODE_TEMPLATES.find((x) => x.templateKey === 'errand-publish-v1')!
+      const collect = (nodes: readonly { componentType: string; nodes?: readonly unknown[] }[]): string[] =>
+        nodes.flatMap((n) => [n.componentType, ...(n.nodes ? collect(n.nodes as never) : [])])
+      const types = collect(t.schema.regions.flatMap((r) => r.nodes))
+      expect(types.filter((x) => x === 'address-picker')).toHaveLength(2)
+      expect(types).toContain('form-input')
+      expect(types).toContain('price-tag')
+      expect(types).toContain('form-button')
+      const goErrand = t.schema.actions?.find((a) => a.id === 'go-errand-form')
+      expect((goErrand?.config as Record<string, unknown>)?.nativeActionKey).toBe('trade:errand:order-create')
+    })
+
+    it('secondhand-list-v1：闲置卡片流绑定真实数据源 + 分类选项卡 + 发布入口 + 详情跳转', () => {
+      const t = LOWCODE_TEMPLATES.find((x) => x.templateKey === 'secondhand-list-v1')!
+      const collect = (nodes: readonly { componentType: string; nodes?: readonly unknown[] }[]): string[] =>
+        nodes.flatMap((n) => [n.componentType, ...(n.nodes ? collect(n.nodes as never) : [])])
+      const types = collect(t.schema.regions.flatMap((r) => r.nodes))
+      expect(types).toContain('data-list')
+      expect(types).toContain('tabs')
+      expect(types).toContain('button')
+      expect(types).toContain('empty-state')
+      expect(t.schema.pageMeta.templateKey).toBe('secondhand-list-v1')
+      expect(t.schema.pageMeta.route?.h5).toBe('/secondhand')
+      const binding = t.schema.dataBindings?.find((b) => b.sourceId === 'ds-product-list')
+      expect(binding?.targetNodeId).toBe('sh-items')
+      const goDetail = t.schema.actions?.find((a) => a.id === 'go-detail')
+      expect((goDetail?.config as Record<string, unknown>)?.pageKey).toBe('product-detail')
+      const goPublish = t.schema.actions?.find((a) => a.id === 'go-publish-listing')
+      expect((goPublish?.config as Record<string, unknown>)?.pageKey).toBe('listing-publish')
+      // 二手卡片价格/成色/标题样式全部可配（编辑器 props 通道）
+      const listNode = (t.schema.regions.flatMap((r) => r.nodes) as readonly { id: string; props?: Record<string, unknown> }[]).find((n) => n.id === 'sh-items')
+      expect(listNode?.props?.priceColor).toBe('token:danger')
+      expect(listNode?.props?.priceSize).toBe(34)
+      expect(listNode?.props?.statusColor).toBe('token:success')
+      expect(listNode?.props?.cardRadius).toBe(16)
     })
   })
 })

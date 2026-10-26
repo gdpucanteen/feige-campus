@@ -176,7 +176,7 @@ class SecondhandListingLifecycleTest {
 
         var thrown = catchThrowable(() -> racing.publish(sellerTenant(),
                 new PublishListing(TENANT, "竞态第 2 件", "描述正文", ConditionLevel.GOOD, PRICE, null,
-                        List.of(), ContactPolicy.DM_ONLY, false, null),
+                        List.of(), ContactPolicy.DM_ONLY, false, null, null, null),
                 IdempotencyKey.of("publish-race-compensate")));
 
         assertThat(thrown).isInstanceOf(V2Exception.class)
@@ -301,7 +301,7 @@ class SecondhandListingLifecycleTest {
     @DisplayName("非 CNY 定价在聚合构造期即拒（商品价是下单比对的唯一可信来源）")
     void onlyCnyPricingIsAccepted() {
         PublishListing usd = new PublishListing(TENANT, "美元定价的商品", "描述正文", ConditionLevel.GOOD,
-                Money.ofMinor(1_000L, "USD"), null, List.of(), ContactPolicy.DM_ONLY, false, null);
+                Money.ofMinor(1_000L, "USD"), null, List.of(), ContactPolicy.DM_ONLY, false, null, null, null);
 
         assertDenied(() -> service.publish(sellerTenant(), usd, IdempotencyKey.of("publish-key-usd")),
                 ErrorCode.VALIDATION_FAILED);
@@ -312,25 +312,25 @@ class SecondhandListingLifecycleTest {
 
     private SecondhandListing publish(ActiveTenant actor, String title, Money price) {
         return service.publish(actor, new PublishListing(actor.tenantId(), title, "描述正文", ConditionLevel.NEW,
-                price, null, List.of(), ContactPolicy.DM_ONLY, false, null),
+                price, null, List.of(), ContactPolicy.DM_ONLY, false, null, null, null),
                 IdempotencyKey.of("publish-key-" + ++keySequence));
     }
 
     private PublishListing command(String title) {
         return new PublishListing(TENANT, title, "描述正文", ConditionLevel.GOOD, PRICE, null, List.of(),
-                ContactPolicy.DM_ONLY, false, null);
+                ContactPolicy.DM_ONLY, false, null, null, null);
     }
 
     /** 无任何维度的浏览过滤（V65 起过滤收进 filter 对象；null 语义由 filter 承担）。 */
     private static com.feige.v2.commerce.port.SecondhandListingRepository.ListingFilter noFilter() {
-        return new com.feige.v2.commerce.port.SecondhandListingRepository.ListingFilter(null, null, null, null, null);
+        return new com.feige.v2.commerce.port.SecondhandListingRepository.ListingFilter(null, null, null, null, null, null);
     }
 
     private SecondhandListing listing(long tenantId, State state, long version) {
         Instant created = T0.plusSeconds(version);
         return new SecondhandListing(PublicId.random(), tenantId, seller, "已存在的商品标题", "描述正文",
                 ConditionLevel.GOOD, PRICE, null, List.of(), ContactPolicy.DM_ONLY, false, state, 0L, created,
-                created, version, null);
+                created, version, null, null, null);
     }
 
     private ActiveTenant sellerTenant() {

@@ -644,6 +644,67 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     }
   }
 
+  /**
+   * 插入外部节点快照（用户自定义模板）。与 pasteNode 同一套写路径：
+   * 目标解析（parentNodeId > regionId > 选中区域 > 首个区域）、子树 id 全量重生成、
+   * 随快照搬运的数据绑定按 idMap 改写 targetNodeId。
+   *
+   * 为什么不直接复用 clipboard：用户模板来自本机存储而非复制动作，
+   * 注入内部剪贴板会污染"Ctrl+V 紧接着粘贴"的预期；独立入口语义更清楚。
+   * 快照来自旧 schema 版本时，resolveComponent 的版本不兼容守卫会拦下，
+   * 与粘贴非登记组件同一失败口径。
+   */
+  function insertNodeSnapshot(
+    snapshot: LowcodeComponentNode,
+    targetParentId?: string | null,
+    beforeNodeId?: string | null,
+    targetRegionId?: string | null,
+  ): { ok: boolean; message: string; code?: string; params?: Record<string, unknown>; nodeId?: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面', code: 'messages.noTemplate' }
+    const resolution = resolveComponent(String(snapshot.componentType), snapshot.componentVersion)
+    if (resolution.status !== 'ok') return { ok: false, message: '模板组件类型未在注册表登记', code: 'messages.clipboardTypeUnregistered' }
+    const resolvedRegionId = targetRegionId ?? selectedRegionId.value ?? page.value.regions[0]?.id ?? null
+    if (!resolvedRegionId && !targetParentId) return { ok: false, message: '没有可插入的区域', code: 'messages.noRegion' }
+
+    let insertedId = ''
+    commit((draft) => {
+      let targetArray: LowcodeComponentNode[] | null = null
+      if (targetParentId) {
+        for (const region of draft.regions) {
+          const slot = findNodeSlot(region.nodes, targetParentId)
+          if (slot) {
+            if (!Array.isArray(slot.node.nodes)) slot.node.nodes = []
+            targetArray = slot.node.nodes
+            break
+          }
+        }
+        if (!targetArray) return
+      } else {
+        const region = draft.regions.find((r) => r.id === resolvedRegionId)
+        if (!region) return
+        targetArray = region.nodes
+      }
+      const idMap = new Map<string, string>()
+      const inserted = pasteCloneTree(snapshot, draft, idMap)
+      const insertAt = beforeNodeId
+        ? targetArray.findIndex((candidate) => String(candidate.id) === beforeNodeId)
+        : -1
+      if (insertAt >= 0) targetArray.splice(insertAt, 0, inserted)
+      else targetArray.push(inserted)
+      insertedId = String(inserted.id)
+      // 模板快照不随带数据绑定（绑定是页面级 targetNodeId 引用，跨页面/跨文档无意义）
+    }, undefined, STEP_LABEL.fromTemplate)
+    if (insertedId) {
+      setPrimarySelection(insertedId)
+      if (!targetParentId) selectedRegionId.value = resolvedRegionId
+    }
+    return {
+      ok: insertedId !== '',
+      message: insertedId ? `已插入模板 ${insertedId}` : '模板插入失败：目标不存在', code: insertedId ? 'messages.inserted' : 'messages.insertFailed', params: insertedId ? { id: insertedId } : undefined,
+      nodeId: insertedId || undefined,
+    }
+  }
+
   function removeNode(nodeId: string): void {
     commit((draft) => {
       for (const region of draft.regions) {
@@ -1681,6 +1742,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     duplicateNode,
     copyNode,
     pasteNode,
+    insertNodeSnapshot,
     moveNode,
     moveNodeTo,
     updateNodeProps,

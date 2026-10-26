@@ -770,6 +770,97 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     capped.unmount()
   })
 
+  it('组局发布：PARTY 类型带 party（时间/地点/capacity）进载荷；时间过去/地点空/capacity 越界本地拦截', async () => {
+    contentApi.createContent.mockResolvedValue({ id: 'ct-party', kind: 'PARTY', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      partyDate: string
+      partyTime: string
+      partyLocation: string
+      partyCapacity: number
+      partyAt: Date | null
+      validationText: string
+      state: string
+    }
+    vm.form.kind = 'PARTY'
+    vm.form.body = '周末篮球赛，缺 3 人'
+    // 未来时间 + 地点 + 合法 capacity
+    const future = new Date(Date.now() + 86_400_000)
+    vm.partyDate = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}`
+    vm.partyTime = '18:30'
+    vm.partyLocation = '东区篮球场'
+    vm.partyCapacity = 8
+    await vm.handlePublish()
+    await flushPromises()
+    const payload = contentApi.createContent.mock.calls[0][0] as { kind: string; party?: { partyAt: string; location: string; capacity: number } }
+    expect(payload.kind).toBe('PARTY')
+    expect(payload.party?.location).toBe('东区篮球场')
+    expect(payload.party?.capacity).toBe(8)
+    expect(payload.party?.partyAt).toBeDefined()
+    expect(new Date(payload.party!.partyAt).getTime()).toBeGreaterThan(Date.now() - 5000)
+    expect(vm.state).toBe('success')
+    wrapper.unmount()
+
+    // 时间过去：本地拦截不发请求
+    contentApi.createContent.mockClear()
+    const past = await mountPage()
+    const pastVm = past.vm as unknown as PublishVm & {
+      partyDate: string; partyTime: string; partyLocation: string; partyCapacity: number
+      validationText: string; state: string
+    }
+    pastVm.form.kind = 'PARTY'
+    pastVm.form.body = '过去的局'
+    const pastDate = new Date(Date.now() - 3600_000)
+    pastVm.partyDate = `${pastDate.getFullYear()}-${String(pastDate.getMonth() + 1).padStart(2, '0')}-${String(pastDate.getDate()).padStart(2, '0')}`
+    pastVm.partyTime = '08:00'
+    pastVm.partyLocation = '体育馆'
+    pastVm.partyCapacity = 6
+    await pastVm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    expect(pastVm.validationText).toBeTruthy()
+    expect(pastVm.state).not.toBe('error')
+    past.unmount()
+
+    // 地点空：本地拦截
+    contentApi.createContent.mockClear()
+    const noLoc = await mountPage()
+    const noLocVm = noLoc.vm as unknown as PublishVm & {
+      partyDate: string; partyTime: string; partyLocation: string; partyCapacity: number
+      validationText: string
+    }
+    noLocVm.form.kind = 'PARTY'
+    noLocVm.form.body = '没填地点'
+    noLocVm.partyDate = vm.partyDate
+    noLocVm.partyTime = '19:00'
+    noLocVm.partyLocation = ''
+    noLocVm.partyCapacity = 6
+    await noLocVm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    expect(noLocVm.validationText).toBeTruthy()
+    noLoc.unmount()
+
+    // capacity 越界（<2）：本地拦截
+    contentApi.createContent.mockClear()
+    const badCap = await mountPage()
+    const badCapVm = badCap.vm as unknown as PublishVm & {
+      partyDate: string; partyTime: string; partyLocation: string; partyCapacity: number
+      validationText: string
+    }
+    badCapVm.form.kind = 'PARTY'
+    badCapVm.form.body = 'capacity=1 不成局'
+    badCapVm.partyDate = vm.partyDate
+    badCapVm.partyTime = '19:00'
+    badCapVm.partyLocation = '篮球场'
+    badCapVm.partyCapacity = 1
+    await badCapVm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    expect(badCapVm.validationText).toBeTruthy()
+    badCap.unmount()
+  })
+
   it('串文续写：路由参数 threadRootId 进载荷（串文 v1）；切走 POST 退出续写模式', async () => {
     taro.getCurrentInstance.mockReturnValue({ router: { params: { threadRootId: 'ct-root-1' } } })
     contentApi.createContent.mockResolvedValue({ id: 'ct-thread', kind: 'POST', state: 'UNDER_REVIEW' })

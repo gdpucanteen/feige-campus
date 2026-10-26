@@ -92,7 +92,7 @@ class V2AdminSecondhandEndpointsTest {
     private SecondhandListing listing(SecondhandListing.State state) {
         return new SecondhandListing(PublicId.random(), TENANT, PublicId.random(), "审核队列商品", "描述",
                 SecondhandListing.ConditionLevel.GOOD, Money.ofCnyMinor(2_500L), "教材", List.of(),
-                SecondhandListing.ContactPolicy.DM_ONLY, false, state, 0L, T0, T0, 1L, null);
+                SecondhandListing.ContactPolicy.DM_ONLY, false, state, 0L, T0, T0, 1L, null, null, null);
     }
 
     // ------------------------------------------------------------------ 审核队列

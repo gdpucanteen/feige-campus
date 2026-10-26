@@ -1,0 +1,184 @@
+/**
+ * 底部导航配置（V107）共享层单测。
+ *
+ * 覆盖点：
+ *  - parseNavConfig：对象形态（items+样式）/历史裸数组形态/非法回退默认/至多 5 项/字段白名单；
+ *  - loadNavConfig/saveNavConfig：Taro 包装格式 {"data":...} 解包与写回；
+ *  - resolveMediaIcons：media:<uuid> 批量换签；失败条目按同 key 回退内置图标；非 media 引用原样；
+ *  - refreshNavConfig：拉取成功写 storage 并返回生效配置；拉取/换签失败静默回落本地值（不抛）。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+
+const { taro, apiNav, apiContent } = vi.hoisted(() => ({
+  taro: {
+    getStorageSync: vi.fn(),
+    setStorageSync: vi.fn(),
+  },
+  apiNav: { getNavConfig: vi.fn() },
+  apiContent: { getMediaDownloadUrls: vi.fn() },
+}))
+vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('../services/api/nav', () => apiNav)
+vi.mock('../services/api/content', () => apiContent)
+
+type NavModule = typeof import('./nav-config')
+
+async function freshModule(): Promise<NavModule> {
+  vi.resetModules()
+  return import('./nav-config')
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  taro.getStorageSync.mockReturnValue('')
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe('parseNavConfig：契约解析', () => {
+  it('对象形态：items+全局样式透传，缺省样式回落默认', async () => {
+    const m = await freshModule()
+    const cfg = m.parseNavConfig({
+      items: [
+        { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
+        { key: 'errand', label: '跑腿', icon: 'media:11111111-2222-3333-4444-555555555555', selectedIcon: 'media:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', iconSize: 56, color: '#333333', selectedColor: '#ff6b00', path: '/v2/pages/errand/index' },
+      ],
+      backgroundColor: '#fafafa',
+      color: '#777777',
+      selectedColor: '#111111',
+      height: 140,
+      version: 7,
+    })
+    expect(cfg.items).toHaveLength(2)
+    expect(cfg.items[1]?.iconSize).toBe(56)
+    expect(cfg.items[1]?.selectedIcon).toBe('media:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')
+    expect(cfg.backgroundColor).toBe('#fafafa')
+    expect(cfg.selectedColor).toBe('#111111')
+    expect(cfg.height).toBe(140)
+    expect(cfg.version).toBe(7)
+  })
+
+  it('历史裸数组形态兼容：只给 items 时样式回落默认', async () => {
+    const m = await freshModule()
+    const cfg = m.parseNavConfig([
+      { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
+    ])
+    expect(cfg.items).toHaveLength(1)
+    // 背景与全局色同语义：未配置留空跟随系统主题（H5 令牌/原生主题兜底），不再硬编码白底
+    expect(cfg.backgroundColor).toBe('')
+    expect(cfg.height).toBe(120)
+  })
+
+  it('非法/越界逐项拒绝：坏 icon、坏 path 剔除；超过 5 项截断；全非法回落默认', async () => {
+    const m = await freshModule()
+    const cfg = m.parseNavConfig({
+      items: [
+        { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
+        { key: 'bad1', label: 'x', icon: 'javascript:alert(1)', path: '/v2/pages/x/index' },
+        { key: 'bad2', label: 'y', icon: 'home', path: 'v2/pages/y/index' },
+        { key: 'c1', label: '1', icon: 'dm', path: '/v2/pages/dm-list/index' },
+        { key: 'c2', label: '2', icon: 'create', path: '/v2/pages/publish/index' },
+        { key: 'c3', label: '3', icon: 'notifications', path: '/v2/pages-trade/notifications/index' },
+        { key: 'c4', label: '4', icon: 'profile', path: '/v2/pages/profile/index' },
+      ],
+    })
+    expect(cfg.items).toHaveLength(5)
+    expect(cfg.items.map((i) => i.key)).toEqual(['home', 'c1', 'c2', 'c3', 'c4'])
+  })
+
+  it('非法输入（null/字符串/空数组）回落默认五槽', async () => {
+    const m = await freshModule()
+    for (const raw of [null, 'x', 42, [], {}]) {
+      const cfg = m.parseNavConfig(raw)
+      expect(cfg.items).toHaveLength(5)
+      expect(cfg.items[0]?.key).toBe('home')
+    }
+  })
+})
+
+describe('storage：load/save 与 Taro 包装格式', () => {
+  it('loadNavConfig：解包 {"data":...}；缺省返回默认', async () => {
+    const m = await freshModule()
+    taro.getStorageSync.mockReturnValue(JSON.stringify({ data: { items: [{ key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' }], backgroundColor: '#ffffff', color: '#999999', selectedColor: '#141414', height: 100 } }))
+    const cfg = m.loadNavConfig()
+    expect(cfg.items).toHaveLength(1)
+    expect(cfg.height).toBe(100)
+    taro.getStorageSync.mockReturnValue('')
+    expect((await freshModule()).loadNavConfig().items).toHaveLength(5)
+  })
+
+  it('saveNavConfig：原样写 storage（Taro 负责包装）', async () => {
+    const m = await freshModule()
+    const cfg = m.DEFAULT_NAV_CONFIG
+    m.saveNavConfig(cfg)
+    expect(taro.setStorageSync).toHaveBeenCalledWith('feige_nav_config_v1', cfg)
+  })
+})
+
+describe('resolveMediaIcons：换签与回退', () => {
+  it('media:<uuid> 批量换成 URL；失败条目按同 key 回退内置图标；非 media 引用原样', async () => {
+    const m = await freshModule()
+    apiContent.getMediaDownloadUrls.mockResolvedValue({
+      urls: {
+        '11111111-2222-3333-4444-555555555555': { url: 'https://cdn.example.com/a.png', expiresAt: '2026-10-24T09:00:00Z' },
+      },
+      rejected: { 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee': { code: 'MEDIA_NOT_FOUND' } },
+    })
+    const cfg = m.parseNavConfig({
+      items: [
+        { key: 'home', label: '首页', icon: 'media:11111111-2222-3333-4444-555555555555', path: '/v2/pages/feed/index' },
+        { key: 'errand', label: '跑腿', icon: 'media:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', path: '/v2/pages/errand/index' },
+        { key: 'profile', label: '我的', icon: 'profile', path: '/v2/pages/profile/index' },
+      ],
+    })
+    const resolved = await m.resolveMediaIcons(cfg)
+    expect(resolved.items[0]?.icon).toBe('https://cdn.example.com/a.png')
+    // 换签失败 → 同 key 回退内置默认（errand 无内置同 key 映射时为空兜底 → 保底用内置 home）
+    expect(resolved.items[1]?.icon).toBe('')
+    expect(resolved.items[2]?.icon).toBe('profile')
+    expect(apiContent.getMediaDownloadUrls).toHaveBeenCalledWith([
+      '11111111-2222-3333-4444-555555555555',
+      'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    ])
+  })
+
+  it('整体换签失败（离线）时逐项回退，不抛错', async () => {
+    const m = await freshModule()
+    apiContent.getMediaDownloadUrls.mockRejectedValue(new Error('offline'))
+    const cfg = m.parseNavConfig({
+      items: [{ key: 'home', label: '首页', icon: 'media:11111111-2222-3333-4444-555555555555', path: '/v2/pages/feed/index' }],
+    })
+    const resolved = await m.resolveMediaIcons(cfg)
+    expect(resolved.items[0]?.icon).toBe('home')
+  })
+})
+
+describe('refreshNavConfig：启动拉取链路', () => {
+  it('拉取成功 → 换签 → 写 storage → 返回生效配置', async () => {
+    const m = await freshModule()
+    apiNav.getNavConfig.mockResolvedValue({
+      items: [{ key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' }],
+      backgroundColor: '#ffffff',
+      color: '#999999',
+      selectedColor: '#141414',
+      height: 120,
+      version: 3,
+      updatedAt: '2026-10-24T08:00:00Z',
+    })
+    const cfg = await m.refreshNavConfig()
+    expect(cfg.version).toBe(3)
+    expect(taro.setStorageSync).toHaveBeenCalledWith('feige_nav_config_v1', expect.objectContaining({ version: 3 }))
+  })
+
+  it('拉取失败（401/离线）静默回落本地值，不抛错', async () => {
+    const m = await freshModule()
+    apiNav.getNavConfig.mockRejectedValue(new Error('401'))
+    taro.getStorageSync.mockReturnValue(JSON.stringify({ data: { items: [{ key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' }] } }))
+    const cfg = await m.refreshNavConfig()
+    expect(cfg.items).toHaveLength(1)
+    await flushPromises()
+  })
+})

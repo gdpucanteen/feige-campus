@@ -162,4 +162,43 @@ public interface ErrandOrderRepository {
     record AdminFilter(String state, String blockReason, String riskLevel,
                        Boolean disputeOpen, Boolean pendingConfirmation, Instant now) {
     }
+
+    /**
+     * 催单事实（P1 催单）：发单人、骑手、履约状态、已催次数与最近催单时刻。
+     * 供服务层做角色/状态/冷却三重裁决；事实不完整（未接单）时 riderId 为空。
+     */
+    record UrgeFacts(PublicId orderId, long tenantId, PublicId requesterId, PublicId riderId,
+                     String state, int urgeCount, Instant lastUrgeAt) {
+
+        /** 履约中（骑手正在送/取）才可催：接单后到待确认前。 */
+        public boolean inFulfillment() {
+            return "ACCEPTED".equals(state) || "PICKED_UP".equals(state);
+        }
+    }
+
+    Optional<UrgeFacts> findUrgeFacts(long tenantId, PublicId orderId);
+
+    /**
+     * 催单冷却 CAS：仅当订单处于履约中且冷却窗已过（last_urge_at IS NULL 或 ≤ cooldownDeadline）
+     * 时，原子推进 urge_count+1 并写 last_urge_at。影响行数 0 = 冷却中或状态已变，调用方按拒绝处理。
+     *
+     * @return true = 本次催单生效
+     */
+    boolean casUrge(long tenantId, PublicId orderId, java.util.List<String> fulfillmentStates,
+                    Instant now, java.time.Duration cooldown);
+
+    /** 骑手收益聚合（P1 收益看板）：[from, ∞) 内完结订单的单量与骑手收入合计（分；无收入行按 0 计）。 */
+    record EarningsBucket(long completedCount, long incomeMinor) {
+
+        public static EarningsBucket empty() {
+            return new EarningsBucket(0, 0);
+        }
+    }
+
+    /**
+     * 完结口径 = order_state 以 COMPLETED 开头（MANUAL/AUTO/ADMIN 三种完结态），时间基准 =
+     * completed_at（结算事实与展示口径同源）；income 合计取 rider_income_minor（尚未结算的单为 0，
+     * 不虚计未到账收益——看板展示口径与钱包结算事实严格分离）。
+     */
+    EarningsBucket riderEarningsSince(long tenantId, PublicId riderId, Instant from);
 }

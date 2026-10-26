@@ -300,33 +300,85 @@ async function markRead(item: Notification): Promise<void> {
 }
 
 /**
- * 点通知 = 标记已读 + 跳转目标（论坛 P1-20：此前点击只标已读，回访链路断裂）。
- * 评论/回复类通知跳 contentId（承载内容的帖子；targetId 是具体评论），目标已删（410
- * CONTENT_DELETED）或不存在（404）时，详情页按 `isResourceGone` 归入"内容不存在或已删除"
- * 终态容错——不给重试键，因为重试按多少次都还是同一个答案；私信 targetId 即会话 ID；其余
- * 类目契约没有落地页，不跳不猜。
+ * 后端 route 字段归一化（V111：WS 站内推送负载已带 route；REST 列表暂未带）。
+ * 后端 route 是微信订阅消息落地页路径，形如 `/pages/errand/order-detail/index?id=...`，
+ * 与 V2 实际路由（/v2/pages-trade/**）不一致，这里做前缀映射到 V2 真页面；
+ * 已经是 `/v2/` 前缀的直接信任。无法映射的 route 不用，回退到按类目派生。
  */
-function openNotification(item: Notification): void {
-  void markRead(item)
+function normalizedRoute(item: Notification): string {
+  const raw = (item as Notification & { route?: string }).route
+  if (typeof raw !== 'string' || !raw) return ''
+  if (raw.startsWith('/v2/')) return raw
+  if (raw.startsWith('/pages/errand/order-detail/')) {
+    const id = raw.split('id=')[1] ?? ''
+    return id ? `/v2/pages-trade/errand-order/index?id=${encodeURIComponent(id)}` : ''
+  }
+  if (raw.startsWith('/pages/secondhand/order-detail/')) {
+    // secondhand-order 页按 listingId 加载，orderId 不能直开详情：落到买家订单列表兜底
+    return '/v2/pages-trade/secondhand-order/index?tab=BUYER'
+  }
+  if (raw.startsWith('/pages/profile/rider-cert')) {
+    return '/v2/pages-trade/rider-onboarding/index'
+  }
+  return ''
+}
+
+/**
+ * 按类目 + targetType/targetId/contentId 派生落地页（route 缺席时的兜底，与历史口径一致）。
+ * 交易类（TRADE）：跑腿订单按 targetId 开详情；二手订单页只接受 listingId，orderId 不能
+ * 直开，落到买家订单列表。
+ */
+function derivedDestination(item: Notification): string {
   const targetId = item.targetId ?? ''
   if ((item.category === 'COMMENT' || item.category === 'REPLY') && item.contentId) {
-    void Taro.navigateTo?.({ url: contentDetailPath(item.contentId) })
-    return
+    return contentDetailPath(item.contentId)
   }
   if (item.category === 'REACTION' && targetId) {
     // 评论被赞的通知 targetId 是评论 ID、contentId 才是承载帖子（服务端反应通知口径）：
     // 拿评论 ID 当内容 ID 会落"内容不存在或已删除"，按 targetType 分流（论坛审查 2026-10-01 P1-N5）。
     const landing = item.targetType === 'COMMENT' && item.contentId ? item.contentId : targetId
-    void Taro.navigateTo?.({ url: contentDetailPath(landing) })
-    return
+    return contentDetailPath(landing)
   }
   if (item.category === 'DM' && targetId) {
-    void Taro.navigateTo?.({ url: `/v2/pages/chat/index?id=${targetId}` })
-    return
+    return `/v2/pages/chat/index?id=${targetId}`
   }
   if (item.category === 'FOLLOW' && item.actorIds && item.actorIds.length > 0) {
-    void Taro.navigateTo?.({ url: `/v2/pages/user-profile/index?userId=${item.actorIds[0]}` })
+    return `/v2/pages/user-profile/index?userId=${item.actorIds[0]}`
   }
+  if (item.category === 'TRADE') {
+    if (item.targetType === 'ERRAND_ORDER' && targetId) {
+      return `/v2/pages-trade/errand-order/index?id=${encodeURIComponent(targetId)}`
+    }
+    if (item.targetType === 'SECONDHAND_ORDER') {
+      return '/v2/pages-trade/secondhand-order/index?tab=BUYER'
+    }
+  }
+  return ''
+}
+
+/** 跳转目标页；失败（页面不存在/路由拒绝）toast 兜底，不静默吞掉。 */
+function navigateSafely(url: string): void {
+  if (!url) return
+  const result = Taro.navigateTo?.({ url })
+  // H5/部分宿主 navigateTo 可能同步抛错或返回 rejected promise
+  Promise.resolve(result)
+    .catch(() => {
+      Taro.showToast({ title: t('mini.misc.pageOpenFailed'), icon: 'none' })
+    })
+}
+
+/**
+ * 点通知 = 标记已读 + 跳转目标（论坛 P1-20：此前点击只标已读，回访链路断裂）。
+ * 优先用后端下发的 route（归一化到 V2 路由）；route 缺席时按类目派生：
+ * 评论/回复类通知跳 contentId（承载内容的帖子；targetId 是具体评论），目标已删（410
+ * CONTENT_DELETED）或不存在（404）时，详情页按 `isResourceGone` 归入"内容不存在或已删除"
+ * 终态容错——不给重试键，因为重试按多少次都还是同一个答案；私信 targetId 即会话 ID；
+ * 交易类跳对应订单页；其余类目契约没有落地页，不跳不猜。
+ */
+function openNotification(item: Notification): void {
+  void markRead(item)
+  const route = normalizedRoute(item) || derivedDestination(item)
+  if (route) navigateSafely(route)
 }
 
 function toggleUnreadOnly(): void {

@@ -34,7 +34,7 @@ class NotificationChannelAdapterTest {
 
     private static NotificationDelivery delivery(NotificationDelivery.Channel channel) {
         return new NotificationDelivery(PublicId.random(), 7L, PublicId.random(), channel, "assignment_due",
-                "作业提醒", "高数作业今天截止", false, "device-token-1", "+8613800000000",
+                "作业提醒", "高数作业今天截止", null, false, "device-token-1", "+8613800000000",
                 "trace-1", Instant.parse("2026-09-21T00:00:00Z"));
     }
 

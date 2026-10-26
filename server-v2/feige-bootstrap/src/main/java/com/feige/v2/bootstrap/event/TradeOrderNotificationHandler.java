@@ -38,11 +38,16 @@ import com.feige.v2.platform.notification.NotificationDelivery;
  */
 public final class TradeOrderNotificationHandler {
 
-    /** 通知类型（{@code notification.kind} 列）：交易状态类统一归 TRADE。 */
-    public static final String KIND = "TRADE";
+    /** 通知类型（{@code notification.kind} 列）：二手订单状态统一归 TRADE_ORDER，跑腿接单归 ERRAND_ACCEPTED。 */
+    public static final String KIND_TRADE_ORDER = "TRADE_ORDER";
+    public static final String KIND_ERRAND_ACCEPTED = "ERRAND_ACCEPTED";
+    public static final String KIND_RIDER_CERT = "RIDER_CERT";
 
     private static final String SECONDHAND_ORDER = "secondhand_order";
     private static final String ERRAND_ORDER = "errand_order";
+    private static final String ROUTE_SECONDHAND_ORDER = "/pages/secondhand/order-detail/index?id=";
+    private static final String ROUTE_ERRAND_ORDER = "/pages/errand/order-detail/index?id=";
+    private static final String ROUTE_RIDER_CERT = "/pages/profile/rider-cert/index";
 
     private final NotificationApplicationService notifications;
     /** 后台模板覆盖（阶段 5.10）；null = 未装配，全部走内置文案。 */
@@ -73,8 +78,8 @@ public final class TradeOrderNotificationHandler {
         String body = override == null
                 ? (trackingNo == null ? null : "快递单号：" + trackingNo)
                 : (override.body() == null ? null : render(override.body(), params));
-        return notify(envelope, buyerId, sellerId, "SECONDHAND_SHIPPED", SECONDHAND_ORDER, orderId,
-                title, body);
+        return notify(envelope, buyerId, sellerId, KIND_TRADE_ORDER, "SECONDHAND_SHIPPED", SECONDHAND_ORDER,
+                orderId, ROUTE_SECONDHAND_ORDER + orderId.value(), title, body);
     }
 
     /** secondhand.completed：买家确认收货 → 通知卖家（货款从冻结进入待结算）。 */
@@ -89,8 +94,8 @@ public final class TradeOrderNotificationHandler {
                 "orderId", orderId.value(), "amount", String.valueOf(heldMinor));
         String title = override == null ? "订单已完成，货款待结算" : render(override.title(), params);
         String body = override == null ? "解冻货款 " + heldMinor + " 分" : render(override.body(), params);
-        return notify(envelope, sellerId, buyerId, "SECONDHAND_COMPLETED", SECONDHAND_ORDER, orderId,
-                title, body);
+        return notify(envelope, sellerId, buyerId, KIND_TRADE_ORDER, "SECONDHAND_COMPLETED", SECONDHAND_ORDER,
+                orderId, ROUTE_SECONDHAND_ORDER + orderId.value(), title, body);
     }
 
     /** secondhand.refundFinal：退款终态 → 通知买家（系统终态，无操作者）。 */
@@ -106,8 +111,8 @@ public final class TradeOrderNotificationHandler {
         String title = override == null ? "您的退款已处理完成" : render(override.title(), params);
         String body = override == null ? "退款金额 " + refundedMinor + " 分，状态：" + paymentState
                 : render(override.body(), params);
-        return notify(envelope, buyerId, null, "SECONDHAND_REFUND_FINAL", SECONDHAND_ORDER, orderId,
-                title, body);
+        return notify(envelope, buyerId, null, KIND_TRADE_ORDER, "SECONDHAND_REFUND_FINAL", SECONDHAND_ORDER,
+                orderId, ROUTE_SECONDHAND_ORDER + orderId.value(), title, body);
     }
 
     // ------------------------------------------------------------------ 模板覆盖（阶段 5.10）
@@ -140,15 +145,15 @@ public final class TradeOrderNotificationHandler {
         PublicId orderId = EventPayloads.requirePublicId(payload, "orderId");
         PublicId riderId = EventPayloads.requirePublicId(payload, "riderId");
         PublicId publisherId = EventPayloads.requirePublicId(payload, "publisherId");
-        return notify(envelope, publisherId, riderId, "ERRAND_ACCEPTED", ERRAND_ORDER, orderId,
-                "你的跑腿订单已被接单", null);
+        return notify(envelope, publisherId, riderId, KIND_ERRAND_ACCEPTED, "ERRAND_ACCEPTED", ERRAND_ORDER,
+                orderId, ROUTE_ERRAND_ORDER + orderId.value(), "你的跑腿订单已被接单", null);
     }
 
     /** errand.riderApproved：管理端审批通过 → 通知骑手本人可开始接单（S3）。 */
     public String onRiderApproved(DomainEventEnvelope<?> envelope) {
         PublicId riderId = PublicId.parse(envelope.aggregateId());
-        return notify(envelope, riderId, null, "ERRAND_RIDER_APPROVED", "rider_profile", riderId,
-                "骑手认证已通过", "骑手认证已通过，可开始接单");
+        return notify(envelope, riderId, null, KIND_RIDER_CERT, "ERRAND_RIDER_APPROVED", "rider_profile",
+                riderId, ROUTE_RIDER_CERT, "骑手认证已通过", "骑手认证已通过，可开始接单");
     }
 
     /** errand.riderDenied：管理端驳回 → 通知骑手本人（含驳回原因，S3）。 */
@@ -159,17 +164,25 @@ public final class TradeOrderNotificationHandler {
         String body = reason == null || reason.isBlank()
                 ? "骑手认证未通过，请重新提交材料"
                 : "骑手认证未通过：" + reason;
-        return notify(envelope, riderId, null, "ERRAND_RIDER_DENIED", "rider_profile", riderId,
-                "骑手认证未通过", body);
+        return notify(envelope, riderId, null, KIND_RIDER_CERT, "ERRAND_RIDER_DENIED", "rider_profile",
+                riderId, ROUTE_RIDER_CERT, "骑手认证未通过", body);
     }
 
     private String notify(DomainEventEnvelope<?> envelope, PublicId recipientId, PublicId actorId,
-                          String action, String targetType, PublicId targetId, String title, String body) {
+                          String kind, String action, String targetType, PublicId targetId,
+                          String route, String title, String body) {
         NotificationApplicationService.NotificationOutcome outcome = notifications.notifyRecipient(
                 new NotificationApplicationService.NotificationCommand(
-                        EventPayloads.requireTenant(envelope), recipientId, actorId, action, KIND,
-                        targetType, targetId, null, envelope.eventId(), title, body,
-                        null, null, Set.of(NotificationDelivery.Channel.WEBSOCKET), envelope.traceId()));
+                        EventPayloads.requireTenant(envelope), recipientId, actorId, action, kind,
+                        targetType, targetId, null, envelope.eventId(), title, body, route,
+                        null, null,
+                        // 站内 WS + 微信订阅消息 + 服务号模板消息三路：渠道开关/模板 ID 由
+                        // notification_channel_config 按 kind 决定；未配置/未绑 openid 时由渠道
+                        // fail-closed 降级为仅站内信。
+                        Set.of(NotificationDelivery.Channel.WEBSOCKET,
+                                NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                                NotificationDelivery.Channel.WECHAT_OFFICIAL),
+                        envelope.traceId(), null));
         return action + ":" + outcome.status()
                 + (outcome.notificationId() == null ? "" : ":" + outcome.notificationId().value());
     }

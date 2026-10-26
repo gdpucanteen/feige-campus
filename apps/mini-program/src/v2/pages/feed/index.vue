@@ -16,10 +16,19 @@
         <text class="v2-feed__logo">{{ t('mini.feed.logo') }}</text>
         <view class="v2-feed__topbar-right">
           <view class="v2-feed__icon-button feige-press" @tap="openSearch"><view class="feige-i feige-i-search-gray v2-feed__icon" /></view>
-          <view v-if="feigeWeappRuntime" class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>{{ t('mini.feed.publishCta') }}</text></view>
+          <view v-if="feigeWeappRuntime" class="v2-feed__publish-wrap">
+            <view class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>{{ t('mini.feed.publishCta') }}</text></view>
+            <view v-if="publishBubbleVisible" class="v2-feed__publish-bubble feige-press" @tap="dismissPublishBubble">
+              <text>{{ t('mini.onboarding.publishBubble') }}</text>
+              <view class="v2-feed__publish-bubble-arrow" />
+            </view>
+          </view>
         </view>
       </view>
     </view>
+
+    <!-- 新手三步引导卡片（纯前端，本地标记控制；看完/跳过后不再显示） -->
+    <OnboardingGuide />
 
     <!-- ── ② 业务芯（硬编码，不动）：tab 切换 + 话题行 + 帖子信息流（含骨架/空态/错态/翻页）── -->
     <view class="v2-feed__core">
@@ -225,9 +234,14 @@
         </view>
       </view>
     </view>
-    <!-- 发布入口：直接进发布页。
-         （原「发帖 / 发布组局」二选一动作面板已撤：发布页尚不支持组局表单，带 kind=PARTY 跳转是死链，
-          组局发布恢复前不再暴露该入口，避免用户点进一个永远发不出组局的页面。） -->
+    <!-- 发布入口：二选一动作面板（发帖 / 发布组局）。
+         （2026-10-24 组局发布闭环恢复：发布页已支持组局表单，kind=PARTY 不再是死链。） -->
+    <feige-action-sheet
+      :visible="publishSheetOpen"
+      :actions="publishSheetActions"
+      @select="onPublishPick"
+      @close="publishSheetOpen = false"
+    />
 
     <feige-action-sheet
       :visible="menuVisible"
@@ -373,6 +387,8 @@ import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KIN
 import { hideContentId, loadHiddenContentIds } from '../shared/hidden-contents'
 import { adminModeEnabled, isAdminRole, resetAdminMode } from '../shared/admin-mode'
 import { alertAccountRestrictionOnEnter } from '../shared/account-restriction'
+import OnboardingGuide from '../shared/OnboardingGuide.vue'
+import { dismissPublishBubble, publishBubbleVisible } from '../../shared/onboarding'
 import {
   adminBanUser,
   adminDeleteContent,
@@ -389,7 +405,7 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
 const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
-const TABS = [{ key: 'RECOMMEND', label: t('mini.tpl.for-you') }, { key: 'FOLLOWING', label: t('mini.common.followingLabel') }, { key: 'SCHOOL', label: t('mini.tpl.campus') }] as const
+const TABS = [{ key: 'RECOMMEND', label: t('mini.tpl.for-you') }, { key: 'HOT', label: t('mini.tpl.hot') }, { key: 'FOLLOWING', label: t('mini.common.followingLabel') }, { key: 'SCHOOL', label: t('mini.tpl.campus') }] as const
 type TabKey = (typeof TABS)[number]['key']
 const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND')
 /** 列表项本地视图：在服务端 Content 上折叠会话内表态态（__liked/__reposted）。
@@ -520,6 +536,9 @@ function whyReasonOf(item: Content): string {
   if (isOwnPost(item)) return t('mini.tpl.this-is-your-post-it-appears-in-your-own-list')
   if (activeTab.value === 'FOLLOWING') {
     return t('mini.tpl.following-feed-reason', { p1: item.author?.handle || t('mini.tpl.this-classmate') })
+  }
+  if (activeTab.value === 'HOT') {
+    return t('mini.tpl.hot-feed-reason')
   }
   const topicName = item.topics?.[0]?.name
   if (topicName) return t('mini.tpl.from-campus-topic-p1-newest-first', { p1: (topicName) })
@@ -1252,10 +1271,22 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
 }
 function openSearch(): void { Taro.navigateTo({ url: '/v2/pages-trade/search/index' }) }
 function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages-trade/notifications/index' }) }
-// 发布入口：直接进发布页。
-// 组局发布（kind=PARTY）发布页尚未支持——之前的「发布组局」动作项跳过来 form.kind 恒为 POST，
-// 是死链，已撤下；待发布页补齐组局表单字段后再恢复二选一面板。
-function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' }) }
+// 发布入口（2026-10-24 组局发布闭环恢复）：二选一动作面板——发帖 / 发布组局。
+// 此前因发布页不支持组局表单，kind=PARTY 跳转是死链而撤下；发布页补齐组局字段后恢复。
+const publishSheetOpen = ref(false)
+const publishSheetActions = computed<SheetAction[]>(() => [
+  { key: 'post', label: t('mini.enums.data.post') },
+  { key: 'party', label: t('mini.tpl.publish-party') },
+])
+function openPublish(): void { publishSheetOpen.value = true; dismissPublishBubble() }
+function onPublishPick(key: string): void {
+  publishSheetOpen.value = false
+  if (key === 'party') {
+    void Taro.navigateTo({ url: '/v2/pages/publish/index?kind=PARTY' })
+    return
+  }
+  void Taro.navigateTo({ url: '/v2/pages/publish/index' })
+}
 function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
 function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
 // 切校入口已随 F1 顶部减法移至「我的 → 切换学校」（身份动作不属于信息流顶部）
@@ -1446,7 +1477,7 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, refreshing, tabSnapshots, whyVisible, whyText, whyReasonOf, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind, partyWhenOf, partyFullOf, openPublish })
+defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, refreshing, tabSnapshots, whyVisible, whyText, whyReasonOf, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind, partyWhenOf, partyFullOf, openPublish, publishSheetOpen, publishSheetActions, onPublishPick })
 
 onMounted(() => {
   void load()
@@ -1498,6 +1529,26 @@ onMounted(() => {
   background: var(--feige-text); color: var(--feige-bg);
   font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
   text { color: var(--feige-bg); }
+}
+/* 发布按钮一次性气泡：相对 publish-wrap 定位，箭头朝上指向胶囊；展示一次后写存储 */
+.v2-feed__publish-wrap { position: relative; }
+.v2-feed__publish-bubble {
+  position: absolute; top: 88rpx; right: 0; z-index: 30;
+  width: 320rpx; padding: 16rpx 20rpx; border-radius: var(--feige-radius-md);
+  background: var(--feige-primary); color: #ffffff;
+  font-size: calc(23rpx * var(--feige-font-scale, 1)); line-height: 1.4;
+  box-shadow: var(--feige-shadow-primary);
+  animation: v2-feed-bubble-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.v2-feed__publish-bubble-arrow {
+  position: absolute; top: -12rpx; right: 36rpx;
+  width: 0; height: 0;
+  border-left: 12rpx solid transparent; border-right: 12rpx solid transparent;
+  border-bottom: 12rpx solid var(--feige-primary);
+}
+@keyframes v2-feed-bubble-in {
+  from { opacity: 0; transform: translateY(-8rpx); }
+  to { opacity: 1; transform: translateY(0); }
 }
 /* 管理模式黄条：信息流顶部流内提示（与个人中心同色口径） */
 .v2-feed__admin-banner {

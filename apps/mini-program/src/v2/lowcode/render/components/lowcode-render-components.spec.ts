@@ -21,6 +21,7 @@ import LowcodeSwiperBanner from './LowcodeSwiperBanner.vue'
 import LowcodeProductGallery from './LowcodeProductGallery.vue'
 import LowcodeTopicChip from './LowcodeTopicChip.vue'
 import LowcodeDataList from './LowcodeDataList.vue'
+import LowcodeImage from './LowcodeImage.vue'
 
 const global = { config: { warnHandler: () => undefined } }
 
@@ -57,6 +58,17 @@ describe('低代码渲染组件 · 业务展示族', () => {
     off.unmount()
   })
 
+  it('LowcodeProductInfo：titleSize/titleColor 行内覆盖（标题自定义真生效）', () => {
+    const wrapper = mount(LowcodeProductInfo, {
+      global,
+      props: { title: '保温杯', titleSize: 40, titleColor: '#ff4d4f' },
+    })
+    const title = wrapper.find('.lowcode-product-info__title')
+    expect(title.attributes('style')).toContain('40rpx')
+    expect(title.attributes('style')).toContain('rgb(255, 77, 79)')
+    wrapper.unmount()
+  })
+
   it('LowcodePriceTag：现价 + 划线价 + 单位', () => {
     const wrapper = mount(LowcodePriceTag, {
       global,
@@ -89,6 +101,34 @@ describe('低代码渲染组件 · 业务展示族', () => {
     wrapper.unmount()
   })
 
+  it('LowcodeTopicChip：fontSize/textColor 行内覆盖 class 固定值（改字号真生效，非假能力）', () => {
+    const wrapper = mount(LowcodeTopicChip, {
+      global,
+      props: { name: '热门', count: 128, fontSize: 32, textColor: '#ff4d4f' },
+    })
+    const name = wrapper.find('.lowcode-topic-chip__name')
+    expect(name.attributes('style')).toContain('32rpx')
+    const chip = wrapper.find('.lowcode-topic-chip')
+    expect(chip.attributes('style')).toContain('rgb(255, 77, 79)')
+    const count = wrapper.find('.lowcode-topic-chip__count')
+    expect(count.attributes('style')).toContain('rpx')
+    wrapper.unmount()
+  })
+
+  it('LowcodeImage：radius prop 作用于图片本体裁剪（borderRadius + overflow hidden）', () => {
+    const wrapper = mount(LowcodeImage, {
+      global,
+      props: { asset: { assetId: 'a1' }, fit: 'cover', radius: 24, resolveAsset: async () => 'https://cdn.example/a1.png' },
+    })
+    return wrapper.vm.$nextTick().then(() => {
+      const img = wrapper.find('image')
+      expect(img.exists()).toBe(true)
+      expect(img.attributes('style')).toContain('24rpx')
+      expect(img.attributes('style')).toContain('hidden')
+      wrapper.unmount()
+    })
+  })
+
   it('LowcodeDataList：条目（标题/描述/状态）+ 卡片/分隔样式 + 空态', () => {
     const wrapper = mount(LowcodeDataList, {
       global,
@@ -113,6 +153,55 @@ describe('低代码渲染组件 · 业务展示族', () => {
     const empty = mount(LowcodeDataList, { global, props: { items: [] } })
     expect(empty.text()).toContain('暂无数据')
     empty.unmount()
+  })
+
+  it('LowcodeDataList：契约价格字段 priceAmountMinor 渲染为 ¥x.xx，conditionLevel 走 i18n 成色文案，样式 props 全量注入', () => {
+    const wrapper = mount(LowcodeDataList, {
+      global,
+      props: {
+        items: [
+          { id: '1', title: '机械键盘', description: '95 新', priceAmountMinor: 12900, conditionLevel: 'LIKE_NEW' },
+          { id: '2', title: '教科书', price: 15, conditionLevel: 'GOOD' },
+        ],
+        itemLayout: 'card',
+        titleSize: 32,
+        titleColor: '#333',
+        titleWeight: 800,
+        descriptionSize: 24,
+        descriptionColor: '#888',
+        priceSize: 36,
+        priceColor: '#ff4d4f',
+        priceWeight: 700,
+        statusSize: 22,
+        statusColor: '#52c41a',
+        cardRadius: 16,
+        cardPadding: 20,
+        cardBackground: '#fff',
+      },
+    })
+    expect(wrapper.text()).toContain('¥129.00')
+    expect(wrapper.text()).toContain('¥15.00')
+    expect(wrapper.text()).toContain('几乎全新')
+    expect(wrapper.text()).toContain('良好')
+    const price = wrapper.find('.lowcode-data-list__price')
+    expect(price.exists()).toBe(true)
+    expect(price.attributes('style')).toContain('36rpx')
+    expect(price.attributes('style')).toContain('rgb(255, 77, 79)')
+    expect(price.attributes('style')).toContain('700')
+    const card = wrapper.find('.lowcode-data-list__item--card')
+    expect(card.attributes('style')).toContain('16rpx')
+    expect(card.attributes('style')).toContain('rgb(255, 255, 255)')
+    wrapper.unmount()
+  })
+
+  it('LowcodeDataList：无价格/成色字段时价格行与状态行不渲染', () => {
+    const wrapper = mount(LowcodeDataList, {
+      global,
+      props: { items: [{ id: '1', title: '普通条目', description: '无价格' }] },
+    })
+    expect(wrapper.find('.lowcode-data-list__price').exists()).toBe(false)
+    expect(wrapper.find('.lowcode-data-list__status').exists()).toBe(false)
+    wrapper.unmount()
   })
 })
 

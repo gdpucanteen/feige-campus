@@ -45,6 +45,7 @@
 | [RBAC-AND-RECOVERY.md](./architecture-v2/RBAC-AND-RECOVERY.md) | **RBAC 与账号自助找回契约**：细粒度权限与密保找回 | 权限/找回链路变化时同步 |
 | [DESIGN-LANGUAGE.md](./architecture-v2/DESIGN-LANGUAGE.md) | **V2 小程序设计语言**（Threads 基准） | 设计 token/规范变化时同步 |
 | [LOWCODE-EDITOR-REMAINING-WORK.md](./architecture-v2/LOWCODE-EDITOR-REMAINING-WORK.md) | **低代码编辑器 · 剩余工作执行文档** | 随编辑器整改进度回填；关闭项移出 |
+| [LOWCODE-PUBLISH-REVIEW-2026-10-24.md](./architecture-v2/LOWCODE-PUBLISH-REVIEW-2026-10-24.md) | **低代码发布链路 PM 审查与极致打磨执行总账**：字号混排/双标题栏/自定义假能力/跑腿模板四大缺陷根因、文件级改动清单、四语言 i18n 同步、实测验证数据与既有红项登记 | 后续低代码发布能力变更时同步回填 |
 | [MONITORING-VERSION-ALIGNMENT.md](./architecture-v2/MONITORING-VERSION-ALIGNMENT.md) | **监控校验镜像与运行镜像版本对齐**（R-18） | 镜像版本变化时同步 |
 | [notification-extension-design.md](./architecture-v2/notification-extension-design.md) | **通知扩展技术设计**：投票/正文事件通知（下一轮开工蓝图） | 规划类；开工后随实现回填 |
 | [ADR-001-modular-monolith.md](./architecture-v2/ADR-001-modular-monolith.md) | ADR-001：采用模块化单体，不拆微服务 | ADR 只追加不改写；推翻时新增 ADR 并标注 |

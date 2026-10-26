@@ -1,0 +1,49 @@
+═══════════════════════════════════════
+  前端 Bug 防御 CI 检查
+═══════════════════════════════════════
+
+🔍 BUG-2: 检查 v-html XSS sanitize 一致性...
+  ✓ 检查 49 个 .vue 文件
+
+🔍 BUG-3: 检查 CSS 中是否误用 t() 函数...
+  ✓ 检查 49 个 .vue 文件
+
+🔍 BUG-4: 检查硬编码用户可见文案（模板 + 脚本层，基线棘轮）...
+  ✓ 49 个 .vue，ui=151（基线 151）、other=0（基线 0）
+
+🔍 BUG-5: 检查 CSSProperties 中缺少 Number() 转换...
+  ✓ 检查 47 个 .vue 文件, 0 个提示
+
+🔍 BUG-6: 检查注册表原文直渲（page-editor-v3 模板层）...
+  ✓ 无直渲（标签管线全覆盖）
+
+═══════════════════════════════════════
+  结果: 25 个错误, 0 个提示
+═══════════════════════════════════════
+
+❌ 发现错误:
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\layout\index.vue ui=12
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\content-review\index.vue ui=40
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\courses\index.vue ui=1
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\errand\sla-tasks.vue ui=27
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\overview\index.vue ui=4
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\page-editor-v3\ColorPicker.vue ui=6
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\page-editor-v3\FontControls.vue ui=9
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\page-editor-v3\index.vue ui=1
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\page-editor-v3\SizeInput.vue ui=4
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\riders\index.vue ui=30
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\secondhand\user-profile.vue ui=13
+  - BUG-4 回潮：新文件出现 ui 命中：C:\Users\Admin\Desktop\feige-audit-33e6eeeb\apps\admin\src\v2\views\users\index.vue ui=4
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\layout\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\content-review\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\courses\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\errand\sla-tasks.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\overview\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\page-editor-v3\ColorPicker.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\page-editor-v3\FontControls.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\page-editor-v3\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\page-editor-v3\SizeInput.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\riders\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\secondhand\user-profile.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4 回潮：C:\Users\Admin\Desktop\feige-campus\apps\admin\src\v2\views\users\index.vue 已不在扫描范围（基线失效，请重跑 --update-baseline）
+  - BUG-4：确有理由改动时执行 node scripts/check-hardcoded-ui-text.mjs --update-baseline 重录基线

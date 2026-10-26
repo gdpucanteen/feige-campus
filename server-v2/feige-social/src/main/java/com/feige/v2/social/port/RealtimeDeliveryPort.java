@@ -23,8 +23,24 @@ public interface RealtimeDeliveryPort {
 
     Result deliver(Receipt receipt);
 
+    /**
+     * 发送时刻的投递计划（IM 打磨 2026-10-24 R-1 如实化）：收件人当前路由的归属——
+     * 本副本连接 → {@code DELIVERED_LOCAL}；其它副本 → {@code ROUTED_REMOTE}；
+     * 无有效路由 → {@code OFFLINE_QUEUED}。实现方只读路由事实，不做任何投递动作。
+     */
+    Outcome planFor(PublicId recipientId);
+
     /** 注册/刷新收件人的路由令牌；同一用户重复注册以最新代次为准。 */
     void registerRoute(RealtimeRouteToken token);
+
+    /**
+     * 路由续期（IM 打磨 2026-10-24 E2）：同一代次的令牌过期点顺延到 now + ttl——
+     * 连接存活本身即路由活性的证明（客户端 ping 每 30s 一跳），不该让 24h 令牌先过期
+     * 把活连接打成离线。仅命中"本副本、同代次"的令牌时续期；无路由/代次不匹配为幂等空操作。
+     * {@code ttl} 由调用方传入（与签发侧同一运营参数）。
+     */
+    void renewRoute(PublicId recipientId, long sessionGeneration, java.time.Instant now,
+                    java.time.Duration ttl);
 
     Optional<RealtimeRouteToken> routeOf(PublicId recipientId);
 

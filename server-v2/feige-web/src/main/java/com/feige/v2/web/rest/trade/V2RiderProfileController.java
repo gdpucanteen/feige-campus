@@ -90,6 +90,29 @@ public class V2RiderProfileController {
         return viewOf(riders.myEligibility(V2Requests.tenant(request)));
     }
 
+    // ------------------------------------------------------------------ 收益看板
+
+    /** 契约 {@code ErrandRiderEarningsBucket}（金额为分 + 同级币种；未结算单计 0）。 */
+    public record ErrandRiderEarningsBucket(long completedCount, long incomeMinor, String currency) {
+    }
+
+    /** 契约 {@code ErrandRiderEarningsView}（今日 / 近 7 天 / 近 30 天；金额为分，未结算单计 0）。 */
+    public record ErrandRiderEarningsView(ErrandRiderEarningsBucket today,
+                                          ErrandRiderEarningsBucket week,
+                                          ErrandRiderEarningsBucket month) {
+    }
+
+    /** 骑手收益看板（P1）：本人视角，完结订单结算口径；无档案行也回零值桶。 */
+    @GetMapping("/me/earnings")
+    public ErrandRiderEarningsView getMyEarnings(HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        RiderApplicationService.EarningsView view = riders.myEarnings(actor);
+        return new ErrandRiderEarningsView(
+                new ErrandRiderEarningsBucket(view.today().completedCount(), view.today().incomeMinor(), "CNY"),
+                new ErrandRiderEarningsBucket(view.week().completedCount(), view.week().incomeMinor(), "CNY"),
+                new ErrandRiderEarningsBucket(view.month().completedCount(), view.month().incomeMinor(), "CNY"));
+    }
+
     /**
      * 提交骑手规则培训考试成绩（V91）。
      *

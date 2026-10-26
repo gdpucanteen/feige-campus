@@ -28,15 +28,22 @@ public interface SecondhandListingReviewRepository {
             Objects.requireNonNull(decision, "decision");
             Objects.requireNonNull(decisionAt, "decisionAt");
             Invariant.check(tenantId > 0, ErrorCode.TENANT_CONTEXT_MISSING, "审核记录缺少租户归属");
-            Invariant.check(!reason.isBlank() || decision == Decision.APPROVE, ErrorCode.VALIDATION_FAILED,
-                    "驳回必须写明理由");
+            Invariant.check(!reason.isBlank(), ErrorCode.VALIDATION_FAILED,
+                    "审核/下架决策必须写明理由");
         }
 
         public enum Decision {
             /** 通过上架：REVIEWING → ON_SALE。 */
             APPROVE,
             /** 驳回：REVIEWING → REJECTED（终态，重发走新发布）。 */
-            REJECT
+            REJECT,
+            /**
+             * 管理员违规下架：ON_SALE/LOCKED → REMOVED（V2 PM 审查 C 新增）。
+             *
+             * <p>与卖家主动下架区别：本决策由管理员发起，必带理由并进操作审计；
+             * 卖家重发走新发布（与 REJECTED 同口径，不提供"改一改复活"旁路）。
+             */
+            TAKEDOWN
         }
     }
 }

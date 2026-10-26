@@ -16,6 +16,7 @@ vi.mock('../../api/admin', () => ({
   createErrandConfigDraft: vi.fn(),
   publishErrandConfig: vi.fn(),
   rollbackErrandConfig: vi.fn(),
+  cancelScheduledErrandConfig: vi.fn(),
   resetErrandReceiptCode: vi.fn(),
   viewAdminErrandContact: vi.fn(),
 }))
@@ -31,15 +32,28 @@ const publishedView = {
     deliveryEvidenceReq: 'REQUIRED' as const, deliveryEvidenceMin: 1, deliveryEvidenceMax: 3,
     phoneVisibleMinutes: 30, autoCompleteHours: 48, receiptCodeMaxAttempts: 5,
     evidenceRetentionDays: 180, postSaleWindowDays: 7, riskExempt: false,
+    minFeeMinor: 200, maxFeeMinor: 10000000, currency: 'CNY' as const,
+    quoteBaseFeeMinor: 300, quotePerKmFeeMinor: 100, urgeCooldownMinutes: 30,
   },
   changeReason: 'v2 发布', createdBy: '018f0000-0000-7000-8000-0000000000b1',
   approvedBy: '018f0000-0000-7000-8000-0000000000b2', checksum: 'ab'.repeat(32),
-  createdAt: '2026-09-29T08:00:00Z', publishedAt: '2026-09-29T09:00:00Z',
+  createdAt: '2026-09-29T08:00:00Z', publishedAt: '2026-09-29T09:00:00Z', effectiveAt: null,
 }
 
-function board(overrides: Partial<Record<'published' | 'drafts' | 'history', unknown>> = {}) {
+const scheduledView = {
+  ...publishedView,
+  id: '018f0000-0000-7000-8000-0000000000a3',
+  version: 3,
+  status: 'SCHEDULED' as const,
+  changeReason: 'v3 定时生效',
+  publishedAt: null,
+  effectiveAt: '2099-01-01T00:00:00Z',
+}
+
+function board(overrides: Partial<Record<'published' | 'scheduled' | 'drafts' | 'history', unknown>> = {}) {
   return {
     published: overrides.published === undefined ? publishedView : overrides.published,
+    scheduled: (overrides.scheduled as unknown[]) ?? [],
     drafts: (overrides.drafts as unknown[]) ?? [],
     history: (overrides.history as unknown[]) ?? [publishedView],
   }
@@ -134,9 +148,47 @@ describe('跑腿配置中心（V2）', () => {
     wrapper.vm.draftForm.changeReason = '调整自动完结为 24 小时'
     mockAdminApi.createErrandConfigDraft.mockResolvedValue(publishedView as never)
     await wrapper.vm.submitDraft()
+    // 费用区间（V98）+ 建议价系数（V100）按表单缺省值随 payload 整存整取；币种标注恒 CNY
     expect(mockAdminApi.createErrandConfigDraft).toHaveBeenCalledWith(
-      expect.objectContaining({ autoCompleteHours: 48, changeReason: '调整自动完结为 24 小时' }),
+      expect.objectContaining({ autoCompleteHours: 48, changeReason: '调整自动完结为 24 小时',
+        minFeeMinor: 200, maxFeeMinor: 10000000, currency: 'CNY',
+        quoteBaseFeeMinor: 300, quotePerKmFeeMinor: 100 }),
     )
+  })
+
+  it('定时生效（V98）：选择未来时刻 → 发布请求携带 effectiveAt；未选时刻拦在前端', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openPublish(publishedView)
+    wrapper.vm.effectMode = 'scheduled'
+    wrapper.vm.approvalIdInput = '018f0000-0000-7000-8000-0000000000c1'
+
+    // 未选时刻：不发请求
+    await wrapper.vm.submitApproval()
+    expect(mockAdminApi.publishErrandConfig).not.toHaveBeenCalled()
+
+    wrapper.vm.effectiveAtDate = new Date('2099-01-01T08:00:00Z')
+    mockAdminApi.publishErrandConfig.mockResolvedValue(publishedView as never)
+    await wrapper.vm.submitApproval()
+    expect(mockAdminApi.publishErrandConfig).toHaveBeenCalledWith(
+      publishedView.id,
+      { approvalId: '018f0000-0000-7000-8000-0000000000c1', effectiveAt: '2099-01-01T08:00:00.000Z' },
+    )
+  })
+
+  it('撤销待生效（V98）：确认后调端点并重载；确认取消则不动', async () => {
+    mockAdminApi.getErrandConfig.mockResolvedValue(board({ scheduled: [scheduledView] }) as never)
+    const wrapper = await mountPage()
+    const { ElMessageBox } = await import('element-plus')
+
+    // 管理员在确认框点了取消：不发请求
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    await wrapper.vm.cancelScheduled(scheduledView as never)
+    expect(mockAdminApi.cancelScheduledErrandConfig).not.toHaveBeenCalled()
+
+    vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm')
+    mockAdminApi.cancelScheduledErrandConfig.mockResolvedValue(undefined as never)
+    await wrapper.vm.cancelScheduled(scheduledView as never)
+    expect(mockAdminApi.cancelScheduledErrandConfig).toHaveBeenCalledWith(scheduledView.id)
   })
 
   it('新建草稿：依赖违规 422 的服务端 message 原样展示，不吞错误', async () => {

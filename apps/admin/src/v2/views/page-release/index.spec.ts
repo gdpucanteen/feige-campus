@@ -18,8 +18,15 @@ type PageRow = Schemas['PageTemplate']
 const mockAdminApi = {
   listPages: vi.fn(),
   releasePage: vi.fn(),
+  listPageRevisions: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
+
+/** 2026-10-24 卡片化后页面用 useRouter 跳编辑器（编辑/从模板新建）；测试只钉 push 未被调用。 */
+const mockRouter = { push: vi.fn() }
+vi.mock('vue-router', () => ({
+  useRouter: () => mockRouter,
+}))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
@@ -68,6 +75,10 @@ beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listPages.mockResolvedValue(pageBody([row()]))
   mockAdminApi.releasePage.mockResolvedValue(receipt())
+  mockAdminApi.listPageRevisions.mockResolvedValue([
+    { revision: 8, createdAt: '2026-10-08T02:00:00Z', createdBy: '0197aaa0-0000-7000-8000-000000000001' },
+    { revision: 5, createdAt: '2026-10-01T02:00:00Z', createdBy: '0197aaa0-0000-7000-8000-000000000001' },
+  ])
 })
 
 it('renders one enabled offline action per page row', async () => {
@@ -210,6 +221,99 @@ describe('页面模板发布页（V2）', () => {
     expect(mockAdminApi.listPages).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'DRAFT' }))
     expect(wrapper.vm.list.rows.value, '服务端负责筛行；页面再筛一次就会把"服务端没筛"这件事永远藏住')
       .toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('应用状态机：当前应用的卡片绿标 + applied，其余方案卡片置灰（应用 A 后 B 灰、切回后 A 灰）', async () => {
+    // 同一页面两个方案并存：A 已应用（PUBLISHED）、B 未应用（PENDING）——B 卡片必须置灰
+    mockAdminApi.listPages.mockResolvedValue(pageBody([
+      row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00a1', name: '论坛首页·方案A', state: 'PUBLISHED', publishedRevision: 7 }),
+      row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00a2', name: '论坛首页·方案B', state: 'PENDING', publishedRevision: 0 }),
+    ]))
+    const wrapper = await mountPage()
+    const cards = wrapper.findAll('.v2-pages__card')
+    expect(cards).toHaveLength(2)
+    const live = wrapper.findAll('.v2-pages__card--live')
+    const muted = wrapper.findAll('.v2-pages__card--muted')
+    expect(live).toHaveLength(1)
+    expect(muted).toHaveLength(1)
+    expect(live[0].text()).toContain('方案A')
+    expect(muted[0].text()).toContain('方案B')
+    // applied 绿标只出现在当前应用的卡片
+    const appliedTags = wrapper.findAll('.v2-pages__applied')
+    expect(appliedTags).toHaveLength(1)
+    expect(appliedTags[0].element.closest('.v2-pages__card--live')).toBeTruthy()
+    // 前端永远只有一行生效：二者状态互斥（服务端约束被 UI 呈现为绿/灰并存）
+    expect(live[0].find('.v2-pages__applied').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('发布=应用新方案：targetVersion 回填 headRevision（应用后该方案成为当前应用）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'PUBLISH')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    expect(wrapper.vm.targetVersion, '发布默认目标=最新草稿修订号（headRevision），管理员可改').toBe(String(row().headRevision))
+    wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.releasePage).toHaveBeenCalledWith(expect.objectContaining({
+      pageId: PAGE_ID,
+      action: 'PUBLISH',
+      targetVersion: row().headRevision,
+      expectedVersion: row().version,
+    }))
+    wrapper.unmount()
+  })
+
+  it('回滚=切回旧方案：目标版本需管理员显式填写（防误切），填后按所填修订切换', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'ROLLBACK')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    expect(wrapper.vm.targetVersion, '回滚不能默认回填——必须显式指定目标版本，防误操作').toBe('')
+    // 管理员填目标修订号（切回旧方案 A 所在修订）后提交
+    wrapper.vm.targetVersion = '5'
+    wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.releasePage).toHaveBeenCalledWith(expect.objectContaining({
+      pageId: PAGE_ID,
+      action: 'ROLLBACK',
+      targetVersion: 5,
+      expectedVersion: row().version,
+    }))
+    wrapper.unmount()
+  })
+
+  it('回滚目标列表：打开 ROLLBACK 拉修订线，点选一条回填 targetVersion（替代盲填）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'ROLLBACK')
+    await flushPromises()
+    expect(mockAdminApi.listPageRevisions).toHaveBeenCalledWith(PAGE_ID)
+    expect(wrapper.vm.rollbackRevisions.map((item: { revision: number }) => item.revision))
+      .toEqual([8, 5])
+    // 点选 r5 → targetVersion 回填为 5
+    wrapper.vm.pickRollbackRevision(5)
+    expect(wrapper.vm.targetVersion).toBe('5')
+    wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.releasePage).toHaveBeenCalledWith(expect.objectContaining({
+      pageId: PAGE_ID,
+      action: 'ROLLBACK',
+      targetVersion: 5,
+      expectedVersion: row().version,
+    }))
+    wrapper.unmount()
+  })
+
+  it('回滚修订列表拉取失败不阻塞：手输修订号仍是兜底路径', async () => {
+    mockAdminApi.listPageRevisions.mockRejectedValue(new Error('network down'))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'ROLLBACK')
+    await flushPromises()
+    expect(wrapper.vm.rollbackRevisionsError).toBe(true)
+    // 手动填目标版本仍可提交
+    wrapper.vm.targetVersion = '5'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.releasePage).toHaveBeenCalledWith(expect.objectContaining({ action: 'ROLLBACK', targetVersion: 5 }))
     wrapper.unmount()
   })
 })

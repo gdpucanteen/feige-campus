@@ -180,7 +180,14 @@
               name="slide-fade"
               mode="out-in"
             >
-              <component :is="Component" />
+              <!-- keep-alive（2026-10-24 修"切页闪动"）：每个 v2 页面此前都是"卸载→重挂→
+                   loading 态替换整表"的二段闪，点作者进档案、点新建板块都会白一下。
+                   以 route.name 为缓存键逐页缓存实例（同组件不同路由不串），切回即恢复
+                   上次画面；页面各自的刷新按钮/筛选 watch 仍是数据新鲜度的责任方，
+                   深链 watcher 在保活期间照常响应（档案抽屉的 ?userId= 直达不受影响）。 -->
+              <keep-alive :max="15">
+                <component :is="Component" :key="route.name" />
+              </keep-alive>
             </transition>
           </router-view>
         </div>

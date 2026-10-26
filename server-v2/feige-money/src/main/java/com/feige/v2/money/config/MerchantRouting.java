@@ -91,6 +91,47 @@ public record MerchantRouting(Map<Long, Map<PaymentChannel, String>> byTenant) {
         return new MerchantRouting(routing);
     }
 
+    /**
+     * 微信 + 天阙双渠道路由：两套"商户号⇄租户"按各自渠道独立互相印证，同一租户可只在
+     * 一个渠道登记（学校 A 走微信商户号、学校 B 走天阙收单是合法形态）。
+     *
+     * @param wechatMerchantTenants  微信商户号 → 租户（微信回调归属钉扎）
+     * @param wechatTenantMerchants  租户 → 微信商户号
+     * @param tianqueMerchantTenants 天阙商户号(mno) → 租户（PaaS 回调按 mno 归属）
+     * @param tianqueTenantMerchants 租户 → 天阙商户号
+     */
+    public static MerchantRouting forChannels(Map<String, Long> wechatMerchantTenants,
+                                              Map<Long, String> wechatTenantMerchants,
+                                              Map<String, Long> tianqueMerchantTenants,
+                                              Map<Long, String> tianqueTenantMerchants) {
+        MerchantRouting wechat = forWechatFamily(wechatMerchantTenants, wechatTenantMerchants);
+        Map<String, Long> pinned = new LinkedHashMap<>();
+        tianqueMerchantTenants.forEach((merchant, tenant) -> {
+            String key = merchant == null ? "" : merchant.trim();
+            if (!key.isEmpty()) {
+                pinned.put(key, tenant);
+            }
+        });
+        Map<Long, Map<PaymentChannel, String>> routing = new LinkedHashMap<>(wechat.byTenant);
+        tianqueTenantMerchants.forEach((tenant, rawMerchant) -> {
+            String merchant = rawMerchant == null ? "" : rawMerchant.trim();
+            Long pinnedTenant = pinned.get(merchant);
+            if (merchant.isEmpty() || pinnedTenant == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("租户 " + tenant + " 选定的天阙商户号 " + merchant
+                        + " 没有登记在 feige.v2.payment.tianque.merchant-tenants 里：订单能建但回调无法归属");
+            }
+            if (!pinnedTenant.equals(tenant)) {
+                throw ErrorCode.VALIDATION_FAILED.of("天阙商户号 " + merchant + " 归属租户 " + pinnedTenant
+                        + "，却被租户 " + tenant + " 选为收单主体：两个方向的配置必须一致");
+            }
+            Map<PaymentChannel, String> merged = new LinkedHashMap<>(
+                    routing.getOrDefault(tenant, Map.of()));
+            merged.put(PaymentChannel.TIANQUE, merchant);
+            routing.put(tenant, Map.copyOf(merged));
+        });
+        return new MerchantRouting(routing);
+    }
+
     /** 未登记任何商户号：资金写路径一律 503，这是未接入渠道的部署的默认形态。 */
     public static MerchantRouting none() {
         return new MerchantRouting(Map.of());

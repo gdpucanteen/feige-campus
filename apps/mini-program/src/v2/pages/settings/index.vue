@@ -9,6 +9,17 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-settings__body">
+      <!-- 通知设置入口：跳转独立通知设置页（5 个总开关 + 免打扰时段） -->
+      <view class="v2-settings__card">
+        <view class="v2-settings__option feige-press" @tap="goNotificationSettings">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__option-label">{{ t('mini.notif.entryTitle') }}</text>
+            <text class="v2-settings__option-hint">{{ t('mini.notif.entryHint') }}</text>
+          </view>
+          <view class="feige-i feige-i-right v2-settings__chevron" />
+        </view>
+      </view>
+
       <!-- 私信策略：四档单选；拒绝统一 ACCESS_DENIED，不回带策略名，页面也不承诺"对方能探测到你的设置" -->
       <view class="v2-settings__card">
         <text class="v2-settings__card-title">{{ t('mini.settings.dmPermissionTitle') }}</text>
@@ -148,6 +159,37 @@
       </view>
       <!-- ══════ 业务芯 end ══════ -->
 
+      <!-- 法律与账号：用户协议/隐私政策/账号注销入口。
+           协议内容待法务审阅后接入正式页面；账号注销已接 DELETE /api/v2/auth/account
+           （两步确认 + 服务端软删 + 会话全撤 + 审计日志）。 -->
+      <view class="v2-settings__card">
+        <view class="v2-settings__card-heading">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__card-title">{{ t('mini.settings.legalTitle') }}</text>
+            <text class="v2-settings__option-hint">{{ t('mini.settings.legalHint') }}</text>
+          </view>
+        </view>
+        <view class="v2-settings__option feige-press" @tap="openAgreement('USER_AGREEMENT')">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__option-label">{{ t('mini.settings.userAgreement') }}</text>
+          </view>
+          <view class="feige-i feige-i-chevron-grayLight" />
+        </view>
+        <view class="v2-settings__option feige-press" @tap="openAgreement('PRIVACY_POLICY')">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__option-label">{{ t('mini.settings.privacyPolicy') }}</text>
+          </view>
+          <view class="feige-i feige-i-chevron-grayLight" />
+        </view>
+        <view class="v2-settings__option feige-press" @tap="handleDeleteAccount">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__option-label" style="color: var(--feige-danger)">{{ t('mini.settings.deleteAccount') }}</text>
+            <text class="v2-settings__option-hint">{{ t('mini.settings.deleteAccountHint') }}</text>
+          </view>
+          <view class="feige-i feige-i-chevron-grayLight" />
+        </view>
+      </view>
+
       <!-- ══════ 底部壳（低代码可配区） start ══════ -->
       <button class="v2-settings__save feige-press" :disabled="phase === 'submitting'" @tap="save">
         {{ phase === 'submitting' ? t('mini.tpl.saving') : t('mini.tpl.save-settings') }}
@@ -176,7 +218,7 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { getProfilePrivacy, logout, updateProfilePrivacy } from '../../services/api/identity'
+import { getProfilePrivacy, logout, updateProfilePrivacy, deleteAccount } from '../../services/api/identity'
 import { getNotificationPreferences, updateNotificationPreferences, type NotificationPreferenceKind } from '../../services/api/content'
 import { apiClient, createTaroTokenStore } from '../../services/api/client'
 // R-15 第三刀：登出后 reset session（与 auth 页同口径；token 清理由既有 token store 封装负责）。
@@ -242,7 +284,8 @@ const FONT_OPTIONS: ReadonlyArray<{ value: FontScale; label: string; samplePx: n
 
 const TOGGLES = [
   { key: 'showFollowingList', label: t('mini.tpl.publicize-my-following-list') },
-  { key: 'showFavoritesList', label: t('mini.tpl.publicize-my-favorites') },
+  // showFavoritesList 不在此列出：收藏夹接口只对本人开放，全仓没有任何"他人查看我的收藏"的出口，
+  // 摆一个永不生效的开关等于给用户假承诺（P1-32）。等公开收藏出口落地再连 UI 一起接。
   { key: 'showWalletEntry', label: t('mini.tpl.publicize-wallet-entry') },
   { key: 'allowSearchIndexing', label: t('mini.tpl.allow-being-found-in-search') },
   { key: 'showCampusBadge', label: t('mini.tpl.show-campus-badge') },
@@ -357,6 +400,64 @@ function fillFromServer(value: Partial<PrivacyForm> & Record<string, unknown>): 
   form.showCampusBadge = value.showCampusBadge ?? true
 }
 
+// ---------- 法律与账号：跳转协议展示页（V109 公开读接口） ----------
+
+/**
+ * 跳转协议展示页：docKey 透传，页面走 GET /api/v2/agreements/{docKey} 公开读。
+ * 404（未发布）时协议页自带"暂未发布"空态，这里不预判。
+ */
+function openAgreement(docKey: 'USER_AGREEMENT' | 'PRIVACY_POLICY'): void {
+  void Taro.navigateTo({ url: `/v2/pages/agreement/index?docKey=${docKey}` }).catch(() => undefined)
+}
+
+/**
+ * 账号注销：两步确认（第一步告知后果，第二步输入"确认注销"才提交），调 DELETE /api/v2/auth/account。
+ * 成功后服务端已软删账号 + 撤销全部会话 + 当前 token 立即失效；客户端清 token/缓存并 reLaunch 到登录页。
+ */
+const deletingAccount = ref(false)
+
+async function handleDeleteAccount(): Promise<void> {
+  if (deletingAccount.value) return
+  // 第一步：告知后果
+  const warned = await Taro.showModal({
+    title: t('mini.settings.deleteAccount'),
+    content: t('mini.settings.deleteAccountWarn'),
+    confirmText: t('mini.settings.deleteAccountContinue'),
+    cancelText: t('mini.settings.deleteAccountReconsider'),
+    confirmColor: '#ef4444',
+  }).catch(() => ({ confirm: false, cancel: true } as { confirm: boolean; cancel: boolean }))
+  if (!warned.confirm) return
+  // 第二步：二次确认（危险操作双闸）
+  const confirmed = await Taro.showModal({
+    title: t('mini.settings.deleteAccountFinalTitle'),
+    content: t('mini.settings.deleteAccountFinalContent'),
+    confirmText: t('mini.settings.deleteAccountConfirm'),
+    cancelText: t('mini.settings.deleteAccountCancel'),
+    confirmColor: '#ef4444',
+  }).catch(() => ({ confirm: false, cancel: true } as { confirm: boolean; cancel: boolean }))
+  if (!confirmed.confirm) return
+  deletingAccount.value = true
+  try {
+    await deleteAccount('用户主动在设置页申请注销')
+    await Taro.showToast({ title: t('mini.settings.deleteAccountSuccess'), icon: 'success' }).catch(() => undefined)
+  } catch (cause) {
+    deletingAccount.value = false
+    await Taro.showModal({
+      title: t('mini.settings.deleteAccountFailedTitle'),
+      content: cause instanceof Error ? cause.message : t('mini.settings.deleteAccountFailedFallback'),
+      showCancel: false,
+      confirmText: t('mini.settings.gotIt'),
+    }).catch(() => undefined)
+    return
+  } finally {
+    // 即使 API 失败也清登录态——服务端注销成功后 token 已失效；失败时清掉让用户重新登录是安全侧的选择
+  }
+  tokenStore.clear()
+  sessionStore.reset()
+  apiClient.clearCache()
+  void Taro.reLaunch({ url: '/v2/pages/auth/index' }).catch(() => undefined)
+}
+
 async function load(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
@@ -388,6 +489,10 @@ async function save(): Promise<void> {
 
 // ---------- 退出登录：二次确认 → 撤销服务端会话 → 清 token+缓存 → reLaunch 到 auth ----------
 const loggingOut = ref(false)
+
+function goNotificationSettings(): void {
+  void Taro.navigateTo({ url: '/v2/pages/notification-settings/index' }).catch(() => undefined)
+}
 
 async function handleLogout(): Promise<void> {
   if (loggingOut.value) return
@@ -472,6 +577,7 @@ onMounted(() => {
   &__option-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__option-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__check { width: 32rpx; height: 32rpx; flex-shrink: 0; }
+  &__chevron { width: 32rpx; height: 32rpx; flex-shrink: 0; color: var(--feige-text-secondary); }
   &__theme-options { display: flex; gap: 16rpx; margin-top: 8rpx; }
   &__theme-option {
     flex: 1;

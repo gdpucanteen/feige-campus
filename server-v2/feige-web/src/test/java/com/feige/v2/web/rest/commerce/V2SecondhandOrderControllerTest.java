@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.time.Duration;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
@@ -23,6 +24,7 @@ import com.feige.v2.commerce.application.TradeApplicationService.PlaceSecondhand
 import com.feige.v2.commerce.application.TradeApplicationService.ReleaseEscrow;
 import com.feige.v2.commerce.application.TradeApplicationService.RequestRefund;
 import com.feige.v2.commerce.application.TradeApplicationService.ShipOrder;
+import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
@@ -72,8 +74,16 @@ class V2SecondhandOrderControllerTest {
         payments = mock(com.feige.v2.money.application.PaymentApplicationService.class);
         wallets = mock(com.feige.v2.money.application.WalletApplicationService.class);
         ledger = mock(com.feige.v2.money.application.LedgerApplicationService.class);
+        CommercePolicy commercePolicy = new CommercePolicy(
+                Duration.ofMinutes(30), Duration.ofHours(2), Duration.ofHours(4),
+                Duration.ofHours(4), Duration.ofDays(10), Duration.ofDays(7),
+                Duration.ofHours(2), Duration.ofHours(2),
+                600, 600, 0, Duration.ofHours(2), Duration.ofMinutes(5),
+                PublicId.random());
         mvc = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors(),
-                        payments, wallets, ledger),
+                        payments, wallets, ledger,
+                        com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L),
+                        commercePolicy),
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -878,7 +888,7 @@ class V2SecondhandOrderControllerTest {
                 com.feige.v2.money.domain.payment.PaymentState.CREATED, Money.ZERO_CNY,
                 null, null, "trace-1", V2CommerceEndpointHarness.T0,
                 V2CommerceEndpointHarness.T0.plusSeconds(1_800), null, V2CommerceEndpointHarness.T0, 1L,
-                null, "SECONDHAND", V2CommerceEndpointHarness.ORDER);
+                null, "SECONDHAND", V2CommerceEndpointHarness.ORDER, null);
     }
 
     @Test

@@ -27,6 +27,11 @@ class JooqNotificationPreferenceGatewayTest {
     private static final Field<byte[]> ACCOUNT_ID = field(name("account_id"), byte[].class);
     private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<String> MUTED_KINDS = field(name("muted_kinds"), String.class);
+    private static final Field<Boolean> COMMENT_ENABLED = field(name("comment_enabled"), Boolean.class);
+    private static final Field<Boolean> LIKE_ENABLED = field(name("like_enabled"), Boolean.class);
+    private static final Field<Boolean> MESSAGE_ENABLED = field(name("message_enabled"), Boolean.class);
+    private static final Field<Boolean> FOLLOW_ENABLED = field(name("follow_enabled"), Boolean.class);
+    private static final Field<Boolean> ANNOUNCEMENT_ENABLED = field(name("announcement_enabled"), Boolean.class);
     private static final Field<LocalTime> QUIET_START = field(name("quiet_start"), LocalTime.class);
     private static final Field<LocalTime> QUIET_END = field(name("quiet_end"), LocalTime.class);
     private static final Field<String> QUIET_ZONE = field(name("quiet_zone"), String.class);
@@ -53,7 +58,9 @@ class JooqNotificationPreferenceGatewayTest {
     private Object[] preferenceRow() {
         return new Object[] {
                 com.feige.v2.infrastructure.db.UuidBytes.toBytes(accountId.uuid()),
-                7L, "COMMENT,LIKE", LocalTime.of(22, 0), LocalTime.of(7, 0), "Asia/Shanghai",
+                7L, "COMMENT,LIKE",
+                Boolean.TRUE, Boolean.TRUE, Boolean.TRUE, Boolean.TRUE, Boolean.TRUE,
+                LocalTime.of(22, 0), LocalTime.of(7, 0), "Asia/Shanghai",
                 Boolean.TRUE, Boolean.FALSE,
                 cipher.encrypt("device-token-1",
                         "notification_preference:" + accountId.value() + ":push_token")};
@@ -103,8 +110,9 @@ class JooqNotificationPreferenceGatewayTest {
     @Test
     @DisplayName("of：CSV 退订清单 + 免打扰窗口 + 随行时区（跨零点窗口可判定）")
     void preferenceRoundTrip() {
-        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, TENANT_ID, MUTED_KINDS, QUIET_START, QUIET_END,
-                QUIET_ZONE, SMS_DISABLED, PUSH_DISABLED, PUSH_TOKEN}, preferenceRow());
+        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, TENANT_ID, MUTED_KINDS,
+                COMMENT_ENABLED, LIKE_ENABLED, MESSAGE_ENABLED, FOLLOW_ENABLED, ANNOUNCEMENT_ENABLED,
+                QUIET_START, QUIET_END, QUIET_ZONE, SMS_DISABLED, PUSH_DISABLED, PUSH_TOKEN}, preferenceRow());
 
         Preference preference = gateway.of(accountId);
 

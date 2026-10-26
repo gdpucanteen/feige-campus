@@ -53,6 +53,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '数据看板', icon: 'DataAnalysis', i18nKey: 'admin.menu.dashboard' },
       },
       {
+        path: 'operational-reports',
+        name: 'V2OperationalReports',
+        component: () => import('@/v2/views/operational-reports/index.vue'),
+        meta: { title: '运营报表', icon: 'TrendCharts', i18nKey: 'admin.menu.operationalReports' },
+      },
+      {
         path: 'security',
         name: 'V2Security',
         component: () => import('@/v2/views/security/index.vue'),
@@ -131,6 +137,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '订单管理', icon: 'ShoppingCart', i18nKey: 'admin.menu.orders' },
       },
       {
+        path: 'funds-ledger',
+        name: 'V2FundsLedger',
+        component: () => import('@/v2/views/trade/funds-ledger.vue'),
+        meta: { title: '资金流水', icon: 'Wallet' },
+      },
+      {
         path: 'errand',
         name: 'V2Errand',
         component: () => import('@/v2/views/errand/index.vue'),
@@ -179,10 +191,30 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '二手商品审核', icon: 'Stamp' },
       },
       {
+        path: 'secondhand-fee-snapshots',
+        name: 'V2SecondhandFeeSnapshots',
+        component: () => import('@/v2/views/secondhand/fee-snapshots.vue'),
+        meta: { title: '二手佣金对账', icon: 'Money' },
+      },
+      {
         path: 'secondhand-user-profile',
         name: 'V2SecondhandUserProfile',
         component: () => import('@/v2/views/secondhand/user-profile.vue'),
         meta: { title: '二手用户档案', icon: 'User' },
+      },
+      {
+        // P2-5：类目/成色字典维护（V118）
+        path: 'secondhand-catalog',
+        name: 'V2SecondhandCatalog',
+        component: () => import('@/v2/views/secondhand/catalog.vue'),
+        meta: { title: '二手类目成色', icon: 'Collection' },
+      },
+      {
+        // P2-7：开放仲裁队列（V117）
+        path: 'secondhand-disputes',
+        name: 'V2SecondhandDisputes',
+        component: () => import('@/v2/views/secondhand/disputes.vue'),
+        meta: { title: '二手仲裁队列', icon: 'ScaleToOriginal' },
       },
       {
         path: 'verifications',
@@ -213,6 +245,13 @@ export const routes: RouteRecordRaw[] = [
         name: 'V2Announcements',
         component: () => import('@/v2/views/announcements/index.vue'),
         meta: { title: '公告管理', icon: 'Notification' },
+      },
+      {
+        // V107 底部导航管控：全局底栏（items≤5 + 全局样式）管理端读写
+        path: 'nav-config',
+        name: 'V2NavConfig',
+        component: () => import('@/v2/views/nav-config/index.vue'),
+        meta: { title: '底部导航', icon: 'Operation', permission: 'miniapp.nav' },
       },
       {
         path: 'feedback',
@@ -257,6 +296,13 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '操作审计', icon: 'Tickets' },
       },
       {
+        // V120 客户端错误上报查看（监控组；与登录日志同一权限域 monitor.audit）
+        path: 'monitoring/errors',
+        name: 'V2MonitoringErrors',
+        component: () => import('@/v2/views/monitoring/errors/index.vue'),
+        meta: { title: '客户端错误', icon: 'Warning', permission: 'monitor.audit' },
+      },
+      {
         path: 'access-policy',
         name: 'V2AccessPolicy',
         component: () => import('@/v2/views/access-policy/index.vue'),
@@ -273,6 +319,20 @@ export const routes: RouteRecordRaw[] = [
         name: 'V2Campuses',
         component: () => import('@/v2/views/settings/campuses.vue'),
         meta: { title: '校区管理', icon: 'School' },
+      },
+      {
+        // V109 协议/政策文档管理：富文本编辑 + 发布/下线，挂在系统设置组下
+        path: 'agreements',
+        name: 'V2Agreements',
+        component: () => import('@/v2/views/agreements/index.vue'),
+        meta: { title: '协议政策管理', icon: 'Document', i18nKey: 'admin.menu.agreements' },
+      },
+      {
+        // V111 通知渠道配置：按 kind 配置微信订阅/服务号模板 ID、路由模板与三路开关
+        path: 'notification-channels',
+        name: 'V2NotificationChannels',
+        component: () => import('@/v2/views/notification-channels/index.vue'),
+        meta: { title: '消息推送配置', icon: 'Bell', i18nKey: 'admin.menu.notificationChannels' },
       },
     ],
   },

@@ -44,7 +44,9 @@ public record SecondhandListing(
         Instant createdAt,
         Instant updatedAt,
         long version,
-        String tradeLocation) {
+        String tradeLocation,
+        Money originalPrice,
+        TradeMode tradeMode) {
 
     public static final String AGGREGATE_TYPE = "secondhand_listing";
 
@@ -76,6 +78,14 @@ public record SecondhandListing(
         Invariant.check(Money.CNY.equals(price.currency()), ErrorCode.VALIDATION_FAILED,
                 "二手交易当前只支持 CNY 定价，收到 " + price.currency());
         Invariant.check(!price.isNegative(), ErrorCode.VALIDATION_FAILED, "商品价格不得为负: " + price);
+        // 原价（划线价，P2-3）：选填；一旦给出必须仍是 CNY 且严格高于售价——
+        // 原价 <= 售价的"划线"在买家眼里就是价格造假，构造期钉死，与价格同一套不变式。
+        if (originalPrice != null) {
+            Invariant.check(Money.CNY.equals(originalPrice.currency()), ErrorCode.VALIDATION_FAILED,
+                    "原价当前只支持 CNY，收到 " + originalPrice.currency());
+            Invariant.check(originalPrice.isGreaterThan(price), ErrorCode.VALIDATION_FAILED,
+                    "原价（划线价）必须高于售价: 原价 " + originalPrice + " / 售价 " + price);
+        }
         Invariant.check(mediaIds.size() <= MAX_MEDIA, ErrorCode.VALIDATION_FAILED,
                 "商品图片最多 " + MAX_MEDIA + " 张，收到 " + mediaIds.size());
         Invariant.check(viewCount >= 0, ErrorCode.VALIDATION_FAILED, "浏览次数不得为负: " + viewCount);
@@ -92,7 +102,7 @@ public record SecondhandListing(
         return new SecondhandListing(spec.listingId(), spec.tenantId(), spec.sellerId(), spec.title(),
                 spec.description(), spec.conditionLevel(), spec.price(), spec.category(), spec.mediaIds(),
                 spec.contactPolicy(), spec.anonymous(), initial, 0L, spec.createdAt(), spec.createdAt(), 1L,
-                spec.tradeLocation());
+                spec.tradeLocation(), spec.originalPrice(), spec.tradeMode());
     }
 
     public record NewListing(
@@ -109,7 +119,9 @@ public record SecondhandListing(
             boolean anonymous,
             boolean reviewRequired,
             Instant createdAt,
-            String tradeLocation) {
+            String tradeLocation,
+            Money originalPrice,
+            TradeMode tradeMode) {
 
         /** 集合分量进聚合前一律复制：商品图片清单是调用方递进来的 ArrayList，不复制就是可被改写的聚合。 */
         public NewListing {
@@ -152,6 +164,31 @@ public record SecondhandListing(
             throw ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("商品已下架，不可重复下架");
         }
         return with(State.REMOVED, at);
+    }
+
+    /**
+     * 重新上架（P2-4）：REMOVED → ON_SALE（或 REVIEWING）。
+     *
+     * <p>下架曾是终态，但卖家"先收起来、过几天再卖"是二手市场的高频动作，
+     * 重发一条新商品会丢掉浏览数、想要计数与卖家自己的历史记录。条件迁移与下架同一套
+     * CAS 规约：{@code expectedState + expectVersion} 不匹配即并发失败。
+     * {@code target} 由应用服务按租户审核开关裁决（开启=REVIEWING 重新过审，与编辑同一口径），
+     * 本方法只钉死"REMOVED → 在架两态"这一条迁移。重上架后重新占在线额度，额度复核在应用服务做。
+     */
+    public SecondhandListing relistTo(State expectedState, long expectVersion, State target, Instant at) {
+        if (target != State.ON_SALE && target != State.REVIEWING) {
+            throw ErrorCode.CONFLICT.of("重新上架结果只能是 ON_SALE 或 REVIEWING，收到 " + target);
+        }
+        // 这是 REMOVED 的专属复活通道，不经过通用 canMoveTo——订单取消的 releaseToOnSale 只接受
+        // LOCKED，两条通道在聚合上必须分开，否则"下架商品被订单取消释放成在售"会漏出来。
+        if (version != expectVersion) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of(
+                    "重新上架 版本不匹配：期望 " + expectVersion + "，实际 " + version);
+        }
+        if (state != expectedState || state != State.REMOVED) {
+            throw ErrorCode.CONFLICT.of("重新上架要求商品状态 REMOVED，实际 " + state);
+        }
+        return with(target, at);
     }
 
     /**
@@ -211,7 +248,11 @@ public record SecondhandListing(
                 spec.contactPolicy() != null ? spec.contactPolicy() : contactPolicy,
                 spec.anonymous() != null ? spec.anonymous() : anonymous,
                 spec.nextState(), viewCount, createdAt, at, version + 1,
-                spec.tradeLocation() != null ? spec.tradeLocation() : tradeLocation);
+                spec.tradeLocation() != null ? spec.tradeLocation() : tradeLocation,
+                // 原价/交易方式是"显式给值才改"：PATCH 传 null 不改，传值（含原价的清除语义由调用方
+                // 用约定表达）走构造器不变式；这里与其它字段同一套覆盖规则。
+                spec.originalPrice() != null ? spec.originalPrice() : originalPrice,
+                spec.tradeMode() != null ? spec.tradeMode() : tradeMode);
     }
 
     /**
@@ -220,7 +261,8 @@ public record SecondhandListing(
      */
     public record EditSpec(String title, String description, ConditionLevel conditionLevel, Money price,
                            String category, List<PublicId> mediaIds, ContactPolicy contactPolicy,
-                           Boolean anonymous, State nextState, String tradeLocation) {
+                           Boolean anonymous, State nextState, String tradeLocation,
+                           Money originalPrice, TradeMode tradeMode) {
 
         /** 集合分量进聚合前一律复制；null 语义是"不改图片"，与"清空图片"严格区分。 */
         public EditSpec {
@@ -231,7 +273,7 @@ public record SecondhandListing(
         public boolean changesNothing() {
             return title == null && description == null && conditionLevel == null && price == null
                     && category == null && mediaIds == null && contactPolicy == null && anonymous == null
-                    && tradeLocation == null;
+                    && tradeLocation == null && originalPrice == null && tradeMode == null;
         }
     }
 
@@ -251,7 +293,7 @@ public record SecondhandListing(
     private SecondhandListing with(State nextState, Instant at) {
         return new SecondhandListing(listingId, tenantId, sellerId, title, description, conditionLevel, price,
                 category, mediaIds, contactPolicy, anonymous, nextState, viewCount, createdAt,
-                at == null ? updatedAt : at, version + 1, tradeLocation);
+                at == null ? updatedAt : at, version + 1, tradeLocation, originalPrice, tradeMode);
     }
 
     private static String requireTitle(String title) {
@@ -327,5 +369,15 @@ public record SecondhandListing(
     /** 联系策略：是否允许未认证访客查看联系方式（隐私口径）。 */
     public enum ContactPolicy {
         DM_ONLY, DM_OR_VERIFY
+    }
+
+    /**
+     * 交易方式（P2-8，展示与履约参考口径）。
+     *
+     * <p>枚举值语义：{@code F2F}=校内当面交易；{@code EXPRESS}=快递（运费买家自理）；
+     * {@code EXPRESS_PAID}=包邮（卖家承担运费）。历史行 NULL=未指定，契约与读路径如实回 null。
+     */
+    public enum TradeMode {
+        F2F, EXPRESS, EXPRESS_PAID
     }
 }

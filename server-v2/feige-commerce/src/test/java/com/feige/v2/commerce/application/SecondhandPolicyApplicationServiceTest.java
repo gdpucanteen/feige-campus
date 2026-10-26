@@ -60,7 +60,7 @@ class SecondhandPolicyApplicationServiceTest {
             listings.insert(new SecondhandListing(PublicId.random(), TENANT, seller.actorId(),
                     "在线商品" + index, "描述", SecondhandListing.ConditionLevel.GOOD, PRICE, null,
                     List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, SecondhandListing.State.ON_SALE,
-                    0L, createdAt, createdAt, 1L, null));
+                    0L, createdAt, createdAt, 1L, null, null, null));
         }
     }
 
