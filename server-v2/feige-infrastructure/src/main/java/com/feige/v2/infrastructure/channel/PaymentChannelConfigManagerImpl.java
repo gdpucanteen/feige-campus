@@ -137,6 +137,12 @@ public final class PaymentChannelConfigManagerImpl implements PaymentChannelConf
         if (channel == PaymentChannel.WECHAT_FALLBACK) {
             channel = PaymentChannel.WECHAT;
         }
+        // 启用要求已有可用装配（环境或保险柜）：先预检注册表再落库，避免留下
+        // "开关行已写、运行时却拒绝"的孤儿状态（契约口径：enable 需要可用装配）。
+        if (enabled && registry.channelOf(channel).isEmpty()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("渠道 " + channel
+                    + " 未装配任何凭据（部署环境与保险柜均无）：请先保存凭据再启用");
+        }
         // 先落库（开关行），再翻注册表——库里状态重启不丢，内存立即生效。
         var existing = store.findByChannel(channel);
         byte[] ciphertext;

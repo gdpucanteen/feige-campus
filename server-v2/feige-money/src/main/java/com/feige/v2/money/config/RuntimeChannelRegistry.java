@@ -49,7 +49,8 @@ public final class RuntimeChannelRegistry {
         next.put(channel, new RegisteredChannel(gateway, verifier, enabled, source));
         if (channel == PaymentChannel.WECHAT) {
             // 备用渠道与主渠道共用同一网关与证书（MerchantRouting 同一口径），仅路由位不同。
-            next.putIfAbsent(PaymentChannel.WECHAT_FALLBACK,
+            // 必须用 put 镜像：热换（后台保存新凭据）时 putIfAbsent 会把旧网关残留在别名位。
+            next.put(PaymentChannel.WECHAT_FALLBACK,
                     new RegisteredChannel(gateway, verifier, enabled, source));
         }
         channels = Map.copyOf(next);

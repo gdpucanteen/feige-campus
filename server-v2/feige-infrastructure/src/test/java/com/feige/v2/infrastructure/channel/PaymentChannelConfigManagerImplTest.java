@@ -174,6 +174,37 @@ class PaymentChannelConfigManagerImplTest {
     }
 
     @Test
+    @DisplayName("热换后 fallback 别名镜像新网关：不残留旧装配")
+    void hotSwapMirrorsFallbackAlias() {
+        MemoryStore store = new MemoryStore();
+        RuntimeChannelRegistry registry = new RuntimeChannelRegistry();
+        registry.register(PaymentChannel.WECHAT, new UnconfiguredPaymentGateway(), null, true,
+                RuntimeChannelRegistry.Source.ENV);
+        PaymentChannelConfigManagerImpl manager = manager(store, registry);
+
+        manager.saveWechat(wechatBundle(), "admin-1");
+
+        // 注册表内部：WECHAT 与 WECHAT_FALLBACK 都指向新网关（stale 别名 = 潜在双装配面）
+        var registered = registry.channelOf(PaymentChannel.WECHAT).orElseThrow();
+        var fallback = registry.channelOf(PaymentChannel.WECHAT_FALLBACK).orElseThrow();
+        assertThat(fallback.gateway()).isSameAs(registered.gateway());
+        assertThat(fallback.enabled()).isTrue();
+    }
+
+    @Test
+    @DisplayName("启用未装配渠道：预检拒绝且不落孤儿开关行")
+    void enableWithoutRegistrationIsRejectedBeforePersist() {
+        MemoryStore store = new MemoryStore();
+        RuntimeChannelRegistry registry = new RuntimeChannelRegistry();
+        PaymentChannelConfigManagerImpl manager = manager(store, registry);
+
+        assertThatThrownBy(() -> manager.setEnabled(PaymentChannel.TIANQUE, true, "admin-1"))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("未装配任何凭据");
+        assertThat(store.rows).doesNotContainKey(PaymentChannel.TIANQUE);
+    }
+
+    @Test
     @DisplayName("密文 AAD 绑定渠道：把 WECHAT 密文挪到 TIANQUE 名下解不开")
     void ciphertextIsBoundToChannelAad() {
         EncryptedChannelBundleCodec codec = new EncryptedChannelBundleCodec(new AesGcmCipher(KEY_A));
