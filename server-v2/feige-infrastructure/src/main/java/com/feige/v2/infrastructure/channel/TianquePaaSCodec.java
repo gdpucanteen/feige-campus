@@ -3,6 +3,7 @@ package com.feige.v2.infrastructure.channel;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
+import java.security.GeneralSecurityException;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.Signature;
@@ -166,7 +167,8 @@ public final class TianquePaaSCodec {
             signature.initVerify(platformKey);
             signature.update(canonicalOf(body).getBytes(StandardCharsets.UTF_8));
             return signature.verify(Base64.getDecoder().decode(signatureText));
-        } catch (Exception ex) {
+        } catch (GeneralSecurityException | IllegalArgumentException ex) {
+            // 验签任何异常形态都按失败处理（fail-closed），绝不向上抛渠道侧构造的异常
             return false;
         }
     }

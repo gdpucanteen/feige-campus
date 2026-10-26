@@ -38,10 +38,9 @@ public final class SellerFollowApplicationService {
             throw ErrorCode.VALIDATION_FAILED.of("不能关注自己");
         }
         blockCheck.requireNotBlocked(actor.tenantId(), actor.actorId(), sellerId);
-        SellerFollowRepository.Record existing =
-                follows.find(actor.actorId(), sellerId).orElse(null);
-        if (existing == null) {
-            existing = follows.upsert(actor.tenantId(), actor.actorId(), sellerId, time.now());
+        if (follows.find(actor.actorId(), sellerId).isEmpty()) {
+            // upsert 返回的落库行此处无消费方（关注状态恒 true），接收即死存储。
+            follows.upsert(actor.tenantId(), actor.actorId(), sellerId, time.now());
         }
         return new FollowState(sellerId.value(), true);
     }

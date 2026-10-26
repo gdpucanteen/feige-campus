@@ -56,6 +56,9 @@ public interface GrowthRepository {
 
     /** 流水分页。 */
     record PointsLogPage(List<PointsLogRow> rows, UUID nextCursor, boolean hasMore) {
+        public PointsLogPage {
+            rows = List.copyOf(rows);
+        }
     }
 
     /** 签到行（读模型）。 */

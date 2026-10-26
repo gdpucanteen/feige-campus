@@ -68,10 +68,18 @@ public interface PaymentChannelConfigManager {
      * 保险柜密文已不可解（如密钥轮换），当前回退到 {@code source} 指示的装配。
      */
     record RuntimeChannelStatus(List<StatusRow> rows) {
+        public RuntimeChannelStatus {
+            rows = List.copyOf(rows);
+        }
 
         public record StatusRow(PaymentChannel channel, boolean enabled,
                                 RuntimeChannelRegistry.Source source, boolean dbConfigured,
                                 String decryptFailure, Map<String, String> maskedFields) {
+            public StatusRow {
+                // 机密字段以 null 表达"已配置不展示"——Map.copyOf 拒 null，用 unmodifiableMap 保语义
+                maskedFields = maskedFields == null ? Map.of()
+                        : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(maskedFields));
+            }
         }
     }
 }

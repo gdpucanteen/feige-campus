@@ -27,6 +27,7 @@ public interface PaymentChannelConfigStore {
 
         public ChannelConfigEntry {
             Objects.requireNonNull(channel, "channel");
+            bundleCiphertext = bundleCiphertext == null ? null : bundleCiphertext.clone();
             Objects.requireNonNull(bundleCiphertext, "bundleCiphertext");
             if (bundleCiphertext.length == 0) {
                 throw ErrorCode.VALIDATION_FAILED.of("凭据束密文不得为空");
@@ -35,6 +36,12 @@ public interface PaymentChannelConfigStore {
                 throw ErrorCode.VALIDATION_FAILED.of("版本不得为负");
             }
             updatedBy = updatedBy == null || updatedBy.isBlank() ? "system" : updatedBy.trim();
+        }
+
+        /** 密文引用不外泄：accessor 每次返回克隆。 */
+        @Override
+        public byte[] bundleCiphertext() {
+            return bundleCiphertext == null ? null : bundleCiphertext.clone();
         }
 
         /** 保存前的首存形态（版本从 0 起）。 */

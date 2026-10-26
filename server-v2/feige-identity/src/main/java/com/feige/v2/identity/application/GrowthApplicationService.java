@@ -136,6 +136,9 @@ public final class GrowthApplicationService {
 
     /** 积分流水分页。 */
     public record PointsLogPage(List<PointsLogRow> rows, UUID nextCursor, boolean hasMore) {
+        public PointsLogPage {
+            rows = List.copyOf(rows);
+        }
     }
 
     /** 签到结果视图。 */
@@ -145,6 +148,9 @@ public final class GrowthApplicationService {
     /** 管理端成长画像。 */
     public record AdminGrowthView(long totalPoints, String levelLabel,
                                   List<SignIn> recentSignIns) {
+        public AdminGrowthView {
+            recentSignIns = List.copyOf(recentSignIns);
+        }
         /** 近期签到一行。 */
         public record SignIn(LocalDate signDate, int streakDays, int pointsEarned) {
         }

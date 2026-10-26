@@ -55,7 +55,8 @@ public class V2AdminNavConfigController {
                         .toList(),
                 body.backgroundColor(), body.color(), body.selectedColor(), body.height(),
                 body.borderStyle());
-        long version = navConfig.update(config, body.expectedVersion(), body.reason(),
+        // 更新返回的新版本号已含在 current() 的响应里，这里不需要单独持有。
+        navConfig.update(config, body.expectedVersion(), body.reason(),
                 admin.actorId().value());
         var resolved = navConfig.current();
         return AdminNavConfigView.from(resolved, body.reason(), admin.actorId().value());

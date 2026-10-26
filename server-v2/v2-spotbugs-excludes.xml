@@ -145,4 +145,25 @@
         <Class name="com.feige.v2.web.sse.AdminReviewNotificationHub"/>
         <Bug pattern="CT_CONSTRUCTOR_THROW"/>
     </Match>
+    <Match>
+        <!-- ScoredContent 是热门流出站的不可变读模型：Content 聚合经 restore 构建、无任何
+             写路径（领域不变量在构造器里钉死），字段引用自始至终指向同一不可变实例。
+             防御性拷贝只会复制引用本身，换不来任何额外安全。2026-10-27 随热门流出站登记。 -->
+        <Class name="com.feige.v2.content.port.ContentRepository$ScoredContent"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- ErrandRating.tags 在规范构造器尾部已 List.copyOf 固化为不可变列表
+             （含 null→List.of() 归一），accessor 返回该不可变引用无外泄面；
+             逐次拷贝只会白耗分配。2026-10-27 随跑腿双向评价域登记。 -->
+        <Class name="com.feige.v2.commerce.domain.errand.ErrandRating"/>
+        <Bug pattern="EI_EXPOSE_REP"/>
+    </Match>
+    <Match>
+        <!-- jOOQ 仓储构造注入 DSLContext：与 JooqFeedbackTicketRepository 等 20+ 仓储同一口径
+             （Spring 单例、无状态、只读转发），防御性拷贝对容器管理的会话绑定协作者无定义。
+             2026-10-27 随客户端错误上报域登记。 -->
+        <Class name="com.feige.v2.infrastructure.db.platform.JooqClientErrorReportRepository"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>

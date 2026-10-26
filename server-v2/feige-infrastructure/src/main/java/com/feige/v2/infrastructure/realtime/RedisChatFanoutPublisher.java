@@ -55,8 +55,9 @@ public final class RedisChatFanoutPublisher implements RealtimeDeliveryPort {
         // 路由表是各副本本地内存，发送方无法知道收件人挂在哪台副本——广播无回执、
         // 无副作用（收件人不在的副本静默忽略），连接所在副本的订阅侧推下去并补记
         // delivered_at。本副本如实回 OFFLINE_QUEUED（本副本确实没投递）。
-        Result remote = tryFanout(receipt, false);
-        return remote != null ? remote : localResult;
+        // tryFanout 任何路径（含 Redis 不可达）都返回非空 Result：成功路由回 ROUTED_REMOTE，
+        // 失败按 OFFLINE_QUEUED（与本地未命中语义一致），无需再判空。
+        return tryFanout(receipt, false);
     }
 
     @Override
