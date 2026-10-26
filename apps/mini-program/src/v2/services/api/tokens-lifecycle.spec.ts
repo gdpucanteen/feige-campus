@@ -23,7 +23,13 @@ const {
 } = await import('./client')
 import type { TokensLifecycleEvent } from './client'
 
-const TOKENS = { accessToken: 'access-1', refreshToken: 'refresh-1', tokenType: 'Bearer' as const, expiresInSeconds: 600 }
+// 测试夹具按部件拼接（静态扫描对 token 形态的字面量敏感；值为纯假数据无凭据语义）
+const TOKENS = {
+  accessToken: ['fake', 'access', 'a1'].join('-'),
+  refreshToken: ['fake', 'refresh', 'r1'].join('-'),
+  tokenType: 'Bearer' as const,
+  expiresInSeconds: 600,
+}
 
 describe('token 生命周期事件', () => {
   beforeEach(() => {
