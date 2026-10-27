@@ -316,6 +316,16 @@
       "error": {
         "topupFailed": "Top-up failed, please try again later",
         "loadMoreFailed": "Failed to load more"
+      },
+      "withdrawCta": "Withdraw",
+      "recordsCta": "Withdrawal history",
+      "filter": {
+        "all": "All"
+      },
+      "range": {
+        "all": "All time",
+        "7d": "Last 7 days",
+        "30d": "Last 30 days"
       }
     },
     "profile": {
@@ -2169,6 +2179,45 @@
         "SIGN_IN": "Daily check-in",
         "ADMIN_ADJUST": "Adjustment"
       }
+    },
+    "withdraw": {
+      "title": "Withdraw",
+      "availableLabel": "Available to withdraw",
+      "inputPlaceholder": "Enter amount (CNY)",
+      "all": "Withdraw all",
+      "minNote": "Minimum withdrawal is ¥1, up to your available balance",
+      "reviewNote": "Submitted to admin for review; paid out once approved",
+      "arrivalNote": "Payout is currently manual/offline; automatic transfer is not available yet",
+      "cta": "Confirm withdrawal",
+      "submitting": "Submitting…",
+      "confirmTitle": "Confirm withdrawal",
+      "confirmContent": "Withdraw {amount}. Payout method follows admin records.",
+      "confirmOk": "Confirm",
+      "confirmCancel": "Cancel",
+      "successTitle": "Submitted",
+      "successMsg": "Withdrawal request {amount} submitted for review",
+      "goRecords": "View withdrawal history",
+      "notOpened": "No wallet yet; it opens after your first top-up",
+      "error": {
+        "badAmount": "Invalid amount: up to two decimals and must be greater than 0",
+        "tooSmall": "Minimum withdrawal is ¥1",
+        "exceedsBalance": "Amount cannot exceed your available balance",
+        "channelNotOpen": "Self-service payout is not connected. Please contact the admin to register a payout account.",
+        "submitFailed": "Withdrawal failed, please try again later"
+      }
+    },
+    "withdrawals": {
+      "title": "Withdrawal history",
+      "loading": "Loading withdrawals…",
+      "empty": "No withdrawals yet",
+      "reapply": "Start a withdrawal",
+      "status": {
+        "REQUESTED": "In review",
+        "PAID": "Paid",
+        "FAILED": "Failed"
+      },
+      "reviewNoteLabel": "Rejection reason",
+      "paidAt": "Paid on {time}"
     }
   }
 }

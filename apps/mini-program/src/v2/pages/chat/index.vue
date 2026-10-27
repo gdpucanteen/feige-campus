@@ -1028,7 +1028,8 @@ async function openConversationFor(targetUserId: string): Promise<void> {
       container.scrollTop = beforeTop + (container.scrollHeight - beforeHeight)
     }
   } catch (cause) {
-    errorText.value = errorTextOf(cause, t('mini.chat.loadEarlierFailed'))
+    // errorText 只在 state='error' 整页错误态渲染，成功态下写进去等于没有任何反馈。
+    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.loadEarlierFailed')), icon: 'none' })
   } finally {
     loadingEarlier.value = false
     void nextTick(() => { suppressAutoScroll = false })
@@ -1111,12 +1112,20 @@ async function runSearch(): Promise<void> {
   }
 }
 
+/** 搜索结果是对方可控正文，先按 HTML 实体转义再拼高亮标签：v-html 会把标签当 DOM 执行。 */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char] ?? char)
+}
+
 /** 高亮关键词（H5 用 v-html；weapp 不支持 v-html，这里只做拆分返回纯文本结构）。 */
 function highlightKeyword(body: string): string {
   const kw = searchKeyword.value.trim()
-  if (!kw) return body
-  const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return body.replace(new RegExp(`(${escaped})`, 'g'), '<span style="color:var(--feige-warning);font-weight:600">$1</span>')
+  const safeBody = escapeHtml(body)
+  if (!kw) return safeBody
+  const escaped = escapeHtml(kw).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return safeBody.replace(new RegExp(`(${escaped})`, 'g'), '<span style="color:var(--feige-warning);font-weight:600">$1</span>')
 }
 
 /** 定位到某条消息：关闭搜索面板，滚动到对应气泡。 */
@@ -1360,6 +1369,8 @@ defineExpose({
   channelState,
   pollingActive,
   pendingAcks,
+  searchKeyword,
+  highlightKeyword,
 })
 
 onMounted(() => {

@@ -16,6 +16,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -171,5 +172,57 @@ class V2WithdrawalControllerTest {
         mvc.perform(get("/api/v2/withdrawals/" + WITHDRAWAL.value()))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+    }
+
+    @Test
+    @DisplayName("POST /withdrawals：缺 Idempotency-Key 是 400，不触碰领域服务")
+    void postRequiresIdempotencyKey() throws Exception {
+        mvc.perform(post("/api/v2/withdrawals")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"amountMinor\":1000,\"currency\":\"CNY\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(wallets);
+    }
+
+    @Test
+    @DisplayName("POST /withdrawals：未接通出款轨道时 fail-closed 503，绝不冻结余额")
+    void postIsFailClosedWhenPayoutRailMissing() throws Exception {
+        mvc.perform(post("/api/v2/withdrawals")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "wd-20261028-a1b2")
+                        .contentType("application/json")
+                        .content("{\"amountMinor\":1000,\"currency\":\"CNY\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+        // 关键：在冻结/建单之前拒绝——领域服务零交互
+        verifyNoInteractions(wallets);
+    }
+
+    @Test
+    @DisplayName("POST /withdrawals：金额低于 1 元是 400")
+    void postRejectsSubMinAmount() throws Exception {
+        mvc.perform(post("/api/v2/withdrawals")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "wd-20261028-c3d4")
+                        .contentType("application/json")
+                        .content("{\"amountMinor\":50,\"currency\":\"CNY\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(wallets);
+    }
+
+    @Test
+    @DisplayName("FAILED 单把领域 failureReason 回显为 reviewNote（驳回原因）")
+    void failedRecordExposesReviewNote() throws Exception {
+        when(wallets.findWithdrawalForOwner(TENANT_A, STUDENT, WITHDRAWAL)).thenReturn(
+                V2MoneyEndpointHarness.withdrawalRecord(TENANT_A, WALLET, SettlementRecord.State.FAILED, 800L));
+
+        mvc.perform(get("/api/v2/withdrawals/" + WITHDRAWAL.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.reviewNote").value("渠道拒绝出款"));
     }
 }

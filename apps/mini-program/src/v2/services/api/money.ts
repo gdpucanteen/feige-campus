@@ -61,6 +61,22 @@ export function listWithdrawals(query: { cursor?: string; limit?: number; status
   return apiClient.page<WithdrawalOrder>(MONEY_PATHS.withdrawals, query as QueryParams)
 }
 
+/** 我的提现单游标翻页器（与 ledgerPager 同形）。 */
+export function withdrawalsPager(query: { cursor?: string; limit?: number; status?: Schemas['WithdrawalStatus'] } = {}): CursorPager<WithdrawalOrder> {
+  return apiClient.pager<WithdrawalOrder>(MONEY_PATHS.withdrawals, query as QueryParams)
+}
+
 export function getWithdrawal(withdrawalId: string, options?: RequestOptions): Promise<WithdrawalOrder> {
   return apiClient.get<WithdrawalOrder>(MONEY_PATHS.withdrawal(withdrawalId), undefined, options)
+}
+
+/**
+ * 发起提现申请（POST /api/v2/withdrawals）。
+ *
+ * 渠道未接通时服务端 fail-closed 返回 503 CAPABILITY_NOT_CONFIGURED（绝不假装成功、
+ * 也不冻结余额）；余额不足是 409 WITHDRAW_INSUFFICIENT_BALANCE。写操作 skipRetry——
+ * 幂等键由 client 自动生成并在重试间复用，业务上不自动重发。
+ */
+export function createWithdrawal(body: Schemas['WithdrawalCreateRequest'], options?: RequestOptions): Promise<WithdrawalOrder> {
+  return apiClient.post<WithdrawalOrder>(MONEY_PATHS.withdrawals, body, { skipRetry: true, ...options })
 }

@@ -24,15 +24,15 @@
         {{ t('admin.v2.orders.forceNote') }}
       </p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-orders__phase">{{ t('admin.v2.common.loading') }}</div>
-      <div v-else-if="list.phase.value === 'error'" class="v2-orders__phase v2-orders__phase--error">
+      <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-orders__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="list.phase.value === 'error' && list.loaded.value.length === 0" class="v2-orders__phase v2-orders__phase--error">
         <p>{{ list.errorText.value }}</p>
         <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.orders.empty')" />
 
       <template v-else>
-        <el-table :data="list.rows.value" class="v2-orders__table">
+        <el-table v-loading="list.phase.value === 'loading'" :data="list.rows.value" class="v2-orders__table">
           <el-table-column :label="t('admin.v2.orders.colOrderId')" min-width="220">
             <template #default="{ row }">{{ asRow(row).orderId }}</template>
           </el-table-column>

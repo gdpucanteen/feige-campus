@@ -38,12 +38,18 @@ public final class ChannelPaymentSupport {
         this.payers = Objects.requireNonNull(payers, "payers");
     }
 
-    /** 租户的最终收单渠道（含收款可用性闸）：停用/未装配按能力未配置拒绝建单。 */
+    /**
+     * 租户的最终收单渠道。这里<b>只做显式停用（kill switch）拦截</b>，不做"是否装配"预检：
+     * 商户号未登记的部署，下单照常受理（订单落库、任务排队），由 worker 外呼时按
+     * CAPABILITY_NOT_CONFIGURED 退避重投——"受理后等渠道开通"是既有契约路径
+     * （E2E workerRetriesWhenChannelIsNotConfigured 钉死），入口预检会把它砍成 503。
+     */
     public PaymentChannel channelOf(long tenantId, PaymentChannel requested) {
         PaymentChannel resolved = channelSelection.resolve(tenantId, requested);
-        if (!channelConfig.isCollectable(resolved)) {
+        var registered = channelConfig.runtimeChannelOf(resolved);
+        if (registered != null && !registered.enabled()) {
             throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("收单渠道 " + resolved
-                    + " 当前停用或未装配：请在后台启用该渠道或联系平台管理员");
+                    + " 已在后台停用：新支付意图暂不受理，恢复收款请联系平台管理员");
         }
         return resolved;
     }

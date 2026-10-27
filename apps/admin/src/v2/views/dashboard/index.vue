@@ -43,13 +43,14 @@
         :title="TOPN_NOTICE"
       />
 
-      <div v-if="phase === 'loading'" class="v2-dashboard__phase">{{ t('admin.v2.common.loading') }}</div>
-      <div v-else-if="phase === 'error'" class="v2-dashboard__phase v2-dashboard__phase--error">
+      <!-- 首次加载无数据时才显示占位；已有数据时换窗/刷新用 v-loading 遮罩，避免整页内容消失造成布局跳动 -->
+      <div v-if="phase === 'loading' && !overview" class="v2-dashboard__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="phase === 'error' && !overview" class="v2-dashboard__phase v2-dashboard__phase--error">
         <p>{{ errorText }}</p>
         <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
 
-      <template v-else-if="overview">
+      <div v-else-if="overview" v-loading="phase === 'loading'" class="v2-dashboard__content">
         <el-descriptions :column="3" border class="v2-dashboard__meta">
           <el-descriptions-item :label="t('admin.v2.common.colTenant')">{{ overview.tenantId }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.dashboard.labelGeneratedAt')">{{ formatRfc3339(overview.generatedAt) }}</el-descriptions-item>
@@ -169,7 +170,7 @@
             <template #default="{ row }">{{ column.text(asTenant(row).metrics) }}</template>
           </el-table-column>
         </el-table>
-      </template>
+      </div>
     </el-card>
 
     <el-card class="v2-dashboard__matrix-card">

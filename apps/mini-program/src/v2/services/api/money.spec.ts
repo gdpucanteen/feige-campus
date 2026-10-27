@@ -16,7 +16,7 @@ const { taro } = vi.hoisted(() => ({
 }))
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 
-import { getPayment, getRefund, getWallet, getWithdrawal, ledgerPager, listLedger, listPayments, listWithdrawals, MONEY_PATHS, refundPayment, topUp } from './money'
+import { getPayment, getRefund, getWallet, getWithdrawal, ledgerPager, listLedger, listPayments, listWithdrawals, MONEY_PATHS, refundPayment, topUp, createWithdrawal, withdrawalsPager } from './money'
 
 /**
  * 测试夹具值：仅用于断言透传的假令牌形状，不含任何真实凭据。
@@ -115,6 +115,35 @@ describe('money 模块接线', () => {
     const second = await pager.next()
     expect(second?.items).toHaveLength(1)
     expect((taro.request.mock.calls[1][0] as RequestOptions).url).toContain('cursor=cur-2')
+    await expect(pager.next()).resolves.toBeNull()
+  })
+
+  it('createWithdrawal：POST 幂等写 + 请求体透传（503 出款未接通由调用方如实展示）', async () => {
+    taro.request.mockImplementation(() => ok({ id: 'wd-1', amountMinor: 1000, currency: 'CNY', status: 'REQUESTED', createdAt: '2026-10-28T00:00:00Z' }, 201))
+    const body = { amountMinor: 1000, currency: 'CNY' }
+    await createWithdrawal(bodyFixture(body))
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe(`http://localhost:8092${MONEY_PATHS.withdrawals}`)
+    expect(JSON.parse(String(request.data))).toEqual(body)
+    expect(request.header['Idempotency-Key']).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+  })
+
+  it('withdrawalsPager：游标翻页，首页带 limit 并透传 status 筛选', async () => {
+    let page = 0
+    taro.request.mockImplementation(() => {
+      page += 1
+      return page === 1
+        ? ok({ items: [{ id: 'w1' }], nextCursor: 'cur-9', hasMore: true })
+        : ok({ items: [{ id: 'w2' }], nextCursor: null, hasMore: false })
+    })
+    const pager = withdrawalsPager({ limit: 5, status: 'PAID' as never })
+    const first = await pager.next()
+    expect(first?.items).toHaveLength(1)
+    expect((taro.request.mock.calls[0][0] as RequestOptions).url).toBe(`http://localhost:8092${MONEY_PATHS.withdrawals}?limit=5&status=PAID`)
+    const second = await pager.next()
+    expect(second?.items).toHaveLength(1)
+    expect((taro.request.mock.calls[1][0] as RequestOptions).url).toContain('cursor=cur-9')
     await expect(pager.next()).resolves.toBeNull()
   })
 })

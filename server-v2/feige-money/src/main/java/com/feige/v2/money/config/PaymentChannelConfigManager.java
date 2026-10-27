@@ -40,8 +40,14 @@ public interface PaymentChannelConfigManager {
     /** 启停开关：停用=收款入口 503；启用要求已有可用装配（环境或保险柜）。 */
     ChannelConfigReceipt setEnabled(PaymentChannel channel, boolean enabled, String updatedBy);
 
-    /** 收款入口可用性（ChannelPaymentSupport 据此拦截）。 */
+    /** 收款入口可用性（ChannelPaymentSupport 据此拦截 kill switch）。 */
     boolean isCollectable(PaymentChannel channel);
+
+    /**
+     * 当前注册表行（渠道未注册返回 null）：入口只拦"显式停用"，
+     * 未装配的受理/退避语义交给商户号路由与 worker 外呼层。
+     */
+    RuntimeChannelRegistry.RegisteredChannel runtimeChannelOf(PaymentChannel channel);
 
     /** 状态视图（脱敏）：每渠道一行。 */
     RuntimeChannelStatus status();

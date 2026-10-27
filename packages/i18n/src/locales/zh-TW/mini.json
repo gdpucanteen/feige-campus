@@ -316,6 +316,16 @@
       "error": {
         "topupFailed": "充值失敗，請稍後重試",
         "loadMoreFailed": "載入更多失敗"
+      },
+      "withdrawCta": "提現",
+      "recordsCta": "提現紀錄",
+      "filter": {
+        "all": "全部"
+      },
+      "range": {
+        "all": "全部時間",
+        "7d": "近7天",
+        "30d": "近30天"
       }
     },
     "profile": {
@@ -2169,6 +2179,45 @@
         "SIGN_IN": "每日簽到",
         "ADMIN_ADJUST": "平臺調整"
       }
+    },
+    "withdraw": {
+      "title": "提現",
+      "availableLabel": "可提現餘額",
+      "inputPlaceholder": "輸入提現金額（元）",
+      "all": "全部提現",
+      "minNote": "最低提現 1 元，單筆不超過可用餘額",
+      "reviewNote": "提交後由管理員審核，審核通過後打款",
+      "arrivalNote": "目前為線下/人工打款，暫不支援自動到帳",
+      "cta": "確認提現",
+      "submitting": "提交中…",
+      "confirmTitle": "確認提現",
+      "confirmContent": "提現 {amount}，到帳方式以管理員登記為準",
+      "confirmOk": "確認",
+      "confirmCancel": "取消",
+      "successTitle": "已提交",
+      "successMsg": "提現申請 {amount} 已提交，請等待審核",
+      "goRecords": "檢視提現紀錄",
+      "notOpened": "尚未開通錢包，首筆儲值後可提現",
+      "error": {
+        "badAmount": "金額格式錯誤：最多兩位小數，且必須大於 0",
+        "tooSmall": "單筆提現最低 1 元",
+        "exceedsBalance": "提現金額不能超過可用餘額",
+        "channelNotOpen": "自助提現出款管道未接通，請聯絡管理員在後臺登記收款方式",
+        "submitFailed": "提現申請失敗，請稍後再試"
+      }
+    },
+    "withdrawals": {
+      "title": "提現紀錄",
+      "loading": "正在載入提現紀錄…",
+      "empty": "尚無提現紀錄",
+      "reapply": "發起提現",
+      "status": {
+        "REQUESTED": "審核中",
+        "PAID": "已打款",
+        "FAILED": "已失敗"
+      },
+      "reviewNoteLabel": "駁回原因",
+      "paidAt": "打款於 {time}"
     }
   }
 }

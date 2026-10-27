@@ -885,7 +885,7 @@ function selectKind(kind: ContentKind): void {
       get title() { return t('mini.enums.data.switch-type') },
       get content() { return t('mini.enums.data.selected-images-will-be-removed-after-switching-') },
       get confirmText() { return t('mini.enums.data.switch') },
-      confirmColor: '#d33',
+      confirmColor: '#ed4956',
       cancelText: t('mini.common.cancel'),
     }).then((res) => {
       if (!res.confirm) return

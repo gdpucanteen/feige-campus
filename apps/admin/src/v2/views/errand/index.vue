@@ -49,8 +49,8 @@
         <span class="v2-errand__note">{{ t('admin.v2.errand.rescueNote') }}</span>
       </div>
 
-      <div v-if="activeList.phase.value === 'loading'" class="v2-errand__phase">{{ t('admin.v2.common.loading') }}</div>
-      <div v-else-if="activeList.phase.value === 'error'" class="v2-errand__phase v2-errand__phase--error">
+      <div v-if="activeList.phase.value === 'loading' && activeList.loaded.value.length === 0" class="v2-errand__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="activeList.phase.value === 'error' && activeList.loaded.value.length === 0" class="v2-errand__phase v2-errand__phase--error">
         <p>{{ activeList.errorText.value }}</p>
         <el-button @click="refreshActive">{{ t('admin.v2.common.retry') }}</el-button>
       </div>

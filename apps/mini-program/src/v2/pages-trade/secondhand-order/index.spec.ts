@@ -28,6 +28,7 @@ const { taro, trade, content, identity, media } = vi.hoisted(() => ({
     usePullDownRefresh: vi.fn(),
     useReachBottom: vi.fn(),
     stopPullDownRefresh: vi.fn(),
+    useShareAppMessage: vi.fn(),
   },
   trade: {
     TRADE_PATHS: {
@@ -81,7 +82,7 @@ const { taro, trade, content, identity, media } = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useShareAppMessage: taro.useShareAppMessage }))
 vi.mock('../../services/api/trade', () => trade)
 vi.mock('../../services/api/content', () => content)
 vi.mock('../../services/api/identity', () => identity)
@@ -364,6 +365,22 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
     const empty = await mountPage()
     expect((empty.vm as unknown as ShVm).state).toBe('empty')
     empty.unmount()
+  })
+
+  it('微信转发卡片：商品详情带标题与 listingId 路径；列表视图回落闲置市场页根', async () => {
+    // 列表视图（无 listingId 参数）：viewingListing 未加载，回落闲置市场页
+    const list = await mountPage()
+    const buildList = taro.useShareAppMessage.mock.calls.at(-1)![0] as () => { title: string; path: string }
+    expect(buildList()).toEqual({ title: '闲置市场', path: '/v2/pages-trade/secondhand-order/index' })
+    list.unmount()
+
+    // 商品详情视图（?listingId=ls-1）：标题=商品标题，路径带 listingId
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ id: 'ls-1', title: '二手自行车' }))
+    const detail = await mountPage()
+    const buildDetail = taro.useShareAppMessage.mock.calls.at(-1)![0] as () => { title: string; path: string }
+    expect(buildDetail()).toEqual({ title: '二手自行车', path: '/v2/pages-trade/secondhand-order/index?listingId=ls-1' })
+    detail.unmount()
   })
 
   it('下单金额取商品价（amountMinor=25800）；CONFLICT（商品被锁定/售出）→ 专属文案', async () => {

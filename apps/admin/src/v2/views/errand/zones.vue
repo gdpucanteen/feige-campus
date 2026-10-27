@@ -15,7 +15,7 @@
         {{ t('admin.v2.errandZones.note') }}
       </p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-zones__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-zones__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-zones__phase v2-zones__phase--error">
         <p>{{ list.errorText.value }}</p>
         <el-button @click="refresh">{{ t('admin.v2.common.retry') }}</el-button>

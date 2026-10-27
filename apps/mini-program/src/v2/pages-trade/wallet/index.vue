@@ -25,6 +25,18 @@
       <view v-else-if="walletError" class="v2-wallet__balance-error">{{ walletError }}</view>
       <view v-else class="v2-wallet__balance-empty">{{ t('mini.wallet.notOpened') }}</view>
     </view>
+    <!-- 提现/记录入口：区别于充值 CTA 的次级操作；提现申请当前 fail-closed 503 -->
+    <view class="v2-wallet__actions">
+      <view class="v2-wallet__action feige-press" @tap="goWithdraw">
+        <view class="feige-i feige-i-wallet-gray v2-wallet__action-icon" />
+        <text class="v2-wallet__action-label">{{ t('mini.wallet.withdrawCta') }}</text>
+      </view>
+      <view class="v2-wallet__action feige-press" @tap="goWithdrawals">
+        <view class="feige-i feige-i-receipt-gray v2-wallet__action-icon" />
+        <text class="v2-wallet__action-label">{{ t('mini.wallet.recordsCta') }}</text>
+      </view>
+    </view>
+
     <!-- ═══════════════════════════════════════════════════════════
          顶部壳 end
          ═══════════════════════════════════════════════════════════ -->
@@ -50,6 +62,28 @@
     <!-- 账单流水 -->
     <view class="v2-wallet__ledger">
       <text class="v2-wallet__ledger-title">{{ t('mini.wallet.ledgerTitle') }}</text>
+      <!-- 分类筛选：仅暴露服务端可下推的类别（充值/消费/退款/其他）；提现/打赏等在分录上落 SETTLEMENT/REVERSAL，服务端刻意 503，不做成可点标签 -->
+      <scroll-view scroll-x class="v2-wallet__filters" :show-scrollbar="false">
+        <view class="v2-wallet__filter-row">
+          <view
+            v-for="opt in categoryOptions"
+            :key="opt.value || 'all'"
+            class="v2-wallet__filter"
+            :class="{ 'v2-wallet__filter--active': categoryFilter === opt.value }"
+            @tap="onCategoryChange(opt.value)"
+          >{{ opt.label }}</view>
+        </view>
+      </scroll-view>
+      <!-- 时间范围：近7天/近30天/全部（前端按 occurredAt 过滤已加载流水） -->
+      <view class="v2-wallet__range-row">
+        <view
+          v-for="opt in rangeOptions"
+          :key="opt.value"
+          class="v2-wallet__range"
+          :class="{ 'v2-wallet__range--active': rangeFilter === opt.value }"
+          @tap="onRangeChange(opt.value)"
+        >{{ opt.label }}</view>
+      </view>
       <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.wallet.ledgerLoading') }}</text></view>
       <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadLedger" />
       <view v-else-if="state === 'empty'" class="feige-phase">
@@ -57,7 +91,7 @@
         <text class="feige-empty__title">{{ t('mini.wallet.ledgerEmpty') }}</text>
       </view>
       <template v-else>
-        <view v-for="entry in ledger" :key="entry.entryId" class="v2-wallet__ledger-row">
+        <view v-for="entry in displayedLedger" :key="entry.entryId" class="v2-wallet__ledger-row">
           <view class="v2-wallet__ledger-main">
             <text class="v2-wallet__ledger-cat">{{ categoryLabel(entry.category) }}</text>
             <text class="v2-wallet__ledger-time">{{ formatDateTime(entry.occurredAt) }}</text>
@@ -85,7 +119,7 @@ import { useFontScale } from '../../shared/theme'
  * 充值调 topUp——渠道未配置（503 CAPABILITY_NOT_CONFIGURED）时如实提示
  * "支付渠道未开通"（对应 Runbook：填入商户凭据后此入口即通）；成功后刷新余额与账单。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { getWallet, ledgerPager, topUp, type LedgerEntry, type WalletAccount } from '../../services/api/money'
 import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
@@ -114,6 +148,33 @@ const loadingMore = ref(false)
 const moreError = ref('')
 const exhausted = ref(false)
 let pager: ReturnType<typeof ledgerPager> | null = null
+
+// 账单筛选：分类只暴露服务端可下推的类别（其余在分录上落 SETTLEMENT/REVERSAL，服务端刻意 503）
+const categoryFilter = ref<'' | 'TOP_UP' | 'PAYMENT' | 'REFUND' | 'ADJUSTMENT'>('')
+const rangeFilter = ref<'' | '7d' | '30d'>('')
+const categoryOptions = computed(() => [
+  { value: '' as const, label: t('mini.wallet.filter.all') },
+  { value: 'TOP_UP' as const, label: t('mini.wallet.category.TOP_UP') },
+  { value: 'PAYMENT' as const, label: t('mini.wallet.category.PAYMENT') },
+  { value: 'REFUND' as const, label: t('mini.wallet.category.REFUND') },
+  { value: 'ADJUSTMENT' as const, label: t('mini.wallet.category.ADJUSTMENT') },
+])
+const rangeOptions = computed(() => [
+  { value: '' as const, label: t('mini.wallet.range.all') },
+  { value: '7d' as const, label: t('mini.wallet.range.7d') },
+  { value: '30d' as const, label: t('mini.wallet.range.30d') },
+])
+
+/** 时间窗口前端过滤：流水按时间倒序，隐藏早于窗口起点的条目。 */
+const RANGE_MS: Record<string, number> = { '7d': 7 * 86_400_000, '30d': 30 * 86_400_000 }
+const displayedLedger = computed(() => {
+  const cutoff = rangeFilter.value ? Date.now() - RANGE_MS[rangeFilter.value] : null
+  if (cutoff === null) return ledger.value
+  return ledger.value.filter((entry) => {
+    const at = Date.parse(entry.occurredAt)
+    return Number.isFinite(at) && at >= cutoff
+  })
+})
 
 /** 账单分类 → i18n 键（未登记分类原样展示，不替服务端编分类）。 */
 const CATEGORY_KEY: Record<string, string> = {
@@ -150,7 +211,7 @@ async function loadWallet(): Promise<void> {
 
 async function loadLedger(): Promise<void> {
   state.value = 'loading'; moreError.value = ''; exhausted.value = false
-  pager = ledgerPager({ limit: 20 })
+  pager = ledgerPager({ limit: 20, ...(categoryFilter.value ? { category: categoryFilter.value } : {}) })
   try {
     const page = await pager.next()
     ledger.value = page?.items ?? []
@@ -159,6 +220,24 @@ async function loadLedger(): Promise<void> {
   } catch (cause) {
     errorText.value = errorTextOf(cause); errorKind.value = describeKind(cause); state.value = 'error'
   }
+}
+
+function onCategoryChange(value: '' | 'TOP_UP' | 'PAYMENT' | 'REFUND' | 'ADJUSTMENT'): void {
+  if (categoryFilter.value === value) return
+  categoryFilter.value = value
+  void loadLedger()
+}
+
+function onRangeChange(value: '' | '7d' | '30d'): void {
+  rangeFilter.value = value
+}
+
+function goWithdraw(): void {
+  Taro.navigateTo({ url: '/v2/pages-trade/wallet-withdraw/index' }).catch(() => undefined)
+}
+
+function goWithdrawals(): void {
+  Taro.navigateTo({ url: '/v2/pages-trade/withdrawals/index' }).catch(() => undefined)
 }
 
 function describeKind(cause: unknown): PageErrorKind {
@@ -279,7 +358,12 @@ onMounted(() => {
   background: var(--feige-surface-muted);
   border-radius: var(--feige-radius-lg);
   display: flex; flex-direction: column; gap: 8rpx;
+  /* 预留加载/已开户等高：避免 .feige-phase 120rpx 上下撑高后数据到达时卡片塌缩 */
+  min-height: 280rpx; justify-content: center;
+  box-sizing: border-box;
 }
+/* 卡内加载态复用全局 .feige-phase（自带 120rpx 上下 padding），在余额卡里收紧成居中 spinner */
+.v2-wallet__balance .feige-phase { padding: 0; }
 .v2-wallet__balance-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .v2-wallet__balance-value {
   font-size: calc(88rpx * var(--feige-font-scale, 1)); font-weight: 700; line-height: 1.1;
@@ -308,6 +392,32 @@ onMounted(() => {
 }
 .v2-wallet__topup-hint { display: block; margin: 14rpx 8rpx 0; font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-wallet__topup-hint--error { color: var(--feige-danger); }
+
+/* 提现/记录次级操作：余额卡下方两个等宽入口 */
+.v2-wallet__actions { display: flex; gap: 16rpx; margin-top: 24rpx; }
+.v2-wallet__action {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 10rpx;
+  height: 76rpx; background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg);
+}
+.v2-wallet__action-icon { width: 32rpx; height: 32rpx; }
+.v2-wallet__action-label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+
+/* 账单分类标签：横向滚动胶囊 */
+.v2-wallet__filters { margin-top: 18rpx; white-space: nowrap; }
+.v2-wallet__filter-row { display: inline-flex; gap: 12rpx; padding: 4rpx 0; }
+.v2-wallet__filter {
+  padding: 8rpx 24rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
+}
+.v2-wallet__filter--active { background: var(--feige-cta); color: #fff; font-weight: 600; }
+.v2-wallet__range-row { display: flex; gap: 12rpx; margin-top: 12rpx; }
+.v2-wallet__range {
+  padding: 6rpx 20rpx; border-radius: var(--feige-radius-full);
+  background: transparent; color: var(--feige-text-tertiary);
+  font-size: calc(22rpx * var(--feige-font-scale, 1));
+}
+.v2-wallet__range--active { color: var(--feige-cta); font-weight: 600; }
 
 /* 账单：通栏列表，发丝线分隔，无卡片容器无阴影 */
 .v2-wallet__ledger { margin-top: 28rpx; }

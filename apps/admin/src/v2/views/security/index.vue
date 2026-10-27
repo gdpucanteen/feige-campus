@@ -221,8 +221,8 @@
         </div>
       </template>
 
-      <div v-if="sessions.phase.value === 'loading'" class="v2-security__phase">{{ t('admin.v2.common.loading') }}</div>
-      <div v-else-if="sessions.phase.value === 'error'" class="v2-security__phase v2-security__phase--error">
+      <div v-if="sessions.phase.value === 'loading' && sessions.loaded.value.length === 0" class="v2-security__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="sessions.phase.value === 'error' && sessions.loaded.value.length === 0" class="v2-security__phase v2-security__phase--error">
         <p>{{ sessions.errorText.value }}</p>
         <el-button @click="sessions.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>

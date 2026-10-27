@@ -28,6 +28,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     useDidShow: vi.fn(),
     useDidHide: vi.fn(),
     useUnload: vi.fn(),
+    useShareAppMessage: vi.fn(),
   },
   trade: {
     TRADE_PATHS: {
@@ -57,7 +58,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: taro.useDidShow, useDidHide: taro.useDidHide, useUnload: taro.useUnload }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: taro.useDidShow, useDidHide: taro.useDidHide, useUnload: taro.useUnload, useShareAppMessage: taro.useShareAppMessage }))
 vi.mock('../../services/api/trade', () => trade)
 vi.mock('../../services/api/media', () => mediaApi)
 
@@ -1249,6 +1250,22 @@ describe('v2 跑腿订单页 · ?id= 详情（GET /errand/orders/{id}）', () =>
     const notFound = await mountPage()
     expect((notFound.vm as unknown as ErrandVm).state).toBe('empty')
     notFound.unmount()
+  })
+
+  it('微信转发卡片：详情视图带服务类型+悬赏金额与单号路径；列表视图回落页根', async () => {
+    // 列表视图（无 ?id=）：order 未加载，回落跑腿订单页
+    const list = await mountPage()
+    const buildList = taro.useShareAppMessage.mock.calls.at(-1)![0] as () => { title: string; path: string }
+    expect(buildList()).toEqual({ title: '跑腿', path: '/v2/pages-trade/errand-order/index' })
+    list.unmount()
+
+    // 详情视图（?id=eo-2）：代取快递 · 悬赏：¥5.00，路径带单号
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'eo-2', role: 'PUBLISHER' } } })
+    trade.getErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-2', state: 'ACCEPTED' }))
+    const detail = await mountPage()
+    const buildDetail = taro.useShareAppMessage.mock.calls.at(-1)![0] as () => { title: string; path: string }
+    expect(buildDetail()).toEqual({ title: '代取快递 · 悬赏：¥5.00', path: '/v2/pages-trade/errand-order/index?id=eo-2' })
+    detail.unmount()
   })
 
   it('骑手角色详情：接单成功 → 服务端状态回填 + 心跳启动', async () => {

@@ -12,6 +12,7 @@ const { taro, moneyApi } = vi.hoisted(() => ({
     getCurrentInstance: vi.fn(),
     navigateBack: vi.fn(() => Promise.resolve()),
     switchTab: vi.fn(() => Promise.resolve()),
+    navigateTo: vi.fn(() => Promise.resolve()),
     requestPayment: vi.fn(() => Promise.resolve()),
     showToast: vi.fn(),
     useReachBottom: vi.fn(),
@@ -532,6 +533,54 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
       expect.anything(),
     )
     expect(wrapper.find('.v2-wallet__topup-hint').text()).toContain('已创建充值单')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 钱包页 · 提现入口与账单筛选（2026-10-28）', () => {
+  it('提现/记录入口分别 navigateTo 到对应页', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { goWithdraw: () => void; goWithdrawals: () => void }
+    vm.goWithdraw()
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/wallet-withdraw/index' })
+    vm.goWithdrawals()
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/withdrawals/index' })
+    wrapper.unmount()
+  })
+
+  it('分类切换：用 category 重建 pager（服务端下推），同分类不重复拉取', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      categoryFilter: string
+      onCategoryChange: (v: 'TOP_UP' | 'PAYMENT' | 'REFUND' | 'ADJUSTMENT' | '') => void
+    }
+    const before = moneyApi.ledgerPager.mock.calls.length
+    vm.onCategoryChange('REFUND')
+    await flushPromises()
+    expect(vm.categoryFilter).toBe('REFUND')
+    expect(moneyApi.ledgerPager.mock.calls.length).toBe(before + 1)
+    expect(moneyApi.ledgerPager).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'REFUND' }))
+    wrapper.unmount()
+  })
+
+  it('时间范围切换只改前端 cutoff，不重建 pager；展示列表被窗口过滤', async () => {
+    const old = new Date(Date.now() - 40 * 86_400_000).toISOString()
+    const recent = new Date().toISOString()
+    moneyApi.ledgerPager.mockReturnValue(makePager([{
+      items: [
+        ledgerEntry('le-old', { occurredAt: old, category: 'TOP_UP' }),
+        ledgerEntry('le-new', { occurredAt: recent, category: 'PAYMENT' }),
+      ],
+      hasMore: false,
+    }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { rangeFilter: string; onRangeChange: (v: '7d' | '30d' | '') => void; displayedLedger: unknown[] }
+    expect(vm.displayedLedger).toHaveLength(2)
+    vm.onRangeChange('30d')
+    await flushPromises()
+    expect(vm.rangeFilter).toBe('30d')
+    // 40 天前的旧条目被窗口隐藏，只留近 30 天内的新条目
+    expect(vm.displayedLedger).toHaveLength(1)
     wrapper.unmount()
   })
 })

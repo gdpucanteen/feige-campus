@@ -1,0 +1,125 @@
+/**
+ * V2 提现申请表单用例（2026-10-28）：余额渲染、金额校验（>0 / ≥1元 / ≤可用）、
+ * 全部提现、二次确认后提交；出款轨道未接通（503）时如实展示 channelNotOpen，绝不伪装成功。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { V2ApiError } from '../../services/api/client'
+
+const { taro, moneyApi } = vi.hoisted(() => ({
+  taro: {
+    navigateBack: vi.fn(() => Promise.resolve()),
+    navigateTo: vi.fn(() => Promise.resolve()),
+    showModal: vi.fn(() => Promise.resolve({ confirm: true, cancel: false })),
+    showToast: vi.fn(),
+  },
+  moneyApi: {
+    getWallet: vi.fn(),
+    createWithdrawal: vi.fn(),
+  },
+}))
+
+vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('../../services/api/money', () => moneyApi)
+
+function wallet(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    accountId: 'wal-1', availableAmountMinor: 12500, frozenAmountMinor: 0, currency: 'CNY', updatedAt: '2026-10-28T00:00:00Z',
+    ...overrides,
+  }
+}
+
+async function mountPage(): Promise<VueWrapper<unknown>> {
+  const mod = await import('./index.vue')
+  const wrapper = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  moneyApi.getWallet.mockResolvedValue(wallet())
+})
+
+describe('v2 提现申请表单', () => {
+  it('渲染可用余额', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('¥125.00')
+    wrapper.unmount()
+  })
+
+  it('未开户：余额区显示空态文案', async () => {
+    moneyApi.getWallet.mockRejectedValue(Object.assign(new Error('no wallet'), { httpStatus: 404 }))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('尚未开通钱包')
+    wrapper.unmount()
+  })
+
+  it('金额非法 / 低于 1 元 / 超过可用余额：不发请求，提示原因', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { yuan: string; onSubmit: () => Promise<void>; hint: string; hintError: boolean; canSubmit: boolean }
+
+    vm.yuan = '1.005'
+    await vm.onSubmit()
+    expect(moneyApi.createWithdrawal).not.toHaveBeenCalled()
+    expect(vm.hint).toContain('金额格式')
+    expect(vm.hintError).toBe(true)
+
+    vm.yuan = '0.5'
+    await vm.onSubmit()
+    expect(vm.hint).toContain('最低 1 元')
+
+    vm.yuan = '999'
+    await vm.onSubmit()
+    expect(vm.hint).toContain('不能超过可用余额')
+    wrapper.unmount()
+  })
+
+  it('全部提现：按可用余额回填', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { fillAll: () => void; yuan: string }
+    vm.fillAll()
+    expect(vm.yuan).toBe('125.00')
+    wrapper.unmount()
+  })
+
+  it('二次确认被取消：不发请求', async () => {
+    vi.mocked(taro.showModal).mockResolvedValueOnce({ confirm: false, cancel: true })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { yuan: string; onSubmit: () => Promise<void> }
+    vm.yuan = '10'
+    await vm.onSubmit()
+    await flushPromises()
+    expect(moneyApi.createWithdrawal).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('出款轨道未接通（503）：如实展示 channelNotOpen，绝不伪装成功', async () => {
+    moneyApi.createWithdrawal.mockRejectedValue(new V2ApiError({
+      code: 'CAPABILITY_NOT_CONFIGURED', number: 10008, httpStatus: 503,
+      message: '自助提现出款轨道未接通', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { yuan: string; onSubmit: () => Promise<void>; hint: string; hintError: boolean }
+    vm.yuan = '10'
+    await vm.onSubmit()
+    await flushPromises()
+    expect(moneyApi.createWithdrawal).toHaveBeenCalledWith({ amountMinor: 1000, currency: 'CNY' }, expect.anything())
+    expect(vm.hint).toContain('出款渠道未接通')
+    expect(vm.hintError).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('提交成功：弹成功回执并刷新余额', async () => {
+    moneyApi.createWithdrawal.mockResolvedValue({ id: 'wd-1', amountMinor: 1000, currency: 'CNY', status: 'REQUESTED', createdAt: '2026-10-28T00:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { yuan: string; onSubmit: () => Promise<void> }
+    vm.yuan = '10'
+    await vm.onSubmit()
+    await flushPromises()
+    expect(moneyApi.createWithdrawal).toHaveBeenCalledTimes(1)
+    expect(moneyApi.getWallet.mock.calls.length).toBeGreaterThanOrEqual(2)
+    wrapper.unmount()
+  })
+})

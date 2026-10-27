@@ -20,7 +20,7 @@
       <p v-if="STATE_NOTICE" class="v2-audit__note v2-audit__note--warn">{{ STATE_NOTICE }}</p>
       <p class="v2-audit__note">{{ FILTER_NOTICE }}</p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-audit__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-audit__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-audit__phase v2-audit__phase--error">
         <p>{{ list.errorText.value }}</p>
         <el-button @click="runQuery()">{{ t('admin.v2.common.retry') }}</el-button>

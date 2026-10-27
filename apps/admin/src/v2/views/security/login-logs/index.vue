@@ -39,7 +39,7 @@
       <p class="v2-login-logs__note">{{ t('admin.v2.security.loginLogs.note') }}</p>
 
       <div
-        v-if="list.phase.value === 'loading'"
+        v-if="list.phase.value === 'loading' && list.loaded.value.length === 0"
         class="v2-login-logs__phase"
       >{{ t('admin.v2.common.loading') }}</div>
       <div

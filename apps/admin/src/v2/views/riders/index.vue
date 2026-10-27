@@ -34,7 +34,7 @@
         :title="t('admin.v2.riders.note')"
       />
 
-      <div v-if="list.phase.value === 'loading'" class="v2-riders__phase">
+      <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-riders__phase">
         {{ t('admin.v2.common.loading') }}
       </div>
       <div v-else-if="list.phase.value === 'error'" class="v2-riders__phase v2-riders__phase--error">

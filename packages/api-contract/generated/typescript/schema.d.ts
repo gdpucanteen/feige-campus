@@ -4212,7 +4212,11 @@ export interface paths {
         /** 提现单列表 */
         get: operations["listWithdrawals"];
         put?: never;
-        post?: never;
+        /**
+         * 发起提现申请
+         * @description 提交提现申请：服务端校验可用余额后冻结资金并登记 PENDING 结算单。 当前未接通真实出款轨道（无持久化收款目标与生产出款调用方），因此本路由**在冻结前** 一律 503 CAPABILITY_NOT_CONFIGURED——绝不产生会无限期挂起的冻结余额； 接通出款渠道后，本路由才会落 PENDING 单并由管理端裁决（complete/reject）。 幂等键缺失是 400；余额不足是 409 WITHDRAW_INSUFFICIENT_BALANCE。
+         */
+        post: operations["requestWithdrawal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10809,6 +10813,12 @@ export interface components {
             settledAt?: components["schemas"]["DateTimeRfc3339"];
             createdAt: components["schemas"]["DateTimeRfc3339"];
             updatedAt?: components["schemas"]["DateTimeRfc3339"];
+        };
+        /** @description 提现申请入参；不采集收款账户——收款目标由学校部署配置/后台登记，客户端不代填 */
+        WithdrawalCreateRequest: {
+            /** @description 提现金额（分）；最小 1 元，最大可用余额由服务端裁决 */
+            amountMinor: components["schemas"]["MoneyMinor"];
+            currency: components["schemas"]["CurrencyCode"];
         };
         WithdrawalOrder: {
             id: components["schemas"]["UuidV7"];
@@ -21672,6 +21682,49 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    requestWithdrawal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithdrawalCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理的提现单（接通出款轨道后返回；当前始终 503） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithdrawalOrder"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getWithdrawal: {

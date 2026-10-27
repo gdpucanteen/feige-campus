@@ -1333,18 +1333,36 @@ async function load(options?: { silent?: boolean; fresh?: boolean; keepList?: bo
     refreshing.value = keepList
     errorText.value = ''
   }
-  moreError.value = ''
-  exhausted.value = false
-  pager = feedPager({ tab: activeTab.value, limit: 10 }, fresh ? { skipCache: true } : undefined)
+  // 静默刷新时列表已翻过页：首屏结果只做"按 id 合并"，不换 pager、不改游标，
+  // 否则用户从详情返回后已加载的尾部整段消失、滚动位置被夹到新列表底部。
+  const merging = silent && items.value.length > 0
+  if (!merging) {
+    moreError.value = ''
+    exhausted.value = false
+    pager = feedPager({ tab: activeTab.value, limit: 10 }, fresh ? { skipCache: true } : undefined)
+  }
+  const requestPager = merging ? feedPager({ tab: activeTab.value, limit: 10 }, fresh ? { skipCache: true } : undefined) : pager!
   try {
-    const page = await pager.next()
+    const page = await requestPager.next()
     if (generation !== loadGeneration) return
     hiddenIds.value = loadHiddenContentIds()
-    items.value = (page?.items ?? []).filter((entry) => !hiddenIds.value.has(entry.id))
-    exhausted.value = !page?.hasMore
-    state.value = items.value.length ? 'success' : 'empty'
+    const fetched = (page?.items ?? []).filter((entry) => !hiddenIds.value.has(entry.id))
+    if (merging) {
+      const known = new Set(items.value.map((entry) => entry.id))
+      const freshById = new Map(fetched.map((entry) => [entry.id, entry]))
+      items.value = [
+        ...fetched.filter((entry) => !known.has(entry.id)),
+        ...items.value.map((entry) => freshById.get(entry.id) ?? entry),
+      ]
+      state.value = 'success'
+      void resolveCovers(items.value)
+    } else {
+      items.value = fetched
+      exhausted.value = !page?.hasMore
+      state.value = items.value.length ? 'success' : 'empty'
+      void resolveCovers(items.value)
+    }
     refreshing.value = false
-    void resolveCovers(items.value)
     // 首屏落定：此刻列表已渲染、页高到位，挂起的待还位置能还到正确偏移（F1-6 跨实例）。
     settleScrollRestore()
   } catch (cause) {

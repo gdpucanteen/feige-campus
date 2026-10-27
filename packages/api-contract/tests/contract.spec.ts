@@ -240,7 +240,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/payments/{id}': ['get'],
   '/api/v2/payments/{id}/refund': ['post'],
   '/api/v2/refunds/{id}': ['get'],
-  '/api/v2/withdrawals': ['get'],
+  '/api/v2/withdrawals': ['get', 'post'],
   '/api/v2/withdrawals/{id}': ['get'],
   '/api/v2/callbacks/wechat/pay': ['post'],
   '/api/v2/callbacks/tianque/pay': ['post'],
@@ -849,7 +849,8 @@ describe('V2 路由表', () => {
     // 2026-10-25 并行线新增路由同步：+6（DM 会话搜索 GET、私信转发 POST、二手下架 POST、
     // 费用快照 GET、通知渠道 GET、通知渠道按 kind PUT），346 → 352；再补 1 条并行新增
     // 记录后为 353（openapi 与路由表逐条一致由本文件上方双向断言保证）。
-    expect(TABLE_OPERATIONS.length).toBe(381)
+    // 2026-10-28 用户提现申请：+1 POST /withdrawals（fail-closed 503），381 → 382。
+    expect(TABLE_OPERATIONS.length).toBe(382)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1012,7 +1013,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-24 话题治理：+1 AdminTopicUpdateRequest（PATCH /admin/topics/{id} 改名），134 → 135。
     // 2026-10-25 并行线新增带请求体操作：+3（私信转发 POST、二手下架 POST、通知渠道按 kind PUT），
     // 135 → 138；再补早前并行新增 3 条（含 DM 搜索/费用快照之外的在途登记）为 141 → 144。
-    expect(requestBodies.length).toBe(149)
+    // 2026-10-28 用户提现申请 POST /withdrawals（WithdrawalCreateRequest）+1，149 → 150。
+    expect(requestBodies.length).toBe(150)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -1189,7 +1191,9 @@ describe('写操作幂等键', () => {
     //   UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS），175 → 176。
     // 2026-10-25 并行线新增写操作：+3（私信转发、二手下架、通知渠道按 kind 更新），176 → 179；
     // 再补早前并行新增 7 条为 186 → 189。
-    expect(TABLE_WRITE_COUNT).toBe(207)
+    // 2026-10-28 用户提现申请：+1 POST /withdrawals（WithdrawalCreateRequest，强制 Idempotency-Key；
+    //   当前 fail-closed 503，未接通出款轨道），207 → 208。
+    expect(TABLE_WRITE_COUNT).toBe(208)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1235,10 +1239,14 @@ describe('写操作幂等键', () => {
 // ==================== (vii) 错误信封 ====================
 
 describe('错误协议', () => {
-  it('提现路由只暴露已实现的查询能力', () => {
+  it('提现路由暴露查询与 fail-closed 申请口', () => {
     const pathItem = (doc.paths as Json)['/api/v2/withdrawals'] as Json
     expect(pathItem.get).toBeDefined()
-    expect(pathItem.post).toBeUndefined()
+    // 申请口存在但当前 fail-closed：未接通出款轨道时一律 503，不产生挂起冻结。
+    expect(pathItem.post).toBeDefined()
+    const post = pathItem.post as Json
+    expect(post.operationId).toBe('requestWithdrawal')
+    expect((post.responses as Record<string, unknown>)['503']).toBeDefined()
   })
 
   it('$Error 与 ApiErrorEnvelope 字段一比一', () => {

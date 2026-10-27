@@ -170,6 +170,15 @@ public final class PaymentChannelConfigManagerImpl implements PaymentChannelConf
                 : channel == PaymentChannel.WECHAT_FALLBACK ? PaymentChannel.WECHAT : channel);
     }
 
+    @Override
+    public RuntimeChannelRegistry.RegisteredChannel runtimeChannelOf(PaymentChannel channel) {
+        if (channel == null) {
+            return null;
+        }
+        return registry.channelOf(channel == PaymentChannel.WECHAT_FALLBACK
+                ? PaymentChannel.WECHAT : channel).orElse(null);
+    }
+
     // ------------------------------------------------------------------ 状态
 
     @Override

@@ -67,6 +67,10 @@ export default defineAppConfig({
         'membership/index',
         // 钱包页（2026-10-06）：余额 + 充值 + 账单流水
         'wallet/index',
+        // 提现申请（2026-10-28）：余额卡入口；当前出款轨道未接通，服务端 fail-closed 503
+        'wallet-withdraw/index',
+        // 提现记录（2026-10-28）：我的提现单游标列表 + 状态/驳回原因
+        'withdrawals/index',
         // 地址簿（2026-10-09，V70）：跑腿取送/二手自取共用的常用地址管理页
         'address-book/index',
         // 2026-10-09 主包瘦身移入：通知中心 / 校园公告·活动 / 我的收藏（均非 tab 页）

@@ -728,4 +728,21 @@ describe('v2 私聊会话页 · Threads 对齐补充', () => {
     expect(rows[1]!.classes()).toContain('v2-chat__bubble-row--enter')
     wrapper.unmount()
   })
+
+  it('搜索高亮先转义正文：对方消息里的标签不会变成 DOM', async () => {
+    contentApi.dmMessagesPager.mockReturnValue(makePager([{ items: [message('m-1', 'u-peer', '在吗')], hasMore: false }]))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      searchKeyword: string
+      highlightKeyword: (body: string) => string
+    }
+    vm.searchKeyword = 'img'
+    const html = vm.highlightKeyword('<img src=x onerror="alert(1)"> hello img')
+    expect(html).toContain('&lt;')
+    expect(html).not.toContain('<img')
+    expect(html).toContain('onerror=&quot;alert(1)&quot;')
+    expect(html).toContain('<span')
+    wrapper.unmount()
+  })
 })

@@ -15,8 +15,8 @@
         :title="t('admin.v2.notificationChannels.notice')"
       />
 
-      <div v-if="list.phase.value === 'loading'" class="v2-notification-channels__phase">{{ t('admin.v2.common.loading') }}</div>
-      <div v-else-if="list.phase.value === 'error'" class="v2-notification-channels__phase v2-notification-channels__phase--error">
+      <div v-if="list.phase.value === 'loading' && list.rows.value.length === 0" class="v2-notification-channels__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="list.phase.value === 'error' && list.rows.value.length === 0" class="v2-notification-channels__phase v2-notification-channels__phase--error">
         <p>{{ list.errorText.value }}</p>
         <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>

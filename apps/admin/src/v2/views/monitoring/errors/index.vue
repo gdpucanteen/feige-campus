@@ -16,7 +16,7 @@
         </div>
       </template>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-client-errors__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-client-errors__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-client-errors__phase v2-client-errors__phase--error">
         <p>{{ list.errorText.value }}</p>
         <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>

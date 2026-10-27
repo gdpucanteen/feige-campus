@@ -977,7 +977,7 @@ import { requestSubscribe } from '../../shared/subscribe'
  *  - 动作可操作性全部来自服务端返回的订单状态（state/escrowReleased/refundId），客户端不做本地裁决。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
-import Taro from '@tarojs/taro'
+import Taro, { useShareAppMessage } from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { dedupeToast } from '../../shared/toast'
 import { V2ApiError } from '../../services/api/client'
@@ -1176,6 +1176,25 @@ const pickupAddress = ref('')
 const remark = ref('')
 /** 地址簿选择器（V70）：自取地点支持从常用地址带入，选中即触达 lastUsedAt（组件内处理）。 */
 const addressPickerVisible = ref(false)
+
+/**
+ * 微信转发卡片（二手商品详情视图）：卡片标题=商品标题，落地路径=listingId 直达；
+ * 列表/订单视图未进入商品详情时回落到闲置市场页根路径。
+ *
+ * 分享图不带：商品图走 /media/{id}/download-url 现签短时效签名 URL（分钟级 TTL，
+ * 且需登录态换签），不是长期公开 URL——写进 imageUrl 会在接收方打开卡片时失效，
+ * 由平台用默认页面截图兜底（与 feed/content-detail 转发同一口径，lowcode 页注释同判）。
+ */
+useShareAppMessage?.(() => {
+  const listing = viewingListing.value
+  if (!listing) {
+    return { title: t('mini.tpl.secondhand-market'), path: '/v2/pages-trade/secondhand-order/index' }
+  }
+  return {
+    title: (listing.title || t('mini.tpl.secondhand-market')).slice(0, 40),
+    path: `/v2/pages-trade/secondhand-order/index?listingId=${listing.id}`,
+  }
+})
 
 function onAddressPicked(entry: AddressBookEntry): void {
   pickupAddress.value = (entry.doorDetail
@@ -3310,7 +3329,8 @@ Taro.useReachBottom(() => {
     font-variant-numeric: tabular-nums;
   }
   &__gallery--ph {
-    height: 400rpx; display: flex; align-items: center; justify-content: center;
+    /* 与 __gallery-swiper 同高：短时效图集 URL 异步就绪前占位，避免 400→640rpx 布局位移 */
+    height: 640rpx; display: flex; align-items: center; justify-content: center;
     background: var(--feige-surface-muted);
   }
   &__listing-body { padding: 26rpx 28rpx 30rpx; display: flex; flex-direction: column; gap: 16rpx; }

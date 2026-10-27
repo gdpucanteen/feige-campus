@@ -13,10 +13,18 @@ import com.feige.v2.money.application.WalletApplicationService;
 import com.feige.v2.money.domain.settlement.SettlementRecord;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -34,10 +42,10 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>{@code WithdrawalOrder.channel}：结算记录里没有列；读取历史结算单时不虚构渠道。</li>
  *   <li>{@code feeAmountMinor} / {@code netAmountMinor}：手续费与到账净额没有事实来源
  *       （结算命令只有一个金额），省略——填 0 会让用户以为"免手续费、全额到账"；</li>
- *   <li>{@code reviewNote} / {@code reviewerId}：提现申请阶段没有审核人与审核意见。
- *       特别注意结算记录的 {@code operatorId} 是<b>申请人</b>（{@code settled()} 不会改写它），
- *       把它当 {@code reviewerId} 回显是凭空造一个审核事实，因此省略；
- *       聚合里的 {@code failureReason} 在契约里没有落点，同样只能省略。</li>
+ *   <li>{@code reviewNote}：仅当单被驳回/红冲时，把聚合上真实存在的 {@code failureReason}
+ *       回显为审核意见；申请阶段没有审核意见时该字段省略（non_null）。
+ *       {@code reviewerId} 仍省略：结算记录的 {@code operatorId} 是<b>申请人</b>
+ *       （{@code settled()} 不会改写它），把它当 {@code reviewerId} 回显是凭空造一个审核事实。</li>
  * </ul>
  *
  * <p><b>状态词汇差</b>：领域结算状态是 {@code PENDING/SETTLED/FAILED/REVERSED}，契约
@@ -89,8 +97,37 @@ public class V2WithdrawalController {
         return viewOf(wallets.findWithdrawalForOwner(actor.tenantId(), actor.actorId(), requireId(id)));
     }
 
+    /**
+     * 发起提现申请（契约 {@code POST /api/v2/withdrawals}）。
+     *
+     * <p><b>fail-closed</b>：当前没有真实出款轨道（无持久化收款目标、无生产出款调用方），
+     * 一旦调用 {@code requestWithdrawal} 就会把可用余额冻结成 FROZEN 却永远无法出款/解回。
+     * 因此本路由在<b>任何写之前</b>校验幂等键与金额，然后抛 503
+     * {@code CAPABILITY_NOT_CONFIGURED}——绝不产生挂起冻结。接通出款渠道后，把此处替换为
+     * {@code wallets.requestWithdrawal(...) } 调用即可，请求/响应形状不变。
+     *
+     * <p>守卫顺序：401 → 400（缺 Idempotency-Key / 金额非法）→ 503（出款轨道未装配）。
+     */
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public WithdrawalView requestWithdrawal(@RequestBody @Valid WithdrawalCreateRequest body,
+                                            HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request, "提现申请");
+        // 不读余额、不开户、不冻结：直接拒绝，免得留下永远出不了款的挂起单。
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                "自助提现出款轨道未接通：当前未配置收款账户与出款渠道，请联系管理员在后台登记并人工处理提现");
+    }
+
     public enum WithdrawalStatus {
         REQUESTED, PAID, FAILED
+    }
+
+    // ------------------------------------------------------------------ 契约形状（请求）
+
+    /** 契约 {@code WithdrawalCreateRequest}；未声明字段由 fail-on-unknown-properties 拒成 400。 */
+    public record WithdrawalCreateRequest(@NotNull @Min(value = 100, message = "提现金额至少 1 元") Long amountMinor,
+                                          @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency) {
     }
 
     // ------------------------------------------------------------------ 契约形状（响应）
@@ -101,14 +138,14 @@ public class V2WithdrawalController {
 
     /** 契约 {@code WithdrawalOrder}；领域没有的字段见类注释。 */
     public record WithdrawalView(String id, Long amountMinor, String currency, String status, Instant paidAt,
-                                 Instant createdAt) {
+                                 Instant createdAt, String reviewNote) {
     }
 
     // ------------------------------------------------------------------ 映射
 
     static WithdrawalView viewOf(SettlementRecord record) {
         return new WithdrawalView(record.settlementId().value(), record.amount().minor(), record.amount().currency(),
-                statusOf(record.state()), record.settledAt(), record.requestedAt());
+                statusOf(record.state()), record.settledAt(), record.requestedAt(), record.failureReason());
     }
 
     /** 领域结算状态 → 契约提现状态（词汇差见类注释）。 */
@@ -131,6 +168,13 @@ public class V2WithdrawalController {
             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
         }
         return PublicId.parse(raw);
+    }
+
+    /** 契约把 {@code Idempotency-Key} 标为 required：缺头是 400，不能放进领域后炸成不可定位的 500。 */
+    private static void requireIdempotencyKey(HttpServletRequest request, String what) {
+        if (V2Requests.idempotencyKey(request) == null) {
+            throw ErrorCode.VALIDATION_FAILED.of(what + "必须携带 Idempotency-Key 头");
+        }
     }
 
     private static String blankToNull(String raw) {

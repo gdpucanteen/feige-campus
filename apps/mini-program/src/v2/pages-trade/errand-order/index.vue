@@ -296,7 +296,7 @@ import { requestSubscribe } from '../../shared/subscribe'
  *  - 角色与动作可操作性全部来自服务端返回的订单状态（state），客户端不做本地裁决。
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import Taro, { useDidHide, useDidShow, useUnload } from '@tarojs/taro'
+import Taro, { useDidHide, useDidShow, useUnload, useShareAppMessage } from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
@@ -442,6 +442,27 @@ const riderGateReasons = ref<string[]>([])
 
 // 详情模式（?id=）：GET /errand/orders/{id} 单订单聚合视图
 const order = ref<ErrandOrder | null>(null)
+
+/**
+ * 微信转发卡片（跑腿单详情视图）：卡片标题=服务类型 + 悬赏金额，落地路径=单号直达；
+ * 列表视图未进入详情时回落到跑腿订单页根路径。
+ *
+ * 分享图不带：媒体只有 /media/{id}/download-url 现签短时效签名 URL（分钟级 TTL、需登录态换签），
+ * 不是长期公开 URL——写进 imageUrl 会在接收方打开卡片时失效，由平台默认截图兜底
+ * （与 feed/content-detail/二手商品转发同一口径）。
+ */
+useShareAppMessage?.(() => {
+  const target = order.value
+  if (!target) {
+    return { title: t('mini.tpl.errand'), path: '/v2/pages-trade/errand-order/index' }
+  }
+  const service = SERVICE_LABELS[target.serviceType ?? ''] ?? t('mini.tpl.errand')
+  const reward = formatMoney(target.rewardAmountMinor, target.currency)
+  return {
+    title: `${service} · ${t('mini.errandOrder.labelReward')}${reward}`.slice(0, 40),
+    path: `/v2/pages-trade/errand-order/index?id=${target.id}`,
+  }
+})
 
 /** 每张卡独立的收货码表单：共享单例会在多张卡之间互相串写输入。 */
 const receiptForms = reactive<Record<string, { code: string }>>({})

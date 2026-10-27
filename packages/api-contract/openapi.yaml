@@ -5025,6 +5025,35 @@ paths:
               schema: { $ref: '#/components/schemas/WithdrawalListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: requestWithdrawal
+      tags: [money]
+      summary: 发起提现申请
+      description: >
+        提交提现申请：服务端校验可用余额后冻结资金并登记 PENDING 结算单。
+        当前未接通真实出款轨道（无持久化收款目标与生产出款调用方），因此本路由**在冻结前**
+        一律 503 CAPABILITY_NOT_CONFIGURED——绝不产生会无限期挂起的冻结余额；
+        接通出款渠道后，本路由才会落 PENDING 单并由管理端裁决（complete/reject）。
+        幂等键缺失是 400；余额不足是 409 WITHDRAW_INSUFFICIENT_BALANCE。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalCreateRequest' }
+      responses:
+        '201':
+          description: 已受理的提现单（接通出款轨道后返回；当前始终 503）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WithdrawalOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v2/withdrawals/{id}:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -12897,6 +12926,14 @@ components:
         settledAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    WithdrawalCreateRequest:
+      type: object
+      required: [amountMinor, currency]
+      additionalProperties: false
+      description: 提现申请入参；不采集收款账户——收款目标由学校部署配置/后台登记，客户端不代填
+      properties:
+        amountMinor: { $ref: '#/components/schemas/MoneyMinor', description: 提现金额（分）；最小 1 元，最大可用余额由服务端裁决 }
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
     WithdrawalOrder:
       type: object
       required: [id, amountMinor, currency, status, createdAt]

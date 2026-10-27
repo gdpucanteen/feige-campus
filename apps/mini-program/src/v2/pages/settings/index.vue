@@ -424,7 +424,7 @@ async function handleDeleteAccount(): Promise<void> {
     content: t('mini.settings.deleteAccountWarn'),
     confirmText: t('mini.settings.deleteAccountContinue'),
     cancelText: t('mini.settings.deleteAccountReconsider'),
-    confirmColor: '#ef4444',
+    confirmColor: '#ed4956',
   }).catch(() => ({ confirm: false, cancel: true } as { confirm: boolean; cancel: boolean }))
   if (!warned.confirm) return
   // 第二步：二次确认（危险操作双闸）
@@ -433,7 +433,7 @@ async function handleDeleteAccount(): Promise<void> {
     content: t('mini.settings.deleteAccountFinalContent'),
     confirmText: t('mini.settings.deleteAccountConfirm'),
     cancelText: t('mini.settings.deleteAccountCancel'),
-    confirmColor: '#ef4444',
+    confirmColor: '#ed4956',
   }).catch(() => ({ confirm: false, cancel: true } as { confirm: boolean; cancel: boolean }))
   if (!confirmed.confirm) return
   deletingAccount.value = true
@@ -500,7 +500,7 @@ async function handleLogout(): Promise<void> {
     get title() { return t('mini.enums.data.sign-out') },
     get content() { return t('mini.enums.data.you-will-need-to-sign-in-again-sign-out') },
     get confirmText() { return t('mini.enums.data.exit') },
-    confirmColor: '#ef4444',
+    confirmColor: '#ed4956',
   }).catch(() => ({ confirm: false, cancel: true } as { confirm: boolean; cancel: boolean }))
   if (!confirmed.confirm) return
   loggingOut.value = true

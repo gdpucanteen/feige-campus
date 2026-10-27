@@ -42,15 +42,15 @@
         {{ t('admin.v2.users.viewScopeNote') }}
       </p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-users__phase">{{ t('admin.v2.common.loading') }}</div>
-      <div v-else-if="list.phase.value === 'error'" class="v2-users__phase v2-users__phase--error">
+      <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-users__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="list.phase.value === 'error' && list.loaded.value.length === 0" class="v2-users__phase v2-users__phase--error">
         <p>{{ list.errorText.value }}</p>
         <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.users.empty')" />
 
       <template v-else>
-        <el-table :data="list.rows.value" class="v2-users__table">
+        <el-table v-loading="list.phase.value === 'loading'" :data="list.rows.value" class="v2-users__table">
           <!-- 头像（2026-10-17）：契约不下发 avatarUrl，按昵称首字渲染色块；后端随治理视图下发 URL 后 :src 自动接管。 -->
           <el-table-column width="64" align="center">
             <template #default="{ row }">

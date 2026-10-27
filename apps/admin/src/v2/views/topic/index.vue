@@ -20,7 +20,7 @@
         </el-form-item>
       </el-form>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-topic-admin__empty">{{ t('admin.v2.common.loading') }}</div>
+      <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-topic-admin__empty">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-topic-admin__empty v2-topic-admin__empty--error">
         <p>{{ list.errorText.value }}</p>
         <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>

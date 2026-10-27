@@ -316,6 +316,16 @@
             "error": {
                 "topupFailed": "Top-up failed, please try again later",
                 "loadMoreFailed": "Failed to load more"
+            },
+            "withdrawCta": "出金",
+            "recordsCta": "出金履歴",
+            "filter": {
+                "all": "すべて"
+            },
+            "range": {
+                "all": "期間指定なし",
+                "7d": "7日間",
+                "30d": "30日間"
             }
         },
         "profile": {
@@ -2169,6 +2179,45 @@
                 "SIGN_IN": "デイリーチェックイン",
                 "ADMIN_ADJUST": "調整"
             }
+        },
+        "withdraw": {
+            "title": "出金",
+            "availableLabel": "出金可能残高",
+            "inputPlaceholder": "出金額を入力（元）",
+            "all": "全額出金",
+            "minNote": "最小出金額は 1 元、利用可能残高が上限です",
+            "reviewNote": "申請後は管理者が審査し、承認後に振り込みます",
+            "arrivalNote": "現在は手動/オフライン振込で、自動出金には未対応です",
+            "cta": "出金を確認",
+            "submitting": "送信中…",
+            "confirmTitle": "出金確認",
+            "confirmContent": "{amount} を出金します。振込方法は管理者登録に準じます。",
+            "confirmOk": "確認",
+            "confirmCancel": "キャンセル",
+            "successTitle": "送信しました",
+            "successMsg": "出金申請 {amount} を送信しました。審査をお待ちください",
+            "goRecords": "出金履歴を見る",
+            "notOpened": "ウォレット未開設。初回チャージ後に出金できます",
+            "error": {
+                "badAmount": "金額の形式が正しくありません：小数点2桁以内・0より大きい金額",
+                "tooSmall": "最小出金額は 1 元です",
+                "exceedsBalance": "出金額は利用可能残高を超えられません",
+                "channelNotOpen": "セルフ出金の振込チャネル未接続。管理者に連絡して受取口座を登録してください",
+                "submitFailed": "出金申請に失敗しました。後でもう一度お試しください"
+            }
+        },
+        "withdrawals": {
+            "title": "出金履歴",
+            "loading": "出金履歴を読み込み中…",
+            "empty": "出金履歴はまだありません",
+            "reapply": "出金を申請する",
+            "status": {
+                "REQUESTED": "審査中",
+                "PAID": "振込済み",
+                "FAILED": "失敗"
+            },
+            "reviewNoteLabel": "却下理由",
+            "paidAt": "{time} に振込"
         }
     }
 }

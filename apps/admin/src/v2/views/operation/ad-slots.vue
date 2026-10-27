@@ -161,7 +161,7 @@ onMounted(() => {
       </el-button>
     </div>
 
-    <div v-if="list.phase.value === 'loading'" class="v2-adslots__phase">
+    <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-adslots__phase">
       {{ t('admin.v2.common.loading') }}
     </div>
     <div v-else-if="list.phase.value === 'error'" class="v2-adslots__phase v2-adslots__phase--error" data-test="ad-slots-error">
