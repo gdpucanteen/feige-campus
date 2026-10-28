@@ -560,12 +560,19 @@ public class V2MoneyConfiguration {
     }
 
     /**
-     * 提现真实出款渠道（F）：缺省是拒绝式实现——每笔出款请求 503，冻结资金保持冻结，不假装打款。
-     * 接入微信商家转账到零钱 / 银行代发后，实现 {@link com.feige.v2.money.port.PayoutGateway} 并用
-     * {@code @Primary} 替换本 Bean（方法体替换指引见 docs/operations/V2-PAYOUT-INTEGRATION.md）。
+     * 提现真实出款渠道（F）：微信网关启用时自动装配 {@link WechatPayoutGateway}（商家转账到
+     * 零钱，复用收单侧商户材料与签名机制）；未启用时保持拒绝式实现——每笔出款 503，
+     * 冻结资金保持冻结，不假装打款（替换指引见 docs/operations/V2-PAYOUT-INTEGRATION.md）。
      */
     @Bean
-    com.feige.v2.money.port.PayoutGateway payoutGateway() {
+    com.feige.v2.money.port.PayoutGateway payoutGateway(
+            org.springframework.beans.factory.ObjectProvider<WechatPayGateway> wechat) {
+        WechatPayGateway wechatGateway = wechat.getIfAvailable();
+        if (wechatGateway != null) {
+            log.info("PayoutGateway 装配微信商家转账到零钱适配器（复用收单侧商户材料）");
+            return new com.feige.v2.infrastructure.channel.WechatPayoutGateway(wechatGateway,
+                    wechatGateway.appId());
+        }
         log.warn("PayoutGateway 使用拒绝式实现：未配置真实出款渠道，提现出款请求一律 CAPABILITY_NOT_CONFIGURED(503)"
                 + "（冻结资金保持冻结，不假装打款）。接入商户/银行转账后替换本 Bean。");
         return new com.feige.v2.money.port.UnconfiguredPayoutGateway();

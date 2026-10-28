@@ -177,7 +177,11 @@ public final class WechatPayGateway implements PaymentGatewayPort {
         };
     }
 
-    @Override
+    /** 供兄弟适配器（提现出款）读取收单侧 appId。 */
+    public String appId() {
+        return appId;
+    }
+
     public boolean supports(PaymentChannel channel) {
         return channel == PaymentChannel.WECHAT || channel == PaymentChannel.WECHAT_FALLBACK;
     }
@@ -245,6 +249,14 @@ public final class WechatPayGateway implements PaymentGatewayPort {
                 "package", "prepay_id=" + prepayId,
                 "signType", "RSA",
                 "paySign", crypto.signClientPayment(appId, timeStamp, nonceStr, prepayId));
+    }
+
+    /**
+     * 通用签名 POST（兄弟适配器如提现出款复用）：商户私钥签 Authorization → POST（5xx/429 预算内重试）
+     * → 平台签名验证 → 解析 JSON。非 2xx / 验签不过按 PAYMENT_GATEWAY_UNAVAILABLE 抛出。
+     */
+    public JsonNode postSignedJson(String path, Map<String, Object> body, String action) {
+        return parse(requireVerifiedBody(postWithRetry(path, body), action), action);
     }
 
     // ------------------------------------------------------------------ 查询
