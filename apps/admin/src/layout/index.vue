@@ -84,21 +84,9 @@
               <Expand v-else />
             </el-icon>
           </button>
-          <span class="header-title">{{ headerTitle }}</span>
-        </div>
-        <div class="header-right">
-          <!-- 暗色/亮色模式切换：auto → dark → light 循环 -->
-          <button
-            class="collapse-btn"
-            :title="themeToggleTitle"
-            @click="appStore.toggleDarkMode()"
-          >
-            <el-icon size="18">
-              <Sunny v-if="appStore.isDark" />
-              <Moon v-else />
-            </el-icon>
-          </button>
-          <!-- 校区切换：列表来自 /admin/campuses（首次打开才拉）；非平台管理员拿不到列表 → 整体隐藏 -->
+          <!-- 校区切换（左上角）：列表来自 /admin/campuses（首次打开才拉）；非平台管理员拿不到列表 → 整体隐藏。
+               V2 铁律：租户上下文只由服务端签发的 access token 决定，切校走 switchSchool 重签后整页 reload，
+               不在请求里带 schoolId（客户端 assertNoTenantField 直接拒绝）。 -->
           <el-dropdown
             v-if="schoolSwitcherVisible"
             trigger="click"
@@ -131,6 +119,20 @@
               </el-dropdown-menu>
             </template>
           </el-dropdown>
+          <span class="header-title">{{ headerTitle }}</span>
+        </div>
+        <div class="header-right">
+          <!-- 暗色/亮色模式切换：auto → dark → light 循环 -->
+          <button
+            class="collapse-btn"
+            :title="themeToggleTitle"
+            @click="appStore.toggleDarkMode()"
+          >
+            <el-icon size="18">
+              <Sunny v-if="appStore.isDark" />
+              <Moon v-else />
+            </el-icon>
+          </button>
           <LanguageSwitcher
             variant="dropdown"
             @change="onLocaleChange"

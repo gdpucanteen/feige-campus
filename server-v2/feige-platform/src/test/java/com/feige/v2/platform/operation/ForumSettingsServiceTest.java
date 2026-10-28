@@ -152,6 +152,31 @@ class ForumSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("feed.recommendMode：默认 ON(1)；0/1/2 合法，越界 400")
+    void feedRecommendModeDomainValidated() {
+        ForumSettingsService service = service(new FakeStore());
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.FEED_RECOMMEND_MODE,
+                        ForumSettingRegistry.FEED_RECOMMEND_MODE_ON);
+
+        // 越界 3 与 -1 一律 400（注册表 int min=0 max=2 自动约束）
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.FEED_RECOMMEND_MODE, 3), 0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.FEED_RECOMMEND_MODE, -1), 0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+
+        // 三档合法保存
+        long v = service.update(Map.of(ForumSettingRegistry.FEED_RECOMMEND_MODE,
+                ForumSettingRegistry.FEED_RECOMMEND_MODE_COLD_START), 0, "新校冷启动", "admin");
+        assertThat(v).isEqualTo(1);
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.FEED_RECOMMEND_MODE,
+                        ForumSettingRegistry.FEED_RECOMMEND_MODE_COLD_START);
+    }
+
+    @Test
     @DisplayName("fail-closed：存储抛异常回落注册表默认，论坛不停摆")
     void storageFailureFallsBackToDefaults() {
         ForumSettingStore broken = new ForumSettingStore() {

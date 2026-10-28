@@ -236,18 +236,23 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
 
     /** 派生状态 → 轴列谓词（与 {@code stateOf} 派生映射互逆）。 */
     private static Condition statePredicate(ListState state) {
+        // stateOf 先看付款轴：退款在途/已退完会压过主流程状态。因此所有主流程档
+        // 都必须排除这两格，否则同一单会同时出现在"已关闭/已发货"和"退款中"两个 Tab。
+        Condition notRefundAxis = PAYMENT_STATE.notIn(PaymentState.REFUND_REQUESTED.name(),
+                PaymentState.REFUNDED_FULL.name());
         return switch (state) {
             case CREATED -> ORDER_STATE.eq(TradeOrderState.CREATED.name());
             case AWAITING_PAYMENT -> ORDER_STATE.eq(TradeOrderState.RESERVED.name());
-            case PAID -> ORDER_STATE.eq(TradeOrderState.PAID.name());
-            case SHIPPED -> ORDER_STATE.eq(TradeOrderState.SHIPPED.name());
+            case PAID -> ORDER_STATE.eq(TradeOrderState.PAID.name()).and(notRefundAxis);
+            case SHIPPED -> ORDER_STATE.eq(TradeOrderState.SHIPPED.name()).and(notRefundAxis);
             case CONFIRMED -> ORDER_STATE.eq(TradeOrderState.COMPLETED.name())
-                    .and(ESCROW_STATE.ne(TradeEscrowState.RELEASED.name()));
+                    .and(ESCROW_STATE.ne(TradeEscrowState.RELEASED.name())).and(notRefundAxis);
             case COMPLETED -> ORDER_STATE.eq(TradeOrderState.COMPLETED.name())
-                    .and(ESCROW_STATE.eq(TradeEscrowState.RELEASED.name()));
+                    .and(ESCROW_STATE.eq(TradeEscrowState.RELEASED.name())).and(notRefundAxis);
             case REFUND_REQUESTED -> PAYMENT_STATE.eq(PaymentState.REFUND_REQUESTED.name());
             case REFUNDED -> PAYMENT_STATE.eq(PaymentState.REFUNDED_FULL.name());
-            case CLOSED -> ORDER_STATE.in(TradeOrderState.CANCELLED.name(), TradeOrderState.CLOSED.name());
+            case CLOSED -> ORDER_STATE.in(TradeOrderState.CANCELLED.name(), TradeOrderState.CLOSED.name())
+                    .and(notRefundAxis);
         };
     }
 

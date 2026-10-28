@@ -38,6 +38,9 @@ public final class CommentApplicationService {
     /** 楼中楼回复者预览上限（契约 {@code Comment.replyAuthors} maxItems 同源）。 */
     private static final int REPLY_PREVIEW_LIMIT = 3;
 
+    /** 校园业务自然日口径（与签到/评论限额一致）：日界按 Asia/Shanghai 切。 */
+    private static final java.time.ZoneId CAMPUS_ZONE = java.time.ZoneId.of("Asia/Shanghai");
+
     private final CommentRepository comments;
     private final ContentAccessQueryPort contentAccess;
     private final SocialActorQueryPort actors;
@@ -190,6 +193,11 @@ public final class CommentApplicationService {
 
     private CommentView write(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId, String body,
                               boolean anonymous, List<PublicId> mediaIds, ContentInteractionVerb verb) {
+        // 评论总开关（forum_setting social.commentingEnabled）：0=管理员关闭评论/回复。在事务、
+        // 幂等占有与落库之前如实抛 CONFLICT，绝不静默丢评论。默认 1=行为不变。
+        if (settings.get().commentingEnabled() != 1) {
+            throw ErrorCode.CONFLICT.of("评论功能当前关闭，请稍后再试");
+        }
         return unitOfWork.inTransaction(
                 () -> writeInTx(ctx, contentId, parentCommentId, body, anonymous, mediaIds, verb));
     }
@@ -304,14 +312,19 @@ public final class CommentApplicationService {
             if (last != null) {
                 long elapsed = java.time.Duration.between(last, now).getSeconds();
                 if (elapsed < current.commentIntervalSeconds()) {
+                    // 时钟回拨时 elapsed 为负：先夹到 0，否则提示会变成"请休息 -N 秒"。
+                    long remaining = current.commentIntervalSeconds() - Math.max(0L, elapsed);
                     throw new V2Exception(ErrorCode.RATE_LIMITED, (verb == ContentInteractionVerb.REPLY
                             ? "回复太快了，请休息 " : "评论太快了，请休息 ")
-                            + (current.commentIntervalSeconds() - elapsed) + " 秒再发表");
+                            + remaining + " 秒再发表");
                 }
             }
         }
         if (current.commentDailyLimit() > 0) {
-            java.time.Instant dayStart = now.truncatedTo(java.time.temporal.ChronoUnit.DAYS);
+            // "今日"按校园自然日（Asia/Shanghai）切，而不是 UTC 零点：
+            // UTC 日界在东八区落在本地 08:00，凌晨发帖会被记到"昨天"、08:00 又凭空多一轮额度。
+            java.time.Instant dayStart = now.atZone(CAMPUS_ZONE).toLocalDate()
+                    .atStartOfDay(CAMPUS_ZONE).toInstant();
             long authoredToday = comments.countAuthoredSince(ctx.tenantId(), ctx.actorId(), dayStart);
             if (authoredToday >= current.commentDailyLimit()) {
                 throw new V2Exception(ErrorCode.RATE_LIMITED,

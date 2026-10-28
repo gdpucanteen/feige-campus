@@ -519,12 +519,15 @@ describe('openapi.yaml Lowcode* 与校验器同步', () => {
     expect(LOWCODE_SCHEMA_VERSIONS).toContain(LOWCODE_SCHEMA_VERSION)
   })
 
-  it('LowcodeStyle 与校验器样式白名单同步（含 3.2 left/top）', () => {
+  it('LowcodeStyle 与校验器样式白名单同步（含 3.2 left/top、2026-10-28 四向间距/四角圆角/字体三键）', () => {
     const style = schemas.LowcodeStyle as Json
     expect(Object.keys(style.properties as Json).sort()).toEqual([
-      'backgroundColor', 'borderColor', 'borderRadius', 'borderWidth', 'boxShadow',
-      'color', 'fontSize', 'fontWeight', 'height', 'left', 'margin', 'opacity', 'overflow',
-      'padding', 'textAlign', 'top', 'width',
+      'backgroundColor', 'borderColor', 'borderRadius', 'borderBottomLeftRadius',
+      'borderBottomRightRadius', 'borderTopLeftRadius', 'borderTopRightRadius', 'borderWidth',
+      'boxShadow', 'color', 'fontFamily', 'fontSize', 'fontWeight', 'height', 'left',
+      'letterSpacing', 'lineHeight', 'margin', 'marginBottom', 'marginLeft', 'marginRight',
+      'marginTop', 'opacity', 'overflow', 'padding', 'paddingBottom', 'paddingLeft',
+      'paddingRight', 'paddingTop', 'textAlign', 'top', 'width',
     ].sort())
   })
 
@@ -647,7 +650,10 @@ describe('style-spec 表驱动校验（每类控件都有双向牙）', () => {
 
   it('length 类（padding/margin）：{value,unit} 放行；裸串、缺 unit、单位表外都判红', () => {
     const lengths = LOWCODE_STYLE_FIELDS.filter((s) => s.kind === 'length')
-    expect(lengths.map((s) => s.key).sort()).toEqual(['margin', 'padding'])
+    expect(lengths.map((s) => s.key).sort()).toEqual([
+      'margin', 'marginBottom', 'marginLeft', 'marginRight', 'marginTop',
+      'padding', 'paddingBottom', 'paddingLeft', 'paddingRight', 'paddingTop',
+    ])
     for (const spec of lengths) {
       valid({ [spec.key]: { value: 12, unit: 'rpx' } })
       valid({ [spec.key]: { value: 0, unit: 'percent' } })
@@ -684,7 +690,7 @@ describe('style-spec 表驱动校验（每类控件都有双向牙）', () => {
 
   it('styleValue 类（width/height/left/top）：数字与受限串放行，布尔判红', () => {
     const free = LOWCODE_STYLE_FIELDS.filter((s) => s.kind === 'styleValue')
-    expect(free.map((s) => s.key).sort()).toEqual(['height', 'left', 'top', 'width'])
+    expect(free.map((s) => s.key).sort()).toEqual(['fontFamily', 'height', 'left', 'top', 'width'])
     for (const spec of free) {
       valid({ [spec.key]: 120 })
       valid({ [spec.key]: '120px' })

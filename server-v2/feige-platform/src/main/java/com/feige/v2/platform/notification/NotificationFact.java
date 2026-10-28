@@ -36,6 +36,9 @@ public record NotificationFact(
         Instant readAt,
         Instant createdAt) {
 
+    /** V126 运营推送的 sourceEventId 前缀："admin-push:<taskId>"。频率限流按此前缀统计。 */
+    public static final String ADMIN_PUSH_EVENT_PREFIX = "admin-push:";
+
     public NotificationFact {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(recipientId, "recipientId");

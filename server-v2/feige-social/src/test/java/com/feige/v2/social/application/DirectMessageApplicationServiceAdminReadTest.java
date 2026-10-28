@@ -49,7 +49,8 @@ class DirectMessageApplicationServiceAdminReadTest {
                 () -> new SocialOperationSettings(20, 10, 5, Duration.ofMinutes(2), Duration.ofDays(90), 50, 20),
                 mock(TimeProvider.class), mock(ProfilePrivacyApplicationService.class),
                 mock(UserBlockApplicationService.class), mock(UserRestrictApplicationService.class),
-                mock(com.feige.v2.social.port.FollowRepository.class), mock(UnitOfWork.class));
+                mock(com.feige.v2.social.port.FollowRepository.class),
+                mock(com.feige.v2.social.port.ConversationParticipantPrefRepository.class), mock(UnitOfWork.class));
     }
 
     @Test

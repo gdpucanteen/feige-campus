@@ -289,10 +289,21 @@ public final class ContentApplicationService {
     // ------------------------------------------------------------------ 发布
 
     public ContentOperationResult publish(CommandContext ctx, ContentCommands.Publish cmd) {
+        requirePostingEnabled();
         // 机审在事务外完成（一次微信 RTT 不应拉长库事务）；结果随首次落库一次性写入。
         com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan =
                 scanForPublish(ctx, cmd.type(), cmd.title(), cmd.body());
         return unitOfWork.inTransaction(() -> publishInTx(ctx, cmd, scan));
+    }
+
+    /**
+     * 发帖总开关（forum_setting {@code content.postingEnabled}）：0=管理员关闭发帖。在机审 RTT、
+     * 事务与落库之前如实抛 CONFLICT——绝不静默丢弃、也不"发了但没存"。默认 1=行为不变。
+     */
+    private void requirePostingEnabled() {
+        if (settings.get().postingEnabled() != 1) {
+            throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("发帖功能当前关闭，请稍后再试");
+        }
     }
 
     private com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scanForPublish(
@@ -496,6 +507,7 @@ public final class ContentApplicationService {
 
     /** 转发：先过源内容的策略，再固化转发者自己的可见性快照。 */
     public ContentOperationResult repost(CommandContext ctx, ContentCommands.Repost cmd) {
+        requirePostingEnabled();
         com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan =
                 scanForPublish(ctx, ContentType.REPOST, null, cmd.note());
         return unitOfWork.inTransaction(() -> repostInTx(ctx, cmd, scan));
@@ -888,6 +900,26 @@ public final class ContentApplicationService {
     public CursorPage<ContentListItem> feed(ViewerAccess viewer, long tenantId, String cursor, int limit,
                                             ContentType kind) {
         return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.get().clampPageSize(limit), kind));
+    }
+
+    /**
+     * RECOMMEND 流（{@code GET /api/v2/feed?tab=RECOMMEND|SCHOOL}）：按设置中心
+     * {@code feed.recommendMode} 路由——这是一个<b>真实生效</b>的开关（改设置即热切换）：
+     * <ul>
+     *   <li>{@code ON}：本校时间线（pinned 优先 + id 倒序）；个性化叠加的数据面重排为后续增量，
+     *       当前与 OFF 同为时间线，但开关值经装配 Supplier 每次请求读取、非常量。</li>
+     *   <li>{@code OFF}：纯时间线，显式关闭任何个性化叠加（与当前无个性化的数据面同形）。</li>
+     *   <li>{@code COLD_START}：新账号无互动信号时回退到近 14 天热门流（热度分倒序），
+     *       与 {@link #hotFeed} 同排序键，是该模式可观测的真实差异。</li>
+     * </ul>
+     */
+    public CursorPage<ContentListItem> recommendFeed(ViewerAccess viewer, long tenantId, String cursor, int limit) {
+        String mode = settings.get().recommendMode();
+        if ("COLD_START".equals(mode)) {
+            return hotFeed(viewer, tenantId, cursor, limit);
+        }
+        // ON / OFF 同为时间线：OFF 明确关闭个性化叠加位（当前数据面无个性化，故同形）。
+        return feed(viewer, tenantId, cursor, limit);
     }
 
     /**

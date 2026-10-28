@@ -45,8 +45,10 @@ public final class JooqDisputeQueueReadPort implements DisputeQueueReadPort {
     }
 
     @Override
-    public CursorPage<SecondhandOrder> pageWithArbitrations(String cursor, int limit) {
-        Condition predicate = DOC_CIPHERTEXT.isNotNull();
+    public CursorPage<SecondhandOrder> pageWithArbitrations(long tenantId, String cursor, int limit) {
+        // 队列由校级管理员/财务运营读取：不带租户谓词会把邻校的订单号、买卖双方与仲裁主张一起下发。
+        Condition predicate = DOC_CIPHERTEXT.isNotNull()
+                .and(field(name("secondhand_order", "tenant_id"), Long.class).eq(tenantId));
         Condition condition = cursor == null || cursor.isBlank()
                 ? predicate
                 : predicate.and(ORDER_ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));

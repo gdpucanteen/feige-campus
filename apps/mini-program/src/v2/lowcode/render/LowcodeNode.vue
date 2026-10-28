@@ -60,6 +60,7 @@
       :font-weight="styleStrProp('fontWeight')"
       :text-color="styleStrProp('color')"
       :text-align="styleStrProp('textAlign')"
+      :radius="styleNumProp('borderRadius')"
       :action-id="buttonActionId"
       @press="onButtonPress"
     />

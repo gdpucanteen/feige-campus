@@ -546,13 +546,37 @@ public class V2MoneyConfiguration {
     }
 
     @Bean
-    WalletApplicationService walletApplicationService(MoneyConfiguration.MoneyServices services) {
-        return services.wallets();
+    WalletApplicationService walletApplicationService(MoneyConfiguration.MoneyServices services,
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        WalletApplicationService wallets = services.wallets();
+        // 提现总开关（money.withdrawalEnabled，fail-closed）：热读 forum_setting，0=关闭提现，
+        // 在冻结分录/登记结算单之前拒绝，不冻结资金、不改账。
+        wallets.setWithdrawalEnabled(() -> {
+            Object value = forumSettings.current().values()
+                    .get(com.feige.v2.platform.operation.ForumSettingRegistry.MONEY_WITHDRAWAL_ENABLED);
+            return value == null || ((Number) value).intValue() != 0;
+        });
+        return wallets;
+    }
+
+    /**
+     * 提现真实出款渠道（F）：缺省是拒绝式实现——每笔出款请求 503，冻结资金保持冻结，不假装打款。
+     * 接入微信商家转账到零钱 / 银行代发后，实现 {@link com.feige.v2.money.port.PayoutGateway} 并用
+     * {@code @Primary} 替换本 Bean（方法体替换指引见 docs/operations/V2-PAYOUT-INTEGRATION.md）。
+     */
+    @Bean
+    com.feige.v2.money.port.PayoutGateway payoutGateway() {
+        log.warn("PayoutGateway 使用拒绝式实现：未配置真实出款渠道，提现出款请求一律 CAPABILITY_NOT_CONFIGURED(503)"
+                + "（冻结资金保持冻结，不假装打款）。接入商户/银行转账后替换本 Bean。");
+        return new com.feige.v2.money.port.UnconfiguredPayoutGateway();
     }
 
     @Bean
-    SettlementApplicationService settlementApplicationService(MoneyConfiguration.MoneyServices services) {
-        return services.settlements();
+    SettlementApplicationService settlementApplicationService(MoneyConfiguration.MoneyServices services,
+                                                              com.feige.v2.money.port.PayoutGateway payoutGateway) {
+        SettlementApplicationService settlements = services.settlements();
+        settlements.setPayoutGateway(payoutGateway);
+        return settlements;
     }
 
     @Bean

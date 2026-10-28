@@ -60,10 +60,14 @@ public class ErrandRatingService {
         OrderFacts facts = orderFacts(actor.tenantId(), orderId);
         requireParticipant(actor, facts);
         Instant now = time.now();
-        Instant windowEnd = facts.updatedAt().plus(RATING_WINDOW);
         if (!facts.completed()) {
             throw ErrorCode.CONFLICT.of("只有完结订单可以评价");
         }
+        if (facts.completedAt() == null) {
+            throw ErrorCode.CONFLICT.of("订单缺少完成时间，暂不可评价");
+        }
+        // 窗口基准是完成时刻，不是 updated_at：后者会被争议/救援扫描刷新而无限续期。
+        Instant windowEnd = facts.completedAt().plus(RATING_WINDOW);
         if (now.isAfter(windowEnd)) {
             throw ErrorCode.CONFLICT.of("评价窗口已关闭（完结后 7 天）");
         }
@@ -103,8 +107,8 @@ public class ErrandRatingService {
                 .filter(r -> r.raterAccountId().equals(actor.actorId())).findFirst().orElse(null);
         ErrandRating counterpart = all.stream()
                 .filter(r -> !r.raterAccountId().equals(actor.actorId())).findFirst().orElse(null);
-        Instant windowEnd = facts.updatedAt().plus(RATING_WINDOW);
-        boolean windowClosed = time.now().isAfter(windowEnd);
+        Instant windowEnd = facts.completedAt() == null ? null : facts.completedAt().plus(RATING_WINDOW);
+        boolean windowClosed = windowEnd == null || time.now().isAfter(windowEnd);
         // 互不可见：对方评价只有在"我也已提交"或"窗口关闭"后才可见（防报复差评）
         boolean counterpartHidden = counterpart != null && mine == null && !windowClosed;
         return new RatingView(mine, counterpartHidden ? null : counterpart, counterpartHidden, windowEnd,

@@ -402,6 +402,24 @@ body {
   box-shadow: 0 0 0 1px var(--feige-primary), 0 0 0 3px rgba(var(--feige-primary-rgb), 0.10) !important;
 }
 
+/* Select — EP 2.x 的下拉框用 .el-select__wrapper（不是 .el-input__wrapper），
+   不并入这套规则就会出现：输入框 hover/focus 是品牌靛蓝描边+外光晕，
+   旁边紧邻的下拉框 hover 仍是 EP 灰边、focus 只有 1px 实线无光晕——
+   同一筛选栏里两种"框手感"。圆角经 --el-border-radius-base 已与 input 同源，这里只对齐描边三态。
+   hover 类名 EP 用 .is-hovering:not(.is-focused)，focus 用 .is-focused。 */
+.el-select__wrapper {
+  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+  box-shadow: 0 0 0 1px var(--feige-border-color-strong) inset !important;
+}
+
+.el-select__wrapper.is-hovering:not(.is-focused) {
+  box-shadow: 0 0 0 1px rgba(var(--feige-primary-rgb), 0.30) inset !important;
+}
+
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--feige-primary) inset, 0 0 0 3px rgba(var(--feige-primary-rgb), 0.10) !important;
+}
+
 /* Dialog — 毛玻璃效果 */
 .el-overlay-dialog {
   backdrop-filter: blur(4px) saturate(120%);
@@ -650,6 +668,20 @@ html.dark .el-input__wrapper:hover {
 
 html.dark .el-input__wrapper.is-focus {
   box-shadow: 0 0 0 1px var(--feige-primary), 0 0 0 3px rgba(var(--feige-primary-rgb), 0.15) !important;
+}
+
+/* 暗色 Select — 与上方 .el-input__wrapper 暗色块同口径（含同底色 0.05 白，避免输入框与下拉框底色差一层）。 */
+html.dark .el-select__wrapper {
+  background-color: rgba(255, 255, 255, 0.05);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10) inset !important;
+}
+
+html.dark .el-select__wrapper.is-hovering:not(.is-focused) {
+  box-shadow: 0 0 0 1px rgba(var(--feige-primary-rgb), 0.40) inset !important;
+}
+
+html.dark .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--feige-primary) inset, 0 0 0 3px rgba(var(--feige-primary-rgb), 0.15) !important;
 }
 
 /* 暗色 Card */

@@ -203,6 +203,14 @@ public final class ContentFixtures {
     public static final class InMemoryContentRepository implements ContentRepository {
 
         private final Map<String, ContentRecord> rows = new ConcurrentHashMap<>();
+
+        /** 测试观测：当前已落库内容数（开关/写路径"无落库"断言用）。 */
+        public int size() {
+            return rows.size();
+        }
+        /** 测试观测：最近一次 list/hotList 收到的作用域（路由类断言用，不影响生产语义）。 */
+        public volatile ContentListQuery.Scope lastListScope;
+        public volatile ContentListQuery.Scope lastHotListScope;
         /** 投票选项（V57）：contentId → (optionId, label)，insert 时按标签生成稳定选项 ID。 */
         private final Map<String, List<ContentRepository.PollOptionRow>> pollOptions = new ConcurrentHashMap<>();
         /**
@@ -285,6 +293,7 @@ public final class ContentFixtures {
 
         @Override
         public CursorPage<Content> list(ContentListQuery query) {
+            lastListScope = query.scope();
             List<Content> matched = rows.values().stream()
                     .map(Content::restore)
                     .filter(content -> content.tenantId() == query.tenantId())
@@ -317,6 +326,7 @@ public final class ContentFixtures {
 
         @Override
         public CursorPage<ContentRepository.ScoredContent> hotList(ContentListQuery query) {
+            lastHotListScope = query.scope();
             // HOT 口径（与端口契约同句）：本租户 + 已发布，近 14 天窗口，实时热度分倒序、
             // id 决胜。fake 没有互动事实表——热度分退化为 0（排序落到 id 时间序），
             // 用例需要真实分数时往这里接 engagement fake 再说，不猜公式。

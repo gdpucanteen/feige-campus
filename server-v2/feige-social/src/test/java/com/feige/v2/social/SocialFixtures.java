@@ -129,6 +129,9 @@ public final class SocialFixtures {
         public final InMemoryUserRestrictRepository restricts = new InMemoryUserRestrictRepository();
         public final InMemoryNotificationRepository notifications = new InMemoryNotificationRepository();
         public final InMemoryConversationRepository conversations = new InMemoryConversationRepository();
+        // V125：会话置顶/免打扰偏好（按参与者维度）。
+        public final InMemoryConversationParticipantPrefRepository prefs =
+                new InMemoryConversationParticipantPrefRepository();
         // 未读总览（R-3）的会话级谓词（隐藏请求/限制对端）需要会话事实：与收藏夹 fake 注入
         // reactions 同款构造注入（字段初始化顺序保证 conversations 先就位）。
         public final InMemoryDirectMessageRepository messages = new InMemoryDirectMessageRepository(conversations);
@@ -139,6 +142,11 @@ public final class SocialFixtures {
         public final FakePrivacy privacy = new FakePrivacy();
         public final InMemoryProfilePrivacySettings profilePrivacy = new InMemoryProfilePrivacySettings();
         public final InMemoryUserBlocks userBlocks = new InMemoryUserBlocks();
+        /**
+         * 商品可见性闸（测试台可控）：登记在这里的商品对举报服务视同"已下架/跨校/不存在"——
+         * 与生产 {@code visibleInTenant}（同租户 + ON_SALE + 未软删）不可见时同答 404。
+         */
+        public final java.util.Set<PublicId> hiddenListings = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         public final NotificationApplicationService notificationService;
         public final CommentApplicationService commentService;
@@ -174,7 +182,8 @@ public final class SocialFixtures {
                     contentSummaries, (tenantId, listingId) -> true, reactionService, settingsSupplier, time,
                     UnitOfWork.passthrough());
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
-                    moderation, actors, settingsSupplier, time, UnitOfWork.passthrough());
+                    moderation, actors, notificationService, settingsSupplier, time,
+                    UnitOfWork.passthrough(), (tenantId, listingId) -> !hiddenListings.contains(listingId));
             this.followService = new FollowApplicationService(follows, privacy, profilePrivacy, actors,
                     notificationService, time, UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
@@ -182,7 +191,8 @@ public final class SocialFixtures {
             this.restrictService = new UserRestrictApplicationService(restricts, actors, time);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
                     contentSummaries, realtime, actors, notificationService, events, settingsSupplier, time,
-                    privacySettingsService, userBlockService, restrictService, follows, UnitOfWork.passthrough());
+                    privacySettingsService, userBlockService, restrictService, follows, prefs,
+                    UnitOfWork.passthrough());
         }
 
         /** 一条"认证用户发布、学校已开启闸门"的内容。 */
@@ -876,6 +886,11 @@ public final class SocialFixtures {
             return Optional.ofNullable(rows.get(reportId.value()));
         }
 
+        /** 仓内举报行数（含已裁决历史行）：用于断言"被闸掉的路径零落库"。 */
+        public int rowsCount() {
+            return rows.size();
+        }
+
         @Override
         public void update(Report report) {
             rows.put(report.reportId().value(), report);
@@ -1266,6 +1281,65 @@ public final class SocialFixtures {
         }
     }
 
+    /** V125 会话偏好 fake：主键 (conversation, participant)，upsert 与生产同口径（只改被置位列）。 */
+    public static final class InMemoryConversationParticipantPrefRepository
+            implements com.feige.v2.social.port.ConversationParticipantPrefRepository {
+
+        private final Map<String, Pref> rows = new ConcurrentHashMap<>();
+
+        private String key(PublicId conversationId, PublicId participantId) {
+            return conversationId.value() + "|" + participantId.value();
+        }
+
+        @Override
+        public Optional<Pref> find(PublicId conversationId, PublicId participantId) {
+            return Optional.ofNullable(rows.get(key(conversationId, participantId)));
+        }
+
+        @Override
+        public void setPinnedAt(PublicId conversationId, PublicId participantId, long tenantId,
+                                java.time.Instant pinnedAt) {
+            String k = key(conversationId, participantId);
+            Pref existing = rows.getOrDefault(k,
+                    new Pref(conversationId, participantId, tenantId, null, null));
+            rows.put(k, new Pref(conversationId, participantId, tenantId, pinnedAt, existing.mutedUntil()));
+        }
+
+        @Override
+        public void setMutedUntil(PublicId conversationId, PublicId participantId, long tenantId,
+                                  java.time.Instant mutedUntil) {
+            String k = key(conversationId, participantId);
+            Pref existing = rows.getOrDefault(k,
+                    new Pref(conversationId, participantId, tenantId, null, null));
+            rows.put(k, new Pref(conversationId, participantId, tenantId, existing.pinnedAt(), mutedUntil));
+        }
+
+        @Override
+        public Map<PublicId, Pref> findAllForParticipant(PublicId participantId, long tenantId,
+                                                         java.util.Set<PublicId> conversationIds) {
+            java.util.Map<PublicId, Pref> out = new java.util.HashMap<>();
+            for (Pref p : rows.values()) {
+                if (p.participantId().equals(participantId) && p.tenantId() == tenantId
+                        && conversationIds.contains(p.conversationId())) {
+                    out.put(p.conversationId(), p);
+                }
+            }
+            return out;
+        }
+
+        @Override
+        public java.util.Set<PublicId> mutedConversationIds(PublicId participantId, long tenantId,
+                                                            java.time.Instant now) {
+            java.util.Set<PublicId> out = new java.util.HashSet<>();
+            for (Pref p : rows.values()) {
+                if (p.participantId().equals(participantId) && p.tenantId() == tenantId && p.mutedNow(now)) {
+                    out.add(p.conversationId());
+                }
+            }
+            return out;
+        }
+    }
+
     /** 私信 fake：幂等由 {@code scopedIdempotencyKey} 的 putIfAbsent 承担。 */
     public static final class InMemoryDirectMessageRepository implements DirectMessageRepository {
 
@@ -1386,6 +1460,23 @@ public final class SocialFixtures {
                     .filter(message -> !message.recipientId().equals(participantId)
                             || message.readAt() == null)
                     .count();
+        }
+
+        @Override
+        public ReadStateAggregate readStateOfMine(PublicId conversationId, PublicId senderId) {
+            List<DirectMessage> mine = byId.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId))
+                    .filter(message -> message.senderId().equals(senderId))
+                    .filter(message -> message.revokedAt() == null)
+                    .toList();
+            Instant latestRead = mine.stream()
+                    .map(DirectMessage::readAt)
+                    .filter(java.util.Objects::nonNull)
+                    .max(Instant::compareTo)
+                    .orElse(null);
+            long read = mine.stream().filter(m -> m.readAt() != null).count();
+            long unread = mine.size() - read;
+            return new ReadStateAggregate(latestRead, read, unread);
         }
 
         @Override

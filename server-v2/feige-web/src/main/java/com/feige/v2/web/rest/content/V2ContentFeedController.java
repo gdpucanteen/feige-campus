@@ -44,12 +44,15 @@ public class V2ContentFeedController {
     private final ContentApplicationService contents;
     private final ContentOutletService outlets;
     private final StudentVerificationApplicationService profiles;
+    private final com.feige.v2.content.application.AggregateSearchService aggregateSearch;
 
     public V2ContentFeedController(ContentApplicationService contents, ContentOutletService outlets,
-                                   StudentVerificationApplicationService profiles) {
+                                   StudentVerificationApplicationService profiles,
+                                   com.feige.v2.content.application.AggregateSearchService aggregateSearch) {
         this.contents = Objects.requireNonNull(contents, "contents");
         this.outlets = Objects.requireNonNull(outlets, "outlets");
         this.profiles = Objects.requireNonNull(profiles, "profiles");
+        this.aggregateSearch = Objects.requireNonNull(aggregateSearch, "aggregateSearch");
     }
 
     /**
@@ -76,7 +79,9 @@ public class V2ContentFeedController {
             return V2ContentController.pageOf(contents.hotFeed(viewer, viewer.activeTenantId(),
                     blankToNull(cursor), limit));
         }
-        return V2ContentController.pageOf(contents.feed(viewer, viewer.activeTenantId(), blankToNull(cursor), limit));
+        // RECOMMEND / SCHOOL：按设置中心 feed.recommendMode 路由（ON/OFF=时间线，COLD_START=热门回退）。
+        return V2ContentController.pageOf(contents.recommendFeed(viewer, viewer.activeTenantId(),
+                blankToNull(cursor), limit));
     }
 
     /**
@@ -114,6 +119,106 @@ public class V2ContentFeedController {
         }
         return V2ContentController.pageOf(outlets.search(viewer, new SearchIndexPort.Query(
                 viewer.activeTenantId(), q, null, blankToNull(cursor), limit)));
+    }
+
+    /**
+     * 聚合搜索（契约 {@code GET /api/v2/search}）：内容/用户/商品三域分组结果，各自游标分页。
+     *
+     * <p>三域同租户谓词（跨校候选绝不下发）；关键词归一化在 {@link AggregateSearchService#normalize}
+     * 完成一次。每次真实搜索先落 {@code search_log}（幂等合并写，同一账号同词 10 分钟窗合并）——
+     * 热搜词榜只从这张表聚合，不接受客户端自报热度。用户/商品域各取 limit+1 探测页，
+     * hasMore/nextCursor 按本域本页末条 ID 还原。
+     */
+    @GetMapping("/search")
+    public AggregateSearchResponse searchAggregate(@RequestParam(required = false) String q,
+                                                  @RequestParam(required = false) String cursor,
+                                                  @RequestParam(required = false) String usersCursor,
+                                                  @RequestParam(required = false) String goodsCursor,
+                                                  @RequestParam(defaultValue = "20") int limit,
+                                                  HttpServletRequest request) {
+        ViewerAccess viewer = viewer(request);
+        String normalized = com.feige.v2.content.application.AggregateSearchService.normalize(q);
+        aggregateSearch.recordSearch(viewer.activeTenantId(), viewer.actorId().uuid(), normalized);
+        ContentPage contents = V2ContentController.pageOf(aggregateSearch.searchContents(viewer, normalized,
+                blankToNull(cursor), limit));
+        var users = slice(aggregateSearch.searchUsers(viewer.activeTenantId(), normalized,
+                uuidOrNull(usersCursor), limit), limit);
+        var goods = sliceGoods(aggregateSearch.searchGoods(viewer.activeTenantId(), normalized,
+                uuidOrNull(goodsCursor), limit), limit);
+        return new AggregateSearchResponse(contents, users, goods);
+    }
+
+    /** 热搜词（契约 {@code GET /api/v2/search/hot}）：近 7 天搜索次数 TOP，只下发词与次数。 */
+    @GetMapping("/search/hot")
+    public HotWordsResponse searchHotWords(@RequestParam(defaultValue = "10") int limit,
+                                            HttpServletRequest request) {
+        ViewerAccess viewer = viewer(request);
+        return new HotWordsResponse(aggregateSearch.hotWords(viewer.activeTenantId(), limit).stream()
+                .map(word -> new HotWordItem(word.keyword(), word.hitCount()))
+                .toList());
+    }
+
+    private static UserSearchGroup slice(
+            java.util.List<com.feige.v2.content.port.AggregateSearchPort.UserHit> hits, int limit) {
+        boolean hasMore = hits.size() > limit;
+        var items = (hasMore ? hits.subList(0, limit) : hits).stream()
+                .map(hit -> new SearchUserHit(hit.accountId().toString(), hit.displayName()))
+                .toList();
+        String nextCursor = hasMore ? hits.get(limit - 1).accountId().toString() : null;
+        return new UserSearchGroup(items, nextCursor, hasMore);
+    }
+
+    private static GoodsSearchGroup sliceGoods(
+            java.util.List<com.feige.v2.content.port.AggregateSearchPort.GoodsHit> hits, int limit) {
+        boolean hasMore = hits.size() > limit;
+        var items = (hasMore ? hits.subList(0, limit) : hits).stream()
+                .map(hit -> new SearchGoodsHit(hit.listingId().toString(), hit.title(), hit.priceMinor(),
+                        hit.currency()))
+                .toList();
+        String nextCursor = hasMore ? hits.get(limit - 1).listingId().toString() : null;
+        return new GoodsSearchGroup(items, nextCursor, hasMore);
+    }
+
+    private static java.util.UUID uuidOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return java.util.UUID.fromString(raw.trim());
+        } catch (IllegalArgumentException malformed) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标不是合法的账号/商品 ID：" + raw);
+        }
+    }
+
+    // ------------------------------------------------------------------ 聚合搜索契约形状
+
+    /** 契约 {@code AggregateSearchResponse}：三域分组，各自分页。 */
+    public record AggregateSearchResponse(ContentPage contents, UserSearchGroup users,
+                                          GoodsSearchGroup goods) {
+    }
+
+    /** 契约 {@code UserSearchGroup}：用户域游标分页组。 */
+    public record UserSearchGroup(java.util.List<SearchUserHit> items, String nextCursor, boolean hasMore) {
+    }
+
+    /** 契约 {@code GoodsSearchGroup}：商品域游标分页组。 */
+    public record GoodsSearchGroup(java.util.List<SearchGoodsHit> items, String nextCursor, boolean hasMore) {
+    }
+
+    /** 契约 {@code SearchUserHit}：用户域命中行（只回显账号 ID 与展示名）。 */
+    public record SearchUserHit(String userId, String displayName) {
+    }
+
+    /** 契约 {@code SearchGoodsHit}：商品域命中行（在售二手商品标题与挂牌价）。 */
+    public record SearchGoodsHit(String listingId, String title, long priceMinor, String currency) {
+    }
+
+    /** 契约 {@code HotWordsResponse}：热搜词列表。 */
+    public record HotWordsResponse(java.util.List<HotWordItem> items) {
+    }
+
+    /** 契约 {@code HotWordItem}：归一化关键词与近 7 天累计命中次数。 */
+    public record HotWordItem(String keyword, long hitCount) {
     }
 
     /**

@@ -52,6 +52,7 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
     private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<byte[]> REQUESTED_BY = field(name("requested_by"), byte[].class);
     private static final Field<String> SCOPE = field(name("scope"), String.class);
+    private static final Field<String> FORMAT = field(name("format"), String.class);
     private static final Field<byte[]> FILTER = field(name("filter_ciphertext"), byte[].class);
     private static final Field<Long> ROW_COUNT = field(name("row_count"), Long.class);
     private static final Field<String> MASKED_COLUMNS = field(name("masked_columns"), String.class);
@@ -64,7 +65,7 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
     private static final Field<String> LEASE_TOKEN = field(name("lease_token"), String.class);
     private static final Field<String> ARTIFACT_KEY = field(name("artifact_key"), String.class);
 
-    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, REQUESTED_BY, SCOPE, FILTER, ROW_COUNT,
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, REQUESTED_BY, SCOPE, FORMAT, FILTER, ROW_COUNT,
             MASKED_COLUMNS, STATE, URL_EXPIRES_AT, CREATED_AT, FINISHED_AT, RUNNING_AT,
             LEASE_TOKEN, ARTIFACT_KEY};
 
@@ -86,6 +87,7 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
                     .set(REQUESTED_BY, bytes(requireColumn(job.requestedBy(), "requested_by",
                             "ExportJob", job.id())))
                     .set(SCOPE, requireColumn(job.scope(), "scope", "ExportJob", job.id()))
+                    .set(FORMAT, job.format())
                     .set(FILTER, job.filterSummary() == null ? null
                             : cipher.encrypt(job.filterSummary(), aad(job.id())))
                     .set(ROW_COUNT, job.rowCount())
@@ -195,7 +197,8 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
                 instant(row.get(FINISHED_AT)),
                 instant(row.get(RUNNING_AT)),
                 row.get(LEASE_TOKEN),
-                row.get(ARTIFACT_KEY));
+                row.get(ARTIFACT_KEY),
+                row.get(FORMAT));
     }
 
     private static List<String> splitMasked(String csv, PublicId jobId) {

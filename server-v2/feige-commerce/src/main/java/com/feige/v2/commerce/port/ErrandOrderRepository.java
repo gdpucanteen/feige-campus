@@ -64,6 +64,18 @@ public interface ErrandOrderRepository {
      */
     CursorPage<ErrandOrder> findOpenPool(long tenantId, String cursor, int pageSize);
 
+    /**
+     * 跑腿任务关键词搜索（用户侧 {@code GET /errand/orders/search}）：本校"可接单 + 进行中"
+     * 任务池的模糊搜索，按 ID 升序游标翻页（与 {@link #findOpenPool} 同一条游标语义）。
+     *
+     * <p>可见状态 = {@code PAID}（已支付未接单，可接单）∪ {@code ACCEPTED / PICKED_UP /
+     * DELIVERED_AWAITING_CONFIRMATION}（进行中）；终态（完结/取消/过期）与待支付单不可搜见。
+     * {@code keyword} 对 {@code pickup_point}（取货点=任务标题位）与 {@code item_description}
+     * （物品描述）做大小写不敏感 LIKE 匹配，{@code null}/空白即不加关键词谓词（退化为同池全量翻页）。
+     * 租户谓词永远第一个进 {@code WHERE}——跨校任务绝不下发。
+     */
+    CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor, int pageSize);
+
     /** 列表的角色视角：同一条订单在下单人与骑手两侧的时间线不同。 */
     enum PartyRole {
         PUBLISHER, RIDER

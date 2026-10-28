@@ -143,4 +143,53 @@ describe('数据看板（V79 改版）', () => {
     // 卸载不抛错即视为 dispose/resize 解绑路径完整（真实 dispose 由 echarts mock 记录）
     expect(mockApi.statsOverview).toHaveBeenCalled()
   })
+
+  it('大屏模式：enterScreen 切到深色布局并展示 KPI 带', async () => {
+    const w = await mountDashboard()
+    const vm = w.vm as unknown as {
+      screenMode: boolean
+      enterScreen: () => void
+      exitScreen: () => void
+    }
+    expect(vm.screenMode).toBe(false)
+    vm.enterScreen()
+    await flushPromises()
+    expect(vm.screenMode).toBe(true)
+    // 大屏标题与五个 KPI 标签上屏
+    expect(w.text()).toContain('实时运营大屏')
+    expect(w.text()).toContain('二手成交单')
+    expect(w.text()).toContain('跑腿订单')
+    // 常规视图的覆盖矩阵在大屏下不渲染
+    expect(w.text()).not.toContain('监控覆盖矩阵')
+    vm.exitScreen()
+    await flushPromises()
+    expect(vm.screenMode).toBe(false)
+    w.unmount()
+  }, 15_000)
+
+  it('大屏 KPI：窗口内跑腿/二手订单合计从 series 扩展格 reduce', async () => {
+    // 用落在当前 last7 窗口内的日期，确保补零序列包含这些点
+    const fmt = (d: Date) => d.toISOString().slice(0, 10)
+    const today = new Date()
+    const d1 = new Date(today.getTime() - 2 * 86_400_000)
+    const d2 = new Date(today.getTime() - 1 * 86_400_000)
+    const base = overviewPayload()
+    base.series = [
+      { date: fmt(d1), newContentCount: 2, newVerificationCount: 1, newSessionCount: 9, orderCount: 3, gmvAmountMinor: 5_00, errandOrderCount: 2, secondhandOrderCount: 1 },
+      { date: fmt(d2), newContentCount: 0, newVerificationCount: 0, newSessionCount: 0, orderCount: 2, gmvAmountMinor: 3_00, errandOrderCount: 1, secondhandOrderCount: 1 },
+    ]
+    mockApi.statsOverview.mockResolvedValue(base)
+    const mod = await import('./index.vue')
+    const w = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    await flushPromises()
+    const vm = w.vm as unknown as {
+      windowSecondhandTotal: number
+      windowErrandTotal: number
+    }
+    // 两天合计：二手 1+1=2，跑腿 2+1=3；其余窗口内补零日为 0
+    expect(vm.windowSecondhandTotal).toBe(2)
+    expect(vm.windowErrandTotal).toBe(3)
+    w.unmount()
+  }, 15_000)
 })

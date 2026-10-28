@@ -77,6 +77,30 @@ class TianqueChannelWiringTest {
         DSLContext dsl() {
             return org.mockito.Mockito.mock(DSLContext.class);
         }
+
+        /** 论坛设置中心（B5）：空 store = 注册表默认（walletApplicationService 热读提现开关）。 */
+        @Bean
+        com.feige.v2.platform.operation.ForumSettingStore forumSettingStore() {
+            return new com.feige.v2.platform.operation.ForumSettingStore() {
+                @Override
+                public java.util.Optional<com.feige.v2.platform.operation.ForumSettingStore.StoredSettings> load() {
+                    return java.util.Optional.empty();
+                }
+
+                @Override
+                public long casUpdate(java.util.Map<String, Object> values, long expectedVersion, String reason,
+                                      String updatedBy, java.time.Instant at) {
+                    throw new UnsupportedOperationException("wiring test");
+                }
+            };
+        }
+
+        @Bean
+        com.feige.v2.platform.operation.ForumSettingsService forumSettingsService(
+                com.feige.v2.platform.operation.ForumSettingStore store) {
+            return new com.feige.v2.platform.operation.ForumSettingsService(store,
+                    () -> java.time.Instant.parse("2026-10-02T08:00:00Z"));
+        }
     }
 
     private ApplicationContextRunner runner() {

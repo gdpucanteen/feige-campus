@@ -11,6 +11,13 @@
     <artifactId>feige-web</artifactId>
     <name>feige-web</name>
     <description>V2 交付层：REST / SSE / WebSocket 适配器与安全过滤器（只调用 application service）</description>
+    <properties>
+        <!--
+          交付层是薄 HTTP 适配器：大量 admin controller 的分支参数/异常映射需 MockMvc 切片测试，
+          单测泳道实测 73%。阈值钉 0.70（棘轮，只升不降）；核心业务逻辑不在本层。
+        -->
+        <v2.coverage.min.line>0.70</v2.coverage.min.line>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>com.feige.v2</groupId>

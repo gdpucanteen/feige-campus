@@ -74,6 +74,24 @@ class RefundAdmissionTest {
     }
 
     @Test
+    @DisplayName("资金落在池化平台科目（VIP 负债户）时，付款人也不得公开自助退款")
+    void pooledPlatformAccountCannotBeRefundedByOwner() {
+        PublicId wallet = world.userWallet(TENANT, buyer).accountId();
+        var vipPool = world.platformAccount(TENANT,
+                com.feige.v2.money.domain.ledger.LedgerAccountType.VIP_LIABILITY,
+                com.feige.v2.money.domain.ledger.AccountNature.LIABILITY);
+        PaymentOrder vipPaid = world.createOrder(buyer, wallet, vipPool.accountId(), 1_000);
+        world.confirmPaid(vipPaid);
+
+        assertCodeIs(() -> world.refunds.initiateRefundForOwner(new RefundApplicationService.InitiateRefundCommand(
+                TENANT, vipPaid.orderId(), buyer, null, cny(1_000), "会员费自助退款", world.nextKey("refund-vip"), null)),
+                ErrorCode.PAYMENT_STATE_TRANSITION_DENIED);
+
+        assertThat(world.refundStore.findByPaymentOrder(vipPaid.orderId()))
+                .as("池化科目的公开退款不得落任何退款事实").isEmpty();
+    }
+
+    @Test
     @DisplayName("超额退款仍按 REFUND_EXCEEDS_PAID 拒绝（币种对齐没有把它变成泛化 400）")
     void overdrawnRefundStillReportsTheMoneyRule() {
         PaymentOrder order = paidOrder();

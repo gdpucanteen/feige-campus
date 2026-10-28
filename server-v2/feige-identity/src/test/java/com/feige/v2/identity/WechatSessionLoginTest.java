@@ -52,6 +52,11 @@ class WechatSessionLoginTest {
             }
             return "+861380" + String.format("%08d", Math.abs(phoneCode.hashCode()) % 100_000_000);
         }
+
+        @Override
+        public byte[] miniProgramQrCode(String page, String scene) {
+            return ("png:" + page + '|' + scene).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        }
     }
 
     /** 假绑定仓：openid ↔ 账号（双向唯一由表约束承担，fake 只存取）。 */

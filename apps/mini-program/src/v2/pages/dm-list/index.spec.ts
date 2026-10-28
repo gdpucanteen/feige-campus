@@ -15,6 +15,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
+    showActionSheet: vi.fn(),
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
   },
@@ -30,6 +31,13 @@ const { taro, contentApi } = vi.hoisted(() => ({
     unhideDmRequest: vi.fn(() => Promise.resolve({ id: 'c-1' })),
     // 未读总览（R-3）：load() 静默拉取请求角标，默认零未读
     getDmUnreadSummary: vi.fn(() => Promise.resolve({ totalUnread: 0, pendingRequests: 0 })),
+    // 搜人开聊（R-6b）+ V125 置顶/免打扰
+    searchUsers: vi.fn(() => Promise.resolve({ items: [] })),
+    createDmConversation: vi.fn(() => Promise.resolve({ id: 'c-new' })),
+    pinDmConversation: vi.fn(() => Promise.resolve()),
+    unpinDmConversation: vi.fn(() => Promise.resolve()),
+    muteDmConversation: vi.fn(() => Promise.resolve()),
+    unmuteDmConversation: vi.fn(() => Promise.resolve()),
   },
 }))
 
@@ -277,6 +285,82 @@ describe('v2 私信会话列表', () => {
     expect(setData).toHaveBeenCalledWith({ active: 'dm' })
     expect(setData).not.toHaveBeenCalledWith({ active: '' })
     taro.getCurrentInstance.mockReturnValue(undefined)
+    wrapper.unmount()
+  })
+
+  it('搜人开聊：输入关键词拉 searchUsers，点人建/复用会话进聊天', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [conversation('c-1')], hasMore: false }]))
+    contentApi.searchUsers.mockResolvedValue({ items: [{ userId: 'u9', handle: '新同学' }] } as never)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      keyword: string
+      startChatWith: (id: string) => Promise<void>
+    }
+    vm.keyword = '新同学'
+    await flushPromises()
+    expect(contentApi.searchUsers).toHaveBeenCalledWith({ query: '新同学', limit: 20 })
+    expect(wrapper.text()).toContain('新同学')
+
+    await vm.startChatWith('u9')
+    expect(contentApi.createDmConversation).toHaveBeenCalledWith({ peerUserId: 'u9', source: 'SEARCH' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=c-new' })
+    wrapper.unmount()
+  })
+
+  it('搜人失败 → 空结果不崩；建会话失败 → toast 不跳页', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [conversation('c-1')], hasMore: false }]))
+    contentApi.searchUsers.mockRejectedValue(new Error('net'))
+    contentApi.createDmConversation.mockRejectedValue(new Error('net'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { keyword: string; startChatWith: (id: string) => Promise<void> }
+    vm.keyword = 'x'
+    await flushPromises()
+    await vm.startChatWith('u9')
+    expect(taro.showToast).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('V125 长按会话行 → 动作面板置顶/免打扰分支', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([
+      { items: [conversation('c-1', { pinned: true })], hasMore: false },
+    ]))
+    taro.showActionSheet.mockImplementation(({ success }: { success: (r: { tapIndex: number }) => void }) => {
+      success({ tapIndex: 0 })
+      return Promise.resolve()
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { openConversationActions: (c: unknown) => void }
+    vm.openConversationActions({ id: 'c-1', pinned: true, muted: false })
+    await flushPromises()
+    expect(contentApi.unpinDmConversation).toHaveBeenCalledWith('c-1')
+    wrapper.unmount()
+  })
+
+  it('hideRequest / unhideRequest 成功静默重拉；失败 toast', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      hideRequest: (id: string) => Promise<void>
+      unhideRequest: (id: string) => Promise<void>
+    }
+    await vm.hideRequest('c-1')
+    expect(contentApi.hideDmRequest).toHaveBeenCalledWith('c-1')
+    await vm.unhideRequest('c-1')
+    expect(contentApi.unhideDmRequest).toHaveBeenCalledWith('c-1')
+    contentApi.hideDmRequest.mockRejectedValueOnce(new Error('net'))
+    await vm.hideRequest('c-9')
+    expect(taro.showToast).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('未读角标 >0 时在请求页签外亮角标；点撰写进 dm-new', async () => {
+    contentApi.getDmUnreadSummary.mockResolvedValueOnce({ totalUnread: 3, pendingRequests: 5 })
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { openDmNew: () => void; pendingRequests: number }
+    expect(vm.pendingRequests).toBe(5)
+    vm.openDmNew()
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/dm-new/index' })
     wrapper.unmount()
   })
 })

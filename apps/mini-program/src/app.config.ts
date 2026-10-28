@@ -64,6 +64,8 @@ export default defineAppConfig({
         'errand-publish/index',
         'listing-publish/index',
         'rider-onboarding/index',
+        // 骑手收益（2026-10-28）：可提现余额 + 今日/7天/30天桶 + 配送明细 + 提现记录
+        'rider-earnings/index',
         'membership/index',
         // 钱包页（2026-10-06）：余额 + 充值 + 账单流水
         'wallet/index',

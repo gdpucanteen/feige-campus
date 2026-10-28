@@ -26,7 +26,7 @@ public interface ErrandRatingRepository {
      * 完成时刻以 updated_at 近似（完结即最后一次状态迁移，争议变更不影响窗口的量级）。
      */
     record OrderFacts(PublicId orderId, long tenantId, PublicId requesterId, PublicId riderId,
-                      String state, Instant updatedAt) {
+                      String state, Instant completedAt) {
 
         public boolean completed() {
             return state != null && state.startsWith("COMPLETED");

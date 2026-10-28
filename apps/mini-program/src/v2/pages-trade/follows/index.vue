@@ -170,15 +170,21 @@ async function load(): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!nextCursor || loadingMore.value || !hasMore.value) return
+  const generation = loadGeneration
+  const relationAtStart = relation.value
   loadingMore.value = true
   moreError.value = ''
   try {
-    const page = await listFollows({ userId: userId.value, relation: relation.value, cursor: nextCursor })
+    const page = await listFollows({ userId: userId.value, relation: relationAtStart, cursor: nextCursor })
+    // 在途期间切了关注/粉丝页签：旧关系的人不许拼进新列表，旧游标也不许覆写新游标。
+    if (generation !== loadGeneration || relationAtStart !== relation.value) return
     items.value = [...items.value, ...page.items]
     nextCursor = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+    if (generation === loadGeneration && relationAtStart === relation.value) {
+      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+    }
   } finally {
     loadingMore.value = false
   }

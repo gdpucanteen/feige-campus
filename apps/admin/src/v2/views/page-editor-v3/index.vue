@@ -305,7 +305,7 @@
               {{ pe('tree.region', { id: region.id, type: region.layoutType }) }}
             </div>
             <div
-              v-for="row in treeRenderRows.filter((candidate) => candidate.regionId === region.id)"
+              v-for="row in rowsByRegion.get(region.id) ?? []"
               :key="row.id"
               class="pe3__node-row"
               :class="{
@@ -807,6 +807,9 @@
               />
               <!-- 数字：fontSize / borderRadius 走增强配置器（预设档 + 联动可视化），
                    其余数字键（borderWidth/opacity）保持原有步进框 -->
+              <!-- 数字：fontSize 走增强配置器（预设档 + 步进框）；
+                   borderRadius 及四角独立键（borderTopLeftRadius 等）走圆角配置器：
+                   简写键四角联动，单角键只渲该角输入（2026-10-28 边角独立） -->
               <SizeInput
                 v-else-if="field.kind === 'number' && field.key === 'fontSize'"
                 kind="number"
@@ -817,8 +820,9 @@
                 @update:model-value="(value) => onNumberInputValue(field.key, value)"
               />
               <SizeInput
-                v-else-if="field.kind === 'number' && field.key === 'borderRadius'"
+                v-else-if="field.kind === 'number' && isRadiusControlKey(field.key)"
                 kind="radius"
+                :corner="cornerOfKey(field.key)"
                 :model-value="numberStyleOf(field.key)"
                 :min="field.minimum"
                 :max="field.maximum"
@@ -861,10 +865,12 @@
                   :value="option"
                 />
               </el-select>
-              <!-- 间距（padding/margin）：四边联动 + 单位三档（SizeInput 内部恰好渲染 rpx/px/percent） -->
+              <!-- 间距（padding/margin）：四边联动 + 单位三档（SizeInput 内部恰好渲染 rpx/px/percent）；
+                   单向键（marginTop/距前一行间隔、marginBottom/后面空行等）只渲该向一个输入 -->
               <div v-else-if="field.kind === 'length'" class="pe3__length-pair" :data-test="`style-length-${field.key}`">
                 <SizeInput
                   kind="spacing"
+                  :side="sideOfKey(field.key)"
                   :model-value="lengthOf(field.key)"
                   @update:model-value="(value) => onLengthInputValue(field.key, value)"
                 />
@@ -2555,6 +2561,26 @@ const visibleRegions = computed(() => {
   return nodeSummaries.value.filter((region) => hitRegions.has(region.id))
 })
 
+/**
+ * 按 regionId 预分组树行。原先模板里是
+ * `v-for="row in treeRenderRows.filter((c) => c.regionId === region.id)"`——
+ * 每个区域在每次组件重渲染时都全量扫一遍整棵树（R×N 次比较），
+ * 树搜索框打字（60~100 字符/分）或选中态变化都会触发整棵树面板重渲染。
+ * 提到 computed 后只随树/搜索结果变化算一次，模板直接按 region 取分组。
+ */
+const rowsByRegion = computed<Map<string, TreeRow[]>>(() => {
+  const map = new Map<string, TreeRow[]>()
+  for (const row of treeRenderRows.value) {
+    const list = map.get(row.regionId)
+    if (list === undefined) {
+      map.set(row.regionId, [row])
+    } else {
+      list.push(row)
+    }
+  }
+  return map
+})
+
 /** 命中片段切分：hit=true 的片段由模板渲染成 <mark>，其余原样输出。 */
 function highlightParts(text: string, query: string): Array<{ text: string; hit: boolean }> {
   if (!query) return [{ text, hit: false }]
@@ -2938,10 +2964,32 @@ function onNumberInputValue(key: string, value: number | { value?: number, unit?
 /**
  * SizeInput（spacing 模式）回包：padding/margin 合法形状是 {value, unit}。
  * 配置器四边同绑一个 value，单位三档原样透传；数字回包补成 {value}。
+ * 单向键（marginTop 等）回包落到各自键上，形状相同。
  */
 function onLengthInputValue(key: string, value: number | { value?: number, unit?: string } | undefined): void {
   if (typeof value === 'object' && value !== null) setLengthPart(key, value)
   else if (typeof value === 'number') setLengthPart(key, { value })
+}
+
+/** 单向间距键 → 单格输入定位（marginTop='t'=距前一行间隔，marginBottom='b'=后面空行）。 */
+const PER_SIDE_LENGTH_SIDES: Record<string, 't' | 'r' | 'b' | 'l'> = {
+  marginTop: 't', marginRight: 'r', marginBottom: 'b', marginLeft: 'l',
+  paddingTop: 't', paddingRight: 'r', paddingBottom: 'b', paddingLeft: 'l',
+}
+function sideOfKey(key: string): 't' | 'r' | 'b' | 'l' | undefined {
+  return PER_SIDE_LENGTH_SIDES[key]
+}
+
+/** 四角独立圆角键 → 单角输入定位；borderRadius 简写键不在此表（走四角联动）。 */
+const CORNER_RADII: Record<string, 'tl' | 'tr' | 'br' | 'bl'> = {
+  borderTopLeftRadius: 'tl', borderTopRightRadius: 'tr',
+  borderBottomLeftRadius: 'bl', borderBottomRightRadius: 'br',
+}
+function isRadiusControlKey(key: string): boolean {
+  return key === 'borderRadius' || key in CORNER_RADII
+}
+function cornerOfKey(key: string): 'tl' | 'tr' | 'br' | 'bl' | undefined {
+  return CORNER_RADII[key]
 }
 
 /** enum 类（fontWeight/textAlign/overflow）：候选值来自表，与校验器同一出处。 */
@@ -4209,7 +4257,7 @@ onBeforeUnmount(() => {
 .pe3__theme-swatch { display: flex; gap: 4px; margin-top: 6px; }
 .pe3__theme-dot { width: 18px; height: 18px; border-radius: 4px; border: 1px solid #ebeef5; }
 .pe3__inline { display: flex; align-items: center; gap: 8px; }
-.pe3__link-btn { border: none; background: none; padding: 0; color: #1677ff; font-size: 12px; cursor: pointer; }
+.pe3__link-btn { border: none; background: none; padding: 0; color: var(--feige-primary); font-size: 12px; cursor: pointer; }
 .pe3__link-btn:hover { text-decoration: underline; }
 .pe3__canvas { display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .pe3__canvas-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
@@ -4237,16 +4285,16 @@ onBeforeUnmount(() => {
 .pe3__fb-region-label { color: #909399; font-size: 11px; font-weight: 600; }
 .pe3__fb-empty { margin: 0; color: #909399; font-size: 12px; }
 .pe3__fb-node { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid #ebeef5; border-radius: 6px; background: #fff; cursor: pointer; }
-.pe3__fb-node:hover { border-color: #1677ff; }
-.pe3__fb-node.is-selected { outline: 2px solid #1677ff; outline-offset: 1px; }
-.pe3__fb-node.is-drop-before { box-shadow: inset 0 2px 0 #1677ff; }
-.pe3__fb-node.is-drop-into { outline: 2px dashed #1677ff; outline-offset: -2px; }
+.pe3__fb-node:hover { border-color: var(--feige-primary); }
+.pe3__fb-node.is-selected { outline: 2px solid var(--feige-primary); outline-offset: 1px; }
+.pe3__fb-node.is-drop-before { box-shadow: inset 0 2px 0 var(--feige-primary); }
+.pe3__fb-node.is-drop-into { outline: 2px dashed var(--feige-primary); outline-offset: -2px; }
 .pe3__fb-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .pe3__fb-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 10px; background: #eef2ff; color: #4f46e5; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pe3__fb-actions { display: flex; gap: 2px; opacity: 0; transition: opacity 0.12s ease; }
 .pe3__fb-node:hover .pe3__fb-actions, .pe3__fb-node.is-selected .pe3__fb-actions { opacity: 1; }
 .pe3__fb-actions button { width: 22px; height: 22px; padding: 0; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: #606266; cursor: pointer; font-size: 12px; line-height: 1; }
-.pe3__fb-actions button:hover { border-color: #1677ff; color: #1677ff; }
+.pe3__fb-actions button:hover { border-color: var(--feige-primary); color: var(--feige-primary); }
 .pe3__fb-text { font-size: 13px; color: #303133; word-break: break-word; }
 .pe3__fb-img { display: flex; align-items: center; justify-content: center; min-height: 56px; border: 1px dashed #c0c8d8; border-radius: 6px; color: #909399; font-size: 12px; }
 .pe3__fb-children { display: flex; flex-direction: column; gap: 6px; margin-left: 12px; padding-left: 8px; border-left: 2px solid #eef2ff; }
@@ -4258,9 +4306,9 @@ onBeforeUnmount(() => {
 .pe3__region-row, .pe3__node-row { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 13px; }
 .pe3__region-row { background: #f5f7fa; margin-top: 6px; font-weight: 600; }
 .pe3__node-row { margin: 2px 0 2px 16px; }
-.is-selected { outline: 2px solid #1677ff; }
+.is-selected { outline: 2px solid var(--feige-primary); }
 /* 树内选中：左侧蓝色竖条 + 浅蓝底，替代笼统 outline，定位更醒目 */
-.pe3__region-row.is-selected, .pe3__node-row.is-selected { outline: none; background: #e8f1ff; box-shadow: inset 3px 0 0 #1677ff; }
+.pe3__region-row.is-selected, .pe3__node-row.is-selected { outline: none; background: var(--feige-primary-8); box-shadow: inset 3px 0 0 var(--feige-primary); }
 
 /* 多选计数（工具条）：徽标样式，跟随选区实时更新 */
 .pe3__selection-count { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 8px; border-radius: 10px; background: #eef2ff; color: #4f46e5; font-size: 12px; font-weight: 600; }
@@ -4268,15 +4316,15 @@ onBeforeUnmount(() => {
 .pe3__ctx-backdrop { position: fixed; inset: 0; z-index: 60; background: transparent; }
 .pe3__ctx { position: fixed; z-index: 61; min-width: 200px; padding: 6px 0; border: 1px solid #e4e7ed; border-radius: 8px; background: #fff; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16); font-size: 13px; }
 .pe3__ctx-item { display: block; width: 100%; padding: 7px 16px; border: none; background: transparent; color: #1d2433; text-align: left; cursor: pointer; }
-.pe3__ctx-item:hover:not(:disabled) { background: #f2f6ff; color: #1677ff; }
+.pe3__ctx-item:hover:not(:disabled) { background: #f2f6ff; color: var(--feige-primary); }
 .pe3__ctx-item:disabled { color: #c0c4cc; cursor: not-allowed; }
 .pe3__ctx-item.is-danger { color: #f56c6c; }
 .pe3__ctx-item.is-danger:hover:not(:disabled) { background: #fef0f0; color: #f56c6c; }
 .pe3__ctx-item.is-divided { border-top: 1px solid #f0f2f5; margin-top: 4px; padding-top: 9px; }
 .pe3__node-row[draggable='true'] { cursor: grab; }
-.pe3__node-row.is-drop-before { box-shadow: inset 0 2px 0 #1677ff; }
-.pe3__region-row.is-drop-append { box-shadow: inset 0 -2px 0 #1677ff; }
-.pe3__node-row.is-drop-into { outline: 2px dashed #1677ff; outline-offset: -2px; }
+.pe3__node-row.is-drop-before { box-shadow: inset 0 2px 0 var(--feige-primary); }
+.pe3__region-row.is-drop-append { box-shadow: inset 0 -2px 0 var(--feige-primary); }
+.pe3__node-row.is-drop-into { outline: 2px dashed var(--feige-primary); outline-offset: -2px; }
 .pe3__node-row.is-container-row > span:first-child { font-weight: 600; }
 /* 节点行：标签区（折叠箭头 + 名称）与操作按钮两端对齐 */
 .pe3__node-label { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
@@ -4285,16 +4333,16 @@ onBeforeUnmount(() => {
 .pe3__tree-search-count { flex: none; color: #909399; font-size: 12px; white-space: nowrap; }
 .pe3__hit { background: #fff3c4; color: inherit; padding: 0; border-radius: 2px; }
 .pe3__tree-toggle { width: 14px; height: 14px; flex: none; padding: 0; border: none; background: transparent; color: #909399; cursor: pointer; font-size: 10px; line-height: 14px; text-align: center; }
-.pe3__tree-toggle:hover { color: #1677ff; }
+.pe3__tree-toggle:hover { color: var(--feige-primary); }
 .pe3__tree-toggle--spacer { cursor: default; }
 /* 组件分类头可点折叠 */
 .pe3__panel-group h4 { margin: 8px 0 4px; font-size: 13px; }
 .pe3__panel-group-head { display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
-.pe3__panel-group-head:hover { color: #1677ff; }
+.pe3__panel-group-head:hover { color: var(--feige-primary); }
 .pe3__component-item { display: inline-flex; gap: 4px; align-items: center; margin: 2px 4px 2px 0; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: #1d2433; cursor: pointer; font-size: 12px; }
 /* EP disabled 按钮在暗色主题下的变量链落到白色半透明，白底不可读：直接覆盖 */
 .pe3 .el-button.is-disabled { color: #a8abb2; background-color: #ffffff; border-color: #ebeef5; }
-.pe3__component-item:hover { border-color: #1677ff; }
+.pe3__component-item:hover { border-color: var(--feige-primary); }
 .pe3__component-item em { font-style: normal; color: #e6a23c; }
 /* 收藏星标：默认空心灰、悬停金色、已收藏实心金 */
 .pe3__component-star { margin-left: 4px; color: #c0c4cc; font-size: 12px; line-height: 1; }
@@ -4352,7 +4400,7 @@ onBeforeUnmount(() => {
 .pe3__asset-thumb { width: 40px; height: 40px; object-fit: cover; border: 1px solid #ebeef5; border-radius: 4px; }
 .pe3__asset-picker { flex: 1 100%; display: flex; flex-direction: column; gap: 3px; margin-top: 4px; padding: 6px; border: 1px solid #ebeef5; border-radius: 4px; max-height: 220px; overflow: auto; }
 .pe3__asset-option { display: flex; justify-content: space-between; gap: 6px; border: 1px solid #dcdfe6; background: #fff; border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; text-align: left; }
-.pe3__asset-option:hover { border-color: #1677ff; }
+.pe3__asset-option:hover { border-color: var(--feige-primary); }
 .pe3__asset-option-id { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .pe3__asset-option-meta { color: #909399; }
 .pe3__binding-mapping { display: flex; align-items: center; gap: 6px; margin: 3px 0; }

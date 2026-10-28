@@ -513,6 +513,9 @@ final class SessionAuthService {
         // "密码已换、其他设备会话仍可轮换"的窗口（BUG-02）。当前会话保留由 ctx.sessionId() 判定。
         return support.inTransaction(() -> {
             Credential saved = support.credentials.update(rotated, credential.version());
+            // 当前口令已被证明正确：与登录成功同口径清失败预算，
+            // 否则"错 4 次后改密成功"会带着 4 次残值，下一次输错就直接锁定。
+            support.loginStates.resetOnSuccess(actor.actorId());
             int revokedOtherSessions = revokeOtherSessions(actor, ctx);
             support.tokenIssuer.denyAccessToken(ctx.tokenId(), support.tokenExpiryOf(ctx));
             support.audit.allow(actor, "identity.password.change", "credential",

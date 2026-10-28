@@ -145,16 +145,21 @@ async function load(): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!nextCursor || loadingMore.value || !hasMore.value) return
+  const generation = loadGeneration
   loadingMore.value = true
   moreError.value = ''
   try {
     const page = await listBrowseHistory({ limit: 20, cursor: nextCursor })
     const fetched = await Promise.all(page.items.map((item) => fetchRow(item.listingId, item.lastAt ?? null)))
+    // 在途期间清空/重载过列表：这一页属于旧游标，拼回去等于把刚清掉的足迹复活。
+    if (generation !== loadGeneration) return
     rows.value = [...rows.value, ...fetched.filter((row): row is HistoryRow => row !== null)]
     nextCursor = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+    if (generation === loadGeneration) {
+      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+    }
   } finally {
     loadingMore.value = false
   }
@@ -170,13 +175,15 @@ async function clearAll(): Promise<void> {
   clearing.value = true
   try {
     await clearBrowseHistory()
+    // 清空即新一代：在途 loadMore 回来时必须丢弃，否则已清空的列表又拼出旧页。
+    loadGeneration += 1
     rows.value = []
     nextCursor = null
     hasMore.value = false
     state.value = 'empty'
     Taro.showToast({ title: t('mini.secondhandV2.historyCleared'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.historyCleared')), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.operationFailed')), icon: 'none' })
   } finally {
     clearing.value = false
   }

@@ -8,6 +8,7 @@ import com.feige.v2.infrastructure.db.JooqAuditTrail;
 import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
 import com.feige.v2.infrastructure.db.social.JooqContentModerationAdapter;
 import com.feige.v2.infrastructure.db.social.JooqContentSummaryQuery;
+import com.feige.v2.infrastructure.db.social.JooqConversationParticipantPrefRepository;
 import com.feige.v2.infrastructure.db.social.JooqConversationRepository;
 import com.feige.v2.infrastructure.db.social.JooqDirectMessageRepository;
 import com.feige.v2.infrastructure.db.social.JooqDirectMessageAdminReadPort;
@@ -122,6 +123,12 @@ public class V2SocialConfiguration {
     @Bean
     ConversationRepository socialConversationRepository(DSLContext dsl) {
         return new JooqConversationRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.social.port.ConversationParticipantPrefRepository socialConversationParticipantPrefRepository(
+            DSLContext dsl) {
+        return new JooqConversationParticipantPrefRepository(dsl);
     }
 
     @Bean
@@ -322,6 +329,7 @@ public class V2SocialConfiguration {
                                                 ReportRepository reports,
                                                 FollowRepository follows,
                                                 ConversationRepository conversations,
+                                                com.feige.v2.social.port.ConversationParticipantPrefRepository prefs,
                                                 DirectMessageRepository messages,
                                                 ContentAccessQueryPort contentAccess,
                                                 ContentSummaryQueryPort contentSummaries,
@@ -339,9 +347,9 @@ public class V2SocialConfiguration {
                                                 com.feige.v2.social.port.CommentMediaPort commentMedia,
                                                 TimeProvider time) {
         return new SocialConfiguration.PortBundle(notifications, comments, reactions, favorites, reports, follows,
-                conversations, messages, contentAccess, contentSummaries, moderation, actors, privacy, profilePrivacy,
-                userBlocks, userRestricts, idempotency, realtime, events, muteQuery, listingVisibility, commentMedia,
-                time);
+                conversations, prefs, messages, contentAccess, contentSummaries, moderation, actors, privacy,
+                profilePrivacy, userBlocks, userRestricts, idempotency, realtime, events, muteQuery,
+                listingVisibility, commentMedia, time);
     }
 
     /**
@@ -412,7 +420,12 @@ public class V2SocialConfiguration {
                     com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
                             com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_DAILY_LIMIT),
                     com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_MACHINE_REVIEW_ENABLED));
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_MACHINE_REVIEW_ENABLED),
+                    // 评论/私信总开关（2026-10-28 backlog）：0=关闭评论或私信，命令路径落库前如实拒绝。
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENTING_ENABLED),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_DM_ENABLED));
         });
     }
 

@@ -13,6 +13,7 @@ import com.feige.v2.social.application.CommentApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.domain.CommentStatus;
+import com.feige.v2.social.domain.Notification;
 import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.domain.Report;
 import org.junit.jupiter.api.BeforeEach;
@@ -213,5 +214,20 @@ class ReportAdjudicationTest {
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("裁决落定后给举报人发站内信（闭环通知，eventId 幂等防重复扇出）")
+    void decidingReportNotifiesReporter() {
+        // 第三条举报的举报人是 OTHER_SCHOOL_READER（@BeforeEach 里 file 时的 actor）。
+        world.reportService.decide(adminOf(SocialFixtures.SCHOOL_A, "notify0001"), reportId,
+                Report.Status.REJECTED, "复核不构成违规");
+
+        Notification toReporter = world.notifications.findFirstFor(SocialFixtures.OTHER_SCHOOL_READER)
+                .orElseThrow(() -> new AssertionError("举报人在裁决后应收到站内信"));
+        assertThat(toReporter.recipientId()).isEqualTo(SocialFixtures.OTHER_SCHOOL_READER);
+        assertThat(toReporter.action()).isEqualTo(Notification.NotificationAction.SYSTEM);
+        assertThat(toReporter.targetType()).isEqualTo(Notification.NotificationTargetType.COMMENT);
+        assertThat(toReporter.eventId()).isEqualTo("report:outcome:" + reportId.value());
     }
 }

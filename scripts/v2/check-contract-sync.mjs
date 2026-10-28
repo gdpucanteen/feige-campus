@@ -197,6 +197,11 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
   ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
   ['GET /api/v2/errand/orders/{id}/handoff', '前端接入排期：交接状态查看随下一迭代接入'],
+  // 搜索链路（2026-10-28 follow-up）：跑腿任务搜索 / 聚合搜索三域分组 / 热搜词
+  // 三条用户侧路由后端+契约已交付，小程序前端本轮已接入（trade.searchErrandOrders /
+  // content.aggregateSearch / content.searchHotWords），登记按惯例删除。
+  // 小程序码（wxacode）海报场景仍待接，保留下方登记，STALE_ALLOWLIST 会在接入后强制清理。
+  ['GET /api/v2/mini-program/wxacode', '前端接入排期：小程序海报/分享场景小程序码生成（未配置微信凭据时 503 fail-closed）待接（后端/契约已闭环）'],
   // 骑手放弃接单（P2-31）：POST /{id}/release 已由小程序骑手端真实消费
   // （pages-trade/errand-order/index.vue 的 handleRelease → services/api/trade.ts 的
   // releaseErrandOrder），按本表惯例删掉"前端接入排期"登记，回到 A/B 正常对账。

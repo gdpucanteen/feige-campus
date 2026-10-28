@@ -2,6 +2,7 @@ package com.feige.v2.social.application;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.contracts.access.AccessDecision;
@@ -26,6 +27,7 @@ import com.feige.v2.social.domain.Notification;
 import com.feige.v2.social.domain.RealtimeRouteToken;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentSummaryQueryPort;
+import com.feige.v2.social.port.ConversationParticipantPrefRepository;
 import com.feige.v2.social.port.ConversationRepository;
 import com.feige.v2.social.port.DirectMessageRepository;
 import com.feige.v2.social.port.DomainEventPublisher;
@@ -62,6 +64,8 @@ public final class DirectMessageApplicationService {
     private final UserBlockApplicationService userBlocks;
     private final UserRestrictApplicationService userRestricts;
     private final com.feige.v2.social.port.FollowRepository follows;
+    /** V125：会话置顶 + 单会话免打扰（按参与者维度）。 */
+    private final ConversationParticipantPrefRepository prefs;
 
     /**
      * 本地敏感词扫描（R-82）：可选装配，与内容发布链同一词表。volatile + setter 注入，
@@ -83,6 +87,7 @@ public final class DirectMessageApplicationService {
                                           UserBlockApplicationService userBlocks,
                                           UserRestrictApplicationService userRestricts,
                                           com.feige.v2.social.port.FollowRepository follows,
+                                          ConversationParticipantPrefRepository prefs,
                                           UnitOfWork unitOfWork) {
         this.conversations = Objects.requireNonNull(conversations, "conversations");
         this.messages = Objects.requireNonNull(messages, "messages");
@@ -99,6 +104,7 @@ public final class DirectMessageApplicationService {
         this.userBlocks = Objects.requireNonNull(userBlocks, "userBlocks");
         this.userRestricts = Objects.requireNonNull(userRestricts, "userRestricts");
         this.follows = Objects.requireNonNull(follows, "follows");
+        this.prefs = Objects.requireNonNull(prefs, "prefs");
     }
 
     /** @param quotedText 收件人视角的引用内容摘要：无权时为占位文案，绝不为原文 */
@@ -134,7 +140,20 @@ public final class DirectMessageApplicationService {
     public record DmConversationView(PublicId conversationId, PublicId peerUserId, String peerHandle,
                                      String lastMessagePreview, java.time.Instant lastMessageAt, long unreadCount,
                                      boolean blocked, boolean pendingRequest,
+                                     boolean pinned, boolean muted,
                                      java.time.Instant createdAt) {
+    }
+
+    /**
+     * 已读回执聚合（V125，契约 {@code GET /dm/conversations/{id}/read-state}）：1:1 私信里
+     * "谁读了、读时间"的投影。1:1 会话只有两个参与者，因此对我来说"已读"= 对方读了我发的消息。
+     *
+     * @param peerReadAt       对方最近一次置读我消息的时刻；null = 对方没读过我任何消息
+     * @param readMessageCount 我发的、对方已读的消息数（未撤回）
+     * @param unreadByPeer     我发的、对方尚未读的消息数（未撤回）
+     */
+    public record ReadStateView(PublicId conversationId, PublicId peerUserId, java.time.Instant peerReadAt,
+                                long readMessageCount, long unreadByPeer) {
     }
 
     /** 契约 {@code DmMessage} 发送结果：REST 出口需要完整消息事实而不是回执摘要。 */
@@ -157,7 +176,18 @@ public final class DirectMessageApplicationService {
     }
 
     public Conversation open(SocialCommandContext ctx, PublicId recipientId) {
+        requireDmEnabled();
         return unitOfWork.inTransaction(() -> openInTx(ctx, recipientId));
+    }
+
+    /**
+     * 私信/IM 总开关（forum_setting {@code social.dmEnabled}）：0=管理员关闭私信。在开会话、
+     * 落消息之前如实抛 CONFLICT。默认 1=行为不变。
+     */
+    private void requireDmEnabled() {
+        if (settings.get().dmEnabled() != 1) {
+            throw ErrorCode.CONFLICT.of("私信功能当前关闭，请稍后再试");
+        }
     }
 
     private Conversation openInTx(SocialCommandContext ctx, PublicId recipientId) {
@@ -218,14 +248,27 @@ public final class DirectMessageApplicationService {
         java.util.Set<PublicId> restrictedPeers = userRestricts.restrictedPeerIdsOf(ctx.viewerAccess(),
                 ctx.tenantId());
         CursorPage<Conversation> page = listConversations(ctx, scope, restrictedPeers, cursor, limit, query);
+        // V125：批量取我对这些会话的偏好（置顶/免打扰标记），避免逐会话 N+1。
+        java.util.Set<PublicId> ids = new java.util.HashSet<>();
+        for (Conversation c : page.items()) {
+            ids.add(c.id());
+        }
+        Map<PublicId, ConversationParticipantPrefRepository.Pref> prefsByConversation =
+                prefs.findAllForParticipant(ctx.actorId(), ctx.tenantId(), ids);
         List<DmConversationView> views = new ArrayList<>(page.items().size());
         for (Conversation conversation : page.items()) {
-            views.add(conversationView(ctx, conversation));
+            views.add(conversationView(ctx, conversation, prefsByConversation.get(conversation.id())));
         }
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
 
     private DmConversationView conversationView(SocialCommandContext ctx, Conversation conversation) {
+        return conversationView(ctx, conversation,
+                prefs.find(conversation.id(), ctx.actorId()).orElse(null));
+    }
+
+    private DmConversationView conversationView(SocialCommandContext ctx, Conversation conversation,
+                                                  ConversationParticipantPrefRepository.Pref pref) {
         PublicId peer = conversation.otherParticipant(ctx.actorId());
         String peerHandle = actors.findActor(peer).map(actor -> actor.handle())
                 .orElse(peer.value().substring(0, 8));
@@ -234,9 +277,11 @@ public final class DirectMessageApplicationService {
                 .map(message -> previewOf(message.renderedBody()))
                 .orElse(null);
         boolean blocked = userBlocks.blockedBetween(conversation.tenantId(), ctx.actorId(), peer);
+        boolean pinned = pref != null && pref.pinned();
+        boolean muted = pref != null && pref.mutedNow(time.now());
         return new DmConversationView(conversation.id(), peer, peerHandle, preview,
                 conversation.lastMessageAt(), unread, blocked, conversation.pendingRequest(),
-                conversation.createdAt());
+                pinned, muted, conversation.createdAt());
     }
 
     /** 列表预览码点截断（契约 DmConversation.lastMessagePreview maxLength=200）：119 + 省略号。 */
@@ -298,6 +343,79 @@ public final class DirectMessageApplicationService {
         });
     }
 
+    // ------------------------------------------------------------------ 置顶 / 免打扰（V125）
+
+    /** 置顶会话（契约 {@code POST /dm/conversations/{id}/pin}）：幂等，重复置顶刷新置顶时刻。 */
+    public DmConversationView pinConversation(SocialCommandContext ctx, PublicId conversationId) {
+        return unitOfWork.inTransaction(() -> {
+            Conversation conversation = loadConversation(conversationId);
+            conversation.requireParticipant(ctx.actorId());
+            ctx.tenant().requireSameTenant(conversation.tenantId());
+            prefs.setPinnedAt(conversationId, ctx.actorId(), conversation.tenantId(), time.now());
+            return conversationView(ctx, conversation,
+                    new ConversationParticipantPrefRepository.Pref(conversationId, ctx.actorId(),
+                            conversation.tenantId(), time.now(), null));
+        });
+    }
+
+    /** 取消置顶（契约 {@code POST /dm/conversations/{id}/unpin}）：幂等。 */
+    public DmConversationView unpinConversation(SocialCommandContext ctx, PublicId conversationId) {
+        return unitOfWork.inTransaction(() -> {
+            Conversation conversation = loadConversation(conversationId);
+            conversation.requireParticipant(ctx.actorId());
+            ctx.tenant().requireSameTenant(conversation.tenantId());
+            prefs.setPinnedAt(conversationId, ctx.actorId(), conversation.tenantId(), null);
+            return conversationView(ctx, conversation,
+                    new ConversationParticipantPrefRepository.Pref(conversationId, ctx.actorId(),
+                            conversation.tenantId(), null, null));
+        });
+    }
+
+    /** 免打扰远期常量（V125）：当前产品只做永久免打扰；muted_until 留列型将来支持定时免打扰。 */
+    private static final java.time.Instant MUTED_FOREVER = java.time.Instant.parse("2099-12-31T23:59:59Z");
+
+    /** 开启免打扰（契约 {@code POST /dm/conversations/{id}/mute}）：新消息不弹红点/不发通知，列表仍可见。 */
+    public DmConversationView muteConversation(SocialCommandContext ctx, PublicId conversationId) {
+        return unitOfWork.inTransaction(() -> {
+            Conversation conversation = loadConversation(conversationId);
+            conversation.requireParticipant(ctx.actorId());
+            ctx.tenant().requireSameTenant(conversation.tenantId());
+            prefs.setMutedUntil(conversationId, ctx.actorId(), conversation.tenantId(), MUTED_FOREVER);
+            return conversationView(ctx, conversation,
+                    new ConversationParticipantPrefRepository.Pref(conversationId, ctx.actorId(),
+                            conversation.tenantId(), null, MUTED_FOREVER));
+        });
+    }
+
+    /** 取消免打扰（契约 {@code POST /dm/conversations/{id}/unmute}）：幂等。 */
+    public DmConversationView unmuteConversation(SocialCommandContext ctx, PublicId conversationId) {
+        return unitOfWork.inTransaction(() -> {
+            Conversation conversation = loadConversation(conversationId);
+            conversation.requireParticipant(ctx.actorId());
+            ctx.tenant().requireSameTenant(conversation.tenantId());
+            prefs.setMutedUntil(conversationId, ctx.actorId(), conversation.tenantId(), null);
+            return conversationView(ctx, conversation,
+                    new ConversationParticipantPrefRepository.Pref(conversationId, ctx.actorId(),
+                            conversation.tenantId(), null, null));
+        });
+    }
+
+    /**
+     * 已读回执聚合（V125，契约 {@code GET /dm/conversations/{id}/read-state}）：
+     * 1:1 会话里"对方读没读我发的消息、读到哪条了"。参与者闸 + 租户闸与 thread 同口径。
+     */
+    public ReadStateView readState(SocialCommandContext ctx, PublicId conversationId) {
+        Conversation conversation = loadConversation(conversationId);
+        conversation.requireParticipant(ctx.actorId());
+        ctx.tenant().requireSameTenant(conversation.tenantId());
+        PublicId peer = conversation.otherParticipant(ctx.actorId());
+        // 我发的消息 = sender = 我；对方已读 = read_at 非空（未撤回）。
+        DirectMessageRepository.ReadStateAggregate aggregate =
+                messages.readStateOfMine(conversationId, ctx.actorId());
+        return new ReadStateView(conversationId, peer, aggregate.latestReadAt(),
+                aggregate.readCount(), aggregate.unreadCount());
+    }
+
     /** 定位会话对端（IM 收件人）：参与者双方中非当前操作者的一方。 */
     public PublicId peerIdForConversation(SocialCommandContext ctx, PublicId conversationId) {
         Conversation conversation = loadConversation(conversationId);
@@ -311,6 +429,7 @@ public final class DirectMessageApplicationService {
 
     public SendReceipt send(SocialCommandContext ctx, PublicId recipientId, String body,
                             PublicId quotedContentId) {
+        requireDmEnabled();
         // 发送整链（消息 + 会话位点 + 实时投递 + 事件 + 通知）一个工作单元。
         return unitOfWork.inTransaction(() -> sendInTx(ctx, recipientId, body, quotedContentId));
     }
@@ -391,7 +510,12 @@ public final class DirectMessageApplicationService {
         // 逐消息通知（论坛 P1-3，PM 拍板）：dedupeToken=消息 ID——同会话每条消息各自成键，
         // 通知中心未读随消息增长；targetId 保持会话 ID（客户端跳转会话不受影响）。
         // 被限制方的消息静默（V68）：落请求视角但不打扰——不产生站内通知。
-        if (!restrictedByRecipient) {
+        // V125 免打扰：接收方对该会话开了免打扰 → 不发站内通知（消息仍落库、WS 仍推、列表仍可见，
+        // 只是不弹通知中心/红点提示）。
+        boolean recipientMuted = prefs.find(conversation.id(), recipientId)
+                .map(pref -> pref.mutedNow(time.now()))
+                .orElse(false);
+        if (!restrictedByRecipient && !recipientMuted) {
             notifications.issue(new NotificationApplicationService.Issuance(recipientId, ctx.actorId(),
                     Notification.NotificationAction.DIRECT_MESSAGE, Notification.NotificationTargetType.CONVERSATION,
                     conversation.id(), quotedContentId, conversation.tenantId(), "dm:" + stored.id().value(),
@@ -409,6 +533,7 @@ public final class DirectMessageApplicationService {
      */
     public SentMessage sendIn(SocialCommandContext ctx, PublicId conversationId, String body,
                               PublicId quotedContentId) {
+        requireDmEnabled();
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
         // 租户闸（SEC-P1-3）：路径上的 conversationId 只用于定位，写入必须绑定到当前令牌租户。
@@ -508,7 +633,17 @@ public final class DirectMessageApplicationService {
                 ctx.tenantId());
         DirectMessageRepository.UnreadSummary summary =
                 messages.unreadSummaryOf(ctx.tenantId(), ctx.actorId(), restrictedPeers);
-        return new UnreadSummaryView(summary.totalUnread(), summary.pendingRequests());
+        // V125 免打扰：免打扰会话的未读数不进 tabBar 红点总览（列表行内未读数仍在，打开会话可见）。
+        java.util.Set<PublicId> muted = prefs.mutedConversationIds(ctx.actorId(), ctx.tenantId(), time.now());
+        long total = summary.totalUnread();
+        if (!muted.isEmpty()) {
+            long mutedUnread = 0L;
+            for (PublicId conversationId : muted) {
+                mutedUnread += messages.unreadCount(conversationId, ctx.actorId(), null);
+            }
+            total = Math.max(0L, total - mutedUnread);
+        }
+        return new UnreadSummaryView(total, summary.pendingRequests());
     }
 
     /** 契约 {@code DmUnreadSummary}。 */
@@ -667,7 +802,10 @@ public final class DirectMessageApplicationService {
         events.publish(DomainEventEnvelope.of(EventKind.CHAT_MESSAGE_ROUTED, eventIdOf(stored),
                 stored.id().value(), target.tenantId(), time.now(), ctx.traceId(),
                 new RoutedPayload(target.id().value(), stored.id().value(), plan.name(), true)));
-        if (!restrictedByRecipient) {
+        boolean recipientMutedFwd = prefs.find(target.id(), recipient)
+                .map(pref -> pref.mutedNow(time.now()))
+                .orElse(false);
+        if (!restrictedByRecipient && !recipientMutedFwd) {
             notifications.issue(new NotificationApplicationService.Issuance(recipient,
                     ctx.actorId(), Notification.NotificationAction.DIRECT_MESSAGE,
                     Notification.NotificationTargetType.CONVERSATION, target.id(), null, target.tenantId(),

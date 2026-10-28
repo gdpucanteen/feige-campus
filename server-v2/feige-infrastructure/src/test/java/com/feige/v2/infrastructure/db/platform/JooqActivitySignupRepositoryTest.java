@@ -142,13 +142,13 @@ class JooqActivitySignupRepositoryTest {
     }
 
     @Test
-    @DisplayName("nextWaitlisted：只取候补，按 id 升序（UUIDv7 即报名先后）")
+    @DisplayName("nextWaitlisted：只取候补，按 updated_at（重新排队时刻）升序，id 决胜")
     void nextWaitlistedOrdersByEnqueueTime() {
         signups.nextWaitlisted(PublicId.random());
 
         assertThat(db.wherePart()).contains("`state` = ?");
         assertThat(db.lastBindings()).contains(ActivitySignup.WAITLISTED);
-        assertThat(db.last().normalised()).contains("order by `id`").contains("limit ?");
+        assertThat(db.last().normalised()).contains("order by `updated_at`, `id`").contains("limit ?");
     }
 
     private static ActivitySignup waitlisted() {

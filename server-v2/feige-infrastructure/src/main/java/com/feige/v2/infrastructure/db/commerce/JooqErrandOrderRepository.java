@@ -436,6 +436,27 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 .and(RIDER_ID.isNull()), cursor, pageSize);
     }
 
+    /**
+     * 任务搜索（用户侧）：可见池 = 可接单（PAID 无骑手）∪ 进行中（ACCEPTED/PICKED_UP/
+     * DELIVERED_AWAITING_CONFIRMATION）。关键词对取货点与物品描述做大小写不敏感 LIKE，
+     * 通配符按显式转义符 {@code !} 转义（用户输入的 %/_ 是字面量而不是通配符）。
+     */
+    @Override
+    public CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor, int pageSize) {
+        Condition predicate = TENANT_ID.eq(tenantId).and(ORDER_STATE.in(
+                ErrandOrderState.PAID.name(),
+                ErrandOrderState.ACCEPTED.name(),
+                ErrandOrderState.PICKED_UP.name(),
+                ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.name()));
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim()
+                    .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+            predicate = predicate.and(PICKUP_POINT.likeIgnoreCase(like, '!')
+                    .or(ITEM_DESCRIPTION.likeIgnoreCase(like, '!')));
+        }
+        return scan(predicate, cursor, pageSize);
+    }
+
     @Override
     public CursorPage<ErrandOrder> findPaidUnacceptedBefore(Instant paidBefore, String cursor, int limit) {
         return scan(ORDER_STATE.eq(ErrandOrderState.PAID.name())

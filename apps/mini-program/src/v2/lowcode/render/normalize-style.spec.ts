@@ -96,4 +96,64 @@ describe('normalizeLowcodeStyle', () => {
     expect(style).toEqual({})
     expect(issues).toEqual([])
   })
+
+  // ---------- 2026-10-28 自定义能力补齐：改配置真生效断言 ----------
+  it('四向独立间距：marginTop(距前一行)/marginBottom(后面空行)/左右、padding 四向各就各位', () => {
+    const { style, issues } = normalizeLowcodeStyle({
+      marginTop: { value: 16, unit: 'rpx' },
+      marginRight: { value: 8, unit: 'px' },
+      marginBottom: { value: 24, unit: 'rpx' },
+      marginLeft: { value: 50, unit: 'percent' },
+      paddingTop: { value: 10, unit: 'rpx' },
+      paddingRight: { value: 12, unit: 'rpx' },
+      paddingBottom: { value: 14, unit: 'rpx' },
+      paddingLeft: { value: 16, unit: 'rpx' },
+    }, THEME)
+    expect(issues).toEqual([])
+    expect(style['margin-top']).toBe('16rpx')
+    expect(style['margin-right']).toBe('8px')
+    expect(style['margin-bottom']).toBe('24rpx')
+    expect(style['margin-left']).toBe('50%')
+    expect(style['padding-top']).toBe('10rpx')
+    expect(style['padding-right']).toBe('12rpx')
+    expect(style['padding-bottom']).toBe('14rpx')
+    expect(style['padding-left']).toBe('16rpx')
+  })
+
+  it('简写与单向共存：单向后写、CSS 级联逐向覆盖简写', () => {
+    const { style } = normalizeLowcodeStyle({
+      margin: { value: 10, unit: 'rpx' },
+      marginTop: { value: 40, unit: 'rpx' },
+    }, THEME)
+    expect(style.margin).toBe('10rpx')
+    expect(style['margin-top']).toBe('40rpx')
+  })
+
+  it('四角独立圆角：tl/tr/bl/br 各自转 rpx，与简写共存时逐角覆盖', () => {
+    const { style, issues } = normalizeLowcodeStyle({
+      borderRadius: 8,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 16,
+      borderBottomLeftRadius: 12,
+      borderBottomRightRadius: 24,
+    }, THEME)
+    expect(issues).toEqual([])
+    expect(style['border-radius']).toBe('8rpx')
+    expect(style['border-top-left-radius']).toBe('20rpx')
+    expect(style['border-top-right-radius']).toBe('16rpx')
+    expect(style['border-bottom-left-radius']).toBe('12rpx')
+    expect(style['border-bottom-right-radius']).toBe('24rpx')
+  })
+
+  it('字体三键：lineHeight 无单位倍数、letterSpacing rpx、fontFamily 直传', () => {
+    const { style, issues } = normalizeLowcodeStyle({
+      lineHeight: 1.5,
+      letterSpacing: 2,
+      fontFamily: 'PingFang SC',
+    }, THEME)
+    expect(issues).toEqual([])
+    expect(style['line-height']).toBe('1.5')
+    expect(style['letter-spacing']).toBe('2rpx')
+    expect(style['font-family']).toBe('PingFang SC')
+  })
 })

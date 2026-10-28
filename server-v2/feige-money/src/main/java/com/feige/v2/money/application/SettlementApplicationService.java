@@ -25,6 +25,7 @@ import com.feige.v2.money.domain.settlement.SettlementLegPlanner;
 import com.feige.v2.money.domain.settlement.SettlementRecord;
 import com.feige.v2.money.port.AuditTrailPort;
 import com.feige.v2.money.port.DomainEventPublisher;
+import com.feige.v2.money.port.PayoutGateway;
 import com.feige.v2.money.port.SettlementRepository;
 
 /**
@@ -60,6 +61,35 @@ public class SettlementApplicationService {
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
         this.ids = Objects.requireNonNull(ids, "ids");
+    }
+
+    /**
+     * 真实出款渠道（F）：缺省是拒绝式实现（503）。装配处用 {@link #setPayoutGateway} 注入真实
+     * 商户/银行适配器；未注入时调用 {@link #requestRealPayout} 一律 503，且在推进任何"已出款"
+     * 终态之前拒绝——冻结资金保持冻结，不误记去向。
+     */
+    private PayoutGateway payoutGateway = new com.feige.v2.money.port.UnconfiguredPayoutGateway();
+
+    public void setPayoutGateway(PayoutGateway gateway) {
+        this.payoutGateway = gateway == null ? new com.feige.v2.money.port.UnconfiguredPayoutGateway() : gateway;
+    }
+
+    public PayoutGateway payoutGateway() {
+        return payoutGateway;
+    }
+
+    /**
+     * 提现真实出款接入点：把一笔 PENDING 结算事实交给出款渠道打款。
+     *
+     * <p>fail-closed：未接渠道时此处抛 {@code CAPABILITY_NOT_CONFIGURED}(503)，且<b>不</b>改动账本或
+     * 结算状态——调用方应保持结算单 PENDING，配置补齐后以同一 businessEventId（商户单号幂等键）重试。
+     * 渠道异步受理后，最终到账以 transfer 回调为准（接入侧补回调验签路由）。
+     */
+    public PayoutGateway.PayoutAck requestRealPayout(SettlementRecord record) {
+        Objects.requireNonNull(record, "record");
+        return payoutGateway.payout(new PayoutGateway.PayoutRequest(
+                record.tenantId(), record.settlementId(), record.payeeAccountId(), record.amount(),
+                record.businessEventId(), null));
     }
 
     public record SettlementResult(PublicId settlementId, String businessEventId,

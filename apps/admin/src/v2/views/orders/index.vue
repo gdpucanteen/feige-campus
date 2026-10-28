@@ -16,6 +16,8 @@
           </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
           <el-button :disabled="list.busy.value || list.rows.value.length === 0" @click="onExportCsv">{{ t('admin.v2.orders.exportCsv') }}</el-button>
+          <el-button type="primary" :loading="excel.busy.value" @click="excel.start('ORDERS')">导出 Excel（全量）</el-button>
+          <el-button plain @click="openExportDrawer">导出记录</el-button>
         </div>
       </template>
 
@@ -89,6 +91,29 @@
         </div>
       </template>
     </el-card>
+
+    <el-drawer v-model="exportDrawerVisible" title="导出记录" size="480px">
+      <el-table v-if="exportDrawerVisible" :data="excel.records.value" size="small">
+        <el-table-column label="资源" prop="resource" width="90" />
+        <el-table-column label="格式" width="70">
+          <template #default="{ row }">{{ row.format }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.state === 'SUCCEEDED' ? 'success' : row.state === 'FAILED' ? 'danger' : 'info'">
+              {{ row.state }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="行数" prop="rowCount" width="70" />
+        <el-table-column label="操作" width="80">
+          <template #default="{ row }">
+            <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">下载</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="excel.records.value.length === 0" description="暂无导出记录" :image-size="60" />
+    </el-drawer>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
       <p class="v2-orders__dialog-fact">
@@ -208,6 +233,7 @@ import {
 } from '../shared/format'
 import { describeActionFailure, presentError } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import { useExportJob } from '../shared/useExportJob'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -272,6 +298,14 @@ const list = useCursorList<OrderRow, { bizType?: BizType; state?: Schemas['Admin
     state: stateFilter.value === '' ? undefined : stateFilter.value,
   }),
 })
+
+/** 全量 Excel 异步导出（ORDERS）+ 导出记录抽屉。 */
+const excel = useExportJob()
+const exportDrawerVisible = ref(false)
+function openExportDrawer(): void {
+  exportDrawerVisible.value = true
+  void excel.refreshRecords()
+}
 
 /**
  * 两枚下拉都进 SQL 了 ⇒ 改条件必须重新打服务端：本地谓词时代可以"就地把已加载行再过一遍"，

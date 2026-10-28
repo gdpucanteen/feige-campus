@@ -116,7 +116,7 @@ class DirectMessageOpenRaceTest {
         return new DirectMessageApplicationService(conversations, world.messages, world.contentAccess,
                 world.contentSummaries, world.realtime, world.actors, world.notificationService, world.events,
                 () -> world.settings, world.time, world.privacySettingsService, world.userBlockService,
-                world.restrictService, world.follows, UnitOfWork.passthrough());
+                world.restrictService, world.follows, world.prefs, UnitOfWork.passthrough());
     }
 
     /** 逐方法委托的装饰器：匿名子类只覆写竞态相关方法。 */

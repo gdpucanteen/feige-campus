@@ -77,7 +77,7 @@ describe('V2 资金流水', () => {
     expect(wrapper.text()).toContain('payment:0198aaaa:capture')
     expect(wrapper.text()).toContain('ffff0000')
     wrapper.unmount()
-  })
+  }, 20_000)
 
   it('筛选服务端化：改来源/方向带参重查，改回空值不带参数', async () => {
     mockAdminApi.listAdminFundsLedger.mockResolvedValue({ items: [row()], nextCursor: null, hasMore: false })

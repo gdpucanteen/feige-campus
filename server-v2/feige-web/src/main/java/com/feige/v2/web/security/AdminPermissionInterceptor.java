@@ -48,6 +48,11 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // ---- 用户与认证
             new Rule("GET", "/api/v2/admin/users", "users.read"),
             new Rule("GET", "/api/v2/admin/users/*/errand-profile", "users.read"),
+            // 档案/时间线/成长画像是只读视图：与列表同权（users.read）。
+            // 少了这三条会掉进下面的 users/** → users.act，"只读管理员"打开抽屉整片 403。
+            new Rule("GET", "/api/v2/admin/users/*", "users.read"),
+            new Rule("GET", "/api/v2/admin/users/*/timeline", "users.read"),
+            new Rule("GET", "/api/v2/admin/users/*/growth", "users.read"),
             // 私信治理查看（2026-10-24）：PII 高敏读单列一枚键，必须排在 /users/** 之前
             // （首个命中生效——被 users.act 吃掉等于把聊天记录查看权交给所有能处置用户的角色）。
             new Rule("GET", "/api/v2/admin/users/*/dm-conversations", "users.dm-view"),
@@ -130,6 +135,9 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // 通知渠道配置（V111）：改的是微信模板 ID/路由/三路开关，投递行为全局生效，
             // 单列一枚键，不搭公告/协议的车（与契约 x-roles [SCHOOL_ADMIN, PLATFORM_ADMIN] 对齐）。
             new Rule(null, "/api/v2/admin/notification-channels**", "miniapp.notifications"),
+            // 运营推送（V126）：活动通知全校——与通知渠道配置同域（miniapp.notifications），
+            // 范围裁决在应用层：校级管理员收窄本校、平台管理员可跨校。
+            new Rule(null, "/api/v2/admin/push-tasks**", "miniapp.notifications"),
 
             // ---- 安全中心（V86/V88/V91）：这三组端点读/写的是平台级 GLOBAL 安全配置，
             // 不能落到粗闸吃"任意管理角色"口径（粗闸放行 MODERATOR/FINANCE_OPERATOR）。
@@ -149,8 +157,9 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/stats/**", "overview.read"),
             // V119 凭据保险柜：保存/启停是平台级资金面动作，细粒度键先于下面的粗闸
             //（粗闸 settings.payment 只覆盖状态查看；写路径必须持 settings.payment.manage）。
-            new Rule(null, "/api/v2/admin/settings/payment-channels/WECHAT/config", "settings.payment.manage"),
-            new Rule(null, "/api/v2/admin/settings/payment-channels/TIANQUE/config", "settings.payment.manage"),
+            // 渠道名按段通配：控制器接受 WECHAT_FALLBACK 等别名并映射回主渠道，
+            // 按字面量登记两个名字会让别名落进 settings/** 粗闸（校级管理员可改全平台凭据）。
+            new Rule(null, "/api/v2/admin/settings/payment-channels/*/config", "settings.payment.manage"),
             new Rule(null, "/api/v2/admin/settings/payment-channels/*/enable", "settings.payment.manage"),
             new Rule(null, "/api/v2/admin/settings/payment-channels/*/disable", "settings.payment.manage"),
             new Rule(null, "/api/v2/admin/settings/**", "settings.payment"));

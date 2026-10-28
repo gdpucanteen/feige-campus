@@ -76,6 +76,7 @@ class V2ForumSettingsClientControllerTest {
         when(settings.current()).thenReturn(new ForumSettingsService.Resolved(Map.of(
                 ForumSettingRegistry.REACTION_PUBLIC_KINDS, "LIKE,AGREE,INSIGHTFUL,FUNNY,SAD",
                 ForumSettingRegistry.REACTION_PRIMARY_KIND, "LIKE",
+                ForumSettingRegistry.FEED_RECOMMEND_MODE, 1,
                 ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE, 20), 3L));
 
         mvc.perform(get("/api/v2/forum-settings/client")
@@ -83,6 +84,9 @@ class V2ForumSettingsClientControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.values['" + ForumSettingRegistry.REACTION_PRIMARY_KIND + "']")
                         .value("LIKE"))
+                // feed.recommendMode 已登记 client=true：随 client 下发小程序（默认 1=ON）
+                .andExpect(jsonPath("$.values['" + ForumSettingRegistry.FEED_RECOMMEND_MODE + "']")
+                        .value(1))
                 .andExpect(jsonPath("$.values['" + ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE + "']")
                         .doesNotExist());
     }

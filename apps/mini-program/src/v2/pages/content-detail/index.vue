@@ -662,6 +662,14 @@
       </template>
       <template v-else>
         <text class="v2-detail__report-confirm-text">{{ t('mini.tpl.report') }}{{ reportReasonLabel }}{{ t('mini.tpl.for') }}{{ reportTarget?.kind === 'COMMENT' ? t('mini.tpl.this-comment') : t('mini.tpl.this-content') }}{{ t('mini.tpl.the-platform-will-verify-after-submission') }}</text>
+        <!-- 补充说明（契约 ReportCreateRequest.detail，可空；服务端按 500 码点判定超限 400） -->
+        <textarea
+          v-model="reportDetail"
+          class="v2-detail__report-detail"
+          :maxlength="REPORT_DETAIL_MAX_CODEPOINTS"
+          :placeholder="t('mini.feed.reportDetailPlaceholder')"
+        />
+        <text class="v2-detail__report-detail-count">{{ reportDetailCount }}/{{ REPORT_DETAIL_MAX_CODEPOINTS }}</text>
         <button
           class="v2-detail__report-submit"
           :disabled="reportSubmitting"
@@ -754,6 +762,7 @@ import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, type ReactionKind } from '../shared/reactions'
 import { REPORT_REASONS, reportReasonLabel as reasonText } from '../shared/report-reasons'
+import { isReportInCooldown, markReportSubmitted } from '../shared/report-guard'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
 import { adminModeEnabled, isAdminRole, resetAdminMode } from '../shared/admin-mode'
 import { alertAccountRestrictionOnEnter, assertWriteAllowed } from '../shared/account-restriction'
@@ -1472,20 +1481,32 @@ const reportSubmitting = ref(false)
 /** 举报目标（Threads 口径：评论可单独举报）：CONTENT=主帖 / COMMENT=评论或楼中楼回复（回复即评论） */
 const reportTarget = ref<{ kind: 'CONTENT' | 'COMMENT'; id: string } | null>(null)
 const reportSheetTitle = computed(() => reportTarget.value?.kind === 'COMMENT' ? t('mini.tpl.report-this-comment') : t('mini.tpl.report-this-content'))
+/** 补充说明码点上限：契约 ReportCreateRequest.detail 按 500 码点判定超限（400），前端同口径截断。 */
+const REPORT_DETAIL_MAX_CODEPOINTS = 500
+const reportDetail = ref('')
+const reportDetailCount = computed(() => Array.from(reportDetail.value.trim()).length)
+
+/** 打开举报向导的统一闸门：防滥用前端限频（60s 冷却窗内先提示，服务端 429 由信封文案兜底）。 */
+function openReportTarget(target: { kind: 'CONTENT' | 'COMMENT'; id: string }): void {
+  if (isReportInCooldown()) {
+    Taro.showToast({ title: t('mini.feed.reportCooldownHint'), icon: 'none' })
+    return
+  }
+  reportTarget.value = target
+  reportPickedReason.value = null
+  reportDetail.value = ''
+  reportSheetOpen.value = true
+}
 
 function openReportSheet(): void {
   if (!contentId.value) return
-  reportTarget.value = { kind: 'CONTENT', id: contentId.value }
-  reportPickedReason.value = null
-  reportSheetOpen.value = true
+  openReportTarget({ kind: 'CONTENT', id: contentId.value })
 }
 
 /** 评论长按菜单入口：同一举报向导，目标切到该条评论。 */
 function openCommentReport(comment: Comment): void {
   if (comment.state === 'DELETED') return
-  reportTarget.value = { kind: 'COMMENT', id: comment.id }
-  reportPickedReason.value = null
-  reportSheetOpen.value = true
+  openReportTarget({ kind: 'COMMENT', id: comment.id })
 }
 
 function pickReportReason(value: (typeof REPORT_REASONS)[number]['value']): void {
@@ -1496,6 +1517,7 @@ function closeReportSheet(): void {
   reportSheetOpen.value = false
   reportPickedReason.value = null
   reportTarget.value = null
+  reportDetail.value = ''
 }
 
 async function submitReport(): Promise<void> {
@@ -1504,9 +1526,12 @@ async function submitReport(): Promise<void> {
   if (!target || !reason || reportSubmitting.value) return
   reportSubmitting.value = true
   try {
+    const detail = reportDetail.value.trim()
+    const body = { reason, ...(detail ? { detail } : {}) }
     const receipt = target.kind === 'COMMENT'
-      ? await reportComment(target.id, { reason })
-      : await reportContent(target.id, { reason })
+      ? await reportComment(target.id, body)
+      : await reportContent(target.id, body)
+    markReportSubmitted()
     Taro.showToast({ title: receipt.status === 'RECEIVED' ? t('mini.contentDetail.reportAccepted') : t('mini.contentDetail.reportSubmitted'), icon: 'none' })
     closeReportSheet()
   } catch (cause) {
@@ -2556,7 +2581,7 @@ onMounted(() => {
 .v2-detail__admin-banner {
   display: flex; align-items: center; justify-content: center; gap: 12rpx;
   margin: 0 0 16rpx; padding: 12rpx 0; border-radius: 14rpx;
-  background: #fef3c7; color: #92400e;
+  background: var(--feige-warning-bg); color: var(--feige-warning);
   font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
 }
 .v2-detail__admin-banner-icon { width: 30rpx; height: 30rpx; }
@@ -2899,6 +2924,26 @@ onMounted(() => {
   font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6;
   padding: 8rpx 4rpx 20rpx;
 }
+/* 举报补充说明（契约 detail，可空；500 码点上限与服务端判定同口径） */
+.v2-detail__report-detail {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 8rpx;
+  padding: 20rpx;
+  min-height: 160rpx;
+  border-radius: var(--feige-radius-md);
+  background: var(--feige-surface-muted);
+  color: var(--feige-text);
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
+  line-height: 1.5;
+}
+.v2-detail__report-detail-count {
+  display: block;
+  text-align: right;
+  font-size: calc(21rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-tertiary);
+}
 .v2-detail__report-submit {
   margin: 8rpx 0 0; width: 100%; height: 84rpx;
   background: var(--feige-danger); color: #ffffff;
@@ -3048,7 +3093,7 @@ onMounted(() => {
   display: flex; flex-direction: column; gap: 20rpx;
 }
 .v2-detail__editor-input {
-  height: 80rpx; padding: 0 28rpx;
+  height: 84rpx; padding: 0 28rpx;
   background: var(--feige-surface-muted);
   border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
   font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);

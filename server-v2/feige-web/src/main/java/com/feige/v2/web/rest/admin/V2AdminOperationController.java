@@ -462,13 +462,14 @@ public class V2AdminOperationController {
         ExportJob job = adminQueries.createExportJob(operator, subjectType, body.resource().name(),
                 "resource=" + body.resource() + " format=" + body.format()
                         + " from=" + body.from() + " to=" + body.to() + " piiMode=" + body.piiModeOrDefault(),
-                body.columns());
+                body.columns(), body.format().name());
         // resource 回的是**契约取值**而不是服务端主体名：客户端提交的词表与读模型的内部词表
         // 不是同一套，把后者透出去等于让客户端去依赖一个契约里没有的字符串。
         return new ExportJobView(job.id().value(), body.resource().name(),
                 AdminStateVocabulary.requireEmitted("ExportJob.state", mapState(job.state()), job.id()),
                 job.rowCount(),
-                null, job.downloadUrlExpiresAt(), null);
+                null, job.downloadUrlExpiresAt(), null,
+                AdminStateVocabulary.requireEmitted("ExportJob.format", job.format(), job.id()));
     }
 
     /**
@@ -484,7 +485,32 @@ public class V2AdminOperationController {
         AdminExportJobWorker.Download download = exportJobs.download(operator, PublicId.parse(jobId));
         return new ExportJobView(download.jobId().value(), download.resourceScope(),
                 AdminStateVocabulary.requireEmitted("ExportJob.state", mapState(download.state()), download.jobId()),
-                download.rowCount(), download.url(), download.expiresAt(), download.failureReason());
+                download.rowCount(), download.url(), download.expiresAt(), download.failureReason(),
+                AdminStateVocabulary.requireEmitted("ExportJob.format", download.format(), download.jobId()));
+    }
+
+    /**
+     * 导出记录列表（契约 {@code GET /api/v2/admin/exports}）：当前学校最近的导出任务。
+     *
+     * <p>复用 {@code admin_export_job.listRecent}：只列本校任务，列表项**不带** downloadUrl——
+     * 完成的任务点单条走 {@link #getExport} 重签短时效地址。这给业务页内嵌「导出记录」区
+     * （不新增前端路由）提供数据。
+     */
+    @GetMapping("/exports")
+    public ExportJobListResponse listExports(@RequestParam(defaultValue = "20") int limit,
+                                             HttpServletRequest request) {
+        ActiveTenant operator = V2AdminRequests.moneyOperator(request);
+        List<ExportJobView> items = adminQueries.listRecentExports(operator, limit).stream()
+                .map(job -> new ExportJobView(job.id().value(), job.scope(),
+                        AdminStateVocabulary.requireEmitted("ExportJob.state", mapState(job.state()), job.id()),
+                        job.rowCount(), null, null, job.failureReason(),
+                        AdminStateVocabulary.requireEmitted("ExportJob.format", job.format(), job.id())))
+                .toList();
+        return new ExportJobListResponse(items);
+    }
+
+    /** 契约 {@code ExportJobListResponse}：命名包装让出参值域闸能对上「行」坐标（裸数组不行）。 */
+    public record ExportJobListResponse(List<ExportJobView> items) {
     }
 
     /**
@@ -539,7 +565,9 @@ public class V2AdminOperationController {
         PAYMENTS("payment"),
         LEDGER("ledger"),
         VERIFICATIONS("verification"),
-        AUDIT_LOGS("audit_log");
+        AUDIT_LOGS("audit_log"),
+        WITHDRAWALS("withdrawal"),
+        OPERATIONAL_REPORTS("operational_report");
 
         private final String subjectType;
 
@@ -553,7 +581,7 @@ public class V2AdminOperationController {
     }
 
     public record ExportJobView(String jobId, String resource, String state, Long rowCount, String downloadUrl,
-                                Instant expiresAt, String failureReason) {
+                                Instant expiresAt, String failureReason, String format) {
     }
 
     // ------------------------------------------------------------------ 板块 / 活动

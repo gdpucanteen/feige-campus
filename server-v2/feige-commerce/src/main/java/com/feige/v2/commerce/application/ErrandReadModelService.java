@@ -195,4 +195,16 @@ final class ErrandReadModelService extends ErrandServiceSupport {
         Objects.requireNonNull(actor, "actor");
         return orders.findOpenPool(actor.tenantId(), cursor, ListErrands.pageSize(limit));
     }
+
+    /**
+     * 任务关键词搜索（{@code GET /errand/orders/search}）：本校"可接单 + 进行中"任务池按
+     * 取货点/物品描述模糊匹配。keyword 归一化（trim；空白后不进谓词，退化为同池全量翻页）；
+     * 长度闸门在交付层（契约 minLength=1/maxLength=64）。
+     */
+    public CursorPage<ErrandOrder> searchVisibleTasks(ActiveTenant actor, String keyword, String cursor,
+                                                       int limit) {
+        Objects.requireNonNull(actor, "actor");
+        String normalized = keyword == null ? null : keyword.trim();
+        return orders.findVisibleTasks(actor.tenantId(), normalized, cursor, ListErrands.pageSize(limit));
+    }
 }

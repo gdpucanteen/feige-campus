@@ -328,6 +328,11 @@ async function loadCounts(): Promise<void> {
     listFollows({ userId: userId.value, relation: 'FOLLOWING', limit: 1 }),
     getUserRating(userId.value),
   ])
+  // 关注态同样只认服务端关系聚合：它决定按钮文案与点击后的动作方向，
+  // 漏读会让已关注用户永远看到"关注"（点一次是重复关注，取消要按两次）。
+  if (relationship.status === 'fulfilled') {
+    following.value = relationship.value?.following === true
+  }
   // 形状守卫：读取失败保持 0（不因畸形响应把页面拖进未处理拒绝）
   followersCount.value = relationship.status === 'fulfilled'
     ? exactCount(relationship.value?.followersCount)

@@ -1,0 +1,88 @@
+﻿[i18n] zh-CN flattened keys: 490
+[i18n] corpus files: 505
+[i18n] keys NOT found as quoted literals in source: 482
+  - admin.announcement
+  - admin.config
+  - admin.dashboard
+  - admin.data
+  - admin.log
+  - admin.login
+  - admin.menu
+  - admin.miniProgram
+  - admin.monitor
+  - admin.pageBuilder
+  - admin.reportActionApprove
+  - admin.reportActionReject
+  - admin.reportHandleConfirm
+  - admin.school
+  - admin.v2
+  - ai.chat
+  - ai.examine
+  - ai.search
+  - ai.serviceUnavailable
+  - ai.tokenInsufficient
+  - common.action
+  - common.all
+  - common.amount
+  - common.approve
+  - common.author
+  - common.close
+  - common.confirm
+  - common.confirmTitle
+  - common.content
+  - common.create
+  - common.createFailed
+  - common.createSuccess
+  - common.createTime
+  - common.delete
+  - common.deleteConfirm
+  - common.deleteFailed
+  - common.deleteSuccess
+  - common.description
+  - common.disable
+  - common.edit
+  - common.enable
+  - common.failed
+  - common.loadFailed
+  - common.loading
+  - common.loginExpired
+  - common.name
+  - common.networkError
+  - common.noData
+  - common.operationFailed
+  - common.operationSuccess
+  - common.pass
+  - common.permissionDenied
+  - common.preview
+  - common.price
+  - common.publish
+  - common.publishTime
+  - common.publisher
+  - common.refresh
+  - common.reject
+  - common.save
+
+[lowcode] registered types in apply-overlays.ts: ['error-state']
+
+[backend] @Scheduled jobs: 21
+  - AdminReviewNotificationHub.java:224  @Scheduled(fixedDelay = 15_000L)
+  - V2EventOperationsConfiguration.java:68  @Scheduled(fixedDelayString = "${feige.v2.events.backlog.poll-interval:15s}")
+  - AdminExportJobDispatcher.java:36  @Scheduled(fixedDelayString = "${feige.v2.admin.export.poll-interval:5s}")
+  - AdminPushTaskDispatcher.java:35  @Scheduled(fixedDelayString = "${feige.v2.admin.push.poll-interval:5s}")
+  - AiRecoveryDispatcher.java:39  @Scheduled(fixedDelayString = "${feige.v2.ai.recovery.poll-interval:30s}")
+  - CommerceSettlementWorker.java:131  @Scheduled(fixedDelayString = "${feige.v2.commerce.settlement.poll-interval:2s}"
+  - CommerceTimeoutDispatcher.java:135  @Scheduled(fixedDelayString = "${feige.v2.commerce.timeout.poll-interval:30s}")
+  - ContentIdempotencyPurgeWorker.java:34  @Scheduled(fixedDelayString = "${feige.v2.content.idempotency-purge.interval-ms:
+  - ContentScheduledPublishDispatcher.java:74  @Scheduled(fixedDelayString = "${feige.v2.content.scheduled-publish.poll-interva
+  - ErrandConfigScheduledPublishWorker.java:33  @Scheduled(fixedDelayString = "${feige.v2.commerce.config-schedule.poll-interval
+  - ErrandEvidenceReconciliationWorker.java:41  @Scheduled(fixedDelayString = "${feige.v2.commerce.evidence-reconcile.interval-m
+  - ErrandEvidenceRetentionWorker.java:42  @Scheduled(fixedDelayString = "${feige.v2.commerce.evidence-retention.interval-m
+  - ErrandLocationSweepWorker.java:32  @Scheduled(fixedDelayString = "${feige.v2.commerce.location-sweep.interval-ms:60
+  - ImRetentionDestroyWorker.java:31  @Scheduled(fixedDelayString = "${feige.v2.social.im-destroy.interval-ms:600000}"
+  - LoginAuditRetentionWorker.java:60  @Scheduled(fixedDelayString = "${feige.v2.identity.login-audit.purge-interval-ms
+  - MediaReclaimWorker.java:55  @Scheduled(fixedDelayString = "${feige.v2.platform.media-reclaim.interval-ms:180
+  - MoneyJobDispatcher.java:134  @Scheduled(fixedDelayString = "${feige.v2.events.jobs.poll-interval:1s}")
+  - OutboxDispatcher.java:53  @Scheduled(fixedDelayString = "${feige.v2.events.outbox.poll-interval:500ms}")
+  - OutboxPurgeWorker.java:49  @Scheduled(fixedDelayString = "${feige.v2.events.outbox.purge.interval-ms:360000
+  - PlatformJobDispatcher.java:63  @Scheduled(fixedDelayString = "${feige.v2.events.jobs.poll-interval:1s}")
+  - SecondhandQuotaGuardWorker.java:40  @Scheduled(fixedDelayString = "${feige.v2.commerce.quota-guard.interval-ms:36000

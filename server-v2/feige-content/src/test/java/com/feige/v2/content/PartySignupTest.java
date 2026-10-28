@@ -27,7 +27,6 @@ class PartySignupTest {
 
     /** 组局时间取相对真实时钟的未来（服务端校验 partyAt 晚于当前时刻）。 */
     private static final Instant PARTY_AT = Instant.now().plusSeconds(7 * 86_400L);
-    private static final Instant T0 = Instant.now();
 
     private InMemoryPartyRepository parties = new InMemoryPartyRepository();
 
@@ -126,8 +125,10 @@ class PartySignupTest {
     void deadlinePassedRejects() {
         ContentFixtures.World world = worldWithParties();
         PublicId authorId = PublicId.random();
-        // 截止=发布时刻+1h（未显式设截止）。时钟推进 40 天跨过截止 → 报名已截止
-        PublicId contentId = publishParty(world, authorId, 4, T0.plusSeconds(3600));
+        // 截止=发布时刻（fixture 时钟）+1h。必须用 world.time.now() 而非墙钟：服务端报名校验读的是
+        // fixture 可变时钟（固定起点 2026-09-18），用墙钟 now 作截止会随真实日期漂移导致测试抖红。
+        world.time.set(Instant.parse("2026-09-18T10:00:00Z"));
+        PublicId contentId = publishParty(world, authorId, 4, world.time.now().plusSeconds(3600));
         world.time.advance(java.time.Duration.ofDays(40));
         ContentFixtures.CommandFixture late = joiner(world, PublicId.random());
 

@@ -176,9 +176,9 @@ defineExpose({
   }
   &__label { flex-shrink: 0; font-size: calc(29rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__input {
-    flex: 1; height: 76rpx; padding: 0 28rpx;
+    flex: 1; height: 84rpx; padding: 0 28rpx;
     background: var(--feige-surface-muted);
-    border-radius: var(--feige-radius-full);
+    border-radius: var(--feige-radius-md);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
     box-sizing: border-box;

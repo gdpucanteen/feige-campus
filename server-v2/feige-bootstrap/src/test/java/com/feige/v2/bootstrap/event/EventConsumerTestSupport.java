@@ -115,6 +115,12 @@ final class EventConsumerTestSupport {
         public void markDelivered(PublicId notificationId, String channel) {
             // 回执只影响展示，替身不保留
         }
+
+        @Override
+        public int countAdminPushesSince(PublicId recipientId, java.time.Instant since) {
+            // 事件消费测试不走运营推送限流，替身恒为 0（不限流）
+            return 0;
+        }
     }
 
     static final class Preferences implements NotificationPreferenceGateway {

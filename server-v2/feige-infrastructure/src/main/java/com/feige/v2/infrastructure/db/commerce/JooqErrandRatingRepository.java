@@ -2,6 +2,7 @@ package com.feige.v2.infrastructure.db.commerce;
 
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.instant;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireInstant;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
 import static org.jooq.impl.DSL.name;
@@ -111,8 +112,10 @@ public final class JooqErrandRatingRepository implements ErrandRatingRepository 
         Field<byte[]> eoRequester = field("errand_order", "requester_id");
         Field<byte[]> eoRider = field("errand_order", "rider_id");
         Field<String> eoState = fieldStr("errand_order", "order_state");
-        Field<LocalDateTime> eoUpdated = fieldTs("errand_order", "updated_at");
-        return dsl.select(eoId, eoTenant, eoRequester, eoRider, eoState, eoUpdated)
+        // 评价窗口必须从"完成时刻"起算：updated_at 会被后续争议/救援扫描刷新，
+        // 用它当基准会把 7 天窗口无限续期（最长可拖到十余天）。
+        Field<LocalDateTime> eoCompleted = fieldTs("errand_order", "completed_at");
+        return dsl.select(eoId, eoTenant, eoRequester, eoRider, eoState, eoCompleted)
                 .from(ERRAND_ORDER)
                 .where(eoTenant.eq(tenantId))
                 .and(eoId.eq(UuidBytes.toBytes(orderId.uuid())))
@@ -124,7 +127,7 @@ public final class JooqErrandRatingRepository implements ErrandRatingRepository 
                             requireColumn(id(r.get(eoRequester)), "requester_id", "跑腿订单", id),
                             id(r.get(eoRider)),
                             requireColumn(r.get(eoState), "order_state", "跑腿订单", id),
-                            requireInstant(r.get(eoUpdated), "updated_at", "跑腿订单", id));
+                            instant(r.get(eoCompleted)));
                 })
                 .stream().findFirst();
     }

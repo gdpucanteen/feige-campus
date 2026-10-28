@@ -568,7 +568,7 @@ describe('v2 私聊会话页', () => {
       submitReport: (reason: string) => Promise<void>
     }
     expect(vm.peerBlocked).toBe(false)
-    expect(vm.menuActions.map((action) => action.key)).toEqual(['profile', 'follow', 'restrict', 'block', 'report'])
+    expect(vm.menuActions.map((action) => action.key)).toEqual(['profile', 'follow', 'mute', 'readState', 'restrict', 'block', 'report'])
 
     // 拉黑：确认框取消 → 不写；确认 → setUserBlocked(true) 且状态翻转
     taro.showModal.mockResolvedValueOnce({ confirm: false })

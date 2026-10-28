@@ -112,6 +112,7 @@
         "feed": {
             "logo": "肥哥",
             "publishCta": "＋ 发布",
+            "searchPlaceholder": "搜索帖子/二手/跑腿…",
             "topics": "话题广场",
             "topicsHint": "看看大家在聊什么",
             "emptyFollowingTitle": "还没有关注动态",
@@ -123,6 +124,7 @@
             "shareUnavailable": "分享链接暂不可用",
             "posterSaved": "海报已保存到相册",
             "posterSaveFailed": "保存失败（需要相册权限）",
+            "wxacodeFallback": "小程序码未配置，已用链接二维码",
             "reportSubmitted": "举报已提交，感谢你的反馈",
             "reportFailed": "举报提交失败",
             "favoriteAdded": "已收藏到「{folder}」",
@@ -131,7 +133,9 @@
             "deleteContent": "删除后不可恢复，确定删除这条内容吗？",
             "deleted": "已删除",
             "deleteFailed": "删除失败",
-            "loadFailed": "内容加载失败"
+            "loadFailed": "内容加载失败",
+            "reportDetailPlaceholder": "补充说明（可选，最多 500 字）",
+            "reportCooldownHint": "举报已提交，平台核实中，无需重复提交"
         },
         "onboarding": {
             "title": "欢迎使用肥哥校园",
@@ -208,6 +212,16 @@
             "menuBlock": "拉黑",
             "menuUnblock": "解除拉黑",
             "menuReport": "举报",
+            "menuMute": "消息免打扰",
+            "menuUnmute": "关闭免打扰",
+            "menuReadState": "查看已读",
+            "toastMuted": "已开启免打扰",
+            "toastUnmuted": "已关闭免打扰",
+            "muteFailed": "设置免打扰失败",
+            "readStateTitle": "已读回执",
+            "readStateBody": "对方已读 {readCount} 条 · 未读 {unread} 条\n最近已读时间：{readAt}",
+            "readStateNever": "对方还没读过你的消息",
+            "readStateFailed": "已读信息加载失败",
             "peerFallback": "对方",
             "accessDenied": "对方设置了私信权限，无法发送",
             "sendLimitReached": "已发送 3 条 · 对方接受后才能继续发送",
@@ -494,7 +508,8 @@
             "onSaleTab": "在售",
             "offSaleTab": "已下架",
             "catalogLoadFailed": "目录加载失败，已用默认选项",
-            "deletedEmptyHint": "已下架商品可在此重新上架或删除"
+            "deletedEmptyHint": "已下架商品可在此重新上架或删除",
+            "reportNotWired": "商品举报通道即将开通"
         },
         "errandPublish": {
             "introHint": "填写路线、物品和价格发布悬赏，接单广场只展示已支付订单；支付托管接入前你的订单会保持「待支付」。",
@@ -627,11 +642,18 @@
             "tabContent": "内容",
             "tabUsers": "用户",
             "tabListings": "闲置",
+            "tabErrands": "跑腿",
             "searching": "搜索中…",
             "noResults": "没有找到相关结果，换个关键词试试",
             "hotTopics": "热门话题",
+            "hotWordsTitle": "热搜词",
             "historyTitle": "搜索历史",
-            "clearHistory": "清空"
+            "clearHistory": "清空",
+            "placeholderErrands": "搜索跑腿任务",
+            "enterKeywordsToSearchErrands": "输入关键词搜索跑腿任务",
+            "errandUnit": "单",
+            "errandPendingTitle": "跑腿搜索暂不可用",
+            "errandPendingDesc": "请稍后重试，或浏览进行中的跑腿单。"
         },
         "addressBook": {
             "sub": "跑腿取送、二手自取共用的常用地址；发单时从地址簿一键带入，左滑可置顶、删除。",
@@ -679,7 +701,14 @@
             "requestsEmpty": "暂无陌生消息请求",
             "requests": "请求",
             "unhide": "取消隐藏",
-            "inboxEmptyHint": "从内容详情或同学主页都可以发起私信。"
+            "inboxEmptyHint": "从内容详情或同学主页都可以发起私信。",
+            "pinned": "置顶",
+            "muted": "免打扰",
+            "pin": "置顶",
+            "unpin": "取消置顶",
+            "mute": "消息免打扰",
+            "unmute": "关闭免打扰",
+            "failedToTogglePref": "设置失败，请重试"
         },
         "membership": {
             "noMembershipTitle": "当前无生效会员",
@@ -1749,6 +1778,10 @@
             "from-feige-campus": "来自 肥哥校园",
             "scan-to-open-this-post": "扫码打开这条帖子",
             "jump-to-post-content-and-comments": "直达帖子内容与评论",
+            "generate-poster": "生成海报",
+            "scan-to-view-this-listing": "扫码查看这件商品",
+            "jump-to-listing-detail-and-contact": "直达商品详情，直接联系卖家",
+            "poster-generate-failed-retry": "海报生成失败，请重试",
             "poster-not-generated-open-again": "海报未生成，请重新打开",
             "poster-saved": "海报已保存",
             "less-content-like-this-will-be-shown": "已减少此类内容",
@@ -2151,7 +2184,20 @@
             "title": "收益看板（完结单结算口径）",
             "today": "今日：{count} 单 · ¥{yuan}",
             "week": "近 7 天：{count} 单 · ¥{yuan}",
-            "month": "近 30 天：{count} 单 · ¥{yuan}"
+            "month": "近 30 天：{count} 单 · ¥{yuan}",
+            "pageTitle": "骑手收益",
+            "availableBalance": "可提现余额",
+            "cumulative": "累计收入",
+            "cumulativeValue": "累计：{count} 单 · ¥{yuan}",
+            "commissionList": "配送明细",
+            "noCommissionOrders": "暂无配送记录",
+            "settled": "已结算",
+            "pendingSettlement": "待结算",
+            "withdrawals": "提现记录",
+            "goWithdraw": "去提现",
+            "noWithdrawals": "暂无提现记录",
+            "fee": "佣金",
+            "emptyOrder": "跑腿订单"
         },
         "growth": {
             "title": "我的成长",

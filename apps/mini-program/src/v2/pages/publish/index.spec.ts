@@ -810,7 +810,9 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     }
     pastVm.form.kind = 'PARTY'
     pastVm.form.body = '过去的局'
-    const pastDate = new Date(Date.now() - 3600_000)
+    // 取一周前的日期（配合写死 08:00）：无论本测试一天中何时跑，partyAt 都确定落在过去，
+    // 避免用「now-1h 当日 + 固定时刻」在凌晨 UTC 跑时反而变成未来的时间相关 flake。
+    const pastDate = new Date(Date.now() - 7 * 86_400_000)
     pastVm.partyDate = `${pastDate.getFullYear()}-${String(pastDate.getMonth() + 1).padStart(2, '0')}-${String(pastDate.getDate()).padStart(2, '0')}`
     pastVm.partyTime = '08:00'
     pastVm.partyLocation = '体育馆'

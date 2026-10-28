@@ -161,7 +161,7 @@
             :title="row.decryptFailure"
             class="v2-payment-settings__alert"
           />
-          <div class="v2-payment-settings__vault-bar">
+          <div v-if="canManageVault" class="v2-payment-settings__vault-bar">
             <el-button size="small" type="primary" @click="openUpload(row.channel)">
               {{ t('admin.v2.paymentVault.upload') }}
             </el-button>
@@ -272,6 +272,7 @@ import {
   type PaymentChannelsView,
 } from '../../api/admin'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
+import { usePermissions } from '../../shared/permissions'
 
 type ChannelSettings = PaymentChannelsView['items'][number]
 type ChannelField = ChannelSettings['fields'][number]
@@ -279,6 +280,9 @@ type ChannelField = ChannelSettings['fields'][number]
 type Phase = 'loading' | 'error' | 'success'
 
 const { t } = useI18n()
+const { has: hasPermission } = usePermissions()
+/** 凭据保存/启停是平台级写权限：校级管理员只保留状态查看，不渲染注定 403 的按钮。 */
+const canManageVault = computed(() => hasPermission('settings.payment.manage'))
 
 const phase = ref<Phase>('loading')
 const errorText = ref('')

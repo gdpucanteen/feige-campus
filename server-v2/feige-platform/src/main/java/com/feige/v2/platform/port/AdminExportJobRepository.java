@@ -2,6 +2,7 @@ package com.feige.v2.platform.port;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -60,13 +61,17 @@ public interface AdminExportJobRepository {
             Instant finishedAt,
             Instant runningAt,
             String leaseToken,
-            String artifactKey) {
+            String artifactKey,
+            String format) {
 
         public static final String STATE_PENDING = "PENDING";
         public static final String STATE_RUNNING = "RUNNING";
         public static final String STATE_DONE = "DONE";
         public static final String STATE_FAILED = "FAILED";
         public static final String STATE_EXPIRED = "EXPIRED";
+
+        public static final String FORMAT_CSV = "CSV";
+        public static final String FORMAT_XLSX = "XLSX";
 
         /**
          * 失败原因在 {@code filterSummary} 里的标记后缀。表上没有 failure_reason 列
@@ -80,25 +85,27 @@ public interface AdminExportJobRepository {
             if (maskedColumns.isEmpty()) {
                 throw new IllegalArgumentException("导出任务必须登记 masked_columns");
             }
+            format = format == null || format.isBlank()
+                    ? FORMAT_CSV : format.trim().toUpperCase(Locale.ROOT);
         }
 
         /**
          * Compatibility constructor for callers that only persisted the original V6 columns.
          * New RUNNING jobs must be created through {@link #withState(String, Long, Instant, Instant)}
-         * so that the lease start is recorded explicitly.
+         * so that the lease start is recorded explicitly. Format defaults to CSV (V6 produced only CSV).
          */
         public ExportJob(PublicId id, Long tenantId, PublicId requestedBy, String scope,
                          String filterSummary, Long rowCount, List<String> maskedColumns, String state,
                          Instant downloadUrlExpiresAt, Instant createdAt, Instant finishedAt) {
             this(id, tenantId, requestedBy, scope, filterSummary, rowCount, maskedColumns, state,
-                    downloadUrlExpiresAt, createdAt, finishedAt, null, null, null);
+                    downloadUrlExpiresAt, createdAt, finishedAt, null, null, null, FORMAT_CSV);
         }
 
         public ExportJob(PublicId id, Long tenantId, PublicId requestedBy, String scope,
                          String filterSummary, Long rowCount, List<String> maskedColumns, String state,
                          Instant downloadUrlExpiresAt, Instant createdAt, Instant finishedAt, Instant runningAt) {
             this(id, tenantId, requestedBy, scope, filterSummary, rowCount, maskedColumns, state,
-                    downloadUrlExpiresAt, createdAt, finishedAt, runningAt, null, null);
+                    downloadUrlExpiresAt, createdAt, finishedAt, runningAt, null, null, FORMAT_CSV);
         }
 
         public boolean finished() {
@@ -125,7 +132,7 @@ public interface AdminExportJobRepository {
                     rows == null ? rowCount : rows, maskedColumns, next,
                     STATE_DONE.equals(next) ? urlExpiresAt : downloadUrlExpiresAt, createdAt, stamp,
                     leaseStartedAt, STATE_RUNNING.equals(next) ? UUID.randomUUID().toString() : leaseToken,
-                    artifactKey);
+                    artifactKey, format);
         }
 
         public ExportJob withArtifactKey(String key) {
@@ -133,7 +140,7 @@ public interface AdminExportJobRepository {
                 throw new IllegalArgumentException("Only a completed export can reference a nonempty artifact key");
             }
             return new ExportJob(id, tenantId, requestedBy, scope, filterSummary, rowCount, maskedColumns,
-                    state, downloadUrlExpiresAt, createdAt, finishedAt, runningAt, leaseToken, key);
+                    state, downloadUrlExpiresAt, createdAt, finishedAt, runningAt, leaseToken, key, format);
         }
 
         /**
@@ -150,7 +157,7 @@ public interface AdminExportJobRepository {
             ExportJob failed = withState(STATE_FAILED, null, at, null);
             return new ExportJob(id, tenantId, requestedBy, scope, summary, rowCount, maskedColumns,
                     failed.state(), failed.downloadUrlExpiresAt(), createdAt, failed.finishedAt(),
-                    failed.runningAt(), failed.leaseToken(), failed.artifactKey());
+                    failed.runningAt(), failed.leaseToken(), failed.artifactKey(), format);
         }
 
         /**
@@ -163,7 +170,7 @@ public interface AdminExportJobRepository {
                 throw new IllegalStateException("只有 DONE 任务会下载过期，当前 " + state);
             }
             return new ExportJob(id, tenantId, requestedBy, scope, filterSummary, rowCount, maskedColumns,
-                    STATE_EXPIRED, downloadUrlExpiresAt, createdAt, at, null, leaseToken, artifactKey);
+                    STATE_EXPIRED, downloadUrlExpiresAt, createdAt, at, null, leaseToken, artifactKey, format);
         }
 
         /** 终态失败的原因（{@link #FAILURE_MARK} 之后的部分）；没有标记返回 null。 */

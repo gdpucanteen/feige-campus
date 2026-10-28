@@ -36,6 +36,8 @@ export const CONTENT_PATHS = {
   topicContents: (id: string) => `/api/v2/topics/${seg(id)}/contents`,
   userContents: (id: string) => `/api/v2/users/${seg(id)}/contents`,
   searchContents: '/api/v2/search/contents',
+  searchAggregate: '/api/v2/search',
+  searchHot: '/api/v2/search/hot',
   reactions: '/api/v2/reactions',
   reaction: (id: string) => `/api/v2/reactions/${seg(id)}`,
   reactionActors: (targetType: string, targetId: string) => `/api/v2/reactions/${targetType}/${seg(targetId)}/actors`,
@@ -52,6 +54,11 @@ export const CONTENT_PATHS = {
   dmRequestUnhide: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-unhide`,
   dmMessages: (id: string) => `/api/v2/dm/conversations/${seg(id)}/messages`,
   dmMessagesSearch: (id: string) => `/api/v2/dm/conversations/${seg(id)}/search`,
+  dmPin: (id: string) => `/api/v2/dm/conversations/${seg(id)}/pin`,
+  dmUnpin: (id: string) => `/api/v2/dm/conversations/${seg(id)}/unpin`,
+  dmMute: (id: string) => `/api/v2/dm/conversations/${seg(id)}/mute`,
+  dmUnmute: (id: string) => `/api/v2/dm/conversations/${seg(id)}/unmute`,
+  dmReadState: (id: string) => `/api/v2/dm/conversations/${seg(id)}/read-state`,
   dmRecall: (id: string) => `/api/v2/dm/messages/${seg(id)}/recall`,
   dmRead: (id: string) => `/api/v2/dm/messages/${seg(id)}/read`,
   dmForward: '/api/v2/dm/messages/forward',
@@ -158,6 +165,22 @@ export function userContentsPager(userId: string, query: { cursor?: string; limi
 
 export function searchContents(query: { q: string; cursor?: string; limit?: number }): Promise<CursorPage<Content>> {
   return apiClient.page<Content>(CONTENT_PATHS.searchContents, query as QueryParams)
+}
+
+/** 近 7 天热搜词（GET /search/hot）：服务端按 search_log 倒序 TOP，不下发搜索者身份。 */
+export type HotWordItem = Schemas['HotWordItem']
+export function searchHotWords(query: { limit?: number } = {}, options?: RequestOptions): Promise<HotWordItem[]> {
+  return apiClient.get<Schemas['HotWordsResponse']>(CONTENT_PATHS.searchHot, query as QueryParams, options)
+    .then((res) => res.items ?? [])
+}
+
+/** 聚合搜索（GET /search）：内容/用户/商品三域同词一次返回，各域独立游标。 */
+export type AggregateSearchResult = Schemas['AggregateSearchResponse']
+export function aggregateSearch(
+  query: { q: string; cursor?: string; usersCursor?: string; goodsCursor?: string; limit?: number },
+  options?: RequestOptions,
+): Promise<AggregateSearchResult> {
+  return apiClient.get<AggregateSearchResult>(CONTENT_PATHS.searchAggregate, query as QueryParams, options)
 }
 
 // ---------- 评论 ----------
@@ -332,6 +355,31 @@ export function createDmConversation(body: Schemas['DmConversationCreateRequest'
  */
 export function getDmUnreadSummary(options?: RequestOptions): Promise<Schemas['DmUnreadSummary']> {
   return apiClient.get<Schemas['DmUnreadSummary']>(CONTENT_PATHS.dmUnreadSummary, undefined, options)
+}
+
+/** V125：置顶会话（按参与者维度，幂等；重复置顶刷新置顶时刻）。 */
+export function pinDmConversation(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmPin(conversationId), undefined, options)
+}
+
+/** V125：取消置顶（幂等）。 */
+export function unpinDmConversation(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmUnpin(conversationId), undefined, options)
+}
+
+/** V125：开启免打扰（新消息不弹红点/不发通知，列表仍可见；幂等）。 */
+export function muteDmConversation(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmMute(conversationId), undefined, options)
+}
+
+/** V125：取消免打扰（幂等）。 */
+export function unmuteDmConversation(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmUnmute(conversationId), undefined, options)
+}
+
+/** V125：已读回执详情（1:1 会话"对方读没读我发的消息、读到哪了"）。 */
+export function getDmReadState(conversationId: string, options?: RequestOptions): Promise<Schemas['DmReadState']> {
+  return apiClient.get<Schemas['DmReadState']>(CONTENT_PATHS.dmReadState(conversationId), undefined, options)
 }
 
 export function dmMessagesPager(conversationId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<DmMessage> {

@@ -20,19 +20,32 @@ import com.feige.v2.kernel.error.ErrorCode;
  * @param commentIntervalSeconds     评论/回复发表冷却（秒）；0 = 不限制（防注水，2026-10-24）
  * @param commentDailyLimit          每人每日（UTC 日）评论+回复总量上限；0 = 不限制
  * @param commentMachineReviewEnabled 评论机审开关（0/1）：发表前过本地敏感词，命中即拒
+ * @param commentingEnabled          评论/回复总开关（0/1）：0=关闭评论发表（区别于机审/冷却）
+ * @param dmEnabled                  私信/IM 总开关（0/1）：0=关闭会话发起与消息发送
  */
 public record SocialOperationSettings(int commentPageSize, int replyPageSize,
                                       int reportFoldThreshold, Duration revokeWindow, Duration notificationTtl,
                                       int undeliveredFlushBatch, int maxFoldersPerUser,
                                       int commentIntervalSeconds, int commentDailyLimit,
-                                      int commentMachineReviewEnabled) {
+                                      int commentMachineReviewEnabled, int commentingEnabled, int dmEnabled) {
 
-    /** 兼容旧构造（测试/既有调用方）：新增三枚防注水参数按出厂默认补齐。 */
+    /** 兼容旧十参构造（测试/既有调用方）：评论/私信总开关按出厂默认"开"补齐。 */
+    public SocialOperationSettings(int commentPageSize, int replyPageSize,
+                                   int reportFoldThreshold, Duration revokeWindow, Duration notificationTtl,
+                                   int undeliveredFlushBatch, int maxFoldersPerUser,
+                                   int commentIntervalSeconds, int commentDailyLimit,
+                                   int commentMachineReviewEnabled) {
+        this(commentPageSize, replyPageSize, reportFoldThreshold, revokeWindow, notificationTtl,
+                undeliveredFlushBatch, maxFoldersPerUser, commentIntervalSeconds, commentDailyLimit,
+                commentMachineReviewEnabled, 1, 1);
+    }
+
+    /** 兼容旧七参构造（测试/既有调用方）：新增三枚防注水参数按出厂默认补齐。 */
     public SocialOperationSettings(int commentPageSize, int replyPageSize,
                                    int reportFoldThreshold, Duration revokeWindow, Duration notificationTtl,
                                    int undeliveredFlushBatch, int maxFoldersPerUser) {
         this(commentPageSize, replyPageSize, reportFoldThreshold, revokeWindow, notificationTtl,
-                undeliveredFlushBatch, maxFoldersPerUser, 10, 200, 1);
+                undeliveredFlushBatch, maxFoldersPerUser, 10, 200, 1, 1, 1);
     }
 
     public SocialOperationSettings {
@@ -60,11 +73,17 @@ public record SocialOperationSettings(int commentPageSize, int replyPageSize,
         if (commentMachineReviewEnabled != 0 && commentMachineReviewEnabled != 1) {
             throw ErrorCode.VALIDATION_FAILED.of("评论机审开关只能取 0 或 1");
         }
+        if (commentingEnabled != 0 && commentingEnabled != 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论开关只能取 0 或 1");
+        }
+        if (dmEnabled != 0 && dmEnabled != 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("私信开关只能取 0 或 1");
+        }
     }
 
     public static SocialOperationSettings productionDefaults() {
         return new SocialOperationSettings(20, 10, 5, Duration.ofMinutes(2), Duration.ofDays(90), 50, 20,
-                10, 200, 1);
+                10, 200, 1, 1, 1);
     }
 
     public int clamp(int requested, int ceiling) {

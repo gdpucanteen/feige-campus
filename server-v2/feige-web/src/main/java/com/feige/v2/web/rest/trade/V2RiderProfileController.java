@@ -96,10 +96,11 @@ public class V2RiderProfileController {
     public record ErrandRiderEarningsBucket(long completedCount, long incomeMinor, String currency) {
     }
 
-    /** 契约 {@code ErrandRiderEarningsView}（今日 / 近 7 天 / 近 30 天；金额为分，未结算单计 0）。 */
+    /** 契约 {@code ErrandRiderEarningsView}（今日 / 近 7 天 / 近 30 天 / 累计；金额为分，未结算单计 0）。 */
     public record ErrandRiderEarningsView(ErrandRiderEarningsBucket today,
                                           ErrandRiderEarningsBucket week,
-                                          ErrandRiderEarningsBucket month) {
+                                          ErrandRiderEarningsBucket month,
+                                          ErrandRiderEarningsBucket lifetime) {
     }
 
     /** 骑手收益看板（P1）：本人视角，完结订单结算口径；无档案行也回零值桶。 */
@@ -110,7 +111,9 @@ public class V2RiderProfileController {
         return new ErrandRiderEarningsView(
                 new ErrandRiderEarningsBucket(view.today().completedCount(), view.today().incomeMinor(), "CNY"),
                 new ErrandRiderEarningsBucket(view.week().completedCount(), view.week().incomeMinor(), "CNY"),
-                new ErrandRiderEarningsBucket(view.month().completedCount(), view.month().incomeMinor(), "CNY"));
+                new ErrandRiderEarningsBucket(view.month().completedCount(), view.month().incomeMinor(), "CNY"),
+                new ErrandRiderEarningsBucket(view.lifetime().completedCount(), view.lifetime().incomeMinor(),
+                        "CNY"));
     }
 
     /**

@@ -88,6 +88,35 @@ public final class WxOfficialWechatGateway implements WechatGateway {
         return phone;
     }
 
+    @Override
+    public byte[] miniProgramQrCode(String page, String scene) {
+        Objects.requireNonNull(page, "page");
+        Objects.requireNonNull(scene, "scene");
+        requireConfigured();
+        String token = getAccessToken();
+        try {
+            byte[] body = mapper.writeValueAsBytes(Map.of("scene", scene, "page", page));
+            HttpTransport.Response response = transport.send(new HttpTransport.Request(
+                    "POST", "https://api.weixin.qq.com/wxa/getwxacodeunlimit?access_token=" + urlEncode(token),
+                    Map.of("Content-Type", "application/json"), body,
+                    Duration.ofSeconds(5), Duration.ofSeconds(15)));
+            byte[] payload = response.body();
+            if (payload == null || payload.length == 0) {
+                throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("微信小程序码返回空报文");
+            }
+            // 成功返回 PNG 二进制；失败返回 JSON（errcode/errmsg）——按首字节判型，
+            // 绝不对二进制报文做 JSON 解析，也绝不把错误报文当图片下发。
+            if (payload[0] == '{' || payload[0] == '[') {
+                JsonNode node = mapper.readTree(payload);
+                throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("微信小程序码生成失败（"
+                        + node.path("errcode").asInt(-1) + " " + node.path("errmsg").asText("") + "）");
+            }
+            return payload;
+        } catch (IOException failure) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("微信小程序码连接失败：" + failure.getMessage());
+        }
+    }
+
     // ------------------------------------------------------------------ 私有
 
     /**

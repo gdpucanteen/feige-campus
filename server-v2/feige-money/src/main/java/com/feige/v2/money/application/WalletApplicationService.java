@@ -59,6 +59,17 @@ public class WalletApplicationService {
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
 
+    /**
+     * 提现总开关（forum_setting money.withdrawalEnabled，fail-closed）：缺省=允许（既有单测行为不变）。
+     * false 时 requestWithdrawal 在冻结分录/登记结算单/幂等占有之前拒绝——不冻结资金、不改账。
+     */
+    private java.util.function.BooleanSupplier withdrawalEnabled = () -> true;
+
+    /** 提现总开关注入（2026-10-28 backlog）：热读 forum_setting。 */
+    public void setWithdrawalEnabled(java.util.function.BooleanSupplier withdrawalEnabled) {
+        this.withdrawalEnabled = Objects.requireNonNull(withdrawalEnabled, "withdrawalEnabled");
+    }
+
     public WalletApplicationService(LedgerApplicationService ledger, LedgerRepository ledgerStore,
                                     WalletRepository wallets, SettlementRepository settlements,
                                     SettlementApplicationService settleUseCase, IdempotentCommandRepository idempotency,
@@ -144,6 +155,11 @@ public class WalletApplicationService {
     public WithdrawalResult requestWithdrawal(long tenantId, PublicId walletAccountId, Money amount,
                                              IdempotencyKey idempotencyKey, PublicId operatorId, String traceId) {
         Objects.requireNonNull(idempotencyKey, "idempotencyKey");
+        // 提现总开关（money.withdrawalEnabled，fail-closed）：在冻结分录、登记 PENDING 结算单、幂等占有
+        // 之前如实抛 CONFLICT——关闭时不冻结资金、不产生任何账变/结算记录。默认 true=行为不变。
+        if (!withdrawalEnabled.getAsBoolean()) {
+            throw ErrorCode.CONFLICT.of("提现功能当前关闭，请稍后再试");
+        }
         // 申请提现 = 冻结分录 + 结算单 + 幂等占有与完成 + 事件 + 审计。半程落地会出现"钱冻住了但没单"，
         // 既不能出款也解不回冻（解冻要按单号找幂等键）。
         return unitOfWork.inTransaction(
@@ -217,10 +233,38 @@ public class WalletApplicationService {
                     + " 不可放款（只有 PENDING 可以放款）");
         }
         SettlementCommand payout = payoutCommand(record);
-        SettlementApplicationService.SettlementResult settled =
-                settleUseCase.settlePendingOnly(payout, operatorId, LedgerBalanceSlot.FROZEN);
+        SettlementApplicationService.SettlementResult settled;
+        try {
+            settled = settleUseCase.settlePendingOnly(payout, operatorId, LedgerBalanceSlot.FROZEN);
+        } catch (V2Exception ex) {
+            // 落账失败已被 SettlementApplicationService 在回滚后写成 FAILED；FAILED 不是可驳回/可放款态，
+            // 若不同时解冻，这笔冻结额就再也没有释放路径（用户看到"没成"，钱却取不出来）。
+            releaseFailedPayout(withdrawalId, operatorId);
+            throw ex;
+        }
         return new WithdrawalResult(record.settlementId(), record.payerAccountId(), record.amount(),
                 settled.state(), settled.ledgerReplayed());
+    }
+
+    /**
+     * 放款失败后的资金收口：仅当结算单确实停在 FAILED（即失败事实已落库）才解冻。
+     * 解冻幂等键与 {@link #rejectWithdrawal} 同源（{@code <event>:unfreeze}），
+     * 即便两条路径并发也只可能形成一笔反向分录。
+     */
+    private void releaseFailedPayout(PublicId withdrawalId, PublicId operatorId) {
+        unitOfWork.inTransaction(() -> {
+            SettlementRecord record = settlements.requireById(withdrawalId);
+            requireWithdrawal(record);
+            if (record.state() != SettlementRecord.State.FAILED) {
+                return null;
+            }
+            LedgerAccount wallet = requireWalletAccount(record.tenantId(), record.payerAccountId(), record.amount());
+            ledger.post(record.businessEventId() + ":unfreeze", record.tenantId(),
+                    unfreezeLegs(wallet, record.amount(), withdrawalId), operatorId);
+            audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_PAYOUT_FAILED_RELEASED", withdrawalId,
+                    "FAILED", "放款失败已解冻: " + record.failureReason(), record.traceId());
+            return null;
+        });
     }
 
     /** 提现被拒：解冻回到 AVAILABLE，并把结算记录置 FAILED（不出款）。 */
@@ -253,6 +297,9 @@ public class WalletApplicationService {
     private WithdrawalResult rejectWithdrawalInTx(PublicId withdrawalId, String reason, PublicId operatorId) {
         SettlementRecord record = settlements.requireById(withdrawalId);
         requireWithdrawal(record);
+        // 与 settlePendingOnly 统一锁序：先结算行、后账本账户。旧顺序（先冻结/解冻账本再改结算行）
+        // 与"放款"（先结算行后账本）构成 AB-BA：两管理员同时点放款/驳回即可能死锁。
+        record = settlements.findByBusinessEventForUpdate(record.businessEventId()).orElse(record);
         // 状态前置断言（D-B15-003）：只在 PENDING 上驳回。落解冻分录之前就拦下越态请求，
         // 而不是先动账、再让聚合在 save 时拒绝——事务回滚能兜住资金，但那时报出的
         // LEDGER_INSUFFICIENT_BALANCE 会把人工排查引向余额而非状态机。

@@ -159,6 +159,20 @@ public class ErrandApplicationService extends ErrandServiceSupport {
         this.growth = growth == null ? com.feige.v2.kernel.growth.GrowthEventPort.NOOP : growth;
     }
 
+    /**
+     * 跑腿发布/接单总开关（forum_setting errand.publishEnabled / errand.acceptEnabled）：
+     * 缺省=允许（既有单测不注入时行为不变）。
+     */
+    private java.util.function.BooleanSupplier publishEnabled = () -> true;
+    private java.util.function.BooleanSupplier acceptEnabled = () -> true;
+
+    /** 跑腿发布/接单总开关注入（2026-10-28 backlog）：热读 forum_setting。 */
+    public void setFeatureFlags(java.util.function.BooleanSupplier publishEnabled,
+                               java.util.function.BooleanSupplier acceptEnabled) {
+        this.publishEnabled = java.util.Objects.requireNonNull(publishEnabled, "publishEnabled");
+        this.acceptEnabled = java.util.Objects.requireNonNull(acceptEnabled, "acceptEnabled");
+    }
+
 
     // ------------------------------------------------------------------ 命令入参
 
@@ -501,6 +515,10 @@ public class ErrandApplicationService extends ErrandServiceSupport {
     }
 
     public ErrandOrder placeOrder(PlaceErrandOrder command, ActiveTenant actor, IdempotencyKey idempotencyKey) {
+        // 跑腿发布总开关（errand.publishEnabled）：0=关闭发布任务，在落单/收款之前如实拒绝。
+        if (!publishEnabled.getAsBoolean()) {
+            throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("跑腿任务发布当前关闭，请稍后再试");
+        }
         return lifecycle.placeOrder(command, actor, idempotencyKey);
     }
 
@@ -509,6 +527,10 @@ public class ErrandApplicationService extends ErrandServiceSupport {
     }
 
     public ErrandOrder accept(AcceptErrand command, ActiveTenant actor) {
+        // 跑腿接单总开关（errand.acceptEnabled）：0=关闭骑手接单，在接单状态迁移之前如实拒绝。
+        if (!acceptEnabled.getAsBoolean()) {
+            throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("跑腿接单当前关闭，请稍后再试");
+        }
         return lifecycle.accept(command, actor);
     }
 
@@ -581,6 +603,9 @@ public class ErrandApplicationService extends ErrandServiceSupport {
     }
 
     public ErrandOrder acceptOwnOrder(PublicId orderId, ErrandOrder.LocationConsent consent, ActiveTenant actor, String traceId) {
+        if (!acceptEnabled.getAsBoolean()) {
+            throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("跑腿接单当前关闭，请稍后再试");
+        }
         return lifecycle.acceptOwnOrder(orderId, consent, actor, traceId);
     }
 
@@ -630,6 +655,12 @@ public class ErrandApplicationService extends ErrandServiceSupport {
 
     public CursorPage<ErrandOrder> openPool(ActiveTenant actor, String cursor, int limit) {
         return readModel.openPool(actor, cursor, limit);
+    }
+
+    /** 任务关键词搜索（用户侧）：委托读模型，谓词与租户隔离语义同接单广场。 */
+    public CursorPage<ErrandOrder> searchVisibleTasks(ActiveTenant actor, String keyword, String cursor,
+                                                       int limit) {
+        return readModel.searchVisibleTasks(actor, keyword, cursor, limit);
     }
 
     public CursorPage<TimeoutTask> dueTimeouts(TimeoutKind kind, ScanQuery query) {

@@ -368,6 +368,9 @@ public final class AdminStateVocabulary {
 
     public static final List<String> EXPORT_JOB_STATE = List.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "EXPIRED");
 
+    /** 出处：契约 {@code ExportJob.format} / {@code ExportCreateRequest.format} 两格（CSV 同步写出、XLSX 走 OOXML）。 */
+    public static final List<String> EXPORT_JOB_FORMAT = List.of("CSV", "XLSX");
+
     /** 出处：契约 {@code ErrandAutoCompletionBlockReason} 十一格（逐字同序）。 */
     public static final List<String> ERRAND_BLOCK_REASON = List.of("NONE", "HIGH_RISK", "EVIDENCE_INCOMPLETE",
             "LOCATION_ANOMALY", "USER_DISPUTE", "REFUND_PENDING", "ARBITRATION_PENDING", "LOST_OR_DAMAGED",
@@ -381,6 +384,9 @@ public final class AdminStateVocabulary {
 
     /** 出处：契约 {@code ErrandFulfillmentConfigPayload.currency} 单格（V98 费用区间币种，恒 CNY）。 */
     public static final List<String> FEE_CURRENCY = List.of("CNY");
+
+    /** 出处：契约 {@code ErrandRiderEarningsBucket.currency} 单格（收益桶币种，恒 CNY；管理端骑手收益页内嵌 lifetime 桶）。 */
+    public static final List<String> EARNINGS_BUCKET_CURRENCY = List.of("CNY");
 
     /** 出处：契约 {@code ErrandFulfillmentConfigPayload} 证据策略三格（与领域 ErrandEvidenceRequirement 同序）。 */
     public static final List<String> EVIDENCE_REQUIREMENT = List.of("REQUIRED", "OPTIONAL", "DISABLED");
@@ -462,6 +468,13 @@ public final class AdminStateVocabulary {
     /** 出处：{@link com.feige.v2.commerce.domain.support.ArbitrationCase.Ruling} 五格（仲裁裁决结论）。 */
     public static final List<String> ARBITRATION_RULING = names(
             com.feige.v2.commerce.domain.support.ArbitrationCase.Ruling.values());
+
+    /** 出处：契约 {@code AdminPushTaskView.state} 六格（V126 运营推送状态机；PREVIEW 为 dryRun 预览行）。 */
+    public static final List<String> PUSH_TASK_STATE = List.of("PREVIEW", "PENDING", "RUNNING",
+            "DONE", "FAILED");
+
+    /** 出处：契约 {@code AdminPushTaskView.targetType} 三格（V126 目标范围类型）。 */
+    public static final List<String> PUSH_TARGET_TYPE = List.of("ALL", "SCHOOLS", "TIER");
 
     /** 出处：契约 {@code AgreementDocKey} 四格（V109 协议/政策文档键；新增键必须同步迁移与 AgreementService.KNOWN_KEYS）。 */
     public static final List<String> AGREEMENT_DOC_KEY = List.of(
@@ -564,6 +577,8 @@ public final class AdminStateVocabulary {
             Map.entry("ErrandFulfillmentConfigPayload.deliveryEvidenceReq", EVIDENCE_REQUIREMENT),
             // V98 费用区间币种（必发格，恒 CNY）
             Map.entry("ErrandFulfillmentConfigPayload.currency", FEE_CURRENCY),
+            // 管理端骑手收益看板（GET /admin/errand/riders/{id}/earnings）：内嵌 lifetime 收益桶币种格
+            Map.entry("ErrandRiderEarningsBucket.currency", EARNINGS_BUCKET_CURRENCY),
             // 分层 SLA 救援（6.2）/ 风险误判申诉（6.4）：行视图四枚
             Map.entry("AdminErrandSlaTaskRow.kind", ERRAND_SLA_KIND),
             Map.entry("AdminErrandSlaTaskRow.layer", ERRAND_SLA_LAYER),
@@ -593,6 +608,7 @@ public final class AdminStateVocabulary {
             Map.entry("AgreementDocumentSummary.docKey", AGREEMENT_DOC_KEY),
             Map.entry("AgreementDocumentSummary.status", AGREEMENT_STATUS),
             Map.entry("ExportJob.state", EXPORT_JOB_STATE),
+            Map.entry("ExportJob.format", EXPORT_JOB_FORMAT),
             // 二手纠纷仲裁：队列行与裁决回执的状态/结论枚举格
             Map.entry("DisputeQueueList.state", ARBITRATION_STATE),
             Map.entry("DisputeRuling.state", ARBITRATION_STATE),
@@ -604,7 +620,11 @@ public final class AdminStateVocabulary {
             Map.entry("PaymentChannelConfigReceipt.source", PAYMENT_CHANNEL_SOURCE),
             // V120 客户端错误上报：行视图两枚必发格（错误类型 / 处理状态）
             Map.entry("ClientErrorReport.errorType", CLIENT_ERROR_TYPE),
-            Map.entry("ClientErrorReport.status", CLIENT_ERROR_STATUS));
+            Map.entry("ClientErrorReport.status", CLIENT_ERROR_STATUS),
+            // V126 运营推送：行视图状态机 + 目标范围类型两枚必发格
+            // 状态格契约侧命名 pushState：与二手商品行 {id,title,state,createdAt} 形状消歧
+            Map.entry("AdminPushTaskView.pushState", PUSH_TASK_STATE),
+            Map.entry("AdminPushTaskView.targetType", PUSH_TARGET_TYPE));
 
     /**
      * 必发格（契约 {@code required} 里的那几枚）的下发闸：域外的值当场 500 并点名是哪一行。

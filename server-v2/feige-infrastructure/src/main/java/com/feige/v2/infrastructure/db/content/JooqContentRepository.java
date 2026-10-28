@@ -11,8 +11,10 @@ import static com.feige.v2.infrastructure.db.content.ContentValues.pageOf;
 import static com.feige.v2.infrastructure.db.content.ContentValues.decodeCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.decodeHotCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.decodePinnedCursor;
+import static com.feige.v2.infrastructure.db.content.ContentValues.decodeThreadCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.encodeHotCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.encodePinnedCursor;
+import static com.feige.v2.infrastructure.db.content.ContentValues.encodeThreadCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.requireColumn;
 import static com.feige.v2.infrastructure.db.content.ContentValues.requireInstant;
 import static com.feige.v2.infrastructure.db.content.ContentValues.utc;
@@ -541,9 +543,12 @@ public final class JooqContentRepository implements ContentRepository {
         if (query.cursor() != null) {
             // 游标绑定租户+作用域+排序版本（F1）：跨流/跨租户回传在解码处即拒，进不了 SQL
             if (query.scope() == ContentListQuery.Scope.THREAD) {
-                // 串文升序游标 = "大于上一页尾"（叙事正序）
-                PublicId cursorId = decodeCursor(query.cursor(), query.tenantId(), query.scope());
-                conditions.add(ID.gt(bytes(cursorId)));
+                // 串文升序游标 = "大于上一页尾"（叙事正序），键必须与 ORDER BY 同源：
+                // created_at 微秒 + id 的复合 keyset（只带 id 会在同毫秒跨页时漏续帖）。
+                ContentValues.ThreadCursor tc =
+                        decodeThreadCursor(query.cursor(), query.tenantId(), query.scope());
+                conditions.add(CREATED_AT.gt(utc(tc.createdAt()))
+                        .or(CREATED_AT.eq(utc(tc.createdAt())).and(ID.gt(bytes(tc.id())))));
             } else if (publicFeed) {
                 // 公共列表 ORDER BY pinned DESC, id DESC 的复合 keyset：本页末行 (p, id) 之后 =
                 // (pinned = p AND id < id_last) OR pinned < p。pinned 是布尔：p=true 时后半段即 pinned=false。
@@ -575,9 +580,11 @@ public final class JooqContentRepository implements ContentRepository {
                 .limit(query.limit() + 1L)
                 .fetch();
         CursorPage<ContentRecord> page = pageOf(hydrate(rows), query.limit(),
-                record -> publicFeed
-                        ? encodePinnedCursor(query.tenantId(), query.scope(), record.pinned(), record.id())
-                        : encodeCursor(query.tenantId(), query.scope(), record.id()));
+                record -> query.scope() == ContentListQuery.Scope.THREAD
+                        ? encodeThreadCursor(query.tenantId(), query.scope(), record.createdAt(), record.id())
+                        : publicFeed
+                                ? encodePinnedCursor(query.tenantId(), query.scope(), record.pinned(), record.id())
+                                : encodeCursor(query.tenantId(), query.scope(), record.id()));
         return new CursorPage<>(page.items().stream().map(Content::restore).toList(),
                 page.nextCursor(), page.hasMore());
     }

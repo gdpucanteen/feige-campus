@@ -602,7 +602,9 @@ public class V2AdminReadController {
         }
         StatMetrics totals = new StatMetrics(metrics.get("publishedContentCount"), metrics.get("newContentCount"),
                 metrics.get("activeUserCount"), metrics.get("newVerificationCount"), metrics.get("orderCount"),
-                metrics.get("gmvAmountMinor"), metrics.get("refundAmountMinor"), "CNY");
+                metrics.get("gmvAmountMinor"), metrics.get("refundAmountMinor"),
+                metrics.getOrDefault("onlineRiderCount", 0L),
+                metrics.getOrDefault("openClientErrorCount", 0L), "CNY");
         AdminReadGateway.QueuesOverview queues = adminQueries.queuesWithinTenant(actor, resolvedTo);
         List<SeriesPoint> series = dailySeriesView(
                 adminQueries.dailySeriesWithinTenant(actor, resolvedFrom, resolvedTo), totals.currency());
@@ -715,7 +717,8 @@ public class V2AdminReadController {
 
     public record StatMetrics(Long publishedContentCount, Long newContentCount, Long activeUserCount,
                               Long newVerificationCount, Long orderCount, Long gmvAmountMinor,
-                              Long refundAmountMinor, String currency) {
+                              Long refundAmountMinor, Long onlineRiderCount, Long openClientErrorCount,
+                              String currency) {
     }
 
     public record TenantStat(String tenantId, String tenantName, StatMetrics metrics) {

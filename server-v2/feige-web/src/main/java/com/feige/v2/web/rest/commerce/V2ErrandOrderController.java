@@ -147,6 +147,25 @@ public class V2ErrandOrderController {
                 page.nextCursor(), page.hasMore());
     }
 
+    /**
+     * 任务关键词搜索（用户侧）：本校"可接单（PAID 无骑手）+ 进行中（ACCEPTED/PICKED_UP/
+     * DELIVERED_AWAITING_CONFIRMATION）"任务池按取货点/物品描述模糊匹配，游标分页与接单广场同口径。
+     * **不下发收件地址**（进行中的单同样只发取货点，收件地址只在详情/履约上下文解锁）。
+     */
+    @GetMapping("/search")
+    public ErrandOrderPage searchErrandOrders(@RequestParam String q,
+                                              @RequestParam(required = false) String cursor,
+                                              @RequestParam(defaultValue = "20") int limit,
+                                              HttpServletRequest request) {
+        if (q == null || q.trim().isEmpty() || q.trim().length() > 64) {
+            throw ErrorCode.VALIDATION_FAILED.of("q 为必填且长度须在 1~64 码点之间");
+        }
+        ActiveTenant actor = V2Requests.tenant(request);
+        CursorPage<ErrandOrder> page = errands.searchVisibleTasks(actor, q, requireCursor(cursor), limit);
+        return new ErrandOrderPage(page.items().stream().map(order -> viewOf(order, false)).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
     /** 单订单详情（参与方/管理员）；详情时间线、证据、定位摘要由各子资源端点提供。 */
     @GetMapping("/{id}")
     public ErrandOrderView getErrandOrder(@PathVariable String id, HttpServletRequest request) {

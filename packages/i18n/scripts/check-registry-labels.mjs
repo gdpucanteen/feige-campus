@@ -134,7 +134,7 @@ function check(what, ok, detail) {
     set(`styleLabels.${key}`, field(line, 'label'))
     set(`styleHints.${key}`, field(line, 'hint'))
   }
-  check('样式 label/hint', lines.length === 17, `抽到 ${lines.length} 条（期望 17）`)
+  check('样式 label/hint', lines.length === 32, `抽到 ${lines.length} 条（期望 32）`)
 }
 
 // ---------- 6. 类目：componentCategories.<category>（出处为 panel.ts 兜底表） ----------

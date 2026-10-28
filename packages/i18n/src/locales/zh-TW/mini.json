@@ -112,6 +112,7 @@
     "feed": {
       "logo": "肥哥",
       "publishCta": "＋ 釋出",
+      "searchPlaceholder": "搜尋帖子/二手/跑腿…",
       "topics": "話題廣場",
       "topicsHint": "看看大家在聊什麼",
       "emptyFollowingTitle": "還沒有關注動態",
@@ -123,6 +124,7 @@
       "shareUnavailable": "分享連結暫不可用",
       "posterSaved": "海報已儲存到相簿",
       "posterSaveFailed": "儲存失敗（需要相簿許可權）",
+      "wxacodeFallback": "小程序碼未配置，已用連結二維碼",
       "reportSubmitted": "舉報已提交，感謝你的反饋",
       "reportFailed": "舉報提交失敗",
       "favoriteAdded": "已收藏到「{folder}」",
@@ -132,6 +134,9 @@
       "deleted": "已刪除",
       "deleteFailed": "刪除失敗",
       "loadFailed": "內容載入失敗"
+    ,
+      "reportDetailPlaceholder": "補充說明（可選，最多 500 字）",
+      "reportCooldownHint": "檢舉已提交，平臺審核中，無需重複提交"
     },
     "onboarding": {
       "title": "歡迎使用肥哥校園",
@@ -208,6 +213,16 @@
       "menuBlock": "拉黑",
       "menuUnblock": "解除拉黑",
       "menuReport": "舉報",
+      "menuMute": "訊息免打擾",
+      "menuUnmute": "關閉免打擾",
+      "menuReadState": "查看已讀",
+      "toastMuted": "已開啟免打擾",
+      "toastUnmuted": "已關閉免打擾",
+      "muteFailed": "設定免打擾失敗",
+      "readStateTitle": "已讀回執",
+      "readStateBody": "對方已讀 {readCount} 條 · 未讀 {unread} 條\n最近已讀時間：{readAt}",
+      "readStateNever": "對方還沒讀過你的訊息",
+      "readStateFailed": "已讀資訊載入失敗",
       "peerFallback": "對方",
       "accessDenied": "對方設定了私信許可權，無法傳送",
       "sendLimitReached": "已傳送 3 條 · 對方接受後才能繼續傳送",
@@ -495,6 +510,8 @@
       "offSaleTab": "已下架",
       "catalogLoadFailed": "目錄載入失敗，已用預設選項",
       "deletedEmptyHint": "已下架商品可在此重新上架或刪除"
+    ,
+      "reportNotWired": "商品檢舉通道即將開通"
     },
     "errandPublish": {
       "introHint": "填寫路線、物品和價格釋出懸賞，接單廣場只展示已支付訂單；支付託管接入前你的訂單會保持「待支付」。",
@@ -627,11 +644,18 @@
       "tabContent": "內容",
       "tabUsers": "使用者",
       "tabListings": "閒置",
+      "tabErrands": "跑腿",
       "searching": "搜尋中…",
       "noResults": "沒有找到相關結果，換個關鍵詞試試",
       "hotTopics": "熱門話題",
+      "hotWordsTitle": "熱搜詞",
       "historyTitle": "搜尋歷史",
-      "clearHistory": "清空"
+      "clearHistory": "清空",
+      "placeholderErrands": "搜尋跑腿任務",
+      "enterKeywordsToSearchErrands": "輸入關鍵詞搜尋跑腿任務",
+      "errandUnit": "單",
+      "errandPendingTitle": "跑腿搜尋暫不可用",
+      "errandPendingDesc": "請稍後重試，或瀏覽進行中的跑腿單。"
     },
     "addressBook": {
       "sub": "跑腿取送、二手自取共用的常用地址；發單時從地址簿一鍵帶入，左滑可置頂、刪除。",
@@ -679,7 +703,14 @@
       "requestsEmpty": "暫無陌生訊息請求",
       "requests": "請求",
       "unhide": "取消隱藏",
-      "inboxEmptyHint": "從內容詳情或同學主頁都可以發起私信。"
+      "inboxEmptyHint": "從內容詳情或同學主頁都可以發起私信。",
+      "pinned": "置頂",
+      "muted": "免打擾",
+      "pin": "置頂",
+      "unpin": "取消置頂",
+      "mute": "訊息免打擾",
+      "unmute": "關閉免打擾",
+      "failedToTogglePref": "設定失敗，請重試"
     },
     "membership": {
       "noMembershipTitle": "當前無生效會員",
@@ -1749,6 +1780,10 @@
       "from-feige-campus": "來自 肥哥校園",
       "scan-to-open-this-post": "掃碼開啟這條帖子",
       "jump-to-post-content-and-comments": "直達帖子內容與評論",
+      "generate-poster": "生成海報",
+      "scan-to-view-this-listing": "掃碼查看這件商品",
+      "jump-to-listing-detail-and-contact": "直達商品詳情，直接聯繫賣家",
+      "poster-generate-failed-retry": "海報生成失敗，請重試",
       "poster-not-generated-open-again": "海報未生成，請重新開啟",
       "poster-saved": "海報已儲存",
       "less-content-like-this-will-be-shown": "已減少此類內容",
@@ -2152,6 +2187,20 @@
       "today": "今日：{count} 單 · ¥{yuan}",
       "week": "近 7 天：{count} 單 · ¥{yuan}",
       "month": "近 30 天：{count} 單 · ¥{yuan}"
+    ,
+      "pageTitle": "騎手收益",
+      "availableBalance": "可提領餘額",
+      "cumulative": "累計收入",
+      "cumulativeValue": "累計：{count} 單 · ¥{yuan}",
+      "commissionList": "配送明細",
+      "noCommissionOrders": "暫無配送記錄",
+      "settled": "已結算",
+      "pendingSettlement": "待結算",
+      "withdrawals": "提領記錄",
+      "goWithdraw": "去提領",
+      "noWithdrawals": "暫無提領記錄",
+      "fee": "傭金",
+      "emptyOrder": "跑腿訂單"
     },
     "growth": {
       "title": "我的成長",

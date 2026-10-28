@@ -4,7 +4,7 @@
  * 管理端一律走 `/api/v2/admin/**`：跨校可见性由服务端 viewScope 决定，
  * 本模块不接受任何租户入参（`schoolId` 会被客户端直接拒绝），跨校明细只以响应的 `tenantId` 呈现。
  */
-import { apiClient, generateIdempotencyKey, type CursorPage, type QueryParams, type RequestOptions, V2ApiError } from './client'
+import { apiClient, generateIdempotencyKey, normalizePage, type CursorPage, type QueryParams, type RequestOptions, V2ApiError } from './client'
 import type { components, operations } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -97,6 +97,8 @@ export const ADMIN_PATHS = {
   errandConfigScheduledCancel: (id: string) => `/api/v2/admin/errand/config/scheduled/${id}/cancel`,
   errandUserProfile: (userId: string) => `/api/v2/admin/users/${userId}/errand-profile`,
   userGrowth: (userId: string) => `/api/v2/admin/users/${userId}/growth`,
+  // 好评率是用户域只读聚合（非管理端专属）：成长画像/二手档案都按它展示信誉口径。
+  userRating: (userId: string) => `/api/v2/users/${userId}/rating`,
   errandOrder: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}`,
   errandOrderRating: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/rating`,
   errandReceiptReset: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/receipt-code/reset`,
@@ -117,6 +119,8 @@ export const ADMIN_PATHS = {
   errandRiderServiceWindow: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/service-window`,
   errandRiderServiceZone: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/service-zone`,
   adminRiders: '/api/v2/admin/errand/riders',
+  // 骑手收益看板（管理端视角）：累计结算收入 lifetime 桶 + 钱包余额 + 最近 20 条提现记录
+  adminRiderEarnings: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/earnings`,
   // 2026-10-09 跑腿 V4 第四/五批：SLA 救援任务、风险误判申诉、校园取送区域
   errandSlaTasks: '/api/v2/admin/errand/sla-tasks',
   errandOrderSlaTasks: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/sla-tasks`,
@@ -345,6 +349,11 @@ export function listAdminRiders(query: ListQuery<'adminListRiders'> = {}): Promi
   return apiClient.page<Schemas['AdminRiderRow']>(ADMIN_PATHS.adminRiders, query as QueryParams)
 }
 
+/** 单个骑手收益看板（GET /admin/errand/riders/{id}/earnings）：累计结算收入 + 余额 + 最近提现记录。 */
+export function getAdminRiderEarnings(riderId: string, options?: RequestOptions): Promise<Schemas['AdminRiderEarningsView']> {
+  return apiClient.get<Schemas['AdminRiderEarningsView']>(ADMIN_PATHS.adminRiderEarnings(riderId), undefined, { skipCache: true, ...options })
+}
+
 /** 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）。 */
 export function listSecondhandReviewQueue(query: ListQuery<'adminListSecondhandListings'> = {},
                                          options?: RequestOptions): Promise<CursorPage<Schemas['SecondhandListing']>> {
@@ -364,11 +373,15 @@ export function takedownSecondhandListing(id: string, body: Schemas['SecondhandL
 }
 
 /** 佣金对账列表（GET /fee-snapshots，V2 PM 审查 C 新增）：分页明细 + 平台收入合计。 */
-export function listSecondhandFeeSnapshots(query: ListQuery<'adminListSecondhandFeeSnapshots'> = {},
-                                           options?: RequestOptions)
+export async function listSecondhandFeeSnapshots(query: ListQuery<'adminListSecondhandFeeSnapshots'> = {},
+                                                 options?: RequestOptions)
   : Promise<CursorPage<Schemas['AdminSecondhandFeeSnapshot']> & { platformRevenueTotalMinor: number }> {
-  return apiClient.page<Schemas['AdminSecondhandFeeSnapshot']>(ADMIN_PATHS.secondhandFeeSnapshots,
-    query as QueryParams, options) as Promise<CursorPage<Schemas['AdminSecondhandFeeSnapshot']> & { platformRevenueTotalMinor: number }>
+  // page() 的 normalizePage 只保留 items/nextCursor/hasMore，契约必发的合计字段会被丢掉，
+  // 页面再读就永远是 0——这里保留原始信封单独取合计。
+  const envelope = await apiClient.get<unknown>(ADMIN_PATHS.secondhandFeeSnapshots, query as QueryParams, options)
+  const page = normalizePage<Schemas['AdminSecondhandFeeSnapshot']>(envelope)
+  const total = (envelope as { platformRevenueTotalMinor?: unknown } | null)?.platformRevenueTotalMinor
+  return { ...page, platformRevenueTotalMinor: typeof total === 'number' ? total : 0 }
 }
 
 // ---------- P2-5：类目/成色字典维护（V118） ----------
@@ -567,11 +580,17 @@ export function getAdminUserErrandProfile(userId: string, query: ListQuery<'getA
     query as QueryParams, { skipCache: true, ...options })
 }
 
-/** 用户成长画像（V112）：积分/等级/好评率/近期签到，只读投影。
- *  TODO(backend): 契约正在把 creditScore/creditTier 换成好评率聚合（positiveRate/totalCount）。 */
+/** 用户成长画像（V112）：积分/等级/近期签到，只读投影。好评率见 {@link getUserRating}。 */
 export function getAdminUserGrowth(userId: string,
                                    options?: RequestOptions): Promise<Schemas['AdminUserGrowth']> {
   return apiClient.get<Schemas['AdminUserGrowth']>(ADMIN_PATHS.userGrowth(userId), undefined,
+    { skipCache: true, ...options })
+}
+
+/** 用户好评率（V115 起替代信用分）：成长画像与二手档案共用同一份聚合。 */
+export function getUserRating(userId: string,
+                              options?: RequestOptions): Promise<Schemas['UserRating']> {
+  return apiClient.get<Schemas['UserRating']>(ADMIN_PATHS.userRating(userId), undefined,
     { skipCache: true, ...options })
 }
 
@@ -866,6 +885,15 @@ export function createExport(body: Schemas['ExportCreateRequest'], options?: Req
  */
 export function getExport(jobId: string, options?: RequestOptions): Promise<Schemas['ExportJob']> {
   return apiClient.get<Schemas['ExportJob']>(`/api/v2/admin/exports/${jobId}`, undefined, options)
+}
+
+/**
+ * GET /api/v2/admin/exports：当前学校最近的导出任务（导出记录区）。
+ * 列表项不带 downloadUrl；完成的任务点单条走 getExport 重签。
+ */
+export async function listExports(options?: RequestOptions): Promise<Schemas['ExportJob'][]> {
+  const res = await apiClient.get<Schemas['ExportJobListResponse']>(ADMIN_PATHS.exports, { limit: 20 }, options)
+  return res.items
 }
 
 // ---------- 学生认证与访问策略 ----------

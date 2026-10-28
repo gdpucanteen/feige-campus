@@ -1,0 +1,156 @@
+﻿[mini] pages on disk: 0, registered: 19
+[mini] orphan pages (on disk but not in app.config.ts): 0
+[mini] registered but missing on disk: 19
+  - v2/pages/auth/index
+  - v2/pages/user-profile/index
+  - v2/pages/profile/index
+  - v2/pages/feed/index
+  - v2/pages/notification-settings/index
+  - v2/pages/publish/index
+  - v2/pages/agreement/index
+  - v2/pages/school-switch/index
+  - v2/pages/settings/index
+  - v2/pages/subscribe-manage/index
+  - v2/pages/growth/index
+  - v2/pages/chat/index
+  - v2/pages/editor-preview-v3/index
+  - v2/pages/dm-list/index
+  - v2/pages/content-detail/index
+  - v2/pages/feedback/index
+  - v2/pages/lowcode/index
+  - v2/pages/topic-feed/index
+  - v2/pages/topics/index
+
+[admin] views on disk: 60, route components: 54
+[admin] views NOT directly in router/index.ts: 60
+  - /src/v2/views/access-policy/index.vue
+  - /src/v2/views/activities/index.vue
+  - /src/v2/views/agreements/index.vue
+  - /src/v2/views/ai/index.vue
+  - /src/v2/views/announcements/index.vue
+  - /src/v2/views/audit-logs/index.vue
+  - /src/v2/views/boards/index.vue
+  - /src/v2/views/content-review/index.vue
+  - /src/v2/views/courses/index.vue
+  - /src/v2/views/dashboard/index.vue
+  - /src/v2/views/errand/index.vue
+  - /src/v2/views/errand/risk-appeals.vue
+  - /src/v2/views/errand/settings.vue
+  - /src/v2/views/errand/sla-tasks.vue
+  - /src/v2/views/errand/zones.vue
+  - /src/v2/views/error/404.vue
+  - /src/v2/views/feedback/index.vue
+  - /src/v2/views/forum/sensitive-words.vue
+  - /src/v2/views/forum/settings.vue
+  - /src/v2/views/login/index.vue
+  - /src/v2/views/login/PasswordStrengthMeter.vue
+  - /src/v2/views/media-review/index.vue
+  - /src/v2/views/nav-config/index.vue
+  - /src/v2/views/notification-channels/index.vue
+  - /src/v2/views/operation/ad-slots.vue
+  - /src/v2/views/operational-reports/index.vue
+  - /src/v2/views/orders/index.vue
+  - /src/v2/views/overview/index.vue
+  - /src/v2/views/page-editor-v3/ColorPicker.vue
+  - /src/v2/views/page-editor-v3/FallbackCanvas.vue
+  - /src/v2/views/page-editor-v3/FallbackNode.vue
+  - /src/v2/views/page-editor-v3/FontControls.vue
+  - /src/v2/views/page-editor-v3/index.vue
+  - /src/v2/views/page-editor-v3/SizeInput.vue
+  - /src/v2/views/page-release/index.vue
+  - /src/v2/views/push/index.vue
+  - /src/v2/views/ratings/index.vue
+  - /src/v2/views/report-review/index.vue
+  - /src/v2/views/riders/earnings.vue
+  - /src/v2/views/riders/index.vue
+  - /src/v2/views/roles/index.vue
+  - /src/v2/views/secondhand/catalog.vue
+  - /src/v2/views/secondhand/disputes.vue
+  - /src/v2/views/secondhand/fee-snapshots.vue
+  - /src/v2/views/secondhand/review.vue
+  - /src/v2/views/secondhand/settings.vue
+  - /src/v2/views/secondhand/user-profile.vue
+  - /src/v2/views/security/index.vue
+  - /src/v2/views/settings/campuses.vue
+  - /src/v2/views/settings/feed.vue
+  - /src/v2/views/settings/payment.vue
+  - /src/v2/views/settings/switches.vue
+  - /src/v2/views/settings/withdrawals.vue
+  - /src/v2/views/topic/index.vue
+  - /src/v2/views/trade/funds-ledger.vue
+  - /src/v2/views/users/index.vue
+  - /src/v2/views/verification-review/index.vue
+  - /src/v2/views/security/login-logs/index.vue
+  - /src/v2/views/security/policy/index.vue
+  - /src/v2/views/monitoring/errors/index.vue
+
+[refs] candidate component/util files: 49
+[refs] zero-reference candidate files: 0
+
+[backend] endpoints found: 447
+[backend] openapi paths: 321
+[backend] endpoints NOT in openapi.yaml: 89
+  - REQUEST /api/v2/auth/api/v2/auth   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\AuthController.java)
+  - REQUEST /api/v2/callbacks/api/v2/callbacks   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\PaymentCallbackController.java)
+  - REQUEST /api/v2/auth/api/v2/auth   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\V2AccountRecoveryController.java)
+  - REQUEST /api/v2/health/api/v2/health   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\V2ReadinessController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminActivitySignupController.java)
+  - REQUEST /api/v2/admin/ad-slots/api/v2/admin/ad-slots   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminAdSlotController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminAgreementController.java)
+  - REQUEST /api/v2/admin/campuses/api/v2/admin/campuses   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminCampusController.java)
+  - REQUEST /api/v2/admin/client-errors/api/v2/admin/client-errors   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminClientErrorReportController.java)
+  - REQUEST /api/v2/admin/users/api/v2/admin/users   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminDirectMessageController.java)
+  - REQUEST /api/v2/admin/errand/api/v2/admin/errand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminErrandConfigController.java)
+  - REQUEST /api/v2/admin/errand/api/v2/admin/errand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminErrandOrderController.java)
+  - REQUEST /api/v2/admin/users/api/v2/admin/users   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminErrandProfileController.java)
+  - REQUEST /api/v2/admin/errand/orders/api/v2/admin/errand/orders   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminErrandRatingController.java)
+  - REQUEST /api/v2/admin/errand/api/v2/admin/errand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminErrandRiderController.java)
+  - REQUEST /api/v2/admin/errand/api/v2/admin/errand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminErrandRiskController.java)
+  - REQUEST /api/v2/admin/errand/zones/api/v2/admin/errand/zones   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminErrandZoneController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminForumSettingsController.java)
+  - REQUEST /api/v2/admin/funds/api/v2/admin/funds   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminFundsController.java)
+  - REQUEST /api/v2/admin/media/api/v2/admin/media   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminMediaModerationController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminModerationController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminNavConfigController.java)
+  - REQUEST /api/v2/admin/notification-channels/api/v2/admin/notification-channels   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminNotificationChannelsController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminOperationController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminOrderController.java)
+  - REQUEST /api/v2/admin/settings/payment-channels/api/v2/admin/settings/payment-channels   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminPaymentChannelConfigController.java)
+  - REQUEST /api/v2/admin/settings/payment-channels/api/v2/admin/settings/payment-channels   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminPaymentSettingsController.java)
+  - REQUEST /api/v2/admin/push-tasks/api/v2/admin/push-tasks   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminPushTasksController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminReadController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminReportController.java)
+  - REQUEST /api/v2/admin/review-notifications/api/v2/admin/review-notifications   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminReviewNotificationController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminRoleController.java)
+  - REQUEST /api/v2/admin/secondhand/api/v2/admin/secondhand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminSecondhandCatalogController.java)
+  - REQUEST /api/v2/admin/secondhand/disputes/api/v2/admin/secondhand/disputes   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminSecondhandDisputeController.java)
+  - REQUEST /api/v2/admin/secondhand/api/v2/admin/secondhand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminSecondhandProfileController.java)
+  - REQUEST /api/v2/admin/secondhand/api/v2/admin/secondhand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminSecondhandReviewController.java)
+  - REQUEST /api/v2/admin/secondhand/api/v2/admin/secondhand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminSecondhandSettingsController.java)
+  - REQUEST /api/v2/admin/security/api/v2/admin/security   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminSecurityController.java)
+  - REQUEST /api/v2/admin/sensitive-words/api/v2/admin/sensitive-words   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminSensitiveWordController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminTopicController.java)
+  - REQUEST /api/v2/admin/users/api/v2/admin/users   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminUserGrowthController.java)
+  - REQUEST /api/v2/admin/api/v2/admin   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminVerificationController.java)
+  - REQUEST /api/v2/admin/withdrawals/api/v2/admin/withdrawals   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\admin\V2AdminWithdrawalController.java)
+  - REQUEST /api/v2/ai/api/v2/ai   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\ai\V2AiController.java)
+  - REQUEST /api/v2/api/v2   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\campus\V2CampusController.java)
+  - REQUEST /api/v2/api/v2   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\campus\V2CourseController.java)
+  - REQUEST /api/v2/client/api/v2/client   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\client\V2ClientErrorReportController.java)
+  - REQUEST /api/v2/addresses/api/v2/addresses   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\commerce\V2AddressBookController.java)
+  - REQUEST /api/v2/errand/orders/api/v2/errand/orders   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\commerce\V2ErrandFulfillmentController.java)
+  - REQUEST /api/v2/errand/orders/api/v2/errand/orders   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\commerce\V2ErrandOrderController.java)
+  - REQUEST /api/v2/errand/api/v2/errand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\commerce\V2ErrandQuoteController.java)
+  - REQUEST /api/v2/errand/api/v2/errand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\commerce\V2ErrandRatingController.java)
+  - REQUEST /api/v2/errand/orders/api/v2/errand/orders   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\commerce\V2ErrandUrgeController.java)
+  - REQUEST /api/v2/secondhand/orders/api/v2/secondhand/orders   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\commerce\V2SecondhandOrderController.java)
+  - REQUEST /api/v2/secondhand/api/v2/secondhand   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\commerce\V2SecondhandPolicyController.java)
+  - REQUEST /api/v2/secondhand/orders/api/v2/secondhand/orders   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\commerce\V2SecondhandRatingController.java)
+  - REQUEST /api/v2/contents/api/v2/contents   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\content\V2ContentController.java)
+  - REQUEST /api/v2/api/v2   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\content\V2ContentFeedController.java)
+  - REQUEST /api/v2/contents/api/v2/contents   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\content\V2ContentReportController.java)
+  - REQUEST /api/v2/contents/api/v2/contents   (server-v2\feige-web\src\main\java\com\feige\v2\web\rest\content\V2PartyController.java)
+
+[backend] service/repo/gateway classes with zero production callers: 0
+
+Wrote C:\Users\Admin\Desktop\feige-campus\audit-evidence\_feature-audit-raw.json

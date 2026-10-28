@@ -23,6 +23,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.content.application.AggregateSearchService;
 import com.feige.v2.content.application.ContentApplicationService;
 import com.feige.v2.content.application.ContentListItem;
 import com.feige.v2.content.application.ContentOutletService;
@@ -58,6 +59,7 @@ class V2ContentFeedControllerTest {
     private ContentApplicationService contents;
     private ContentOutletService outlets;
     private StudentVerificationApplicationService profiles;
+    private AggregateSearchService aggregateSearch;
     private MockMvc mvc;
 
     @BeforeEach
@@ -65,9 +67,11 @@ class V2ContentFeedControllerTest {
         contents = mock(ContentApplicationService.class);
         outlets = mock(ContentOutletService.class);
         profiles = mock(StudentVerificationApplicationService.class);
+        aggregateSearch = mock(AggregateSearchService.class);
         when(profiles.snapshotFor(any(), anyLong())).thenReturn(snapshot());
         mvc = V2ContentEndpointHarness.mvc(
-                new V2ContentFeedController(contents, outlets, profiles), V2ContentEndpointHarness.tenants());
+                new V2ContentFeedController(contents, outlets, profiles, aggregateSearch),
+                V2ContentEndpointHarness.tenants());
     }
 
     // ------------------------------------------------------------------ GET /api/v2/feed
@@ -75,7 +79,9 @@ class V2ContentFeedControllerTest {
     @Test
     @DisplayName("GET /feed：领域过滤后的条目原样透出，被脱敏作者只出别名，租户字段不进 Content")
     void listsFeed() throws Exception {
-        when(contents.feed(any(), anyLong(), any(), anyInt())).thenReturn(new CursorPage<>(
+        // tab 缺省 RECOMMEND 经 recommendFeed 路由（ON/OFF=时间线；COLD_START 另由 HOT 用例与
+        // feige-content 的 FeedRecommendModeTest 锁定），本测试钉住交付面调到 recommendFeed。
+        when(contents.recommendFeed(any(), anyLong(), any(), anyInt())).thenReturn(new CursorPage<>(
                 List.of(item(CONTENT, ContentType.POST, ContentStatus.PUBLISHED, maskedAuthor()),
                         item(SECOND, ContentType.REPOST, ContentStatus.UNDER_REVIEW, realAuthor())),
                 null, false));
@@ -96,7 +102,7 @@ class V2ContentFeedControllerTest {
                 .andExpect(jsonPath("$.hasMore").value(false));
 
         // tab 缺省 = RECOMMEND，与 SCHOOL 同一个本校作用域；limit 原样透传，由领域钳制。
-        verify(contents).feed(any(), eq(TENANT_A), isNull(), eq(20));
+        verify(contents).recommendFeed(any(), eq(TENANT_A), isNull(), eq(20));
     }
 
     @Test
@@ -137,8 +143,9 @@ class V2ContentFeedControllerTest {
                 .andExpect(jsonPath("$.nextCursor").value("CURSOR_NEXT"))
                 .andExpect(jsonPath("$.hasMore").value(true));
         verify(contents).hotFeed(any(), eq(TENANT_A), eq("CURSOR_FIRST"), eq(5));
-        // HOT 不得落到时间线/关注流出口：避免两个排序键混在一条候选链上
+        // HOT 不得落到时间线/关注流/推荐路由出口：避免两个排序键混在一条候选链上
         verify(contents, org.mockito.Mockito.never()).feed(any(), anyLong(), any(), anyInt());
+        verify(contents, org.mockito.Mockito.never()).recommendFeed(any(), anyLong(), any(), anyInt());
     }
 
     @Test

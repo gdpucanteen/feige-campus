@@ -16,12 +16,14 @@ import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Comment;
 import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.ContentInteractionVerb;
+import com.feige.v2.social.domain.Notification;
 import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.domain.Report;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentModerationPort;
 import com.feige.v2.social.port.ReportRepository;
+import com.feige.v2.social.port.SecondhandListingVisibilityPort;
 
 /**
  * 举报用例与"举报联动折叠"。
@@ -38,26 +40,32 @@ public final class ReportApplicationService {
     private final ContentAccessQueryPort contentAccess;
     private final ContentModerationPort contentModeration;
     private final com.feige.v2.social.port.SocialActorQueryPort actors;
+    private final NotificationApplicationService notifications;
     private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
+    private final SecondhandListingVisibilityPort listingVisibility;
 
     public ReportApplicationService(ReportRepository reports, CommentRepository comments,
                                     CommentApplicationService commentService,
                                     ContentAccessQueryPort contentAccess,
                                     ContentModerationPort contentModeration,
                                     com.feige.v2.social.port.SocialActorQueryPort actors,
+                                    NotificationApplicationService notifications,
                                     java.util.function.Supplier<SocialOperationSettings> settings,
-                                    TimeProvider time, UnitOfWork unitOfWork) {
+                                    TimeProvider time, UnitOfWork unitOfWork,
+                                    SecondhandListingVisibilityPort listingVisibility) {
         this.reports = Objects.requireNonNull(reports, "reports");
         this.comments = Objects.requireNonNull(comments, "comments");
         this.commentService = Objects.requireNonNull(commentService, "commentService");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
         this.contentModeration = Objects.requireNonNull(contentModeration, "contentModeration");
         this.actors = Objects.requireNonNull(actors, "actors");
+        this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.listingVisibility = Objects.requireNonNull(listingVisibility, "listingVisibility");
     }
 
     /** @param foldedByThreshold 本次举报是否刚好触发自动折叠 */
@@ -183,7 +191,29 @@ public final class ReportApplicationService {
                 releaseFold(ctx, decided);
             }
         }
+        // 闭环通知：举报人必须在裁决落定后收到站内信（成立/驳回都发）。eventId 用举报行 ID 保证
+        // 一次裁决只扇出一条（终态守卫已挡住重复裁决，这里再叠一层幂等键双保险）；尊重举报人对
+        // SYSTEM 类通知的退订设置。LISTING 商品举报虽已开用户入口，但通知目标类型枚举没有 LISTING
+        // 槽位（扩展目标类型是独立契约变更），暂不发；COURSE 无入口，不发。
+        notifyReporterOutcome(decided);
         return decided;
+    }
+
+    /** 给举报人发"举报已处理"站内信（SYSTEM 类，不回传正文，目标 ID 供客户端跳转）。 */
+    private void notifyReporterOutcome(Report report) {
+        Notification.NotificationTargetType targetType = switch (report.targetType()) {
+            case CONTENT -> Notification.NotificationTargetType.CONTENT;
+            case COMMENT -> Notification.NotificationTargetType.COMMENT;
+            case USER -> Notification.NotificationTargetType.USER;
+            case LISTING, COURSE -> null;
+        };
+        if (targetType == null) {
+            return;
+        }
+        notifications.issue(new NotificationApplicationService.Issuance(
+                report.reporterId(), null, Notification.NotificationAction.SYSTEM,
+                targetType, report.targetId(), null, report.tenantId(),
+                "report:outcome:" + report.reportId().value(), null));
     }
 
     // ------------------------------------------------------------------ 内部
@@ -206,6 +236,17 @@ public final class ReportApplicationService {
                 if (actors.findActor(targetId).isEmpty()) {
                     throw ErrorCode.RESOURCE_NOT_FOUND.of("被举报用户不存在");
                 }
+            }
+            case LISTING -> {
+                // 商品举报入口接线后（V2 尾项收口）：可见性闸复用收藏夹 LISTING 的唯一事实源
+                // （同租户 + ON_SALE + 未软删）。已下架/已售出/跨校/不存在的商品与"看不见"同答 404——
+                // 否则任意 UUID 都能开出工单，且 404/201 差异构成商品存在性预言机。
+                if (!listingVisibility.visibleInTenant(ctx.tenantId(), targetId)) {
+                    throw ErrorCode.RESOURCE_NOT_FOUND.of("商品不存在或已下架");
+                }
+            }
+            case COURSE -> {
+                // 课程举报 REST 入口尚未开通：领域预留目标类型，收到即 404（与"看不见"同答）。
             }
         }
     }

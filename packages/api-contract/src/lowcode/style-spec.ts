@@ -58,15 +58,35 @@ export const LOWCODE_STYLE_FIELDS: readonly LowcodeStyleFieldSpec[] = [
   { key: 'top', kind: 'styleValue', label: '纵向位置', hint: '自由定位用；画布拖拽会写回这里', group: 'position' },
   // 注：hint 文案不得出现 `{...}`——它会与 vue-i18n 的插值语法撞车（`{值, 单位}` 会被当作
   // 插值占位符编译）。故此处用自然语言描述两段结构。
-  { key: 'padding', kind: 'length', label: '内边距', hint: '数值与单位两段都要填', group: 'box' },
-  { key: 'margin', kind: 'length', label: '外边距', hint: '数值与单位两段都要填', group: 'box' },
+  { key: 'padding', kind: 'length', label: '内边距', hint: '数值与单位两段都要填；四向同值', group: 'box' },
+  { key: 'margin', kind: 'length', label: '外边距', hint: '数值与单位两段都要填；四向同值', group: 'box' },
+  // 四向独立间距（2026-10-28）：简写键四向同值，这八枚单独定向。
+  // 「距前一行间隔」= marginTop、「后面空行」= marginBottom；与简写共存时 per-side 后写，CSS 级联胜出。
+  { key: 'marginTop', kind: 'length', label: '距前一行间隔（上外边距）', hint: '数值与单位两段都要填', group: 'box' },
+  { key: 'marginRight', kind: 'length', label: '右外边距', hint: '数值与单位两段都要填', group: 'box' },
+  { key: 'marginBottom', kind: 'length', label: '后面空行（下外边距）', hint: '数值与单位两段都要填', group: 'box' },
+  { key: 'marginLeft', kind: 'length', label: '左外边距', hint: '数值与单位两段都要填', group: 'box' },
+  { key: 'paddingTop', kind: 'length', label: '上内边距', hint: '数值与单位两段都要填', group: 'box' },
+  { key: 'paddingRight', kind: 'length', label: '右内边距', hint: '数值与单位两段都要填', group: 'box' },
+  { key: 'paddingBottom', kind: 'length', label: '下内边距', hint: '数值与单位两段都要填', group: 'box' },
+  { key: 'paddingLeft', kind: 'length', label: '左内边距', hint: '数值与单位两段都要填', group: 'box' },
   { key: 'backgroundColor', kind: 'color', label: '背景色', group: 'color' },
   { key: 'color', kind: 'color', label: '文字色', group: 'color' },
   { key: 'borderColor', kind: 'color', label: '边框色', group: 'color' },
   { key: 'fontSize', kind: 'number', label: '字号', minimum: 8, maximum: 96, group: 'text' },
   { key: 'fontWeight', kind: 'enum', label: '字重', enumValues: ['normal', 'bold'], group: 'text' },
   { key: 'textAlign', kind: 'enum', label: '对齐', enumValues: ['left', 'center', 'right'], group: 'text' },
+  // 字体族/字距/行高（2026-10-28）：行高原为渲染端已读但协议拒收的假能力，本轮转正；
+  // fontFamily 走 styleValue 受限串（单字体族名，如 PingFang SC），不允许逗号族列防注入。
+  { key: 'lineHeight', kind: 'number', label: '行高', minimum: 0.8, maximum: 3, step: 0.1, group: 'text' },
+  { key: 'letterSpacing', kind: 'number', label: '字间距', minimum: -10, maximum: 40, group: 'text' },
+  { key: 'fontFamily', kind: 'styleValue', label: '字体族', hint: '单字体族名，如 PingFang SC / sans-serif', group: 'text' },
   { key: 'borderRadius', kind: 'number', label: '圆角', minimum: 0, maximum: 200, group: 'decoration' },
+  // 四角独立圆角（2026-10-28）：与 borderRadius 共存时四角键后写，逐角覆盖简写。
+  { key: 'borderTopLeftRadius', kind: 'number', label: '左上圆角', minimum: 0, maximum: 200, group: 'decoration' },
+  { key: 'borderTopRightRadius', kind: 'number', label: '右上圆角', minimum: 0, maximum: 200, group: 'decoration' },
+  { key: 'borderBottomLeftRadius', kind: 'number', label: '左下圆角', minimum: 0, maximum: 200, group: 'decoration' },
+  { key: 'borderBottomRightRadius', kind: 'number', label: '右下圆角', minimum: 0, maximum: 200, group: 'decoration' },
   { key: 'borderWidth', kind: 'number', label: '边框粗细', minimum: 0, maximum: 20, group: 'decoration' },
   { key: 'boxShadow', kind: 'pattern', label: '阴影', hint: '只允许字母/数字/空格与 . % _ -（受限字符集）', group: 'decoration' },
   { key: 'opacity', kind: 'number', label: '透明度', minimum: 0, maximum: 1, step: 0.05, group: 'decoration' },

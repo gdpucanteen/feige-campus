@@ -3,6 +3,7 @@ package com.feige.v2.infrastructure.db.social;
 import static com.feige.v2.infrastructure.db.social.SocialValues.bytes;
 import static com.feige.v2.infrastructure.db.social.SocialValues.duplicateKeyDetail;
 import static com.feige.v2.infrastructure.db.social.SocialValues.id;
+import static com.feige.v2.infrastructure.db.social.SocialValues.instant;
 import static com.feige.v2.infrastructure.db.social.SocialValues.isDuplicateKey;
 import static com.feige.v2.infrastructure.db.social.SocialValues.requireColumn;
 import static com.feige.v2.infrastructure.db.social.SocialValues.requireInstant;
@@ -341,6 +342,26 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
         Integer pending = dsl.selectCount().from(CONVERSATION).where(pendingCondition)
                 .fetchOne(0, Integer.class);
         return new UnreadSummary(total == null ? 0L : total, pending == null ? 0L : pending);
+    }
+
+    @Override
+    public ReadStateAggregate readStateOfMine(PublicId conversationId, PublicId senderId) {
+        Objects.requireNonNull(conversationId, "conversationId");
+        Objects.requireNonNull(senderId, "senderId");
+        // 我发的消息 = sender_id = me；对方已读 = read_at 非空（未撤回）。
+        Condition mine = CONVERSATION_ID.eq(bytes(conversationId))
+                .and(SENDER_ID.eq(bytes(senderId)))
+                .and(RECALLED_AT.isNull());
+        // 最新一条已读消息的 read_at（对方置读时刻）。
+        LocalDateTime latestRead = dsl.select(org.jooq.impl.DSL.max(READ_AT)).from(MESSAGE)
+                .where(mine.and(READ_AT.isNotNull()))
+                .fetchOne(0, LocalDateTime.class);
+        Integer readCount = dsl.selectCount().from(MESSAGE).where(mine.and(READ_AT.isNotNull()))
+                .fetchOne(0, Integer.class);
+        Integer unreadCount = dsl.selectCount().from(MESSAGE).where(mine.and(READ_AT.isNull()))
+                .fetchOne(0, Integer.class);
+        return new ReadStateAggregate(instant(latestRead), readCount == null ? 0L : readCount,
+                unreadCount == null ? 0L : unreadCount);
     }
 
     @Override

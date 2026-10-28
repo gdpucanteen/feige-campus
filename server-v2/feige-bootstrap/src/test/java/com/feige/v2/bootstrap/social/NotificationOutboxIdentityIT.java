@@ -151,7 +151,9 @@ class NotificationOutboxIdentityIT {
                 notifications, events, () -> SocialOperationSettings.productionDefaults(), time, privacyCases,
                 userBlocks, new com.feige.v2.social.application.UserRestrictApplicationService(
                         new JooqUserRestrictRepository(dsl), actors(), time),
-                new JooqFollowRepository(dsl), unitOfWork);
+                new JooqFollowRepository(dsl),
+                new com.feige.v2.infrastructure.db.social.JooqConversationParticipantPrefRepository(dsl),
+                unitOfWork);
         commentRows = new JooqCommentRepository(dsl, cipher);
         IdempotentCommandRepository idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time,
                 Duration.ofDays(7));

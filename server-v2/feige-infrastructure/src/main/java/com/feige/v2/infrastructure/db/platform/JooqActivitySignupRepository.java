@@ -189,7 +189,9 @@ public final class JooqActivitySignupRepository implements ActivitySignupReposit
                 .from(SIGNUP)
                 .where(S_ACTIVITY.eq(bytes(activityId)))
                 .and(S_STATE.eq(ActivitySignup.WAITLISTED))
-                .orderBy(S_ID)
+                // 递补按"重新排队时刻"而不是报名行 id：取消后重新报名沿用原 id，
+                // 只按 id 会让刚回来的人插到全程等待者前面（反复取消/报名可刷位）。
+                .orderBy(S_UPDATED, S_ID)
                 .limit(1)
                 .fetch(this::map)
                 .stream()

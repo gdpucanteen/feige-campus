@@ -30,4 +30,12 @@ public interface CallbackInboxRepository {
      * @return {@code false} 表示已被其他线程判定，调用方必须返回首次结果
      */
     boolean decide(CallbackInbox inbox);
+
+    /**
+     * 验签通过后回写事实位（收件行是先落库、后验签的，插入时还不知道结论）。
+     * 默认空实现留给无验签语义的内存替身；真实适配器实现为条件 UPDATE。
+     */
+    default boolean markSignatureVerified(PublicId receiptId) {
+        return false;
+    }
 }

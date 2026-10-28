@@ -909,6 +909,59 @@ public class V2PlatformConfiguration {
         return new com.feige.v2.bootstrap.event.AdminExportJobDispatcher(worker, workerId, batchSize);
     }
 
+    // ---------------------------------------------------------------- 运营推送（V126）
+
+    /** {@code admin_push_task} 仓储（V126，GLOBAL）。 */
+    @Bean
+    com.feige.v2.platform.port.AdminPushTaskRepository adminPushTaskRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqAdminPushTaskRepository(dsl);
+    }
+
+    /** 推送目标枚举（account LEFT JOIN user_points：按学校/活跃度分层分批游标读）。 */
+    @Bean
+    com.feige.v2.platform.port.AdminPushTargetGateway adminPushTargetGateway(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqAdminPushTargetGateway(dsl);
+    }
+
+    /** 推送应用服务：创建（dryRun 预览）/ 历史列表 / 详情统计。 */
+    @Bean
+    com.feige.v2.platform.push.AdminPushApplicationService adminPushApplicationService(
+            com.feige.v2.platform.port.AdminPushTaskRepository tasks,
+            com.feige.v2.platform.port.AdminPushTargetGateway targets,
+            TimeProvider time) {
+        return new com.feige.v2.platform.push.AdminPushApplicationService(tasks, targets, time);
+    }
+
+    /**
+     * 推送异步分发 worker：PENDING 任务逐收件人走既有通知编排（站内信必达，外部通道
+     * 按开关/授权尽力而为），如实累计 delivered/skipped/failed。
+     */
+    @Bean
+    com.feige.v2.platform.push.AdminPushTaskWorker adminPushTaskWorker(
+            com.feige.v2.platform.port.AdminPushTaskRepository tasks,
+            com.feige.v2.platform.port.AdminPushTargetGateway targets,
+            NotificationApplicationService notifications,
+            NotificationPreferenceGateway preferences,
+            NotificationFactGateway facts,
+            TimeProvider time,
+            @Value("${feige.v2.admin.push.batch-size:200}") int batchSize,
+            @Value("${feige.v2.admin.push.stale-after:30m}") Duration staleAfter) {
+        return new com.feige.v2.platform.push.AdminPushTaskWorker(tasks, targets, notifications,
+                preferences, facts, time, batchSize, staleAfter);
+    }
+
+    /** 推送 worker 的调度壳：执行 PENDING、回收崩溃遗留的 RUNNING（与导出调度同纪律）。 */
+    @Bean
+    com.feige.v2.bootstrap.event.AdminPushTaskDispatcher adminPushTaskDispatcher(
+            com.feige.v2.platform.push.AdminPushTaskWorker worker,
+            @Value("${feige.v2.events.jobs.worker-id:}") String configuredWorkerId,
+            @Value("${feige.v2.admin.push.batch-size:200}") int batchSize) {
+        String workerId = configuredWorkerId == null || configuredWorkerId.isBlank()
+                ? "admin-push-" + java.util.UUID.randomUUID().toString().substring(0, 8)
+                : configuredWorkerId.trim();
+        return new com.feige.v2.bootstrap.event.AdminPushTaskDispatcher(worker, workerId, batchSize);
+    }
+
     /** 布尔结果 → 行数：重试成功与否是 handler 唯一能如实上报的事实。 */
     private static int notificationJobRows(boolean retried) {
         return retried ? 1 : 0;

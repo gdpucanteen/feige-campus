@@ -19,6 +19,7 @@ import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentModerationPort;
 import com.feige.v2.social.port.ContentSummaryQueryPort;
+import com.feige.v2.social.port.ConversationParticipantPrefRepository;
 import com.feige.v2.social.port.ConversationRepository;
 import com.feige.v2.social.port.DirectMessageRepository;
 import com.feige.v2.social.port.DomainEventPublisher;
@@ -86,7 +87,8 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                 ports.reactions(), ports.comments(), ports.contentAccess(), ports.contentSummaries(),
                 ports.listingVisibility(), reactions, settings, ports.time(), unitOfWork);
         ReportApplicationService reports = new ReportApplicationService(ports.reports(), ports.comments(), comments,
-                ports.contentAccess(), ports.moderation(), ports.actors(), settings, ports.time(), unitOfWork);
+                ports.contentAccess(), ports.moderation(), ports.actors(), notifications, settings, ports.time(),
+                unitOfWork, ports.listingVisibility());
         FollowApplicationService follows = new FollowApplicationService(ports.follows(), ports.privacy(),
                 ports.profilePrivacy(), ports.actors(), notifications, ports.time(), unitOfWork);
         // 隐私设置必须在私信之前组装：会话创建的唯一入口要用收件人的准入策略判放行，
@@ -101,7 +103,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
         DirectMessageApplicationService messages = new DirectMessageApplicationService(ports.conversations(),
                 ports.messages(), ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.actors(),
                 notifications, ports.events(), settings, ports.time(), privacySettings, userBlocks,
-                userRestricts, ports.follows(), unitOfWork);
+                userRestricts, ports.follows(), ports.prefs(), unitOfWork);
         return new SocialServices(notifications, comments, reactions, favorites, reports, follows, messages,
                 privacySettings, userBlocks, userRestricts);
     }
@@ -114,6 +116,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                              ReportRepository reports,
                              FollowRepository follows,
                              ConversationRepository conversations,
+                             ConversationParticipantPrefRepository prefs,
                              DirectMessageRepository messages,
                              ContentAccessQueryPort contentAccess,
                              ContentSummaryQueryPort contentSummaries,
@@ -139,6 +142,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
             Objects.requireNonNull(reports, "reports");
             Objects.requireNonNull(follows, "follows");
             Objects.requireNonNull(conversations, "conversations");
+            Objects.requireNonNull(prefs, "prefs");
             Objects.requireNonNull(messages, "messages");
             Objects.requireNonNull(contentAccess, "contentAccess");
             Objects.requireNonNull(contentSummaries, "contentSummaries");

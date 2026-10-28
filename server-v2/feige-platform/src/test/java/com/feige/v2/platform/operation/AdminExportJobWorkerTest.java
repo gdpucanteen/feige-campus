@@ -255,7 +255,7 @@ class AdminExportJobWorkerTest {
                 mock(CrossTenantReadGateway.class), jobs, mock(OperationAuditGateway.class), time);
 
         assertThatThrownBy(() -> service.createExportJob(ActiveTenant.of(TENANT_A, PublicId.random()),
-                "user", "scope=all", "filter", List.of("phone")))
+                "user", "scope=all", "filter", List.of("phone"), "CSV"))
                 .isInstanceOfSatisfying(com.feige.v2.kernel.error.V2Exception.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.QUOTA_EXCEEDED));
         assertThat(jobs.rows).as("超限任务不落库").isEmpty();

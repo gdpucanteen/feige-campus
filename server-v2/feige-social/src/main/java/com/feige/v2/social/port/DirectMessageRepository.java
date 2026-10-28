@@ -94,4 +94,20 @@ public interface DirectMessageRepository {
     /** {@link #unreadSummaryOf} 的结果投影（契约 {@code DmUnreadSummary}）。 */
     record UnreadSummary(long totalUnread, long pendingRequests) {
     }
+
+    /**
+     * 我在某会话发出的消息的已读聚合（V125，已读回执详情）。
+     *
+     * @param latestReadAt 我发的、对方已读的最新一条的 read_at；无已读消息为 null
+     * @param readCount    我发的、对方已读、未撤回的消息数
+     * @param unreadCount  我发的、对方尚未读、未撤回的消息数
+     */
+    record ReadStateAggregate(Instant latestReadAt, long readCount, long unreadCount) {
+    }
+
+    /**
+     * 我发的消息的已读聚合（V125）：1:1 会话里 read_at 是对方置位的，所以
+     * {@code senderId == me && read_at IS NOT NULL} 即"对方已读我的消息"。撤回消息不计入。
+     */
+    ReadStateAggregate readStateOfMine(PublicId conversationId, PublicId senderId);
 }

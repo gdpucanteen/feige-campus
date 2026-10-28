@@ -60,6 +60,16 @@ export function normalizeLowcodeStyle(style: LowcodeStyle | undefined, theme: Lo
   if (left !== undefined || top !== undefined) result.position = 'absolute'
   if (style.padding !== undefined) result.padding = lengthToCss(style.padding)
   if (style.margin !== undefined) result.margin = lengthToCss(style.margin)
+  // 2026-10-28 四向独立间距：简写之后逐向写，CSS 级联逐向覆盖简写（与 Web 语义一致）。
+  // 「距前一行间隔」= margin-top、「后面空行」= margin-bottom。
+  if (style.marginTop !== undefined) result['margin-top'] = lengthToCss(style.marginTop)
+  if (style.marginRight !== undefined) result['margin-right'] = lengthToCss(style.marginRight)
+  if (style.marginBottom !== undefined) result['margin-bottom'] = lengthToCss(style.marginBottom)
+  if (style.marginLeft !== undefined) result['margin-left'] = lengthToCss(style.marginLeft)
+  if (style.paddingTop !== undefined) result['padding-top'] = lengthToCss(style.paddingTop)
+  if (style.paddingRight !== undefined) result['padding-right'] = lengthToCss(style.paddingRight)
+  if (style.paddingBottom !== undefined) result['padding-bottom'] = lengthToCss(style.paddingBottom)
+  if (style.paddingLeft !== undefined) result['padding-left'] = lengthToCss(style.paddingLeft)
 
   const backgroundColor = colorToCss(style.backgroundColor, theme, issues, 'style.backgroundColor')
   if (backgroundColor !== undefined) result.background = backgroundColor
@@ -72,8 +82,18 @@ export function normalizeLowcodeStyle(style: LowcodeStyle | undefined, theme: Lo
   if (style.fontSize !== undefined) result['font-size'] = `calc(${style.fontSize}rpx * var(--feige-font-scale, 1))`
   if (style.fontWeight !== undefined) result['font-weight'] = style.fontWeight
   if (style.textAlign !== undefined) result['text-align'] = style.textAlign
+  // 行高是无单位倍数（非 rpx），与 rich-text/post-card 的 lineHeight prop 同口径；
+  // 此前渲染端已读 style.lineHeight 但协议拒收——本轮转正后此处统一消费。
+  if (style.lineHeight !== undefined) result['line-height'] = String(style.lineHeight)
+  if (style.letterSpacing !== undefined) result['letter-spacing'] = `${style.letterSpacing}rpx`
+  if (style.fontFamily !== undefined) result['font-family'] = String(style.fontFamily)
 
   if (style.borderRadius !== undefined) result['border-radius'] = `${style.borderRadius}rpx`
+  // 四角独立圆角：在简写之后逐角写，逐角覆盖简写。
+  if (style.borderTopLeftRadius !== undefined) result['border-top-left-radius'] = `${style.borderTopLeftRadius}rpx`
+  if (style.borderTopRightRadius !== undefined) result['border-top-right-radius'] = `${style.borderTopRightRadius}rpx`
+  if (style.borderBottomLeftRadius !== undefined) result['border-bottom-left-radius'] = `${style.borderBottomLeftRadius}rpx`
+  if (style.borderBottomRightRadius !== undefined) result['border-bottom-right-radius'] = `${style.borderBottomRightRadius}rpx`
   if (style.borderWidth !== undefined && style.borderWidth > 0) {
     const borderColor = colorToCss(style.borderColor, theme, issues, 'style.borderColor')
     if (borderColor !== undefined) {

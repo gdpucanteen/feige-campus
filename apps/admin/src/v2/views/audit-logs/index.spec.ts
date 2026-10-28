@@ -133,10 +133,11 @@ describe('审计日志页（V2）', () => {
     expect(wrapper.vm.AUDIT_STATE_FILTERS.map((item: { value: string }) => item.value).sort())
       .toEqual(['APPLIED', 'DENIED', 'UNKNOWN'])
     // 光读暴露出去的数组会把死代码供成绿守卫：数组在、模板没渲染它，管理员照样看不见这一格。
-    // 此刻导出弹窗是关着的（exportVisible=false），页面上唯一的 <option> 组就是这一格 → 用精确相等。
-    const values = wrapper.findAll('option').map((item) => item.attributes('value') ?? '').sort()
+    // 导出弹窗关闭时，页上有两组 <option>：状态筛选 + 动作码快捷选择。精确取状态筛选那一组。
+    const stateSelect = wrapper.find('.v2-audit__state')
+    const values = stateSelect.findAll('option').map((item) => item.attributes('value') ?? '').sort()
     expect(values).toEqual(['APPLIED', 'DENIED', 'UNKNOWN'])
-    const labels = wrapper.findAll('option').map((item) => item.attributes('label') ?? '').sort()
+    const labels = stateSelect.findAll('option').map((item) => item.attributes('label') ?? '').sort()
     expect(labels).toEqual(['结论不可考（早于 V28）', '已执行', '被拒绝（门禁挡下的那些动作）'].sort())
 
     mockAdminApi.listAuditLogs.mockClear()

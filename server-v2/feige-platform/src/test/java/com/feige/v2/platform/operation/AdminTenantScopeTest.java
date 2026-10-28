@@ -157,7 +157,7 @@ class AdminTenantScopeTest {
     @DisplayName("导出必须登记脱敏列，且登记要覆盖实际被脱敏字段")
     void exportRegistersMaskedColumns() {
         var job = service.createExportJob(schoolTenant, "USER", "user-export", "state=ACTIVE",
-                List.of("phone", "id_card"));
+                List.of("phone", "id_card"), "CSV");
 
         assertThat(job.maskedColumns()).contains("phone");
         assertThat(exports.rows).hasSize(1);
@@ -171,7 +171,7 @@ class AdminTenantScopeTest {
     @DisplayName("漏登记被脱敏字段：任务不予创建")
     void exportFailsWhenMaskedColumnNotDeclared() {
         assertThatThrownBy(() -> service.createExportJob(schoolTenant, "USER", "user-export", "state=ACTIVE",
-                List.of("nickname")))
+                List.of("nickname"), "CSV"))
                 .isInstanceOf(V2Exception.class)
                 .hasMessageContaining("未登记");
         assertThat(exports.rows).isEmpty();
@@ -190,7 +190,7 @@ class AdminTenantScopeTest {
     @Test
     @DisplayName("导出执行统一由 durable worker 负责，查询服务不再执行单批导出")
     void exportStateMachineIsOneWayAndCasGuarded() {
-        var job = service.createExportJob(schoolTenant, "USER", "user-export", null, List.of("phone"));
+        var job = service.createExportJob(schoolTenant, "USER", "user-export", null, List.of("phone"), "CSV");
         assertThatThrownBy(() -> service.runExportJob(schoolTenant, job.id()))
                 .isInstanceOf(V2Exception.class)
                 .hasMessageContaining("worker");

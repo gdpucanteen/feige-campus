@@ -271,7 +271,7 @@ type Schemas = components['schemas']
 import { currentAccessToken, V2_BASE_URL } from '../../services/api/client'
 // R-15 收尾：登录态只读自 session store（WS 握手令牌仍走既有 client 读取，数据流不变）。
 import { useSessionStore } from '../../stores/session'
-import { createDmConversation, dmMessagesPager, forwardDmMessage, getDmUnreadSummary, getMediaDownloadUrl, getUserRelationship, listBlockedUsers, listDmConversations, listUserRestricts, markDmMessageRead, recallDmMessage, reportUser, searchDmMessages, sendDmMessage, setFollow, setUserBlocked, setUserRestricted } from '../../services/api/content'
+import { createDmConversation, dmMessagesPager, forwardDmMessage, getDmReadState, getDmUnreadSummary, getMediaDownloadUrl, getUserRelationship, listBlockedUsers, listDmConversations, listUserRestricts, markDmMessageRead, muteDmConversation, recallDmMessage, reportUser, searchDmMessages, sendDmMessage, setFollow, setUserBlocked, setUserRestricted, unmuteDmConversation } from '../../services/api/content'
 import type { DmConversation, DmMessage } from '../../services/api/content'
 import { getListing } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
@@ -717,12 +717,49 @@ const reportSubmitting = ref(false)
 const menuActions = computed(() => ([
   { key: 'profile', label: t('mini.chat.viewProfile'), icon: 'feige-i-user-gray' },
   { key: 'follow', label: followingPeer.value ? t('mini.chat.unfollow') : t('mini.chat.follow'), icon: 'feige-i-plus-indigo' },
+  { key: 'mute', label: muted.value ? t('mini.chat.menuUnmute') : t('mini.chat.menuMute'), icon: 'feige-i-bell-gray' },
+  { key: 'readState', label: t('mini.chat.menuReadState'), icon: 'feige-i-eye-gray' },
   { key: 'restrict', label: peerRestricted.value ? t('mini.chat.menuUnrestrict') : t('mini.chat.menuRestrict'), icon: 'feige-i-shield-gray' },
   peerBlocked.value
     ? { key: 'unblock', label: t('mini.chat.menuUnblock'), icon: 'feige-i-lock-gray' }
     : { key: 'block', label: t('mini.chat.menuBlock'), icon: 'feige-i-lock-gray', danger: true },
   { key: 'report', label: t('mini.chat.menuReport'), icon: 'feige-i-flag-red', danger: true },
 ]))
+
+// ── V125：会话免打扰开关 + 已读回执详情 ──
+const muted = ref(false)
+
+async function toggleMute(): Promise<void> {
+  if (!conversationId.value) return
+  try {
+    const updated = muted.value
+      ? await unmuteDmConversation(conversationId.value)
+      : await muteDmConversation(conversationId.value)
+    muted.value = Boolean(updated.muted)
+    Taro.showToast({ title: updated.muted ? t('mini.chat.toastMuted') : t('mini.chat.toastUnmuted'), icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.muteFailed')), icon: 'none' })
+  }
+}
+
+async function showReadState(): Promise<void> {
+  if (!conversationId.value) return
+  try {
+    const state = await getDmReadState(conversationId.value)
+    const readAt = state.peerReadAt ? new Date(state.peerReadAt).toLocaleString() : t('mini.chat.readStateNever')
+    Taro.showModal({
+      title: t('mini.chat.readStateTitle'),
+      content: t('mini.chat.readStateBody', {
+        readCount: state.readMessageCount,
+        unread: state.unreadByPeer,
+        readAt,
+      }),
+      showCancel: false,
+    })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.readStateFailed')), icon: 'none' })
+  }
+}
 
 async function onMenuSelect(key: string): Promise<void> {
   if (key === 'profile') {
@@ -731,6 +768,14 @@ async function onMenuSelect(key: string): Promise<void> {
   }
   if (key === 'follow') {
     await toggleFollowPeer()
+    return
+  }
+  if (key === 'mute') {
+    await toggleMute()
+    return
+  }
+  if (key === 'readState') {
+    await showReadState()
     return
   }
   if (key === 'block' || key === 'unblock') {
@@ -922,12 +967,17 @@ async function load(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
   try {
-    try {
-      const user = await me()
-      selfUserId.value = user.userId
-    } catch {
-      selfUserId.value = ''
-    }
+    // 性能专项（2026-10-28）：本人 id 与消息流并行首发。本人 id 只裁决气泡左右侧，
+    // 不参与消息装载，原实现里它串行挡在 pager.next() 前面白多花一个 RTT。
+    // 状态落定仍等 selfReady 与消息页两者齐备——避免"我的气泡先左后右"的视觉闪烁。
+    const selfReady = (async () => {
+      try {
+        const user = await me()
+        selfUserId.value = user.userId
+      } catch {
+        selfUserId.value = ''
+      }
+    })()
     // 入口直带商品上下文（listingId/listingTitle 查询参数）时先行呈现，反查兜底不覆盖标题
     const params = routeParams()
     if (params.listingId) {
@@ -942,6 +992,7 @@ async function load(): Promise<void> {
         if (hit?.peerHandle) peerHandle.value = hit.peerHandle
         peerUserId.value = hit?.peerUserId ?? ''
         pendingOpener.value = hit?.pendingRequest ?? false
+        muted.value = Boolean(hit?.muted)
         if (hit?.listingId) {
           listingContext.value = { listingId: hit.listingId, title: listingContext.value?.title }
           void ensureListingContextFacts()
@@ -964,7 +1015,7 @@ async function load(): Promise<void> {
       }
     })()
     pager = dmMessagesPager(conversationId.value, { limit: 50 })
-    const page = await pager.next()
+    const [page] = await Promise.all([pager.next(), selfReady])
     // 服务端按"最新优先"返回（首页即最新一页，页内倒序）；这里归位为时间升序渲染，
     // 与 loadEarlier / fetchLatestAndMerge 同一口径（此前直接赋值会以倒序渲染最新在前）。
     messages.value = sortAscending(page?.items ?? [])

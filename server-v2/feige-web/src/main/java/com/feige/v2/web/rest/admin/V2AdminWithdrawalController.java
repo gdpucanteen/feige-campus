@@ -122,7 +122,8 @@ public class V2AdminWithdrawalController {
     public record WithdrawalActionRequest(@NotBlank @Size(min = 2, max = 512) String reason) {
     }
 
-    private static WithdrawalRecord toView(SettlementRecord record) {
+    /** 包内共享：骑手收益看板内嵌的提现行与队列行同形（同一映射函数，不复制第二份口径）。 */
+    static WithdrawalRecord toView(SettlementRecord record) {
         return new WithdrawalRecord(record.settlementId().value(),
                 record.payerAccountId() == null ? null : record.payerAccountId().value(),
                 AdminStateVocabulary.requirePresent("AdminWithdrawalRecord.amountMinor", record.amount().minor(),

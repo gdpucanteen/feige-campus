@@ -340,8 +340,20 @@ public class V2IdentityConfiguration {
 
     @Bean
     com.feige.v2.identity.application.GrowthApplicationService growthApplicationService(
-            com.feige.v2.identity.port.GrowthRepository growthRepository) {
-        return new com.feige.v2.identity.application.GrowthApplicationService(growthRepository);
+            com.feige.v2.identity.port.GrowthRepository growthRepository,
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        com.feige.v2.identity.application.GrowthApplicationService growth =
+                new com.feige.v2.identity.application.GrowthApplicationService(growthRepository);
+        // 签到总开关（reward.checkinEnabled）：热读 forum_setting，0=关闭签到。
+        growth.setCheckinEnabled(() -> intFlagOn(forumSettings,
+                com.feige.v2.platform.operation.ForumSettingRegistry.REWARD_CHECKIN_ENABLED));
+        return growth;
+    }
+
+    /** 读 forum_setting 0/1 开关键并归一为 boolean（缺省/解析失败 = true=开，不阻断业务）。 */
+    private static boolean intFlagOn(com.feige.v2.platform.operation.ForumSettingsService settings, String key) {
+        Object value = settings.current().values().get(key);
+        return value == null || ((Number) value).intValue() != 0;
     }
 
     /**
@@ -392,12 +404,20 @@ public class V2IdentityConfiguration {
                                                           com.feige.v2.identity.port.TenantMembershipRepository memberships,
                                                           com.feige.v2.platform.notification.NotificationApplicationService notifications,
                                                           com.feige.v2.kernel.observability.V2Metrics metrics,
+                                                          com.feige.v2.platform.operation.ForumSettingsService forumSettings,
                                                           @org.springframework.beans.factory.annotation.Value(
                                                                   "${feige.v2.identity.wechat.default-school-id:1}") long defaultSchoolId) {
         IdentityApplicationService identity = services.identity();
         identity.setWechatLoginChannel(wechatGateway, wechatBindings, defaultSchoolId);
         identity.setLoginAuditSink(loginAudit);
         identity.setLoginLockPolicySource(lockPolicySource);
+        // 注册/登录总开关（2026-10-28 backlog）：热读 forum_setting。registrationEnabled=false 关注册；
+        // loginEnabled=false 停服（拒绝新会话、提示系统维护中，安全校验不绕过）。
+        identity.setFeatureFlags(
+                () -> intFlagOn(forumSettings,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.IDENTITY_REGISTRATION_ENABLED),
+                () -> intFlagOn(forumSettings,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.IDENTITY_LOGIN_ENABLED));
         // V91：新设备/新 IP 登录告警——sink 把异常登录转成租户管理员的站内通知；
         // 开关直接读 security_policy（与 V88 同一 key，缺行/解析失败回落 true，不阻断登录）。
         identity.setSecurityAlertSink(new com.feige.v2.bootstrap.event.AdminSecurityAlertNotifier(

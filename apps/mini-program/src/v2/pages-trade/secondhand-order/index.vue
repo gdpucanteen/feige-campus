@@ -553,6 +553,13 @@
               <text v-if="discountPercentOf(viewingListing)" class="v2-sh-order__price-discount">{{ t('mini.secondhandV2.offBadge', { percent: discountPercentOf(viewingListing) }) }}</text>
               <text class="v2-sh-order__trust-badge">{{ t('mini.tpl.escrow-trade') }}</text>
               <text v-if="viewCountTextOf(viewingListing)" class="v2-sh-order__views">{{ viewCountTextOf(viewingListing) }}</text>
+              <!-- 方向 A：在售商品「生成海报」入口——卖家拉新成交（对标闲鱼商品海报）；
+                   SOLD/REMOVED 不产出营销海报 -->
+              <text
+                v-if="viewingListing.state === 'ON_SALE'"
+                class="v2-sh-order__poster-entry feige-press"
+                @tap="openListingPoster"
+              >{{ t('mini.tpl.generate-poster') }}</text>
             </view>
             <text class="v2-sh-order__title">{{ viewingListing.title }}</text>
             <view class="v2-sh-order__goods-tags">
@@ -609,6 +616,11 @@
               <view class="v2-sh-order__action-pill" @tap="favoriteListing">
                 <text class="v2-sh-order__action-heart">☆</text>
                 <text>{{ t('mini.common.favorite') }}</text>
+              </view>
+              <!-- 举报商品（#12）：入口与提交向导已落地；提交端点契约未落定前如实标注待接线，不假装成功 -->
+              <view class="v2-sh-order__action-pill" @tap="openListingReport">
+                <text class="v2-sh-order__action-heart">⚑</text>
+                <text>{{ t('mini.common.report') }}</text>
               </view>
               <button
                 class="v2-sh-order__action-want"
@@ -958,6 +970,48 @@
     </view>
 
     <FeigeAddressPicker :visible="addressPickerVisible" @close="addressPickerVisible = false" @select="onAddressPicked" />
+
+    <!-- 方向 A：商品分享海报弹层。weapp = canvas 2d 现画现存（预览即产物）；
+         H5 = canvas 合成 data URL 图片。主图走现签短时效直链 + downloadFile 落临时路径，
+         实时绘制不受分享卡片签名 URL 过期限制（mini-poster-pm-audit-20261028.md §5） -->
+    <FeigeBottomSheet :visible="posterSheetOpen" :title="t('mini.tpl.save-poster')" @close="closeListingPoster">
+      <view class="v2-sh-order__poster-wrap">
+        <canvas v-if="isWeapp" id="listingPosterCanvas" type="2d" class="v2-sh-order__poster-canvas" />
+        <image v-else-if="listingPosterDataUrl" class="v2-sh-order__poster-img" :src="listingPosterDataUrl" mode="widthFix" />
+        <view v-else class="v2-sh-order__poster-loading">{{ t('mini.tpl.generating-poster') }}</view>
+        <view class="feige-sheet__item" @tap="saveListingPoster">
+          <view class="feige-i feige-i-image-gray feige-sheet__icon" />
+          <text class="feige-sheet__label">{{ t('mini.tpl.save-poster') }}</text>
+        </view>
+      </view>
+    </FeigeBottomSheet>
+
+    <!-- 举报商品向导（#12）：原因分类 → 确认+补充说明 → 提交。
+         提交端点已接线（POST /secondhand/listings/{id}/reports，举报领域 LISTING 目标同口径）。 -->
+    <FeigeBottomSheet :visible="listingReportOpen" :title="t('mini.tpl.report-this-content')" @close="closeListingReport">
+      <template v-if="listingReportReason === null">
+        <view
+          v-for="item in REPORT_REASONS"
+          :key="item.value"
+          class="feige-sheet__item"
+          @tap="listingReportReason = item.value"
+        >
+          <view class="feige-i feige-i-flag-red feige-sheet__icon" />
+          <text class="feige-sheet__label">{{ reasonText(item.value) }}</text>
+        </view>
+      </template>
+      <template v-else>
+        <text class="v2-sh-order__report-confirm-text">{{ t('mini.tpl.report') }}{{ listingReportReasonLabel }}{{ t('mini.tpl.for-this-content-the-platform-will-verify-after-') }}</text>
+        <textarea
+          v-model="listingReportDetail"
+          class="v2-sh-order__report-detail"
+          :maxlength="REPORT_DETAIL_MAX_CODEPOINTS"
+          :placeholder="t('mini.feed.reportDetailPlaceholder')"
+        />
+        <text class="v2-sh-order__report-detail-count">{{ listingReportDetailCount }}/{{ REPORT_DETAIL_MAX_CODEPOINTS }}</text>
+        <button class="v2-sh-order__report-submit" :disabled="listingReportSubmitting" @tap="submitListingReport">{{ listingReportSubmitting ? t('mini.common.processing') : t('mini.tpl.submit-report') }}</button>
+      </template>
+    </FeigeBottomSheet>
   </view>
 </template>
 
@@ -1009,6 +1063,7 @@ import {
   completeSecondhandOrder,
   paySecondhandOrder,
   rateSecondhandOrder,
+  reportListing,
   listSecondhandOrderRatings,
   unwantListing,
   wantListing,
@@ -1022,9 +1077,28 @@ import {
 import type { AddressBookEntry, PaymentOrder, SecondhandListing, SecondhandListingComment, SecondhandOrder, SecondhandSellerSummary, SecondhandTransactionRating, SecondhandWantState, SecondhandSort } from '../../services/api/trade'
 import type { UserRatingSummary } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, describePageError, relativeTimeCn, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { REPORT_REASONS, reportReasonLabel as reasonText, type ReportReasonValue } from '../../pages/shared/report-reasons'
+import { isReportInCooldown, markReportSubmitted } from '../../pages/shared/report-guard'
 import { uploadMediaFile } from '../../services/api/media'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
+import FeigeBottomSheet from '../../pages/shared/FeigeBottomSheet.vue'
+// 方向 A：商品分享海报——与 feed 帖子海报共用同一组绘制原语/保存流程（shared/poster/）
+import {
+  POSTER_H,
+  POSTER_W,
+  paintBrandHeader,
+  paintQrFallbackText,
+  paintQrGuide,
+  paintQrMatrix,
+  posterPriceYuan,
+  posterQrY,
+  wrapPosterBody,
+  type PosterCtx,
+} from '../../shared/poster/poster-shared'
+import { downloadH5Poster, saveWeappCanvasPoster } from '../../shared/poster/poster-save'
+import { downloadWeappPosterImage } from '../../shared/poster/poster-images'
+import { buildShareLink } from '../../shared/share-link'
 import { useMiniI18n } from '../../i18n'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -1195,6 +1269,284 @@ useShareAppMessage?.(() => {
     path: `/v2/pages-trade/secondhand-order/index?listingId=${listing.id}`,
   }
 })
+
+// ---------- 方向 A：商品分享海报（在售详情"生成海报"入口，对标闲鱼商品海报） ----------
+// 版式：品牌头 + 主图 + 价格(#ef4444 同 .feige-price) + 标题 + 卖家 + 二维码。
+// 主图 = viewingMediaUrls 首图（现签短时效直链）：weapp 先 downloadFile 落临时路径再
+// canvas.createImage；H5 远程图可能污染画布 → toDataURL 抛错时降级重绘无主图版。
+// 二维码内容 = 本商品 H5 落地链接；未注入 TARO_APP_H5_ORIGIN → 码区降级文案，不伪造。
+const isWeapp = process.env.TARO_ENV === 'weapp'
+const posterSheetOpen = ref(false)
+const listingPosterDataUrl = ref('')
+
+/** weapp canvas 节点扩展形状（createImage 是 canvas 2d 节点方法，TS DOM 类型没有）。 */
+type WeappPosterCanvasNode = {
+  width: number
+  height: number
+  getContext: (t: '2d') => PosterCtx
+  createImage?: () => { onload: () => void; onerror: () => void; src: string; width: number; height: number }
+}
+
+/** 可绘制图片的最小形状（weapp Image / H5 HTMLImageElement 都有 width/height）。 */
+type PosterCoverImage = { width: number; height: number }
+
+function closeListingPoster(): void {
+  posterSheetOpen.value = false
+}
+
+// ---------- 举报商品向导（#12）：原因分类 → 确认+补充说明 → 提交 ----------
+// 端点已接线：POST /api/v2/secondhand/listings/{id}/reports（举报领域 LISTING 目标，与帖子/评论同口径：
+// insertIfNew 去重合并 + 幂等键 + 可见性闸）。提交成功接本地冷却守卫，失败如实 toast。
+const listingReportOpen = ref(false)
+const listingReportReason = ref<ReportReasonValue | null>(null)
+const listingReportDetail = ref('')
+/** 补充说明码点上限：与帖子/评论举报同口径（契约 ReportCreateRequest.detail 500 码点）。 */
+const REPORT_DETAIL_MAX_CODEPOINTS = 500
+const listingReportDetailCount = computed(() => Array.from(listingReportDetail.value.trim()).length)
+const listingReportReasonLabel = computed(() => (listingReportReason.value ? reasonText(listingReportReason.value) : ''))
+
+function openListingReport(): void {
+  if (!viewingListing.value) return
+  if (isReportInCooldown()) {
+    Taro.showToast({ title: t('mini.feed.reportCooldownHint'), icon: 'none' })
+    return
+  }
+  listingReportReason.value = null
+  listingReportDetail.value = ''
+  listingReportOpen.value = true
+}
+
+function closeListingReport(): void {
+  listingReportOpen.value = false
+  listingReportReason.value = null
+  listingReportDetail.value = ''
+}
+
+/** 提交中守卫：向导提交按钮防重复点（弱网下按钮禁不住，与内容详情页提交举报同口径）。 */
+const listingReportSubmitting = ref(false)
+
+/**
+ * 提交举报商品（POST /secondhand/listings/{id}/reports）：与帖子/评论举报同一受理口径——
+ * 领域侧 insertIfNew 对同一人重复举报去重合并、幂等键由 apiClient 自动生成；
+ * 成功后接本地冷却守卫 markReportSubmitted()，失败如实 toast 不假装成功。
+ */
+async function submitListingReport(): Promise<void> {
+  const reason = listingReportReason.value
+  const listingId = viewingListing.value?.id
+  if (!reason || !listingId || listingReportSubmitting.value) return
+  listingReportSubmitting.value = true
+  try {
+    const detail = listingReportDetail.value.trim()
+    const receipt = await reportListing(listingId, { reason, ...(detail ? { detail } : {}) })
+    markReportSubmitted()
+    Taro.showToast({ title: receipt.status === 'RECEIVED' ? t('mini.contentDetail.reportAccepted') : t('mini.contentDetail.reportSubmitted'), icon: 'none' })
+    closeListingReport()
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.contentDetail.reportFailed')), icon: 'none' })
+  } finally {
+    listingReportSubmitting.value = false
+  }
+}
+
+/** 海报落地 H5 链接（与转发卡片同一路径）；weapp 未注入 TARO_APP_H5_ORIGIN 时 null。 */
+function listingPosterLink(listing: SecondhandListing): string | null {
+  return buildShareLink(`/v2/pages-trade/secondhand-order/index?listingId=${listing.id}`)
+}
+
+/** 主图源：weapp 下载落临时路径；H5 给远程 URL 自绘；无图/失败 → null（画灰占位块）。 */
+async function resolvePosterCover(listing: SecondhandListing): Promise<string | null> {
+  const url = viewingMediaUrls.value[0] ?? ''
+  if (!url) return null
+  if (!isWeapp) return url
+  return downloadWeappPosterImage(url)
+}
+
+/** H5：加载一张 HTMLImageElement，失败给 null（不阻塞出图）。 */
+function loadHtmlImage(src: string, anonymous: boolean): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    if (anonymous) img.crossOrigin = 'anonymous'
+    img.onload = () => resolve(img)
+    img.onerror = () => resolve(null)
+    img.src = src
+  })
+}
+
+/**
+ * 商品海报版式（两端共用）：白底 + 品牌头 + 主图区(cover 裁切铺满) + 价格/卖家同行 +
+ * 标题两行；二维码区块由端侧回调绘制（weapp 画矩阵 / H5 画 data URL 图）。
+ */
+function paintListingPoster(
+  ctx: PosterCtx,
+  listing: SecondhandListing,
+  cover: PosterCoverImage | null,
+  drawQr: () => void,
+): void {
+  const W = POSTER_W
+  const H = POSTER_H
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, W, H)
+  paintBrandHeader(ctx, W, t('mini.tpl.feige-campus'), t('mini.tpl.from-feige-campus'))
+  // 主图区 44,110 → 556,380（cover 等比裁切铺满）
+  const imgX = 44
+  const imgY = 110
+  const imgW = W - 88
+  const imgH = 270
+  if (cover) {
+    const scale = Math.max(imgW / cover.width, imgH / cover.height)
+    const dw = cover.width * scale
+    const dh = cover.height * scale
+    ctx.drawImage(cover as never, (imgW - dw) / 2 + imgX, (imgH - dh) / 2 + imgY, dw, dh)
+  } else {
+    ctx.fillStyle = '#f2f3f5'
+    ctx.fillRect(imgX, imgY, imgW, imgH)
+  }
+  // 价格（#ef4444 与界面 .feige-price 同色）+ 卖家 handle 右对齐同行
+  const baseline = imgY + imgH + 64
+  ctx.fillStyle = '#ef4444'
+  ctx.font = '700 44px sans-serif'
+  ctx.textAlign = 'left'
+  ctx.fillText(`¥${posterPriceYuan(listing.priceAmountMinor)}`, 44, baseline)
+  ctx.fillStyle = '#9aa3b5'
+  ctx.font = '400 22px sans-serif'
+  ctx.textAlign = 'right'
+  ctx.fillText(`@${listing.seller?.handle || t('mini.common.campusClassmate')}`, W - 44, baseline)
+  ctx.textAlign = 'left'
+  // 标题（最多 2 行截断）
+  ctx.fillStyle = '#141414'
+  ctx.font = '600 28px sans-serif'
+  wrapPosterBody(ctx, listing.title || '', W - 88, 2).forEach((l, i) => ctx.fillText(l, 44, baseline + 44 + i * 40))
+  drawQr()
+}
+
+/** 二维码旁引导文案（商品版）。 */
+function paintListingQrGuide(ctx: PosterCtx, H: number): void {
+  paintQrGuide(ctx, H, t('mini.tpl.scan-to-view-this-listing'), t('mini.tpl.jump-to-listing-detail-and-contact'))
+}
+
+/** weapp：canvas 2d 现画商品海报（节点 v-if 渲染后取）。 */
+function drawListingPosterWeapp(listing: SecondhandListing): void {
+  Taro.createSelectorQuery()
+    .select('#listingPosterCanvas')
+    .fields({ node: true, size: true })
+    .exec(async (res) => {
+      const canvas = (res?.[0] as { node?: WeappPosterCanvasNode } | undefined)?.node
+      if (!canvas) {
+        Taro.showToast({ title: t('mini.tpl.poster-not-generated-open-again'), icon: 'none' })
+        return
+      }
+      const W = POSTER_W
+      const H = POSTER_H
+      const dpr = Taro.getSystemInfoSync().pixelRatio || 2
+      canvas.width = W * dpr
+      canvas.height = H * dpr
+      const ctx = canvas.getContext('2d')
+      ctx.scale(dpr, dpr)
+      // 主图：downloadFile 落临时路径 → canvas.createImage 加载（weapp canvas 不能直画远程 URL）
+      let cover: PosterCoverImage | null = null
+      const coverPath = await resolvePosterCover(listing)
+      if (coverPath && canvas.createImage) {
+        try {
+          const img = canvas.createImage()
+          await new Promise<void>((resolve) => {
+            img.onload = () => { cover = img; resolve() }
+            img.onerror = () => resolve()
+            img.src = coverPath
+          })
+        } catch { cover = null }
+      }
+      const link = listingPosterLink(listing) ?? ''
+      let QRCode: typeof import('qrcode') | undefined
+      try { QRCode = await import('qrcode') } catch { /* 降级到 drawQr 的 catch 分支 */ }
+      const drawQr = (): void => {
+        try {
+          if (!QRCode) throw new Error('qrcode unavailable')
+          const qr = QRCode.create(link)
+          paintQrMatrix(ctx, qr.modules, 216, 44, posterQrY(H))
+          paintListingQrGuide(ctx, H)
+        } catch {
+          paintQrFallbackText(ctx, H, t('mini.tpl.failed-to-generate-qr-code-copy-the-link-to-shar'))
+        }
+      }
+      try {
+        paintListingPoster(ctx, listing, cover, drawQr)
+      } catch {
+        Taro.showToast({ title: t('mini.tpl.poster-generate-failed-retry'), icon: 'none' })
+      }
+    })
+}
+
+/** H5：离屏 canvas 合成 data URL（带主图试画，画布被远程图污染则降级无主图版重绘）。 */
+async function drawListingPosterH5(listing: SecondhandListing): Promise<void> {
+  try {
+    const link = listingPosterLink(listing) ?? ''
+    const qrDataUrl = await import('qrcode')
+      .then(({ default: QRCode }) => QRCode.toDataURL(link, { margin: 2, width: 360, color: { dark: '#141414', light: '#ffffff' } }))
+      .catch(() => '')
+    const coverUrl = await resolvePosterCover(listing)
+    const cover = coverUrl ? await loadHtmlImage(coverUrl, true) : null
+    const qrImg = qrDataUrl ? await loadHtmlImage(qrDataUrl, false) : null
+    const render = (coverArg: PosterCoverImage | null): string => {
+      const W = POSTER_W
+      const H = POSTER_H
+      const canvas = document.createElement('canvas')
+      canvas.width = W
+      canvas.height = H
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('canvas unavailable')
+      paintListingPoster(ctx, listing, coverArg, () => {
+        if (qrImg) {
+          ctx.drawImage(qrImg, 44, posterQrY(H), 216, 216)
+          paintListingQrGuide(ctx, H)
+        } else {
+          paintQrFallbackText(ctx, H, t('mini.tpl.failed-to-generate-qr-code-copy-the-link-to-shar'))
+        }
+      })
+      return canvas.toDataURL('image/png')
+    }
+    try {
+      listingPosterDataUrl.value = render(cover)
+    } catch {
+      // 远程主图无 CORS 污染画布：重绘无主图版，码区/文字仍可分享
+      listingPosterDataUrl.value = render(null)
+    }
+  } catch {
+    Taro.showToast({ title: t('mini.tpl.poster-generate-failed-retry'), icon: 'none' })
+  }
+}
+
+function openListingPoster(): void {
+  const listing = viewingListing.value
+  if (!listing) return
+  posterSheetOpen.value = true
+  listingPosterDataUrl.value = ''
+  if (isWeapp) {
+    Taro.nextTick(() => setTimeout(() => drawListingPosterWeapp(listing), 120))
+    return
+  }
+  void drawListingPosterH5(listing)
+}
+
+function saveListingPoster(): void {
+  if (isWeapp) {
+    Taro.createSelectorQuery()
+      .select('#listingPosterCanvas')
+      .fields({ node: true })
+      .exec((res) => {
+        const canvas = (res?.[0] as { node?: unknown } | undefined)?.node
+        if (!canvas) {
+          Taro.showToast({ title: t('mini.tpl.poster-not-generated-open-again'), icon: 'none' })
+          return
+        }
+        void saveWeappCanvasPoster(canvas, {
+          saved: t('mini.feed.posterSaved'),
+          saveFailed: t('mini.feed.posterSaveFailed'),
+        })
+      })
+    return
+  }
+  downloadH5Poster(listingPosterDataUrl.value, 'feige-listing-share.png', t('mini.tpl.poster-saved'))
+}
 
 function onAddressPicked(entry: AddressBookEntry): void {
   pickupAddress.value = (entry.doorDetail
@@ -2421,6 +2773,10 @@ async function openListing(listing: SecondhandListing): Promise<void> {
 async function loadListing(listingId: string): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
+  // 性能专项（2026-10-28）：身份查询与商品详情并行首发。原实现里 loadMyUserId 排在
+  // getListing 之后，卖家概览/评分/关注态又排在身份之后——串行三个 RTT。
+  // loadMyUserId 内部有 myUserId 缓存守卫，提前调用幂等，不改变任何裁决分支。
+  void loadMyUserId()
   try {
     const listing = await getListing(listingId)
     viewingListing.value = listing
@@ -3232,6 +3588,37 @@ Taro.useReachBottom(() => {
     &::after { border: 0; }
     &:disabled { opacity: 0.7; }
   }
+  /* 举报商品向导：确认步文案 + 补充说明输入（契约 detail，可空） */
+  &__report-confirm-text {
+    display: block;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6;
+    padding: 8rpx 4rpx 20rpx;
+  }
+  &__report-detail {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0 0 8rpx;
+    padding: 20rpx;
+    min-height: 160rpx;
+    border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted);
+    color: var(--feige-text);
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    line-height: 1.5;
+  }
+  &__report-detail-count {
+    display: block;
+    text-align: right;
+    font-size: calc(21rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+  }
+  &__report-submit {
+    margin: 8rpx 0 0; width: 100%; height: 84rpx;
+    background: var(--feige-cta); color: #ffffff; border: 0;
+    border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::after { border: 0; }
+  }
   &__ghost--danger { color: var(--feige-danger); border-color: var(--feige-danger); }
   &__goods-seller { display: flex; align-items: center; gap: 10rpx; min-width: 0; }
   &__goods-seller .feige-avatar--sm { width: 36rpx; height: 36rpx; font-size: calc(16rpx * var(--feige-font-scale, 1)); }
@@ -3262,10 +3649,10 @@ Taro.useReachBottom(() => {
   }
   &__fab-icon { width: 30rpx; height: 30rpx; }
   &__input {
-    flex: 1; height: 80rpx; padding: 0 28rpx;
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md);
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    flex: 1; height: 84rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border: 0; border-radius: var(--feige-radius-md);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__addr-row { display: flex; align-items: center; gap: 14rpx; }
   &__input--addr { flex: 1; min-width: 0; }
@@ -3345,6 +3732,21 @@ Taro.useReachBottom(() => {
     margin-left: auto;
     font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     font-variant-numeric: tabular-nums; align-self: center;
+  }
+  /* 方向 A：在售商品「生成海报」入口（ghost 胶囊，与筛选项 chip 同语系） */
+  &__poster-entry {
+    margin-left: auto;
+    padding: 8rpx 22rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-surface-muted); color: var(--feige-primary);
+    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  }
+  /* 方向 A：海报弹层——weapp canvas 即预览（600×840 逻辑 → 宽度 600rpx 展示） */
+  &__poster-wrap { display: flex; flex-direction: column; gap: 16rpx; }
+  &__poster-canvas { width: 600rpx; height: 840rpx; border-radius: var(--feige-radius-md); }
+  &__poster-img { width: 600rpx; border-radius: var(--feige-radius-md); }
+  &__poster-loading {
+    height: 400rpx; display: flex; align-items: center; justify-content: center;
+    color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1));
   }
   &__seller {
     display: flex; align-items: center; gap: 16rpx;

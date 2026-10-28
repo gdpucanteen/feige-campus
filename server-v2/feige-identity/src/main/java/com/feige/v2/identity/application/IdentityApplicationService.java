@@ -69,6 +69,13 @@ public class IdentityApplicationService {
     private final SessionAuthService sessionAuth;
     private final AdminIdentityOpsService adminOps;
 
+    /**
+     * 注册/登录总开关（forum_setting identity.registrationEnabled / identity.loginEnabled）。
+     * 缺省 = 允许（既有单测不注入时行为不变）；装配层从设置中心热读注入。
+     */
+    private java.util.function.BooleanSupplier registrationEnabled = () -> true;
+    private java.util.function.BooleanSupplier loginEnabled = () -> true;
+
     public IdentityApplicationService(AccountRepository accounts,
                                       CredentialRepository credentials,
                                       TenantMembershipRepository memberships,
@@ -140,6 +147,16 @@ public class IdentityApplicationService {
         support.setPasswordMinLengthSource(source);
     }
 
+    /**
+     * 注册/登录总开关注入（2026-10-28 backlog）：热读 forum_setting。registrationEnabled=false 时
+     * register 如实拒绝；loginEnabled=false 时 login 拒绝并提示系统维护中（既有安全校验不绕过）。
+     */
+    public void setFeatureFlags(java.util.function.BooleanSupplier registrationEnabled,
+                                java.util.function.BooleanSupplier loginEnabled) {
+        this.registrationEnabled = Objects.requireNonNull(registrationEnabled, "registrationEnabled");
+        this.loginEnabled = Objects.requireNonNull(loginEnabled, "loginEnabled");
+    }
+
     /** 业务指标端口：装配根在 compose 之后注入一次。 */
     public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
         support.setMetrics(metrics);
@@ -154,6 +171,11 @@ public class IdentityApplicationService {
      * 且注册端点是攻击者最容易批量打的入口，把签发留在登录之后才能统一门禁。
      */
     public RegistrationResult register(RegisterCommand cmd, RequestContext ctx) {
+        // 注册总开关（forum_setting identity.registrationEnabled）：0=关闭自注册。在校验/幂等/落库之前
+        // 如实抛 CONFLICT，绝不"注册了但没存"。默认 true=行为不变。
+        if (!registrationEnabled.getAsBoolean()) {
+            throw ErrorCode.CONFLICT.of("新用户注册当前关闭，请稍后再试");
+        }
         Instant now = support.time.now();
         String identifier = Credential.normalize(cmd.identifier());
         support.requireAcceptablePassword(cmd.password(), identifier);
@@ -189,11 +211,24 @@ public class IdentityApplicationService {
 
     /** 微信无感登陆：openid 已绑定 → 免密直登；未绑定按手机号认领或注册。渠道未配置 503 fail-closed。 */
     public WechatSessionResult wechatSession(WechatSessionCommand cmd, RequestContext ctx) {
+        requireLoginOpen();
         return sessionAuth.wechatSession(cmd, ctx);
     }
 
     public LoginResult login(LoginCommand cmd, RequestContext ctx) {
+        requireLoginOpen();
         return sessionAuth.login(cmd, ctx);
+    }
+
+    /**
+     * 登录/停服总开关（forum_setting identity.loginEnabled）：0=拒绝一切新会话签发（密码登录与微信登录），
+     * 如实抛 MAINTENANCE_MODE"系统维护中"。只拦新登录，不撤销既有会话（refresh 不拦）；既有失败计数/
+     * 锁定/MFA 安全校验在放行后照常执行——维护闸不替代、不绕过安全校验。默认 true=行为不变。
+     */
+    private void requireLoginOpen() {
+        if (!loginEnabled.getAsBoolean()) {
+            throw ErrorCode.MAINTENANCE_MODE.of("系统维护中，暂时无法登录，请稍后再试");
+        }
     }
 
     /** refresh 轮换：重放/换设备/租户版本变更都会撤销整族会话。 */

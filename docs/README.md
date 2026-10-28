@@ -16,6 +16,7 @@
 | [architecture-v2/LOWCODE-EDITOR.md](./architecture-v2/LOWCODE-EDITOR.md) | **低代码页面编辑器（V3）**：能力总览、协议件与同步测试、画布/预览通道开发调试、已知边界与缺口台账（素材库列表/修订历史等需后端立项项） | 编辑器能力或协议消费方式变化时同步更新；缺口关闭后移出台账 |
 | [architecture-v2/REALTIME.md](./architecture-v2/REALTIME.md) | **V2 实时通道（WS）**：端点与子协议鉴权、帧协议与去重口径、客户端兜底策略、部署侧升级位配置；发送仍走 REST 幂等链路 | 帧协议/鉴权/部署路径变化时同步更新；staging 实测后回填验证记录 |
 | [operations/V2-PAYMENT-GO-LIVE.md](./operations/V2-PAYMENT-GO-LIVE.md) | **支付托管真渠道接入 Runbook**（2026-10-06）：商户凭据清单、回调/退款/对账链路、staging 放量前置 | 真实渠道凭据接入与 staging 验证后回填结论；未验证项不得写成已可用 |
+| [operations/V2-LAUNCH-GUIDE.md](./operations/V2-LAUNCH-GUIDE.md) | **真上线操作指引**（2026-10-28）：小程序提审与隐私申报清单、微信后台订阅模板×6 申请与管理后台填写、环境变量 fail-closed 行为、H5 域名/HTTPS/构建注入、协议占位替换、当日检查清单与已知缺口 | 配置项或 fail-closed 行为变化时同步；缺口关闭后从 §7 移出台账 |
 | [operations/V2-PRELAUNCH-INSPECTION-PLAN.md](./operations/V2-PRELAUNCH-INSPECTION-PLAN.md) | **上线前全面检查方案**：逐模块功能验收 + 缺陷清查 + 产品对标，与发布清单互补 | 每个模块检查按模板留证据；结论回填本文件与发布签核 |
 | [operations/V2-RELEASE-SMOKE-V77-V80.md](./operations/V2-RELEASE-SMOKE-V77-V80.md) | **V77–V80 迁移发布冒烟清单**（staging 一次性人工/脚本冒烟） | 每次 staging 迁移到新 head 后按步执行；不符即停并回填结果 |
 | [operations/V2-LOWCODE-REBUILD-PLAN.md](./operations/V2-LOWCODE-REBUILD-PLAN.md) | **全页面低代码改造方案**：28 个硬编码页面的改造范围、里程碑与验收口径 | 规划类；随改造进度更新里程碑，不把计划状态当已交付 |

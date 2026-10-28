@@ -36,7 +36,7 @@ class JooqSettlementRepositoryTest {
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final Field<?>[] COLUMNS = columns("id", "tenant_id", "business_event_id", "kind", "unique_suffix",
             "aggregate_type", "aggregate_id", "payer_account_id", "payee_account_id", "amount_minor", "currency",
-            "state", "operator_id", "trace_id", "requested_at", "applied_at", "version");
+            "state", "operator_id", "trace_id", "requested_at", "applied_at", "failure_reason", "version");
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final CursorCodec cursors = new CursorCodec(
@@ -113,14 +113,27 @@ class JooqSettlementRepositoryTest {
                 UuidBytes.toBytes(orderId.uuid()), null, UuidBytes.toBytes(PublicId.random().uuid()),
                 2500L, "CNY", "SETTLED", null, "trace-s",
                 java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC),
-                java.time.LocalDateTime.ofInstant(T0.plusSeconds(30), java.time.ZoneOffset.UTC), 1L});
+                java.time.LocalDateTime.ofInstant(T0.plusSeconds(30), java.time.ZoneOffset.UTC), "用户撤销", 1L});
 
         SettlementRecord restored = repository.findById(settlementId).orElseThrow();
 
         assertThat(restored.kind()).isEqualTo(SettlementCommand.SettlementKind.ESCROW_RELEASE);
         assertThat(restored.isSettled()).isTrue();
         assertThat(restored.amount()).isEqualTo(Money.ofCnyMinor(2500L));
+        assertThat(restored.failureReason()).as("驳回/失败原因必须能从库里读回").isEqualTo("用户撤销");
         assertThat(restored.version()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("save：PENDING→FAILED 把 reason 写进 failure_reason（管理端队列与用户 reviewNote 的唯一来源）")
+    void failedReasonIsPersisted() {
+        SettlementRecord failed = newRecord().failed("余额不足，转人工", T0.plusSeconds(30));
+        db.enqueueUpdateCount(1);
+
+        repository.save(failed, 0L);
+
+        assertThat(db.lastBindings()).contains("余额不足，转人工");
+        assertThat(db.lastSql()).contains("`failure_reason`");
     }
 
     @Test
@@ -196,6 +209,6 @@ class JooqSettlementRepositoryTest {
         return new Object[] {UuidBytes.toBytes(settlementId.uuid()), TENANT,
                 "withdrawal:" + settlementId + ":payout", "WITHDRAWAL", "WITHDRAWAL", "withdrawal",
                 UuidBytes.toBytes(settlementId.uuid()), UuidBytes.toBytes(payerAccountId.uuid()), null,
-                8800L, "CNY", "SETTLED", null, "trace-w", requestedAt, requestedAt, 1L};
+                8800L, "CNY", "SETTLED", null, "trace-w", requestedAt, requestedAt, null, 1L};
     }
 }

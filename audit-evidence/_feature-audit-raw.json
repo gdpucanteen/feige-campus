@@ -1,0 +1,1846 @@
+{
+  "mini_orphan_pages": [
+    "v2/pages-trade/address-book/index",
+    "v2/pages-trade/browse-history/index",
+    "v2/pages-trade/campus/index",
+    "v2/pages-trade/dm-new/index",
+    "v2/pages-trade/errand-order/index",
+    "v2/pages-trade/errand-publish/index",
+    "v2/pages-trade/favorites/index",
+    "v2/pages-trade/followed-sellers/index",
+    "v2/pages-trade/follows/index",
+    "v2/pages-trade/listing-publish/index",
+    "v2/pages-trade/membership/index",
+    "v2/pages-trade/notifications/index",
+    "v2/pages-trade/rider-earnings/index",
+    "v2/pages-trade/rider-onboarding/index",
+    "v2/pages-trade/search/index",
+    "v2/pages-trade/secondhand-order/index",
+    "v2/pages-trade/security/index",
+    "v2/pages-trade/wallet/index",
+    "v2/pages-trade/wallet-withdraw/index",
+    "v2/pages-trade/withdrawals/index"
+  ],
+  "mini_missing_pages": [],
+  "admin_orphan_views": [],
+  "admin_sub_components": [
+    {
+      "view": "/src/v2/views/login/PasswordStrengthMeter.vue",
+      "used_by_sibling": true
+    },
+    {
+      "view": "/src/v2/views/page-editor-v3/ColorPicker.vue",
+      "used_by_sibling": true
+    },
+    {
+      "view": "/src/v2/views/page-editor-v3/FallbackCanvas.vue",
+      "used_by_sibling": true
+    },
+    {
+      "view": "/src/v2/views/page-editor-v3/FallbackNode.vue",
+      "used_by_sibling": true
+    },
+    {
+      "view": "/src/v2/views/page-editor-v3/FontControls.vue",
+      "used_by_sibling": true
+    },
+    {
+      "view": "/src/v2/views/page-editor-v3/SizeInput.vue",
+      "used_by_sibling": true
+    }
+  ],
+  "backend_endpoints": [
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/register",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/login",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/auth/captcha",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/wechat/session",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/refresh",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/logout",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/auth/sessions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/auth/sessions/{sessionId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/auth/sessions/{sessionId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/password",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/auth/account",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/auth/me",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/schools/switch",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\AuthController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/callbacks/wechat/pay",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\PaymentCallbackController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/callbacks/tianque/pay",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\PaymentCallbackController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/auth/permissions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2AccountRecoveryController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/auth/security-questions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2AccountRecoveryController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/auth/security-questions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2AccountRecoveryController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/password-reset/challenge",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2AccountRecoveryController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/password-reset/confirm",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2AccountRecoveryController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/agreements/{docKey}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2AgreementPublicController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/forum-settings/client",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2ForumSettingsClientController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/nav-config",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2NavConfigClientController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/health/ready",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2ReadinessController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/health/migrations",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\V2ReadinessController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/activities/{activityId}/signups",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminActivitySignupController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/activity-signups/{signupId}/check-in",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminActivitySignupController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/ad-slots/{id}/activate",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminAdSlotController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/ad-slots/{id}/pause",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminAdSlotController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/agreements",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminAgreementController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/agreements/{docKey}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminAgreementController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/agreements/{docKey}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminAgreementController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/agreements/{docKey}/publish",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminAgreementController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/agreements/{docKey}/offline",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminAgreementController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/campuses/{tenantId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminCampusController.java"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/admin/client-errors/{id}/resolve",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminClientErrorReportController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/users/{accountId}/dm-conversations",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminDirectMessageController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/users/{accountId}/dm-messages",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminDirectMessageController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/config",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandConfigController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/config/drafts",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandConfigController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/config/drafts/{id}/publish",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandConfigController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/config/scheduled/{id}/cancel",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandConfigController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/config/rollback",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandConfigController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/orders",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/rescue-queue",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/orders/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/orders/{id}/contact",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/orders/{id}/receipt-code/reset",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/users/{id}/errand-profile",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandProfileController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/orders/{id}/rating",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRatingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/riders",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/riders/{id}/earnings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/riders/{id}/approve",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/riders/{id}/qualification",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/riders/{id}/service-window",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/riders/{id}/service-zone",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/riders/{id}/suspend",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/riders/{id}/deny",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/riders/{id}/documents",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/orders/{id}/sla-tasks",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/sla-tasks",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/sla-tasks/{id}/close",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/orders/{id}/risk-appeals",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/errand/risk-appeals",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/risk-appeals/{id}/resolve",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/orders/{id}/dispute/resolve",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/orders/{id}/post-completion-dispute/resolve",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/orders/{id}/risk",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/errand/orders/{id}/rider-default",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandRiskController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/errand/zones/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminErrandZoneController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/forum/settings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminForumSettingsController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/forum/settings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminForumSettingsController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/funds/ledger",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminFundsController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/media/moderation-queue",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminMediaModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/media/{mediaId}/moderation",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminMediaModerationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/contents/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/contents/{id}/comments",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/contents",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/comments/{commentId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/users",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/users/{id}/mute",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/users/{id}/unmute",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/users/{id}/ban",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/users/{id}/unban",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/users/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/users/{id}/timeline",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/content/batch-action",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/ratings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminModerationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/nav-config",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminNavConfigController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/nav-config",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminNavConfigController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/notification-channels/{kind}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminNotificationChannelsController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/announcements",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/pages",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/pages/drafts",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/pages/{pageId}/drafts",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/pages/{pageId}/drafts",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/pages/{pageId}/revisions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/pages/{pageId}/revisions/{revision}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/media",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/media/{mediaId}/download-url",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/media/{mediaId}/audit-url",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/feedback",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/exports",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/exports/{jobId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/exports",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/boards",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/activities",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOperationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/orders",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/orders/{id}/conversation",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/courses",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/settings/payment-channels/runtime",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminPaymentChannelConfigController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/settings/payment-channels/{channel}/config",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminPaymentChannelConfigController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/settings/payment-channels/{channel}/enable",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminPaymentChannelConfigController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/settings/payment-channels/{channel}/disable",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminPaymentChannelConfigController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/push-tasks/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminPushTasksController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/contents",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/users",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/orders",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/boards",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/announcements",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/pages",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/activities",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/courses",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/ratings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/feedback",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/audit-logs",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/stats/overview",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/stats/retention",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReadController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/reports",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReportController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/comments/{commentId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReportController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/reports/{id}/decision",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReportController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/review-notifications/stream",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminReviewNotificationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/permissions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminRoleController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/roles",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminRoleController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/roles",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminRoleController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/roles/{roleId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminRoleController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/roles/{roleId}/members",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminRoleController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/users/{accountId}/role",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminRoleController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/admin/roles/{roleId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminRoleController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/users/{accountId}/role",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminRoleController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/secondhand/categories",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandCatalogController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/secondhand/categories",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandCatalogController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/secondhand/categories/{code}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandCatalogController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/admin/secondhand/categories/{code}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandCatalogController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/secondhand/conditions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandCatalogController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/secondhand/conditions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandCatalogController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/secondhand/conditions/{code}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandCatalogController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/admin/secondhand/conditions/{code}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandCatalogController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/secondhand/disputes/{orderId}/ruling",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandDisputeController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/secondhand/users/lookup",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandProfileController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/secondhand/users/{id}/profile",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandProfileController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/secondhand/listings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandReviewController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/secondhand/listings/{id}/review",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandReviewController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/secondhand/listings/{id}/takedown",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandReviewController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/secondhand/fee-snapshots",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandReviewController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/secondhand/settings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandSettingsController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/secondhand/settings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecondhandSettingsController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/security/login-logs",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecurityController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/security/policy",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecurityController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/security/policy",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecurityController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/security/ip-whitelist",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecurityController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/security/ip-whitelist",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecurityController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/admin/security/ip-whitelist/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSecurityController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/sensitive-words/{id}/state",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSensitiveWordController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/admin/sensitive-words/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminSensitiveWordController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/topics",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminTopicController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/topics",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminTopicController.java"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/admin/topics/{topicId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminTopicController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/admin/topics/{topicId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminTopicController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/users/{id}/growth",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminUserGrowthController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/verifications",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminVerificationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/verifications/{id}/evidence-url",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminVerificationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/verifications/{id}/approve",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminVerificationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/verifications/{id}/reject",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminVerificationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/verifications/{id}/revoke",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminVerificationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/schools/{schoolId}/access-policy",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminVerificationController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/admin/schools/{schoolId}/access-policy",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminVerificationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/withdrawals/{id}/complete",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminWithdrawalController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/withdrawals/{id}/reject",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\admin\\V2AdminWithdrawalController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/ai/conversations",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\ai\\V2AiController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/ai/usage",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\ai\\V2AiController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/ai/conversations/{id}/messages",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\ai\\V2AiController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/campuses",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/announcements",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/activities",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/activities/{activityId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/activities/{activityId}/signups",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/activities/{activityId}/signups/me",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/activities/{activityId}/signups/me",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/activities/signups/mine",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/boards",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/feedback",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CampusController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/courses",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CourseController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/courses/{courseId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CourseController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/courses/{courseId}/ratings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CourseController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/courses/{courseId}/ratings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CourseController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/ratings/{ratingId}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\campus\\V2CourseController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/client/errors",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\client\\V2ClientErrorReportController.java"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/addresses/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2AddressBookController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/addresses/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2AddressBookController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/addresses/{id}/pin",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2AddressBookController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/addresses/{id}/use",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2AddressBookController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/orders/{id}/contact",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandFulfillmentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/contact-events",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandFulfillmentController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/orders/{id}/evidence",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandFulfillmentController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/orders/{id}/receipt-code",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandFulfillmentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/receipt-code/regenerate",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandFulfillmentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/handoff",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandFulfillmentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/handoff/confirm",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandFulfillmentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/handoff/cancel",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandFulfillmentController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/orders/{id}/handoff",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandFulfillmentController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/orders/open",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/orders/search",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/orders/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/pay",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/accept",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/release",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/location",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/orders/{id}/location",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/pickup",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/deliver",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/receipt-code",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/dispute",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/cancel",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/quote",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandQuoteController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/rating",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandRatingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/orders/{id}/rating",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandRatingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/riders/{accountId}/rating-summary",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandRatingController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/orders/{id}/urge",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2ErrandUrgeController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/orders/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/ship",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/confirm",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/return-goods",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/cancel",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/refund",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/complete",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/arbitration",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/pay",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandOrderController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/publish-policy",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandPolicyController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/membership",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandPolicyController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/membership/orders",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandPolicyController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/membership/expiry-preview",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandPolicyController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/credit-score",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandPolicyController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/orders/{id}/rating",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandRatingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/orders/{id}/rating",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\commerce\\V2SecondhandRatingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/contents/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/contents/{id}/poll/vote",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentController.java"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/contents/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/contents/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/contents/{id}/repost",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/feed",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentFeedController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/{id}/contents",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentFeedController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/search/contents",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentFeedController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/search",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentFeedController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/search/hot",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentFeedController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/contents/{id}/thread",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentFeedController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/contents/{id}/reports",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2ContentReportController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/contents/{id}/party/join",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2PartyController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/contents/{id}/party/quit",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2PartyController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/topics",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2TopicController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/topics/{id}/contents",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\content\\V2TopicController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/me/points",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\identity\\V2GrowthController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/me/points/log",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\identity\\V2GrowthController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/me/sign-in",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\identity\\V2GrowthController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/mfa/enroll",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\identity\\V2MfaController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/mfa/verify",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\identity\\V2MfaController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/mini-program/wxacode",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\identity\\V2MiniProgramController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/verifications/me",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\identity\\V2VerificationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/verifications/{id}/evidence-upload-url",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\identity\\V2VerificationController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/verifications/{id}/evidence-bytes",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\identity\\V2VerificationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/lowcode/pages/{pageKey}/runtime",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\lowcode\\V2LowcodeRuntimeController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/media/{id}/complete",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\media\\V2MediaController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/media/{id}/bytes",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\media\\V2MediaController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/media/{id}/download-url",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\media\\V2MediaController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/media/download-urls",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\media\\V2MediaController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/dm/conversations",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/dm/unread-summary",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/conversations/{conversationId}/request-accept",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/conversations/{conversationId}/request-hide",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/conversations/{conversationId}/request-unhide",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/conversations/{conversationId}/pin",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/conversations/{conversationId}/unpin",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/conversations/{conversationId}/mute",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/conversations/{conversationId}/unmute",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/dm/conversations/{conversationId}/read-state",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/conversations",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/dm/conversations/{conversationId}/messages",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/dm/conversations/{conversationId}/search",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/messages/forward",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/conversations/{conversationId}/messages",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/dm/messages/{messageId}/recall",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/dm/messages/{messageId}/read",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2DirectMessageController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/notifications/{id}/read",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2NotificationController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/notifications/read-all",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\messaging\\V2NotificationController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/payments",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\money\\V2PaymentController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/payments/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\money\\V2PaymentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/payments/{id}/refund",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\money\\V2PaymentController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/refunds/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\money\\V2PaymentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/wallet/top-up",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\money\\V2WalletController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/wallet/ledger",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\money\\V2WalletController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/withdrawals/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\money\\V2WithdrawalController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/contents/{id}/comments",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2CommentController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/comments/{id}/replies",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2CommentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/contents/{id}/comments",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2CommentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/comments/{id}/replies",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2CommentController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/comments/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2CommentController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/comments/{id}/reports",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2CommentReportController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/favorites/folders",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2FavoriteController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/favorites/folders",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2FavoriteController.java"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/favorites/folders/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2FavoriteController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/favorites/folders/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2FavoriteController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/favorites/folders/{id}/items",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2FavoriteController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/favorites/folders/{id}/items",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2FavoriteController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/follows",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2FollowController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/follows",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2FollowController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/{id}/relationship",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2FollowController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/reactions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2ReactionController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/reactions/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2ReactionController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/reactions/{targetType}/{targetId}/actors",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2ReactionController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/blocks",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2UserBlockController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/users/blocks",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2UserBlockController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2UserDirectoryController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/users/{id}/reports",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2UserDirectoryController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/me/rating",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2UserRatingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/{id}/rating",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2UserRatingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/restricts",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2UserRestrictController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/users/restricts",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\social\\V2UserRestrictController.java"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/secondhand/listings/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2ListingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/listings/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2ListingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/listings/mine",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2ListingController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/listings/{id}/remove",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2ListingController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/listings/{id}/relist",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2ListingController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/secondhand/listings/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2ListingController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/riders/me",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2RiderProfileController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/errand/riders/me",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2RiderProfileController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/riders/me/eligibility",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2RiderProfileController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/errand/riders/me/earnings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2RiderProfileController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/errand/riders/me/training-pass",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2RiderProfileController.java"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/errand/riders/me/eligibility",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2RiderProfileController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/listings/{id}/want",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandInteractionController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/listings/{id}/want",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandInteractionController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/secondhand/listings/{id}/want",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandInteractionController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/listings/{id}/comments",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandInteractionController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/listings/{id}/comments",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandInteractionController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/secondhand/listing-comments/{id}",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandInteractionController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/sellers/{id}/summary",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandInteractionController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/{id}/listings",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandInteractionController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/listings/{id}/reports",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandListingReportController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/sellers/{id}/follow",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandSocialController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/secondhand/sellers/{id}/follow",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandSocialController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/sellers/{id}/follow",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandSocialController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/me/followed-sellers",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandSocialController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/browse-history",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandSocialController.java"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/users/browse-history",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandSocialController.java"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/secondhand/listings/{id}/inquire",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandSocialController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/categories",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandSocialController.java"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/secondhand/conditions",
+      "file": "server-v2\\feige-web\\src\\main\\java\\com\\feige\\v2\\web\\rest\\trade\\V2SecondhandSocialController.java"
+    }
+  ],
+  "backend_unmatched": [],
+  "backend_zero_call_services": []
+}

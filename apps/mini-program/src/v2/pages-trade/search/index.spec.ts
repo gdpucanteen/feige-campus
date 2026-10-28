@@ -16,8 +16,8 @@ const { taro, contentApi, tradeApi } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
   },
-  contentApi: { searchContents: vi.fn(), searchUsers: vi.fn(), topicsPager: vi.fn(), getMediaDownloadUrl: vi.fn() },
-  tradeApi: { listListings: vi.fn() },
+  contentApi: { searchContents: vi.fn(), searchUsers: vi.fn(), topicsPager: vi.fn(), getMediaDownloadUrl: vi.fn(), searchHotWords: vi.fn() },
+  tradeApi: { listListings: vi.fn(), listOpenErrandOrders: vi.fn(), searchErrandOrders: vi.fn() },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
@@ -69,6 +69,8 @@ beforeEach(() => {
   contentApi.topicsPager.mockReturnValue({
     next: () => Promise.resolve({ items: [], hasMore: false }),
   })
+  // 热搜词默认空数组（失败/无词时区块不渲染）
+  contentApi.searchHotWords.mockResolvedValue([])
 })
 
 describe('v2 内容搜索页', () => {
@@ -403,6 +405,188 @@ describe('v2 搜索页 · 闲置商品域（对标闲鱼全局搜索搜商品）
     expect(vm.userItems.map((u) => u.handle)).toEqual(['alice'])
     // 旧响应被代际守卫丢弃：既不进用户结果，也不回填内容列表
     expect(vm.items).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('方向B 输入防抖：onQueryInput 300ms 后自动搜；期间再次输入重置计时；空输入走清空复位', async () => {
+    contentApi.searchContents.mockResolvedValue({ items: [], hasMore: false, nextCursor: null })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      onQueryInput: () => void
+      clearQuery: () => void
+      state: string
+      searched: boolean
+    }
+
+    vi.useFakeTimers()
+    try {
+      vm.query = '考研'
+      vm.onQueryInput()
+      expect(contentApi.searchContents).not.toHaveBeenCalled() // 300ms 内不发
+      vi.advanceTimersByTime(200)
+      expect(contentApi.searchContents).not.toHaveBeenCalled()
+      vm.query = '考研资料'
+      vm.onQueryInput() // 重新输入 → 计时重置
+      vi.advanceTimersByTime(200)
+      expect(contentApi.searchContents).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(100) // 凑满 300ms → 只发一次，关键词是最新的
+      expect(contentApi.searchContents).toHaveBeenCalledTimes(1)
+      expect(contentApi.searchContents).toHaveBeenCalledWith({ q: '考研资料', limit: 20 })
+    } finally {
+      vi.useRealTimers()
+    }
+    await flushPromises()
+
+    // 空输入 → 走清空复位：不发请求，状态回 empty
+    vm.query = ''
+    vm.onQueryInput()
+    expect(contentApi.searchContents).toHaveBeenCalledTimes(1) // 未再增
+    expect(vm.state).toBe('empty')
+    expect(vm.searched).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('方向B 清空按钮：clearQuery 复位结果与游标，回历史+热门话题空态', async () => {
+    contentApi.searchContents.mockResolvedValue({
+      items: [result('c-1', { title: '考研资料转让' })],
+      nextCursor: 'cur-x',
+      hasMore: true,
+    })
+    // 空态要渲染热门话题：给一条话题（默认 mock 是空列表）
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.resolve({
+        items: [{ id: 't-1', name: '校园树洞', contentCount: 3 }],
+        hasMore: false,
+      }),
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      handleSearch: () => Promise<void>
+      clearQuery: () => void
+      state: string
+      searched: boolean
+      items: unknown[]
+    }
+    vm.query = '考研'
+    await vm.handleSearch()
+    expect(vm.state).toBe('success')
+    expect(vm.items).toHaveLength(1)
+
+    vm.clearQuery()
+    await flushPromises() // 响应式更新到 DOM
+    expect(vm.query).toBe('')
+    expect(vm.state).toBe('empty')
+    expect(vm.searched).toBe(false)
+    expect(vm.items).toEqual([])
+    expect(wrapper.text()).toContain('热门话题')
+    expect(wrapper.text()).toContain('# 校园树洞')
+    wrapper.unmount()
+  })
+
+  it('方向B 命中高亮：结果标题中 query 片段带 v2-search__hit 段', async () => {
+    contentApi.searchContents.mockResolvedValue({
+      items: [result('c-1', { title: '考研资料转让' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      handleSearch: () => Promise<void>
+      highlightSegments: (text: string, kw: string) => Array<{ text: string; hit: boolean }>
+    }
+    // 纯函数口径（shared/search-highlight）：大小写不敏感切分
+    expect(vm.highlightSegments('考研资料转让', '考研')).toEqual([
+      { text: '考研', hit: true },
+      { text: '资料转让', hit: false },
+    ])
+    vm.query = '考研'
+    await vm.handleSearch()
+    await flushPromises()
+    const hit = wrapper.findAll('.v2-search__hit')
+    expect(hit.length).toBeGreaterThanOrEqual(1)
+    expect(hit[0].text()).toBe('考研')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 搜索页 · 跑腿域（项1）', () => {
+  function errandOrder(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id,
+      state: 'PAID',
+      serviceType: 'BUY_ERRAND',
+      itemDescription: '奶茶代买',
+      pickupLocation: '东门',
+      dropoffLocation: '宿舍 3 栋',
+      rewardAmountMinor: 500,
+      currency: 'CNY',
+      createdAt: '2026-10-27T08:00:00Z',
+      ...overrides,
+    }
+  }
+
+  it('切到跑腿 tab：未搜索时浏览进行中跑腿单（真实端点 listOpenErrandOrders），卡展示标题/价格/状态', async () => {
+    tradeApi.listOpenErrandOrders.mockResolvedValue({
+      items: [errandOrder('e-1'), errandOrder('e-2', { rewardAmountMinor: 800, state: 'ACCEPTED' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { switchScope: (s: string) => Promise<void> | void; errandItems: unknown[] }
+    await vm.switchScope('errand')
+    await flushPromises()
+    expect(tradeApi.listOpenErrandOrders).toHaveBeenCalledWith({ limit: 20 })
+    expect(vm.errandItems).toHaveLength(2)
+    const rows = wrapper.findAll('.v2-search__errand-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('奶茶代买')
+    expect(rows[0].text()).toContain('¥5')
+    wrapper.unmount()
+  })
+
+  it('跑腿 tab 输入关键词搜索：走 searchErrandOrders({q}) 端点，结果卡展示标题/价格/状态', async () => {
+    tradeApi.listOpenErrandOrders.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    tradeApi.searchErrandOrders.mockResolvedValue({
+      items: [errandOrder('e-9', { itemDescription: '奶茶代买', rewardAmountMinor: 1200, state: 'ACCEPTED' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      switchScope: (s: string) => Promise<void> | void
+      handleSearch: () => Promise<void>
+      errandItems: unknown[]
+      errandPending: boolean
+    }
+    await vm.switchScope('errand')
+    await flushPromises()
+    vm.query = '奶茶'
+    await vm.handleSearch()
+    await flushPromises()
+    expect(tradeApi.searchErrandOrders).toHaveBeenCalledWith({ q: '奶茶', limit: 20 })
+    expect(vm.errandPending).toBe(false)
+    expect(vm.errandItems).toHaveLength(1)
+    const row = wrapper.find('.v2-search__errand-row')
+    expect(row.text()).toContain('奶茶代买')
+    expect(row.text()).toContain('¥12')
+    wrapper.unmount()
+  })
+
+  it('热搜词区：拉取 searchHotWords，点击词即搜；空数组时区块不渲染', async () => {
+    contentApi.searchHotWords.mockResolvedValue([
+      { keyword: '考研资料', hitCount: 42 },
+      { keyword: '代取快递', hitCount: 30 },
+    ])
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(contentApi.searchHotWords).toHaveBeenCalledWith({ limit: 10 })
+    const chips = wrapper.findAll('.v2-search__chip--hot')
+    expect(chips).toHaveLength(2)
+    expect(chips[0].text()).toContain('考研资料')
     wrapper.unmount()
   })
 })

@@ -67,7 +67,7 @@ public class V2AdminSecondhandDisputeController {
             throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
         }
         CursorPage<SecondhandOrder> page =
-                disputes.pageWithArbitrations(trimmed, Math.max(1, Math.min(limit, 100)));
+                disputes.pageWithArbitrations(actor.tenantId(), trimmed, Math.max(1, Math.min(limit, 100)));
         List<DisputeItemView> items = page.items().stream()
                 .flatMap(order -> order.arbitrations().stream()
                         .filter(caseItem -> caseItem.state() == ArbitrationCase.State.FILED)

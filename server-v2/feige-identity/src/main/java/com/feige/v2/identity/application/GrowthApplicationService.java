@@ -39,8 +39,16 @@ public final class GrowthApplicationService {
 
     private final GrowthRepository growth;
 
+    /** 签到总开关（forum_setting reward.checkinEnabled）：缺省=允许（既有单测不注入行为不变）。 */
+    private java.util.function.BooleanSupplier checkinEnabled = () -> true;
+
     public GrowthApplicationService(GrowthRepository growth) {
         this.growth = java.util.Objects.requireNonNull(growth, "growth");
+    }
+
+    /** 签到总开关注入（2026-10-28 backlog）：热读 forum_setting。false 时 signIn 如实拒绝。 */
+    public void setCheckinEnabled(java.util.function.BooleanSupplier checkinEnabled) {
+        this.checkinEnabled = java.util.Objects.requireNonNull(checkinEnabled, "checkinEnabled");
     }
 
     // ------------------------------------------------------------------ 我的积分
@@ -67,6 +75,10 @@ public final class GrowthApplicationService {
 
     /** 今日签到；今天已签抛 409 CONFLICT。 */
     public SignInView signIn(PublicId accountId) {
+        // 签到总开关（reward.checkinEnabled）：0=关闭签到，在写签到流水/加积分之前如实拒绝。
+        if (!checkinEnabled.getAsBoolean()) {
+            throw ErrorCode.CONFLICT.of("签到功能当前关闭，请稍后再试");
+        }
         LocalDate today = LocalDate.now(CAMPUS_ZONE);
         Optional<GrowthRepository.SignInRow> latest = growth.latestSignIn(accountId);
 

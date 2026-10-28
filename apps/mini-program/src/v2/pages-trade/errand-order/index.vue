@@ -1867,10 +1867,10 @@ onMounted(() => {
   &__contact { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
   &__location { margin-top: 4rpx; }
   &__input {
-    height: 80rpx; padding: 0 28rpx;
+    height: 84rpx; padding: 0 28rpx;
     background: var(--feige-surface-muted);
-    border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    border: 0; border-radius: var(--feige-radius-md);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   /* 操作区：按钮底部右对齐、胶囊形 */
   &__actions { display: flex; flex-direction: column; gap: 14rpx; align-items: flex-end; padding-top: 6rpx; }
@@ -1930,7 +1930,7 @@ onMounted(() => {
   &__rating-row { display: flex; flex-wrap: wrap; gap: 10rpx; margin: 6rpx 0; }
   &__rating-star {
     font-size: 40rpx; line-height: 1.2; color: var(--feige-border, #ccc); cursor: pointer;
-    &--on { color: #f5a623; }
+    &--on { color: var(--feige-gold); }
   }
   &__rating-tag {
     font-size: calc(22rpx * var(--feige-font-scale, 1));
@@ -1955,11 +1955,11 @@ onMounted(() => {
     border: 2rpx solid var(--feige-border, #e5e5e5); background: transparent;
     color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
-    &--on { border-color: var(--feige-success, #16a34a); background: #f0fdf4; color: var(--feige-success, #16a34a); }
+    &--on { border-color: var(--feige-success); background: var(--feige-success-bg); color: var(--feige-success); }
     &--bad {
-      border-color: var(--feige-danger, #dc2626);
-      color: var(--feige-danger, #dc2626);
-      &--on { border-color: var(--feige-danger, #dc2626); background: #fef2f2; color: var(--feige-danger, #dc2626); }
+      border-color: var(--feige-danger);
+      color: var(--feige-danger);
+      &--on { border-color: var(--feige-danger); background: var(--feige-danger-bg); color: var(--feige-danger); }
     }
   }
 }

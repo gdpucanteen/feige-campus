@@ -54,10 +54,9 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
       { path: '/v2/boards', title: '板块列表', icon: 'Grid', i18nKey: 'admin.menu.boards', permission: 'forum.boards' },
       { path: '/v2/forum-settings', title: '论坛设置中心', icon: 'Setting', i18nKey: 'admin.menu.forumSettings', permission: 'forum.settings' },
       { path: '/v2/sensitive-words', title: '敏感词库', icon: 'Document', i18nKey: 'admin.menu.sensitiveWords', permission: 'forum.sensitive-words' },
-      // 广告位投放：服务端控制器走 schoolAdministrator 角色闸（无独立细粒度键），
-      // 这里复用 miniapp.announcements 作为展示层 RBAC 键——目录内已有键，校级管理员全量持有，
-      // 不新建 operation.adSlots（那会因目录/拦截器均未登记而对所有人隐藏菜单）。
-      { path: '/v2/ad-slots', title: '广告位投放', icon: 'DataAnalysis', i18nKey: 'admin.menu.adSlots', permission: 'miniapp.announcements' },
+      // 广告位投放：与服务端 AdminPermissionInterceptor 的 `/admin/ad-slots**` 同键；
+      // 展示层与强制层必须用同一把钥匙，否则会出现"菜单可见、接口 403"。
+      { path: '/v2/ad-slots', title: '广告位投放', icon: 'DataAnalysis', i18nKey: 'admin.menu.adSlots', permission: 'miniapp.ad-slots' },
     ],
   },
   {
@@ -67,6 +66,7 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     icon: 'Van',
     children: [
       { path: '/v2/riders', title: '骑手列表', icon: 'User', i18nKey: 'admin.menu.riders', permission: 'errand.riders' },
+      { path: '/v2/riders/earnings', title: '骑手收益', icon: 'Money', permission: 'errand.riders' },
       { path: '/v2/errand', title: '跑腿工作台', icon: 'List', i18nKey: 'admin.menu.errand', permission: 'errand.orders' },
       // 2026-10-09 V4 第四/五批：SLA 救援任务与风险申诉同 errand.orders 权限域；区域挂在配置域（拦截器 zones** → errand.settings）
       { path: '/v2/errand/sla-tasks', title: '跑腿救援队列', icon: 'Warning', i18nKey: 'admin.menu.slaTasks', permission: 'errand.orders' },
@@ -82,8 +82,10 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     icon: 'ShoppingCart',
     children: [
       { path: '/v2/secondhand-review', title: '商品审核', icon: 'Stamp', i18nKey: 'admin.menu.secondhandReview', permission: 'secondhand.review' },
-      { path: '/v2/secondhand-fee-snapshots', title: '佣金对账', icon: 'Money', i18nKey: 'admin.menu.secondhandFeeSnapshots', permission: 'secondhand.review' },
-      { path: '/v2/secondhand-disputes', title: '仲裁队列', icon: 'ScaleToOriginal', i18nKey: 'admin.menu.secondhandDisputes', permission: 'secondhand.review' },
+      { path: '/v2/secondhand-fee-snapshots', title: '佣金对账', icon: 'Money', i18nKey: 'admin.menu.secondhandFeeSnapshots', permission: 'secondhand.fees' },
+      // 仲裁裁决会改订单状态并触发退款：服务端按 trade.orders 强制，菜单也必须同键
+      // （否则财务运营有裁决权却看不到入口，商品审核员看得到入口却吃 403）。
+      { path: '/v2/secondhand-disputes', title: '仲裁队列', icon: 'ScaleToOriginal', i18nKey: 'admin.menu.secondhandDisputes', permission: 'trade.orders' },
       { path: '/v2/secondhand-catalog', title: '类目成色', icon: 'Collection', i18nKey: 'admin.menu.secondhandCatalog', permission: 'secondhand.settings' },
       { path: '/v2/secondhand-user-profile', title: '用户档案', icon: 'User', i18nKey: 'admin.menu.secondhandProfile', permission: 'secondhand.profile' },
       { path: '/v2/secondhand-settings', title: '交易设置', icon: 'Setting', i18nKey: 'admin.menu.secondhandSettings', permission: 'secondhand.settings' },
@@ -159,8 +161,9 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
       { path: '/v2/audit-logs', title: '操作审计', icon: 'Tickets', i18nKey: 'admin.menu.auditLogs', permission: 'monitor.audit' },
       // V120 客户端错误上报：监控组，与登录日志同一权限域 monitor.audit
       { path: '/v2/monitoring/errors', title: '客户端错误', icon: 'Warning', i18nKey: 'admin.menu.clientErrors', permission: 'monitor.audit' },
-      { path: '/v2/security/login-logs', title: '登录日志', icon: 'Tickets', i18nKey: 'admin.menu.loginLogs', permission: 'monitor.audit' },
-      { path: '/v2/security/policy', title: '安全策略', icon: 'Key', i18nKey: 'admin.menu.securityPolicy', permission: 'monitor.audit' },
+      { path: '/v2/security/login-logs', title: '登录日志', icon: 'Tickets', i18nKey: 'admin.menu.loginLogs', permission: 'security.login-logs' },
+      // 安全策略写的是平台级 GLOBAL 配置：服务端只授予平台管理员，菜单不能挂在 monitor.audit 上。
+      { path: '/v2/security/policy', title: '安全策略', icon: 'Key', i18nKey: 'admin.menu.securityPolicy', permission: 'security.policy' },
       // 账号安全是自助能力（本人会话/改密/密保登记），不挂权限键——
       // 被限制的账号恰恰是最需要"自己改密、登记密保找回"的人群。
       { path: '/v2/security', title: '账号安全', icon: 'Lock', i18nKey: 'admin.menu.security' },
@@ -174,14 +177,16 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     children: [
       { path: '/v2/settings/payment', title: '支付渠道配置', icon: 'Wallet', i18nKey: 'admin.menu.paymentSettings', permission: 'settings.payment' },
       { path: '/v2/campuses', title: '校区管理', icon: 'School', i18nKey: 'admin.menu.campuses', permission: 'access.policy' },
-      // V109 协议/政策文档：USER_AGREEMENT/PRIVACY_POLICY/RIDER_AGREEMENT/MEMBERSHIP_AGREEMENT
-      // 由 SCHOOL_ADMIN/PLATFORM_ADMIN 管理（服务端 x-roles），前端展示层复用 access.policy 键。
-      { path: '/v2/agreements', title: '协议政策管理', icon: 'Document', i18nKey: 'admin.menu.agreements', permission: 'access.policy' },
-      // V111 通知渠道配置（notification_channel_config，GLOBAL）：按 kind 配微信订阅/服务号模板 ID。
-      // 服务端控制器走粗闸（SCHOOL_ADMIN/PLATFORM_ADMIN），细粒度注册表暂未登记该路径；
-      // 展示层复用 settings.payment 键（与 ad-slots 复用 miniapp.announcements 同一先例），
-      // 内置校级/平台管理员均持有该键，菜单可见面与后端粗闸口径一致。
-      { path: '/v2/notification-channels', title: '消息推送配置', icon: 'Bell', i18nKey: 'admin.menu.notificationChannels', permission: 'settings.payment' },
+      // Feed 推荐设置：UI 骨架，与论坛设置同权限域（miniapp 运营配置）
+      { path: '/v2/settings/feed', title: 'Feed 推荐设置', icon: 'MagicStick', permission: 'forum.settings' },
+      // 功能开关总览：与论坛设置同权限域（forum.settings），11 个 0/1 开关接通用设置端点
+      { path: '/v2/settings/switches', title: '功能开关', icon: 'Switch', permission: 'forum.settings' },
+      // V109 协议/政策文档：与服务端 `/admin/agreements** → miniapp.agreements` 同键。
+      { path: '/v2/agreements', title: '协议政策管理', icon: 'Document', i18nKey: 'admin.menu.agreements', permission: 'miniapp.agreements' },
+      // V111 通知渠道配置：与服务端 `/admin/notification-channels** → miniapp.notifications` 同键。
+      { path: '/v2/notification-channels', title: '消息推送配置', icon: 'Bell', i18nKey: 'admin.menu.notificationChannels', permission: 'miniapp.notifications' },
+      // V126 运营推送：与消息推送配置同一权限域 miniapp.notifications。
+      { path: '/v2/push', title: '消息推送', icon: 'Promotion', permission: 'miniapp.notifications' },
       // 会话/登录是独立的顶层全屏路由（/v2/session，不在后台壳内），因此不进分组菜单；
       // 已登录的管理员从右上角头像菜单进入该页做身份查看与退出。
     ],

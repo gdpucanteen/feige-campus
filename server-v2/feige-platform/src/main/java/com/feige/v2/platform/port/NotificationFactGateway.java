@@ -1,5 +1,6 @@
 package com.feige.v2.platform.port;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,4 +32,12 @@ public interface NotificationFactGateway {
     List<NotificationFact> findBySourceEvent(String sourceEventId);
 
     void markDelivered(PublicId notificationId, String channel);
+
+    /**
+     * 运营推送频率限流（V126）：统计某收件人自 {@code since} 起已收到的运营推送条数。
+     * 判定口径 = {@code event_id} 以 {@link NotificationFact#ADMIN_PUSH_EVENT_PREFIX} 开头——
+     * V126 起所有运营推送的 sourceEventId 都是 "admin-push:&lt;taskId&gt;"，与业务事件
+     * （交易/社交）的 eventId 不撞前缀。
+     */
+    int countAdminPushesSince(PublicId recipientId, Instant since);
 }

@@ -75,11 +75,13 @@ public final class JooqSettlementRepository implements SettlementRepository {
     private static final Field<java.time.LocalDateTime> APPLIED_AT =
             field(name("settlement_record", "applied_at"), java.time.LocalDateTime.class);
     private static final Field<byte[]> OPERATOR_ID = field(name("settlement_record", "operator_id"), byte[].class);
+    private static final Field<String> FAILURE_REASON =
+            field(name("settlement_record", "failure_reason"), String.class);
     private static final Field<Long> VERSION = field(name("settlement_record", "version"), Long.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT, BUSINESS_EVENT_ID, KIND, UNIQUE_SUFFIX, AGGREGATE_TYPE,
             AGGREGATE_ID, PAYER_ACCOUNT_ID, PAYEE_ACCOUNT_ID, AMOUNT_MINOR, CURRENCY, STATE, OPERATOR_ID, TRACE_ID,
-            REQUESTED_AT, APPLIED_AT, VERSION};
+            REQUESTED_AT, APPLIED_AT, FAILURE_REASON, VERSION};
 
     private final DSLContext dsl;
     private final CursorCodec cursors;
@@ -213,6 +215,7 @@ public final class JooqSettlementRepository implements SettlementRepository {
                     .set(TRACE_ID, record.traceId())
                     .set(REQUESTED_AT, utc(record.requestedAt()))
                     .set(APPLIED_AT, utc(record.settledAt()))
+                    .set(FAILURE_REASON, record.failureReason())
                     .set(VERSION, record.version())
                     .execute();
         } catch (RuntimeException ex) {
@@ -232,6 +235,8 @@ public final class JooqSettlementRepository implements SettlementRepository {
         int affected = dsl.update(SETTLEMENT)
                 .set(STATE, record.state().name())
                 .set(APPLIED_AT, utc(record.settledAt()))
+                // 失败/驳回原因必须随状态一起落库：合同里的 reviewNote 与后台队列都读这一格。
+                .set(FAILURE_REASON, record.failureReason())
                 .set(VERSION, expectedVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(record.settlementId().uuid())))
                 .and(VERSION.eq(expectedVersion))
@@ -279,7 +284,7 @@ public final class JooqSettlementRepository implements SettlementRepository {
                 row.get(TRACE_ID),
                 requireInstant(row.get(REQUESTED_AT), "requested_at", "结算记录", settlementId),
                 instant(row.get(APPLIED_AT)),
-                null,
+                row.get(FAILURE_REASON),
                 requireColumn(row.get(VERSION), "version", "结算记录", settlementId));
     }
 

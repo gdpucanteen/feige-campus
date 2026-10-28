@@ -847,6 +847,15 @@ public record ErrandOrder(
         if (upholdUser && paymentState().refundable()) {
             Invariant.check(refundTicketId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                     "售后裁决支持用户必须登记退款工单，否则退款没有出口（ER-3）");
+            // 担保轴守卫（对照 SecondhandOrder 的 D-FA-011）：完成时骑手收益已经投递/入账，
+            // 担保户是**全校共用池**——再从池里全额退给买家会动到其他订单的托管资金，
+            // 同一笔钱变成"骑手已收 + 买家又退"。只有放款确实失败（钱还在担保户）
+            // 或尚未发起放款时才允许走本聚合的退款通道；已放款/在途的售后赔付必须走平台赔付。
+            Invariant.check(settlementState() == SettlementState.NOT_SETTLED
+                            || settlementState() == SettlementState.SETTLEMENT_FAILED,
+                    ErrorCode.SETTLEMENT_ALREADY_DONE,
+                    "骑手收益已放款或在途（settlement=" + settlementState()
+                            + "），售后支持用户不得再从担保池退款；请走平台赔付流程");
             return with(decision.to(), PaymentState.REFUND_REQUESTED, settlementState(), funds,
                     fulfillment.withDispute(resolved), riderId, actor.at(), refundTicketId);
         }

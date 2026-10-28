@@ -10,6 +10,15 @@
 
       <p class="v2-report-review__note">{{ t('admin.v2.reportReview.tenantNote') }}</p>
 
+      <el-alert
+        class="v2-report-review__alert"
+        type="info"
+        :closable="false"
+        show-icon
+        title="本队列只承载「维持折叠 / 误报解封」两种裁决"
+        description="删除内容请前往「内容审核」、禁言/拉黑请前往「用户管理」、停用骑手请前往「骑手列表」——这些动作有独立的权限域与审计口径，不在举报裁决契约内。"
+      />
+
       <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-report-review__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-report-review__phase v2-report-review__phase--error">
         <p>{{ list.errorText.value }}</p>
@@ -352,6 +361,9 @@ onMounted(() => {
   margin: 0 0 8px;
   color: #646a73;
   font-size: 12px;
+}
+.v2-report-review__alert {
+  margin-bottom: 12px;
 }
 .v2-report-review__phase {
   padding: 48px 0;

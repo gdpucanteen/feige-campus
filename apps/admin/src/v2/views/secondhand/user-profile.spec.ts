@@ -8,6 +8,9 @@ import Profile from './user-profile.vue'
 vi.mock('../../api/admin', () => ({
   getSecondhandUserProfile: vi.fn(),
   lookupSecondhandUserByPhone: vi.fn(),
+  // 视图在 Promise.allSettled 里并行拉信用合计（getUserRating），缺省导出会让 vitest
+  // 抛「No export」串进 allSettled 结果与页面文本断言；这里补齐空成功体。
+  getUserRating: vi.fn(),
 }))
 
 const mockAdminApi = vi.mocked(await import('../../api/admin'), true)
@@ -95,6 +98,7 @@ async function mountPage() {
 beforeEach(() => {
   vi.clearAllMocks()
   mockAdminApi.getSecondhandUserProfile.mockResolvedValue(profileView as never)
+  mockAdminApi.getUserRating.mockResolvedValue({ totalCount: 0, rate: 0 } as never)
 })
 
 describe('V2 secondhand user 360 profile', () => {

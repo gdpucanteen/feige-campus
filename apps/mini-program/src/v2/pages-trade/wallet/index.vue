@@ -379,7 +379,7 @@ onMounted(() => {
 .v2-wallet__topup { display: flex; align-items: center; gap: 16rpx; margin-top: 28rpx; }
 .v2-wallet__topup-input {
   flex: 1; height: 84rpx; padding: 0 28rpx;
-  background: var(--feige-surface-muted); border: 0; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted); border: 0; border-radius: var(--feige-radius-md);
   font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); box-sizing: border-box;
   &::placeholder { color: var(--feige-text-tertiary); }
 }

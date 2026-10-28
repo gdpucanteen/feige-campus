@@ -1,5 +1,7 @@
 <template>
   <div class="v2-dashboard">
+    <!-- 常规视图：包在 v-if 内，大屏模式下整体替换为深色块 -->
+    <template v-if="!screenMode">
     <el-card>
       <template #header>
         <div class="v2-dashboard__bar">
@@ -32,6 +34,9 @@
             @change="onCustomRangeChange"
           />
           <el-button :disabled="busy" @click="reload">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button @click="enterScreen">
+            {{ t('admin.v2.dashboard.screenMode') }}
+          </el-button>
         </div>
       </template>
 
@@ -192,6 +197,91 @@
         {{ t('admin.v2.dashboard.matrixFootnote') }}
       </p>
     </el-card>
+    </template>
+
+    <!-- 大屏模式：深色 DataV 风，整页替换；不新增路由，不依赖 html.dark -->
+    <template v-else-if="overview">
+      <div class="v2-dashboard__screen">
+        <div class="v2-dashboard__screen-header">
+          <span class="v2-dashboard__screen-title">{{ t('admin.v2.dashboard.screenTitle') }}</span>
+          <span class="v2-dashboard__screen-window">{{ windowCaption }}</span>
+          <span class="v2-dashboard__screen-clock">{{ clockText }}</span>
+          <span
+            class="v2-dashboard__screen-freshness"
+            :class="{ 'is-failed': refreshFailed }"
+          >{{ freshnessText }}</span>
+          <el-button size="small" @click="exitScreen">{{ t('admin.v2.dashboard.exitScreen') }}</el-button>
+        </div>
+
+        <div class="v2-dashboard__screen-kpis">
+          <div class="v2-dashboard__screen-kpi">
+            <span class="v2-dashboard__screen-kpi-label">{{ t('admin.v2.dashboard.cardGmv') }}</span>
+            <span class="v2-dashboard__screen-kpi-value">
+              {{ totals?.gmvAmountMinor === undefined ? '—' : formatMoneyMinor(totals.gmvAmountMinor, totals.currency) }}
+            </span>
+          </div>
+          <div class="v2-dashboard__screen-kpi">
+            <span class="v2-dashboard__screen-kpi-label">{{ t('admin.v2.dashboard.cardOrders') }}</span>
+            <span class="v2-dashboard__screen-kpi-value">{{ totals?.orderCount ?? '—' }}</span>
+          </div>
+          <div class="v2-dashboard__screen-kpi">
+            <span class="v2-dashboard__screen-kpi-label">{{ t('admin.v2.dashboard.cardActiveUsers') }}</span>
+            <span class="v2-dashboard__screen-kpi-value">{{ totals?.activeUserCount ?? '—' }}</span>
+          </div>
+          <div class="v2-dashboard__screen-kpi">
+            <span class="v2-dashboard__screen-kpi-label">{{ t('admin.v2.dashboard.kpiSecondhandOrders') }}</span>
+            <span class="v2-dashboard__screen-kpi-value">{{ windowSecondhandTotal }}</span>
+          </div>
+          <div class="v2-dashboard__screen-kpi">
+            <span class="v2-dashboard__screen-kpi-label">{{ t('admin.v2.dashboard.kpiErrandOrders') }}</span>
+            <span class="v2-dashboard__screen-kpi-value">{{ windowErrandTotal }}</span>
+          </div>
+        </div>
+
+        <div class="v2-dashboard__screen-main">
+          <div class="v2-dashboard__screen-panel v2-dashboard__screen-panel--main">
+            <span class="v2-dashboard__screen-panel-title">{{ t('admin.v2.dashboard.screenTrendOrderTitle') }}</span>
+            <div ref="screenOrderChartEl" class="v2-dashboard__screen-chart" />
+          </div>
+          <div class="v2-dashboard__screen-side">
+            <div class="v2-dashboard__screen-panel">
+              <span class="v2-dashboard__screen-panel-title">{{ t('admin.v2.dashboard.screenTrendActiveTitle') }}</span>
+              <div ref="screenActiveChartEl" class="v2-dashboard__screen-chart v2-dashboard__screen-chart--small" />
+            </div>
+            <div class="v2-dashboard__screen-panel">
+              <span class="v2-dashboard__screen-panel-title">{{ t('admin.v2.dashboard.screenBacklogTitle') }}</span>
+              <div ref="screenQueueChartEl" class="v2-dashboard__screen-chart v2-dashboard__screen-chart--small" />
+            </div>
+          </div>
+        </div>
+
+        <div class="v2-dashboard__screen-alerts">
+          <div class="v2-dashboard__screen-alert v2-dashboard__screen-alert--danger">
+            <span class="v2-dashboard__screen-alert-label">{{ t('admin.v2.dashboard.screenSlaAlert') }}</span>
+            <span class="v2-dashboard__screen-alert-value">{{ overview.queues?.overdueContentCount ?? '—' }}</span>
+          </div>
+          <div class="v2-dashboard__screen-alert">
+            <span class="v2-dashboard__screen-alert-label">{{ t('admin.v2.dashboard.screenBacklogTotal') }}</span>
+            <span class="v2-dashboard__screen-alert-value">{{ derivedValues.backlog }}</span>
+          </div>
+          <div class="v2-dashboard__screen-alert">
+            <span class="v2-dashboard__screen-alert-label">{{ t('admin.v2.dashboard.queueOpenFeedback') }}</span>
+            <span class="v2-dashboard__screen-alert-value">{{ overview.queues?.openFeedbackCount ?? '—' }}</span>
+          </div>
+          <div class="v2-dashboard__screen-alert v2-dashboard__screen-alert--gap">
+            <span class="v2-dashboard__screen-alert-label">{{ t('admin.v2.dashboard.screenRiderGap') }}</span>
+            <span class="v2-dashboard__screen-alert-value">—</span>
+          </div>
+          <div class="v2-dashboard__screen-alert v2-dashboard__screen-alert--gap">
+            <span class="v2-dashboard__screen-alert-label">{{ t('admin.v2.dashboard.screenErrorGap') }}</span>
+            <span class="v2-dashboard__screen-alert-value">—</span>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- 大屏首次进入、数据未到时的轻量占位 -->
+    <div v-else-if="screenMode && phase === 'loading'" class="v2-dashboard__phase">{{ t('admin.v2.common.loading') }}</div>
   </div>
 </template>
 
@@ -457,6 +547,37 @@ let trendChart: echarts.ECharts | null = null
 let orderChart: echarts.ECharts | null = null
 let queueChart: echarts.ECharts | null = null
 
+// ── 大屏模式（DataV 风）：不新增路由，screenMode 控制 v-if 切换 ──
+const screenMode = ref(false)
+const clockText = ref('')
+const refreshFailed = ref(false)
+const screenOrderChartEl = ref<HTMLDivElement | null>(null)
+const screenActiveChartEl = ref<HTMLDivElement | null>(null)
+const screenQueueChartEl = ref<HTMLDivElement | null>(null)
+let screenOrderChart: echarts.ECharts | null = null
+let screenActiveChart: echarts.ECharts | null = null
+let screenQueueChart: echarts.ECharts | null = null
+
+/** 大屏轮询：45s（落在 30~60s 区间），后台标签页暂停，切回立即刷一次。 */
+const POLL_INTERVAL_MS = 45_000
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let clockTimer: ReturnType<typeof setInterval> | null = null
+
+/** 窗口内跑腿/二手订单合计：series 扩展格是可选，缺省按 0；不新拉接口。 */
+const windowSecondhandTotal = computed(() => seriesPoints.value.reduce(
+  (sum, point) => sum + (point.secondhandOrderCount ?? 0), 0))
+const windowErrandTotal = computed(() => seriesPoints.value.reduce(
+  (sum, point) => sum + (point.errandOrderCount ?? 0), 0))
+
+const freshnessText = computed(() => {
+  const raw = overview.value?.generatedAt
+  if (!raw) return '—'
+  const time = formatRfc3339(raw)
+  return refreshFailed.value
+    ? t('admin.v2.dashboard.refreshFailed', { time })
+    : t('admin.v2.dashboard.dataFreshness', { time })
+})
+
 /**
  * 契约注明：series 按天序列是 UTC 日界，「没发生事实的日期由前端补零」。
  * 这里按窗口覆盖到的 UTC 自然日补全序列；缺日补全零，绝不把"没这个点"画成断线。
@@ -586,19 +707,197 @@ function renderQueueChart(): void {
 
 function renderCharts(): void {
   if (phase.value !== 'success' || !overview.value) return
-  renderTrendChart()
-  renderOrderChart()
-  renderQueueChart()
+  if (screenMode.value) {
+    renderScreenOrderChart()
+    renderScreenActiveChart()
+    renderScreenQueueChart()
+  } else {
+    renderTrendChart()
+    renderOrderChart()
+    renderQueueChart()
+  }
+}
+
+// ── 大屏深色图表（透明背景，落在 .v2-dashboard__screen 深蓝底上） ──
+
+const SCREEN_AXIS_COLOR = '#8aa4c8'
+const SCREEN_SPLIT_LINE = 'rgba(120,160,220,0.12)'
+const SCREEN_TOOLTIP = {
+  backgroundColor: 'rgba(13,27,42,0.95)',
+  borderColor: 'rgba(34,211,238,0.3)',
+  textStyle: { color: '#e2e8f0' },
+}
+
+function renderScreenOrderChart(): void {
+  const el = screenOrderChartEl.value
+  if (!el) return
+  screenOrderChart = ensureChart(el, screenOrderChart)
+  const points = seriesPoints.value
+  const errandLabel = t('admin.v2.dashboard.kpiErrandOrders')
+  const secondhandLabel = t('admin.v2.dashboard.kpiSecondhandOrders')
+  const gmvLabel = t('admin.v2.dashboard.chartOrderGmv')
+  const option: EChartsCoreOption = {
+    backgroundColor: 'transparent',
+    tooltip: { trigger: 'axis', ...SCREEN_TOOLTIP },
+    legend: { data: [errandLabel, secondhandLabel, gmvLabel], textStyle: { color: SCREEN_AXIS_COLOR }, bottom: 0 },
+    grid: { left: 48, right: 60, top: 24, bottom: 40 },
+    xAxis: {
+      type: 'category', data: points.map((point) => point.date),
+      axisLine: { lineStyle: { color: 'rgba(120,160,220,0.3)' } },
+      axisLabel: { color: SCREEN_AXIS_COLOR },
+    },
+    yAxis: [
+      { type: 'value', name: '单数', nameTextStyle: { color: SCREEN_AXIS_COLOR }, axisLabel: { color: SCREEN_AXIS_COLOR }, splitLine: { lineStyle: { color: SCREEN_SPLIT_LINE } } },
+      {
+        type: 'value', name: 'GMV(元)', nameTextStyle: { color: SCREEN_AXIS_COLOR },
+        axisLabel: { color: SCREEN_AXIS_COLOR, formatter: (value: number) => (value / 100).toFixed(0) },
+        splitLine: { show: false },
+      },
+    ],
+    series: [
+      { name: errandLabel, type: 'bar', stack: 'orders', itemStyle: { color: '#22d3ee' }, data: points.map((p) => p.errandOrderCount ?? 0) },
+      { name: secondhandLabel, type: 'bar', stack: 'orders', itemStyle: { color: '#f59e0b' }, data: points.map((p) => p.secondhandOrderCount ?? 0) },
+      {
+        name: gmvLabel, type: 'line', yAxisIndex: 1, smooth: true, showSymbol: points.length <= 32,
+        itemStyle: { color: '#a78bfa' }, lineStyle: { width: 2 },
+        data: points.map((p) => p.gmvAmountMinor),
+        tooltip: { valueFormatter: (value: unknown) => (typeof value === 'number' ? formatMoneyMinor(value, currency.value) : String(value ?? '—')) },
+      },
+    ],
+  }
+  screenOrderChart.setOption(option, true)
+}
+
+function renderScreenActiveChart(): void {
+  const el = screenActiveChartEl.value
+  if (!el) return
+  screenActiveChart = ensureChart(el, screenActiveChart)
+  const points = seriesPoints.value
+  const option: EChartsCoreOption = {
+    backgroundColor: 'transparent',
+    tooltip: { trigger: 'axis', ...SCREEN_TOOLTIP },
+    grid: { left: 40, right: 16, top: 16, bottom: 24 },
+    xAxis: {
+      type: 'category', data: points.map((p) => p.date),
+      axisLine: { lineStyle: { color: 'rgba(120,160,220,0.3)' } },
+      axisLabel: { color: SCREEN_AXIS_COLOR },
+    },
+    yAxis: { type: 'value', axisLabel: { color: SCREEN_AXIS_COLOR }, splitLine: { lineStyle: { color: SCREEN_SPLIT_LINE } } },
+    series: [{
+      name: t('admin.v2.dashboard.chartNewSession'), type: 'line', smooth: true, showSymbol: points.length <= 32,
+      itemStyle: { color: '#34d399' }, areaStyle: { color: 'rgba(52,211,153,0.18)' },
+      data: points.map((p) => p.newSessionCount),
+    }],
+  }
+  screenActiveChart.setOption(option, true)
+}
+
+function renderScreenQueueChart(): void {
+  const el = screenQueueChartEl.value
+  if (!el) return
+  const q = overview.value?.queues
+  if (!q) return
+  const data = [
+    { name: t('admin.v2.dashboard.queuePendingContent'), value: q.pendingContentCount ?? 0 },
+    { name: t('admin.v2.dashboard.queuePendingReport'), value: q.pendingReportCount ?? 0 },
+    { name: t('admin.v2.dashboard.queuePendingVerification'), value: q.pendingVerificationCount ?? 0 },
+    { name: t('admin.v2.dashboard.queueSecondhandReview'), value: q.pendingSecondhandReviewCount ?? 0 },
+    { name: t('admin.v2.dashboard.queueOpenFeedback'), value: q.openFeedbackCount ?? 0 },
+  ].filter((d) => d.value > 0)
+  if (data.length === 0) return
+  screenQueueChart = ensureChart(el, screenQueueChart)
+  const palette = ['#22d3ee', '#f59e0b', '#a78bfa', '#34d399', '#f87171']
+  const option: EChartsCoreOption = {
+    backgroundColor: 'transparent',
+    tooltip: { trigger: 'item', ...SCREEN_TOOLTIP },
+    legend: { bottom: 0, textStyle: { color: SCREEN_AXIS_COLOR } },
+    color: palette,
+    series: [{
+      type: 'pie', radius: ['40%', '66%'], label: { color: SCREEN_AXIS_COLOR, formatter: '{b} {c}' },
+      data,
+    }],
+  }
+  screenQueueChart.setOption(option, true)
 }
 
 function handleResize(): void {
   trendChart?.resize()
   orderChart?.resize()
   queueChart?.resize()
+  screenOrderChart?.resize()
+  screenActiveChart?.resize()
+  screenQueueChart?.resize()
 }
 
 // series 在数据到达/换窗后变化；flush: 'post' 保证图表容器已随 v-else-if 挂载
 watch(seriesPoints, () => renderCharts(), { flush: 'post' })
+// 大屏切换时容器整体重建，flush: 'post' 等 DOM 挂完再 init
+watch(screenMode, () => renderCharts(), { flush: 'post' })
+
+// ── 大屏轮询 / 时钟 / 可见性 ──
+
+function updateClock(): void {
+  clockText.value = new Date().toLocaleTimeString()
+}
+
+function startClock(): void {
+  stopClock()
+  updateClock()
+  clockTimer = setInterval(updateClock, 1000)
+}
+
+function stopClock(): void {
+  if (clockTimer !== null) {
+    clearInterval(clockTimer)
+    clockTimer = null
+  }
+}
+
+/** 静默刷新：轮询失败不白屏、不动 phase（保留旧数据），只翻转 refreshFailed 状态。 */
+async function silentReload(): Promise<void> {
+  const win = activeWindow.value
+  if (!win) return
+  try {
+    overview.value = await statsOverview({ from: win.from, to: win.to })
+    refreshFailed.value = false
+  } catch {
+    refreshFailed.value = true
+  }
+}
+
+function startPolling(): void {
+  stopPolling()
+  pollTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') void silentReload()
+  }, POLL_INTERVAL_MS)
+}
+
+function stopPolling(): void {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'visible' && screenMode.value) void silentReload()
+}
+
+function enterScreen(): void {
+  screenMode.value = true
+  refreshFailed.value = false
+  startPolling()
+  startClock()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+}
+
+function exitScreen(): void {
+  screenMode.value = false
+  stopPolling()
+  stopClock()
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  refreshFailed.value = false
+}
 
 // ── 待办队列：六个存量计数，点击直达对应队列页 ──
 
@@ -805,6 +1104,8 @@ defineExpose({
   reload, onPresetChange, onCustomRangeChange, disabledDate,
   RANGE_PRESETS, QUEUE_CARDS, COVERAGE_MATRIX, TOPN_NOTICE, MAX_RANGE_DAYS,
   coverageStateText,
+  screenMode, enterScreen, exitScreen, clockText, freshnessText, refreshFailed,
+  windowSecondhandTotal, windowErrandTotal, POLL_INTERVAL_MS,
 })
 
 onMounted(() => {
@@ -814,12 +1115,21 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)
+  stopPolling()
+  stopClock()
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   trendChart?.dispose()
   orderChart?.dispose()
   queueChart?.dispose()
+  screenOrderChart?.dispose()
+  screenActiveChart?.dispose()
+  screenQueueChart?.dispose()
   trendChart = null
   orderChart = null
   queueChart = null
+  screenOrderChart = null
+  screenActiveChart = null
+  screenQueueChart = null
 })
 </script>
 
@@ -989,5 +1299,147 @@ html.dark .v2-dashboard__queue-value {
 html.dark .v2-dashboard__queue {
   background: rgba(255, 255, 255, 0.03);
   border-color: rgba(255, 255, 255, 0.06);
+}
+
+/* ── 大屏模式：深色 DataV 风，不依赖 html.dark ── */
+.v2-dashboard__screen {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  min-height: calc(100vh - 120px);
+  background: radial-gradient(ellipse at top, #0d1b2a 0%, #0a1628 100%);
+  border: 1px solid rgba(34, 211, 238, 0.2);
+  border-radius: 8px;
+  color: #e2e8f0;
+}
+.v2-dashboard__screen-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.v2-dashboard__screen-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: #22d3ee;
+  letter-spacing: 1px;
+}
+.v2-dashboard__screen-window {
+  font-size: 12px;
+  color: #8aa4c8;
+}
+.v2-dashboard__screen-clock {
+  margin-left: auto;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+}
+.v2-dashboard__screen-freshness {
+  font-size: 12px;
+  color: #34d399;
+}
+.v2-dashboard__screen-freshness.is-failed {
+  color: #f87171;
+}
+.v2-dashboard__screen-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 16px;
+}
+.v2-dashboard__screen-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: rgba(13, 27, 42, 0.6);
+  border: 1px solid rgba(34, 211, 238, 0.15);
+  border-radius: 8px;
+}
+.v2-dashboard__screen-kpi-label {
+  font-size: 12px;
+  color: #8aa4c8;
+}
+.v2-dashboard__screen-kpi-value {
+  font-size: 36px;
+  font-weight: 700;
+  color: #22d3ee;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+.v2-dashboard__screen-main {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 16px;
+  flex: 1;
+  min-height: 360px;
+}
+.v2-dashboard__screen-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.v2-dashboard__screen-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: rgba(13, 27, 42, 0.6);
+  border: 1px solid rgba(34, 211, 238, 0.15);
+  border-radius: 8px;
+  flex: 1;
+}
+.v2-dashboard__screen-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #8aa4c8;
+}
+.v2-dashboard__screen-chart {
+  flex: 1;
+  width: 100%;
+  min-height: 280px;
+}
+.v2-dashboard__screen-chart--small {
+  min-height: 160px;
+}
+.v2-dashboard__screen-alerts {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 16px;
+}
+.v2-dashboard__screen-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  background: rgba(13, 27, 42, 0.6);
+  border: 1px solid rgba(34, 211, 238, 0.15);
+  border-radius: 8px;
+}
+.v2-dashboard__screen-alert--danger {
+  border-color: rgba(248, 113, 113, 0.5);
+}
+.v2-dashboard__screen-alert--gap {
+  border-style: dashed;
+  opacity: 0.7;
+}
+.v2-dashboard__screen-alert-label {
+  font-size: 12px;
+  color: #8aa4c8;
+}
+.v2-dashboard__screen-alert-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+.v2-dashboard__screen-alert--danger .v2-dashboard__screen-alert-value {
+  color: #f87171;
+}
+@media (max-width: 1200px) {
+  .v2-dashboard__screen-kpis { grid-template-columns: repeat(2, 1fr); }
+  .v2-dashboard__screen-main { grid-template-columns: 1fr; }
+  .v2-dashboard__screen-alerts { grid-template-columns: repeat(2, 1fr); }
 }
 </style>

@@ -5,6 +5,20 @@
         <div class="v2-audit__bar">
           <span class="v2-audit__title">{{ t('admin.v2.auditLogs.title') }}</span>
           <el-input v-model="actorId" class="v2-audit__actor" :placeholder="t('admin.v2.auditLogs.actorPlaceholder')" clearable />
+          <el-select
+            v-model="actionQuickPick"
+            class="v2-audit__action-pick"
+            placeholder="常用动作"
+            clearable
+            @change="onActionQuickPick"
+          >
+            <el-option
+              v-for="item in ACTION_QUICK_PICKS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
           <el-input v-model="actionFilter" class="v2-audit__action" :placeholder="t('admin.v2.auditLogs.actionPlaceholder')" clearable />
           <el-input v-model="timeFrom" class="v2-audit__time" :placeholder="t('admin.v2.auditLogs.fromPlaceholder')" clearable />
           <el-input v-model="timeTo" class="v2-audit__time" :placeholder="t('admin.v2.auditLogs.toPlaceholder')" clearable />
@@ -233,13 +247,42 @@ function exportGapNotice(resource: ExportResource): string {
 }
 
 const EXPORT_RESOURCES: readonly ExportResource[] = [
-  'CONTENTS', 'USERS', 'ORDERS', 'PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'RATINGS', 'FEEDBACK', 'AUDIT_LOGS',
+  'CONTENTS', 'USERS', 'ORDERS', 'PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'RATINGS', 'FEEDBACK', 'AUDIT_LOGS', 'WITHDRAWALS', 'OPERATIONAL_REPORTS',
 ]
 
 const actorId = ref('')
 /** 深链用（?actorId=，2026-10-24 用户档案/私信治理页跳入）。 */
 const route = useRoute()
 const actionFilter = ref('')
+/**
+ * 常用动作码快捷选择：仅用于把已知高频动作码一键填进 actionFilter（服务端精确匹配），
+ * 不作为唯一入口——冷门动作码仍走自由文本输入。取值来自各业务页实际落审计的 action 字符串。
+ */
+const ACTION_QUICK_PICKS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'REPORT_UPHELD', label: '举报维持（下架/折叠）' },
+  { value: 'REPORT_REJECTED', label: '举报驳回（误报解封）' },
+  { value: 'CONTENT_FOLD', label: '内容折叠' },
+  { value: 'CONTENT_DELETE', label: '内容删除' },
+  { value: 'CONTENT_RESTORE', label: '内容恢复' },
+  { value: 'CONTENT_TOP', label: '内容置顶' },
+  { value: 'ERRAND_RIDER_APPROVE', label: '骑手审批通过' },
+  { value: 'ERRAND_RIDER_SUSPEND', label: '骑手停用/解除' },
+  { value: 'ERRAND_RIDER_DENY', label: '骑手驳回' },
+  { value: 'ERRAND_RIDER_QUALIFY', label: '骑手资质调整' },
+  { value: 'ERRAND_PROFILE_VIEW', label: '跑腿档案查看' },
+  { value: 'ERRAND_SLA_TASK_CLOSE', label: '跑腿救援闭环' },
+  { value: 'ERRAND_RISK_APPEAL_RESOLVE', label: '跑腿风险申诉处置' },
+  { value: 'FORCE_REFUND', label: '强制退款' },
+  { value: 'RULE_ARBITRATION', label: '订单仲裁' },
+  { value: 'PUBLISH', label: '页面发布' },
+  { value: 'ROLLBACK', label: '页面回滚' },
+  { value: 'BAN_ACCOUNT', label: '账号封禁' },
+  { value: 'FORUM_SETTING_UPDATE', label: '论坛设置变更' },
+]
+const actionQuickPick = ref('')
+function onActionQuickPick(value: string): void {
+  actionFilter.value = value
+}
 const timeFrom = ref('')
 const timeTo = ref('')
 /** 结论筛选：取值域直接来自契约（APPLIED/DENIED/UNKNOWN），空字符串=不筛这个维度。 */
@@ -472,6 +515,9 @@ onMounted(() => {
 }
 .v2-audit__actor {
   width: 300px;
+}
+.v2-audit__action-pick {
+  width: 180px;
 }
 .v2-audit__action {
   width: 220px;

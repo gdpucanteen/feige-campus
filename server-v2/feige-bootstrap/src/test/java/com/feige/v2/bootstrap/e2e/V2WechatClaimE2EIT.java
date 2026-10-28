@@ -78,6 +78,12 @@ class V2WechatClaimE2EIT extends V2EndToEndFixture {
                     }
                     return phone;
                 }
+
+                @Override
+                public byte[] miniProgramQrCode(String page, String scene) {
+                    // 本 e2e 只覆盖登录认领链路，不触达小程序码生成；返回空占位满足接口契约。
+                    return new byte[0];
+                }
             };
         }
     }

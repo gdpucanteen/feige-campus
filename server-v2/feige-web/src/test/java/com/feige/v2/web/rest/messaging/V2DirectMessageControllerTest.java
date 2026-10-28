@@ -63,7 +63,7 @@ class V2DirectMessageControllerTest {
 
     private static DmConversationView conversation() {
         return new DmConversationView(V2MessagingEndpointHarness.CONVERSATION, V2MessagingEndpointHarness.PEER,
-                "同学-0198ab12", "在吗？", V2MessagingEndpointHarness.T1, 3L, true, false,
+                "同学-0198ab12", "在吗？", V2MessagingEndpointHarness.T1, 3L, true, false, false, false,
                 V2MessagingEndpointHarness.T0);
     }
 

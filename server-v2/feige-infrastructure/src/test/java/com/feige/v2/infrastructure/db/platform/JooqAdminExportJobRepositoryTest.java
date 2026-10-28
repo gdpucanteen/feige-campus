@@ -36,6 +36,7 @@ class JooqAdminExportJobRepositoryTest {
     private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<byte[]> REQUESTED_BY = field(name("requested_by"), byte[].class);
     private static final Field<String> SCOPE = field(name("scope"), String.class);
+    private static final Field<String> FORMAT = field(name("format"), String.class);
     private static final Field<byte[]> FILTER = field(name("filter_ciphertext"), byte[].class);
     private static final Field<Long> ROW_COUNT = field(name("row_count"), Long.class);
     private static final Field<String> MASKED_COLUMNS = field(name("masked_columns"), String.class);
@@ -48,7 +49,7 @@ class JooqAdminExportJobRepositoryTest {
     private static final Field<String> LEASE_TOKEN = field(name("lease_token"), String.class);
     private static final Field<String> ARTIFACT_KEY = field(name("artifact_key"), String.class);
 
-    private static final Field<?>[] ROW = {ID, TENANT_ID, REQUESTED_BY, SCOPE, FILTER, ROW_COUNT,
+    private static final Field<?>[] ROW = {ID, TENANT_ID, REQUESTED_BY, SCOPE, FORMAT, FILTER, ROW_COUNT,
             MASKED_COLUMNS, STATE, URL_EXPIRES_AT, CREATED_AT, FINISHED_AT, RUNNING_AT,
             LEASE_TOKEN, ARTIFACT_KEY};
 
@@ -77,7 +78,8 @@ class JooqAdminExportJobRepositoryTest {
 
     private Object[] row(ExportJob job) {
         return new Object[] {BYTES.apply(job.id().value()), job.tenantId(),
-                BYTES.apply(job.requestedBy().value()), job.scope(), (byte[]) null, job.rowCount(),
+                BYTES.apply(job.requestedBy().value()), job.scope(), job.format(), (byte[]) null,
+                job.rowCount(),
                 String.join(",", job.maskedColumns()), job.state(),
                 job.downloadUrlExpiresAt() == null ? null
                         : LocalDateTime.ofInstant(job.downloadUrlExpiresAt(), ZoneOffset.UTC),

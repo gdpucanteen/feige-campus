@@ -186,11 +186,12 @@ public class RiderApplicationService {
     }
 
     /**
-     * 骑手收益看板（P1）：今日 / 近 7 天 / 近 30 天三档的完结单量与收入合计。
+     * 骑手收益看板（P1）：今日 / 近 7 天 / 近 30 天 / 累计（lifetime）四档的完结单量与收入合计。
      * 口径 = 完结订单的 rider_income_minor 合计（结算事实）；未结算单计 0，不虚计未到账收益。
      * 本人视角（actor 即骑手），无档案行也回零值桶——新骑手首屏不报错。
      */
-    public record EarningsView(EarningsBucketView today, EarningsBucketView week, EarningsBucketView month) {
+    public record EarningsView(EarningsBucketView today, EarningsBucketView week, EarningsBucketView month,
+                                EarningsBucketView lifetime) {
     }
 
     public EarningsView myEarnings(ActiveTenant actor) {
@@ -200,7 +201,25 @@ public class RiderApplicationService {
         return new EarningsView(
                 bucketOf(actor, todayStart),
                 bucketOf(actor, now.minus(Duration.ofDays(7))),
-                bucketOf(actor, now.minus(Duration.ofDays(30))));
+                bucketOf(actor, now.minus(Duration.ofDays(30))),
+                // 累计桶：[纪元起, ∞) 的完结事实全量，与三档同一条 riderEarningsSince 口径，不另设聚合。
+                bucketOf(actor, Instant.EPOCH));
+    }
+
+    /**
+     * 管理端收益看板（尾项收口）：单个骑手的累计完结收入汇总，目标骑手由参数指定
+     * （不是 actor 本人）。口径与骑手本人看板同一条
+     * {@link ErrandOrderRepository#riderEarningsSince}（完结订单 rider_income_minor 合计，
+     * 未结算单计 0），时间下界为纪元——不另设聚合视图。目标必须有骑手档案（缺行 404，
+     * 与 approve/suspend 等管理动作同一事实源）。
+     */
+    public EarningsBucketView adminLifetimeEarnings(ActiveTenant admin, PublicId riderId) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(riderId, "riderId");
+        requireRiderProfile(admin.tenantId(), riderId);
+        ErrandOrderRepository.EarningsBucket bucket = orders.riderEarningsSince(admin.tenantId(), riderId,
+                Instant.EPOCH);
+        return new EarningsBucketView(bucket.completedCount(), bucket.incomeMinor());
     }
 
     private EarningsBucketView bucketOf(ActiveTenant actor, Instant from) {

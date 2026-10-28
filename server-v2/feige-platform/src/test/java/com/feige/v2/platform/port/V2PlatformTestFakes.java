@@ -1028,6 +1028,16 @@ public final class V2PlatformTestFakes {
             // 投递回执只影响展示，替身无需保留
         }
 
+        @Override
+        public int countAdminPushesSince(PublicId recipientId, java.time.Instant since) {
+            return (int) rows.values().stream()
+                    .filter(row -> row.recipientId().equals(recipientId))
+                    .filter(row -> row.createdAt() != null && !row.createdAt().isBefore(since))
+                    .filter(row -> row.sourceEventId() != null
+                            && row.sourceEventId().startsWith(NotificationFact.ADMIN_PUSH_EVENT_PREFIX))
+                    .count();
+        }
+
         public int size() {
             return rows.size();
         }

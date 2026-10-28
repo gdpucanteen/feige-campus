@@ -1207,6 +1207,31 @@ public final class CommerceFakes {
                     .toList(), ErrandOrder::orderId, cursor, pageSize);
         }
 
+        /** 与 jOOQ 侧同谓词：本校 +（PAID 无骑手 ∪ ACCEPTED/PICKED_UP/DELIVERED_AWAITING_CONFIRMATION）
+         *  + 关键词对取货点/物品描述做大小写不敏感包含匹配。 */
+        @Override
+        public synchronized CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor,
+                                                                      int pageSize) {
+            List<ErrandOrder> matched = store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> (order.orderState() == ErrandOrderState.PAID && order.riderId() == null)
+                            || order.orderState() == ErrandOrderState.ACCEPTED
+                            || order.orderState() == ErrandOrderState.PICKED_UP
+                            || order.orderState() == ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION)
+                    .filter(order -> {
+                        if (keyword == null || keyword.isBlank()) {
+                            return true;
+                        }
+                        String needle = keyword.toLowerCase();
+                        return (order.pickUpPoint() != null
+                                && order.pickUpPoint().toLowerCase().contains(needle))
+                                || (order.itemDescription() != null
+                                && order.itemDescription().toLowerCase().contains(needle));
+                    })
+                    .toList();
+            return page(matched, ErrandOrder::orderId, cursor, pageSize);
+        }
+
         /** 与 jOOQ 侧同谓词：租户 + 各筛选条件"给了才比"，按 ID 升序游标翻页。 */
         @Override
         public synchronized CursorPage<ErrandOrder> findAdminPage(long tenantId, AdminFilter filter,

@@ -147,7 +147,7 @@ async function unfollow(row: FollowedRow): Promise<void> {
     rows.value = rows.value.filter((item) => item.sellerId !== row.sellerId)
     Taro.showToast({ title: t('mini.secondhandV2.unfollowSuccess'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.unfollowSuccess')), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.failed-to-unfollow')), icon: 'none' })
   } finally {
     pendingId.value = ''
   }

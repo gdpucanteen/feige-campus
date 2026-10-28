@@ -211,7 +211,7 @@ load()
   &__points-row { display: flex; align-items: center; justify-content: space-between; }
   &__points-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__points-num { font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); }
-  &__level-badge { padding: 6rpx 18rpx; border-radius: 999rpx; background: #fef3c7; color: #92400e; font-weight: 700; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+  &__level-badge { padding: 6rpx 18rpx; border-radius: 999rpx; background: var(--feige-warning-bg); color: var(--feige-warning); font-weight: 700; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   &__progress { display: flex; flex-direction: column; gap: 8rpx; }
   &__progress-bar { height: 12rpx; border-radius: 999rpx; background: var(--feige-border); overflow: hidden; }
   &__progress-fill { height: 100%; background: var(--feige-cta); }

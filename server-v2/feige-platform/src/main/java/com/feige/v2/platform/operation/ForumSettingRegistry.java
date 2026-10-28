@@ -50,6 +50,43 @@ public final class ForumSettingRegistry {
     public static final String REACTION_PRIMARY_KIND = "reaction.primaryKind";
 
     /**
+     * Feed 推荐模式（int 档位，默认 1=ON）。之所以用 int 而非字符串枚举：admin 通用设置端点
+     * {@code PUT /admin/forum/settings} 的 overrides 契约只承载 Number（不改 openapi），
+     * 字符串枚举无法经该端点落库。语义档：0=OFF（纯时间线，关闭个性化叠加），
+     * 1=ON（时间线+个性化叠加位，默认），2=COLD_START（新账号无信号回退热门流）。
+     */
+    public static final String FEED_RECOMMEND_MODE = "feed.recommendMode";
+    public static final int FEED_RECOMMEND_MODE_OFF = 0;
+    public static final int FEED_RECOMMEND_MODE_ON = 1;
+    public static final int FEED_RECOMMEND_MODE_COLD_START = 2;
+
+    // ------------------------------------------------------------------ 功能总开关（2026-10-28 backlog 补齐）
+    // 全部 int 0/1、默认 1=开（不破坏既有行为）。0=管理员显式关闭该能力，对应命令路径在事务/落库
+    // 之前如实拒绝（非静默）。经装配层 Supplier/BooleanSupplier 每次请求热读，admin 保存即生效。
+    /** 注册开关：0=关闭新用户自注册（register 命令路径如实拒绝）。 */
+    public static final String IDENTITY_REGISTRATION_ENABLED = "identity.registrationEnabled";
+    /** 登录开关（停服维护）：0=拒绝所有登录并提示"系统维护中"（既有安全校验不绕过）。 */
+    public static final String IDENTITY_LOGIN_ENABLED = "identity.loginEnabled";
+    /** 发帖开关：0=关闭内容发布（publish/repost 命令路径如实拒绝）。 */
+    public static final String CONTENT_POSTING_ENABLED = "content.postingEnabled";
+    /** 评论开关：0=关闭评论/回复发表（区别于机审/冷却）。 */
+    public static final String SOCIAL_COMMENTING_ENABLED = "social.commentingEnabled";
+    /** 私信/IM 总开关：0=关闭会话发起与消息发送。 */
+    public static final String SOCIAL_DM_ENABLED = "social.dmEnabled";
+    /** 签到/积分开关：0=关闭每日签到（growth.signIn 命令路径如实拒绝）。 */
+    public static final String REWARD_CHECKIN_ENABLED = "reward.checkinEnabled";
+    /** 二手发布开关：0=关闭二手商品发布。 */
+    public static final String COMMERCE_SECONDHAND_PUBLISH_ENABLED = "commerce.secondhandPublishEnabled";
+    /** 二手下单开关：0=关闭二手下单（placeOrder 命令路径如实拒绝）。 */
+    public static final String COMMERCE_SECONDHAND_ORDER_ENABLED = "commerce.secondhandOrderEnabled";
+    /** 跑腿发布开关：0=关闭跑腿任务发布。 */
+    public static final String ERRAND_PUBLISH_ENABLED = "errand.publishEnabled";
+    /** 跑腿接单开关：0=关闭骑手接单（accept 命令路径如实拒绝）。 */
+    public static final String ERRAND_ACCEPT_ENABLED = "errand.acceptEnabled";
+    /** 提现开关（fail-closed）：0=拒绝提现申请，在冻结/落账之前拒绝，不冻结资金、不改账。 */
+    public static final String MONEY_WITHDRAWAL_ENABLED = "money.withdrawalEnabled";
+
+    /**
      * 表态档位值域（B7-2）：与 social 侧 {@code ReactionKind} 的公开计数档位同域。
      * platform 不反向依赖 social，这里登记镜像真源——两边增删档位必须同步改，否则
      * 管理端保存会在这里被 400 拦下（宁拦勿错）。
@@ -83,6 +120,31 @@ public final class ForumSettingRegistry {
                     "表态面板可见的档位（CSV，逗号分隔 ReactionKind 名）"),
             new Entry(REACTION_PRIMARY_KIND, "string", "LIKE", null, null, true,
                     "表态主按钮档位（tap = 此档，长按弹面板选其余档）"),
+            new Entry(FEED_RECOMMEND_MODE, "int", 1, 0, 2, true,
+                    "Feed 推荐模式（0=OFF 纯时间线；1=ON 个性化/时间线叠加，默认；"
+                            + "2=COLD_START 新账号无信号回退热门流）"),
+            new Entry(IDENTITY_REGISTRATION_ENABLED, "int", 1, 0, 1, false,
+                    "新用户自注册开关（1=允许，默认；0=关闭注册，注册请求如实拒绝）"),
+            new Entry(IDENTITY_LOGIN_ENABLED, "int", 1, 0, 1, false,
+                    "登录/停服维护开关（1=允许登录，默认；0=拒绝登录并提示系统维护中，安全校验不绕过）"),
+            new Entry(CONTENT_POSTING_ENABLED, "int", 1, 0, 1, false,
+                    "发帖开关（1=允许发布，默认；0=关闭发帖，发布/转发如实拒绝）"),
+            new Entry(SOCIAL_COMMENTING_ENABLED, "int", 1, 0, 1, false,
+                    "评论开关（1=允许评论/回复，默认；0=关闭评论，区别于机审与冷却）"),
+            new Entry(SOCIAL_DM_ENABLED, "int", 1, 0, 1, false,
+                    "私信/IM 开关（1=允许发起会话与发送消息，默认；0=关闭私信）"),
+            new Entry(REWARD_CHECKIN_ENABLED, "int", 1, 0, 1, false,
+                    "每日签到开关（1=允许签到，默认；0=关闭签到，签到请求如实拒绝）"),
+            new Entry(COMMERCE_SECONDHAND_PUBLISH_ENABLED, "int", 1, 0, 1, false,
+                    "二手发布开关（1=允许发布二手商品，默认；0=关闭二手发布）"),
+            new Entry(COMMERCE_SECONDHAND_ORDER_ENABLED, "int", 1, 0, 1, false,
+                    "二手下单开关（1=允许下单，默认；0=关闭二手下单）"),
+            new Entry(ERRAND_PUBLISH_ENABLED, "int", 1, 0, 1, false,
+                    "跑腿发布开关（1=允许发布跑腿任务，默认；0=关闭跑腿发布）"),
+            new Entry(ERRAND_ACCEPT_ENABLED, "int", 1, 0, 1, false,
+                    "跑腿接单开关（1=允许骑手接单，默认；0=关闭跑腿接单）"),
+            new Entry(MONEY_WITHDRAWAL_ENABLED, "int", 1, 0, 1, false,
+                    "提现开关（1=允许提现，默认；0=关闭提现，在冻结/落账前拒绝，不冻结资金、不改账）"),
             new Entry(CONTENT_DEFAULT_PAGE_SIZE, "int", 20, 1, 100, false, "feed/主页默认页大小"),
             new Entry(CONTENT_MAX_PAGE_SIZE, "int", 50, 10, 100, false, "单页硬上限（防绕过限流）"),
             new Entry(CONTENT_CACHE_TTL_MINUTES, "int", 5, 1, 60, false, "详情缓存 TTL（分钟）"),

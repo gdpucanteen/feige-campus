@@ -162,12 +162,17 @@ async function submitRuling(): Promise<void> {
   submitting.value = true
   rulingError.value = ''
   try {
-    await list.runAction(async () => {
+    // runAction 把异常收进返回值而不是抛出：不读 ok 就会把 409/403/网络失败当成裁决成功。
+    const outcome = await list.runAction(async () => {
       await ruleSecondhandDispute(current.value!.orderId, {
         judgement: rulingForm.value.judgement,
         reason: rulingForm.value.reason.trim(),
       })
     })
+    if (!outcome.ok) {
+      rulingError.value = describeActionFailure(outcome.cause)
+      return
+    }
     rulingVisible.value = false
     ElMessage.success(t('admin.v2.secondhandDisputes.ruledToast'))
     await list.reload()

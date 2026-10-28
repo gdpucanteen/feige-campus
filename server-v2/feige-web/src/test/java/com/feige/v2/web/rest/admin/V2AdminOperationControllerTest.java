@@ -187,7 +187,7 @@ class V2AdminOperationControllerTest {
     @Test
     @DisplayName("POST /exports：契约取值翻成读模型主体（USERS→user），回执带的是契约词而不是内部词表")
     void createsExportJob() throws Exception {
-        when(adminQueries.createExportJob(any(), any(), any(), any(), any())).thenReturn(new ExportJob(
+        when(adminQueries.createExportJob(any(), any(), any(), any(), any(), any())).thenReturn(new ExportJob(
                 PublicId.random(), V2AdminEndpointHarness.TENANT_A, V2AdminEndpointHarness.ADMIN, "USERS",
                 "resource=USERS format=CSV from=null to=null piiMode=MASKED", 12L, java.util.List.of("phone"),
                 ExportJob.STATE_PENDING, null, V2AdminEndpointHarness.T0, null));
@@ -203,7 +203,7 @@ class V2AdminOperationControllerTest {
 
         ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
-        verify(adminQueries).createExportJob(any(), subject.capture(), any(), summary.capture(), any());
+        verify(adminQueries).createExportJob(any(), subject.capture(), any(), summary.capture(), any(), any());
         // 这一句才是本轮的正文：以前这里往下传的是 "USERS"，读模型只认 "user"，于是按契约提交必 400
         assertThat(subject.getValue()).as("契约词表与读模型主体不是同一套，翻译只能发生在这一处")
                 .isEqualTo("user");
@@ -218,7 +218,7 @@ class V2AdminOperationControllerTest {
         Instant expiresAt = V2AdminEndpointHarness.T0.plus(java.time.Duration.ofMinutes(10));
         when(exportWorker.download(any(), any())).thenReturn(new AdminExportJobWorker.Download(
                 jobId, "USERS", ExportJob.STATE_DONE, 42L,
-                "https://objects.example/admin-exports/u.csv?X-Amz-Signature=abc", expiresAt, null));
+                "https://objects.example/admin-exports/u.csv?X-Amz-Signature=abc", expiresAt, null, "CSV"));
 
         mvc.perform(get("/api/v2/admin/exports/{jobId}", jobId.value())
                         .header("Authorization", "Bearer admin-token"))
@@ -256,7 +256,7 @@ class V2AdminOperationControllerTest {
     @DisplayName("POST /exports：九个契约取值全部有读规格——四个新主体也按网关主体名入任务并回 QUEUED")
     void exportResourcesAllHaveReadSpecs() throws Exception {
         for (String resource : java.util.List.of("PAYMENTS", "LEDGER", "VERIFICATIONS", "AUDIT_LOGS")) {
-            when(adminQueries.createExportJob(any(), any(), any(), any(), any())).thenReturn(new ExportJob(
+            when(adminQueries.createExportJob(any(), any(), any(), any(), any(), any())).thenReturn(new ExportJob(
                     PublicId.random(), V2AdminEndpointHarness.TENANT_A, V2AdminEndpointHarness.ADMIN, "subject",
                     "resource=" + resource + " format=CSV piiMode=MASKED", 3L, java.util.List.of("masked_col"),
                     ExportJob.STATE_PENDING, null, V2AdminEndpointHarness.T0, null));
@@ -271,7 +271,7 @@ class V2AdminOperationControllerTest {
         }
         ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
         verify(adminQueries, org.mockito.Mockito.times(4)).createExportJob(any(), subject.capture(), any(),
-                any(), any());
+                any(), any(), any());
         // 词表翻译只能发生在这一处：契约词 → 网关主体，任务落库后 worker 拿主体名直接重跑
         assertThat(subject.getAllValues()).containsExactly("payment", "ledger", "verification", "audit_log");
     }

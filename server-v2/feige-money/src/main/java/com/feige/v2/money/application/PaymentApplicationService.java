@@ -374,6 +374,8 @@ public class PaymentApplicationService {
             reject(recorded, "验签失败", now);
             throw ErrorCode.PAYMENT_CALLBACK_SIGNATURE_INVALID.of("渠道交易号 " + callback.channelTransactionId());
         }
+        // 验签结论回写收件箱：insert 时只能写 false，不补这一次，"已验签"在审计面上永远缺席。
+        inbox.markSignatureVerified(recorded.receiptId());
         PaymentOrder order = resolveCallbackOrder(callback, recorded, now);
         if (!Objects.equals(order.merchantId(), callback.merchantId())) {
             reject(recorded, "商户号不匹配:" + callback.merchantId(), now);

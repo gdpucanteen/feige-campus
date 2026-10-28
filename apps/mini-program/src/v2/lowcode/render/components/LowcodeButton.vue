@@ -35,6 +35,8 @@ const props = defineProps<{
   fontWeight?: string
   textColor?: string
   textAlign?: string
+  /** 节点 style.borderRadius 透传（rpx）：此前 pill 圆角写死 full，节点改圆角只作用于包裹层——按钮圆角假能力。 */
+  radius?: number
 }>()
 
 const emit = defineEmits<{
@@ -47,6 +49,7 @@ const overrideStyle = computed<CSSProperties>(() => {
   if (props.fontWeight) style.fontWeight = props.fontWeight
   if (props.textColor) style.color = props.textColor
   if (props.textAlign) style.textAlign = props.textAlign as CSSProperties['textAlign']
+  if (props.radius !== undefined && Number.isFinite(props.radius)) style.borderRadius = `${props.radius}rpx`
   return style
 })
 

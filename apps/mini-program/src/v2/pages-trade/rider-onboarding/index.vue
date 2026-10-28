@@ -29,8 +29,8 @@
 
       <!-- 已入驻（非驳回态）：档案 + 编辑；驳回态骑手隐藏档案卡、改走下方补件重提 -->
       <template v-if="profile && !eligibility?.deniedReason">
-        <!-- 收益看板（P1）：完结订单结算口径，未结算单计 0 -->
-        <view class="v2-rider__card">
+        <!-- 收益看板（P1）：完结订单结算口径，未结算单计 0；点进骑手收益页（明细/提现） -->
+        <view class="v2-rider__card feige-press" @tap="goRiderEarnings">
           <text class="v2-rider__section">{{ t('mini.errandEarnings.title') }}</text>
           <view class="v2-rider__row">
             <text class="v2-rider__meta">{{ t('mini.errandEarnings.today', { count: earnings?.today.completedCount ?? 0, yuan: earningsYuan(earnings?.today.incomeMinor ?? 0) }) }}</text>
@@ -780,6 +780,11 @@ onMounted(() => {
 const earnings = ref<ErrandRiderEarningsView | null>(null)
 function earningsYuan(minor: number): string {
   return (minor / 100).toFixed(2)
+}
+
+/** 收益看板卡 → 骑手收益页（明细/提现记录/可提现余额）。 */
+function goRiderEarnings(): void {
+  Taro.navigateTo({ url: '/v2/pages-trade/rider-earnings/index' }).catch(() => undefined)
 }
 </script>
 

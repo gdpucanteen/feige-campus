@@ -13,8 +13,8 @@ import com.feige.v2.kernel.pagination.CursorPage;
  */
 public interface DisputeQueueReadPort {
 
-    /** 平台视角：有仲裁行的订单分页（跨租户，仅管理员用）。 */
-    CursorPage<SecondhandOrder> pageWithArbitrations(String cursor, int limit);
+    /** 本校视角：有仲裁行的订单分页。租户谓词由调用方从可信身份上下文传入。 */
+    CursorPage<SecondhandOrder> pageWithArbitrations(long tenantId, String cursor, int limit);
 
     /** 单订单读取（裁决前加载完整聚合）。 */
     java.util.Optional<SecondhandOrder> findOrder(com.feige.v2.kernel.id.PublicId orderId);

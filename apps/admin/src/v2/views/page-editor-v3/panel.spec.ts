@@ -109,8 +109,8 @@ describe('propFieldDescriptors / defaultPropsFor', () => {
     expect(defaultPropsFor(manifestOf('divider'))).toEqual({})
   })
 
-  it('样式白名单派生：icon = 视觉四项 + left/top（自由定位是全组件通用能力）', () => {
-    expect(styleFieldKeys(manifestOf('icon')).sort()).toEqual(['color', 'left', 'margin', 'opacity', 'top'])
+  it('样式白名单派生：icon = 视觉三项 + 上下间距 + left/top（2026-10-28 起图标可独立设距前一行/后面空行）', () => {
+    expect(styleFieldKeys(manifestOf('icon')).sort()).toEqual(['color', 'left', 'margin', 'marginBottom', 'marginTop', 'opacity', 'top'])
   })
 
   it('字段描述透出：manifest 注记的描述进入描述符 desc 字段（属性面板悬浮提示）', () => {

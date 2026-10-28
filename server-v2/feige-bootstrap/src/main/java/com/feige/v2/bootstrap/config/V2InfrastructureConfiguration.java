@@ -233,11 +233,40 @@ public class V2InfrastructureConfiguration {
         return new JooqUnitOfWork(dsl);
     }
 
-    // ---------------------------------------------------------------- 限流兜底（rate_limit_bucket 表）
+    // ---------------------------------------------------------------- 限流令牌桶（Redis 热路径 / rate_limit_bucket 表兜底）
 
+    /**
+     * DB 令牌桶（{@code rate_limit_bucket} 表 CAS）：既作缺省热路径，也作 Redis 故障时的行为等价兜底。
+     * 它是经过 E2E 验证的审计事实落点（桶行会落库，见 V2RateLimitE2EIT），因此默认后端仍是它。
+     */
     @Bean
-    RateLimitStore rateLimitStore(DSLContext dsl) {
-        return new JooqRateLimitStore(dsl);
+    com.feige.v2.infrastructure.db.JooqRateLimitStore jooqRateLimitStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.JooqRateLimitStore(dsl);
+    }
+
+    /**
+     * Redis 热路径（{@code feige.v2.ratelimit.backend=redis}）：Lua 原子令牌桶，每请求少 1~2 次
+     * MySQL 往返。Redis 不可用时回落 {@link com.feige.v2.infrastructure.db.JooqRateLimitStore}
+     * （绝不 fail-open）。桶 key 与 DB 侧同形状，切换后端不换桶、不改档位语义。
+     */
+    @Bean
+    @org.springframework.context.annotation.Primary
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.ratelimit", name = "backend", havingValue = "redis")
+    RateLimitStore redisRateLimitStore(org.springframework.data.redis.core.StringRedisTemplate redis,
+                                       com.feige.v2.infrastructure.db.JooqRateLimitStore fallback) {
+        org.slf4j.LoggerFactory.getLogger(V2InfrastructureConfiguration.class)
+                .info("RateLimitStore 使用 Redis 热路径令牌桶（DB 桶兜底，故障时不 fail-open）");
+        return new com.feige.v2.infrastructure.ratelimit.RedisRateLimitStore(redis, fallback);
+    }
+
+    /** 缺省 / {@code backend=jooq}：直接用 DB 桶（行为与历史完全一致，E2E 断言桶行落库）。 */
+    @Bean
+    @org.springframework.context.annotation.Primary
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.ratelimit", name = "backend", havingValue = "jooq", matchIfMissing = true)
+    RateLimitStore rateLimitStore(com.feige.v2.infrastructure.db.JooqRateLimitStore jooq) {
+        return jooq;
     }
 
     /**

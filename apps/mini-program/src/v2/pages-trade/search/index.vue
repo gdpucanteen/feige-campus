@@ -14,7 +14,10 @@
           :placeholder="placeholder"
           confirm-type="search"
           @confirm="handleSearch"
+          @input="onQueryInput"
         />
+        <!-- 方向 B：输入即有值时出清空钮，点按复位空态（二手发现页同款 × 语系） -->
+        <text v-if="query" class="v2-search__clear" @tap.stop="clearQuery">×</text>
       </view>
       <button
         class="v2-search__go feige-press"
@@ -25,9 +28,12 @@
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <!-- 搜索域（F4 三维度）：内容 / 用户 / 闲置。
+    <!-- 搜索域（F4 三维度 + 跑腿）：内容 / 用户 / 闲置 / 跑腿。
          话题维度没有检索端点（契约只有 searchContents / searchUsers），
-         话题入口以「热门话题」序号列表承担，不摆一个点不动的假 tab。 -->
+         话题入口以「热门话题」序号列表承担，不摆一个点不动的假 tab。
+         跑腿维度：端点契约未落定（ERRAND_KEYWORD_SEARCH_READY=false），
+         未搜时浏览进行中跑腿单（listOpenErrandOrders 真实端点），
+         输入关键词搜索时如实标注「待接线」，不造假结果。 -->
     <view class="v2-search__scopes">
       <text
         class="v2-search__scope"
@@ -44,6 +50,11 @@
         :class="{ 'v2-search__scope--active': scope === 'goods' }"
         @tap="switchScope('goods')"
       >{{ t('mini.search.tabListings') }}</text>
+      <text
+        class="v2-search__scope"
+        :class="{ 'v2-search__scope--active': scope === 'errand' }"
+        @tap="switchScope('errand')"
+      >{{ t('mini.search.tabErrands') }}</text>
     </view>
 
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.search.searching') }}</text></view>
@@ -84,6 +95,21 @@
           >{{ word }}</text>
         </view>
       </view>
+      <!-- 近 7 天热搜词（项2）：端点契约未落定（HOT_SEARCH_WORDS_READY=false）时 hotWords 为空，
+           区块自然缺席——不编造热搜词；点击词即搜，与历史词同一行为。 -->
+      <view v-if="!searched && hotWords.length > 0" class="v2-search__hotwords">
+        <view class="v2-search__hotwords-head">
+          <text class="v2-search__hotwords-title">{{ t('mini.search.hotWordsTitle') }}</text>
+        </view>
+        <view class="v2-search__hotwords-chips">
+          <text
+            v-for="(word, i) in hotWords"
+            :key="word"
+            class="v2-search__chip v2-search__chip--hot feige-press"
+            @tap="searchFromHistory(word)"
+          ><text v-if="i < 3" class="v2-search__hotwords-rank">{{ i + 1 }}</text>{{ word }}</text>
+        </view>
+      </view>
     </view>
 
     <!-- 闲置商品结果：封面 + 标题 + 卖家 + 价格，点击进商品视图 -->
@@ -100,7 +126,7 @@
           <view class="feige-i feige-i-image-gray v2-search__goods-ph-icon" />
         </view>
         <view class="v2-search__goods-main">
-          <text class="v2-search__goods-title">{{ listing.title }}</text>
+          <text class="v2-search__goods-title"><text v-for="(seg, i) in highlightSegments(listing.title, lastQuery)" :key="i" :class="{ 'v2-search__hit': seg.hit }">{{ seg.text }}</text></text>
           <text class="v2-search__goods-seller">{{ listing.seller?.handle ?? t('mini.tpl.unknown-seller') }}</text>
         </view>
         <text class="v2-search__goods-price feige-price">¥{{ goodsPriceOf(listing) }}</text>
@@ -129,6 +155,38 @@
       <view v-else-if="!hasMore" class="feige-more feige-more--end">{{ t('mini.tpl.no-more-results') }}</view>
     </view>
 
+    <!-- 跑腿域结果（项1）：任务标题（物品描述/服务类型）+ 跑腿费 + 状态标签。
+         未搜时浏览进行中跑腿单（真实端点 listOpenErrandOrders）；
+         输入关键词搜索时端点未落定，如实渲染「待接线」提示，不造假结果。 -->
+    <view v-else-if="scope === 'errand'" class="v2-search__list">
+      <view v-if="errandPending" class="v2-search__errand-pending">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-bolt-indigo v2-search__empty-glyph" /></view>
+        <text class="feige-empty__title">{{ t('mini.search.errandPendingTitle') }}</text>
+        <text class="v2-search__empty-desc">{{ t('mini.search.errandPendingDesc') }}</text>
+      </view>
+      <template v-else>
+        <text class="v2-search__summary">{{ t('mini.tpl.total-2') }} {{ errandItems.length }} {{ t('mini.search.errandUnit') }}{{ hasMore ? t('mini.tpl.pull-up-for-more') : '' }}</text>
+        <view
+          v-for="order in errandItems"
+          :key="order.id"
+          class="v2-search__errand-row feige-press"
+          @tap="openErrandOrder(order.id)"
+        >
+          <view class="v2-search__errand-main">
+            <text class="v2-search__errand-title">{{ errandTitleOf(order) }}</text>
+            <text class="v2-search__errand-meta">{{ errandServiceLabel(order.serviceType) }} · {{ order.pickupLocation || '—' }} → {{ order.dropoffLocation || '—' }}</text>
+          </view>
+          <view class="v2-search__errand-side">
+            <text class="v2-search__errand-price feige-price">¥{{ errandPriceOf(order) }}</text>
+            <text class="v2-search__errand-state">{{ errandStateLabel(order.state) }}</text>
+          </view>
+        </view>
+        <view v-if="loadingMore" class="feige-more">{{ t('mini.tpl.loading-more') }}</view>
+        <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+        <view v-else-if="!hasMore && errandItems.length > 0" class="feige-more feige-more--end">{{ t('mini.tpl.no-more-results') }}</view>
+      </template>
+    </view>
+
     <view v-else class="v2-search__list">
       <text class="v2-search__summary">{{ t('mini.tpl.total-2') }} {{ items.length }} {{ t('mini.tpl.results-2') }}{{ hasMore ? t('mini.tpl.pull-up-for-more') : '' }}</text>
       <view
@@ -149,8 +207,8 @@
                作者本人会搜到自己未过审/已下架的帖子；与 feed/话题流同一枚工具 -->
           <text v-if="!isPublicContentState(item.state)" class="v2-search__state-tag">{{ contentStateLabel(item.state) }}</text>
         </view>
-        <text v-if="item.title" class="v2-search__title">{{ item.title }}</text>
-        <text class="v2-search__body">{{ bodyOf(item) }}</text>
+        <text v-if="item.title" class="v2-search__title"><text v-for="(seg, i) in highlightSegments(item.title, lastQuery)" :key="i" :class="{ 'v2-search__hit': seg.hit }">{{ seg.text }}</text></text>
+        <text class="v2-search__body"><text v-for="(seg, i) in highlightSegments(bodyOf(item), lastQuery)" :key="i" :class="{ 'v2-search__hit': seg.hit }">{{ seg.text }}</text></text>
         <!-- 话题 chips（话题系统 v1）：检索列表同 feed 口径，tap 进话题流 -->
         <view v-if="(item.topics?.length ?? 0) > 0" class="v2-search__card-topics" @tap.stop>
           <text
@@ -180,11 +238,12 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
-import { getMediaDownloadUrl, searchContents, searchUsers, topicsPager, type Content, type TopicSummary, type UserSummary } from '../../services/api/content'
-import { listListings } from '../../services/api/trade'
+import { getMediaDownloadUrl, searchContents, searchUsers, topicsPager, searchHotWords, type Content, type HotWordItem, type TopicSummary, type UserSummary } from '../../services/api/content'
+import { listListings, listOpenErrandOrders, searchErrandOrders, type ErrandOrder } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { errorTextOf, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../../pages/shared/content-status'
+import { highlightSegments } from '../../shared/search-highlight'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -213,9 +272,21 @@ const history = ref<string[]>(readHistory())
 // ---------- 热门话题（话题系统 v1 入口）：未搜索时展示，失败静默不打扰搜索 ----------
 const hotTopics = ref<TopicSummary[]>([])
 
+// ---------- 近 7 天热搜词（项2）：GET /search/hot，服务端行为日志倒序 TOP ----------
+const hotWords = ref<string[]>([])
+
+// ---------- 跑腿域（项1）：浏览进行中跑腿单 + 关键词搜索（GET /errand/orders/search） ----------
+const errandItems = ref<ErrandOrder[]>([])
+const errandCursor = ref<string | null>(null)
+/** 关键词搜索态（true 走 searchErrandOrders 翻页；false 走接单广场浏览翻页）。 */
+const errandIsSearch = ref(false)
+/** 关键词搜索端点异常/未接时的诚实提示态（兜底，正常不触发）。 */
+const errandPending = ref(false)
+
 /** 输入框提示按域区分：用户域搜的是昵称/handle，不是内容关键词（F4 搜索三维度）。 */
 const placeholder = computed(() => {
   if (scope.value === 'goods') return t('mini.tpl.search-secondhand-titles')
+  if (scope.value === 'errand') return t('mini.search.placeholderErrands')
   return scope.value === 'user' ? t('mini.tpl.search-by-nickname') : t('mini.tpl.search-content-keywords')
 })
 
@@ -223,9 +294,11 @@ const placeholder = computed(() => {
 const emptyTitle = computed(() => {
   if (!searched.value) {
     if (scope.value === 'goods') return t('mini.tpl.enter-keywords-to-search-listings')
+    if (scope.value === 'errand') return t('mini.search.enterKeywordsToSearchErrands')
     return scope.value === 'user' ? t('mini.tpl.enter-a-nickname-to-search-users') : t('mini.tpl.enter-keywords-to-search-content')
   }
   if (scope.value === 'goods') return t('mini.tpl.no-matching-listings-2')
+  if (scope.value === 'errand') return t('mini.tpl.no-matching-content')
   return scope.value === 'user' ? t('mini.tpl.no-matching-users') : t('mini.tpl.no-matching-content')
 })
 
@@ -235,6 +308,16 @@ async function loadHotTopics(): Promise<void> {
     hotTopics.value = first?.items ?? []
   } catch {
     // 话题未配置/接口异常：入口自然缺席，不给搜索页制造错误态
+  }
+}
+
+/** 近 7 天热搜词（项2）：失败静默，区块自然缺席（同热门话题口径）。 */
+async function loadHotWords(): Promise<void> {
+  try {
+    const words: HotWordItem[] = await searchHotWords({ limit: 10 })
+    hotWords.value = words.map((w) => w.keyword).filter((w) => typeof w === 'string' && w.trim())
+  } catch {
+    // 热搜词是增强入口：失败静默，不打扰搜索
   }
 }
 
@@ -276,6 +359,43 @@ function searchFromHistory(word: string): void {
   void handleSearch()
 }
 
+// ---------- 方向 B：输入防抖（300ms 边输边搜）+ 清空复位 ----------
+// 代际守卫 searchGeneration 保证连搜/切域时旧响应不回写，防抖安全。
+let queryDebounceTimer: ReturnType<typeof setTimeout> | undefined
+
+function onQueryInput(): void {
+  if (queryDebounceTimer) clearTimeout(queryDebounceTimer)
+  const keyword = query.value.trim()
+  if (!keyword) {
+    clearQuery()
+    return
+  }
+  queryDebounceTimer = setTimeout(() => void handleSearch(), 300)
+}
+
+/** 清空输入：复位空态（历史+热门话题重新出现），不写空关键词请求。 */
+function clearQuery(): void {
+  if (queryDebounceTimer) clearTimeout(queryDebounceTimer)
+  query.value = ''
+  searched.value = false
+  lastQuery.value = ''
+  state.value = 'empty'
+  items.value = []
+  goodsItems.value = []
+  userItems.value = []
+  errandItems.value = []
+  errandPending.value = false
+  errandIsSearch.value = false
+  nextCursor.value = null
+  goodsCursor.value = null
+  userCursor.value = null
+  errandCursor.value = null
+  hasMore.value = false
+  moreError.value = ''
+  // 清空后停在跑腿域时：回到浏览进行中单
+  if (scope.value === 'errand') void loadOpenErrands()
+}
+
 function bodyOf(item: Content): string {
   if (item.accessGranted === false) return studentVerifyGuideText()
   return item.excerpt || item.body || ''
@@ -308,6 +428,20 @@ async function handleSearch(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
   try {
+    if (scope.value === 'errand') {
+      // 跑腿域：GET /errand/orders/search?q=（可接单+进行中任务池模糊搜索）
+      errandPending.value = false
+      errandIsSearch.value = true
+      const page = await searchErrandOrders({ q: keyword, limit: 20 })
+      if (generation !== searchGeneration) return
+      errandItems.value = page.items
+      errandCursor.value = page.nextCursor
+      hasMore.value = page.hasMore && page.nextCursor !== null
+      searched.value = true
+      saveHistory(keyword)
+      state.value = page.items.length === 0 ? 'empty' : 'success'
+      return
+    }
     if (scope.value === 'goods') {
       // 闲置商品域：走商品标题子串搜索（与二手页同一契约端点）
       const page = await listListings({ keyword, limit: 20 })
@@ -352,8 +486,31 @@ async function handleSearch(): Promise<void> {
 
 async function loadMore(): Promise<void> {
   const keyword = lastQuery.value
-  if (!keyword || loadingMore.value) return
+  if (loadingMore.value) return
   const generation = searchGeneration
+  if (scope.value === 'errand') {
+    // 跑腿域翻页：搜索态用 searchErrandOrders({q,cursor})；浏览态用接单广场 open。
+    if (errandPending.value || !errandCursor.value) return
+    loadingMore.value = true
+    moreError.value = ''
+    try {
+      const page = errandIsSearch.value
+        ? await searchErrandOrders({ q: lastQuery.value, cursor: errandCursor.value, limit: 20 })
+        : await listOpenErrandOrders({ cursor: errandCursor.value, limit: 20 })
+      if (generation !== searchGeneration) return
+      const merged = new Map(errandItems.value.map((item) => [item.id, item]))
+      for (const item of page.items) merged.set(item.id, item)
+      errandItems.value = [...merged.values()]
+      errandCursor.value = page.nextCursor
+      hasMore.value = page.hasMore && page.nextCursor !== null
+    } catch (cause) {
+      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+    } finally {
+      loadingMore.value = false
+    }
+    return
+  }
+  if (!keyword) return
   if (scope.value === 'goods') {
     if (!goodsCursor.value) return
     loadingMore.value = true
@@ -415,7 +572,7 @@ async function loadMore(): Promise<void> {
 
 // ---------- 闲置商品域（对标闲鱼全局搜索搜商品）：复用商品标题搜索契约 ----------
 
-const scope = ref<'content' | 'goods' | 'user'>('content')
+const scope = ref<'content' | 'goods' | 'user' | 'errand'>('content')
 const goodsItems = ref<SecondhandListing[]>([])
 const goodsCursor = ref<string | null>(null)
 /** 封面直链缓存（mediaId → 短时效 URL），与商品页同一取链机制。 */
@@ -438,11 +595,13 @@ function goBack(): void {
   Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' }))
 }
 
-function switchScope(next: 'content' | 'goods' | 'user'): void {
+function switchScope(next: 'content' | 'goods' | 'user' | 'errand'): void {
   if (scope.value === next) return
   scope.value = next
   // 使在途的旧域响应失效：后到不得写进新域
   searchGeneration += 1
+  errandPending.value = false
+  errandIsSearch.value = false
   // 已有搜索词：切域即重搜；否则回到该域的初始态
   if (searched.value && lastQuery.value) {
     void handleSearch()
@@ -452,6 +611,8 @@ function switchScope(next: 'content' | 'goods' | 'user'): void {
     goodsItems.value = []
     userItems.value = []
     hasMore.value = false
+    // 跑腿域未搜索时：浏览进行中跑腿单（真实端点），而非空屏
+    if (next === 'errand') void loadOpenErrands()
   }
 }
 
@@ -485,18 +646,93 @@ function openListing(listingId: string): void {
   if (listingId) void Taro.navigateTo({ url: `/v2/pages-trade/secondhand-order/index?listingId=${listingId}` })
 }
 
+// ---------- 跑腿域（项1）：进行中单浏览 + 关键词搜索待接线 ----------
+
+/** 跑腿单标题：物品描述优先，否则服务类型词表，再不济给泛称。 */
+function errandTitleOf(order: ErrandOrder): string {
+  return order.itemDescription?.trim() || errandServiceLabel(order.serviceType) || t('mini.tpl.errand')
+}
+
+/** 跑腿费（long minor 分 → 元，整数省略小数），与 goodsPriceOf 同算法。 */
+function errandPriceOf(order: ErrandOrder): string {
+  const minor = order.rewardAmountMinor
+  const yuan = Math.floor(minor / 100)
+  const cents = minor % 100
+  return cents === 0 ? String(yuan) : `${yuan}.${String(cents).padStart(2, '0')}`
+}
+
+/** 跑腿状态词表：与 errand-order 详情页同一枚 i18n 枚举键，不造第二套翻译。 */
+function errandStateLabel(state: ErrandOrder['state']): string {
+  const map: Partial<Record<ErrandOrder['state'], string>> = {
+    UNPAID: t('mini.enums.data.awaiting-payment'),
+    PAID: t('mini.enums.data.awaiting-acceptance'),
+    ACCEPTED: t('mini.enums.data.accepted-2'),
+    PICKED_UP: t('mini.enums.data.picked-up'),
+    DELIVERED_AWAITING_CONFIRMATION: t('mini.enums.data.awaiting-receipt-confirmation'),
+    COMPLETED_MANUAL: t('mini.enums.data.rider-completed'),
+    COMPLETED_AUTO: t('mini.enums.data.auto-completed-by-system'),
+    COMPLETED_ADMIN: t('mini.enums.data.completed-by-admin'),
+    CANCELLED: t('mini.common.cancelled'),
+    DISPUTED: t('mini.enums.data.issue-in-progress'),
+    POST_COMPLETION_DISPUTE: t('mini.enums.data.after-sales-in-progress'),
+  }
+  return map[state] ?? state
+}
+
+/** 跑腿服务类型词表：与 errand-order 详情页同一枚 i18n 枚举键。 */
+function errandServiceLabel(serviceType: ErrandOrder['serviceType']): string {
+  const map: Partial<Record<NonNullable<ErrandOrder['serviceType']>, string>> = {
+    PICKUP_PACKAGE: t('mini.enums.data.parcel-pickup'),
+    DELIVER_PACKAGE: t('mini.enums.data.parcel-drop-off'),
+    BUY_ERRAND: t('mini.enums.data.purchase-on-behalf'),
+    QUEUE: t('mini.enums.data.queue-service'),
+    OTHER: t('mini.enums.data.other-errand'),
+  }
+  return (serviceType && map[serviceType]) || ''
+}
+
+function openErrandOrder(orderId: string): void {
+  if (orderId) void Taro.navigateTo({ url: `/v2/pages-trade/errand-order/index?orderId=${orderId}` })
+}
+
+/** 浏览进行中跑腿单（真实端点 listOpenErrandOrders，无关键词）。 */
+async function loadOpenErrands(): Promise<void> {
+  const generation = searchGeneration
+  state.value = 'loading'
+  errandPending.value = false
+  errandIsSearch.value = false
+  try {
+    const page = await listOpenErrandOrders({ limit: 20 })
+    if (generation !== searchGeneration) return
+    errandItems.value = page.items
+    errandCursor.value = page.nextCursor
+    hasMore.value = page.hasMore && page.nextCursor !== null
+    state.value = page.items.length === 0 ? 'empty' : 'success'
+  } catch (cause) {
+    if (generation !== searchGeneration) return
+    const info = describePageError(cause, t('mini.tpl.search-failed-try-again-later'))
+    errorText.value = info.text
+    errorKind.value = info.kind
+    state.value = 'error'
+  }
+}
+
 useReachBottom(() => void loadMore())
 
 defineExpose({
   state,
   errorText,
   query,
+  lastQuery,
   searched,
   items,
   history,
   hotTopics,
   clearHistory,
   handleSearch,
+  onQueryInput,
+  clearQuery,
+  highlightSegments,
   loadMore,
   hasMore,
   scope,
@@ -512,12 +748,25 @@ defineExpose({
   // 用户域（F4 三维度）：供用例断言"走的是 searchUsers 而不是 searchContents"
   userItems,
   openUser,
+  // 跑腿域（项1）：供用例断言浏览进行中单 / 关键词待接线
+  errandItems,
+  errandPending,
+  errandTitleOf,
+  errandPriceOf,
+  errandStateLabel,
+  errandServiceLabel,
+  openErrandOrder,
+  loadOpenErrands,
+  // 热搜词（项2）：供用例断言开关与渲染
+  hotWords,
+  loadHotWords,
   placeholder,
 })
 
 onMounted(() => {
   // 初始态即 empty：搜索页没有"自动加载全部"的语义
   void loadHotTopics()
+  void loadHotWords()
 })
 </script>
 
@@ -574,6 +823,36 @@ onMounted(() => {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   &__goods-price { flex-shrink: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); }
+  /* 跑腿结果行（项1）：标题+取送地 左，价格+状态 右，发丝线分隔 */
+  &__errand-row {
+    display: flex; align-items: center; gap: 18rpx;
+    padding: 22rpx 4rpx;
+    border-bottom: 1rpx solid var(--feige-hairline);
+    &:last-child { border-bottom: 0; }
+  }
+  &__errand-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
+  &__errand-title {
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  &__errand-meta {
+    font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  &__errand-side { flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6rpx; }
+  &__errand-price { font-size: calc(30rpx * var(--feige-font-scale, 1)); }
+  &__errand-state {
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+    padding: 2rpx 12rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted);
+  }
+  &__errand-pending { display: flex; flex-direction: column; align-items: center; gap: 12rpx; padding: 56rpx 0; text-align: center; }
+  /* 热搜词 chips（项2）：排行前三加序号 */
+  &__hotwords { padding: 8rpx 28rpx 40rpx; display: flex; flex-direction: column; gap: 14rpx; }
+  &__hotwords-head { display: flex; align-items: center; }
+  &__hotwords-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__hotwords-chips { display: flex; flex-wrap: wrap; gap: 16rpx; }
+  &__chip--hot { display: flex; align-items: center; gap: 8rpx; }
+  &__hotwords-rank { color: var(--feige-cta); font-weight: 700; font-size: calc(22rpx * var(--feige-font-scale, 1)); }
   &__bar {
     position: sticky; top: 0; z-index: 20;
     display: flex;
@@ -601,6 +880,17 @@ onMounted(() => {
   }
   &__glyph { width: 30rpx; height: 30rpx; }
   &__input { flex: 1; height: 76rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  /* 方向 B：输入框清空钮（与二手发现页 × 同语系） */
+  &__clear {
+    flex-shrink: 0;
+    width: 40rpx; height: 40rpx; line-height: 40rpx; text-align: center;
+    border-radius: 50%;
+    background: var(--feige-border);
+    color: var(--feige-text-tertiary);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+  }
+  /* 方向 B：命中高亮（品牌主色加粗，Threads/小红书同口径） */
+  &__hit { color: var(--feige-primary); font-weight: 700; }
   &__go {
     flex-shrink: 0;
     height: 76rpx;

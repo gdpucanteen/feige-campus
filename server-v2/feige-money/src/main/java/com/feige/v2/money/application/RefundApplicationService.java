@@ -104,6 +104,22 @@ public class RefundApplicationService {
     }
 
     /**
+     * 公开自助退款的受理面：钱必须落在**付款人本人的钱包**里。
+     *
+     * <p>只拦担保户不够：会员费落在全校共用的 {@code VIP_LIABILITY} 池（bizType=VIP，
+     * 科目既不是 PLATFORM_ESCROW 也不在 isEscrowBacked 名单里），任何用户都能从池里
+     * "退"自己的会员费，而会员权益没有撤销消费者——等于白拿会员再原路拿回钱，
+     * 出金来自其他人的会员款。AI/积分/打赏等业务同理会命中池化科目。
+     * 这里改成允许名单：只有 USER_WALLET 且 owner 等于付款人，才允许公开自助退；
+     * 其余一律走业务退款单（由业务状态机同步撤销权益/结算）。
+     */
+    private static boolean refundableByOwner(PaymentOrder order, LedgerAccount payee) {
+        return payee.type() == LedgerAccountType.USER_WALLET
+                && payee.ownerId() != null
+                && payee.ownerId().equals(order.userId());
+    }
+
+    /**
      * 发起退款命令。
      *
      * @param fundingAccountId 资金当前所在账户；为空时按支付订单的入账账户（担保户或钱包）退款
@@ -162,10 +178,11 @@ public class RefundApplicationService {
         // 这类退款必须走交易/仲裁退款端点（逐单状态机 + 工单），不能在公开支付单端点绕过。
         if (requireOwner) {
             LedgerAccount payeeAccount = ledger.account(order.payeeAccountId());
-            if (isEscrowBacked(order, payeeAccount.type())) {
+            if (!refundableByOwner(order, payeeAccount)) {
                 throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED.of(
-                        "订单 " + order.orderId() + " 是担保型支付（资金在平台担保户），公开退款不受理；"
-                                + "请走交易/仲裁退款流程");
+                        "订单 " + order.orderId() + " 的资金不在付款人本人钱包（科目 "
+                                + payeeAccount.type() + "），公开退款不受理；"
+                                + "请走对应业务的退款/仲裁流程");
             }
         }
 

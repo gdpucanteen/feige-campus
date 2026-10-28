@@ -170,6 +170,16 @@ public final class JooqCallbackInboxRepository implements CallbackInboxRepositor
         return affected == 1;
     }
 
+    @Override
+    public boolean markSignatureVerified(PublicId receiptId) {
+        Objects.requireNonNull(receiptId, "receiptId");
+        // 只写这一格：验签结论与业务判定是两条事实，后者由 decide 的 CAS 负责。
+        return dsl.update(INBOX)
+                .set(SIGNATURE_VERIFIED, true)
+                .where(ID.eq(UuidBytes.toBytes(receiptId.uuid())))
+                .execute() == 1;
+    }
+
     private Optional<CallbackInbox> fetchOne(org.jooq.Condition condition) {
         return dsl.select(COLUMNS).from(INBOX)
                 .where(condition)

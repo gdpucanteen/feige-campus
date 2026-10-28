@@ -34,6 +34,8 @@
             :end-placeholder="t('admin.v2.users.registeredTo')"
           />
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button type="primary" :loading="excel.busy.value" @click="excel.start('USERS')">导出 Excel（全量）</el-button>
+          <el-button plain @click="openExportDrawer">导出记录</el-button>
         </div>
       </template>
 
@@ -139,6 +141,29 @@
         </div>
       </template>
     </el-card>
+
+    <el-drawer v-model="exportDrawerVisible" title="导出记录" size="480px">
+      <el-table v-if="exportDrawerVisible" :data="excel.records.value" size="small">
+        <el-table-column label="资源" prop="resource" width="100" />
+        <el-table-column label="格式" width="70">
+          <template #default="{ row }">{{ row.format }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.state === 'SUCCEEDED' ? 'success' : row.state === 'FAILED' ? 'danger' : 'info'">
+              {{ row.state }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="行数" prop="rowCount" width="70" />
+        <el-table-column label="操作" width="80">
+          <template #default="{ row }">
+            <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">下载</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="excel.records.value.length === 0" description="暂无导出记录" :image-size="60" />
+    </el-drawer>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
       <p class="v2-users__dialog-fact">
@@ -532,7 +557,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { actOnUser, getAdminContent, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow, muteUser, unmuteUser, blacklistUser, unblacklistUser, getAdminUserDetail, listUserTimeline, listUserDmConversations, listUserDmMessages, type AdminTimelineItem, type AdminDmConversationView, type AdminDmMessageView, type AdminUserDetailView, getAdminUserGrowth } from '../../api/admin'
+import { actOnUser, getAdminContent, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow, muteUser, unmuteUser, blacklistUser, unblacklistUser, getAdminUserDetail, listUserTimeline, listUserDmConversations, listUserDmMessages, type AdminTimelineItem, type AdminDmConversationView, type AdminDmMessageView, type AdminUserDetailView, getAdminUserGrowth, getUserRating } from '../../api/admin'
 import type { AdminContentDetail } from '../../api/admin'
 import { me } from '../../api/auth'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
@@ -552,6 +577,7 @@ import {
 import type { TagType } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import { useExportJob } from '../shared/useExportJob'
 import { usePermissions } from '../../shared/permissions'
 import type { components } from '@api-schema'
 
@@ -650,15 +676,24 @@ const accountStatusFilter = ref<'' | 'ACTIVE' | 'DISABLED' | 'DELETED'>('')
 const registeredRange = ref<[string, string] | null>(null)
 
 /**
- * 注册范围 → RFC3339 查询串。起始日零点、截止日当日末尾（UTC），随 filter 快照发给服务端。
+ * 注册范围 → RFC3339 查询串。选择器给的是本地日历日，边界必须按本地时区换算成 UTC 再发，
+ * 否则东八区会把"10-01 当天"错成前一天 16:00 起算。
  */
 function registeredFromToQuery(): { registeredFrom?: string; registeredTo?: string } {
   if (!registeredRange.value || registeredRange.value.length !== 2) return {}
   const [from, to] = registeredRange.value
-  return {
-    registeredFrom: `${from}T00:00:00Z`,
-    registeredTo: `${to}T23:59:59Z`,
-  }
+  const start = new Date(`${from}T00:00:00`)
+  const end = new Date(`${to}T23:59:59.999`)
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return {}
+  return { registeredFrom: start.toISOString(), registeredTo: end.toISOString() }
+}
+
+/** 全量 Excel 异步导出（USERS）+ 导出记录抽屉。 */
+const excel = useExportJob()
+const exportDrawerVisible = ref(false)
+function openExportDrawer(): void {
+  exportDrawerVisible.value = true
+  void excel.refreshRecords()
 }
 
 /**
@@ -668,6 +703,15 @@ function registeredFromToQuery(): { registeredFrom?: string; registeredTo?: stri
  * 查询串不用改（Spring 默认忽略未登记查询串，现在发出去无害）。在那之前它们只在已加载行上筛，
  * localLabel 必须如实写全这三枚，别让管理员以为整库都筛过了。
  */
+/** RFC3339 → 浏览器本地日历日（YYYY-MM-DD）；无法解析时返回空串（不命中任何范围）。 */
+function localDayOf(value: string | undefined): string {
+  if (!value) return ''
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return ''
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`
+}
+
 const list = useCursorList<UserRow, { verification?: Schemas['VerificationStatus']; status?: string; registeredFrom?: string; registeredTo?: string }>({
   fetchPage: (query) => listAdminUsers(query),
   filter: () => ({
@@ -683,7 +727,9 @@ const list = useCursorList<UserRow, { verification?: Schemas['VerificationStatus
           || (row.phone ?? '').toLowerCase().includes(needle)
           || row.userId.toLowerCase().includes(needle)
         const byStatus = !filter.status || row.status === filter.status
-        const registeredDay = (row.registeredAt ?? '').slice(0, 10)
+        // 选择器给的是本地日历日，行上的 RFC3339 是 UTC：按 UTC 切片会在东八区把
+        // 本地 00:00–08:00 注册的行算成前一天（列表显示 10-01、筛选却按 09-30 比）。
+        const registeredDay = localDayOf(row.registeredAt)
         const byRange = (!filter.registeredFrom || registeredDay >= filter.registeredFrom.slice(0, 10))
           && (!filter.registeredTo || registeredDay <= filter.registeredTo.slice(0, 10))
         return byKeyword && byStatus && byRange
@@ -873,28 +919,31 @@ const growthData = ref<Schemas['AdminUserGrowth'] | null>(null)
 const growthLoading = ref(false)
 const growthError = ref('')
 
-/**
- * 好评率投影（TODO(backend)）：AdminUserGrowth 契约正在把 creditScore/creditTier 换成
- * 好评率聚合（对齐 V2UserRatingController.RatingView：positiveCount/totalCount/rate）。
- * 生成契约未更新前做防御性读取，无评价（totalCount 缺席或 0）显示"暂无评价"，不把 0% 当事实。
- */
+/** 好评率来自用户域聚合（V115）：AdminUserGrowth 本身只有积分/等级/签到三格。 */
+const growthRating = ref<Schemas['UserRating'] | null>(null)
 const growthRatingText = computed(() => {
-  const data = growthData.value as Record<string, unknown> | null
-  if (!data) return '—'
-  const total = typeof data.totalCount === 'number' ? data.totalCount : 0
-  if (total <= 0) return t('admin.v2.growth.noRating')
-  const rate = typeof data.rate === 'number' ? Math.round(data.rate) : 0
-  return t('admin.v2.growth.ratingValue', { rate, n: total })
+  if (!growthData.value) return '—'
+  const rating = growthRating.value
+  // 取不到就如实显示"未下发"，不能把"没有这格数据"说成"该用户没有好评"。
+  if (!rating) return '—'
+  if (rating.totalCount <= 0) return t('admin.v2.growth.noRating')
+  return t('admin.v2.growth.ratingValue', { rate: Math.round(rating.rate * 100), n: rating.totalCount })
 })
 
 async function openGrowth(row: UserRow): Promise<void> {
   growthTarget.value = row
   growthData.value = null
+  growthRating.value = null
   growthError.value = ''
   growthVisible.value = true
   growthLoading.value = true
   try {
-    growthData.value = await getAdminUserGrowth(row.userId)
+    const [growth, rating] = await Promise.all([
+      getAdminUserGrowth(row.userId),
+      getUserRating(row.userId).catch(() => null),
+    ])
+    growthData.value = growth
+    growthRating.value = rating
   } catch (cause) {
     growthError.value = describeActionFailure(cause)
   } finally {
@@ -1286,6 +1335,8 @@ async function confirmRoleAssign(): Promise<void> {
     await assignAccountRole(target.userId, { roleId: roleAssignPick.value === '' ? null : roleAssignPick.value })
     ElMessage.success(t('admin.v2.security.rbac.assignSuccess'))
     roleAssignVisible.value = false
+    // 角色列是列表投影：不重拉会让管理员看到旧角色，误以为没生效而重复提交。
+    await list.reload()
   } catch (cause) {
     // 403 防提权 / 404 角色不属于目标学校：原样透出。
     ElMessage.error(describeActionFailure(cause))

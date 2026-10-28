@@ -82,6 +82,7 @@ export const commonStubs: Record<string, Component> = {
   ElCol: defineComponent({ template: '<div class="el-col"><slot /></div>' }),
   ElEmpty: defineComponent({ props: ['description'], template: '<div class="el-empty" />' }),
   ElDialog: defineComponent({ props: ['modelValue'], template: '<div class="el-dialog" v-if="modelValue"><slot /></div>' }),
+  ElDrawer: defineComponent({ props: ['modelValue'], template: '<div class="el-drawer" v-if="modelValue"><slot /></div>' }),
   ElForm: defineComponent({ template: '<div class="el-form"><slot /></div>' }),
   ElFormItem: defineComponent({ template: '<div class="el-form-item"><slot /></div>' }),
   ElImage: defineComponent({ template: '<img />' }),

@@ -68,7 +68,8 @@ class DirectMessageApplicationServiceTenantGateTest {
                 () -> new SocialOperationSettings(20, 10, 5, Duration.ofMinutes(2), Duration.ofDays(90), 50, 20),
                 time, mock(ProfilePrivacyApplicationService.class), mock(UserBlockApplicationService.class),
                 mock(UserRestrictApplicationService.class),
-                mock(com.feige.v2.social.port.FollowRepository.class), unitOfWork);
+                mock(com.feige.v2.social.port.FollowRepository.class),
+                mock(com.feige.v2.social.port.ConversationParticipantPrefRepository.class), unitOfWork);
         when(unitOfWork.inTransaction(any())).thenAnswer(invocation ->
                 invocation.getArgument(0, java.util.function.Supplier.class).get());
 

@@ -94,6 +94,7 @@
             class="v2-dm-list__item feige-press"
             :class="{ 'v2-dm-list__item--unread': conversation.unreadCount > 0 }"
             @tap="openChat(conversation.id)"
+            @longpress="openConversationActions(conversation)"
           >
             <view class="feige-avatar feige-avatar--lg">
               <text>{{ initialOf(conversation) }}</text>
@@ -105,6 +106,13 @@
                   <!-- 商品咨询标记（IM 打磨 2026-10-24）：二手咨询会话按商品聚合，行内钉一枚标签 -->
                   <view v-if="conversation.listingId" class="v2-dm-list__listing-tag">
                     <text>{{ t('mini.chat.listingTag') }}</text>
+                  </view>
+                  <!-- V125：置顶/免打扰行内标记 -->
+                  <view v-if="conversation.pinned" class="v2-dm-list__pref-tag v2-dm-list__pref-tag--pin">
+                    <text>{{ t('mini.dmList.pinned') }}</text>
+                  </view>
+                  <view v-if="conversation.muted" class="v2-dm-list__pref-tag v2-dm-list__pref-tag--mute">
+                    <text>{{ t('mini.dmList.muted') }}</text>
                   </view>
                 </view>
                 <text class="v2-dm-list__time">{{ relativeTimeCn(conversation.lastMessageAt) }}</text>
@@ -168,8 +176,12 @@ import {
   getDmUnreadSummary,
   hideDmRequest,
   listDmConversationsPager,
+  muteDmConversation,
+  pinDmConversation,
   searchUsers,
   unhideDmRequest,
+  unmuteDmConversation,
+  unpinDmConversation,
 } from '../../services/api/content'
 import type { DmConversation, UserSummary } from '../../services/api/content'
 import { errorTextOf, relativeTimeCn, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
@@ -320,6 +332,31 @@ async function unhideRequest(conversationId: string): Promise<void> {
   }
 }
 
+// ── V125：长按会话行 → 置顶/取消置顶 + 免打扰/取消免打扰（微信/QQ 同型动作面板） ──
+function openConversationActions(conversation: DmConversation): void {
+  if (activeScope.value !== 'dm') return
+  const items: string[] = []
+  items.push(conversation.pinned ? t('mini.dmList.unpin') : t('mini.dmList.pin'))
+  items.push(conversation.muted ? t('mini.dmList.unmute') : t('mini.dmList.mute'))
+  Taro.showActionSheet({
+    itemList: items,
+    success: async (res) => {
+      try {
+        if (res.tapIndex === 0) {
+          if (conversation.pinned) await unpinDmConversation(conversation.id)
+          else await pinDmConversation(conversation.id)
+        } else if (res.tapIndex === 1) {
+          if (conversation.muted) await unmuteDmConversation(conversation.id)
+          else await muteDmConversation(conversation.id)
+        }
+        void load({ silent: true })
+      } catch (cause) {
+        Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToTogglePref')), icon: 'none' })
+      }
+    },
+  })
+}
+
 let pager: ReturnType<typeof listDmConversationsPager> | null = null
 
 function initialOf(conversation: DmConversation): string {
@@ -355,7 +392,9 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     .catch(() => { pendingRequests.value = 0 })
   // 代际守卫（fullaudit-20261006 D-FA-082）：整页刷新使在途 loadMore 的旧 pager 作废，
   // 其旧游标页回来时不得拼进刷新后的新列表（重复/错序）。
-  listGeneration += 1
+  // 同一个代数也守住并发的 load()：关键词搜索与切 scope 都会发整页请求，先发后到的旧结果
+  // 不许覆盖当前页签/当前关键词的结果（游标也来自旧查询）。
+  const generation = ++listGeneration
   // 服务端会话搜索（R-6b）：昵称包含匹配走 SQL（不再只过滤已加载页）；与本地过滤叠加
   const serverQuery = activeScope.value === 'dm' ? keyword.value.trim() : ''
   pager = listDmConversationsPager({
@@ -365,10 +404,12 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   })
   try {
     const page = await pager.next()
+    if (generation !== listGeneration) return
     conversations.value = page?.items ?? []
     hasMore.value = page?.hasMore ?? false
     state.value = conversations.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
+    if (generation !== listGeneration) return
     if (!silent) {
       const info = describePageError(cause, t('mini.dmList.failedToLoad'))
       errorText.value = info.text
@@ -576,6 +617,15 @@ useReachBottom(() => {
     background: var(--feige-surface-muted);
     font-size: calc(19rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
+  }
+  /* V125：置顶/免打扰行内小标签（与 listing-tag 同尺寸，不抢昵称宽度） */
+  &__pref-tag {
+    flex-shrink: 0;
+    padding: 2rpx 10rpx;
+    border-radius: 8rpx;
+    font-size: calc(19rpx * var(--feige-font-scale, 1));
+    &--pin { background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
+    &--mute { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
   }
   /* 搜人开聊（R-6b）：结果区标题/空态/发起 CTA */
   &__people {

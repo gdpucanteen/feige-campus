@@ -161,6 +161,8 @@ public class AccountRecoveryService {
         List<AccountSecurityQuestion> rows = validatedEnrollment(actor.actorId(), cmd.answers(), now);
         unitOfWork.inTransaction(() -> {
             securityQuestions.replaceAll(actor.actorId(), rows);
+            // 口令已证明正确：与登录成功同口径清失败预算（见 SessionAuthService#changePassword）。
+            loginStates.resetOnSuccess(actor.actorId());
             return null;
         });
         String keys = String.join(",", rows.stream().map(AccountSecurityQuestion::questionKey).toList());

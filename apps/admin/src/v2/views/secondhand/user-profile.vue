@@ -172,7 +172,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getSecondhandUserProfile, lookupSecondhandUserByPhone } from '@/v2/api/admin'
+import { getSecondhandUserProfile, getUserRating, lookupSecondhandUserByPhone } from '@/v2/api/admin'
 import type { SecondhandUserProfile } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
 import {
@@ -186,18 +186,19 @@ import {
 const { t } = useI18n()
 
 /**
- * 好评率投影（TODO(backend)）：SecondhandUserProfile.credit（信用分）随 user_credit 表下线，
- * 契约正在换成好评率聚合（对齐 RatingView：positiveCount/totalCount/rate）。生成契约未更新前做防御性读取：
- * 无评价显示"暂无评价"。
+ * 好评率来自 V115 的用户域聚合（GET /users/{id}/rating）：档案里的 credit 是已下线的信用分，
+ * ratings 是逐条明细，都不含好评率合计；取不到合计时显示"—"，不把缺数据说成"暂无评价"。
  */
+const rating = ref<Awaited<ReturnType<typeof getUserRating>> | null>(null)
+
 const ratingText = computed(() => {
-  const raw = profile.value as unknown as { credit?: Record<string, unknown>; rating?: Record<string, unknown> } | null
-  const source = raw?.rating ?? raw?.credit
-  if (!source) return t('admin.v2.growth.noRating')
-  const total = typeof source.totalCount === 'number' ? source.totalCount : 0
-  if (total <= 0) return t('admin.v2.growth.noRating')
-  const rate = typeof source.rate === 'number' ? Math.round(source.rate) : 0
-  return t('admin.v2.growth.ratingValue', { rate, n: total })
+  if (!profile.value) return '—'
+  if (!rating.value) return '—'
+  if (rating.value.totalCount <= 0) return t('admin.v2.growth.noRating')
+  return t('admin.v2.growth.ratingValue', {
+    rate: Math.round(rating.value.rate * 100),
+    n: rating.value.totalCount,
+  })
 })
 
 /**
@@ -256,7 +257,13 @@ async function load(): Promise<void> {
   phase.value = 'loading'
   errorText.value = ''
   try {
-    profile.value = await getSecondhandUserProfile(userId.value.trim(), reason.value.trim())
+    const [profileResult, ratingResult] = await Promise.allSettled([
+      getSecondhandUserProfile(userId.value.trim(), reason.value.trim()),
+      getUserRating(userId.value.trim()),
+    ])
+    if (profileResult.status !== 'fulfilled') throw profileResult.reason
+    profile.value = profileResult.value
+    rating.value = ratingResult.status === 'fulfilled' ? ratingResult.value : null
     phase.value = 'ready'
   } catch (cause) {
     phase.value = 'error'

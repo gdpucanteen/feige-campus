@@ -107,6 +107,9 @@ export const TRADE_PATHS = {
   categories: '/api/v2/secondhand/categories',
   conditions: '/api/v2/secondhand/conditions',
   listingWant: (id: string) => `/api/v2/secondhand/listings/${id}/want`,
+  // 商品举报（POST /secondhand/listings/{id}/reports）：受理/重复去重/阈值折叠全在举报领域，
+  // 可见性闸与收藏夹 LISTING 条目同一事实源；写动作幂等键由 apiClient 自动生成。
+  listingReport: (id: string) => `/api/v2/secondhand/listings/${id}/reports`,
   listingComments: (id: string) => `/api/v2/secondhand/listings/${id}/comments`,
   listingComment: (id: string) => `/api/v2/secondhand/listing-comments/${id}`,
   sellerSummary: (id: string) => `/api/v2/secondhand/sellers/${id}/summary`,
@@ -134,6 +137,7 @@ export const TRADE_PATHS = {
   errandRatingSummary: (accountId: string) => `/api/v2/errand/riders/${accountId}/rating-summary`,
   errandOrderPay: (id: string) => `/api/v2/errand/orders/${id}/pay`,
   errandOpenOrders: '/api/v2/errand/orders/open',
+  errandSearch: '/api/v2/errand/orders/search',
   errandAccept: (id: string) => `/api/v2/errand/orders/${id}/accept`,
   errandRelease: (id: string) => `/api/v2/errand/orders/${id}/release`,
   errandLocation: (id: string) => `/api/v2/errand/orders/${id}/location`,
@@ -405,6 +409,14 @@ export function unwantListing(listingId: string, options?: RequestOptions): Prom
   return apiClient.del<SecondhandWantState>(TRADE_PATHS.listingWant(listingId), { skipRetry: true, ...options })
 }
 
+/**
+ * 举报商品（POST /secondhand/listings/{id}/reports，契约 ReportCreateRequest/ReportReceipt）：
+ * 与帖子/评论举报同表理由词表；已下架/跨校/不存在的商品服务端 404，弱网重试由幂等键去重。
+ */
+export function reportListing(listingId: string, body: Schemas['ReportCreateRequest'], options?: RequestOptions): Promise<Schemas['ReportReceipt']> {
+  return apiClient.post<Schemas['ReportReceipt']>(TRADE_PATHS.listingReport(listingId), body, options)
+}
+
 /** 商品留言列表（时间倒序游标分页）。 */
 export function listListingComments(listingId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListingComment>> {
   return apiClient.page<SecondhandListingComment>(TRADE_PATHS.listingComments(listingId), query as QueryParams)
@@ -451,6 +463,14 @@ export function listOpenErrandOrders(query: { cursor?: string; limit?: number } 
 
 export function openErrandOrdersPager(query: { cursor?: string; limit?: number } = {}): CursorPager<ErrandOrder> {
   return apiClient.pager<ErrandOrder>(TRADE_PATHS.errandOpenOrders, query as QueryParams)
+}
+
+/**
+ * 跑腿任务关键词搜索（GET /errand/orders/search?q=）：本校"可接单+进行中"任务池的模糊搜索，
+ * q 对取货点与物品描述做大小写不敏感 LIKE；游标分页，视图同接单广场（不含联系字段）。
+ */
+export function searchErrandOrders(query: { q: string; cursor?: string; limit?: number }): Promise<CursorPage<ErrandOrder>> {
+  return apiClient.page<ErrandOrder>(TRADE_PATHS.errandSearch, query as QueryParams)
 }
 
 /**

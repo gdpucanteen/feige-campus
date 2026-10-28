@@ -20,6 +20,7 @@ import com.feige.v2.commerce.application.ErrandApplicationService.RecordDelivery
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
 import com.feige.v2.commerce.application.ErrandApplicationService.ReleaseErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.ResolveDispute;
+import com.feige.v2.commerce.application.ErrandApplicationService.SettlementReceipt;
 import com.feige.v2.commerce.application.ErrandApplicationService.ScanQuery;
 import com.feige.v2.commerce.application.ErrandApplicationService.TimeoutKind;
 import com.feige.v2.commerce.application.ErrandApplicationService.TimeoutTask;
@@ -430,9 +431,24 @@ class ErrandV4FulfillmentFlowTest {
         assertThat(rejected.pendingRefundTicket()).isNull();
         assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).isEmpty();
 
-        // 单 B：支持用户 —— 才派生全额退款
+        // 单 B：支持用户，但骑手收益已投递（SETTLEMENT_REQUESTED）——同一笔担保资金不能两头出账：
+        // 担保户是全校共用池，此时再全额退款会动到其他订单的托管资金，必须拒绝并走平台赔付。
         service.openPostCompletionDispute(new OpenDispute(TENANT, completedB.orderId(), "DAMAGED",
                 "复核后支持用户", "t"), publisher);
+        assertDenied(() -> service.resolvePostCompletionDispute(new ResolveDispute(TENANT,
+                completedB.orderId(), true, "复核成立，退款", "AP-POST-3", "售后裁决", "t"), admin),
+                ErrorCode.SETTLEMENT_ALREADY_DONE);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).isEmpty();
+
+        // 放款失败（钱仍在担保户）时售后裁决才允许派生全额退款——闸门不是"一律不许退"。
+        // 本用例同时自动完结了 A、B 两单，acceptedOf(RIDER_EARNING) 有两条；accepted 是
+        // ConcurrentHashMap，.get(0) 不保证取到 B 的命令，必须按 aggregateId 筛出 B 的那条，
+        // 否则会拿 A 的幂等键去记 B 的失败回执，被 requireMatchingEventId 正确拒绝。
+        SettlementCommand earning = settlements.acceptedOf(SettlementKind.RIDER_EARNING).stream()
+                .filter(command -> command.aggregateId().equals(completedB.orderId()))
+                .findFirst().orElseThrow();
+        service.recordSettlementResult(new SettlementReceipt(TENANT, completedB.orderId(),
+                earning.businessEventId(), false, "渠道拒绝", "t"));
         ErrandOrder upheld = service.resolvePostCompletionDispute(new ResolveDispute(TENANT,
                 completedB.orderId(), true, "复核成立，退款", "AP-POST-3", "售后裁决", "t"), admin);
         assertThat(upheld.orderState()).isEqualTo(ErrandOrderState.COMPLETED_AUTO);
@@ -469,14 +485,17 @@ class ErrandV4FulfillmentFlowTest {
         assertDenied(() -> service.openPostCompletionDispute(new OpenDispute(TENANT, postSale.orderId(), "LATE",
                 "窗口外争议", "t"), publisher), ErrorCode.ERRAND_POST_SALE_WINDOW_CLOSED);
 
-        // 管理员裁决（支持用户）→ 还原到原完成态 COMPLETED_AUTO，完成事实原样；
-        // 同时派生一笔全额在途退款（ER-3：裁决成立必须有钱的出口，用户拿得回钱）
+        // 骑手收益放款失败（钱仍在担保户）后，管理员裁决（支持用户）→ 还原到原完成态，
+        // 同时派生一笔全额在途退款（ER-3：裁决成立必须有钱的出口；已放款/在途的情形会被拒绝）
+        SettlementCommand earning = settlements.acceptedOf(SettlementKind.RIDER_EARNING).get(0);
+        service.recordSettlementResult(new SettlementReceipt(TENANT, postSale.orderId(),
+                earning.businessEventId(), false, "渠道拒绝", "t"));
         ErrandOrder restored = service.resolvePostCompletionDispute(new ResolveDispute(TENANT,
                 postSale.orderId(), true, "协商赔付 5 元", "AP-POST-1", "售后裁决", "t"), admin);
         assertThat(restored.orderState()).isEqualTo(ErrandOrderState.COMPLETED_AUTO);
         assertThat(restored.completion().method()).isEqualTo(ErrandCompletionMethod.SYSTEM_AUTO_CONFIRM);
         assertThat(restored.dispute().status()).isEqualTo(ErrandDisputeStatus.RESOLVED);
-        assertThat(restored.settlementState()).isEqualTo(SettlementState.SETTLEMENT_REQUESTED);
+        assertThat(restored.settlementState()).isEqualTo(SettlementState.SETTLEMENT_FAILED);
         assertThat(restored.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
         assertThat(restored.pendingRefundTicket()).isNotNull();
         assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);

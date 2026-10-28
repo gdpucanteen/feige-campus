@@ -56,7 +56,7 @@ public class AdminExportJobWorker {
      * {@code resourceScope} 用创建时登记的契约词表，web 层原样透出、不做二次翻译。
      */
     public record Download(PublicId jobId, String resourceScope, String state, Long rowCount,
-                           String url, Instant expiresAt, String failureReason) {
+                           String url, Instant expiresAt, String failureReason, String format) {
     }
 
     /** CSV 一行的字段名（列序固定，产物可被机器复核）。 */
@@ -146,7 +146,7 @@ public class AdminExportJobWorker {
         return new BatchSummary(claimed, succeeded, failed, 0, 0);
     }
 
-    /** 执行到终态：逐批读 → CSV → 对象存储 → DONE（带过期时刻）。 */
+    /** 执行到终态：逐批读 →（CSV 或 XLSX）→ 对象存储 → DONE（带过期时刻）。 */
     private void finish(AdminExportJobRepository.ExportJob running) {
         // 平台级任务（tenant_id NULL）需要"给谁看"的显式跨校口径，本期没有该口径：fail-closed 拒绝
         if (running.tenantId() == null) {
@@ -154,21 +154,21 @@ public class AdminExportJobWorker {
         }
         AdminReadGateway.TenantScoped scope = AdminReadGateway.TenantScoped.self(
                 running.tenantId(), running.requestedBy());
-        List<String> rows = new ArrayList<>();
+        List<String> header = null;
+        List<List<String>> grid = new ArrayList<>();
         long total = 0L;
         PublicId cursor = null;
-        boolean first = true;
         while (true) {
             List<AdminReadGateway.AdminRow> batch = readWithRetry(scope, running, cursor);
-            if (first) {
-                rows.add(csvLine(headerOf(batch)));
-                first = false;
+            if (header == null && !batch.isEmpty()) {
+                header = headerOf(batch);
+                grid.add(header);
             }
             for (AdminReadGateway.AdminRow row : batch) {
                 if (running.tenantId() != null && row.tenantId() != running.tenantId()) {
                     throw ErrorCode.TENANT_MISMATCH.of("导出批次出现收窄集合之外的学校: " + row.tenantId());
                 }
-                rows.add(csvLine(valuesOf(row)));
+                grid.add(valuesOf(row));
                 total++;
                 if (total > AdminQueryService.EXPORT_ROW_LIMIT) {
                     throw ErrorCode.QUOTA_EXCEEDED.of("导出超过单任务上限 "
@@ -187,14 +187,33 @@ public class AdminExportJobWorker {
             }
             cursor = next;
         }
+        byte[] artifact = renderArtifact(running, header, grid);
         String key = objectKey(running);
-        storage.put(key, String.join("\r\n", rows).getBytes(StandardCharsets.UTF_8));
+        storage.put(key, artifact);
         AdminExportJobRepository.ExportJob done = running.withState(
                 AdminExportJobRepository.ExportJob.STATE_DONE, total, time.now(), time.now().plus(urlTtl))
                 .withArtifactKey(key);
         if (!jobs.update(done, AdminExportJobRepository.ExportJob.STATE_RUNNING)) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("导出任务被并发迁移（租约被回收或重复执行）");
         }
+    }
+
+    /** 按任务登记的 format 分流：XLSX 走 OOXML 写出器，其余走 RFC4180 CSV。 */
+    private static byte[] renderArtifact(AdminExportJobRepository.ExportJob job,
+                                         List<String> header, List<List<String>> grid) {
+        if (AdminExportJobRepository.ExportJob.FORMAT_XLSX.equals(job.format())) {
+            List<String> head = header == null ? List.of() : header;
+            List<List<String>> rows = header == null ? grid : grid.subList(1, grid.size());
+            return XlsxArtifactWriter.render(head, rows);
+        }
+        StringBuilder csv = new StringBuilder();
+        for (List<String> line : grid) {
+            if (csv.length() > 0) {
+                csv.append("\r\n");
+            }
+            csv.append(csvLine(line));
+        }
+        return csv.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     /** 批次读取的有限重试：瞬时抖动在本持有内消化，耗尽后把异常抛给 FAILED 路径。 */
@@ -289,7 +308,7 @@ public class AdminExportJobWorker {
         BlobStorageGateway.SignedUrl signed = storage.sign(objectKey(job), job.downloadUrlExpiresAt(),
                 "export:" + job.id().value());
         return new Download(job.id(), job.scope(), job.state(), job.rowCount(),
-                signed.url(), signed.expiresAt(), job.failureReason());
+                signed.url(), signed.expiresAt(), job.failureReason(), job.format());
     }
 
     // ---------------------------------------------------------------- 私有
@@ -301,7 +320,8 @@ public class AdminExportJobWorker {
             return job.artifactKey();
         }
         // Existing DONE rows predate the artifact_key column and retain their original key.
-        return job.leaseToken() == null ? base + ".csv" : base + "/" + job.leaseToken() + ".csv";
+        String ext = AdminExportJobRepository.ExportJob.FORMAT_XLSX.equals(job.format()) ? ".xlsx" : ".csv";
+        return job.leaseToken() == null ? base + ext : base + "/" + job.leaseToken() + ext;
     }
 
     private static List<String> headerOf(List<AdminReadGateway.AdminRow> batch) {

@@ -71,6 +71,14 @@ public class SecondhandListingApplicationService {
     /** 显式事务边界：发布是多步写，必须同提交同回滚。 */
     private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
 
+    /** 二手发布总开关（forum_setting commerce.secondhandPublishEnabled）：缺省=允许（既有单测行为不变）。 */
+    private java.util.function.BooleanSupplier publishEnabled = () -> true;
+
+    /** 二手发布总开关注入（2026-10-28 backlog）：热读 forum_setting。false 时 publish 如实拒绝。 */
+    public void setPublishEnabled(java.util.function.BooleanSupplier publishEnabled) {
+        this.publishEnabled = Objects.requireNonNull(publishEnabled, "publishEnabled");
+    }
+
     public SecondhandListingApplicationService(SecondhandListingRepository listings,
                                                com.feige.v2.commerce.port.SecondhandOrderRepository orders,
                                                ReservationRepository reservations,
@@ -179,6 +187,11 @@ public class SecondhandListingApplicationService {
      * @param idempotencyKey 契约 {@code Idempotency-Key} 头，缺失即 400（发布不是可静默重试的读操作）
      */
     public SecondhandListing publish(ActiveTenant actor, PublishListing command, IdempotencyKey idempotencyKey) {
+        // 二手发布总开关（commerce.secondhandPublishEnabled）：0=关闭发布。在任何参数校验/占幂等键/落商品/
+        // 额度复核之前短路如实抛 CONFLICT，绝不占着键没商品。默认 true=行为不变。
+        if (!publishEnabled.getAsBoolean()) {
+            throw ErrorCode.CONFLICT.of("二手商品发布当前关闭，请稍后再试");
+        }
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
         Invariant.requireNonNull(idempotencyKey, ErrorCode.VALIDATION_FAILED, "发布商品必须携带 Idempotency-Key");

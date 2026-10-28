@@ -270,6 +270,33 @@ describe('v2 首页瀑布流', () => {
     failing.unmount()
   })
 
+  it('静默刷新只按 id 合并首屏：已加载的尾部与游标保留，不坍缩回第一页', async () => {
+    const initial = makePager([
+      { items: [content('c-1'), content('c-2')], hasMore: true },
+      { items: [content('c-3')], hasMore: false },
+    ])
+    const refresh = makePager([
+      { items: [content('c-0'), content('c-1', { body: '更新后的 c-1' })], hasMore: true },
+    ])
+    contentApi.feedPager.mockReturnValueOnce(initial).mockReturnValueOnce(refresh)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; body?: string; accessGranted?: boolean }>
+      exhausted: boolean
+      bodyOf: (item: { body?: string; excerpt?: string; accessGranted?: boolean }) => string
+      loadMore: () => Promise<void>
+      load: (options?: { silent?: boolean }) => Promise<void>
+    }
+    await vm.loadMore()
+    expect(vm.items.map((item) => item.id)).toEqual(['c-1', 'c-2', 'c-3'])
+
+    await vm.load({ silent: true })
+    expect(vm.items.map((item) => item.id)).toEqual(['c-0', 'c-1', 'c-2', 'c-3'])
+    expect(vm.bodyOf(vm.items[1]!)).toBe('更新后的 c-1')
+    expect(vm.exhausted).toBe(true)
+    wrapper.unmount()
+  })
+
   it('切 Tab 重建游标：feedPager 收到新 tab，列表回到新 Tab 的第一页', async () => {
     const recommendPager = makePager([{ items: [content('c-r')], hasMore: false }])
     const schoolPager = makePager([{ items: [content('c-s')], hasMore: false }])
@@ -933,7 +960,7 @@ describe('v2 首页瀑布流 · 入口与分享', () => {
     contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
     const wrapper = await mountPage()
 
-    await wrapper.find('.v2-feed__icon-button').trigger('tap')
+    await wrapper.find('.v2-feed__search-entry').trigger('tap')
     expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/search/index' })
 
     await wrapper.find('.v2-feed__topic-entry').trigger('tap')

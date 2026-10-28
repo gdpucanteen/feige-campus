@@ -1,0 +1,104 @@
+{
+  "java_files_scanned": 505,
+  "front_files_scanned": 229,
+  "java_issues": [
+    {
+      "file": "server-v2\\feige-web\\src\\test\\java\\com\\feige\\v2\\web\\security\\AdminPermissionCoverageTest.java",
+      "issue": "no_assertion",
+      "line": 67,
+      "snippet": "everyContractAdminOperationHasARegistryKey"
+    },
+    {
+      "file": "server-v2\\feige-commerce\\src\\test\\java\\com\\feige\\v2\\commerce\\domain\\policy\\SecondhandImRetentionTest.java",
+      "issue": "no_assertion",
+      "line": 10,
+      "snippet": "acceptsOnlyFixedNinetyDayAutomaticDestruction"
+    },
+    {
+      "file": "server-v2\\feige-bootstrap\\src\\test\\java\\com\\feige\\v2\\architecture\\V2ModuleArchitectureTest.java",
+      "issue": "no_assertion",
+      "line": 50,
+      "snippet": "domainStaysFreeOfInfrastructure"
+    },
+    {
+      "file": "server-v2\\feige-bootstrap\\src\\test\\java\\com\\feige\\v2\\architecture\\V2ModuleArchitectureTest.java",
+      "issue": "no_assertion",
+      "line": 59,
+      "snippet": "noLegacyDependency"
+    },
+    {
+      "file": "server-v2\\feige-bootstrap\\src\\test\\java\\com\\feige\\v2\\architecture\\V2ModuleArchitectureTest.java",
+      "issue": "no_assertion",
+      "line": 71,
+      "snippet": "contextsStayIsolated"
+    },
+    {
+      "file": "server-v2\\feige-bootstrap\\src\\test\\java\\com\\feige\\v2\\architecture\\V2ModuleArchitectureTest.java",
+      "issue": "no_assertion",
+      "line": 86,
+      "snippet": "domainDoesNotDependOnAdapters"
+    },
+    {
+      "file": "server-v2\\feige-bootstrap\\src\\test\\java\\com\\feige\\v2\\architecture\\V2ModuleArchitectureTest.java",
+      "issue": "no_assertion",
+      "line": 102,
+      "snippet": "webLayerIsAdapterOnly"
+    },
+    {
+      "file": "server-v2\\feige-bootstrap\\src\\test\\java\\com\\feige\\v2\\architecture\\V2ModuleArchitectureTest.java",
+      "issue": "no_assertion",
+      "line": 117,
+      "snippet": "noFieldInjectionAndNoLazy"
+    },
+    {
+      "file": "server-v2\\feige-bootstrap\\src\\test\\java\\com\\feige\\v2\\architecture\\V2ModuleArchitectureTest.java",
+      "issue": "no_assertion",
+      "line": 132,
+      "snippet": "noAfterCommitMoneyTriggers"
+    },
+    {
+      "file": "server-v2\\feige-bootstrap\\src\\test\\java\\com\\feige\\v2\\architecture\\V2ModuleArchitectureTest.java",
+      "issue": "no_assertion",
+      "line": 145,
+      "snippet": "redisIsNotFactStore"
+    }
+  ],
+  "front_issues": [
+    {
+      "file": "apps\\mini-program\\src\\v2\\lowcode\\render\\__tests__\\LowcodeNode.spec.ts",
+      "issue": "no_expect",
+      "line": 1183,
+      "snippet": "container 块：子节点 action/render-issue/shell-* 逐类冒泡到根"
+    },
+    {
+      "file": "apps\\mini-program\\src\\v2\\lowcode\\render\\__tests__\\LowcodeNode.spec.ts",
+      "issue": "no_expect",
+      "line": 1220,
+      "snippet": "layout 块（grid）：子节点 action/render-issue/shell-* 逐类冒泡到根"
+    },
+    {
+      "file": "apps\\admin\\src\\router\\routes-smoke.spec.ts",
+      "issue": "empty_test_body",
+      "line": 143,
+      "snippet": "每个路由 meta 都有 title（i18n 回退文案）"
+    },
+    {
+      "file": "packages\\api-contract\\tests\\contract-consistency.spec.ts",
+      "issue": "no_expect",
+      "line": 59,
+      "snippet": "路径占位符都能被 contextParams 替换（替换不到会留下字面 {x} 致 404）"
+    },
+    {
+      "file": "packages\\api-contract\\tests\\generated-sync.spec.ts",
+      "issue": "no_expect",
+      "line": 124,
+      "snippet": "重生成结果与提交进仓库的那一份逐行一致（不一致 ⇒ 客户端正按过期类型编译）"
+    },
+    {
+      "file": "packages\\api-contract\\tests\\generated-sync.spec.ts",
+      "issue": "no_expect",
+      "line": 132,
+      "snippet": "负对照：比较器自己必须能失败 —— 注入一处标识符改动就要报差异并指认位置"
+    }
+  ]
+}

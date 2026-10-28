@@ -14,14 +14,32 @@ import com.feige.v2.kernel.error.ErrorCode;
 public record ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,
                                          Duration listCacheTtl, int searchExcerptCodePoints,
                                          Duration defaultShareTtl, int commentPageSize,
-                                         int machineReviewEnabled) {
+                                         int machineReviewEnabled, String recommendMode,
+                                         int postingEnabled) {
+
+    /** 兼容旧九参构造（既有测试/调用方）：发帖开关按出厂默认"开"补齐。 */
+    public ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,
+                                      Duration listCacheTtl, int searchExcerptCodePoints,
+                                      Duration defaultShareTtl, int commentPageSize, int machineReviewEnabled,
+                                      String recommendMode) {
+        this(defaultPageSize, maxPageSize, cacheTtl, listCacheTtl, searchExcerptCodePoints,
+                defaultShareTtl, commentPageSize, machineReviewEnabled, recommendMode, 1);
+    }
+
+    /** 兼容旧八参构造（既有测试/调用方）：推荐模式按出厂默认"ON"补齐。 */
+    public ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,
+                                      Duration listCacheTtl, int searchExcerptCodePoints,
+                                      Duration defaultShareTtl, int commentPageSize, int machineReviewEnabled) {
+        this(defaultPageSize, maxPageSize, cacheTtl, listCacheTtl, searchExcerptCodePoints,
+                defaultShareTtl, commentPageSize, machineReviewEnabled, "ON", 1);
+    }
 
     /** 兼容旧七参构造（既有测试/调用方）：微信机审开关按出厂默认"开"补齐。 */
     public ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,
                                       Duration listCacheTtl, int searchExcerptCodePoints,
                                       Duration defaultShareTtl, int commentPageSize) {
         this(defaultPageSize, maxPageSize, cacheTtl, listCacheTtl, searchExcerptCodePoints,
-                defaultShareTtl, commentPageSize, 1);
+                defaultShareTtl, commentPageSize, 1, "ON", 1);
     }
 
     public ContentPolicyConfiguration {
@@ -43,11 +61,18 @@ public record ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, D
         if (machineReviewEnabled != 0 && machineReviewEnabled != 1) {
             throw ErrorCode.VALIDATION_FAILED.of("发帖机审开关只能取 0 或 1");
         }
+        recommendMode = recommendMode == null ? "ON" : recommendMode.trim();
+        if (!java.util.Set.of("ON", "OFF", "COLD_START").contains(recommendMode)) {
+            throw ErrorCode.VALIDATION_FAILED.of("推荐模式只能取 ON/OFF/COLD_START");
+        }
+        if (postingEnabled != 0 && postingEnabled != 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("发帖开关只能取 0 或 1");
+        }
     }
 
     public static ContentPolicyConfiguration productionDefaults() {
         return new ContentPolicyConfiguration(20, 50, Duration.ofMinutes(5), Duration.ofMinutes(2),
-                120, Duration.ofDays(7), 20, 1);
+                120, Duration.ofDays(7), 20, 1, "ON", 1);
     }
 
     public int clampPageSize(int requested) {

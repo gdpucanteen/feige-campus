@@ -26,8 +26,9 @@ import com.feige.v2.kernel.pagination.CursorPage;
  */
 final class ContentValues {
 
-    /** 游标排序语义代次：排序规则变更时升版，旧游标全部自然失效（见 {@link #encodeCursor}）。 */
-    private static final String CURSOR_VERSION = "v2";
+    /** 游标排序语义代次：排序规则/游标形状变更时升版，旧游标全部自然失效（见 {@link #encodeCursor}）。
+     *  v3：串文游标从"仅 id"升级为 (createdAt 微秒, id) 复合键，v2 的串文游标语义不可继续沿用。 */
+    private static final String CURSOR_VERSION = "v3";
     private static final String CURSOR_FIELD_SEPARATOR = ":";
 
     /**
@@ -201,6 +202,69 @@ final class ContentValues {
      * {@code base64url("{0|1}:{uuid}")}，与单键游标同一套版本/流键自签自验。
      */
     record PinnedCursor(boolean pinned, PublicId id) {
+    }
+
+    /**
+     * 串文复合 keyset 游标负载：{@code (createdAt 微秒, id)}。
+     *
+     * <p>串文按 {@code created_at ASC, id ASC} 排序，而 UUIDv7 的时间戳只有毫秒精度、
+     * 同毫秒内低位随机——只带 id 的游标会在同毫秒跨页时丢掉"createdAt 更晚但 id 更小"的续帖。
+     */
+    record ThreadCursor(Instant createdAt, PublicId id) {
+    }
+
+    /** 编码复合游标（createdAt 微秒 + 行 id），格式与单键游标同构。 */
+    static String encodeThreadCursor(long tenantId, ContentListQuery.Scope scope, Instant createdAt,
+                                     PublicId lastId) {
+        Objects.requireNonNull(createdAt, "createdAt");
+        Objects.requireNonNull(lastId, "lastId");
+        long micros = Math.addExact(Math.multiplyExact(createdAt.getEpochSecond(), 1_000_000L),
+                createdAt.getNano() / 1_000L);
+        String payload = micros + CURSOR_FIELD_SEPARATOR + lastId.value();
+        String encoded = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return CURSOR_VERSION + CURSOR_FIELD_SEPARATOR
+                + streamKeyOf(tenantId, scope) + CURSOR_FIELD_SEPARATOR + encoded;
+    }
+
+    /** 解码串文复合游标；维度不符或负载畸形一律按"从第一页重新加载"拒绝。 */
+    static ThreadCursor decodeThreadCursor(String cursor, long expectedTenantId,
+                                           ContentListQuery.Scope expectedScope) {
+        Objects.requireNonNull(cursor, "cursor");
+        String expectedStreamKey = streamKeyOf(expectedTenantId, expectedScope);
+        int first = cursor.indexOf(CURSOR_FIELD_SEPARATOR);
+        int last = cursor.lastIndexOf(CURSOR_FIELD_SEPARATOR);
+        boolean wellFormed = first > 0 && last > first + 1
+                && cursor.substring(0, first).equals(CURSOR_VERSION)
+                && cursor.substring(first + 1, last).equals(expectedStreamKey)
+                && last < cursor.length() - 1;
+        if (!wellFormed) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标与当前查询不匹配，请从第一页重新加载");
+        }
+        String payload;
+        try {
+            payload = new String(Base64.getUrlDecoder().decode(cursor.substring(last + 1)),
+                    java.nio.charset.StandardCharsets.US_ASCII);
+        } catch (IllegalArgumentException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标编码非法");
+        }
+        int sep = payload.indexOf(CURSOR_FIELD_SEPARATOR);
+        if (sep <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
+        }
+        long micros;
+        try {
+            micros = Long.parseLong(payload.substring(0, sep));
+        } catch (NumberFormatException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
+        }
+        String uuid = payload.substring(sep + 1);
+        if (!PublicId.isValid(uuid)) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
+        }
+        Instant createdAt = Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000L),
+                Math.floorMod(micros, 1_000_000L) * 1_000L);
+        return new ThreadCursor(createdAt, PublicId.parse(uuid));
     }
 
     /**

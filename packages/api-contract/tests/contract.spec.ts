@@ -103,6 +103,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/dm/conversations/{id}/request-unhide': ['post'],
   '/api/v2/dm/conversations/{id}/search': ['get'],
   '/api/v2/dm/conversations/{id}/messages': ['post', 'get'],
+  // 2026-10-28 V125 会话参与方偏好：置顶/免打扰写口 + 已读聚合读口（偏好落参与方行，不碰消息正文）
+  '/api/v2/dm/conversations/{id}/pin': ['post'],
+  '/api/v2/dm/conversations/{id}/unpin': ['post'],
+  '/api/v2/dm/conversations/{id}/mute': ['post'],
+  '/api/v2/dm/conversations/{id}/unmute': ['post'],
+  '/api/v2/dm/conversations/{id}/read-state': ['get'],
   '/api/v2/dm/messages/{id}/recall': ['post'],
   '/api/v2/dm/messages/{id}/read': ['put'],
   '/api/v2/dm/messages/forward': ['post'],
@@ -141,6 +147,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-10-08 闲置对标批次：编辑/降价、想要、商品留言、卖家概览、公开橱窗
   '/api/v2/secondhand/listings/{id}/want': ['get', 'post', 'delete'],
   '/api/v2/secondhand/listings/{id}/comments': ['get', 'post'],
+  // 2026-10-28 商品举报用户入口（LISTING 目标；下架/跨校 404 与不存在同答、不落库）
+  '/api/v2/secondhand/listings/{id}/reports': ['post'],
   '/api/v2/secondhand/listing-comments/{id}': ['delete'],
   '/api/v2/secondhand/sellers/{id}/summary': ['get'],
   '/api/v2/users/{id}/listings': ['get'],
@@ -192,6 +200,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-10-05 跑腿发单：+post（发布跑腿单，ErrandOrderCreateRequest）
   '/api/v2/errand/quote': ['get'],
   '/api/v2/errand/orders': ['get', 'post'],
+  // 2026-10-28 跑腿任务关键词检索（全局搜索跑腿域；游标分页）
+  '/api/v2/errand/orders/search': ['get'],
   '/api/v2/errand/orders/{id}/rating': ['get', 'post'],
   '/api/v2/errand/orders/{id}/urge': ['post'],
   '/api/v2/errand/riders/{accountId}/rating-summary': ['get'],
@@ -245,6 +255,11 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/callbacks/wechat/pay': ['post'],
   '/api/v2/callbacks/tianque/pay': ['post'],
   '/api/v2/search/contents': ['get'],
+  // 2026-10-28 全局聚合搜索（内容/用户/商品三域分组游标）+ 热搜词榜（近 7 天 TOP N 有界清单）
+  '/api/v2/search': ['get'],
+  '/api/v2/search/hot': ['get'],
+  // 2026-10-28 小程序码生成（海报/分享；未配置微信凭据 503 fail-closed）
+  '/api/v2/mini-program/wxacode': ['get'],
   '/api/v2/media': ['post'],
   // 我的积分/签到（信用分已随 V115 下线，改为好评率 GET /users/{id}/rating）
   '/api/v2/me/points': ['get'],
@@ -356,10 +371,14 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // V111 通知渠道配置：管理端列表 + 按 kind 更新
   '/api/v2/admin/notification-channels': ['get'],
   '/api/v2/admin/notification-channels/{kind}': ['put'],
+  // V126 运营推送（活动通知全校）：新建/预览 + 历史列表 + 详情统计
+  '/api/v2/admin/push-tasks': ['get', 'post'],
+  '/api/v2/admin/push-tasks/{id}': ['get'],
   // 2026-10-24 资金流水（本校全账本分录，只读）：finance.ledger 细粒度键，x-roles 同提现队列
   '/api/v2/admin/funds/ledger': ['get'],
   '/api/v2/admin/audit-logs': ['get'],
-  '/api/v2/admin/exports': ['post'],
+  // 2026-10-28 导出记录列表：listRecent 已闭环，补 GET（此前只有 POST 建任务）
+  '/api/v2/admin/exports': ['get', 'post'],
   '/api/v2/admin/exports/{jobId}': ['get'],
   '/api/v2/admin/stats/overview': ['get'],
   '/api/v2/admin/stats/retention': ['get'],
@@ -414,6 +433,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/errand/riders/{id}/service-zone': ['post'],
   // S1 骑手证件查看（审批不再盲审）：短时效签名 URL + 每次查看写 operation_audit
   '/api/v2/admin/errand/riders/{id}/documents': ['get'],
+  // 2026-10-28 管理端骑手收益明细（对账/申诉取证按骑手电查）
+  '/api/v2/admin/errand/riders/{id}/earnings': ['get'],
   '/api/v2/media/download-urls': ['post'],
   '/api/v2/secondhand/orders/{id}/return-goods': ['post'],
   // 2026-10-13 P0-4 媒体审核台接入层收尾：此前队列写入与决策口都在、唯独没有 HTTP 入口，
@@ -468,7 +489,7 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-10-15 补登（V88）：+1 登录日志（GET /admin/security/login-logs，x-list: true），61 → 62。
 // 2026-10-18 V94 活动报名：+2 列表读取（GET /activities/signups/mine、GET /admin/activities/{id}/signups），62 → 64。
 // 2026-10-24 治理三连：+2（评论治理列表、私信会话列表——均 x-list 游标信封），64 → 66。
-const EXPECTED_LIST_OPERATIONS = 73
+const EXPECTED_LIST_OPERATIONS = 74
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /**
@@ -585,6 +606,15 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   // 客户端拉取一次全量渲染筛选器，不翻页（公开目录列表）。
   'components/schemas/CatalogList',
   'components/schemas/AdminCatalogList',
+  // 2026-10-28 全局搜索热搜词榜：近 7 天搜索次数 TOP N（limit 默认 10、上限由调用方封死），
+  // 一次拉全渲染，不翻页（有界榜单，非游标流）。
+  'components/schemas/HotWordsResponse',
+  // 2026-10-28 导出记录列表：GET /admin/exports?limit=20 只回最近一页（listRecent 有界），
+  // 业务页内嵌「导出记录」抽屉一次拉全、不翻页。
+  'components/schemas/ExportJobListResponse',
+  // V126 运营推送历史：与导出记录同口径——GET /admin/push-tasks?limit=20 只回最近一页
+  //（listRecent 有界、创建量低频），管理后台"消息推送"页一次拉全、不翻页。
+  'components/schemas/AdminPushTaskListResponse',
 ]
 
 // ==================== 小工具 ====================
@@ -850,7 +880,11 @@ describe('V2 路由表', () => {
     // 费用快照 GET、通知渠道 GET、通知渠道按 kind PUT），346 → 352；再补 1 条并行新增
     // 记录后为 353（openapi 与路由表逐条一致由本文件上方双向断言保证）。
     // 2026-10-28 用户提现申请：+1 POST /withdrawals（fail-closed 503），381 → 382。
-    expect(TABLE_OPERATIONS.length).toBe(382)
+    // 2026-10-28 多线并行补登：+12（DM pin/unpin/mute/unmute/read-state 5、商品举报 POST 1、
+    //   跑腿搜索 GET 1、聚合搜索 /search+/hot 2、小程序码 wxacode GET 1、骑手收益 admin GET 1、
+    //   导出记录列表 GET /admin/exports 1），382 → 394。
+    // V126 运营推送：+3（GET 历史列表、POST 创建/预览、GET 详情统计），394 → 397。
+    expect(TABLE_OPERATIONS.length).toBe(397)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1014,7 +1048,9 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-25 并行线新增带请求体操作：+3（私信转发 POST、二手下架 POST、通知渠道按 kind PUT），
     // 135 → 138；再补早前并行新增 3 条（含 DM 搜索/费用快照之外的在途登记）为 141 → 144。
     // 2026-10-28 用户提现申请 POST /withdrawals（WithdrawalCreateRequest）+1，149 → 150。
-    expect(requestBodies.length).toBe(150)
+    // 2026-10-28 商品举报 POST /secondhand/listings/{id}/reports（ReportCreateRequest）+1，150 → 151。
+    // V126 运营推送 POST /admin/push-tasks（AdminPushTaskCreateRequest）+1，151 → 152。
+    expect(requestBodies.length).toBe(152)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -1193,7 +1229,9 @@ describe('写操作幂等键', () => {
     // 再补早前并行新增 7 条为 186 → 189。
     // 2026-10-28 用户提现申请：+1 POST /withdrawals（WithdrawalCreateRequest，强制 Idempotency-Key；
     //   当前 fail-closed 503，未接通出款轨道），207 → 208。
-    expect(TABLE_WRITE_COUNT).toBe(208)
+    // 2026-10-28 会话参与方偏好四写口（pin/unpin/mute/unmute）+1 商品举报 POST，共 +5，208 → 213。
+    // V126 运营推送 POST /admin/push-tasks（强制 Idempotency-Key）+1，213 → 214。
+    expect(TABLE_WRITE_COUNT).toBe(214)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1431,7 +1469,11 @@ describe('客户端版本与安全面', () => {
     // 2026-10-24 资金流水：+1 管理端操作（GET /admin/funds/ledger，本校全账本分录只读），134 → 135。
     // 2026-10-25 并行线新增管理端操作：+4（通知渠道 GET、按 kind PUT、费用快照 GET、二手下架 POST），
     // 144 → 148。
-    expect(TABLE_ADMIN_COUNT).toBe(164)
+    // 2026-10-28 导出记录列表 GET /admin/exports +1、骑手收益明细 GET /admin/errand/riders/{id}/earnings +1，
+    // 164 → 166。
+    // V126 运营推送 +3（历史列表 GET、创建/预览 POST、详情 GET，x-roles SCHOOL/PLATFORM_ADMIN），
+    // 166 → 169。
+    expect(TABLE_ADMIN_COUNT).toBe(169)
   })
 })
 

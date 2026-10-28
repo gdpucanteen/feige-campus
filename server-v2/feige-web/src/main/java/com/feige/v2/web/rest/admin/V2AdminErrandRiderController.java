@@ -55,6 +55,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2AdminErrandRiderController {
 
     private static final int MAX_PAGE_SIZE = 100;
+    /** 收益看板内嵌的最近提现记录条数（完整翻页走 /admin/withdrawals，看板只给"最近一瞥"）。 */
+    private static final int RECENT_WITHDRAWALS = 20;
 
     private final ErrandApplicationService errands;
     private final AdminAuditService adminAudit;
@@ -104,6 +106,53 @@ public class V2AdminErrandRiderController {
                 .map(profile -> riderRowOf(profile, actor.tenantId()))
                 .toList();
         return new AdminRiderPage(items, page.nextCursor(), page.hasMore());
+    }
+
+    // ------------------------------------------------------------------ 骑手收益看板（尾项收口）
+
+    /**
+     * 骑手收益看板（契约 {@code GET /api/v2/admin/errand/riders/{id}/earnings}）。
+     *
+     * <p>汇总 = 累计结算收入 lifetime 桶（与骑手本人看板同一条 {@code riderEarningsSince} 聚合，
+     * 时间下界为纪元）+ 钱包可用余额（无钱包读模型时余额两列缺省——与骑手列表行同口径，
+     * 首笔资金事实才建档）+ 最近提现记录（固定最近 {@value #RECENT_WITHDRAWALS} 条，行形状复用
+     * {@code AdminWithdrawalRecord}；完整翻页走 {@code GET /admin/withdrawals}）。
+     * 管理端不另算口径：逐单明细与骑手本人看板共用同一聚合事实源，待结算收益没有事实不发明。
+     */
+    @GetMapping("/riders/{id}/earnings")
+    public AdminRiderEarningsView riderEarnings(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId riderId = requireId(id);
+        com.feige.v2.commerce.application.RiderApplicationService.EarningsBucketView lifetime =
+                riders.adminLifetimeEarnings(admin, riderId);
+        Long walletAvailableMinor = null;
+        String currency = "CNY";
+        try {
+            WalletAccount wallet = wallets.walletOf(admin.tenantId(), riderId);
+            walletAvailableMinor = wallet.available().minor();
+            currency = wallet.currency();
+        } catch (V2Exception ex) {
+            // 无钱包读模型：余额列缺省（与 riderRowOf 同一"没有事实不是空值"口径）
+        }
+        CursorPage<com.feige.v2.money.domain.settlement.SettlementRecord> withdrawals =
+                wallets.listWithdrawals(admin.tenantId(), riderId, null, RECENT_WITHDRAWALS);
+        List<V2AdminWithdrawalController.WithdrawalRecord> withdrawalRows = withdrawals.items().stream()
+                .map(V2AdminWithdrawalController::toView).toList();
+        // 收益桶币种是契约必发枚举格（恒 CNY）：闸调用必须长在 new 的实参里（先提变量再传裸名会被判没接线）
+        return new AdminRiderEarningsView(riderId.uuid(),
+                new ErrandRiderEarningsBucket(lifetime.completedCount(), lifetime.incomeMinor(),
+                        AdminStateVocabulary.requireEmitted("ErrandRiderEarningsBucket.currency", "CNY", riderId)),
+                walletAvailableMinor, currency, withdrawalRows);
+    }
+
+    /** 契约 {@code AdminRiderEarningsView}。 */
+    public record AdminRiderEarningsView(UUID riderId, ErrandRiderEarningsBucket lifetime,
+                                          Long walletAvailableMinor, String currency,
+                                          List<V2AdminWithdrawalController.WithdrawalRecord> withdrawals) {
+    }
+
+    /** 契约 {@code AdminRiderEarningsView.lifetime}（金额为分，与本人看板同一桶形状）。 */
+    public record ErrandRiderEarningsBucket(long completedCount, long incomeMinor, String currency) {
     }
 
     // ------------------------------------------------------------------ P0-1 骑手审批 / 停用

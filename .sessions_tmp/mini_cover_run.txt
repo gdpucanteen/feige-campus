@@ -1,0 +1,826 @@
+﻿node.exe : [33m(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned t
+o become the default in a future major version of Vite:
+所在位置 行:1 字符: 1
++ & "C:\Users\Admin\AppData\Local\Doubao\User Data\sandbox_runtime\base ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([33m(!) Your V...ersion of Vite::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in
+ the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.[39m
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.11 [39m[90mC:/Users/Admin/Desktop/feige-campus/apps/mini-program[39m
+      [2mCoverage enabled with [22m[33mv8[39m
+
+ [32m✓[39m src/v2/services/api/refresh-lease.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 557[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/transports.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 1203[2mms[22m[39m
+     [33m[2m✓[22m[39m 按 pageKey 走 V2 client 拉取运行时页面 [33m 1018[2mms[22m[39m
+ [32m✓[39m src/app.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 762[2mms[22m[39m
+     [33m[2m✓[22m[39m creates the app with a Taro-compatible root options object [33m 707[2mms[22m[39m
+ [32m✓[39m src/v2/pages/chat/index.deep.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 362[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/secondhand-order/index.deep.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 710[2mms[22m[39m
+     [33m[2m✓[22m[39m 状态/成色/支付状态/渠道/在售态字典每个枚举键都有非空文案 [33m 625[2mms[22m[39m
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\jsdom\lib\jsdom
+\browser\not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modul
+es\jsdom\lib\jsdom\living\nodes\HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\j
+sdom\lib\jsdom\living\generated\HTMLCanvasElement.js:131:58)
+    at drawSharePoster (C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:683:22)
+    at C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:637:20 undefined
+ [32m✓[39m src/v2/pages/publish/index.deep.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 545[2mms[22m[39m
+     [33m[2m✓[22m[39m 只有 1 个有效选项 → validationText 投票需要 2~4 个选项 [33m 416[2mms[22m[39m
+ [32m✓[39m src/v2/pages/feed/index.deep.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 492[2mms[22m[39m
+     [33m[2m✓[22m[39m 空附言拦截 → 带附言成功 → 失败 toast [33m 433[2mms[22m[39m
+ [32m✓[39m src/v2/i18n/i18n.spec.ts [2m([22m[2m63 tests[22m[2m)[22m[33m 541[2mms[22m[39m
+ [32m✓[39m src/v2/pages/user-profile/index.spec.ts [2m([22m[2m25 tests[22m[2m)[22m[33m 564[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/errand-order/index.spec.ts [2m([22m[2m61 tests[22m[2m)[22m[33m 1005[2mms[22m[39m
+     [33m[2m✓[22m[39m 默认"我发布的"：无 ?id= 也加载列表（role=PUBLISHER），不再依赖 ?id= [33m 390[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/follows/index.spec.ts [2m([22m[2m22 tests[22m[2m)[22m[33m 1084[2mms[22m[39m
+     [33m[2m✓[22m[39m 加载并渲染列表：行内头像首字母/昵称/关注时间；VERIFIED 出认证标 [33m 416[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/listing-publish/index.spec.ts [2m([22m[2m19 tests[22m[2m)[22m[33m 988[2mms[22m[39m
+     [33m[2m✓[22m[39m 元→minor 整数化：两位小数内精确换算，非法输入拒绝 [33m 303[2mms[22m[39m
+     [33m[2m✓[22m[39m restores and autosaves local drafts including anonymous choice and pending image paths [33m 389[2mms[22m[39m
+ [31m❯[39m src/v2/pages/feed/index.weapp.spec.ts [2m([22m[2m9 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 1877[2mms[22m[39m
+     [33m[2m✓[22m[39m 页面级开启朋友圈入口：showShareMenu 带 shareTimeline；失败不冒泡 [33m 1206[2mms[22m[39m
+     [32m✓[39m 分享面板 weapp 版：微信好友是 open-type=share 按钮 + canvas 出图节点[32m 46[2mms[22m[39m
+     [32m✓[39m canvas 出图：按 dpr 放大画布、二维码矩阵逐格绘制（含 dpr 缺省回落 2）[32m 173[2mms[22m[39m
+     [32m✓[39m 二维码生成抛错：走"生成失败，可复制链接分享"降级文案，不抛给调用方[32m 170[2mms[22m[39m
+     [32m✓[39m 取不到 canvas 节点：静默返回，不写画布也不报错[32m 50[2mms[22m[39m
+     [32m✓[39m 朋友圈：weapp 无原生入口，如实引导右上角菜单，不误走保存[32m 46[2mms[22m[39m
+     [32m✓[39m 保存海报：canvas 导出临时图 → 存相册 → 提示已保存[32m 50[2mms[22m[39m
+[31m     [31m×[31m 保存海报：相册权限被拒 → 如实提示需要权限，不伪装成功[39m[32m 84[2mms[22m[39m
+     [32m✓[39m 保存海报：取不到 canvas 节点 → 提示重新打开，不去碰相册[32m 50[2mms[22m[39m
+ [32m✓[39m src/app.h5.spec.ts [2m([22m[2m33 tests[22m[2m)[22m[33m 3898[2mms[22m[39m
+     [33m[2m✓[22m[39m 返回栏：id/返回键 aria-label/字形；侧栏与底栏按默认五槽装配 [33m 1914[2mms[22m[39m
+     [33m[2m✓[22m[39m 上边框样式：默认 black 深色分隔线；配置 none 无边框；white 浅色分隔线 [33m 312[2mms[22m[39m
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2mmaps the public H5
+ activity route to activity-detail and passes route context
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2mprefers an explici
+t pageKey query for the shared mini-program host
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2m页面根消费主题背景与正文色
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m src/v2/pages/publish/index.spec.ts [2m([22m[2m49 tests[22m[2m)[22m[33m 2096[2mms[22m[39m
+     [33m[2m✓[22m[39m 可见范围：默认 SCHOOL_ONLY 进载荷；选 VERIFIED_ONLY/PUBLIC 跟随切换（V69） [33m 672[2mms[22m[39m
+     [33m[2m✓[22m[39m 上传成功即把 mediaId 落入附件草稿（只落 done 且带 mediaId 的项） [33m 621[2mms[22m[39m
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2m主题未提供 token 时不写内联样
+式（交给 CSS 兜底，不覆盖成空值）
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2m页面背景：pageMeta.page
+Background 覆盖主题背景
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2m分享卡片：按 share.title
+ → pageMeta.title → pageKey 逐级回落
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2m表单字段事件转发：form-fiel
+d 负载写入 setFormField
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2m事件转发：action 走 runA
+ction、render-issue 走 reportRenderIssue
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2m分享卡片：imageAssetId 
+解析成功带图；解析失败回落无图卡片
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/lowcode/index.spec.ts[2m > [22m[2mlowcode page host[2m > [22m[2m导航栏：非 weapp 环境不调用平
+台配色 API（H5 分支）
+[22m[39m[Vue warn]: Failed to resolve component: page-meta
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <Index ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m src/v2/pages/lowcode/index.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 2474[2mms[22m[39m
+     [33m[2m✓[22m[39m maps the public H5 activity route to activity-detail and passes route context [33m 2397[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/campus/index.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 1965[2mms[22m[39m
+     [33m[2m✓[22m[39m 默认公告 Tab：渲染标题/正文/发布时间；publishedAt 缺失时如实显示创建时间并标注 [33m 1890[2mms[22m[39m
+[90mstderr[2m | src/v2/pages/editor-preview-v3/index.spec.ts[2m > [22m[2meditor-preview-v3[2m > [22m[2m画布缩放：she
+ll-resize 组装 resize 消息发往绑定会话
+[22m[39m[Vue warn]: Component emitted event "shell-resize" but it is neither declared in the emits option nor as an "
+onShellResize" prop.
+
+[90mstderr[2m | src/v2/pages/editor-preview-v3/index.spec.ts[2m > [22m[2meditor-preview-v3[2m > [22m[2m画布拖排边界：拖
+到自身不发 move；无会话时 drop/resize/absolute-move 均不回传
+[22m[39m[Vue warn]: Component emitted event "shell-resize" but it is neither declared in the emits option nor as an "
+onShellResize" prop.
+[Vue warn]: Component emitted event "shell-absolute-move" but it is neither declared in the emits option nor as an "onS
+hellAbsoluteMove" prop.
+
+ [32m✓[39m src/v2/pages/editor-preview-v3/index.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 3353[2mms[22m[39m
+     [33m[2m✓[22m[39m 嵌入模式：隐藏页头、根节点带 is-embedded [33m 3087[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/errand-publish/index.spec.ts [2m([22m[2m20 tests[22m[2m)[22m[33m 4239[2mms[22m[39m
+     [33m[2m✓[22m[39m 空表单提交被本地拦截：提示取货地点必填，不发起请求 [33m 3679[2mms[22m[39m
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\jsdom\lib\jsdom
+\browser\not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modul
+es\jsdom\lib\jsdom\living\nodes\HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\j
+sdom\lib\jsdom\living\generated\HTMLCanvasElement.js:131:58)
+    at drawSharePoster (C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:683:22)
+    at C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:637:20 undefined
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\jsdom\lib\jsdom
+\browser\not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modul
+es\jsdom\lib\jsdom\living\nodes\HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\j
+sdom\lib\jsdom\living\generated\HTMLCanvasElement.js:131:58)
+    at drawSharePoster (C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:683:22)
+    at C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:637:20 undefined
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\jsdom\lib\jsdom
+\browser\not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modul
+es\jsdom\lib\jsdom\living\nodes\HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\j
+sdom\lib\jsdom\living\generated\HTMLCanvasElement.js:131:58)
+    at drawSharePoster (C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:683:22)
+    at C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:637:20 undefined
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\jsdom\lib\jsdom
+\browser\not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modul
+es\jsdom\lib\jsdom\living\nodes\HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (C:\Users\Admin\Desktop\feige-campus\node_modules\.pnpm\jsdom@26.1.0\node_modules\j
+sdom\lib\jsdom\living\generated\HTMLCanvasElement.js:131:58)
+    at drawSharePoster (C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:683:22)
+    at C:/Users/Admin/Desktop/feige-campus/apps/mini-program/src/v2/pages/feed/index.vue:637:20 undefined
+ [32m✓[39m src/v2/pages/feed/index.spec.ts [2m([22m[2m47 tests[22m[2m)[22m[33m 4971[2mms[22m[39m
+     [33m[2m✓[22m[39m 首屏成功 → success；accessGranted=false 渲染认证引导而不是正文 [33m 2388[2mms[22m[39m
+     [33m[2m✓[22m[39m 媒体区双击点赞（Threads 手势）：双击 = 主档表态 + 心形爆裂且不跳详情；单击延迟跳详情 [33m 1143[2mms[22m[39m
+ [32m✓[39m src/v2/pages/profile/index.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 273[2mms[22m[39m
+ [32m✓[39m src/v2/pages/content-detail/index.spec.ts [2m([22m[2m118 tests[22m[2m)[22m[33m 3597[2mms[22m[39m
+     [33m[2m✓[22m[39m F1-g：主动作与信息流卡片统一为「赞 / 评论 / 转发 / 分享」四键，分享键复制链接 [33m 665[2mms[22m[39m
+ [32m✓[39m src/v2/pages/chat/index.spec.ts [2m([22m[2m21 tests[22m[2m)[22m[33m 5671[2mms[22m[39m
+     [33m[2m✓[22m[39m 无会话参数 → empty 态，不请求消息列表 [33m 1901[2mms[22m[39m
+     [33m[2m✓[22m[39m WS 发送超时无 ack：回退 REST 重发（同一 clientMessageId，跨传输去重） [33m 3426[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/secondhand-order/index.spec.ts [2m([22m[2m95 tests[22m[2m)[22m[33m 3279[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/consistency-ratchet.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 647[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/errand-order/index.deep.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 219[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/notifications/index.spec.ts [2m([22m[2m19 tests[22m[2m)[22m[33m 460[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/client.spec.ts [2m([22m[2m34 tests[22m[2m)[22m[33m 501[2mms[22m[39m
+     [33m[2m✓[22m[39m 持租约的标签已死（租约过期）→ 本标签接手自己刷，会话不被登出 [33m 447[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/withdrawals/index.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 201[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/search/index.spec.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 557[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/favorites/index.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 308[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/__tests__/transports.spec.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 447[2mms[22m[39m
+ [32m✓[39m src/v2/pages/auth/index.spec.ts [2m([22m[2m27 tests[22m[2m)[22m[33m 513[2mms[22m[39m
+ [32m✓[39m src/v2/pages/settings/index.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 392[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/wallet/index.spec.ts [2m([22m[2m30 tests[22m[2m)[22m[33m 645[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/rider-onboarding/index.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 494[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/security/index.spec.ts [2m([22m[2m19 tests[22m[2m)[22m[33m 472[2mms[22m[39m
+[90mstderr[2m | src/v2/lowcode/render/__tests__/LowcodeNode.spec.ts[2m > [22m[2mLowcodeNode 组件族真实挂载（分发器补充分派）[2m >
+ [22m[2mform-field 上抛：address-picker 声明 fieldKey 时 change 转发地点 label（非枚举 value）
+[22m[39m[Vue warn]: Failed to resolve component: picker
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeAddressPicker key=10 field-key="errandDeliverToPoint" label=""  ... > 
+  at <LowcodeNode node= {
+  id: [32m'ap-fk'[39m,
+  componentType: [32m'address-picker'[39m,
+  componentVersion: [32m'1.0.0'[39m,
+  props: { fieldKey: [32m'errandDeliverToPoint'[39m, options: [ [36m[Object][39m, [36m[Object][39m ] }
+} ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/lowcode/render/__tests__/LowcodeNode.spec.ts[2m > [22m[2mLowcodeNode 组件族真实挂载（分发器补充分派）[2m >
+ [22m[2mswiper-banner：slides 经 assetArrayProp 透传，autoplay/intervalMs/height 下发
+[22m[39m[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeSwiperBanner key=13 autoplay=true interval-ms=3000  ... > 
+  at <LowcodeNode node= {
+  id: [32m'sb1'[39m,
+  componentType: [32m'swiper-banner'[39m,
+  componentVersion: [32m'1.0.0'[39m,
+  props: {
+    slides: [ [36m[Object][39m, [36m[Object][39m ],
+    autoplay: [33mtrue[39m,
+    intervalMs: [33m3000[39m,
+    height: [33m240[39m
+  }
+} resolveAsset=fn<resolveAsset> ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeSwiperBanner key=13 autoplay=true interval-ms=3000  ... > 
+  at <LowcodeNode node= {
+  id: [32m'sb1'[39m,
+  componentType: [32m'swiper-banner'[39m,
+  componentVersion: [32m'1.0.0'[39m,
+  props: {
+    slides: [ [36m[Object][39m, [36m[Object][39m ],
+    autoplay: [33mtrue[39m,
+    intervalMs: [33m3000[39m,
+    height: [33m240[39m
+  }
+} resolveAsset=fn<resolveAsset> ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/lowcode/render/__tests__/LowcodeNode.spec.ts[2m > [22m[2mLowcodeNode 组件族真实挂载（分发器补充分派）[2m >
+ [22m[2mbanner-carousel：bannerImages 透传，autoPlay/showDots 默认开
+[22m[39m[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel key=16 images= [
+  { url: [32m'https://img.example/1.png'[39m, link: [90mundefined[39m },
+  { url: [32m'https://img.example/2.png'[39m, link: [32m'/v2/pages/a'[39m }
+] height=200  ... > 
+  at <LowcodeNode node= {
+  id: [32m'bc1'[39m,
+  componentType: [32m'banner-carousel'[39m,
+  componentVersion: [32m'1.0.0'[39m,
+  props: { images: [ [36m[Object][39m, [36m[Object][39m ], height: [33m200[39m, radius: [33m12[39m }
+} ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel key=16 images= [
+  { url: [32m'https://img.example/1.png'[39m, link: [90mundefined[39m },
+  { url: [32m'https://img.example/2.png'[39m, link: [32m'/v2/pages/a'[39m }
+] height=200  ... > 
+  at <LowcodeNode node= {
+  id: [32m'bc1'[39m,
+  componentType: [32m'banner-carousel'[39m,
+  componentVersion: [32m'1.0.0'[39m,
+  props: { images: [ [36m[Object][39m, [36m[Object][39m ], height: [33m200[39m, radius: [33m12[39m }
+} ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m src/v2/pages/dm-list/index.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 351[2mms[22m[39m
+ [32m✓[39m src/v2/shared/offline-banner.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 305[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/__tests__/LowcodeNode.spec.ts [2m([22m[2m78 tests[22m[2m)[22m[33m 529[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/browse-history/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 349[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/followed-sellers/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 247[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/membership/index.spec.ts [2m([22m[2m23 tests[22m[2m)[22m[33m 391[2mms[22m[39m
+ [32m✓[39m src/v2/pages/topic-feed/index.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 422[2mms[22m[39m
+ [32m✓[39m src/v2/pages/auth/wechat.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 224[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/address-book/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 308[2mms[22m[39m
+ [32m✓[39m src/v2/pages/notification-settings/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 298[2mms[22m[39m
+ [32m✓[39m src/v2/pages/growth/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 182[2mms[22m[39m
+ [32m✓[39m src/v2/pages/topics/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 219[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/rider-earnings/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 229[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/wallet-withdraw/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 181[2mms[22m[39m
+ [32m✓[39m src/v2/pages/auth/weapp-entry.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 202[2mms[22m[39m
+ [32m✓[39m src/v2/shared/concurrency.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 181[2mms[22m[39m
+ [32m✓[39m src/v2/pages/school-switch/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 176[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/account-restriction.spec.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 188[2mms[22m[39m
+ [32m✓[39m src/config-build-manifest.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 183[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/dm-new/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 210[2mms[22m[39m
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m渲染 9 个分类 
+tab（首档最近使用），默认高亮 smileys，网格渲染该分类表情
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m src/v2/pages/subscribe-manage/index.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 189[2mms[22m[39m
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m最近使用档：空时渲
+染空态提示；点过表情后按新→旧排列
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m最近使用档：空时渲
+染空态提示；点过表情后按新→旧排列
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m最近使用档：空时渲
+染空态提示；点过表情后按新→旧排列
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m最近使用档：空时渲
+染空态提示；点过表情后按新→旧排列
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m最近使用档：空时渲
+染空态提示；点过表情后按新→旧排列
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m点表情格：emit
+ insert 且携带该 emoji，最近使用同步落 storage
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m点删除键：emit
+ backspace
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m删除键长按：400
+ms 后进入连删，touchend 停止
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m切分类：高亮随动，
+网格切到目标分类（hearts 含 ❤️）
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2m切分类：高亮随动，
+网格切到目标分类（hearts 含 ❤️）
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2mobjects 分
+类不含文字混入（币种位必须是 emoji 而不是汉字）
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeEmojiPicker.spec.ts[2m > [22m[2mFeigeEmojiPicker[2m > [22m[2mobjects 分
+类不含文字混入（币种位必须是 emoji 而不是汉字）
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeEmojiPicker ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m src/v2/pages/shared/FeigeEmojiPicker.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 249[2mms[22m[39m
+ [32m✓[39m src/v2/pages/agreement/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 171[2mms[22m[39m
+ [32m✓[39m src/app-failure-surface.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 137[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/lowcode-core-components.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 124[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/lowcode-render-components.spec.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 147[2mms[22m[39m
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m打开即拉取
+地址簿：按响应顺序渲染、默认行带徽标、副行含联系人+脱敏电话+门牌
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=false ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m打开即拉取
+地址簿：按响应顺序渲染、默认行带徽标、副行含联系人+脱敏电话+门牌
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m搜索按地点
+过滤；点选行 emit select 并触发 useAddress 触达
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=false ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m搜索按地点
+过滤；点选行 emit select 并触发 useAddress 触达
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m管理地址入
+口：收起弹层（emit close）并跳独立管理页
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=false ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m管理地址入
+口：收起弹层（emit close）并跳独立管理页
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m左滑展开行
+内动作：置顶调用 pin 且清掉其余行的默认位
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=false ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m左滑展开行
+内动作：置顶调用 pin 且清掉其余行的默认位
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m删除：调用
+软删接口并移除该行；纵向滚动手势不劫持为左滑
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=false ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m删除：调用
+软删接口并移除该行；纵向滚动手势不劫持为左滑
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m新增：地点
+必填；"保存并使用"创建后直接 emit select
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=false ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m新增：地点
+必填；"保存并使用"创建后直接 emit select
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m新增：地点
+必填；"保存并使用"创建后直接 emit select
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeFormInput.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 63[2mms[22m[39m
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m新增：地点
+必填；"保存并使用"创建后直接 emit select
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m编辑：电话
+不回填明文，留空保存 = 请求体不带 phone（保留原号语义）
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=false ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m编辑：电话
+不回填明文，留空保存 = 请求体不带 phone（保留原号语义）
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m编辑：电话
+不回填明文，留空保存 = 请求体不带 phone（保留原号语义）
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/pages/shared/FeigeAddressPicker.spec.ts[2m > [22m[2mFeigeAddressPicker[2m > [22m[2m编辑：电话
+不回填明文，留空保存 = 请求体不带 phone（保留原号语义）
+[22m[39m[Vue warn]: Failed to resolve component: scroll-view
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <FeigeAddressPicker visible=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m src/v2/pages/shared/FeigeAddressPicker.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 163[2mms[22m[39m
+ [32m✓[39m src/v2/pages/feedback/index.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 121[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/action/action-executor.spec.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 69[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodePostCard.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 74[2mms[22m[39m
+ [32m✓[39m src/v2/shared/pull-refresh-gesture.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 113[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeUserCard.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 60[2mms[22m[39m
+ [32m✓[39m src/v2/shared/shell-events.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 46[2mms[22m[39m
+[90mstderr[2m | src/v2/lowcode/render/components/LowcodeBannerCarousel.spec.ts[2m > [22m[2mLowcodeBannerCarousel[
+2m > [22m[2m开启态：图片 URL 直出、自动播放 + 3000ms 缺省间隔、指示点与图片同数且首张激活
+[22m[39m[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/lowcode/render/components/LowcodeBannerCarousel.spec.ts[2m > [22m[2mLowcodeBannerCarousel[
+2m > [22m[2mimages 缺省/空数组/单张：无图无点，不渲染空 dot 行
+[22m[39m[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel autoPlay=true showDots=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel autoPlay=true showDots=true ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [ { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m } ] auto
+Play=true showDots=true  ... > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [ { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m } ] auto
+Play=true showDots=true  ... > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/lowcode/render/components/LowcodeBannerCarousel.spec.ts[2m > [22m[2mLowcodeBannerCarousel[
+2m > [22m[2m关闭态：autoPlay=false / showDots=false / 自定义 interval 与 radius
+[22m[39m[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=false showDots=false  ... > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=false showDots=false  ... > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/lowcode/render/components/LowcodeBannerCarousel.spec.ts[2m > [22m[2mLowcodeBannerCarousel[
+2m > [22m[2m自定义 height/radius 写入内联样式
+[22m[39m[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/lowcode/render/components/LowcodeBannerCarousel.spec.ts[2m > [22m[2mLowcodeBannerCarousel[
+2m > [22m[2mchange 事件：detail.current 为数字时同步激活点；非数字忽略
+[22m[39m[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/lowcode/render/components/LowcodeBannerCarousel.spec.ts[2m > [22m[2mLowcodeBannerCarousel[
+2m > [22m[2mchange 事件：detail.current 为数字时同步激活点；非数字忽略
+[22m[39m[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/v2/lowcode/render/components/LowcodeBannerCarousel.spec.ts[2m > [22m[2mLowcodeBannerCarousel[
+2m > [22m[2m点击图片上抛 tap
+[22m[39m[Vue warn]: Failed to resolve component: swiper-item
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+[Vue warn]: Failed to resolve component: swiper
+If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomEleme
+nt. 
+  at <LowcodeBannerCarousel images= [
+  { url: [32m'https://img.example/a.png'[39m, link: [32m'/pages/a'[39m },
+  { url: [32m'https://img.example/b.png'[39m }
+] autoPlay=true showDots=true  ... > 
+  at <VTUROOT>
+
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeBannerCarousel.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 60[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodePageHeader.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 53[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeStatsRow.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 75[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/FavoriteFolderSheet.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 75[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/__tests__/use-lowcode-page.spec.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 44[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeFormButton.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 46[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/FeigeActionSheet.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 42[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/FeigeErrorPhase.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeButton.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 35[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeActivityCountdown.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 37[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeDataCard.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 29[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeText.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 32[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/trade.spec.ts [2m([22m[2m52 tests[22m[2m)[22m[32m 24[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/lowcode-api-contract.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/components/LowcodeBadge.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/runtime/runtime-page-store.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/content.spec.ts [2m([22m[2m40 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/page-utils.spec.ts [2m([22m[2m43 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/money.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/media.upload.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/v2/shared/nav-config.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/data/data-source-fetcher.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/v2/shared/theme.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/v2/shared/onboarding.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/identity-trade.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/custom-tab-bar/index.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/hidden-contents.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/__tests__/render-engine.spec.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/v2/stores/session.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/identity.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/v2/shared/clipboard.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/reaction-kinds.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/normalize-style.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/v2/shared/error-reporter.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/campus.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/v2/stores/locale.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/v2/shared/toast.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/v2/stores/draft.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/build/client-version.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/v2/shared/poster/poster-shared.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/v2/shared/poster/poster-media.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/admin.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/lowcode.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/v2/shared/emoji-recent.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/v2/config-merge.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/v2/shared/search-highlight.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/growth.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/v2/shared/subscribe.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/device.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/apply-overlays.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/v2/shared/share-link.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/action/action-token-matrix.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/tokens-lifecycle.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/content-status.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/v2/password-input-shape.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/v2/shared/crash-buffer.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/feed-scroll-memory.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/v2/pages/shared/report-guard.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/render/__tests__/render-consumption.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/build/manifest.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/build/h5-routes.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/content.media.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/v2/pages/editor-preview-v3/preview-message-guard.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/v2/pages-trade/listing-publish/index.utils.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/v2/lowcode/route-entry-matrix.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/pages/feed/index.weapp.spec.ts[2m > [22mv2 首页瀑布流 · weapp 分支[2m > [22m保存海报：相册权限被拒 →
+ 如实提示需要权限，不伪装成功
+[31m[1mAssertionError[22m: expected last "vi.fn()" call to have been called with [ { title: '保存失败（需要相册权限）', …(1) } ]
+[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[2m    {[22m
+[2m      "icon": "none",[22m
+[32m-     "title": "保存失败（需要相册权限）",[39m
+[31m+     "title": "小程序码未配置，已用链接二维码",[39m
+[2m    },[22m
+[2m  ][22m
+
+[36m [2m❯[22m src/v2/pages/feed/index.weapp.spec.ts:[2m246:28[22m[39m
+    [90m244|[39m     [35mawait[39m posterRow[33m![39m[33m.[39m[34mtrigger[39m([32m'tap'[39m)
+    [90m245|[39m     [35mawait[39m [34mflushPromises[39m()
+    [90m246|[39m     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '保存失败（需要相…
+    [90m   |[39m                            [31m^[39m
+    [90m247|[39m     wrapper[33m.[39m[34munmount[39m()
+    [90m248|[39m   })
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m135 passed[39m[22m[90m (136)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m1770 passed[39m[22m[90m (1771)[39m
+[2m   Start at [22m 01:42:56
+[2m   Duration [22m 39.76s[2m (transform 27.52s, setup 0ms, import 73.18s, tests 60.44s, environment 532.03s)[22m
+

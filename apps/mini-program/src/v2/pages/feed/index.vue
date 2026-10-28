@@ -14,16 +14,19 @@
     <view class="v2-feed__shell-top">
       <view class="v2-feed__topbar">
         <text class="v2-feed__logo">{{ t('mini.feed.logo') }}</text>
-        <view class="v2-feed__topbar-right">
-          <view class="v2-feed__icon-button feige-press" @tap="openSearch"><view class="feige-i feige-i-search-gray v2-feed__icon" /></view>
-          <view v-if="feigeWeappRuntime" class="v2-feed__publish-wrap">
+        <!-- 通栏搜索入口（项6）：圆角搜索框样式，非输入框——点按/聚焦即跳搜索页；
+             真正的输入与三维 tab 在 /v2/pages-trade/search/index。 -->
+        <view class="v2-feed__search-entry feige-press" @tap="openSearch">
+          <view class="feige-i feige-i-search-gray v2-feed__search-entry-icon" />
+          <text class="v2-feed__search-entry-ph">{{ t('mini.feed.searchPlaceholder') }}</text>
+        </view>
+        <view v-if="feigeWeappRuntime" class="v2-feed__publish-wrap">
             <view class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>{{ t('mini.feed.publishCta') }}</text></view>
             <view v-if="publishBubbleVisible" class="v2-feed__publish-bubble feige-press" @tap="dismissPublishBubble">
               <text>{{ t('mini.onboarding.publishBubble') }}</text>
               <view class="v2-feed__publish-bubble-arrow" />
             </view>
           </view>
-        </view>
       </view>
     </view>
 
@@ -305,6 +308,15 @@
       </template>
       <template v-else>
         <text class="v2-feed__report-confirm-text">{{ t('mini.tpl.report') }}{{ reportReasonLabel }}{{ t('mini.tpl.for-this-content-the-platform-will-verify-after-') }}</text>
+        <!-- 补充说明（契约 ReportCreateRequest.detail，可空；服务端按 500 码点判定超限 400）：
+             前端按码点截断，不发明上限外的规则；留空即只按原因提交。 -->
+        <textarea
+          v-model="reportDetail"
+          class="v2-feed__report-detail"
+          :maxlength="REPORT_DETAIL_MAX_CODEPOINTS"
+          :placeholder="t('mini.feed.reportDetailPlaceholder')"
+        />
+        <text class="v2-feed__report-detail-count">{{ reportDetailCount }}/{{ REPORT_DETAIL_MAX_CODEPOINTS }}</text>
         <button
           class="v2-feed__report-submit"
           :disabled="reportSubmitting"
@@ -381,6 +393,7 @@ import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.v
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
 import { REPORT_REASONS, reportReasonLabel as reasonText, type ReportReasonValue } from '../shared/report-reasons'
+import { isReportInCooldown, markReportSubmitted } from '../shared/report-guard'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
@@ -389,6 +402,21 @@ import { adminModeEnabled, isAdminRole, resetAdminMode } from '../shared/admin-m
 import { alertAccountRestrictionOnEnter } from '../shared/account-restriction'
 import OnboardingGuide from '../shared/OnboardingGuide.vue'
 import { dismissPublishBubble, publishBubbleVisible } from '../../shared/onboarding'
+// 海报共享绘制原语（方向 A · 2026-10-28）：本页帖子海报与二手商品海报共用同一组
+// 常量/换行/QR 矩阵/保存流程；坐标与尺寸已由 index.weapp.spec.ts 锁定，不得改。
+import {
+  POSTER_H,
+  POSTER_W,
+  paintBrandHeader,
+  paintQrFallbackText,
+  paintQrGuide,
+  paintQrMatrix,
+  posterQrY,
+  wrapPosterBody,
+  type PosterCtx,
+} from '../../shared/poster/poster-shared'
+import { downloadH5Poster, saveWeappCanvasPoster } from '../../shared/poster/poster-save'
+import { resolvePosterQrSource } from '../../shared/poster/poster-qr'
 import {
   adminBanUser,
   adminDeleteContent,
@@ -581,7 +609,7 @@ function closeShareSheet(): void {
   pendingShareItem.value = null
 }
 
-function onShareTap(item: Content): void {
+async function onShareTap(item: Content): Promise<void> {
   shareSheetItem.value = item
   shareSheetOpen.value = true
   sharePosterDataUrl.value = ''
@@ -593,9 +621,16 @@ function onShareTap(item: Content): void {
     return
   }
   // 二维码内容=本帖详情的 H5 链接：扫码/识别即打开该帖（含评论）。
+  // 双码策略（项3）：优先 wxacode，后端未配置/未落定时降级链接二维码，如实提示。
   // 二维码生成失败海报仍出（码区留空、不伪装成功），失败信息只进控制台。
   // link 为 null（H5 端不会发生）时按空串处理，走进既有的失败降级分支。
   const link = buildShareLink(contentDetailPath(item.id)) ?? ''
+  const { source, degraded } = await resolvePosterQrSource({ link, pagePath: contentDetailPath(item.id) })
+  if (degraded) Taro.showToast({ title: t('mini.feed.wxacodeFallback'), icon: 'none' })
+  if (source.kind === 'wxacode') {
+    drawSharePoster(item, source.imageUrl)
+    return
+  }
   import('qrcode').then(({ default: QRCode }) =>
     QRCode.toDataURL(link, { margin: 2, width: 360, color: { dark: '#141414', light: '#ffffff' } })
       .then((qrUrl) => drawSharePoster(item, qrUrl))
@@ -617,47 +652,11 @@ function _savePoster(): void {
   else savePosterImage()
 }
 
-/** canvas 2d 绘制共用上下文形状（H5 ctx 与 weapp canvas 2d ctx 的交集，从 DOM 类型取宽容形状）。 */
-type PosterCtx = Pick<
-  CanvasRenderingContext2D,
-  'fillStyle' | 'font' | 'textAlign' | 'fillRect' | 'fillText' | 'measureText' | 'drawImage' | 'scale'
->
-
-/** 正文自动换行（最多 maxLines 行，末行截断加省略号）。 */
-function wrapPosterBody(ctx: PosterCtx, text: string, maxWidth: number, maxLines: number): string[] {
-  const lines: string[] = []
-  let line = ''
-  let truncated = false
-  for (const ch of text) {
-    if (lines.length >= maxLines) { truncated = true; break }
-    if (ch === '\n') { lines.push(line); line = ''; continue }
-    if (ctx.measureText(line + ch).width > maxWidth) {
-      lines.push(line)
-      line = ch
-      if (lines.length >= maxLines) { truncated = true; break }
-    } else {
-      line += ch
-    }
-  }
-  if (truncated && lines.length === maxLines) lines[maxLines - 1] += '…'
-  else if (line) lines.push(line)
-  return lines
-}
-
-/** 海报共用绘制（两端同布局）：品牌头 + 作者 + 正文摘录；二维码区块由端侧回调绘制。 */
+/** 海报共用绘制（两端同布局）：白底 + 品牌头 + 作者 + 正文摘录；二维码区块由端侧回调绘制。 */
 function paintPoster(ctx: PosterCtx, W: number, H: number, item: Content, drawQr: (c: PosterCtx) => void): void {
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, W, H)
-  // 品牌条
-  ctx.fillStyle = '#4f46e5'
-  ctx.fillRect(0, 0, W, 10)
-  ctx.font = '700 30px sans-serif'
-  ctx.fillText(t('mini.tpl.feige-campus'), 44, 76)
-  ctx.fillStyle = '#9aa3b5'
-  ctx.font = '400 22px sans-serif'
-  ctx.textAlign = 'right'
-  ctx.fillText(t('mini.tpl.from-feige-campus'), W - 44, 76)
-  ctx.textAlign = 'left'
+  paintBrandHeader(ctx, W, t('mini.tpl.feige-campus'), t('mini.tpl.from-feige-campus'))
   // 作者
   ctx.fillStyle = '#141414'
   ctx.font = '700 32px sans-serif'
@@ -671,18 +670,13 @@ function paintPoster(ctx: PosterCtx, W: number, H: number, item: Content, drawQr
 
 /** 二维码区块 + 引导文案（画在海报左下）。 */
 function drawQrGuide(ctx: PosterCtx, H: number): void {
-  ctx.fillStyle = '#141414'
-  ctx.font = '700 26px sans-serif'
-  ctx.fillText(t('mini.tpl.scan-to-open-this-post'), 292, H - 200)
-  ctx.fillStyle = '#9aa3b5'
-  ctx.font = '400 22px sans-serif'
-  ctx.fillText(t('mini.tpl.jump-to-post-content-and-comments'), 292, H - 164)
+  paintQrGuide(ctx, H, t('mini.tpl.scan-to-open-this-post'), t('mini.tpl.jump-to-post-content-and-comments'))
 }
 
 /** canvas 合成分享海报（仅 H5 调用）：品牌头 + 作者 + 正文摘录 + 二维码图片。 */
 function drawSharePoster(item: Content, qrDataUrl: string): void {
-  const W = 600
-  const H = 840
+  const W = POSTER_W
+  const H = POSTER_H
   const canvas = document.createElement('canvas')
   canvas.width = W
   canvas.height = H
@@ -690,16 +684,14 @@ function drawSharePoster(item: Content, qrDataUrl: string): void {
   if (!ctx) return
   const done = (): void => { sharePosterDataUrl.value = canvas.toDataURL('image/png') }
   const drawQrFallback = (): void => {
-    ctx.fillStyle = '#9aa3b5'
-    ctx.font = '400 24px sans-serif'
-    ctx.fillText(t('mini.tpl.failed-to-generate-qr-code-copy-the-link-to-shar'), 44, H - 60)
+    paintQrFallbackText(ctx, H, t('mini.tpl.failed-to-generate-qr-code-copy-the-link-to-shar'))
     done()
   }
   const drawQr = qrDataUrl
     ? (): void => {
         const qrImg = new Image()
         qrImg.onload = () => {
-          ctx.drawImage(qrImg, 44, H - 292, 216, 216)
+          ctx.drawImage(qrImg, 44, posterQrY(H), 216, 216)
           drawQrGuide(ctx, H)
           done()
         }
@@ -718,8 +710,8 @@ function drawWeappPoster(item: Content): void {
     .exec(async (res) => {
       const canvas = (res?.[0] as { node?: { width: number; height: number; getContext: (t: '2d') => PosterCtx } } | undefined)?.node
       if (!canvas) return
-      const W = 600
-      const H = 840
+      const W = POSTER_W
+      const H = POSTER_H
       const dpr = Taro.getSystemInfoSync().pixelRatio || 2
       canvas.width = W * dpr
       canvas.height = H * dpr
@@ -728,6 +720,9 @@ function drawWeappPoster(item: Content): void {
       // weapp 未注入 TARO_APP_H5_ORIGIN 时 link 为 null：按空串处理，drawQr 的
       // try/catch 会落入"二维码生成失败，可复制链接分享"的降级文案（X-16）。
       const link = buildShareLink(contentDetailPath(item.id)) ?? ''
+      // 双码策略（项3）：优先 wxacode 图片；未配置/未落定时降级链接码矩阵（现有行为）。
+      const { source, degraded } = await resolvePosterQrSource({ link, pagePath: contentDetailPath(item.id) })
+      if (degraded) Taro.showToast({ title: t('mini.feed.wxacodeFallback'), icon: 'none' })
       // qrcode 按需动态加载（~35KB），不进 feed 主包 chunk；加载失败走降级文案。
       // 取命名空间而非 .default：@types/qrcode 按命名导出建模（exports.create/toCanvas/toDataURL），
       // webpack 对 browser.js 的 exports.X 赋值同样认这些命名导出，运行时两种写法等价。
@@ -737,26 +732,30 @@ function drawWeappPoster(item: Content): void {
       } catch { /* 降级到 drawQr 的 catch 分支 */ }
       const drawQr = (): void => {
         try {
-          if (!QRCode) throw new Error('qrcode unavailable')
-          const qr = QRCode.create(link)
-          const size = qr.modules.size
-          const qrSize = 216
-          const cell = qrSize / size
-          const qrX = 44
-          const qrY = H - 292
-          ctx.fillStyle = '#ffffff'
-          ctx.fillRect(qrX - 8, qrY - 8, qrSize + 16, qrSize + 16)
-          ctx.fillStyle = '#141414'
-          for (let y = 0; y < size; y++) {
-            for (let x = 0; x < size; x++) {
-              if (qr.modules.get(y, x)) ctx.fillRect(qrX + x * cell, qrY + y * cell, Math.ceil(cell), Math.ceil(cell))
+          if (source.kind === 'wxacode') {
+            // wxacode 图片（weapp tempFilePath）：先画链接矩阵垫底，图片 onload 后盖画；
+            // 图片加载失败则保留矩阵（双码降级，不 crash）。
+            const canvasNode = canvas as { createImage?: () => { src: string; onload: () => void; onerror: () => void } }
+            const img = canvasNode.createImage?.()
+            if (img) {
+              img.onload = () => {
+                ctx.drawImage(img as unknown as CanvasImageSource, 44, posterQrY(H), 216, 216)
+                drawQrGuide(ctx, H)
+              }
+              img.onerror = () => drawLinkMatrix()
+              img.src = source.imageUrl
+              return
             }
           }
-          drawQrGuide(ctx, H)
+          drawLinkMatrix()
         } catch {
-          ctx.fillStyle = '#9aa3b5'
-          ctx.font = '400 24px sans-serif'
-          ctx.fillText(t('mini.tpl.failed-to-generate-qr-code-copy-the-link-to-shar'), 44, H - 60)
+          paintQrFallbackText(ctx, H, t('mini.tpl.failed-to-generate-qr-code-copy-the-link-to-shar'))
+        }
+        function drawLinkMatrix(): void {
+          if (!QRCode) throw new Error('qrcode unavailable')
+          const qr = QRCode.create(link)
+          paintQrMatrix(ctx, qr.modules, 216, 44, posterQrY(H))
+          drawQrGuide(ctx, H)
         }
       }
       paintPoster(ctx, W, H, item, drawQr)
@@ -774,24 +773,16 @@ function saveWeappPoster(): void {
         Taro.showToast({ title: t('mini.tpl.poster-not-generated-open-again'), icon: 'none' })
         return
       }
-      Taro.canvasToTempFilePath({ canvas, fileType: 'png' } as never)
-        .then((out) => Taro.saveImageToPhotosAlbum({ filePath: out.tempFilePath }))
-        .then(() => Taro.showToast({ title: t('mini.feed.posterSaved'), icon: 'none' }))
-        .catch(() => Taro.showToast({ title: t('mini.feed.posterSaveFailed'), icon: 'none' }))
+      void saveWeappCanvasPoster(canvas, {
+        saved: t('mini.feed.posterSaved'),
+        saveFailed: t('mini.feed.posterSaveFailed'),
+      })
     })
 }
 
 /** 保存海报（仅 H5）：data URL 转 <a download> 触发下载。 */
 function savePosterImage(): void {
-  const url = sharePosterDataUrl.value
-  if (!url || typeof document === 'undefined') return
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'feige-post-share.png'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  Taro.showToast({ title: t('mini.tpl.poster-saved'), icon: 'none' })
+  downloadH5Poster(sharePosterDataUrl.value, 'feige-post-share.png', t('mini.tpl.poster-saved'))
 }
 
 async function copyShareLink(): Promise<void> {
@@ -853,8 +844,14 @@ async function onMenuPick(key: string): Promise<void> {
   }
   if (key === 'report') {
     // Threads 对齐：菜单“举报”→ 打开原因分类向导（不再固定 OTHER 一键即报）
+    // 防滥用前端限频：上次提交成功 60s 冷却窗内先提示，不重复开向导（服务端 429 由信封文案兜底）
+    if (isReportInCooldown()) {
+      Taro.showToast({ title: t('mini.feed.reportCooldownHint'), icon: 'none' })
+      return
+    }
     reportTargetId.value = item.id
     reportPickedReason.value = null
+    reportDetail.value = ''
     reportSheetOpen.value = true
     return
   }
@@ -940,10 +937,16 @@ const reportTargetId = ref('')
 const reportPickedReason = ref<ReportReasonValue | null>(null)
 const reportReasonLabel = computed(() => (reportPickedReason.value ? reasonText(reportPickedReason.value) : ''))
 const reportSubmitting = ref(false)
+/** 补充说明码点上限：契约 ReportCreateRequest.detail 按 500 码点判定超限（400），前端同口径截断。 */
+const REPORT_DETAIL_MAX_CODEPOINTS = 500
+const reportDetail = ref('')
+/** 码点计数（Array.from 按码点切分，emoji 不被算成两个字符）。 */
+const reportDetailCount = computed(() => Array.from(reportDetail.value.trim()).length)
 
 function closeReportSheet(): void {
   reportSheetOpen.value = false
   reportPickedReason.value = null
+  reportDetail.value = ''
 }
 
 async function submitFeedReport(): Promise<void> {
@@ -951,7 +954,9 @@ async function submitFeedReport(): Promise<void> {
   if (!reportTargetId.value || !reason || reportSubmitting.value) return
   reportSubmitting.value = true
   try {
-    await reportContent(reportTargetId.value, { reason })
+    const detail = reportDetail.value.trim()
+    await reportContent(reportTargetId.value, { reason, ...(detail ? { detail } : {}) })
+    markReportSubmitted()
     Taro.showToast({ title: t('mini.feed.reportSubmitted'), icon: 'none' })
     closeReportSheet()
   } catch (cause) {
@@ -1529,19 +1534,29 @@ onMounted(() => {
 .v2-feed__shell-slot { min-height: 0; }
 /* ── Threads 式极简顶栏 ── */
 .v2-feed__topbar {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; gap: 20rpx;
   padding: 20rpx 32rpx 16rpx;
 }
 .v2-feed__logo {
+  flex-shrink: 0;
   font-size: calc(46rpx * var(--feige-font-scale, 1)); font-weight: 900; font-style: italic;
   letter-spacing: -2rpx; color: var(--feige-text);
 }
-.v2-feed__topbar-right { display: flex; align-items: center; gap: 20rpx; }
-.v2-feed__icon-button {
-  width: 64rpx; height: 64rpx; display: flex; align-items: center; justify-content: center;
-  border-radius: 50%;
+/* 通栏搜索入口（项6）：圆角搜索框样式，点按跳搜索页 */
+.v2-feed__search-entry {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 12rpx;
+  height: 64rpx; padding: 0 24rpx;
+  background: var(--feige-surface-muted);
+  border-radius: var(--feige-radius-full);
 }
-.v2-feed__icon { width: 34rpx; height: 34rpx; }
+.v2-feed__search-entry-icon { flex-shrink: 0; width: 30rpx; height: 30rpx; }
+.v2-feed__search-entry-ph {
+  flex: 1; min-width: 0;
+  font-size: calc(25rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-tertiary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .v2-feed__publish-pill {
   padding: 14rpx 30rpx; border-radius: var(--feige-radius-full);
   background: var(--feige-text); color: var(--feige-bg);
@@ -1572,7 +1587,7 @@ onMounted(() => {
 .v2-feed__admin-banner {
   display: flex; align-items: center; justify-content: center; gap: 12rpx;
   margin: 8rpx 28rpx 0; padding: 12rpx 0; border-radius: 14rpx;
-  background: #fef3c7; color: #92400e;
+  background: var(--feige-warning-bg); color: var(--feige-warning);
   font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
 }
 .v2-feed__admin-banner-icon { width: 30rpx; height: 30rpx; }
@@ -1868,6 +1883,45 @@ onMounted(() => {
     display: flex; align-items: center; justify-content: center;
   }
   .v2-feed__aside-glyph { width: 28rpx; height: 28rpx; }
+}
+
+/* ── 举报向导确认步：补充说明输入（契约 detail，可空） ── */
+.v2-feed__report-detail {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 20rpx 0 8rpx;
+  padding: 20rpx;
+  min-height: 160rpx;
+  border-radius: var(--feige-radius-md);
+  background: var(--feige-surface-muted);
+  color: var(--feige-text);
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
+  line-height: 1.5;
+}
+.v2-feed__report-detail-count {
+  display: block;
+  text-align: right;
+  font-size: calc(21rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-tertiary);
+}
+.v2-feed__report-confirm-text {
+  display: block;
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-secondary);
+  line-height: 1.6;
+}
+.v2-feed__report-submit {
+  margin-top: 20rpx;
+  width: 100%;
+  height: 80rpx;
+  line-height: 80rpx;
+  border: 0;
+  border-radius: var(--feige-radius-full);
+  background: var(--feige-cta);
+  color: #ffffff;
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
+  font-weight: 700;
 }
 
 /* ── 分享海报（H5）：canvas 合成的真图片，可长按/保存 ── */

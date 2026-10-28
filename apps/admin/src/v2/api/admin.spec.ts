@@ -111,6 +111,7 @@ describe('admin.ts GET 出口', () => {
     ['getAdminErrandOrder', () => admin.getAdminErrandOrder('o-1'), '/api/v2/admin/errand/orders/o-1'],
     ['getErrandConfig', () => admin.getErrandConfig(), '/api/v2/admin/errand/config'],
     ['getVerificationEvidenceUrl', () => admin.getVerificationEvidenceUrl('v-1'), '/api/v2/admin/verifications/v-1/evidence-url'],
+    ['getAdminRiderEarnings', () => admin.getAdminRiderEarnings('r-1'), '/api/v2/admin/errand/riders/r-1/earnings'],
   ])('%s → get(%s) 且跳过缓存', async (_name, call, path) => {
     await call()
     expect(mocks.get).toHaveBeenCalledWith(path, undefined, { skipCache: true })

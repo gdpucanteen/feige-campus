@@ -163,12 +163,12 @@ describe('v2 首页瀑布流 · weapp 分支', () => {
     expect(wrapper.find('.v2-feed__share-poster-img').exists()).toBe(false)
   })
 
-  it('canvas 出图：按 dpr 放大画布、二维码矩阵逐格绘制（含 dpr 缺省回落 2）', async () => {
+  it('canvas 出图：按 dpr 放大画布、二维码矩阵逐格绘制（含 dpr 缺省回落 2）', { timeout: 30_000 }, async () => {
     contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
     const wrapper = await mountPage()
     await wrapper.find('.v2-feed__share-btn').trigger('tap')
     await flushPromises()
-    await vi.waitFor(() => expect(canvasNode.getContext).toHaveBeenCalled(), { timeout: 5_000 })
+    await vi.waitFor(() => expect(canvasNode.getContext).toHaveBeenCalled(), { timeout: 15_000 })
 
     // 600x840 逻辑尺寸 × dpr(3)
     expect(canvasNode.width).toBe(1800)

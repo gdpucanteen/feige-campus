@@ -369,7 +369,73 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                 new FieldProjection(field(name("trace_id"), String.class), "traceId", false),
                                 new FieldProjection(field(name("ip_prefix"), String.class), "ipPrefix", false),
                                 new FieldProjection(null, "before_summary_ciphertext", true),
-                                new FieldProjection(null, "after_summary_ciphertext", true)))));
+                                new FieldProjection(null, "after_summary_ciphertext", true)))),
+                // ---- 提现记录（WITHDRAWALS）：settlement_record 里 kind='WITHDRAWAL' 的行（提现不是独立表，
+                // 与佣金/结算同事实源）。payee_account_id 是收款账号 ID（伪标识，与 payment.payerUserId 同口径）。
+                Map.entry("withdrawal", new SubjectSpec(
+                        table("(select id, tenant_id, state, requested_at as created_at,"
+                                + " business_event_id, amount_minor, currency, payee_account_id, applied_at"
+                                + " from settlement_record where kind = 'WITHDRAWAL') sw"),
+                        field(name("sw", "id"), byte[].class),
+                        field(name("sw", "tenant_id"), Long.class),
+                        field(name("sw", "state"), String.class),
+                        field(name("sw", "created_at"), LocalDateTime.class),
+                        List.of(new FieldProjection(field(name("sw", "business_event_id"), String.class),
+                                        "businessEventId", false),
+                                new FieldProjection(field(name("sw", "amount_minor"), Long.class),
+                                        "amountMinor", false),
+                                new FieldProjection(field(name("sw", "currency"), String.class),
+                                        "currency", false),
+                                new FieldProjection(field(name("sw", "payee_account_id"), byte[].class),
+                                        "payeeUserId", false),
+                                new FieldProjection(field(name("sw", "applied_at"), LocalDateTime.class),
+                                        "appliedAt", false)))),
+                // ---- 运营报表（OPERATIONAL_REPORTS）：日报数据源派生表。90 天窗内有事实的 (租户, 日) 各一行：
+                // id 用"日戳 << 32"合成 BINARY(16)——高位放秒级日戳，ORDER BY id 即按日正序，
+                // keyset 游标（id > cursor）天然成立。日事实缺失的天不出行（前端补零，与 dailySeries 同口径）。
+                Map.entry("operational_report", new SubjectSpec(
+                        table("(with base as ("
+                                + " select tenant_id, date(created_at) as day from content"
+                                + "  where created_at >= date_sub(curdate(), interval 90 day)"
+                                + " union select tenant_id, date(issued_at) as day from device_session"
+                                + "  where issued_at >= date_sub(curdate(), interval 90 day)"
+                                + " union select tenant_id, date(created_at) as day from errand_order"
+                                + "  where created_at >= date_sub(curdate(), interval 90 day)"
+                                + " union select tenant_id, date(created_at) as day from secondhand_order"
+                                + "  where created_at >= date_sub(curdate(), interval 90 day)"
+                                + ") select cast(unhex(lpad(hex(unix_timestamp(base.day) << 32), 32, '0'))"
+                                + "  as binary(16)) as id, base.tenant_id, 'DAILY' as state,"
+                                + "  cast(base.day as datetime) as created_at,"
+                                + "  (select count(*) from content c where c.tenant_id = base.tenant_id"
+                                + "   and date(c.created_at) = base.day) as new_content_count,"
+                                + "  (select count(distinct s.account_id) from device_session s"
+                                + "   where s.tenant_id = base.tenant_id and date(s.issued_at) = base.day)"
+                                + "   as active_user_count,"
+                                + "  (select count(*) from errand_order e where e.tenant_id = base.tenant_id"
+                                + "   and date(e.created_at) = base.day) as errand_order_count,"
+                                + "  (select count(*) from secondhand_order o where o.tenant_id = base.tenant_id"
+                                + "   and date(o.created_at) = base.day) as secondhand_order_count,"
+                                + "  coalesce((select sum(e.fee_minor) from errand_order e"
+                                + "    where e.tenant_id = base.tenant_id and e.payment_state = 'PAID'"
+                                + "    and date(e.created_at) = base.day), 0)"
+                                + "  + coalesce((select sum(o.amount_minor) from secondhand_order o"
+                                + "    where o.tenant_id = base.tenant_id and o.payment_state = 'PAID'"
+                                + "    and date(o.created_at) = base.day), 0) as gmv_amount_minor"
+                                + " from base group by base.tenant_id, base.day) op"),
+                        field(name("op", "id"), byte[].class),
+                        field(name("op", "tenant_id"), Long.class),
+                        field(name("op", "state"), String.class),
+                        field(name("op", "created_at"), LocalDateTime.class),
+                        List.of(new FieldProjection(field(name("op", "new_content_count"), Long.class),
+                                        "newContentCount", false),
+                                new FieldProjection(field(name("op", "active_user_count"), Long.class),
+                                        "activeUserCount", false),
+                                new FieldProjection(field(name("op", "errand_order_count"), Long.class),
+                                        "errandOrderCount", false),
+                                new FieldProjection(field(name("op", "secondhand_order_count"), Long.class),
+                                        "secondhandOrderCount", false),
+                                new FieldProjection(field(name("op", "gmv_amount_minor"), Long.class),
+                                        "gmvAmountMinor", false)))));
     }
 
     private final DSLContext dsl;
@@ -441,6 +507,20 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
         metrics.add(new AdminStatRow(tenant, OVERVIEW, "refundAmountMinor",
                 sumAmount(table(name("refund_order")), inTenant(scope, "tenant_id")
                         .and(text("state").eq("SUCCEEDED")).and(window("created_at", from, to)))));
+        // ---- 大屏在岗/异常两格（存量口径，不看时间窗）----
+        // 在岗骑手：已批准 + online=1 + 暂停期已过（suspended_until 为空或早于库内当前时刻）。
+        // 库内时刻用 SQL NOW()（DSL.currentLocalDateTime），不用应用时钟——跨副本漂移会让卡片数忽高忽低。
+        Field<LocalDateTime> suspendedUntil = field(name("suspended_until"), LocalDateTime.class);
+        metrics.add(new AdminStatRow(tenant, OVERVIEW, "onlineRiderCount",
+                count(table(name("errand_rider_profile")), inTenant(scope, "tenant_id")
+                        .and(field(name("approved_at"), LocalDateTime.class).isNotNull())
+                        .and(field(name("online"), Integer.class).eq(1))
+                        .and(suspendedUntil.isNull()
+                                .or(suspendedUntil.lessOrEqual(DSL.currentLocalDateTime()))))));
+        // 客户端错误 OPEN 数：client_error_report 未解决计数（V120 表，status='OPEN' 即未处理）。
+        metrics.add(new AdminStatRow(tenant, OVERVIEW, "openClientErrorCount",
+                count(table(name("client_error_report")), inTenant(scope, "tenant_id")
+                        .and(text("status").eq("OPEN")))));
         return List.copyOf(metrics);
     }
 

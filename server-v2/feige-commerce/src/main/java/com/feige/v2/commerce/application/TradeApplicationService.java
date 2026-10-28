@@ -184,6 +184,14 @@ public class TradeApplicationService {
         orderWrites.growth = growth == null ? com.feige.v2.kernel.growth.GrowthEventPort.NOOP : growth;
     }
 
+    /** 二手下单总开关（forum_setting commerce.secondhandOrderEnabled）：缺省=允许（既有单测行为不变）。 */
+    private java.util.function.BooleanSupplier orderEnabled = () -> true;
+
+    /** 二手下单总开关注入（2026-10-28 backlog）：热读 forum_setting。false 时 placeOrder 如实拒绝。 */
+    public void setOrderEnabled(java.util.function.BooleanSupplier orderEnabled) {
+        this.orderEnabled = java.util.Objects.requireNonNull(orderEnabled, "orderEnabled");
+    }
+
     public TradeApplicationService(SecondhandOrderRepository orders,
                                    ReservationRepository reservations,
                                    SettlementCommandPort settlements,
@@ -293,6 +301,11 @@ public class TradeApplicationService {
         Invariant.check(command.quantity() > 0, ErrorCode.VALIDATION_FAILED, "购买数量必须为正");
         Invariant.check(command.price() != null && !command.price().isNegative(),
                 ErrorCode.VALIDATION_FAILED, "下单金额非法");
+        // 二手下单总开关（commerce.secondhandOrderEnabled）：0=关闭下单。在买家认证/占库存/落订单事务之前
+        // 如实抛 CONFLICT，绝不占库存没单。默认 true=行为不变。
+        if (!orderEnabled.getAsBoolean()) {
+            throw ErrorCode.CONFLICT.of("二手下单当前关闭，请稍后再试");
+        }
         orderWrites.requireCertifiedBuyer(actor);
 
         return unitOfWork.inTransaction(() -> orderWrites.placeOrderInTx(command, actor, idempotencyKey));

@@ -193,7 +193,7 @@ feige:
         phone-hmac-key: ${PHONE_HMAC_SECRET:}
     ratelimit:
       enabled: true                                # 机制总开关；false 时过滤器直通（连桶表都不碰）
-      backend: ${RATELIMIT_BACKEND:redis}          # 预留：Redis 热路径尚未接线；当前唯一存储是 rate_limit_bucket 表（JooqRateLimitStore）
+      backend: ${RATELIMIT_BACKEND:jooq}          # jooq=rate_limit_bucket 表 CAS（缺省，E2E 审计事实落点）；redis=Redis Lua 热路径（每请求少 1~2 次 MySQL 往返，Redis 故障自动回落 DB 桶，不 fail-open）
       # 命中才限流。每条形如 {path-prefix: /api/v2/contents, scope: publish}：前缀以 / 结尾按目录匹配，
       # 内含 {param} 按路径模板（每段参数匹配单个非空 path segment，见 V2RateLimitFilter.match），
       # 否则精确路径；scope 必须在 RateLimitPolicy 档位目录内，配错会在首个请求上显式报错。

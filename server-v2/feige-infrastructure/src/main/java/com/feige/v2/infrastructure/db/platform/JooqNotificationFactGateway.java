@@ -174,6 +174,21 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
         // void 端口：0 行 = 已登记过或行不存在，都是"回执已收敛"，无需上报
     }
 
+    @Override
+    public int countAdminPushesSince(PublicId recipientId, java.time.Instant since) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        Objects.requireNonNull(since, "since");
+        // idx_notification_recipient (recipient_id, created_at) 支撑这个范围计数；
+        // event_id 前缀匹配只收运营推送，业务事件（交易/社交）eventId 不撞此前缀。
+        Integer count = dsl.selectCount()
+                .from(NOTIFICATION)
+                .where(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(EVENT_ID.startsWith(NotificationFact.ADMIN_PUSH_EVENT_PREFIX))
+                .and(CREATED_AT.ge(utc(since)))
+                .fetchOne(0, int.class);
+        return count == null ? 0 : count;
+    }
+
     private NotificationFact map(Record row) {
         PublicId notificationId = requireColumn(id(row.get(ID)), "id", "NotificationFact", null);
         byte[] title = row.get(TITLE);

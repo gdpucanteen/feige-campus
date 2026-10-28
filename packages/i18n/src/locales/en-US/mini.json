@@ -112,6 +112,7 @@
     "feed": {
       "logo": "Feige",
       "publishCta": "+ Post",
+      "searchPlaceholder": "Search posts / secondhand / errands…",
       "topics": "Topics",
       "topicsHint": "See what people are talking about",
       "emptyFollowingTitle": "No posts from people you follow yet",
@@ -123,6 +124,7 @@
       "shareUnavailable": "Share link is unavailable right now",
       "posterSaved": "Poster saved to your album",
       "posterSaveFailed": "Save failed (album permission required)",
+      "wxacodeFallback": "Mini code not configured; using link QR",
       "reportSubmitted": "Report submitted. Thanks for your feedback",
       "reportFailed": "Failed to submit report",
       "favoriteAdded": "Saved to “{folder}”",
@@ -132,6 +134,9 @@
       "deleted": "Deleted",
       "deleteFailed": "Failed to delete",
       "loadFailed": "Failed to load content"
+    ,
+      "reportDetailPlaceholder": "Add details (optional, up to 500 characters)",
+      "reportCooldownHint": "Report submitted. We review it — no need to submit again"
     },
     "onboarding": {
       "title": "Welcome to Feige Campus",
@@ -208,6 +213,16 @@
       "menuBlock": "Block",
       "menuUnblock": "Unblock",
       "menuReport": "Report",
+      "menuMute": "Mute notifications",
+      "menuUnmute": "Unmute",
+      "menuReadState": "Read receipts",
+      "toastMuted": "Muted",
+      "toastUnmuted": "Unmuted",
+      "muteFailed": "Failed to update mute",
+      "readStateTitle": "Read receipts",
+      "readStateBody": "Peer read {readCount} · unread {unread}\nLast read: {readAt}",
+      "readStateNever": "Peer has not read any of your messages yet",
+      "readStateFailed": "Failed to load read state",
       "peerFallback": "this user",
       "accessDenied": "This user's DM settings do not allow messages from you",
       "sendLimitReached": "3 messages sent · chat unlocks after they accept",
@@ -495,6 +510,8 @@
       "offSaleTab": "Removed",
       "catalogLoadFailed": "Failed to load catalog, using defaults",
       "deletedEmptyHint": "Removed listings can be relisted or deleted here"
+    ,
+      "reportNotWired": "Item reporting is coming soon"
     },
     "errandPublish": {
       "introHint": "Fill in route, item and reward to publish an errand. The order board only shows paid orders; before payment escrow is enabled your order stays unpaid.",
@@ -627,11 +644,18 @@
       "tabContent": "Content",
       "tabUsers": "Users",
       "tabListings": "Listings",
+      "tabErrands": "Errands",
       "searching": "Searching…",
       "noResults": "No results found. Try another keyword",
       "hotTopics": "Hot topics",
+      "hotWordsTitle": "Trending",
       "historyTitle": "Search history",
-      "clearHistory": "Clear"
+      "clearHistory": "Clear",
+      "placeholderErrands": "Search errands",
+      "enterKeywordsToSearchErrands": "Enter keywords to search errands",
+      "errandUnit": "orders",
+      "errandPendingTitle": "Errand search unavailable",
+      "errandPendingDesc": "Please try again later, or browse open errands."
     },
     "addressBook": {
       "sub": "Shared addresses for errands and trades; pick them in one tap when publishing. Swipe left to pin or delete.",
@@ -679,7 +703,14 @@
       "requestsEmpty": "No message requests",
       "requests": "Requests",
       "unhide": "Unhide",
-      "inboxEmptyHint": "Start a DM from content details or a classmate profile."
+      "inboxEmptyHint": "Start a DM from content details or a classmate profile.",
+      "pinned": "Pinned",
+      "muted": "Muted",
+      "pin": "Pin",
+      "unpin": "Unpin",
+      "mute": "Mute notifications",
+      "unmute": "Unmute",
+      "failedToTogglePref": "Failed to update, please retry"
     },
     "membership": {
       "noMembershipTitle": "No active membership",
@@ -1749,6 +1780,10 @@
       "from-feige-campus": "From Feige Campus",
       "scan-to-open-this-post": "Scan to open this post",
       "jump-to-post-content-and-comments": "Jump to post content and comments",
+      "generate-poster": "Generate poster",
+      "scan-to-view-this-listing": "Scan to view this item",
+      "jump-to-listing-detail-and-contact": "Jump to item detail, contact the seller",
+      "poster-generate-failed-retry": "Poster generation failed, please retry",
       "poster-not-generated-open-again": "Poster not generated; open again",
       "poster-saved": "Poster saved",
       "less-content-like-this-will-be-shown": "Less content like this will be shown",
@@ -2152,6 +2187,20 @@
       "today": "Today: {count} orders · ¥{yuan}",
       "week": "Last 7 days: {count} orders · ¥{yuan}",
       "month": "Last 30 days: {count} orders · ¥{yuan}"
+    ,
+      "pageTitle": "Rider earnings",
+      "availableBalance": "Available balance",
+      "cumulative": "Lifetime earnings",
+      "cumulativeValue": "Lifetime: {count} orders · ¥{yuan}",
+      "commissionList": "Delivery details",
+      "noCommissionOrders": "No delivery records yet",
+      "settled": "Settled",
+      "pendingSettlement": "Pending settlement",
+      "withdrawals": "Withdrawals",
+      "goWithdraw": "Withdraw",
+      "noWithdrawals": "No withdrawals yet",
+      "fee": "Commission",
+      "emptyOrder": "Errand order"
     },
     "growth": {
       "title": "My Growth",

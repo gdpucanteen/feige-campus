@@ -111,7 +111,6 @@ public class V2ContentConfiguration {
     }
 
     // ---------------------------------------------------------------- fail-closed 桩（未配置 Redis / ES / OSS）
-
     /**
      * 接了 Redis 时的真缓存（{@code feige.v2.cache.enabled=true}）。
      * 值体是已脱敏投影 + policyVersion + 判定结果，TTL 由 {@code ContentPolicyConfiguration.cacheTtl} 给。
@@ -211,7 +210,14 @@ public class V2ContentConfiguration {
                             com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_COMMENT_PAGE_SIZE),
                     // 发帖机审开关（2026-10-24）：0=跳过微信 msg_sec_check（本地敏感词仍生效、命中照转人工）。
                     com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_MACHINE_REVIEW_ENABLED));
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_MACHINE_REVIEW_ENABLED),
+                    // Feed 推荐模式（2026-10-28）：int 档位（0=OFF/1=ON/2=COLD_START）映射为枚举字符串，
+                    // 经设置中心热生效。
+                    feedRecommendModeName(com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.FEED_RECOMMEND_MODE)),
+                    // 发帖总开关（2026-10-28 backlog）：0=关闭发帖，publish/repost 在落库前如实拒绝。
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_POSTING_ENABLED));
         };
     }
 
@@ -377,6 +383,22 @@ public class V2ContentConfiguration {
         return outlets;
     }
 
+    /** 聚合搜索跨域读端口（V124 search_log 写入/热搜聚合 + account/secondhand_listing 只读投影）。 */
+    @Bean
+    com.feige.v2.content.port.AggregateSearchPort aggregateSearchPort(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqAggregateSearchPort(dsl);
+    }
+
+    /** 聚合搜索编排（/api/v2/search 三域分组 + /search/hot 近 7 天热搜词）。 */
+    @Bean
+    com.feige.v2.content.application.AggregateSearchService aggregateSearchService(
+            ContentOutletService contentOutletService,
+            com.feige.v2.content.port.AggregateSearchPort aggregateSearchPort,
+            TimeProvider time) {
+        return new com.feige.v2.content.application.AggregateSearchService(
+                contentOutletService, aggregateSearchPort, time);
+    }
+
     /** 投票事实（V57）：content_poll_vote 直查；应用服务与出口共享同一实现实例。 */
     @Bean
     com.feige.v2.content.port.PollVoteRepository pollVoteRepository(org.jooq.DSLContext dsl) {
@@ -393,6 +415,15 @@ public class V2ContentConfiguration {
     @Bean
     com.feige.v2.content.port.BlockVisibilityPort blockVisibilityPort(org.jooq.DSLContext dsl) {
         return new com.feige.v2.infrastructure.db.social.JooqBlockVisibilityAdapter(dsl);
+    }
+
+    /** forum_setting int 档位（0=OFF/1=ON/2=COLD_START）→ ContentPolicyConfiguration 枚举名。 */
+    private static String feedRecommendModeName(int mode) {
+        return switch (mode) {
+            case com.feige.v2.platform.operation.ForumSettingRegistry.FEED_RECOMMEND_MODE_OFF -> "OFF";
+            case com.feige.v2.platform.operation.ForumSettingRegistry.FEED_RECOMMEND_MODE_COLD_START -> "COLD_START";
+            default -> "ON";
+        };
     }
 
     /**

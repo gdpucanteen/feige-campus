@@ -452,6 +452,18 @@ services:
       # 开着等于把通知记成「已投递」却无人送达。等每副本监听器落地后再显式打开。
       WS_NOTIFY_ENABLED: ${WS_NOTIFY_ENABLED:-false}
       V2_CACHE_ENABLED: ${V2_CACHE_ENABLED:-false}
+      # 限流后端：jooq=MySQL 令牌桶（缺省，审计事实落 rate_limit_bucket）；redis=Redis Lua 热路径
+      # （每请求少 1~2 次 MySQL 往返，Redis 故障自动回落 DB 桶，不 fail-open）。staging 有 Redis 服务可显式开。
+      RATELIMIT_BACKEND: ${RATELIMIT_BACKEND:-jooq}
+      # 微信小程序订阅消息渠道（E1 透传）：false=注册拒绝式桩（WECHAT_SUBSCRIBE 渠道 503，降级站内信）；
+      # true=注册真适配器。模板 ID 仍需在微信公众平台申请后填入 WECHAT_TEMPLATE_TRADE/SOCIAL，
+      # 未配模板的 kind 投递时 fail-closed（非重试，降级站内信），不阻塞启动。
+      WECHAT_SUBSCRIBE_ENABLED: ${WECHAT_SUBSCRIBE_ENABLED:-false}
+      WECHAT_SUBSCRIBE_DEFAULT_PAGE: ${WECHAT_SUBSCRIBE_DEFAULT_PAGE:-pages/index/index}
+      WECHAT_SUBSCRIBE_CONNECT_TIMEOUT: ${WECHAT_SUBSCRIBE_CONNECT_TIMEOUT:-2s}
+      WECHAT_SUBSCRIBE_READ_TIMEOUT: ${WECHAT_SUBSCRIBE_READ_TIMEOUT:-5s}
+      WECHAT_TEMPLATE_TRADE: ${WECHAT_TEMPLATE_TRADE:-}
+      WECHAT_TEMPLATE_SOCIAL: ${WECHAT_TEMPLATE_SOCIAL:-}
       # 能力矩阵降档只允许显式注入（本地诊断）；生产部署清单不得出现 enforce=false
       FEIGE_V2_CAPABILITY_ENFORCE: ${FEIGE_V2_CAPABILITY_ENFORCE:-}
       FEIGE_V2_REQUIRED_CAPABILITIES: ${FEIGE_V2_REQUIRED_CAPABILITIES:-}

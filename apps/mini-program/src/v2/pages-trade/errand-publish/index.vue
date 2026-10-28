@@ -235,11 +235,15 @@ const submitError = ref('')
  * 参数键白名单在 action-executor 的 trade:errand:order-create allowedParams；租户上下文键
  * 双端均被拒绝，此处只按声明键取值，不做任何透传。
  */
+/** 由 query 预填的字段：草稿恢复不得覆盖它们（入口承诺的地址/金额优先于旧草稿）。 */
+const prefilledFromQuery = new Set<string>()
 {
   const params = Taro.useRouter().params ?? {}
   const prefill = (key: string): string => {
     const raw = params[key]
-    return typeof raw === 'string' ? raw.trim().slice(0, 120) : ''
+    const value = typeof raw === 'string' ? raw.trim().slice(0, 120) : ''
+    if (value) prefilledFromQuery.add(key)
+    return value
   }
   const prefillItemType = prefill('itemType')
   if (ITEM_TYPES.some((opt) => opt.value === prefillItemType)) {
@@ -347,12 +351,14 @@ function restoreDraft(): void {
   if (draft === null || typeof draft !== 'object') return
   const source = draft as Record<string, unknown>
   const text = (key: string): string => (typeof source[key] === 'string' ? (source[key] as string) : '')
-  pickUpPoint.value = text('pickUpPoint')
-  deliverToPoint.value = text('deliverToPoint')
-  if (ITEM_TYPES.some((t) => t.value === source.itemType)) itemType.value = source.itemType as ItemTypeValue
-  itemDescription.value = text('itemDescription')
-  itemValueYuanText.value = text('itemValueYuanText')
-  feeYuanText.value = text('feeYuanText')
+  if (!prefilledFromQuery.has('pickupPoint')) pickUpPoint.value = text('pickUpPoint')
+  if (!prefilledFromQuery.has('deliverToPoint')) deliverToPoint.value = text('deliverToPoint')
+  if (!prefilledFromQuery.has('itemType') && ITEM_TYPES.some((t) => t.value === source.itemType)) {
+    itemType.value = source.itemType as ItemTypeValue
+  }
+  if (!prefilledFromQuery.has('itemDescription')) itemDescription.value = text('itemDescription')
+  if (!prefilledFromQuery.has('itemValueYuanText')) itemValueYuanText.value = text('itemValueYuanText')
+  if (!prefilledFromQuery.has('tipYuanText')) feeYuanText.value = text('feeYuanText')
 }
 
 function clearDraft(): void {
@@ -448,6 +454,8 @@ async function submit(): Promise<void> {
   // 与展示同基准：serviceWindowStart 也用冻结的发单时刻，不用提交当下重算
   const start = new Date(issuedAtMs.value > 0 ? issuedAtMs.value : Date.now())
   const end = windowEndAt(windowHours.value)
+  // 成功到跳转之间有 600ms 窗口：此时若松开提交锁，第二次点击会带着新的幂等键再建一单。
+  let created = false
   try {
     const order: ErrandOrder = await createErrandOrder({
       campusId: CAMPUS_ID,
@@ -464,6 +472,7 @@ async function submit(): Promise<void> {
       requiredRiderTier: 1,
       currency: 'CNY',
     })
+    created = true
     void Taro.showToast({ title: t('mini.common.published'), icon: 'success' })
     clearDraft()
     // 发单成功后静默请求"跑腿订单/接单提醒"订阅授权（骑手接单后通知发布者；拒绝/失败不阻塞）
@@ -483,7 +492,7 @@ async function submit(): Promise<void> {
       submitError.value = errorTextOf(cause, t('mini.tpl.publish-failed-try-again-later'))
     }
   } finally {
-    submitting.value = false
+    if (!created) submitting.value = false
   }
 }
 </script>

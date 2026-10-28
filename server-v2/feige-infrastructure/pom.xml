@@ -11,6 +11,14 @@
     <artifactId>feige-infrastructure</artifactId>
     <name>feige-infrastructure</name>
     <description>V2 适配器：jOOQ 仓储、Redis、RabbitMQ、ES、OSS、微信/备用支付渠道、Outbox/Inbox/Job 落地</description>
+    <properties>
+        <!--
+          本模块在单测泳道天然偏低：排除 **/db/**（JOOQ DAO，由 -Pintegration Testcontainers IT 覆盖）
+          后，剩余的是包装 S3/Rabbit/Redis/ES/ClamAV 的薄适配器——需要真外部系统才能覆盖，
+          单测只覆盖 fail-closed/不可配置分支。实测行覆盖 67%，阈值钉 0.65（棘轮，只升不降）。
+        -->
+        <v2.coverage.min.line>0.65</v2.coverage.min.line>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>com.feige.v2</groupId>

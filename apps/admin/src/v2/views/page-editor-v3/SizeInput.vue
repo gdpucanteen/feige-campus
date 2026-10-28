@@ -23,33 +23,43 @@
       />
     </template>
 
-    <!-- 圆角：四角联动输入 + 实时圆角预览 + 预设档 -->
+    <!-- 圆角：四角联动输入 + 实时圆角预览 + 预设档；传 corner 时为单角独立模式（只渲该角） -->
     <template v-else-if="kind === 'radius'">
       <div class="si__radius">
         <span
           class="si__radius-box"
-          :style="{ borderRadius: `${clampPreviewRadius(numericValue)}px` }"
-          :data-test="`radius-preview-${numericValue ?? 0}`"
+          :style="corner ? cornerPreviewStyle : { borderRadius: `${clampPreviewRadius(numericValue)}px` }"
+          :data-test="corner ? `radius-preview-${corner}-${numericValue ?? 0}` : `radius-preview-${numericValue ?? 0}`"
         />
-        <div class="si__corners">
-          <el-input-number
-            v-for="corner in CORNERS"
-            :key="corner"
-            :model-value="numericValue"
-            :min="0"
-            :max="max"
-            :data-test="`radius-corner-${corner}`"
-            @update:model-value="onNumberInput"
-          />
-        </div>
-        <button
-          type="button"
-          class="si__link"
-          :class="{ 'is-linked': linked }"
-          :title="linked ? '已联动：四角同值，点击断开' : '未联动：点击一键同步四角'"
-          :data-test="`radius-link-${linked ? 'on' : 'off'}`"
-          @click="linked = !linked"
-        >🔗</button>
+        <el-input-number
+          v-if="corner"
+          :model-value="numericValue"
+          :min="0"
+          :max="max"
+          :data-test="`radius-corner-${corner}`"
+          @update:model-value="onNumberInput"
+        />
+        <template v-else>
+          <div class="si__corners">
+            <el-input-number
+              v-for="cornerKey in CORNERS"
+              :key="cornerKey"
+              :model-value="numericValue"
+              :min="0"
+              :max="max"
+              :data-test="`radius-corner-${cornerKey}`"
+              @update:model-value="onNumberInput"
+            />
+          </div>
+          <button
+            type="button"
+            class="si__link"
+            :class="{ 'is-linked': linked }"
+            :title="linked ? '已联动：四角同值，点击断开' : '未联动：点击一键同步四角'"
+            :data-test="`radius-link-${linked ? 'on' : 'off'}`"
+            @click="linked = !linked"
+          >🔗</button>
+        </template>
       </div>
       <div class="si__chips">
         <button
@@ -71,28 +81,39 @@
       />
     </template>
 
-    <!-- 间距（padding/margin）：四边联动输入 + 单位（恰好三档，协议允许值）+ 预设档 -->
+    <!-- 间距（padding/margin）：四边联动输入 + 单位（恰好三档，协议允许值）+ 预设档；
+         传 side 时为单向独立模式（只渲该向一个输入），对应 marginTop/marginBottom 等键。 -->
     <template v-else>
       <div class="si__spacing">
-        <div class="si__sides">
-          <el-input-number
-            v-for="side in SIDES"
-            :key="side"
-            :model-value="lengthValue"
-            :min="0"
-            :max="2000"
-            :data-test="`spacing-side-${side}`"
-            @update:model-value="onLengthValueInput"
-          />
-        </div>
-        <button
-          type="button"
-          class="si__link"
-          :class="{ 'is-linked': linked }"
-          :title="linked ? '已联动：四边同值' : '未联动：点击一键同步四边'"
-          :data-test="`spacing-link-${linked ? 'on' : 'off'}`"
-          @click="linked = !linked"
-        >🔗</button>
+        <el-input-number
+          v-if="side"
+          :model-value="lengthValue"
+          :min="0"
+          :max="2000"
+          :data-test="`spacing-side-${side}`"
+          @update:model-value="onLengthValueInput"
+        />
+        <template v-else>
+          <div class="si__sides">
+            <el-input-number
+              v-for="sideKey in SIDES"
+              :key="sideKey"
+              :model-value="lengthValue"
+              :min="0"
+              :max="2000"
+              :data-test="`spacing-side-${sideKey}`"
+              @update:model-value="onLengthValueInput"
+            />
+          </div>
+          <button
+            type="button"
+            class="si__link"
+            :class="{ 'is-linked': linked }"
+            :title="linked ? '已联动：四边同值' : '未联动：点击一键同步四边'"
+            :data-test="`spacing-link-${linked ? 'on' : 'off'}`"
+            @click="linked = !linked"
+          >🔗</button>
+        </template>
         <el-select
           :model-value="lengthUnit || 'px'"
           class="si__unit"
@@ -124,10 +145,13 @@
  * 尺寸/间距配置器：把原来孤零零的 el-input-number 升级成「预设档 + 联动输入 + 可视化」。
  *
  * 数据形状与 style-spec 严格对齐，不发明协议外的存储：
- *  - number/radius：协议里 borderRadius/fontSize 是单一数字 ⇒ 四角输入同绑一个值（联动态），
- *    断开链接也只展示单值——协议没有 4 个槽位，写不出发不出去的四角各异值；
+ *  - number/radius：协议里 borderRadius/fontSize 是单一数字 ⇒ 四角输入同绑一个值（联动态）；
+ *    2026-10-28 起四角独立键（borderTopLeftRadius 等）传 corner='tl' 等 ⇒ 只渲该角输入，
+ *    回包仍是单一数字，协议形状不变；
  *  - spacing：padding/margin 协议形状是 {value, unit} ⇒ 四边同绑一个 value，单位三档原样保留
- *    （rpx/px/percent，发布校验同一出处，option 数量被单测钉死为 3）。
+ *    （rpx/px/percent，发布校验同一出处，option 数量被单测钉死为 3）；
+ *    2026-10-28 起单向键（marginTop 等）传 side='t' 等 ⇒ 只渲该向一个输入，回包仍是同一个
+ *    {value, unit} 形状，只是落到对应单向键上。
  */
 import { computed, ref } from 'vue'
 
@@ -140,6 +164,10 @@ const props = withDefaults(defineProps<{
   min?: number
   max?: number
   step?: number
+  /** spacing 模式下指定单向键（marginTop → 't'）：只渲该向一个输入。 */
+  side?: 't' | 'r' | 'b' | 'l'
+  /** radius 模式下指定单角键（borderTopLeftRadius → 'tl'）：只渲该角一个输入。 */
+  corner?: 'tl' | 'tr' | 'br' | 'bl'
 }>(), {
   min: 0,
   max: 200,
@@ -149,6 +177,18 @@ const emit = defineEmits<{ 'update:modelValue': [value: SizeInputModel] }>()
 
 const CORNERS = ['tl', 'tr', 'br', 'bl'] as const
 const SIDES = ['t', 'r', 'b', 'l'] as const
+
+/** 单角预览：只高亮该角的圆角。 */
+const CORNER_CSS_KEY: Record<string, string> = {
+  tl: 'borderTopLeftRadius',
+  tr: 'borderTopRightRadius',
+  bl: 'borderBottomLeftRadius',
+  br: 'borderBottomRightRadius',
+}
+const cornerPreviewStyle = computed<Record<string, string>>(() => {
+  const key = props.corner ? CORNER_CSS_KEY[props.corner] : undefined
+  return key ? { [key]: `${clampPreviewRadius(numericValue.value)}px` } : {}
+})
 
 const linked = ref(true)
 

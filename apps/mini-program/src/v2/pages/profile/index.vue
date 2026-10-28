@@ -175,6 +175,12 @@
           <text class="feige-cell__label">{{ t('mini.profile.riderOnboarding') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
+        <!-- 骑手收益（2026-10-28）：可提现余额 + 配送明细 + 提现记录；未入驻骑手进入后看到的是空态 -->
+        <view class="feige-cell" @tap="go('/v2/pages-trade/rider-earnings/index')">
+          <view class="feige-i feige-i-receipt-indigo v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.errandEarnings.pageTitle') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
         <!-- 校园跑腿产品入口（F1 顶部减法）：信息流四宫格撤下后，跑腿的正式入口在"我的"；
              跑腿是独立产品线（下单/接单/骑手），不该占据信息流顶部的常驻卡位 -->
         <view class="feige-cell" @tap="go('/v2/pages-trade/errand-order/index')">
@@ -641,8 +647,8 @@ useDidShow(() => {
     gap: 12rpx;
     padding: 14rpx 0;
     border-radius: 14rpx;
-    background: #fef3c7;
-    color: #92400e;
+    background: var(--feige-warning-bg);
+    color: var(--feige-warning);
     font-size: calc(24rpx * var(--feige-font-scale, 1));
     font-weight: 700;
   }
@@ -652,7 +658,7 @@ useDidShow(() => {
   &__admin-toggle {
     margin-left: auto; width: 84rpx; height: 48rpx; border-radius: 999rpx;
     background: var(--feige-border); padding: 4rpx; transition: background 160ms ease;
-    &--on { background: #f59e0b; }
+    &--on { background: var(--feige-warning); }
   }
   &__admin-toggle-knob {
     width: 40rpx; height: 40rpx; border-radius: 50%; background: #fff;
@@ -666,11 +672,11 @@ useDidShow(() => {
     gap: 6rpx;
     padding: 20rpx 24rpx;
     border-radius: 14rpx;
-    background: #fef3c7;
-    &--banned { background: #fee2e2; }
+    background: var(--feige-warning-bg);
+    &--banned { background: var(--feige-danger-bg); }
   }
-  &__restrict-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 800; color: #92400e; }
-  &__restrict-card--banned &__restrict-title { color: #b91c1c; }
+  &__restrict-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-warning); }
+  &__restrict-card--banned &__restrict-title { color: var(--feige-danger); }
   &__restrict-detail { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 }
 </style>

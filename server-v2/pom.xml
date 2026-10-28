@@ -92,6 +92,8 @@
           按模块分别补阈值。
         -->
         <v2.coverage.min.instruction>0.55</v2.coverage.min.instruction>
+        <!-- 单测泳道行覆盖闸（-Pcoverage）：排除装配/DAO 后实测约 77%，棘轮起点 0.75，只升不降。 -->
+        <v2.coverage.min.line>0.75</v2.coverage.min.line>
     </properties>
 
     <dependencyManagement>
@@ -355,6 +357,69 @@
                                 <goals>
                                     <goal>check</goal>
                                 </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!--
+          单测泳道覆盖率闸（mvn -Pcoverage verify）。
+
+          设计依据（2026-10-28 实测，见 audit-evidence/ 与本仓 .tmp-excluded-coverage.txt 的算法）：
+            · 排除 Spring @Configuration 装配类（*Configuration/PortBundle/Services 内层）：这些由
+              feige-bootstrap 的 ApplicationContextRunner 装配测试覆盖，不在单测 BUNDLE 里重复计；
+            · 排除 com/feige/v2/infrastructure/db/** 与 **/*Jooq* 仓储适配器：它们需要真库，
+              由 -Pintegration 泳道的 Testcontainers IT 覆盖，单测泳道不计；
+            · 排除 */config/** 包内值对象的装配侧，保留领域/应用逻辑本体。
+
+          阈值策略（分层，而非一刀切 90%）：
+            · 2026-10-28 排除装配/DAO 后，核心领域+应用逻辑行覆盖实测约 77%；本闸先钉在 0.75，
+              作为"只升不降"的棘轮基线，防止回退；
+            · 用户硬目标 90%：以核心模块（kernel/contracts/money/content/social/commerce/platform/
+              identity）为优先爬升对象，每次补测后只上调 v2.coverage.min.line，不允许下调绕过。
+        -->
+        <profile>
+            <id>coverage</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.jacoco</groupId>
+                        <artifactId>jacoco-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>unit-coverage-check</id>
+                                <phase>verify</phase>
+                                <goals><goal>check</goal></goals>
+                                <configuration>
+                                    <excludes>
+                                        <!-- Spring 装配 / 配置类：由 bootstrap 装配测试覆盖 -->
+                                        <exclude>**/config/**</exclude>
+                                        <exclude>**/*Configuration.*</exclude>
+                                        <exclude>**/config/*Configuration$*</exclude>
+                                        <exclude>**/*PortBundle*</exclude>
+                                        <exclude>**/*Services*</exclude>
+                                        <!-- JOOQ 仓储适配器：单测不触库，由 -Pintegration IT 覆盖 -->
+                                        <exclude>com/feige/v2/infrastructure/db/**</exclude>
+                                        <exclude>**/*Jooq*</exclude>
+                                        <!-- 启动/基础设施壳：非业务逻辑 -->
+                                        <exclude>**/bootstrap/**</exclude>
+                                        <exclude>**/V2*Config*</exclude>
+                                    </excludes>
+                                    <haltOnFailure>true</haltOnFailure>
+                                    <rules>
+                                        <rule>
+                                            <element>BUNDLE</element>
+                                            <limits>
+                                                <limit>
+                                                    <counter>LINE</counter>
+                                                    <value>COVEREDRATIO</value>
+                                                    <minimum>${v2.coverage.min.line}</minimum>
+                                                </limit>
+                                            </limits>
+                                        </rule>
+                                    </rules>
+                                </configuration>
                             </execution>
                         </executions>
                     </plugin>

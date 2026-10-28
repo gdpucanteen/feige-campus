@@ -598,18 +598,35 @@ public class V2CommerceConfiguration {
 
     @Bean
     TradeApplicationService tradeApplicationService(CommerceConfiguration.CommerceServices services,
-            com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
+            com.feige.v2.kernel.growth.GrowthEventPort growthEventPort,
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
         TradeApplicationService trades = services.trades();
         trades.setGrowthEventPort(growthEventPort);
+        // 二手下单总开关（commerce.secondhandOrderEnabled）：热读 forum_setting，0=关闭下单。
+        trades.setOrderEnabled(() -> intFlagOn(forumSettings,
+                com.feige.v2.platform.operation.ForumSettingRegistry.COMMERCE_SECONDHAND_ORDER_ENABLED));
         return trades;
     }
 
     @Bean
     ErrandApplicationService errandApplicationService(CommerceConfiguration.CommerceServices services,
-            com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
+            com.feige.v2.kernel.growth.GrowthEventPort growthEventPort,
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
         ErrandApplicationService errands = services.errands();
         errands.setGrowthEventPort(growthEventPort);
+        // 跑腿发布/接单总开关（errand.publishEnabled / errand.acceptEnabled）：热读 forum_setting。
+        errands.setFeatureFlags(
+                () -> intFlagOn(forumSettings,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.ERRAND_PUBLISH_ENABLED),
+                () -> intFlagOn(forumSettings,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.ERRAND_ACCEPT_ENABLED));
         return errands;
+    }
+
+    /** 读 forum_setting 0/1 开关键并归一为 boolean（缺省/解析失败 = true=开，不阻断业务）。 */
+    private static boolean intFlagOn(com.feige.v2.platform.operation.ForumSettingsService settings, String key) {
+        Object value = settings.current().values().get(key);
+        return value == null || ((Number) value).intValue() != 0;
     }
 
     /** 履约子服务从同一 compose 出口取，保证与 ErrandApplicationService 共享同一批端口实例。 */
@@ -703,8 +720,13 @@ public class V2CommerceConfiguration {
 
     @Bean
     SecondhandListingApplicationService secondhandListingApplicationService(
-            CommerceConfiguration.CommerceServices services) {
-        return services.listings();
+            CommerceConfiguration.CommerceServices services,
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        SecondhandListingApplicationService listings = services.listings();
+        // 二手发布总开关（commerce.secondhandPublishEnabled）：热读 forum_setting，0=关闭发布。
+        listings.setPublishEnabled(() -> intFlagOn(forumSettings,
+                com.feige.v2.platform.operation.ForumSettingRegistry.COMMERCE_SECONDHAND_PUBLISH_ENABLED));
+        return listings;
     }
 
     /** 二手准入/额度策略：发布链路与 C 端资格查询共用同一 compose 出口实例。 */

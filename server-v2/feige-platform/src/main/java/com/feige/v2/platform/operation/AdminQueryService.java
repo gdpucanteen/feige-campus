@@ -179,7 +179,8 @@ public final class AdminQueryService {
      */
     public AdminExportJobRepository.ExportJob createExportJob(ActiveTenant tenant, String subjectType,
                                                              String scopeLabel, String filterSummary,
-                                                             List<String> declaredMaskedColumns) {
+                                                             List<String> declaredMaskedColumns,
+                                                             String format) {
         Objects.requireNonNull(tenant, "tenant");
         requireSubject(subjectType);
         require(scopeLabel != null && !scopeLabel.isBlank(), ErrorCode.VALIDATION_FAILED, "导出范围缺失");
@@ -219,7 +220,8 @@ public final class AdminQueryService {
         AdminExportJobRepository.ExportJob job = new AdminExportJobRepository.ExportJob(PublicId.random(),
                 tenant.tenantId(), tenant.actorId(), subjectType, filterSummary, rowCount,
                 List.copyOf(new LinkedHashSet<>(declaredMaskedColumns)),
-                AdminExportJobRepository.ExportJob.STATE_PENDING, null, time.now(), null);
+                AdminExportJobRepository.ExportJob.STATE_PENDING, null, time.now(), null,
+                null, null, null, format);
         if (!exports.insert(job)) {
             throw ErrorCode.CONFLICT.of("导出任务写入失败");
         }
@@ -229,6 +231,19 @@ public final class AdminQueryService {
                 "subject=" + subjectType + " rows=" + rowCount + " masked=" + declared, "导出登记", null, null,
                 null, time.now(), OperationAuditGateway.Outcome.ALLOWED));
         return job;
+    }
+
+    /**
+     * 当前学校最近的导出任务（导出记录区）。
+     *
+     * <p>复用 {@code admin_export_job} 的 {@code listRecent}：本校管理员只看本校任务
+     * （{@code tenant_id = 当前租户}），不暴露平台级跨校任务。列表项不带下载地址——
+     * 点单条走 {@code GET /exports/{jobId}} 重签，URL 从不落库。
+     */
+    public List<AdminExportJobRepository.ExportJob> listRecentExports(ActiveTenant tenant, int limit) {
+        Objects.requireNonNull(tenant, "tenant");
+        int bounded = Math.max(1, Math.min(limit, 50));
+        return exports.listRecent(tenant.tenantId(), bounded);
     }
 
     /** 导出执行（worker 调用）：逐批读取并推进状态。 */

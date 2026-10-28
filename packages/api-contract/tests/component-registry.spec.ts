@@ -158,9 +158,12 @@ describe('JSON Schema 子集校验器', () => {
   it('FULL_STYLE 覆盖 Page Schema 全部样式字段', () => {
     const properties = FULL_STYLE.properties ?? {}
     expect(Object.keys(properties).sort()).toEqual([
-      'backgroundColor', 'borderColor', 'borderRadius', 'borderWidth', 'boxShadow',
-      'color', 'fontSize', 'fontWeight', 'height', 'left', 'margin', 'opacity', 'overflow',
-      'padding', 'textAlign', 'top', 'width',
+      'backgroundColor', 'borderColor', 'borderRadius', 'borderBottomLeftRadius',
+      'borderBottomRightRadius', 'borderTopLeftRadius', 'borderTopRightRadius', 'borderWidth',
+      'boxShadow', 'color', 'fontFamily', 'fontSize', 'fontWeight', 'height', 'left',
+      'letterSpacing', 'lineHeight', 'margin', 'marginBottom', 'marginLeft', 'marginRight',
+      'marginTop', 'opacity', 'overflow', 'padding', 'paddingBottom', 'paddingLeft',
+      'paddingRight', 'paddingTop', 'textAlign', 'top', 'width',
     ].sort())
   })
 

@@ -320,6 +320,29 @@ class NotificationIdempotencyTest {
                 .startsWith("system:");
     }
 
+    @Test
+    @DisplayName("微信订阅渠道未配模板（不可重试）：站内信必达、渠道如实记 dropped、不排重试任务")
+    void wechatSubscribeWithoutTemplateDropsButInAppFactStays() {
+        // WechatSubscribeMessageChannelAdapter 在该 kind 未配模板 ID 时抛不可重试 ChannelException；
+        // 编排层必须：① 站内事实照落（站内信必达）② 渠道记 dropped（如实，不谎报 delivered）③ 不排重试任务。
+        V2PlatformTestFakes.FakeChannel wechat = new V2PlatformTestFakes.FakeChannel(
+                NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                new NotificationChannelGateway.ChannelException("未配置该 kind 的微信订阅模板 ID", false));
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock, List.of(wechat));
+
+        NotificationApplicationService.NotificationOutcome outcome = service.notifyRecipient(
+                command(actorA, "ASSIGNMENT_DUE", PublicId.random().value(),
+                        EnumSet.of(NotificationDelivery.Channel.WECHAT_SUBSCRIBE), null));
+
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SENT);
+        assertThat(outcome.businessSafe()).as("外部渠道失败不得让业务侧失败").isTrue();
+        assertThat(outcome.dropped()).containsExactly(NotificationDelivery.Channel.WECHAT_SUBSCRIBE);
+        assertThat(outcome.delivered()).isEmpty();
+        assertThat(outcome.retrying()).isEmpty();
+        assertThat(facts.size()).as("无模板/无 openid 时站内事实必须照落（站内信必达）").isEqualTo(1);
+        assertThat(jobs.countStalled(clock.now())).as("不可重试失败不得排重试任务（不无限重投）").isZero();
+    }
+
     private ViewerAccess viewer(VerificationStatus status, Long schoolId) {
         return new ViewerAccess(recipient, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A, status, schoolId,
                 V2PlatformTestFakes.POLICY_VERSION);

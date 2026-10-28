@@ -152,6 +152,53 @@ public class V2DirectMessageController {
         return toWire(view, null);
     }
 
+    // ------------------------------------------------------------------ 置顶 / 免打扰 / 已读回执（V125）
+
+    /** 契约 {@code pinDmConversation}：置顶会话（按参与者维度，幂等，重复置顶刷新置顶时刻）。 */
+    @PostMapping("/conversations/{conversationId}/pin")
+    public DmConversation pin(@PathVariable String conversationId, HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        return toWire(messages.pinConversation(ctx, parseId(conversationId)), null);
+    }
+
+    /** 契约 {@code unpinDmConversation}：取消置顶（幂等）。 */
+    @PostMapping("/conversations/{conversationId}/unpin")
+    public DmConversation unpin(@PathVariable String conversationId, HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        return toWire(messages.unpinConversation(ctx, parseId(conversationId)), null);
+    }
+
+    /** 契约 {@code muteDmConversation}：开启免打扰（新消息不弹红点/不发通知，列表仍可见）。 */
+    @PostMapping("/conversations/{conversationId}/mute")
+    public DmConversation mute(@PathVariable String conversationId, HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        return toWire(messages.muteConversation(ctx, parseId(conversationId)), null);
+    }
+
+    /** 契约 {@code unmuteDmConversation}：取消免打扰（幂等）。 */
+    @PostMapping("/conversations/{conversationId}/unmute")
+    public DmConversation unmute(@PathVariable String conversationId, HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        return toWire(messages.unmuteConversation(ctx, parseId(conversationId)), null);
+    }
+
+    /**
+     * 契约 {@code getDmReadState}（V125 已读回执详情）：1:1 会话里"对方读没读我发的消息、读到哪了"。
+     * 参与者闸与租户闸在私信域；读路径现造幂等键（见类注释口径）。
+     */
+    @GetMapping("/conversations/{conversationId}/read-state")
+    public DmReadState readState(@PathVariable String conversationId, HttpServletRequest request) {
+        DirectMessageApplicationService.ReadStateView view =
+                messages.readState(readContext(request), parseId(conversationId));
+        return new DmReadState(view.conversationId().value(), view.peerUserId().value(), view.peerReadAt(),
+                view.readMessageCount(), view.unreadByPeer());
+    }
+
+    /** 契约 {@code DmReadState}：已读回执聚合（1:1 会话"对方读了我哪些消息"）。 */
+    public record DmReadState(String conversationId, String peerUserId, Instant peerReadAt,
+                              long readMessageCount, long unreadByPeer) {
+    }
+
     @PostMapping("/conversations")
     @ResponseStatus(HttpStatus.CREATED)
     public DmConversation openConversation(@RequestBody @Valid DmConversationCreateRequest body,
@@ -185,7 +232,8 @@ public class V2DirectMessageController {
      */
     public record DmConversation(String id, String peerUserId, String peerHandle, String listingId,
                                  String lastMessagePreview, Instant lastMessageAt, Long unreadCount,
-                                 Boolean blocked, Boolean pendingRequest, Instant createdAt) {
+                                 Boolean blocked, Boolean pendingRequest,
+                                 Boolean pinned, Boolean muted, Instant createdAt) {
     }
 
     /**
@@ -343,7 +391,8 @@ public class V2DirectMessageController {
     private static DmConversation toWire(DmConversationView view, PublicId listingId) {
         return new DmConversation(view.conversationId().value(), view.peerUserId().value(), view.peerHandle(),
                 listingId == null ? null : listingId.value(), view.lastMessagePreview(), view.lastMessageAt(),
-                view.unreadCount(), view.blocked(), view.pendingRequest(), view.createdAt());
+                view.unreadCount(), view.blocked(), view.pendingRequest(), view.pinned(), view.muted(),
+                view.createdAt());
     }
 
     /**

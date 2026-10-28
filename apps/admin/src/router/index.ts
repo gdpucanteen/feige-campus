@@ -173,6 +173,13 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '骑手列表', icon: 'User', i18nKey: 'admin.menu.riders' },
       },
       {
+        // 骑手收益查看（后台视角）：UI 骨架，等 admin 侧骑手收益端点落地后接线
+        path: 'riders/earnings',
+        name: 'V2RiderEarnings',
+        component: () => import('@/v2/views/riders/earnings.vue'),
+        meta: { title: '骑手收益', icon: 'Money' },
+      },
+      {
         path: 'errand-settings',
         name: 'V2ErrandSettings',
         component: () => import('@/v2/views/errand/settings.vue'),
@@ -321,6 +328,20 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '校区管理', icon: 'School' },
       },
       {
+        // Feed 推荐设置：UI 骨架，等 admin 侧 feed 推荐端点落地后接线
+        path: 'settings/feed',
+        name: 'V2FeedSettings',
+        component: () => import('@/v2/views/settings/feed.vue'),
+        meta: { title: 'Feed 推荐设置', icon: 'MagicStick' },
+      },
+      {
+        // 功能开关总览：11 个 forum_setting 0/1 开关，接通用设置端点，热生效
+        path: 'settings/switches',
+        name: 'V2FeatureSwitches',
+        component: () => import('@/v2/views/settings/switches.vue'),
+        meta: { title: '功能开关', icon: 'Switch' },
+      },
+      {
         // V109 协议/政策文档管理：富文本编辑 + 发布/下线，挂在系统设置组下
         path: 'agreements',
         name: 'V2Agreements',
@@ -333,6 +354,13 @@ export const routes: RouteRecordRaw[] = [
         name: 'V2NotificationChannels',
         component: () => import('@/v2/views/notification-channels/index.vue'),
         meta: { title: '消息推送配置', icon: 'Bell', i18nKey: 'admin.menu.notificationChannels' },
+      },
+      {
+        // V126 运营推送：新建推送（内容+目标范围）+ 历史列表 + 送达统计
+        path: 'push',
+        name: 'V2PushTasks',
+        component: () => import('@/v2/views/push/index.vue'),
+        meta: { title: '消息推送', icon: 'Promotion', permission: 'miniapp.notifications' },
       },
     ],
   },
