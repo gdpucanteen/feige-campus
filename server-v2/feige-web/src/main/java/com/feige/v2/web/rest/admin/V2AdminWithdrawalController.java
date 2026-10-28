@@ -9,6 +9,7 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.identity.application.WechatPayerQueryService;
 import com.feige.v2.money.application.WalletApplicationService;
 import com.feige.v2.money.domain.settlement.SettlementRecord;
 import com.feige.v2.platform.operation.AdminAuditService;
@@ -49,10 +50,13 @@ public class V2AdminWithdrawalController {
 
     private final WalletApplicationService wallets;
     private final AdminAuditService adminAudit;
+    private final WechatPayerQueryService payerQuery;
 
-    public V2AdminWithdrawalController(WalletApplicationService wallets, AdminAuditService adminAudit) {
+    public V2AdminWithdrawalController(WalletApplicationService wallets, AdminAuditService adminAudit,
+                                       WechatPayerQueryService payerQuery) {
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
+        this.payerQuery = Objects.requireNonNull(payerQuery, "payerQuery");
     }
 
     @GetMapping
@@ -77,8 +81,16 @@ public class V2AdminWithdrawalController {
                                    HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.moneyOperator(request);
         PublicId withdrawalId = parseId(id);
-        wallets.requireWithdrawalInTenant(actor.tenantId(), withdrawalId);
-        var result = wallets.completeWithdrawal(withdrawalId, actor.actorId());
+        var record = wallets.requireWithdrawalInTenant(actor.tenantId(), withdrawalId);
+        // 真实出款渠道接通时解析收款人 openid（转账 appId 下）。
+        // payerAccountId 是钱包**账本账户** id，不是用户身份账户 id：openid 绑定按 owner 查，
+        // 直接拿钱包账户 id 去查必然为空（随后被 fail-closed 拒绝，或旧实现静默跳过出款）。
+        String payeeIdentifier = null;
+        if (wallets.payoutGatewayConfigured()) {
+            var wallet = wallets.requireWallet(record.payerAccountId());
+            payeeIdentifier = payerQuery.openidOf(actor.tenantId(), wallet.ownerId()).orElse(null);
+        }
+        var result = wallets.completeWithdrawal(withdrawalId, actor.actorId(), payeeIdentifier);
         adminAudit.record(actor, SensitiveAction.WITHDRAWAL_RELEASE, "settlement_record", withdrawalId,
                 body.reason(), null, null,
                 "amount=" + result.amount() + " state=" + result.state(),

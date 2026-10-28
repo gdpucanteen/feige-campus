@@ -86,10 +86,23 @@ public class SettlementApplicationService {
      * 渠道异步受理后，最终到账以 transfer 回调为准（接入侧补回调验签路由）。
      */
     public PayoutGateway.PayoutAck requestRealPayout(SettlementRecord record) {
+        return requestRealPayout(record, null);
+    }
+
+    /**
+     * 带收款人渠道标识的重载：微信商家转账要求收款人 openid（转账 appId 下的），
+     * 由调用方（提现放款链路）从微信绑定解析后传入；null 交给适配器按无标识拒绝。
+     */
+    public PayoutGateway.PayoutAck requestRealPayout(SettlementRecord record, String payeeIdentifier) {
         Objects.requireNonNull(record, "record");
         return payoutGateway.payout(new PayoutGateway.PayoutRequest(
                 record.tenantId(), record.settlementId(), record.payeeAccountId(), record.amount(),
-                record.businessEventId(), null));
+                record.businessEventId(), payeeIdentifier));
+    }
+
+    /** 真实出款渠道是否已接通（false = 拒绝式实现，放款走人工打款+台账记录的既有口径）。 */
+    public boolean payoutGatewayConfigured() {
+        return payoutGateway.configured();
     }
 
     public record SettlementResult(PublicId settlementId, String businessEventId,

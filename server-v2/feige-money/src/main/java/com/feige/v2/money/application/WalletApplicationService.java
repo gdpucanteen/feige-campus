@@ -226,11 +226,36 @@ public class WalletApplicationService {
      * 并可能吃掉同钱包其它冻结余额。行锁 + 事务内终态断言把窗口关掉。
      */
     public WithdrawalResult completeWithdrawal(PublicId withdrawalId, PublicId operatorId) {
+        return completeWithdrawal(withdrawalId, operatorId, null);
+    }
+
+    /** 真实出款渠道是否已接通（控制器据此决定是否解析收款人 openid）。 */
+    public boolean payoutGatewayConfigured() {
+        return settleUseCase.payoutGatewayConfigured();
+    }
+
+    /**
+     * 放款重载：{@code payeeIdentifier} 非空且真实出款渠道已接通时，
+     * 先走渠道出款预检（fail-closed：渠道拒绝即整单保持 PENDING，账本不动），再落账。
+     * 渠道未接通 / 标识为空 = 人工打款 + 台账记录的既有口径，行为与引入前完全一致。
+     */
+    public WithdrawalResult completeWithdrawal(PublicId withdrawalId, PublicId operatorId,
+                                               String payeeIdentifier) {
         SettlementRecord record = settlements.requireById(withdrawalId);
         requireWithdrawal(record);
         if (record.state() != SettlementRecord.State.PENDING) {
             throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("提现 " + withdrawalId + " 状态 " + record.state()
                     + " 不可放款（只有 PENDING 可以放款）");
+        }
+        // 渠道出款预检：必须在账本落账**之前**——钱先出去、账后记账；失败即中止（PENDING 可重试，
+        // 渠道按幂等键防重复打款）。放在事务外避免跨网络持有行锁。
+        // 网关已接通却没有收款人标识时必须拒绝：跳过预检会把"没打款"记成 SETTLED（fail-open）。
+        if (settleUseCase.payoutGatewayConfigured()) {
+            if (payeeIdentifier == null || payeeIdentifier.isBlank()) {
+                throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                        "真实出款已启用，但提现账户缺少微信 openid，拒绝按人工口径落账");
+            }
+            settleUseCase.requestRealPayout(record, payeeIdentifier);
         }
         SettlementCommand payout = payoutCommand(record);
         SettlementApplicationService.SettlementResult settled;
