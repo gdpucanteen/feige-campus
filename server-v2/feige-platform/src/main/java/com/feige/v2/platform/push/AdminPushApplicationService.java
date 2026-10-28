@@ -175,6 +175,10 @@ public final class AdminPushApplicationService {
     /** 创建请求体（web 层 record 的直接投影）。 */
     public record CreateRequest(String title, String body, String targetType,
                                 Set<Long> schoolIds, Set<String> tiers) {
+        public CreateRequest {
+            schoolIds = schoolIds == null ? java.util.Set.of() : java.util.Set.copyOf(schoolIds);
+            tiers = tiers == null ? java.util.Set.of() : java.util.Set.copyOf(tiers);
+        }
     }
 
     /**

@@ -112,7 +112,7 @@ public class V2WithdrawalController {
     @ResponseStatus(HttpStatus.CREATED)
     public WithdrawalView requestWithdrawal(@RequestBody @Valid WithdrawalCreateRequest body,
                                             HttpServletRequest request) {
-        ActiveTenant actor = V2Requests.tenant(request);
+        V2Requests.tenant(request); // 登录态闸：自助提现未接通，上下文不参与后续逻辑
         requireIdempotencyKey(request, "提现申请");
         // 不读余额、不开户、不冻结：直接拒绝，免得留下永远出不了款的挂起单。
         throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(

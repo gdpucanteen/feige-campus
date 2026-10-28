@@ -133,8 +133,7 @@ public final class JooqConversationParticipantPrefRepository implements Conversa
                 .and(TENANT_ID.eq(tenantId))
                 .and(MUTED_UNTIL.isNotNull())
                 .and(MUTED_UNTIL.gt(utc(now)))
-                .fetch(row -> out.add(id(row.get(CONVERSATION_ID))))
-                .size();
+                .fetch(row -> out.add(id(row.get(CONVERSATION_ID))));
         return out;
     }
 

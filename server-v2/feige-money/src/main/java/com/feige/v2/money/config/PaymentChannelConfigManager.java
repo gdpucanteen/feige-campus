@@ -86,6 +86,13 @@ public interface PaymentChannelConfigManager {
                 maskedFields = maskedFields == null ? Map.of()
                         : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(maskedFields));
             }
+
+            /** 访问器返回防御拷贝（EI_EXPOSE_REP）：null 值语义保留。 */
+            @Override
+            public Map<String, String> maskedFields() {
+                return maskedFields == null ? Map.of()
+                        : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(maskedFields));
+            }
         }
     }
 }

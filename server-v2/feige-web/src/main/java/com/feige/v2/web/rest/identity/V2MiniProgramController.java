@@ -40,7 +40,7 @@ public class V2MiniProgramController {
     public ResponseEntity<byte[]> wxacode(@RequestParam(defaultValue = "pages/index/index") String path,
                                           @RequestParam(defaultValue = "") String scene,
                                           HttpServletRequest request) {
-        ActiveTenant actor = V2Requests.tenant(request);
+        V2Requests.tenant(request); // 登录态闸：上下文本身不参与后续逻辑
         if (path == null || path.isBlank() || path.length() > 100) {
             throw ErrorCode.VALIDATION_FAILED.of("path 为已发布小程序页面路径，长度须在 1~100 之间");
         }

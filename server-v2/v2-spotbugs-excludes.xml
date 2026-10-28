@@ -166,4 +166,10 @@
         <Class name="com.feige.v2.infrastructure.db.platform.JooqClientErrorReportRepository"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <Match>
+        <!-- 聚合搜索只读投影（V2 PM 审查新增）：构造注入 DSLContext，与 20+ jOOQ 仓储
+             同口径（Spring 单例、无状态、只读转发）。2026-10-29 随聚合搜索域登记。 -->
+        <Class name="com.feige.v2.infrastructure.db.content.JooqAggregateSearchPort"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>
