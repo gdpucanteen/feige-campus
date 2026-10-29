@@ -150,7 +150,7 @@ public class V2WalletController {
         String merchantId = payments.merchantIdOf(actor.tenantId(), channel);
         String payerOpenid = channelSupport.payerOpenidOf(actor.tenantId(), actor.actorId());
         Money amount = Money.ofMinor(body.amountMinor(), body.currency());
-        LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId())
+        LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId(), amount.currency())
                 .orElseGet(() -> wallets.openWalletAccount(actor.tenantId(), actor.actorId(), amount.currency()));
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
                 new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),

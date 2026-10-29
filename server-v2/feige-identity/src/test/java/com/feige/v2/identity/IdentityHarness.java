@@ -222,7 +222,7 @@ public final class IdentityHarness {
     }
 
     public AdminMfaService.EnrollmentView bindMfa(ActiveTenant actor, RequestContext ctx) {
-        AdminMfaService.EnrollmentView view = services.adminMfa().startEnrollment(actor, ctx);
+        AdminMfaService.EnrollmentView view = services.adminMfa().startEnrollment(actor, ctx, PASSWORD);
         services.adminMfa().confirmEnrollment(actor, ctx,
                 new AdminMfaService.ConfirmCommand(view.secretRef(), VALID_OTP));
         return view;

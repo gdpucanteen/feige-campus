@@ -120,7 +120,7 @@ class V2WalletControllerTest {
     @DisplayName("POST /wallet/top-up：201 出订单事实，入账账户就是申请人自己的钱包（TOP_UP 判据）")
     void createsTopUpOrder() throws Exception {
         givenMerchantResolvable();
-        when(wallets.findWalletAccount(TENANT_A, STUDENT))
+        when(wallets.findWalletAccount(TENANT_A, STUDENT, CNY))
                 .thenReturn(Optional.of(V2MoneyEndpointHarness.walletAccount(TENANT_A, WALLET)));
         stubOrderCreatedAndReadBack(5_000L);
 
@@ -158,7 +158,7 @@ class V2WalletControllerTest {
     @DisplayName("POST /wallet/top-up：从未开过钱包的用户先开户，订单挂到新账户")
     void opensWalletOnFirstTopUp() throws Exception {
         givenMerchantResolvable();
-        when(wallets.findWalletAccount(TENANT_A, STUDENT)).thenReturn(Optional.empty());
+        when(wallets.findWalletAccount(TENANT_A, STUDENT, CNY)).thenReturn(Optional.empty());
         when(wallets.openWalletAccount(TENANT_A, STUDENT, CNY))
                 .thenReturn(V2MoneyEndpointHarness.walletAccount(TENANT_A, WALLET));
         stubOrderCreatedAndReadBack(1_200L);
@@ -174,7 +174,7 @@ class V2WalletControllerTest {
     @DisplayName("POST /wallet/top-up：幂等重放回读订单事实，响应不照抄请求体")
     void replaysExistingOrder() throws Exception {
         givenMerchantResolvable();
-        when(wallets.findWalletAccount(TENANT_A, STUDENT))
+        when(wallets.findWalletAccount(TENANT_A, STUDENT, CNY))
                 .thenReturn(Optional.of(V2MoneyEndpointHarness.walletAccount(TENANT_A, WALLET)));
         // 首次那笔是 5000 分并已授权；这次请求体写 9999 分（同键重放）也不能改写事实。
         when(payments.createPayment(any())).thenReturn(

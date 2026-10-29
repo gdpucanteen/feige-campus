@@ -878,6 +878,11 @@ function durationText(millis: number): string {
  * 这份抄本被 scripts/v2/check-contract-sync.mjs 的 F 段对账——契约改值/改序 ⇒ 闸门红，
  * 页面照它渲染下拉与状态列，不会各说各话。渲染处包 t()（未命中枚举原样回退）。
  */
+/** 补偿工单状态（契约 CompensationCaseState）：下拉显示顺序即契约顺序。 */
+export const COMPENSATION_STATE_DOMAIN: readonly AdminSchemas['CompensationCaseState'][] = [
+  'OPEN', 'IN_REVIEW', 'RESOLVED', 'REJECTED',
+]
+
 export const WITHDRAWAL_STATE_DOMAIN: readonly AdminSchemas['AdminWithdrawalState'][] = [
   'PENDING', 'SETTLED', 'FAILED', 'REVERSED',
 ]

@@ -73,10 +73,10 @@ class SecondhandListingSaleStateTest {
 
         assertRejected(() -> sold.lock(State.SOLD, 3L), ErrorCode.CONFLICT);
         assertRejected(() -> sold.releaseToOnSale(State.SOLD, 3L), ErrorCode.CONFLICT);
-        // 重复结算回执会再调一次 markSold。这里只钉"绝不允许回到在售"这个安全事实；
-        // 版本是否推进属于实现口径（当前 requireConditional 对同态自环放行），不在本用例里冻结。
-        assertThat(sold.markSold(State.SOLD, sold.version()).state())
-                .as("重复售出只能还是 SOLD，不能变成可售").isEqualTo(State.SOLD);
+        // 重复结算回执会再调一次 markSold：必须是幂等空操作（状态不变、版本不推进）。
+        SecondhandListing replayed = sold.markSold(State.SOLD, sold.version());
+        assertThat(replayed.state()).as("重复售出只能还是 SOLD，不能变成可售").isEqualTo(State.SOLD);
+        assertThat(replayed.version()).as("重放不得污染乐观锁版本").isEqualTo(sold.version());
     }
 
     // ------------------------------------------------------------------ 夹具

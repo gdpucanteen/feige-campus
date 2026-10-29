@@ -4,6 +4,7 @@ import java.io.InputStream;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -196,14 +197,14 @@ class V2IdentityEndpointTest {
     @Test
     @DisplayName("POST /auth/mfa/enroll：challengeId 是 secretRef 的尾段 UUID，客户端拿不到整段引用")
     void enrollReturnsChallengeIdOnly() throws Exception {
-        when(mfa.startEnrollment(any(), any())).thenReturn(new EnrollmentView(
+        when(mfa.startEnrollment(any(), any(), anyString())).thenReturn(new EnrollmentView(
                 "mfa/" + ACCOUNT.value() + "/" + CHALLENGE.value(), "otpauth://totp/x", T0.plusSeconds(600)));
 
         mvc.perform(post("/api/v2/auth/mfa/enroll")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "mfa-enroll-12345678")
                         .contentType("application/json")
-                        .content("{\"method\":\"TOTP\"}"))
+                        .content("{\"method\":\"TOTP\",\"currentPassword\":\"Passw0rd-2026\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.challengeId").value(CHALLENGE.value()))
                 .andExpect(jsonPath("$.verifyRequired").value(true))
@@ -234,7 +235,7 @@ class V2IdentityEndpointTest {
         mvc.perform(post("/api/v2/auth/mfa/enroll")
                         .header("Authorization", "Bearer student-token")
                         .contentType("application/json")
-                        .content("{\"method\":\"SMS\"}"))
+                        .content("{\"method\":\"SMS\",\"currentPassword\":\"Passw0rd-2026\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
         verifyNoInteractions(mfa);

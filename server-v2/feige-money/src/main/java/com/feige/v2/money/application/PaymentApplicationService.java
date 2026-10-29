@@ -282,9 +282,7 @@ public class PaymentApplicationService {
         // 每张订单出生时就带上关单任务：否则"过期未付"的订单会永远停在 CREATED，
         // 而渠道侧可能已经生成了收银台单据。延迟一个 gatewayQueryDelay 再关，
         // 是给"用户已付款但回调还在路上"留出收敛窗口——关单前 closeExpiredPayment 还会再查一次渠道。
-        jobs.schedule(new DurableJobPort.DurableJob(ids.next(), DurableJobPort.Kind.CLOSE_EXPIRED_PAYMENT,
-                DurableJobPort.Kind.CLOSE_EXPIRED_PAYMENT.name() + ":" + order.orderId(), order.tenantId(),
-                order.orderId(), order.expiresAt().plus(policy.gatewayQueryDelay()), 0, command.traceId()));
+        scheduleCloseJob(order, order.expiresAt().plus(policy.gatewayQueryDelay()));
         idempotency.complete(scopedKey, order.orderId().value(), now);
         auditSystem(order.tenantId(), "PAYMENT_ORDER_CREATED", RESOURCE_PAYMENT_ORDER, order.orderId(), "OK",
                 "state=" + order.state() + " amount=" + order.amount(), order.traceId(), now);
@@ -399,6 +397,34 @@ public class PaymentApplicationService {
             case PENDING -> new CallbackResult(order.orderId(), CallbackResult.Status.IGNORED, order.state(),
                     recorded.receiptId(), null);
         };
+    }
+
+    /**
+     * 收敛扫描：给"已过期但仍停在可支付态"的订单重排关单任务。
+     *
+     * <p>关单任务只在建单时排一次、键固定；预算耗尽转 FAILED 后订单会永久停在 CREATED/AUTHORIZED
+     * （渠道侧收银台可能仍可用），且没有任何自动重排入口。调度器按固定节拍调这里；
+     * 同键任务仍排队时 {@code schedule} 返回 false，不会叠加。
+     */
+    public int requeueExpiredCloseJobs(Instant now, int limit) {
+        Objects.requireNonNull(now, "now");
+        if (limit < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("关单收敛扫描批次必须为正");
+        }
+        int scheduled = 0;
+        for (PublicId orderId : orders.findExpiredPayable(now, limit)) {
+            PaymentOrder order = orders.requireById(orderId);
+            if (scheduleCloseJob(order, now)) {
+                scheduled++;
+            }
+        }
+        return scheduled;
+    }
+
+    private boolean scheduleCloseJob(PaymentOrder order, Instant runAfter) {
+        return jobs.schedule(new DurableJobPort.DurableJob(ids.next(), DurableJobPort.Kind.CLOSE_EXPIRED_PAYMENT,
+                DurableJobPort.Kind.CLOSE_EXPIRED_PAYMENT.name() + ":" + order.orderId(), order.tenantId(),
+                order.orderId(), runAfter, 0, order.traceId()));
     }
 
     /** 回调丢失时的收敛手段：主动查询渠道事实，走与回调完全相同的落账路径。 */
@@ -634,8 +660,7 @@ public class PaymentApplicationService {
         // 平台现金户按"缺才开"解析：空库首笔 capture 必须自我完备，不能要求运维预置。
         // 账户按 (tenant, kind, currency) 定位；V103 的唯一键与读取谓词同源，跨校不会串户。
         LedgerAccount cash = ledger.findPlatformAccount(order.tenantId(), LedgerAccountType.USER_WALLET,
-                        AccountNature.ASSET)
-                .filter(account -> order.amount().currency().equals(account.currency()))
+                        AccountNature.ASSET, order.amount().currency())
                 .orElseGet(() -> ledger.openAccount(LedgerAccount.openPlatformAccount(ids.next(),
                         order.tenantId(), LedgerAccountType.USER_WALLET, AccountNature.ASSET,
                         order.amount().currency())));

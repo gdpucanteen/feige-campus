@@ -82,4 +82,18 @@ describe('二手仲裁队列（P2-7）', () => {
     await (wrapper.vm as any).submitRuling()
     expect(mockAdminApi.ruleSecondhandDispute).not.toHaveBeenCalled()
   })
+
+  it('裁决失败（409/网络）不得当成成功：弹窗保持、错误可见、不刷新列表', async () => {
+    mockAdminApi.ruleSecondhandDispute.mockRejectedValueOnce(new Error('409 conflict') as never)
+    const wrapper = await mountPage()
+    const row = wrapper.vm.list.rows.value[0]
+    ;(wrapper.vm as any).openRuling(row)
+    ;(wrapper.vm as any).rulingForm.judgement = 'BUYER'
+    ;(wrapper.vm as any).rulingForm.reason = '商品确与描述不符，支持买家退款'
+    const reload = vi.spyOn(wrapper.vm.list, 'reload')
+    await (wrapper.vm as any).submitRuling()
+    expect((wrapper.vm as any).rulingError).not.toBe('')
+    expect((wrapper.vm as any).rulingVisible).toBe(true)
+    expect(reload).not.toHaveBeenCalled()
+  })
 })

@@ -571,8 +571,13 @@ public class WalletApplicationService {
         return ledger.findAccountOfOwner(tenantId, LedgerAccountType.USER_WALLET, ownerId);
     }
 
+    /** 支付/下单路径必须带币种：同一用户可并存多币种钱包，裸 owner 查询会取到错误币种。 */
+    public Optional<LedgerAccount> findWalletAccount(long tenantId, PublicId ownerId, String currency) {
+        return ledger.findAccountOfOwner(tenantId, LedgerAccountType.USER_WALLET, ownerId, currency);
+    }
+
     public LedgerAccount openWalletAccount(long tenantId, PublicId ownerId, String currency) {
-        Optional<LedgerAccount> existing = findWalletAccount(tenantId, ownerId);
+        Optional<LedgerAccount> existing = findWalletAccount(tenantId, ownerId, currency);
         if (existing.isPresent()) {
             return existing.get();
         }

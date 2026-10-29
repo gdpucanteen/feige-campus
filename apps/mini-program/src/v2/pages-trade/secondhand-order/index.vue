@@ -1034,7 +1034,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import Taro, { useShareAppMessage } from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { dedupeToast } from '../../shared/toast'
-import { V2ApiError } from '../../services/api/client'
+import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
 import { addFavoriteItem, createDmConversation, createFavoriteFolder, getMediaDownloadUrl, listFavoriteFolders } from '../../services/api/content'
 import { me as fetchCurrentUser } from '../../services/api/identity'
 import {
@@ -1354,7 +1354,7 @@ function listingPosterLink(listing: SecondhandListing): string | null {
 }
 
 /** 主图源：weapp 下载落临时路径；H5 给远程 URL 自绘；无图/失败 → null（画灰占位块）。 */
-async function resolvePosterCover(listing: SecondhandListing): Promise<string | null> {
+async function resolvePosterCover(_listing: SecondhandListing): Promise<string | null> {
   const url = viewingMediaUrls.value[0] ?? ''
   if (!url) return null
   if (!isWeapp) return url
@@ -2402,7 +2402,7 @@ async function toggleFollowSeller(): Promise<void> {
     sellerFollowed.value = next.followed
     Taro.showToast({ title: next.followed ? t('mini.secondhandV2.followSuccess') : t('mini.secondhandV2.unfollowSuccess'), icon: 'none' })
   } catch (cause) {
-    dedupeToast(errorTextOf(cause, t('mini.secondhandV2.followSuccess')))
+    dedupeToast(errorTextOf(cause, t('mini.common.followFailed')))
   } finally {
     followLoading.value = false
   }
@@ -2780,7 +2780,18 @@ async function loadListing(listingId: string): Promise<void> {
   try {
     const listing = await getListing(listingId)
     viewingListing.value = listing
-    activeOrder.value = null
+    // 同一商品的在途订单面板不能在 onShow/下拉刷新时被清掉：用户刚下单后去聊天再回来，
+    // 面板消失会重新显示"立即下单"，再点只会撞上"已锁定/售出"。换商品才清，同商品则静默刷新状态。
+    const previousOrder = activeOrder.value
+    if (previousOrder && previousOrder.listingId === listing.id) {
+      void getSecondhandOrder(previousOrder.id)
+        .then((fresh) => {
+          if (activeOrder.value?.id === fresh.id) activeOrder.value = fresh
+        })
+        .catch(() => undefined)
+    } else {
+      activeOrder.value = null
+    }
     viewingImageIndex.value = 0
     view.value = 'listing'
     state.value = 'success'
@@ -2871,6 +2882,10 @@ let didApplyInitialTab = false
 
 // ---------- 动作 ----------
 
+/** 同一表单快照复用幂等键：超时重试不能换新键，否则服务端已落单时第二次会撞 CONFLICT。 */
+let pendingCreateKey: string | null = null
+let pendingCreateSignature = ''
+
 async function handleCreateOrder(): Promise<void> {
   const listing = viewingListing.value
   if (!listing || pendingOrderId.value !== '') return
@@ -2893,13 +2908,24 @@ async function handleCreateOrder(): Promise<void> {
         t('mini.secondhandOrder.orderBlockedByState', { state: LISTING_STATE_LABELS[fresh.state] ?? fresh.state }))
       return
     }
-    activeOrder.value = await createSecondhandOrder({
+    const body = {
       listingId: fresh.id,
       amountMinor: fresh.priceAmountMinor,
       currency: fresh.currency,
       ...(pickupAddress.value.trim() ? { pickupAddress: pickupAddress.value.trim() } : {}),
       ...(remark.value.trim() ? { remark: remark.value.trim() } : {}),
-    }, { skipRetry: true })
+    }
+    const signature = JSON.stringify(body)
+    if (!pendingCreateKey || pendingCreateSignature !== signature) {
+      pendingCreateKey = generateIdempotencyKey()
+      pendingCreateSignature = signature
+    }
+    activeOrder.value = await createSecondhandOrder(body, {
+      skipRetry: true,
+      idempotencyKey: pendingCreateKey,
+    })
+    pendingCreateKey = null
+    pendingCreateSignature = ''
     setCardFeedback(activeOrder.value.id, true, t('mini.tpl.order-created'))
     void ensureOrderCover(activeOrder.value)
     state.value = 'success'

@@ -160,6 +160,27 @@ public final class JooqCompensationCaseRepository implements CompensationCaseRep
     }
 
     @Override
+    public com.feige.v2.kernel.pagination.CursorPage<CompensationCase> findPageByTenant(
+            long tenantId, java.util.Set<CompensationCase.State> states, String cursor, int limit) {
+        if (limit < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("查询条数必须为正");
+        }
+        org.jooq.Condition condition = TENANT.eq(tenantId);
+        if (states != null && !states.isEmpty()) {
+            condition = condition.and(STATE.in(states.stream().map(Enum::name).toList()));
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            condition = condition.and(ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        }
+        List<CompensationCase> fetched = dsl.select(COLUMNS).from(CASE)
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(limit + 1)
+                .fetch(this::map);
+        return MoneyValues.pageOf(fetched, limit, item -> item.caseId().value());
+    }
+
+    @Override
     public CompensationCase save(CompensationCase caseToUpdate, long expectedVersion) {
         Objects.requireNonNull(caseToUpdate, "caseToUpdate");
         MoneyValues.requireNextVersion(caseToUpdate.version(), expectedVersion + 1, "补偿工单",

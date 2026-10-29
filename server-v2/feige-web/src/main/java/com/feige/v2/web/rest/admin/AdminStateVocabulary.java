@@ -151,6 +151,11 @@ public final class AdminStateVocabulary {
             com.feige.v2.money.domain.ledger.LedgerDirection.values());
     public static final List<String> LEDGER_SLOT = names(
             com.feige.v2.money.domain.ledger.LedgerBalanceSlot.values());
+    /** 补偿/资金差异工单：类别与状态直接挂 money 域枚举（工单落库时固化）。 */
+    public static final List<String> COMPENSATION_CASE_KIND = names(
+            com.feige.v2.money.domain.reconciliation.CompensationKind.values());
+    public static final List<String> COMPENSATION_CASE_STATE = names(
+            com.feige.v2.money.domain.reconciliation.CompensationCase.State.values());
     /** 事实源：com.feige.v2.commerce.domain.errand.RiderProfile.State（骑手生命周期，派生态）。 */
     public static final List<String> RIDER_STATE = names(
             com.feige.v2.commerce.domain.errand.RiderProfile.State.values());
@@ -520,6 +525,9 @@ public final class AdminStateVocabulary {
             Map.entry("AdminFundsLedgerEntry.sourceType", LEDGER_SOURCE_TYPE),
             Map.entry("AdminFundsLedgerEntry.direction", LEDGER_DIRECTION),
             Map.entry("AdminFundsLedgerEntry.slot", LEDGER_SLOT),
+            // 资金补偿工单：类别/状态两枚必发枚举格
+            Map.entry("AdminCompensationCase.kind", COMPENSATION_CASE_KIND),
+            Map.entry("AdminCompensationCase.state", COMPENSATION_CASE_STATE),
             Map.entry("AdminRiderRow.state", RIDER_STATE),
             Map.entry("AdminRiderRow.qualificationLevel", RIDER_QUALIFICATION),
             Map.entry("Announcement.state", ANNOUNCEMENT),

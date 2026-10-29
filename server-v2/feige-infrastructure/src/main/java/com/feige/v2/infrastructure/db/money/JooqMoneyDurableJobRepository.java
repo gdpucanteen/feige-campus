@@ -127,7 +127,23 @@ public final class JooqMoneyDurableJobRepository implements DurableJobPort {
                 throw ex;
             }
             // 同一 (job_type, business_key) 已排队：幂等入队语义返回 false，调用方不再重复触发副作用。
-            return false;
+            // 例外：既有行已 FAILED（预算耗尽/死信）——固定业务键的查询/关单任务若不复活，
+            // 这笔退款/订单就再也没有收敛入口（旧行永久占着唯一键，重排一律撞键返回 false）。
+            // 只复活 FAILED；READY/RUNNING/RETRY/SUCCEEDED 仍按幂等语义拒绝重复入队。
+            int revived = dsl.update(JOB)
+                    .set(STATE, "READY")
+                    .set(ATTEMPTS, 0)
+                    .set(RUN_AFTER, utc(job.runAfter()))
+                    .set(LEASE_OWNER, (String) null)
+                    .set(LEASE_UNTIL, (java.time.LocalDateTime) null)
+                    .set(LAST_ERROR, (String) null)
+                    .set(TRACE_ID, job.traceId())
+                    .set(UPDATED_AT, utc(time.now()))
+                    .where(JOB_TYPE.eq(job.kind().name()))
+                    .and(BUSINESS_KEY.eq(requireDedupeKey(job)))
+                    .and(STATE.eq("FAILED"))
+                    .execute();
+            return revived == 1;
         }
     }
 

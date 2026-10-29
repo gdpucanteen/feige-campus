@@ -12,8 +12,10 @@ import com.feige.v2.identity.domain.LoginLockPolicy;
 import com.feige.v2.identity.domain.LoginLockPolicySource;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.CredentialRepository;
 import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.OtpPort;
+import com.feige.v2.identity.port.PasswordVerifier;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -32,6 +34,8 @@ import com.feige.v2.kernel.time.TimeProvider;
 public class AdminMfaService {
 
     private final AccountRepository accounts;
+    private final CredentialRepository credentials;
+    private final PasswordVerifier verifier;
     private final OtpPort otp;
     private final AuditTrailPort audit;
     private final TimeProvider time;
@@ -43,6 +47,8 @@ public class AdminMfaService {
     private volatile LoginLockPolicySource lockPolicySource;
 
     public AdminMfaService(AccountRepository accounts,
+                           CredentialRepository credentials,
+                           PasswordVerifier verifier,
                            OtpPort otp,
                            AuditTrailPort audit,
                            TimeProvider time,
@@ -50,6 +56,8 @@ public class AdminMfaService {
                            LoginStateRepository loginStates,
                            LoginLockPolicy lockPolicy) {
         this.accounts = Objects.requireNonNull(accounts, "accounts");
+        this.credentials = Objects.requireNonNull(credentials, "credentials");
+        this.verifier = Objects.requireNonNull(verifier, "verifier");
         this.otp = Objects.requireNonNull(otp, "otp");
         this.audit = Objects.requireNonNull(audit, "audit");
         this.time = Objects.requireNonNull(time, "time");
@@ -114,12 +122,26 @@ public class AdminMfaService {
         return loadAccount(actor.actorId()).mfaEnrolled();
     }
 
-    /** 第一步：领取绑定票据。票据只在此返回一次，含 provisioning  URI（等价于共享密钥）。 */
-    public EnrollmentView startEnrollment(ActiveTenant actor, RequestContext ctx) {
+    /**
+     * 第一步：领取绑定票据。票据只在此返回一次，含 provisioning URI（等价于共享密钥）。
+     *
+     * <p>必须再验当前口令：只凭 access token 就能绑定攻击者自己的 TOTP，会把"令牌被盗"
+     * 升级成"永久 MFA 接管"（之后封禁/退款/授权都能过二次因子）。
+     */
+    public EnrollmentView startEnrollment(ActiveTenant actor, RequestContext ctx, String currentPassword) {
         Instant now = time.now();
         DomainGuard.requireState(actor.isAdmin(), ErrorCode.ACCESS_DENIED, "仅管理员可绑定 MFA");
+        DomainGuard.requireText(currentPassword, ErrorCode.VALIDATION_FAILED, "绑定 MFA 需要当前口令");
         Account account = loadAccount(actor.actorId());
         DomainGuard.requireState(!account.mfaEnrolled(), ErrorCode.CONFLICT, "已绑定 MFA，请先撤销再重新绑定");
+        var credential = credentials.findByAccountId(actor.actorId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号缺少登录凭据"));
+        if (!verifier.matches(currentPassword, credential.passwordDigest())) {
+            loginStates.recordFailure(actor.actorId(), actor.tenantId(), currentLockPolicy(), now);
+            audit.deny(actor, "mfa.enrollment.start", "account", actor.actorId().value(),
+                    "绑定 MFA 时当前口令错误", now, ctx.traceId());
+            throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("当前密码不正确");
+        }
         OtpPort.Enrollment enrollment = otp.begin(actor.actorId(), actor.tenantId(), "feige-campus-admin", now,
                 enrollmentTtl);
         audit.allow(actor, "mfa.enrollment.start", "account", actor.actorId().value(),

@@ -104,16 +104,21 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
     private ErrandOrder placeOrderInTx(PlaceErrandOrder command, ActiveTenant actor,
                                        IdempotencyKey idempotencyKey) {
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PLACE);
+        String fingerprint = RequestFingerprint.of(command.tenantId(), command.campusId(),
+                command.requiredRiderTier(), command.distanceMeters(), command.serviceWindowStart(),
+                command.serviceWindowEnd(), command.pickUpPoint(), command.deliverToPoint(), command.itemType(),
+                command.itemDescription(), command.itemValueMinor(), command.fee());
         Instant now = time.now();
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
             Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
                     "同一幂等键的下单仍在执行中，请稍后以同一键重试");
+            RequestFingerprint.requireSame(existing.get(), fingerprint);
             return load(existing.get().tenantId(), existing.get().resultId());
         }
         PublicId orderId = identifiers.nextPublicId();
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
-                        command.tenantId(), ACTION_PLACE, orderId, now, null)),
+                        command.tenantId(), ACTION_PLACE, orderId, now, null, fingerprint)),
                 ErrorCode.CONFLICT, "下单请求正在处理中，请以同一幂等键重试");
 
         ErrandOrder created = ErrandOrder.open(new ErrandOrder.NewErrandOrder(orderId, command.tenantId(),
@@ -151,11 +156,15 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
     /** 终态订单的迟到支付：幂等留痕，不推进订单状态。 */
     private ErrandOrder recordOrphanedPayment(PaymentSucceededNotice notice, ErrandOrder order) {
         String scopedKey = ACTION_PAYMENT + ":" + notice.messageId();
-        if (idempotency.lookup(scopedKey).isPresent()) {
+        String fingerprint = RequestFingerprint.of(notice.messageId(), notice.tenantId(), notice.orderId(),
+                notice.paymentId(), notice.paidAmount());
+        Optional<IdempotentCommandRepository.Claim> seen = idempotency.lookup(scopedKey);
+        if (seen.isPresent()) {
+            RequestFingerprint.requireSame(seen.get(), fingerprint);
             return order;
         }
         if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, notice.paymentId(),
-                order.tenantId(), ACTION_PAYMENT_ORPHAN, order.orderId(), time.now(), null))) {
+                order.tenantId(), ACTION_PAYMENT_ORPHAN, order.orderId(), time.now(), null, fingerprint))) {
             return order;
         }
         Supervision system = Supervision.bySystem(policy.systemOperatorId(),
@@ -169,14 +178,17 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
     private ErrandOrder consumePaymentSucceededInTx(PaymentSucceededNotice notice) {
         ErrandOrder order = load(notice.tenantId(), notice.orderId());
         String scopedKey = ACTION_PAYMENT + ":" + notice.messageId();
+        String fingerprint = RequestFingerprint.of(notice.messageId(), notice.tenantId(), notice.orderId(),
+                notice.paymentId(), notice.paidAmount());
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
             Invariant.check(existing.get().completed(), ErrorCode.EVENT_ALREADY_CONSUMED,
                     "同一支付事件正在被其他消费者处理");
+            RequestFingerprint.requireSame(existing.get(), fingerprint);
             return load(order.tenantId(), order.orderId());
         }
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, notice.paymentId(),
-                        order.tenantId(), ACTION_PAYMENT, order.orderId(), time.now(), null)),
+                        order.tenantId(), ACTION_PAYMENT, order.orderId(), time.now(), null, fingerprint)),
                 ErrorCode.EVENT_ALREADY_CONSUMED, "支付事件正在被其他消费者处理");
 
         PaymentQueryPort.PaymentFacts facts = payments.findPayment(notice.paymentId())

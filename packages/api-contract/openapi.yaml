@@ -6182,6 +6182,157 @@ paths:
               schema: { $ref: '#/components/schemas/AdminFundsLedgerListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/funds/compensation-cases:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListCompensationCases
+      tags: [admin]
+      x-list: true
+      summary: 补偿/资金差异工单（本校，ID 倒序）
+      description: >-
+        对账差异、退款重试耗尽、渠道结果未知等机器无法安全自动完成的资金事实。
+        只读列表按管理员令牌租户收窄；detail 是解密后的差异快照，仅管理端可见。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: state
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/CompensationCaseState' }
+      responses:
+        '200':
+          description: 工单游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCompensationCaseListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/funds/compensation-cases/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    get:
+      operationId: adminGetCompensationCase
+      tags: [admin]
+      summary: 单张补偿工单（含解密差异快照）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      responses:
+        '200':
+          description: 工单详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCompensationCase' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/funds/compensation-cases/{id}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      operationId: adminResolveCompensationCase
+      tags: [admin]
+      summary: 裁决补偿工单（只改状态；资金修正需另调红冲）
+      description: expectedVersion 是乐观锁基线；approved=false 表示驳回。裁决本身不改余额。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminCompensationCaseResolveRequest' }
+      responses:
+        '200':
+          description: 裁决后的工单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCompensationCase' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/funds/compensation-cases/{id}/reverse:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      operationId: adminReverseCompensationCase
+      tags: [admin]
+      summary: 人工红冲（唯一资金修正出口，必须挂已存在的工单）
+      description: 对原始业务事件追加反向分录；reversalBusinessEventId 是红冲分录的幂等键。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminCompensationReverseRequest' }
+      responses:
+        '204':
+          description: 红冲已落账
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/funds/refunds/{id}/retry:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      operationId: adminRetryRefund
+      tags: [admin]
+      summary: 人工重试退款（与 worker 同一条路径，不开放改余额）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      responses:
+        '204':
+          description: 已重新排队/提交渠道（明细由退款详情端点读取）
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/funds/refunds/{id}/release-reservation:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      operationId: adminReleaseRefundReservation
+      tags: [admin]
+      summary: 退款不再退：把待退科目资金红冲回来源账户（必须已挂补偿工单）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminRefundReleaseRequest' }
+      responses:
+        '204':
+          description: 待退科目资金已红冲回来源账户
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/admin/withdrawals/{id}/complete:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -9134,8 +9285,8 @@ paths:
       operationId: adminPublishAgreement
       tags: [admin]
       summary: 发布协议/政策文档（V109；DRAFT 或 OFFLINE → PUBLISHED）
-      description: 发布后 C 端公开读接口（/api/v2/agreements/{docKey}）立即可见。落 operation_audit（AGREEMENT_PUBLISH）。
-      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: 发布后 C 端公开读接口（/api/v2/agreements/{docKey}）立即可见。协议表是 GLOBAL，正式发布只允许平台管理员（校级仅起草/编辑）。落 operation_audit（AGREEMENT_PUBLISH）。
+      x-roles: [PLATFORM_ADMIN]
       requestBody:
         required: true
         content:
@@ -9164,8 +9315,8 @@ paths:
       operationId: adminOfflineAgreement
       tags: [admin]
       summary: 下线协议/政策文档（V109；PUBLISHED → OFFLINE，C 端立即 404）
-      description: 落 operation_audit（AGREEMENT_OFFLINE）。OFFLINE 后可再次 publish 回到线上。
-      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: 落 operation_audit（AGREEMENT_OFFLINE）。OFFLINE 后可再次 publish 回到线上；协议表是 GLOBAL，下线只允许平台管理员。
+      x-roles: [PLATFORM_ADMIN]
       requestBody:
         required: true
         content:
@@ -10684,10 +10835,12 @@ components:
         hasMore: { $ref: '#/components/schemas/HasMore' }
     MfaEnrollRequest:
       type: object
-      required: [method]
+      required: [method, currentPassword]
       additionalProperties: false
+      description: 绑定 MFA 需要当前口令二次证明，避免仅凭被盗 access token 绑定攻击者的 TOTP。
       properties:
         method: { type: string, enum: [TOTP, SMS] }
+        currentPassword: { type: string, minLength: 8, maxLength: 128, description: 当前登录口令（不落日志/响应） }
     MfaEnrollChallenge:
       type: object
       required: [method, challengeId, verifyRequired]
@@ -10760,6 +10913,7 @@ components:
         tenantVersion: { type: integer, format: int64 }
         crossTenantReadOnly: { type: boolean, description: 平台级视图标记，写操作在服务端一律落在 tenantId }
         memberSince: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        mutedUntil: { $ref: '#/components/schemas/DateTimeRfc3339', description: 禁言到期时刻；缺席/已过期=未禁言。封禁账号在 /me 前置校验即被拒绝 }
 
     # ---------- 学生认证与访问策略 ----------
     StudentVerificationSubmitRequest:
@@ -13330,6 +13484,63 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AdminFundsLedgerEntry' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
+    CompensationCaseKind:
+      type: string
+      enum: [LATE_CALLBACK_AFTER_CLOSE, DUPLICATE_CHANNEL_TRANSACTION, GATEWAY_RESULT_UNKNOWN,
+             REFUND_RETRIES_EXHAUSTED, REFUND_FUNDING_SHORTFALL, RECONCILIATION_DIFFERENCE,
+             LEDGER_BALANCE_DRIFT, LEDGER_DUPLICATE_CAPTURE]
+    CompensationCaseState:
+      type: string
+      enum: [OPEN, IN_REVIEW, RESOLVED, REJECTED]
+    AdminCompensationCase:
+      type: object
+      required: [id, kind, subjectType, subjectId, state, openedAt, updatedAt, version]
+      additionalProperties: false
+      description: 补偿/资金差异工单；detail 为解密后的差异快照（仅管理端）
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        kind: { $ref: '#/components/schemas/CompensationCaseKind' }
+        subjectType: { type: string, maxLength: 32 }
+        subjectId: { $ref: '#/components/schemas/UuidV7' }
+        amountMinor: { $ref: '#/components/schemas/MoneyMinor' }
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
+        detail: { type: string, maxLength: 4096 }
+        state: { $ref: '#/components/schemas/CompensationCaseState' }
+        assigneeId: { $ref: '#/components/schemas/UuidV7' }
+        resolutionNote: { type: string, maxLength: 1024 }
+        openedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        version: { type: integer, format: int64, minimum: 0 }
+    AdminCompensationCaseListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AdminCompensationCase' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    AdminCompensationCaseResolveRequest:
+      type: object
+      required: [approved, note, expectedVersion]
+      additionalProperties: false
+      properties:
+        approved: { type: boolean }
+        note: { type: string, minLength: 2, maxLength: 1024 }
+        expectedVersion: { type: integer, format: int64, minimum: 0 }
+    AdminCompensationReverseRequest:
+      type: object
+      required: [originalBusinessEventId, reversalBusinessEventId, reason]
+      additionalProperties: false
+      properties:
+        originalBusinessEventId: { type: string, maxLength: 160 }
+        reversalBusinessEventId: { type: string, maxLength: 160 }
+        reason: { type: string, minLength: 2, maxLength: 500 }
+    AdminRefundReleaseRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 2, maxLength: 500 }
     PaymentOrder:
       type: object
       required: [id, bizType, bizId, amountMinor, currency, channel, status, createdAt]

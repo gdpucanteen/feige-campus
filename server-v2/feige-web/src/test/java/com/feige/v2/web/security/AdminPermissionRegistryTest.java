@@ -72,6 +72,27 @@ class AdminPermissionRegistryTest {
     }
 
     @Test
+    @DisplayName("支付渠道别名与用户只读子路径：渠道别名不能落回粗闸，档案读不要求 users.act")
+    void aliasAndReadOnlyPathsUseTheRightKey() {
+        // WECHAT_FALLBACK 会被控制器映射回主渠道并全局落库：别名必须与 WECHAT 同权。
+        assertThat(AdminPermissionInterceptor.requiredKey("PUT",
+                "/api/v2/admin/settings/payment-channels/WECHAT_FALLBACK/config"))
+                .isEqualTo("settings.payment.manage");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST",
+                "/api/v2/admin/settings/payment-channels/WECHAT_FALLBACK/enable"))
+                .isEqualTo("settings.payment.manage");
+        // 读投影与列表同权；处置动作仍走 users.act。
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/users/0197abc"))
+                .isEqualTo("users.read");
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/users/0197abc/timeline"))
+                .isEqualTo("users.read");
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/users/0197abc/growth"))
+                .isEqualTo("users.read");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/users/0197abc/ban"))
+                .isEqualTo("users.act");
+    }
+
+    @Test
     @DisplayName("路径规范化：// 折叠、尾部 / 去除、. / .. 段解析")
     void canonicalizeHandlesPathConfusion() {
         // 合法路径不变

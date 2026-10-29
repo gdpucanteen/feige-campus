@@ -244,7 +244,7 @@ public class V2ErrandOrderController {
         String merchantId = payments.merchantIdOf(actor.tenantId(), channel);
         String payerOpenid = channelSupport.payerOpenidOf(actor.tenantId(), actor.actorId());
         Money amount = order.fee();
-        LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId())
+        LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId(), amount.currency())
                 .orElseGet(() -> wallets.openWalletAccount(actor.tenantId(), actor.actorId(), amount.currency()));
         LedgerAccount escrow = escrowAccountOf(actor.tenantId(), amount.currency());
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
@@ -258,8 +258,8 @@ public class V2ErrandOrderController {
 
     /** 平台担保户按"缺才开"解析，币种必须与跑腿费一致（与二手同口径）。 */
     private LedgerAccount escrowAccountOf(long tenantId, String currency) {
-        return ledger.findPlatformAccount(tenantId, LedgerAccountType.PLATFORM_ESCROW, AccountNature.LIABILITY)
-                .filter(account -> currency.equals(account.currency()))
+        return ledger.findPlatformAccount(tenantId, LedgerAccountType.PLATFORM_ESCROW, AccountNature.LIABILITY,
+                        currency)
                 .orElseGet(() -> ledger.openAccount(LedgerAccount.openPlatformAccount(PublicId.random(), tenantId,
                         LedgerAccountType.PLATFORM_ESCROW, AccountNature.LIABILITY, currency)));
     }

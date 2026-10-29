@@ -137,11 +137,14 @@ describe('v2 私聊深层 · 菜单 onMenuSelect 全分支', () => {
   })
 
   it('readState 无已读时间 → "对方还没读过你的消息"；失败 → toast', async () => {
-    contentApi.getDmReadState.mockResolvedValueOnce({ conversationId: 'c-1', peerReadAt: null, readMessageCount: 0, unreadByPeer: 3 })
+    // 契约里 peerReadAt 是可选格（未读时服务端省略，而不是显式 null）：按缺省模拟"没读过"。
+    contentApi.getDmReadState.mockResolvedValueOnce(
+      { conversationId: 'c-1', readMessageCount: 0, unreadByPeer: 3 } as never,
+    )
     const wrapper = await mountChat()
     const vm = wrapper.vm as unknown as ChatVm
     await vm.onMenuSelect('readState')
-    let modal = (taro.showModal.mock.calls.at(-1)?.[0] as { content?: string }) ?? {}
+    const modal = (taro.showModal.mock.calls.at(-1)?.[0] as { content?: string }) ?? {}
     expect(modal.content).toContain('对方还没读过你的消息')
 
     contentApi.getDmReadState.mockRejectedValue(new Error('boom'))

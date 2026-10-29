@@ -228,6 +228,17 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     }
 
     @Override
+    public Optional<Long> findTenantId(PublicId orderId) {
+        Objects.requireNonNull(orderId, "orderId");
+        // 只读租户列：跨校请求在解密任何 PII 之前就被拒绝。
+        return dsl.select(TENANT_ID).from(ORDERS)
+                .where(ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .limit(1)
+                .fetchOptional()
+                .map(row -> row.get(TENANT_ID));
+    }
+
+    @Override
     public boolean insert(ErrandOrder order) {
         Objects.requireNonNull(order, "order");
         requireFreshVersion(order.version(), "跑腿订单", order.orderId());

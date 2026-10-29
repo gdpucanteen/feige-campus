@@ -739,7 +739,8 @@ function drawWeappPoster(item: Content): void {
             const img = canvasNode.createImage?.()
             if (img) {
               img.onload = () => {
-                ctx.drawImage(img as unknown as CanvasImageSource, 44, posterQrY(H), 216, 216)
+                // 用 drawImage 自身的入参类型，避免在 TS 文件里写 no-undef 不认识的 DOM 全局类型名。
+                ctx.drawImage(img as unknown as Parameters<typeof ctx.drawImage>[0], 44, posterQrY(H), 216, 216)
                 drawQrGuide(ctx, H)
               }
               img.onerror = () => drawLinkMatrix()

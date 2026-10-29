@@ -54,6 +54,32 @@ class JooqMoneyDurableJobRepositoryTest {
     @DisplayName("schedule 撞唯一键：返回 false（幂等入队），绝不覆盖既有任务")
     void scheduleDuplicateReturnsFalse() {
         db.enqueueDuplicateKey("uk_job_business_key");
+        // 复活只对 FAILED 行生效，这里 0 行更新 = 既有任务仍在 READY/RUNNING/RETRY/SUCCEEDED。
+        db.enqueueUpdateCount(0);
+
+        assertThat(repository.schedule(newJob())).isFalse();
+    }
+
+    @Test
+    @DisplayName("schedule 撞键但既有行已 FAILED：复活为 READY 并清零 attempts（死信不再永久占键）")
+    void scheduleDuplicateRevivesFailedRow() {
+        db.enqueueDuplicateKey("uk_job_business_key");
+        db.enqueueUpdateCount(1);
+
+        assertThat(repository.schedule(newJob())).as("同键重排应能复活死信任务").isTrue();
+
+        RecordingDatabase.Executed update = db.executed().stream()
+                .filter(statement -> statement.normalised().startsWith("update"))
+                .findFirst().orElseThrow();
+        assertThat(update.normalised()).contains("`state` = ?");
+        assertThat(update.bindings()).contains("READY", "FAILED", 0);
+    }
+
+    @Test
+    @DisplayName("schedule 撞键且既有行不是 FAILED（0 行更新）：仍按幂等返回 false")
+    void scheduleDuplicateSucceededStaysIdempotent() {
+        db.enqueueDuplicateKey("uk_job_business_key");
+        db.enqueueUpdateCount(0);
 
         assertThat(repository.schedule(newJob())).isFalse();
     }

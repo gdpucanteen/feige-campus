@@ -572,10 +572,31 @@ public class RefundApplicationService {
         };
     }
 
-    private void scheduleQuery(RefundOrder refund, Instant now) {
-        jobs.schedule(new DurableJobPort.DurableJob(ids.next(), DurableJobPort.Kind.CHANNEL_QUERY_REFUND,
+    private boolean scheduleQuery(RefundOrder refund, Instant now) {
+        return jobs.schedule(new DurableJobPort.DurableJob(ids.next(), DurableJobPort.Kind.CHANNEL_QUERY_REFUND,
                 DurableJobPort.Kind.CHANNEL_QUERY_REFUND.name() + ":" + refund.refundId(), refund.tenantId(),
                 refund.refundId(), now, 0, refund.traceId()));
+    }
+
+    /**
+     * 收敛扫描：给久停在 PROCESSING 的退款重排渠道查询任务。
+     *
+     * <p>查询任务用固定业务键，预算耗尽转 FAILED 后没有任何自动重排入口——渠道抖动超过
+     * 一个预算窗口（约 16 分钟）后，退款会永久停在 PROCESSING、资金挂在待退科目。
+     * 调度器按固定节拍调这里；同键任务仍在排队时 {@code schedule} 返回 false，不会叠加。
+     */
+    public int requeueStuckQueries(Instant updatedBefore, int limit) {
+        Objects.requireNonNull(updatedBefore, "updatedBefore");
+        if (limit < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("退款收敛扫描批次必须为正");
+        }
+        int scheduled = 0;
+        for (RefundOrder refund : refunds.findProcessingUpdatedBefore(updatedBefore, limit)) {
+            if (scheduleQuery(refund, time.now())) {
+                scheduled++;
+            }
+        }
+        return scheduled;
     }
 
     private void scheduleRetry(RefundOrder refund, Instant now) {

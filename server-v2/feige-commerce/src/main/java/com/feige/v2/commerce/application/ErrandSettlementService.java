@@ -149,12 +149,16 @@ final class ErrandSettlementService extends ErrandServiceSupport {
             return order;
         }
         String scopedKey = ACTION_REFUND_RECEIPT + ":" + receipt.messageId();
-        if (idempotency.lookup(scopedKey).isPresent()) {
+        String fingerprint = RequestFingerprint.of(receipt.messageId(), receipt.tenantId(), receipt.orderId(),
+                receipt.ticketId(), receipt.refundedAmount());
+        Optional<IdempotentCommandRepository.Claim> seen = idempotency.lookup(scopedKey);
+        if (seen.isPresent()) {
+            RequestFingerprint.requireSame(seen.get(), fingerprint);
             return order;
         }
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey,
                         policy.systemOperatorId(), order.tenantId(), ACTION_REFUND_RECEIPT, order.orderId(),
-                        time.now(), null)),
+                        time.now(), null, fingerprint)),
                 ErrorCode.EVENT_ALREADY_CONSUMED, "退款回执正在被其他消费者处理");
         Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
                 "refund.succeeded:" + receipt.messageId(), receipt.messageId(), time.now());

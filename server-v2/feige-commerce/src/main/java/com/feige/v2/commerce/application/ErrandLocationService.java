@@ -3,6 +3,7 @@ package com.feige.v2.commerce.application;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 
 import com.feige.v2.commerce.domain.errand.ErrandLocationStatus;
 import com.feige.v2.commerce.domain.errand.ErrandLocationTrack;
@@ -153,12 +154,19 @@ public class ErrandLocationService {
                                               boolean networkUnavailable) {
         Invariant.requireText(providerEventId, ErrorCode.VALIDATION_FAILED, "定位上报缺少 providerEventId");
         String scopedKey = ACTION_LOCATION_REPORT + ":" + orderId.value() + ":" + providerEventId;
-        if (idempotency.lookup(scopedKey).isPresent()) {
+        String fingerprint = RequestFingerprint.of(providerEventId, tenantId, orderId, reporterId,
+                Double.doubleToLongBits(latitude), Double.doubleToLongBits(longitude), accuracyMeters,
+                capturedAt, networkUnavailable);
+        Optional<com.feige.v2.commerce.port.IdempotentCommandRepository.Claim> seen =
+                idempotency.lookup(scopedKey);
+        if (seen.isPresent()) {
+            RequestFingerprint.requireSame(seen.get(), fingerprint);
             return locations.find(tenantId, orderId)
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("定位轨迹不存在: " + orderId));
         }
         Invariant.check(idempotency.tryClaim(new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(
-                        scopedKey, reporterId, tenantId, ACTION_LOCATION_REPORT, orderId, time.now(), null)),
+                        scopedKey, reporterId, tenantId, ACTION_LOCATION_REPORT, orderId, time.now(), null,
+                        fingerprint)),
                 com.feige.v2.kernel.error.ErrorCode.EVENT_ALREADY_CONSUMED, "定位上报正在被处理");
 
         ErrandOrder order = orders.findByIdInTenant(orderId, tenantId)

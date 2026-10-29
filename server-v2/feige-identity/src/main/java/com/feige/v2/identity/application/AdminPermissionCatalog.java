@@ -131,6 +131,8 @@ public final class AdminPermissionCatalog {
             // 表是 GLOBAL（所有学校共享同一份），但发布走 operation_audit 留痕，校级管理员可起草
             // 与提议，平台管理员按审计行核对后正式发布——键与 nav 同组不同权。
             new Option("miniapp.agreements", "协议与政策文档（用户协议/隐私政策/骑手协议/会员协议）"),
+            // 协议表是 GLOBAL：校级可起草/编辑，正式发布与下线收归平台管理员（改一条影响所有学校）。
+            new Option("miniapp.agreements.publish", "协议正式发布/下线（平台级）"),
             new Option("miniapp.notifications", "通知渠道配置（微信模板 ID/路由/订阅与服务号开关）")));
 
     /**
@@ -180,7 +182,9 @@ public final class AdminPermissionCatalog {
     private static final Set<String> SCHOOL_ADMIN_KEYS = INDEX.keySet().stream()
             .filter(key -> !Set.of("security.policy", "security.ip-whitelist",
                     // 支付渠道凭据/启停影响全部学校的收单资金面，校级管理员不持有。
-                    "settings.payment.manage").contains(key))
+                    "settings.payment.manage",
+                    // 全局协议正式发布/下线影响所有学校，校级只保留起草与编辑。
+                    "miniapp.agreements.publish").contains(key))
             .collect(Collectors.toUnmodifiableSet());
 
     /** 内容版主：论坛社区的功能面。 */

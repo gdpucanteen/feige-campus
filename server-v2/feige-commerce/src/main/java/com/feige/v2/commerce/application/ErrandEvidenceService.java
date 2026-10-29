@@ -95,18 +95,22 @@ public class ErrandEvidenceService {
     private EvidenceEvaluation submitInTx(EvidenceSubmission command, ActiveTenant actor,
                                           IdempotencyKey idempotencyKey) {
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_SUBMIT);
+        List<PublicId> mediaIds = List.copyOf(new LinkedHashSet<>(command.mediaIds()));
+        String fingerprint = RequestFingerprint.of(command.tenantId(), command.orderId(), command.stage(),
+                mediaIds, command.capturedAt());
         Optional<com.feige.v2.commerce.port.IdempotentCommandRepository.Claim> existing =
                 idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
             Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
                     "同一幂等键的证据提交仍在处理中，请以同一键重试");
+            RequestFingerprint.requireSame(existing.get(), fingerprint);
             return evaluate(command.tenantId(), command.orderId(), command.stage());
         }
-        List<PublicId> mediaIds = List.copyOf(new LinkedHashSet<>(command.mediaIds()));
         Invariant.check(!mediaIds.isEmpty(), ErrorCode.VALIDATION_FAILED, "证据提交缺少媒体");
         PublicId claimId = identifiers.nextPublicId();
         Invariant.check(idempotency.tryClaim(new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(
-                        scopedKey, actor.actorId(), command.tenantId(), ACTION_SUBMIT, claimId, time.now(), null)),
+                        scopedKey, actor.actorId(), command.tenantId(), ACTION_SUBMIT, claimId, time.now(), null,
+                        fingerprint)),
                 ErrorCode.CONFLICT, "证据提交正在处理中，请以同一幂等键重试");
 
         ErrandOrder order = orders.findByIdInTenant(command.orderId(), command.tenantId())

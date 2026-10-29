@@ -77,6 +77,19 @@
       <p class="v2-security__note">{{ t('admin.v2.security.mfaNote') }}</p>
 
       <template v-if="mfaChallenge === null">
+        <el-form label-width="120px" class="v2-security__form">
+          <el-form-item :label="t('admin.v2.security.mfaPasswordLabel')">
+            <el-input
+              v-model="mfaPassword"
+              type="password"
+              show-password
+              maxlength="128"
+              autocomplete="current-password"
+              :placeholder="t('admin.v2.security.mfaPasswordPlaceholder')"
+            />
+          </el-form-item>
+        </el-form>
+        <p class="v2-security__note">{{ t('admin.v2.security.mfaPasswordNote') }}</p>
         <el-button type="primary" :loading="mfaEnrolling" @click="onEnrollMfa">
           {{ t('admin.v2.security.mfaStartButton') }}
         </el-button>
@@ -380,17 +393,24 @@ const mfaChallenge = ref<MfaEnrollChallenge | null>(null)
 const mfaResult = ref<MfaVerifyResult | null>(null)
 const mfaCode = ref('')
 const mfaEnrolling = ref(false)
+/** 绑定 MFA 必须再验当前口令：被盗令牌不能直接把攻击者的 TOTP 绑进来。 */
+const mfaPassword = ref('')
 const mfaVerifying = ref(false)
 const mfaError = ref('')
 
 async function enrollMfaAction(): Promise<void> {
   if (mfaEnrolling.value) return
+  if (mfaPassword.value.length < 8) {
+    mfaError.value = t('admin.v2.security.mfaPasswordNote')
+    return
+  }
   mfaEnrolling.value = true
   mfaError.value = ''
   mfaResult.value = null
   try {
     // 503 CAPABILITY_NOT_CONFIGURED 会在这里如实落地（describeActionFailure 的 capability 分支）。
-    mfaChallenge.value = await enrollMfa({ method: 'TOTP' })
+    mfaChallenge.value = await enrollMfa({ method: 'TOTP', currentPassword: mfaPassword.value })
+    mfaPassword.value = ''
   } catch (cause) {
     mfaError.value = describeActionFailure(cause)
   } finally {

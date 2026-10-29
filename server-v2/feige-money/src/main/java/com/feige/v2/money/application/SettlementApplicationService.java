@@ -434,9 +434,8 @@ public class SettlementApplicationService {
     }
 
     private LedgerAccount findPlatform(long tenantId, LedgerAccountType type, AccountNature nature, String currency) {
-        return ledger.findPlatformAccount(tenantId, type, nature)
-                .filter(account -> account.currency().equals(currency))
-                .orElse(null);
+        // 币种必须进 SQL 谓词：同科目可并存多币种，先 limit(1) 再 filter 会"明明有账户却读空"。
+        return ledger.findPlatformAccount(tenantId, type, nature, currency).orElse(null);
     }
 
     private MoneyEventPayloads.SettlementEvent payload(SettlementRecord record, Instant now) {

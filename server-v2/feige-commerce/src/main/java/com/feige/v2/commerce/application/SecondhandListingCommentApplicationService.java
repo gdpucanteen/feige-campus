@@ -87,6 +87,7 @@ public class SecondhandListingCommentApplicationService {
     /** 发言落库段（重放判定 + 键占有 + 留言行 + 结算）：整段在一个工作单元里。 */
     private SecondhandListingComment postInTx(ActiveTenant actor, PublicId listingId, String body,
                                               boolean anonymous, String scopedKey) {
+        String fingerprint = RequestFingerprint.of(actor.tenantId(), listingId, actor.actorId(), body, anonymous);
         java.util.Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
             Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
@@ -95,6 +96,7 @@ public class SecondhandListingCommentApplicationService {
                 // 他校复用同一把键不算重放，也不能把对方留言的存在性透出去：判不存在而不是 403。
                 throw ErrorCode.RESOURCE_NOT_FOUND.of("商品留言不存在: " + existing.get().resultId());
             }
+            RequestFingerprint.requireSame(existing.get(), fingerprint);
             // 重放返回首次那条事实本身（契约对 Idempotency-Key 的承诺就是"重放返回首次结果"）。
             return comments.findByIdInTenant(existing.get().resultId(), actor.tenantId())
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("商品留言不存在: " + existing.get().resultId()));
@@ -108,7 +110,7 @@ public class SecondhandListingCommentApplicationService {
                 new SecondhandListingComment.AuthorVerification(snapshot.status(), snapshot.verificationSchoolId()),
                 SecondhandListingComment.State.PUBLISHED, time.now());
         if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
-                actor.tenantId(), ACTION_POST, commentId, time.now(), null))) {
+                actor.tenantId(), ACTION_POST, commentId, time.now(), null, fingerprint))) {
             throw ErrorCode.CONFLICT.of("留言请求正在处理中，请以同一幂等键重试");
         }
         // 主键冲突 = 同一 ID 被并发抢先（PublicId.random() 基本不可能）：按幂等成功返回重读事实。

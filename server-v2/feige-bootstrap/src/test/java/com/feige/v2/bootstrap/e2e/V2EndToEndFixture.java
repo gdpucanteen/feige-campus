@@ -566,8 +566,9 @@ public abstract class V2EndToEndFixture {
      * {@code infrastructure.security.Totp}：客户端拿服务端实现自证会把两边的共同缺陷一起掩盖掉。
      */
     protected TotpCodes bindTotp(Session admin) {
+        // 绑定 MFA 需要当前口令二次证明（防令牌被盗后绑定攻击者 TOTP）。
         Response challenge = post("/api/v2/auth/mfa/enroll", admin.accessToken, newKey("mfa-enroll"),
-                body().put("method", "TOTP"));
+                body().put("method", "TOTP").put("currentPassword", PASSWORD));
         if (!challenge.ok()) {
             throw new IllegalStateException("MFA 领绑定票据失败: " + challenge.status() + " " + challenge.body());
         }

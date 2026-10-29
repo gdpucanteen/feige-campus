@@ -135,6 +135,13 @@ export const ADMIN_PATHS = {
   adminWithdrawalReject: (id: string) => `/api/v2/admin/withdrawals/${id}/reject`,
   // 资金流水（本校全账本分录）：只读，sourceType/direction 服务端筛选
   adminFundsLedger: '/api/v2/admin/funds/ledger',
+  // 补偿/差异工单：列表、裁决、人工红冲，以及退款重试/释放
+  adminCompensationCases: '/api/v2/admin/funds/compensation-cases',
+  adminCompensationCase: (id: string) => `/api/v2/admin/funds/compensation-cases/${id}`,
+  adminCompensationResolve: (id: string) => `/api/v2/admin/funds/compensation-cases/${id}/resolve`,
+  adminCompensationReverse: (id: string) => `/api/v2/admin/funds/compensation-cases/${id}/reverse`,
+  adminRefundRetry: (id: string) => `/api/v2/admin/funds/refunds/${id}/retry`,
+  adminRefundReleaseReservation: (id: string) => `/api/v2/admin/funds/refunds/${id}/release-reservation`,
   media: '/api/v2/media',
   mediaDownloadUrl: (id: string) => `/api/v2/media/${id}/download-url`,
   aiConversations: '/api/v2/ai/conversations',
@@ -1380,6 +1387,52 @@ export type AdminFundsLedgerEntry = Schemas['AdminFundsLedgerEntry']
  */
 export function listAdminFundsLedger(query: ListQuery<'adminListFundsLedger'> = {}): Promise<CursorPage<AdminFundsLedgerEntry>> {
   return apiClient.page<AdminFundsLedgerEntry>(ADMIN_PATHS.adminFundsLedger, query as QueryParams)
+}
+
+// ---------- 补偿/资金差异工单（资金人工出口） ----------
+
+export type AdminCompensationCase = Schemas['AdminCompensationCase']
+export type AdminCompensationCaseState = NonNullable<AdminCompensationCase['state']>
+
+export function listAdminCompensationCases(
+  query: ListQuery<'adminListCompensationCases'> = {},
+): Promise<CursorPage<AdminCompensationCase>> {
+  return apiClient.page<AdminCompensationCase>(ADMIN_PATHS.adminCompensationCases, query as QueryParams)
+}
+
+export function getAdminCompensationCase(id: string, options?: RequestOptions): Promise<AdminCompensationCase> {
+  return apiClient.get<AdminCompensationCase>(ADMIN_PATHS.adminCompensationCase(id), undefined,
+    { skipCache: true, ...options })
+}
+
+/** 裁决只改状态；需要资金修正时再调 reverse（红冲）。 */
+export function resolveAdminCompensationCase(
+  id: string,
+  body: Schemas['AdminCompensationCaseResolveRequest'],
+): Promise<AdminCompensationCase> {
+  return apiClient.post<AdminCompensationCase>(ADMIN_PATHS.adminCompensationResolve(id), body,
+    { skipRetry: true })
+}
+
+/** 人工红冲：对原始业务事件追加反向分录（204）。 */
+export function reverseAdminCompensationCase(
+  id: string,
+  body: Schemas['AdminCompensationReverseRequest'],
+): Promise<void> {
+  return apiClient.post<void>(ADMIN_PATHS.adminCompensationReverse(id), body, { skipRetry: true })
+}
+
+/** 退款人工重试（与 worker 同路径；204，明细另读退款详情）。 */
+export function retryAdminRefund(id: string): Promise<void> {
+  return apiClient.post<void>(ADMIN_PATHS.adminRefundRetry(id), undefined, { skipRetry: true })
+}
+
+/** 退款不再退：把待退科目资金红冲回来源账户（204）。 */
+export function releaseAdminRefundReservation(
+  id: string,
+  body: Schemas['AdminRefundReleaseRequest'],
+): Promise<void> {
+  return apiClient.post<void>(ADMIN_PATHS.adminRefundReleaseReservation(id), body, { skipRetry: true })
 }
 
 /**

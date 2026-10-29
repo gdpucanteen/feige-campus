@@ -35,6 +35,12 @@ const mocks = vi.hoisted(() => {
 vi.mock('./client', () => ({
   apiClient: mocks.apiClient,
   generateIdempotencyKey: vi.fn(() => 'idem-fixed'),
+  // admin.ts 的佣金对账出口用原始信封取顶层合计；替身只保留游标三格，足够钉住"合计没被丢"。
+  normalizePage: (value: { items?: unknown[]; nextCursor?: string | null; hasMore?: boolean }) => ({
+    items: value.items ?? [],
+    nextCursor: value.nextCursor ?? null,
+    hasMore: value.hasMore ?? false,
+  }),
   V2ApiError: class V2ApiError extends Error {},
 }))
 
@@ -83,6 +89,15 @@ describe('admin.ts 游标分页出口', () => {
     const options = { skipCache: true }
     await admin.listSecondhandReviewQueue(query, options)
     expect(mocks.page).toHaveBeenCalledWith('/api/v2/admin/secondhand/listings', query, options)
+  })
+
+  it('佣金对账保留契约顶层合计 platformRevenueTotalMinor（page() 归一化会把它丢掉）', async () => {
+    mocks.get.mockResolvedValueOnce({
+      items: [], nextCursor: null, hasMore: false, platformRevenueTotalMinor: 12_345,
+    })
+    const page = await admin.listSecondhandFeeSnapshots({ limit: 50 } as never)
+    expect(page.platformRevenueTotalMinor).toBe(12_345)
+    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/secondhand/fee-snapshots', { limit: 50 }, undefined)
   })
 })
 

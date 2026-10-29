@@ -35,6 +35,9 @@ public class ChatHandshakeInterceptor implements HandshakeInterceptor {
     /** 握手成功后注入 attributes 的键：后续帧处理都从这里取服务端验签的租户。 */
     public static final String ATTR_TENANT = "feige.v2.ws.tenant";
 
+    /** 原始 access token：帧处理时复验会话是否仍 ACTIVE / 未过期 / 未被吊销。 */
+    public static final String ATTR_TOKEN = "feige.v2.ws.token";
+
     private static final String SUBPROTOCOL_HEADER = "Sec-WebSocket-Protocol";
 
     private final TenantApplicationService tenants;
@@ -58,6 +61,7 @@ public class ChatHandshakeInterceptor implements HandshakeInterceptor {
                 return reject(request, response, ErrorCode.ACCESS_DENIED, "聊天通道仅限学生账号");
             }
             attributes.put(ATTR_TENANT, tenant);
+            attributes.put(ATTR_TOKEN, token);
             response.getHeaders().add(SUBPROTOCOL_HEADER, token);
             return true;
         } catch (V2Exception ex) {

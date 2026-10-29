@@ -181,13 +181,13 @@ class V2SecondhandPolicyControllerTest {
         when(membership.openPurchase(any(), any(), any())).thenReturn(pending);
         when(payments.merchantIdOf(TENANT, com.feige.v2.money.domain.payment.PaymentChannel.WECHAT))
                 .thenReturn("mock-merchant");
-        when(wallets.findWalletAccount(TENANT, pending.userId())).thenReturn(java.util.Optional.empty());
+        when(wallets.findWalletAccount(TENANT, pending.userId(), "CNY")).thenReturn(java.util.Optional.empty());
         when(wallets.openWalletAccount(TENANT, pending.userId(), "CNY"))
                 .thenReturn(LedgerAccount.openPlatformAccount(PublicId.random(), TENANT,
                         com.feige.v2.money.domain.ledger.LedgerAccountType.USER_WALLET,
                         com.feige.v2.money.domain.ledger.AccountNature.ASSET, "CNY"));
         when(ledger.findPlatformAccount(TENANT, com.feige.v2.money.domain.ledger.LedgerAccountType.VIP_LIABILITY,
-                com.feige.v2.money.domain.ledger.AccountNature.LIABILITY))
+                com.feige.v2.money.domain.ledger.AccountNature.LIABILITY, "CNY"))
                 .thenReturn(java.util.Optional.empty());
         when(ledger.openAccount(any())).thenReturn(LedgerAccount.openPlatformAccount(PublicId.random(), TENANT,
                 com.feige.v2.money.domain.ledger.LedgerAccountType.VIP_LIABILITY,

@@ -702,14 +702,16 @@ class V2ErrandOrderControllerTest {
                 V2CommerceEndpointHarness.errandOrder(ErrandOrderState.UNPAID,
                         V2CommerceEndpointHarness.STUDENT, null, null));
         when(payments.merchantIdOf(org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn("M-2026");
-        when(wallets.findWalletAccount(org.mockito.ArgumentMatchers.anyLong(), any()))
+        when(wallets.findWalletAccount(org.mockito.ArgumentMatchers.anyLong(), any(),
+                org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(java.util.Optional.empty());
         when(wallets.openWalletAccount(org.mockito.ArgumentMatchers.anyLong(), any(), any()))
                 .thenReturn(com.feige.v2.money.domain.ledger.LedgerAccount.open(WALLET_ACCOUNT,
                         V2CommerceEndpointHarness.TENANT_A,
                         com.feige.v2.money.domain.ledger.LedgerAccountType.USER_WALLET,
                         V2CommerceEndpointHarness.STUDENT, "CNY"));
-        when(ledger.findPlatformAccount(org.mockito.ArgumentMatchers.anyLong(), any(), any()))
+        when(ledger.findPlatformAccount(org.mockito.ArgumentMatchers.anyLong(), any(), any(),
+                org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(java.util.Optional.empty());
         when(ledger.openAccount(any())).thenReturn(
                 com.feige.v2.money.domain.ledger.LedgerAccount.openPlatformAccount(ESCROW_ACCOUNT,

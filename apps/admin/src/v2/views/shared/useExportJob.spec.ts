@@ -2,7 +2,6 @@
  * 导出任务共享逻辑：发起→轮询→完成通知/下载、失败/过期分支、取件下载。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
 
 const adminApi = vi.hoisted(() => ({
   createExport: vi.fn(),

@@ -21,6 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -31,12 +32,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class V2AdminFundsControllerTest {
 
     private WalletApplicationService wallets;
+    private com.feige.v2.money.application.ReconciliationApplicationService reconciliation;
+    private com.feige.v2.money.application.RefundApplicationService refunds;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         wallets = mock(WalletApplicationService.class);
-        mvc = V2AdminEndpointHarness.mvc(new V2AdminFundsController(wallets),
+        reconciliation = mock(com.feige.v2.money.application.ReconciliationApplicationService.class);
+        refunds = mock(com.feige.v2.money.application.RefundApplicationService.class);
+        mvc = V2AdminEndpointHarness.mvc(new V2AdminFundsController(wallets, reconciliation, refunds),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -92,6 +97,52 @@ class V2AdminFundsControllerTest {
                         .param("limit", "500"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("GET /admin/funds/compensation-cases：租户来自令牌，状态筛选与游标透传，detail 原样下发")
+    void compensationCasesAreTenantScoped() throws Exception {
+        PublicId caseId = PublicId.random();
+        var item = com.feige.v2.money.domain.reconciliation.CompensationCase.open(caseId,
+                V2AdminEndpointHarness.TENANT_A,
+                com.feige.v2.money.domain.reconciliation.CompensationKind.REFUND_RETRIES_EXHAUSTED,
+                "refund", PublicId.random(), Money.ofCnyMinor(3500L), "渠道三次拒绝", PublicId.random(),
+                "trace-c", V2AdminEndpointHarness.T0);
+        when(reconciliation.listCasesInTenant(eq(V2AdminEndpointHarness.TENANT_A),
+                eq(java.util.Set.of(com.feige.v2.money.domain.reconciliation.CompensationCase.State.OPEN)),
+                isNull(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(item), null, false));
+
+        mvc.perform(get("/api/v2/admin/funds/compensation-cases")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("state", "OPEN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(caseId.value()))
+                .andExpect(jsonPath("$.items[0].kind").value("REFUND_RETRIES_EXHAUSTED"))
+                .andExpect(jsonPath("$.items[0].detail").value("渠道三次拒绝"));
+
+        verify(reconciliation).listCasesInTenant(eq(V2AdminEndpointHarness.TENANT_A),
+                eq(java.util.Set.of(com.feige.v2.money.domain.reconciliation.CompensationCase.State.OPEN)),
+                isNull(), eq(20));
+    }
+
+    @Test
+    @DisplayName("POST /admin/funds/refunds/{id}/retry：先按令牌租户校验退款归属再重试")
+    void retryRefundIsTenantScoped() throws Exception {
+        PublicId refundId = PublicId.random();
+        var refund = com.feige.v2.money.domain.payment.RefundOrder.restore(refundId,
+                V2AdminEndpointHarness.TENANT_A, PublicId.random(), PublicId.random(),
+                com.feige.v2.money.domain.payment.PaymentChannel.WECHAT, "M-1", Money.ofCnyMinor(100L),
+                com.feige.v2.money.domain.payment.RefundState.PROCESSING, null, null, 1, null, "trace-r",
+                V2AdminEndpointHarness.T0, V2AdminEndpointHarness.T0, 1L);
+        when(refunds.findForTenant(V2AdminEndpointHarness.TENANT_A, refundId)).thenReturn(refund);
+
+        mvc.perform(post("/api/v2/admin/funds/refunds/" + refundId.value() + "/retry")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isNoContent());
+
+        verify(refunds).findForTenant(V2AdminEndpointHarness.TENANT_A, refundId);
+        verify(refunds).retryRefund(refundId, V2AdminEndpointHarness.ADMIN);
     }
 
     private static LedgerEntry entry(LedgerSourceType source, LedgerDirection direction, long minor) {

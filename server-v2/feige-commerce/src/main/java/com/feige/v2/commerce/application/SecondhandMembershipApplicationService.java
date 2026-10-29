@@ -111,18 +111,20 @@ public class SecondhandMembershipApplicationService {
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PURCHASE);
         // 占键 → insert PENDING 权益 → 结算键是三步写：任一半独立提交都会留下"占着键却没有权益"
         // （幂等键永久卡"执行中"，同一键再也买不了会员）。整段共用一个事务。
+        String fingerprint = RequestFingerprint.of(actor.tenantId(), actor.actorId(), planCode);
         return unitOfWork.inTransaction(() -> {
             Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
             if (existing.isPresent()) {
                 Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
                         "同一幂等键的购买仍在执行中，请稍后以同一键重试");
+                RequestFingerprint.requireSame(existing.get(), fingerprint);
                 return loadOwn(actor, existing.get().resultId());
             }
 
             PublicId entitlementId = identifiers.nextPublicId();
             Instant now = time.now();
             Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
-                            actor.tenantId(), ACTION_PURCHASE, entitlementId, now, null)),
+                            actor.tenantId(), ACTION_PURCHASE, entitlementId, now, null, fingerprint)),
                     ErrorCode.CONFLICT, "购买请求正在处理中，请以同一幂等键重试");
 
             SecondhandMembershipEntitlementRepository.Entitlement pending =

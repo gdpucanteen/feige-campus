@@ -487,7 +487,10 @@ public class StudentVerificationApplicationService {
                 snapshot.status().name(), String.valueOf(actor.tenantId()), school.name(),
                 actor.tenantVersion(),
                 actor.isPlatformAdmin() && actor.viewScope().contains(ActiveTenant.PLATFORM_SCOPE),
-                account.createdAt());
+                account.createdAt(),
+                // 禁言到期时刻（未禁言/已到期为 null 或过去时刻，客户端自行判定）；
+                // 封禁账号在 requireActive() 已拒绝，/me 不会返回 BANNED 态。
+                account.mutedUntil());
     }
 
     /**
@@ -502,7 +505,8 @@ public class StudentVerificationApplicationService {
                                  String tenantName,
                                  long tenantVersion,
                                  boolean crossTenantReadOnly,
-                                 java.time.Instant memberSince) {
+                                 java.time.Instant memberSince,
+                                 java.time.Instant mutedUntil) {
 
         @Override
         public String toString() {

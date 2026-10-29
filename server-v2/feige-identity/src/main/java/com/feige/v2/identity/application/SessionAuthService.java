@@ -201,7 +201,18 @@ final class SessionAuthService {
         if (support.loginStates.findByAccount(account.accountId())
                 .map(state -> state.isLockedAt(now))
                 .orElse(false)) {
-            support.verifier.matches(cmd.password(), credential.passwordDigest());
+            // 锁定态也必须先做口令等时校验，再分流：
+            // 口令错误一律回 401 掩码（与"登录名不存在"同码同文案），否则攻击者用 5 次错口令
+            // 就能把"账号存在且已锁"与"账号不存在"区分开（LOGIN_LOCKED 只在持正确口令时返回，
+            // 那是账号持有人自己的信息，不构成枚举信道）。
+            boolean passwordMatches = support.verifier.matches(cmd.password(), credential.passwordDigest());
+            if (!passwordMatches) {
+                auditSystemDenied(identifier, now, ctx.traceId(), "凭据处于锁定期且口令错误");
+                recordLoginAttempt(account.accountId(), account.tenantId(), identifier, false,
+                        "账号处于锁定期且口令错误", ipPrefix, device, userAgent, false, null, ctx.traceId(), now);
+                support.metrics.authLogin("password", "failure");
+                throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("账号或密码错误");
+            }
             auditSystemDenied(identifier, now, ctx.traceId(), "凭据处于锁定期");
             recordLoginAttempt(account.accountId(), account.tenantId(), identifier, false,
                     "账号处于锁定期", ipPrefix, device, userAgent, false, null, ctx.traceId(), now);

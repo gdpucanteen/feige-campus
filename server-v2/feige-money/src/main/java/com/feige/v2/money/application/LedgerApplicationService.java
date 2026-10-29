@@ -169,12 +169,22 @@ public class LedgerApplicationService {
         return ledger.findAccountByOwner(tenantId, type, ownerId);
     }
 
+    public Optional<LedgerAccount> findAccountOfOwner(long tenantId, LedgerAccountType type, PublicId ownerId,
+                                                      String currency) {
+        return ledger.findAccountByOwner(tenantId, type, ownerId, currency);
+    }
+
     public LedgerAccount platformAccount(long tenantId, LedgerAccountType type, AccountNature nature) {
         return ledger.requirePlatformAccount(tenantId, type, nature);
     }
 
     public Optional<LedgerAccount> findPlatformAccount(long tenantId, LedgerAccountType type, AccountNature nature) {
         return ledger.findPlatformAccount(tenantId, type, nature);
+    }
+
+    public Optional<LedgerAccount> findPlatformAccount(long tenantId, LedgerAccountType type, AccountNature nature,
+                                                       String currency) {
+        return ledger.findPlatformAccount(tenantId, type, nature, currency);
     }
 
     public LedgerAccount openAccount(LedgerAccount account) {

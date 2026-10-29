@@ -403,6 +403,50 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
     wrapper.unmount()
   })
 
+  it('下单超时重试复用同一幂等键；改地址后换新键', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing())
+    trade.createSecondhandOrder.mockRejectedValue(new Error('network down'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm & { pickupAddress: string; handleCreateOrder: () => Promise<void> }
+    await vm.handleCreateOrder()
+    await flushPromises()
+    const firstKey = (trade.createSecondhandOrder.mock.calls[0]?.[1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(firstKey).toBeTruthy()
+
+    await vm.handleCreateOrder()
+    await flushPromises()
+    const retryKey = (trade.createSecondhandOrder.mock.calls[1]?.[1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(retryKey, '同一下单载荷的重试必须复用同一把键').toBe(firstKey)
+
+    vm.pickupAddress = '北门快递柜'
+    await flushPromises()
+    await vm.handleCreateOrder()
+    await flushPromises()
+    const changedKey = (trade.createSecondhandOrder.mock.calls[2]?.[1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(changedKey, '载荷已变，必须换新键').not.toBe(firstKey)
+    wrapper.unmount()
+  })
+
+  it('下单后 onShow 重载同一商品：在途订单面板保留并刷新，不退回到"立即下单"', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing())
+    trade.createSecondhandOrder.mockResolvedValue(shOrder({ state: 'AWAITING_PAYMENT' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm & { load: () => Promise<void> }
+    await vm.handleCreateOrder()
+    await flushPromises()
+    expect(vm.activeOrder?.id).toBe('so-1')
+
+    // 模拟从聊天/支付页返回触发的 onShow 重载：商品同一件，订单面板必须还在且状态已刷新。
+    trade.getSecondhandOrder.mockResolvedValueOnce(shOrder({ state: 'PAID' }))
+    await vm.load()
+    await flushPromises()
+    expect(vm.activeOrder?.id).toBe('so-1')
+    expect(vm.activeOrder?.state).toBe('PAID')
+    wrapper.unmount()
+  })
+
   it('?id= 为订单 id（商品 404）→ 兜底按订单详情展示；两者都 404 → empty', async () => {
     taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'so-1' } } })
     trade.getListing.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '商品不存在', 404))

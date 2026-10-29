@@ -107,6 +107,20 @@ public final class JooqRefundOrderRepository implements RefundOrderRepository {
     }
 
     @Override
+    public List<RefundOrder> findProcessingUpdatedBefore(java.time.Instant before, int limit) {
+        Objects.requireNonNull(before, "before");
+        if (limit < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("退款收敛扫描批次必须为正");
+        }
+        return dsl.select(COLUMNS).from(REFUND)
+                .where(STATE.eq("PROCESSING"))
+                .and(UPDATED_AT.le(utc(before)))
+                .orderBy(UPDATED_AT, ID)
+                .limit(limit)
+                .fetch(this::map);
+    }
+
+    @Override
     public RefundOrder insert(RefundOrder refund) {
         Objects.requireNonNull(refund, "refund");
         try {

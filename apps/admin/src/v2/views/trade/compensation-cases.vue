@@ -1,0 +1,278 @@
+<template>
+  <div class="v2-comp">
+    <el-card>
+      <template #header>
+        <div class="v2-comp__bar">
+          <span class="v2-comp__title">{{ t('admin.v2.compensation.title') }}</span>
+          <el-button :disabled="list.busy.value" @click="refresh">{{ t('admin.v2.common.refresh') }}</el-button>
+        </div>
+      </template>
+
+      <el-alert type="info" :closable="false" show-icon class="v2-comp__alert"
+                :title="t('admin.v2.compensation.note')" />
+
+      <div class="v2-comp__filters">
+        <el-select v-model="stateFilter" class="v2-comp__select" data-testid="comp-state-filter">
+          <el-option :label="t('admin.v2.compensation.allStates')" value="" />
+          <el-option v-for="value in STATES" :key="value" :value="value" :label="value" />
+        </el-select>
+      </div>
+
+      <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-comp__phase">
+        {{ t('admin.v2.common.loading') }}
+      </div>
+      <div v-else-if="list.phase.value === 'error' && list.loaded.value.length === 0"
+           class="v2-comp__phase v2-comp__phase--error">
+        <p>{{ list.errorText.value }}</p>
+        <el-button @click="refresh">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.compensation.emptyText')" />
+
+      <template v-else>
+        <el-table v-loading="list.phase.value === 'loading'" :data="list.rows.value" class="v2-comp__table">
+          <el-table-column :label="t('admin.v2.compensation.colKind')" min-width="210">
+            <template #default="{ row }"><code>{{ asRow(row).kind }}</code></template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.compensation.colSubject')" min-width="200">
+            <template #default="{ row }">
+              <div>{{ asRow(row).subjectType }}</div>
+              <code class="v2-comp__code">…{{ tail(asRow(row).subjectId) }}</code>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.compensation.colAmount')" width="130" align="right">
+            <template #default="{ row }">
+              {{ asRow(row).amountMinor == null ? '—' : formatMoneyMinor(asRow(row).amountMinor ?? 0, asRow(row).currency) }}
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.compensation.colState')" width="110">
+            <template #default="{ row }">
+              <el-tag :type="stateTag(asRow(row).state)">{{ asRow(row).state }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.compensation.colDetail')" min-width="260">
+            <template #default="{ row }">
+              <el-tooltip :content="asRow(row).detail ?? ''" placement="top" :show-after="300">
+                <span class="v2-comp__detail">{{ truncate(asRow(row).detail) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.compensation.colOpenedAt')" width="170">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).openedAt) || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.compensation.colActions')" width="300" fixed="right">
+            <template #default="{ row }">
+              <template v-if="isOpen(asRow(row))">
+                <el-button size="small" type="success" :disabled="list.busy.value"
+                           @click="resolve(asRow(row), true)">{{ t('admin.v2.compensation.actionApprove') }}</el-button>
+                <el-button size="small" type="warning" :disabled="list.busy.value"
+                           @click="resolve(asRow(row), false)">{{ t('admin.v2.compensation.actionReject') }}</el-button>
+                <el-button size="small" :disabled="list.busy.value"
+                           @click="reverse(asRow(row))">{{ t('admin.v2.compensation.actionReverse') }}</el-button>
+              </template>
+              <el-button v-if="asRow(row).subjectType === 'refund_order'" size="small" plain
+                         :disabled="list.busy.value" @click="retryRefund(asRow(row))">
+                {{ t('admin.v2.compensation.actionRetry') }}
+              </el-button>
+              <el-button v-if="asRow(row).subjectType === 'refund_order'
+                         && asRow(row).kind === 'REFUND_RETRIES_EXHAUSTED'"
+                         size="small" type="danger" plain :disabled="list.busy.value"
+                         @click="releaseRefund(asRow(row))">
+                {{ t('admin.v2.compensation.actionRelease') }}
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div v-if="list.hasMore.value" class="v2-comp__more">
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">
+            {{ t('admin.v2.common.loadMore') }}
+          </el-button>
+        </div>
+      </template>
+    </el-card>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 资金补偿/差异工单（契约 AdminCompensationCase*）。
+ *
+ * 服务端事实：列表与裁决按管理员令牌租户收窄；裁决只改工单状态，资金修正必须走人工红冲，
+ * 每一笔余额变动都能追溯到红冲分录。退款重试/释放与后台 worker 走同一条领域路径。
+ */
+import { onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  listAdminCompensationCases,
+  releaseAdminRefundReservation,
+  resolveAdminCompensationCase,
+  retryAdminRefund,
+  reverseAdminCompensationCase,
+  type AdminCompensationCase,
+  type AdminCompensationCaseState,
+} from '../../api/admin'
+import { generateIdempotencyKey } from '../../api/client'
+import { COMPENSATION_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '../shared/format'
+import { describeActionFailure } from '../shared/errors'
+import { useCursorList } from '../shared/useCursorList'
+
+const { t } = useI18n()
+const STATES = COMPENSATION_STATE_DOMAIN
+
+const stateFilter = ref<'' | AdminCompensationCaseState>('OPEN')
+
+const list = useCursorList<AdminCompensationCase, { state?: AdminCompensationCaseState }>({
+  fetchPage: (query) => listAdminCompensationCases(query),
+  filter: () => ({ state: stateFilter.value === '' ? undefined : stateFilter.value }),
+})
+watch(stateFilter, () => void list.reload())
+
+function asRow(row: unknown): AdminCompensationCase {
+  return row as AdminCompensationCase
+}
+function isOpen(row: AdminCompensationCase): boolean {
+  return row.state === 'OPEN' || row.state === 'IN_REVIEW'
+}
+function stateTag(state: AdminCompensationCaseState): 'success' | 'warning' | 'info' | 'danger' {
+  return state === 'OPEN' ? 'warning' : state === 'IN_REVIEW' ? 'info' : state === 'RESOLVED' ? 'success' : 'danger'
+}
+function tail(value: string | undefined): string {
+  return value && value.length > 8 ? value.slice(-8) : (value ?? '')
+}
+function truncate(value: string | null | undefined): string {
+  if (!value) return '—'
+  return value.length <= 80 ? value : `${value.slice(0, 80)}…`
+}
+
+async function prompt(message: string, title: string): Promise<string | null> {
+  try {
+    const result = await ElMessageBox.prompt(message, title, {
+      inputType: 'textarea',
+      inputValidator: (value: string) => (value.trim().length >= 2 ? true
+        : t('admin.v2.compensation.noteRequired')),
+    })
+    return result.value?.trim() ?? null
+  } catch {
+    return null
+  }
+}
+
+async function resolve(row: AdminCompensationCase, approved: boolean): Promise<void> {
+  const note = await prompt(t('admin.v2.compensation.notePrompt'),
+    `${t('admin.v2.compensation.title')} · ${row.kind}`)
+  if (!note) return
+  const outcome = await list.runAction(() => resolveAdminCompensationCase(row.id, {
+    approved,
+    note,
+    expectedVersion: row.version,
+  }))
+  if (!outcome.ok) {
+    ElMessage.error(describeActionFailure(outcome.cause))
+    return
+  }
+  ElMessage.success(t('admin.v2.compensation.done'))
+  await list.reload()
+}
+
+async function reverse(row: AdminCompensationCase): Promise<void> {
+  const original = await prompt(t('admin.v2.compensation.reverseOriginalPrompt'),
+    t('admin.v2.compensation.actionReverse'))
+  if (!original) return
+  const reason = await prompt(t('admin.v2.compensation.reverseReasonPrompt'),
+    t('admin.v2.compensation.actionReverse'))
+  if (!reason) return
+  const outcome = await list.runAction(() => reverseAdminCompensationCase(row.id, {
+    originalBusinessEventId: original,
+    reversalBusinessEventId: `admin-reversal:${generateIdempotencyKey()}`,
+    reason,
+  }))
+  if (!outcome.ok) {
+    ElMessage.error(describeActionFailure(outcome.cause))
+    return
+  }
+  ElMessage.success(t('admin.v2.compensation.reverseDone'))
+  await list.reload()
+}
+
+async function retryRefund(row: AdminCompensationCase): Promise<void> {
+  try {
+    await ElMessageBox.confirm(t('admin.v2.compensation.confirmRetry'), t('admin.v2.compensation.actionRetry'))
+  } catch {
+    return
+  }
+  const outcome = await list.runAction(() => retryAdminRefund(row.subjectId))
+  if (!outcome.ok) {
+    ElMessage.error(describeActionFailure(outcome.cause))
+    return
+  }
+  ElMessage.success(t('admin.v2.compensation.retryDone'))
+  await list.reload()
+}
+
+async function releaseRefund(row: AdminCompensationCase): Promise<void> {
+  const reason = await prompt(t('admin.v2.compensation.releaseReasonPrompt'),
+    t('admin.v2.compensation.actionRelease'))
+  if (!reason) return
+  const outcome = await list.runAction(() => releaseAdminRefundReservation(row.subjectId, { reason }))
+  if (!outcome.ok) {
+    ElMessage.error(describeActionFailure(outcome.cause))
+    return
+  }
+  ElMessage.success(t('admin.v2.compensation.releaseDone'))
+  await list.reload()
+}
+
+function refresh(): void {
+  void list.reload()
+}
+
+defineExpose({ list, stateFilter, refresh, resolve, reverse, retryRefund, releaseRefund, isOpen, stateTag, asRow })
+
+onMounted(() => {
+  void list.reload()
+})
+</script>
+
+<style scoped>
+.v2-comp__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.v2-comp__title {
+  font-weight: 600;
+}
+.v2-comp__alert {
+  margin-bottom: 12px;
+}
+.v2-comp__filters {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.v2-comp__select {
+  width: 200px;
+}
+.v2-comp__phase {
+  padding: 48px 0;
+  text-align: center;
+  color: #646a73;
+}
+.v2-comp__phase--error {
+  color: #d03050;
+}
+.v2-comp__more {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+.v2-comp__code {
+  font-family: var(--el-font-family-mono, 'SFMono-Regular', Consolas, monospace);
+  font-size: 12px;
+}
+.v2-comp__detail {
+  color: #606266;
+  font-size: 12px;
+}
+</style>

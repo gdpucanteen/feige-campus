@@ -111,9 +111,11 @@ public class ErrandReceiptCodeService {
             Invariant.check(order.orderState().awaitingConfirmation(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                     "只有待确认中的订单可以重生成收货码");
             String scopedKey = idempotencyKey.scopedTo(viewer.actorId(), ACTION_REGENERATE);
+            String fingerprint = RequestFingerprint.of(tenantId, orderId, viewer.actorId());
             Optional<com.feige.v2.commerce.port.IdempotentCommandRepository.Claim> seen = idempotency.lookup(scopedKey);
             if (seen.isPresent()) {
                 Invariant.check(seen.get().completed(), ErrorCode.CONFLICT, "收货码重生成正在处理中，请稍后重试");
+                RequestFingerprint.requireSame(seen.get(), fingerprint);
                 return codes.find(tenantId, orderId)
                         .flatMap(code -> decryptForDisplay(order, code))
                         .orElseThrow(() -> ErrorCode.ERRAND_RECEIPT_CODE_NOT_CONFIGURED.of(
@@ -127,7 +129,8 @@ public class ErrandReceiptCodeService {
                 throw ErrorCode.RATE_LIMITED.of("收货码重生成过于频繁，请稍后再试");
             }
             Invariant.check(idempotency.tryClaim(new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(
-                            scopedKey, viewer.actorId(), tenantId, ACTION_REGENERATE, orderId, now, null)),
+                            scopedKey, viewer.actorId(), tenantId, ACTION_REGENERATE, orderId, now, null,
+                            fingerprint)),
                     ErrorCode.CONFLICT, "收货码重生成正在处理中，请稍后重试");
             String plain = codec.generate();
             Invariant.check(codes.reset(tenantId, orderId, codec.hash(plain), codec.saltVersion(),
@@ -158,15 +161,17 @@ public class ErrandReceiptCodeService {
         Invariant.check(order.orderState().awaitingConfirmation(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "订单不在待确认阶段（未送达/已有异议/已完成）");
         String scopedKey = idempotencyKey.scopedTo(riderId, ACTION_SUBMIT_CODE);
+        String fingerprint = RequestFingerprint.of(tenantId, orderId, riderId, code);
         Optional<com.feige.v2.commerce.port.IdempotentCommandRepository.Claim> seen = idempotency.lookup(scopedKey);
         if (seen.isPresent()) {
             // 同一幂等键重放：只有上一次已成功核验才回答 VERIFIED；上一次仍在处理中按并发冲突拒绝，
             // 上一次失败（错误码）的占有不算成功——客户端换新键重试。
             Invariant.check(seen.get().completed(), ErrorCode.CONFLICT, "收货码核验正在处理中，请稍后重试");
+            RequestFingerprint.requireSame(seen.get(), fingerprint);
             return new Verification(Verification.Outcome.VERIFIED, -1, null);
         }
         Invariant.check(idempotency.tryClaim(new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(
-                        scopedKey, riderId, tenantId, ACTION_SUBMIT_CODE, orderId, time.now(), null)),
+                        scopedKey, riderId, tenantId, ACTION_SUBMIT_CODE, orderId, time.now(), null, fingerprint)),
                 ErrorCode.CONFLICT, "收货码核验正在处理中，请稍后重试");
         ErrandReceiptCodeRepository.ReceiptCode rc = codes.find(tenantId, orderId)
                 .orElseThrow(() -> ErrorCode.ERRAND_RECEIPT_CODE_NOT_CONFIGURED.of(

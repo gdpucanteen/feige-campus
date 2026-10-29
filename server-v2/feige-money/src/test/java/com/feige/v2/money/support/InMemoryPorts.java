@@ -157,6 +157,20 @@ public final class InMemoryPorts {
         }
 
         @Override
+        public synchronized Optional<LedgerAccount> findPlatformAccount(long tenantId, LedgerAccountType type,
+                                                                        AccountNature nature, String currency) {
+            return findPlatformAccount(tenantId, type, nature)
+                    .filter(account -> account.currency().equals(currency));
+        }
+
+        @Override
+        public synchronized Optional<LedgerAccount> findAccountByOwner(long tenantId, LedgerAccountType type,
+                                                                      PublicId ownerId, String currency) {
+            return findAccountByOwner(tenantId, type, ownerId)
+                    .filter(account -> account.currency().equals(currency));
+        }
+
+        @Override
         public synchronized List<LedgerEntry> findByBusinessEvent(String businessEventId) {
             return List.copyOf(entriesByEvent.getOrDefault(businessEventId, List.of()));
         }

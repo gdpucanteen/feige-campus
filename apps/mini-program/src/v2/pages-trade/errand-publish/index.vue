@@ -138,7 +138,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
-import { V2ApiError } from '../../services/api/client'
+import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
 import { createErrandOrder, getErrandQuote } from '../../services/api/trade'
 import type { AddressBookEntry, ErrandOrder } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
@@ -228,6 +228,9 @@ const distanceMeters = ref<number>(1000)
 const feeYuanText = ref('')
 const submitting = ref(false)
 const submitError = ref('')
+/** 同一表单快照的幂等键：超时/失败重试复用，改了表单才换新键（避免"服务端已建单、客户端重试又建一单"）。 */
+let pendingOrderKey: string | null = null
+let pendingOrderSignature = ''
 
 /**
  * 低代码 form-submit 预填：跑腿模板的提交动作把表单字段收集后带 query 跳到本页，
@@ -457,7 +460,7 @@ async function submit(): Promise<void> {
   // 成功到跳转之间有 600ms 窗口：此时若松开提交锁，第二次点击会带着新的幂等键再建一单。
   let created = false
   try {
-    const order: ErrandOrder = await createErrandOrder({
+    const body = {
       campusId: CAMPUS_ID,
       pickUpPoint: pickUpPoint.value.trim(),
       deliverToPoint: deliverToPoint.value.trim(),
@@ -470,8 +473,16 @@ async function submit(): Promise<void> {
       feeAmountMinor: feeMinor.value as number,
       distanceMeters: distanceMeters.value,
       requiredRiderTier: 1,
-      currency: 'CNY',
-    })
+      currency: 'CNY' as const,
+    }
+    const signature = JSON.stringify(body)
+    if (!pendingOrderKey || pendingOrderSignature !== signature) {
+      pendingOrderKey = generateIdempotencyKey()
+      pendingOrderSignature = signature
+    }
+    const order: ErrandOrder = await createErrandOrder(body, { idempotencyKey: pendingOrderKey })
+    pendingOrderKey = null
+    pendingOrderSignature = ''
     created = true
     void Taro.showToast({ title: t('mini.common.published'), icon: 'success' })
     clearDraft()

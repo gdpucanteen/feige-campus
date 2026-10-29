@@ -342,6 +342,7 @@ import {
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
 import { guessMimeType, putBytesToUploadUrl, readFileBytes } from '../../services/api/media'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { applyRestrictionFromServer, restrictionFromProfile } from '../shared/account-restriction'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -820,6 +821,8 @@ async function loadSession(): Promise<void> {
     // 不额外发第二个 profile 请求；失败只影响页面态，不影响登录流程（tokens 已落库）。
     const profile = await me()
     currentUser.value = profile
+    // 受限态只认服务端下发：mutedUntil 在未来才提示禁言；封禁账号在 /me 前置已拒绝。
+    applyRestrictionFromServer(restrictionFromProfile(profile))
     sessionStore.markViewer({
       id: profile.userId,
       tenantId: profile.tenantId,

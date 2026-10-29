@@ -63,10 +63,28 @@ public interface LedgerRepository {
     Optional<LedgerAccount> findAccountByOwner(long tenantId, LedgerAccountType type, PublicId ownerId);
 
     /**
+     * 带币种的用户账户定位。同一 owner 同科目可并存多种币种（唯一键含 currency），
+     * 只按 owner 取 limit(1) 会由索引顺序决定返回哪一行——支付/结算必须先钉币种。
+     * 默认实现对生产适配器只是兜底，Jooq 实现把 currency 下推到 WHERE。
+     */
+    default Optional<LedgerAccount> findAccountByOwner(long tenantId, LedgerAccountType type, PublicId ownerId,
+                                                       String currency) {
+        return findAccountByOwner(tenantId, type, ownerId)
+                .filter(account -> account.currency().equals(currency));
+    }
+
+    /**
      * 平台侧科目定位：以性质区分"用户额度账户(ASSET)"与"平台额度池(LIABILITY)"，
      * 因此同一 type 可以按 (tenantId, type, nature) 唯一解析。
      */
     Optional<LedgerAccount> findPlatformAccount(long tenantId, LedgerAccountType type, AccountNature nature);
+
+    /** 带币种的平台科目定位（同科目多币种时不能靠 limit(1) 猜）。 */
+    default Optional<LedgerAccount> findPlatformAccount(long tenantId, LedgerAccountType type, AccountNature nature,
+                                                        String currency) {
+        return findPlatformAccount(tenantId, type, nature)
+                .filter(account -> account.currency().equals(currency));
+    }
 
     default LedgerAccount requirePlatformAccount(long tenantId, LedgerAccountType type, AccountNature nature) {
         return findPlatformAccount(tenantId, type, nature).orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of(

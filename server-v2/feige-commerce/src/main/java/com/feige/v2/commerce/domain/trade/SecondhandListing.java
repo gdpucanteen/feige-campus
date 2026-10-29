@@ -137,6 +137,11 @@ public record SecondhandListing(
     /** 售出：订单完成结算后的终态迁移；重复迁移由条件更新拒绝。 */
     public SecondhandListing markSold(State expectedState, long expectVersion) {
         requireConditional(expectedState, expectVersion, State.SOLD, "标记售出");
+        // 结算回执重放会再次调到：SOLD 是终态，重复标记按幂等空操作返回，不推进版本
+        // （旧实现每次 +1，重放次数会污染乐观锁读数）。
+        if (state == State.SOLD) {
+            return this;
+        }
         return with(State.SOLD, updatedAt);
     }
 

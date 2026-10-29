@@ -28,8 +28,10 @@ import com.feige.v2.identity.domain.HighRiskAction;
 import com.feige.v2.identity.domain.LoginLockPolicy;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.CredentialRepository;
 import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.OtpPort;
+import com.feige.v2.identity.port.PasswordVerifier;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -59,8 +61,8 @@ class AdminMfaSecondFactorThrottleTest {
 
     @BeforeEach
     void wire() {
-        service = new AdminMfaService(accounts, otp, audit, time, Duration.ofMinutes(15),
-                loginStates, LoginLockPolicy.standard());
+        service = new AdminMfaService(accounts, mock(CredentialRepository.class), mock(PasswordVerifier.class),
+                otp, audit, time, Duration.ofMinutes(15), loginStates, LoginLockPolicy.standard());
         when(time.now()).thenReturn(NOW);
         accountId = PublicId.random();
         Account admin = Account.register(accountId, PublicId.random(), TENANT, "校级管理员", NOW)

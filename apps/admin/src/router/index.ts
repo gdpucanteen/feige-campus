@@ -143,6 +143,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '资金流水', icon: 'Wallet' },
       },
       {
+        path: 'compensation-cases',
+        name: 'V2CompensationCases',
+        component: () => import('@/v2/views/trade/compensation-cases.vue'),
+        meta: { title: '资金补偿工单', icon: 'Warning', i18nKey: 'admin.menu.compensationCases' },
+      },
+      {
         path: 'errand',
         name: 'V2Errand',
         component: () => import('@/v2/views/errand/index.vue'),

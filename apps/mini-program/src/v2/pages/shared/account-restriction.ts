@@ -38,6 +38,18 @@ export function applyRestrictionFromServer(next: AccountRestriction | null): voi
   accountRestriction.value = next ?? { ...NONE }
 }
 
+/**
+ * `/auth/me` → 客户端受限态：mutedUntil 在未来 = 禁言生效；缺席/已过期 = 正常。
+ * 封禁账号在服务端 `/me` 前置校验就被拒绝，客户端不会拿到 BANNED 资料。
+ */
+export function restrictionFromProfile(profile: { mutedUntil?: string | null }): AccountRestriction {
+  const raw = profile.mutedUntil
+  if (!raw) return { ...NONE }
+  const expires = Date.parse(raw)
+  if (!Number.isFinite(expires) || expires <= Date.now()) return { ...NONE }
+  return { kind: 'MUTED', muteExpiresAt: raw }
+}
+
 /** 当前受限态（只读快照）。 */
 export function getAccountRestriction(): AccountRestriction {
   return accountRestriction.value

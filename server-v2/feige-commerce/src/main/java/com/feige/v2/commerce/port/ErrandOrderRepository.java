@@ -17,13 +17,30 @@ public interface ErrandOrderRepository {
 
     Optional<ErrandOrder> findById(PublicId orderId);
 
+    /**
+     * 只投影租户归属的预读（不解密任何 PII）。生产适配器必须覆盖它；
+     * 默认实现只给无加密语义的内存替身用，不要把生产路径退回到"先解密再判租户"。
+     */
+    default Optional<Long> findTenantId(PublicId orderId) {
+        return findById(orderId).map(ErrandOrder::tenantId);
+    }
+
+    /**
+     * 按租户读取订单：先查 tenant_id 再解密整单。
+     *
+     * <p>旧实现直接 {@link #findById} 再 filter——跨校同一 ID 的请求会先把对方订单的
+     * 手机号/地址/证据等密文字段解密一遍，然后才抛 TENANT_MISMATCH；解密与拒绝的顺序反了，
+     * 等于把"他校数据能不能解"暴露在日志/侧信道里。现在跨校请求在第一跳就停。
+     */
     default Optional<ErrandOrder> findByIdInTenant(PublicId orderId, long tenantId) {
-        return findById(orderId).filter(order -> {
-            if (order.tenantId() != tenantId) {
-                throw ErrorCode.TENANT_MISMATCH.of("订单 " + orderId + " 不属于租户 " + tenantId);
-            }
-            return true;
-        });
+        Optional<Long> owner = findTenantId(orderId);
+        if (owner.isEmpty()) {
+            return Optional.empty();
+        }
+        if (owner.get() != tenantId) {
+            throw ErrorCode.TENANT_MISMATCH.of("订单 " + orderId + " 不属于租户 " + tenantId);
+        }
+        return findById(orderId);
     }
 
     boolean insert(ErrandOrder order);

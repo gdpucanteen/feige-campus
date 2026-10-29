@@ -129,8 +129,10 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // 底部导航配置（V107）：改的是全局底栏（items≤5 + 样式），单列一枚键，
             // 不搭 miniapp.pages 的车（页面发布是发布单流，导航配置是运营样式面）。
             new Rule(null, "/api/v2/admin/nav-config**", "miniapp.nav"),
-            // 协议/政策文档（V109）：用户协议/隐私政策/骑手/会员协议的改写与发布下线。
-            // 表是 GLOBAL 但所有写动作落 operation_audit；单列一枚键，不搭公告/页面的车。
+            // 协议/政策文档（V109）：表是 GLOBAL，改写与正式发布必须分权——
+            // 校级可起草/编辑（miniapp.agreements），发布/下线是平台级动作。
+            new Rule(null, "/api/v2/admin/agreements/*/publish", "miniapp.agreements.publish"),
+            new Rule(null, "/api/v2/admin/agreements/*/offline", "miniapp.agreements.publish"),
             new Rule(null, "/api/v2/admin/agreements**", "miniapp.agreements"),
             // 通知渠道配置（V111）：改的是微信模板 ID/路由/三路开关，投递行为全局生效，
             // 单列一枚键，不搭公告/协议的车（与契约 x-roles [SCHOOL_ADMIN, PLATFORM_ADMIN] 对齐）。

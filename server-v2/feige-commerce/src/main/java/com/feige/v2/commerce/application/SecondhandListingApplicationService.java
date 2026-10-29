@@ -203,6 +203,10 @@ public class SecondhandListingApplicationService {
     }
 
     private SecondhandListing publishInTx(ActiveTenant actor, PublishListing command, String scopedKey) {
+        String fingerprint = RequestFingerprint.of(command.tenantId(), command.title(), command.description(),
+                command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
+                command.contactPolicy(), command.anonymous(), command.tradeLocation(),
+                command.originalPriceMinor(), command.tradeMode());
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
             Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
@@ -211,6 +215,7 @@ public class SecondhandListingApplicationService {
                 // 他校的同一幂等键不算重放，也不能把对方商品的存在性透出去：判不存在，而不是 403。
                 throw notFound(existing.get().resultId());
             }
+            RequestFingerprint.requireSame(existing.get(), fingerprint);
             // 重放路径同样补种库存行：历史数据里"有商品无库存行"的断链由发布重放自愈。
             reservations.ensureStock(existing.get().resultId(), actor.tenantId(), SINGLE_UNIT_STOCK);
             return load(existing.get().resultId(), actor.tenantId());
@@ -218,7 +223,7 @@ public class SecondhandListingApplicationService {
         PublicId listingId = identifiers.nextPublicId();
         Instant now = time.now();
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
-                        command.tenantId(), ACTION_PUBLISH, listingId, now, null)),
+                        command.tenantId(), ACTION_PUBLISH, listingId, now, null, fingerprint)),
                 ErrorCode.CONFLICT, "发布请求正在处理中，请以同一幂等键重试");
 
         // 准入与额度在占有幂等键之后判定：并发双击只有一个键能占到，超额的这次以明确错误码失败。

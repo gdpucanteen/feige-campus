@@ -90,6 +90,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     /** 跨副本连接上限（R-1）：未装配（单副本）时只走实例级上限，行为与历史版本一致。 */
     private final ObjectProvider<com.feige.v2.social.port.ChatConnectionLimiter> connectionLimiter;
     private final V2RealtimeJson json;
+    /** 帧处理复验令牌：握手只发生一次，登出/改密/封禁后长连接不能继续可用。 */
+    private final com.feige.v2.identity.application.TenantApplicationService tenants;
     private final ConcurrentMap<PublicId, AtomicInteger> connections = new ConcurrentHashMap<>();
 
     /** 会话属性键：全局额度已计入（关闭时配对释放）。 */
@@ -102,7 +104,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                                 ConversationListingLinkPort listingLinks,
                                 ObjectProvider<ChatSessionGateway> gateway,
                                 ObjectProvider<com.feige.v2.social.port.ChatConnectionLimiter> connectionLimiter,
-                                V2RealtimeJson json) {
+                                V2RealtimeJson json,
+                                com.feige.v2.identity.application.TenantApplicationService tenants) {
         this.messages = messages;
         this.profiles = profiles;
         this.secondhandPolicy = secondhandPolicy;
@@ -111,6 +114,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         this.gateway = gateway;
         this.connectionLimiter = connectionLimiter;
         this.json = json;
+        this.tenants = java.util.Objects.requireNonNull(tenants, "tenants");
     }
 
     @Override
@@ -178,6 +182,14 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             session.close(new CloseStatus(CloseStatus.POLICY_VIOLATION.getCode(), "unauthenticated"));
             return;
         }
+        // 握手只鉴权一次；登出/改密/封禁/租户版本变更后，长连接不能继续读写。
+        // 每帧复验令牌（失败即 1008 关闭），没有令牌的测试替身按握手时的身份继续。
+        ActiveTenant refreshed = revalidatedTenant(session, tenant);
+        if (refreshed == null) {
+            session.close(new CloseStatus(CloseStatus.POLICY_VIOLATION.getCode(), "session revoked"));
+            return;
+        }
+        tenant = refreshed;
         String payload = message.getPayload();
         if (payload.length() > MAX_FRAME_BYTES) {
             session.close(new CloseStatus(CloseStatus.POLICY_VIOLATION.getCode(), "frame too large"));
@@ -210,6 +222,24 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             case "chat.send" -> handleChatSend(session, tenant, frame);
             default -> sendError(session, null, ErrorCode.VALIDATION_FAILED,
                     "不支持的帧型: " + frame.path("type").asText("(空)"));
+        }
+    }
+
+    /**
+     * 帧级令牌复验：返回 null = 会话已失效/身份漂移，调用方必须关闭连接。
+     * 没有原始 token 的会话（协议测试替身）保持握手身份，不制造第二条鉴权语义。
+     */
+    private ActiveTenant revalidatedTenant(WebSocketSession session, ActiveTenant original) {
+        Object raw = session.getAttributes().get(ChatHandshakeInterceptor.ATTR_TOKEN);
+        if (!(raw instanceof String token) || token.isBlank()) {
+            return original;
+        }
+        try {
+            ActiveTenant fresh = tenants.authenticate(token).tenant();
+            return fresh.actorId().equals(original.actorId()) && fresh.tenantId() == original.tenantId()
+                    ? fresh : null;
+        } catch (RuntimeException revoked) {
+            return null;
         }
     }
 

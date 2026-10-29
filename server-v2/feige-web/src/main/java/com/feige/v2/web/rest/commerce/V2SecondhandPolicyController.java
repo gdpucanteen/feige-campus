@@ -177,7 +177,7 @@ public class V2SecondhandPolicyController {
         String merchantId = payments.merchantIdOf(actor.tenantId(), channel);
         String payerOpenid = channelSupport.payerOpenidOf(actor.tenantId(), actor.actorId());
         Money amount = Money.ofMinor(pending.priceMinor(), pending.currency());
-        LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId())
+        LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId(), amount.currency())
                 .orElseGet(() -> wallets.openWalletAccount(actor.tenantId(), actor.actorId(), amount.currency()));
         LedgerAccount vipLiability = platformAccountOf(actor.tenantId(), amount.currency());
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
@@ -232,8 +232,8 @@ public class V2SecondhandPolicyController {
 
     /** 平台 VIP 负债户按"缺才开"解析：会员费先挂负债，核销口径由资金域账本规则负责。 */
     private LedgerAccount platformAccountOf(long tenantId, String currency) {
-        return ledger.findPlatformAccount(tenantId, LedgerAccountType.VIP_LIABILITY, AccountNature.LIABILITY)
-                .filter(account -> currency.equals(account.currency()))
+        return ledger.findPlatformAccount(tenantId, LedgerAccountType.VIP_LIABILITY, AccountNature.LIABILITY,
+                        currency)
                 .orElseGet(() -> ledger.openAccount(LedgerAccount.openPlatformAccount(PublicId.random(), tenantId,
                         LedgerAccountType.VIP_LIABILITY, AccountNature.LIABILITY, currency)));
     }

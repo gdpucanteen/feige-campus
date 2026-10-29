@@ -532,6 +532,21 @@ class ErrandV4FulfillmentFlowTest {
                 "CATERING", null, null, FEE, V4_POLICY, "t"), publisher, key("place"));
     }
 
+    @Test
+    @DisplayName("同键不同体：同一幂等键换金额重放 → IDEMPOTENT_KEY_REUSED，不再静默返回首次结果")
+    void sameIdempotencyKeyWithDifferentBodyIsRejected() {
+        IdempotencyKey key = key("place-same-key");
+        PlaceErrandOrder first = new PlaceErrandOrder(TENANT, campusId, 1, 800,
+                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆",
+                "CATERING", null, null, FEE, V4_POLICY, "t");
+        service.placeOrder(first, publisher, key);
+
+        PlaceErrandOrder changedFee = new PlaceErrandOrder(TENANT, campusId, 1, 800,
+                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆",
+                "CATERING", null, null, Money.ofCnyMinor(FEE.minor() + 100), V4_POLICY, "t");
+        assertDenied(() -> service.placeOrder(changedFee, publisher, key), ErrorCode.IDEMPOTENT_KEY_REUSED);
+    }
+
     private ErrandOrder paid(ErrandOrder order) {
         PublicId paymentId = PublicId.random();
         payments.recordPayment(paymentId, order.orderId(), TENANT, order.fee(), payerAccount, holdingAccount,

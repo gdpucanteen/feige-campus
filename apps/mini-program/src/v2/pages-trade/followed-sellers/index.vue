@@ -120,6 +120,7 @@ async function load(): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!nextCursor || loadingMore.value || !hasMore.value) return
+  const generation = loadGeneration
   loadingMore.value = true
   moreError.value = ''
   try {
@@ -129,11 +130,15 @@ async function loadMore(): Promise<void> {
       followedAt: item.followedAt ?? null,
       handle: await enrichHandle(item.sellerId),
     })))
+    // 在途期间取关/重载过列表：旧页属于旧游标，拼回去会让刚取关的卖家复活。
+    if (generation !== loadGeneration) return
     rows.value = [...rows.value, ...enriched]
     nextCursor = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+    if (generation === loadGeneration) {
+      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+    }
   } finally {
     loadingMore.value = false
   }
@@ -144,6 +149,8 @@ async function unfollow(row: FollowedRow): Promise<void> {
   pendingId.value = row.sellerId
   try {
     await unfollowSeller(row.sellerId)
+    // 取关即新一代：在途 loadMore 回来时不许把刚移除的卖家重新拼进列表。
+    loadGeneration += 1
     rows.value = rows.value.filter((item) => item.sellerId !== row.sellerId)
     Taro.showToast({ title: t('mini.secondhandV2.unfollowSuccess'), icon: 'none' })
   } catch (cause) {

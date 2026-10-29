@@ -23,4 +23,25 @@ public interface SecondhandTransactionRatingRepository {
     record OrderFacts(PublicId orderId, long tenantId, PublicId buyerId, PublicId sellerId,
                       TradeOrderState state) {
     }
+
+    /** 存量明文评价：ciphertext 为空、comment_text 有值的行。 */
+    record PendingCommentEncryption(PublicId ratingId, String plaintext) {
+    }
+
+    /**
+     * 扫描待重加密的存量明文（V110 只保证新写入走密文）。
+     * 默认空实现留给无存量数据语义的内存替身。
+     */
+    default java.util.List<PendingCommentEncryption> pendingCommentEncryption(int limit) {
+        return java.util.List.of();
+    }
+
+    /**
+     * 把一行历史明文加密并清空明文列；条件更新（密文仍为空）保证多副本并发下只成功一次。
+     *
+     * @return false = 已被其他副本处理或行不存在
+     */
+    default boolean encryptComment(PublicId ratingId, String plaintext) {
+        return false;
+    }
 }

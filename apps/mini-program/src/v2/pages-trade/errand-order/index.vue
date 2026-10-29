@@ -1643,13 +1643,25 @@ async function silentRefreshCurrent(): Promise<void> {
       ? await listOpenErrandOrders({ limit: PAGE_LIMIT })
       : await listErrandOrders({ role: filter, limit: PAGE_LIMIT })
     if (generation !== listGeneration) return
-    if (filter === 'OPEN') openOrders.value = page.items
-    else if (filter === 'RIDER') riderOrders.value = page.items
-    else publisherOrders.value = page.items
-    cursor.value = page.nextCursor
-    more.value = page.hasMore && page.nextCursor !== null
+    const target = filter === 'OPEN' ? openOrders : filter === 'RIDER' ? riderOrders : publisherOrders
+    const existing = target.value
+    // 已翻过页（或还有下一页）时只按 id 合并首屏：整段替换会把已加载的尾部丢掉、
+    // 游标倒回第一页，用户从详情返回后列表"缩水"且需要重新翻。
+    const merging = existing.length > 0 && (more.value || existing.length > PAGE_LIMIT)
+    if (merging) {
+      const known = new Set(existing.map((item) => item.id))
+      const freshById = new Map(page.items.map((item) => [item.id, item]))
+      target.value = [
+        ...page.items.filter((item) => !known.has(item.id)),
+        ...existing.map((item) => freshById.get(item.id) ?? item),
+      ]
+    } else {
+      target.value = page.items
+      cursor.value = page.nextCursor
+      more.value = page.hasMore && page.nextCursor !== null
+    }
     moreError.value = ''
-    syncFulfillmentPanels(page.items)
+    syncFulfillmentPanels(target.value)
     syncHeartbeatsWithVisibleOrders()
   } catch {
     // 静默：保留旧列表

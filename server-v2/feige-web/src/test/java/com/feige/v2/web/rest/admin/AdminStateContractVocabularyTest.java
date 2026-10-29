@@ -69,7 +69,10 @@ class AdminStateContractVocabularyTest {
      * 77d7320e 的口径进登记表且契约路由同在，豁免反而制造"登记失联"，故移除。）
      */
     private static final java.util.Set<String> TYPED_ERRAND_STATE_ROUTES =
-            java.util.Set.of("/api/v2/admin/withdrawals");
+            java.util.Set.of("/api/v2/admin/withdrawals",
+                    // 补偿工单的 state 由仓储按域枚举直接筛（CompensationCase.State），
+                    // 不经 AdminReadGateway/BY_SUBJECT，也不进 AdminStateVocabulary 登记表。
+                    "/api/v2/admin/funds/compensation-cases");
 
     @Test
     @DisplayName("服务端值域 = 契约枚举：逐字且逐序（顺序就是下拉的显示顺序）")

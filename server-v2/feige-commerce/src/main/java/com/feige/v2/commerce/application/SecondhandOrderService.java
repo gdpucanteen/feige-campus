@@ -178,16 +178,22 @@ final class SecondhandOrderService {
     SecondhandOrder placeOrderInTx(PlaceSecondhandOrder command, ActiveTenant actor,
                                    IdempotencyKey idempotencyKey) {
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PLACE);
+        // 只取客户端提交的字段：卖家/标题/价格是服务端按商品事实派生的快照，
+        // 卖家改标题不应让同一把幂等键的弱网重试变成 409。
+        String fingerprint = RequestFingerprint.of(command.tenantId(), command.listingId(),
+                command.buyerId(), command.price(), command.quantity(),
+                command.pickupAddress(), command.remark());
         Instant now = time.now();
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
             Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
                     "同一幂等键的下单仍在执行中，请稍后以同一键重试");
+            RequestFingerprint.requireSame(existing.get(), fingerprint);
             return load(existing.get().tenantId(), existing.get().resultId());
         }
         PublicId orderId = identifiers.nextPublicId();
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
-                        command.tenantId(), ACTION_PLACE, orderId, now, null)),
+                        command.tenantId(), ACTION_PLACE, orderId, now, null, fingerprint)),
                 ErrorCode.CONFLICT, "下单请求正在处理中，请以同一幂等键重试");
 
         SecondhandFeeBreakdown fees = calculateFees(command, now);
@@ -228,11 +234,15 @@ final class SecondhandOrderService {
      */
     SecondhandOrder recordOrphanedPayment(PaymentSucceededNotice notice, SecondhandOrder order) {
         String scopedKey = ACTION_PAYMENT + ":" + notice.messageId();
-        if (idempotency.lookup(scopedKey).isPresent()) {
+        String fingerprint = RequestFingerprint.of(notice.messageId(), notice.tenantId(), notice.orderId(),
+                notice.paymentId(), notice.paidAmount());
+        Optional<IdempotentCommandRepository.Claim> seen = idempotency.lookup(scopedKey);
+        if (seen.isPresent()) {
+            RequestFingerprint.requireSame(seen.get(), fingerprint);
             return order;
         }
         if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, notice.paymentId(),
-                order.tenantId(), ACTION_PAYMENT_ORPHAN, order.orderId(), time.now(), null))) {
+                order.tenantId(), ACTION_PAYMENT_ORPHAN, order.orderId(), time.now(), null, fingerprint))) {
             return order;
         }
         Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
@@ -246,14 +256,17 @@ final class SecondhandOrderService {
     SecondhandOrder consumePaymentSucceededInTx(PaymentSucceededNotice notice) {
         SecondhandOrder order = load(notice.tenantId(), notice.orderId());
         String scopedKey = ACTION_PAYMENT + ":" + notice.messageId();
+        String fingerprint = RequestFingerprint.of(notice.messageId(), notice.tenantId(), notice.orderId(),
+                notice.paymentId(), notice.paidAmount());
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
             Invariant.check(existing.get().completed(), ErrorCode.EVENT_ALREADY_CONSUMED,
                     "同一支付事件正在被其他消费者处理");
+            RequestFingerprint.requireSame(existing.get(), fingerprint);
             return load(order.tenantId(), order.orderId());
         }
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, notice.paymentId(),
-                        order.tenantId(), ACTION_PAYMENT, order.orderId(), time.now(), null)),
+                        order.tenantId(), ACTION_PAYMENT, order.orderId(), time.now(), null, fingerprint)),
                 ErrorCode.EVENT_ALREADY_CONSUMED, "支付事件正在被其他消费者处理");
 
         PaymentQueryPort.PaymentFacts facts = payments.findPayment(notice.paymentId())
@@ -389,12 +402,16 @@ final class SecondhandOrderService {
             return order;
         }
         String scopedKey = ACTION_REFUND_RECEIPT + ":" + receipt.messageId();
-        if (idempotency.lookup(scopedKey).isPresent()) {
+        String fingerprint = RequestFingerprint.of(receipt.messageId(), receipt.tenantId(), receipt.orderId(),
+                receipt.ticketId(), receipt.refundedAmount());
+        Optional<IdempotentCommandRepository.Claim> seen = idempotency.lookup(scopedKey);
+        if (seen.isPresent()) {
+            RequestFingerprint.requireSame(seen.get(), fingerprint);
             return order;
         }
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey,
                         policy.systemOperatorId(), order.tenantId(), ACTION_REFUND_RECEIPT, order.orderId(),
-                        time.now(), null)),
+                        time.now(), null, fingerprint)),
                 ErrorCode.EVENT_ALREADY_CONSUMED, "退款回执正在被其他消费者处理");
         Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
                 "refund.succeeded:" + receipt.messageId(), receipt.messageId(), time.now());

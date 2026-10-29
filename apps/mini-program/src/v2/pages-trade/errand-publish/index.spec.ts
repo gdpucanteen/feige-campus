@@ -222,6 +222,29 @@ describe('发布跑腿单页', () => {
     expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
   })
 
+  it('超时重试复用同一幂等键；改了表单才换新键', async () => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper as unknown as VueWrapper<unknown>)
+    trade.createErrandOrder.mockRejectedValue(new Error('network down'))
+
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    const firstKey = (trade.createErrandOrder.mock.calls[0]?.[1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(firstKey).toBeTruthy()
+
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    const retryKey = (trade.createErrandOrder.mock.calls[1]?.[1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(retryKey, '同一表单快照的重试必须复用同一把键').toBe(firstKey)
+
+    await wrapper.findAll('input')[4]?.setValue('13')
+    await flushPromises()
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    const changedKey = (trade.createErrandOrder.mock.calls[2]?.[1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(changedKey, '表单已变，必须换新键').not.toBe(firstKey)
+  })
+
   it('本地草稿：输入自动保存，重进页面恢复；发布成功即清除', async () => {
     // 第一趟：填写 → 触发 watch 自动落草稿
     const first = await mountPage()

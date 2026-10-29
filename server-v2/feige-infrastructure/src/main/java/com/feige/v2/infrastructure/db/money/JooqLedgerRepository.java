@@ -201,10 +201,23 @@ public final class JooqLedgerRepository implements LedgerRepository {
     public Optional<LedgerAccount> findAccountByOwner(long tenantId, LedgerAccountType type, PublicId ownerId) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(ownerId, "ownerId");
-        // 同一 owner 同一科目同币种唯一（唯一键兜底）；跨币种属异常配置，取最小币种行。
+        // 不带币种的定位只给"展示/历史兼容"用；支付与结算必须走带 currency 的重载。
         return dsl.select(ACCOUNT_COLUMNS).from(ACCOUNT)
                 .where(KIND.eq(type.name())).and(OWNER_ID.eq(bytes(ownerId))).and(ACCOUNT_TENANT.eq(tenantId))
                 .orderBy(CURRENCY)
+                .limit(1)
+                .fetch(this::mapAccount).stream().findFirst();
+    }
+
+    @Override
+    public Optional<LedgerAccount> findAccountByOwner(long tenantId, LedgerAccountType type, PublicId ownerId,
+                                                      String currency) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(ownerId, "ownerId");
+        Objects.requireNonNull(currency, "currency");
+        return dsl.select(ACCOUNT_COLUMNS).from(ACCOUNT)
+                .where(KIND.eq(type.name())).and(OWNER_ID.eq(bytes(ownerId)))
+                .and(ACCOUNT_TENANT.eq(tenantId)).and(CURRENCY.eq(currency))
                 .limit(1)
                 .fetch(this::mapAccount).stream().findFirst();
     }
@@ -229,6 +242,22 @@ public final class JooqLedgerRepository implements LedgerRepository {
                 .and(NATURE.eq(nature.name()))
                 .and(OWNER_ID.isNull())
                 .and(ACCOUNT_TENANT.eq(tenantId))
+                .limit(1)
+                .fetch(this::mapAccount).stream().findFirst();
+    }
+
+    @Override
+    public Optional<LedgerAccount> findPlatformAccount(long tenantId, LedgerAccountType type, AccountNature nature,
+                                                       String currency) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(nature, "nature");
+        Objects.requireNonNull(currency, "currency");
+        return dsl.select(ACCOUNT_COLUMNS).from(ACCOUNT)
+                .where(KIND.eq(type.name()))
+                .and(NATURE.eq(nature.name()))
+                .and(OWNER_ID.isNull())
+                .and(ACCOUNT_TENANT.eq(tenantId))
+                .and(CURRENCY.eq(currency))
                 .limit(1)
                 .fetch(this::mapAccount).stream().findFirst();
     }

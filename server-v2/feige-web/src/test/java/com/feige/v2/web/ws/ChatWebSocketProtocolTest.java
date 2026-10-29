@@ -105,7 +105,7 @@ class ChatWebSocketProtocolTest {
                         7L, null));
         handler = new ChatWebSocketHandler(messages, profiles, secondhandPolicy, secondhandListings,
                 listingLinks, gateway, connectionLimiter,
-                new com.feige.v2.web.config.V2RealtimeJson(mapper));
+                new com.feige.v2.web.config.V2RealtimeJson(mapper), tenants);
     }
 
     // ------------------------------------------------------------------ 夹具
@@ -306,6 +306,22 @@ class ChatWebSocketProtocolTest {
 
         assertThat(session.sent).hasSize(1);
         assertThat(read(session.sent.get(0)).get("type").asText()).isEqualTo("pong");
+    }
+
+    @Test
+    @DisplayName("握手后会话被吊销：下一帧复验失败即以 1008 关闭，不再受理 chat.send")
+    void revokedSessionIsClosedOnNextFrame() throws Exception {
+        TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
+        session.attributes.put(ChatHandshakeInterceptor.ATTR_TOKEN, "revoked-token");
+        when(tenants.authenticate("revoked-token")).thenThrow(new com.feige.v2.kernel.error.V2Exception(
+                com.feige.v2.kernel.error.ErrorCode.AUTH_TOKEN_REVOKED, "会话已吊销"));
+
+        frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + PublicId.random().value()
+                + "\",\"clientMessageId\":\"" + PublicId.random().value() + "\",\"kind\":\"TEXT\",\"body\":\"hi\"}");
+
+        assertThat(session.closedWith).isNotNull();
+        assertThat(session.closedWith.getCode()).isEqualTo(CloseStatus.POLICY_VIOLATION.getCode());
+        assertThat(session.closedWith.getReason()).contains("session revoked");
     }
 
     @Test

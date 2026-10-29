@@ -191,6 +191,24 @@ public class ReconciliationApplicationService {
         }
     }
 
+    /** 管理端工单分页：租户由可信身份上下文传入，状态可选，ID 倒序。 */
+    public com.feige.v2.kernel.pagination.CursorPage<CompensationCase> listCasesInTenant(
+            long tenantId, java.util.Set<CompensationCase.State> states, String cursor, int limit) {
+        if (tenantId <= 0) {
+            throw ErrorCode.TENANT_CONTEXT_MISSING.of("补偿工单查询缺少租户上下文");
+        }
+        return cases.findPageByTenant(tenantId, states, cursor, limit);
+    }
+
+    /** 管理端按 ID 读取：跨校与不存在同答 404。 */
+    public CompensationCase requireCaseInTenant(long tenantId, PublicId caseId) {
+        CompensationCase found = cases.requireById(caseId);
+        if (found.tenantId() != tenantId) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("补偿工单不存在: " + caseId);
+        }
+        return found;
+    }
+
     /**
      * 工单裁决：只改工单状态并留审计。
      *

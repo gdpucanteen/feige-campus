@@ -12,8 +12,10 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -48,7 +50,7 @@ public class V2MfaController {
         ActiveTenant actor = V2Requests.tenant(request);
         requireTotp(body.method());
         RequestContext ctx = requireIdempotencyKey(request);
-        EnrollmentView enrollment = mfa.startEnrollment(actor, ctx);
+        EnrollmentView enrollment = mfa.startEnrollment(actor, ctx, body.currentPassword());
         return new MfaChallengeView(body.method().name(), challengeIdOf(enrollment.secretRef(), actor), true,
                 enrollment.provisioningUri(), enrollment.expiresAt());
     }
@@ -79,7 +81,8 @@ public class V2MfaController {
         TOTP, SMS
     }
 
-    public record MfaMethodRequest(@NotNull MfaMethod method) {
+    public record MfaMethodRequest(@NotNull MfaMethod method,
+                                   @NotBlank @Size(min = 8, max = 128) String currentPassword) {
     }
 
     public record MfaVerifyRequest(@NotNull MfaMethod method, @NotNull PublicId challengeId,

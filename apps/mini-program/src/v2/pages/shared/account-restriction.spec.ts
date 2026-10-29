@@ -8,7 +8,7 @@
  *  - alertAccountRestrictionOnEnter 的"每会话只弹一次"语义（靠 resetModules 拿全新模块实例）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { formatMuteRemaining } from './account-restriction'
+import { formatMuteRemaining, restrictionFromProfile } from './account-restriction'
 
 const { taro } = vi.hoisted(() => ({
   taro: {
@@ -150,6 +150,16 @@ describe('alertAccountRestrictionOnEnter（进页面守卫）', () => {
     m.applyRestrictionFromServer({ kind: 'MUTED', muteExpiresAt: expiresAfter(DAY) })
     m.alertAccountRestrictionOnEnter()
     expect(taro.showModal).not.toHaveBeenCalled()
+  })
+
+  it('/auth/me 的 mutedUntil 在未来 → MUTED；过期/缺席 → NONE', () => {
+    expect(restrictionFromProfile({})).toEqual({ kind: 'NONE', muteExpiresAt: null })
+    expect(restrictionFromProfile({ mutedUntil: null })).toEqual({ kind: 'NONE', muteExpiresAt: null })
+    expect(restrictionFromProfile({ mutedUntil: new Date(Date.now() - 60_000).toISOString() }))
+      .toEqual({ kind: 'NONE', muteExpiresAt: null })
+    const future = new Date(Date.now() + 3_600_000).toISOString()
+    expect(restrictionFromProfile({ mutedUntil: future }))
+      .toEqual({ kind: 'MUTED', muteExpiresAt: future })
   })
 
   it('BANNED 首次进入弹一次；同会话再次进入不叠窗', async () => {

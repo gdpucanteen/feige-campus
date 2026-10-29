@@ -34,6 +34,15 @@ public interface CompensationCaseRepository {
     List<CompensationCase> findOpenByTenant(long tenantId, int limit);
 
     /**
+     * 管理端工单分页（租户收窄、状态可选、ID 倒序 keyset）。
+     * 默认空实现留给无分页语义的内存替身。
+     */
+    default com.feige.v2.kernel.pagination.CursorPage<CompensationCase> findPageByTenant(
+            long tenantId, java.util.Set<CompensationCase.State> states, String cursor, int limit) {
+        return com.feige.v2.kernel.pagination.CursorPage.empty();
+    }
+
+    /**
      * 条件更新（version CAS）：工单裁决必须基于读到的版本，防止两个管理员同时结单。
      *
      * @throws com.feige.v2.kernel.error.V2Exception {@code OPTIMISTIC_LOCK_CONFLICT}

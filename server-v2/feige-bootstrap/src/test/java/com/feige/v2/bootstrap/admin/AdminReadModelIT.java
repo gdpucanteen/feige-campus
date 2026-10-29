@@ -519,7 +519,9 @@ class AdminReadModelIT {
                 T0.plusSeconds(3600)).forEach(row -> metrics.merge(row.metric(), row.value(), Long::sum));
 
         assertThat(metrics).containsOnlyKeys("publishedContentCount", "newContentCount", "activeUserCount",
-                "newVerificationCount", "orderCount", "gmvAmountMinor", "refundAmountMinor");
+                "newVerificationCount", "orderCount", "gmvAmountMinor", "refundAmountMinor",
+                // V120/看板扩展：契约已声明在线骑手与客户端错误存量，缺键即响应与契约不一致。
+                "onlineRiderCount", "openClientErrorCount");
         assertThat(metrics.get("publishedContentCount")).as("存量：只数 PUBLISHED，且不看窗口").isEqualTo(2L);
         assertThat(metrics.get("newContentCount")).as("流水：窗口内新建，与状态无关；窗口外那条不算").isEqualTo(2L);
         assertThat(metrics.get("activeUserCount")).as("按不同账号去重，已吊销会话不计").isEqualTo(2L);
@@ -527,6 +529,8 @@ class AdminReadModelIT {
         assertThat(metrics.get("orderCount")).as("二手与跑腿都要进同一个数").isEqualTo(2L);
         assertThat(metrics.get("gmvAmountMinor")).as("成交额 = 两表已支付金额之和（1000 + 1200）").isEqualTo(2200L);
         assertThat(metrics.get("refundAmountMinor")).as("只累加成功的退款").isEqualTo(3500L);
+        assertThat(metrics.get("onlineRiderCount")).as("本夹具没有在线骑手").isZero();
+        assertThat(metrics.get("openClientErrorCount")).as("本夹具没有客户端错误").isZero();
 
         assertThat(read.overviewMetrics(AdminReadGateway.TenantScoped.self(9999L, OPERATOR),
                 T0.minusSeconds(3600), T0.plusSeconds(3600)))

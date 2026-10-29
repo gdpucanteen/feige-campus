@@ -4,12 +4,20 @@
       "ui": 12,
       "other": 0
     },
+    "apps/admin/src/v2/views/audit-logs/index.vue": {
+      "ui": 21,
+      "other": 0
+    },
     "apps/admin/src/v2/views/content-review/index.vue": {
       "ui": 43,
       "other": 0
     },
     "apps/admin/src/v2/views/courses/index.vue": {
       "ui": 1,
+      "other": 0
+    },
+    "apps/admin/src/v2/views/dashboard/index.vue": {
+      "ui": 2,
       "other": 0
     },
     "apps/admin/src/v2/views/errand/settings.vue": {
@@ -27,6 +35,10 @@
     "apps/admin/src/v2/views/nav-config/index.vue": {
       "ui": 0,
       "other": 4
+    },
+    "apps/admin/src/v2/views/orders/index.vue": {
+      "ui": 3,
+      "other": 0
     },
     "apps/admin/src/v2/views/overview/index.vue": {
       "ui": 4,
@@ -48,8 +60,16 @@
       "ui": 4,
       "other": 0
     },
+    "apps/admin/src/v2/views/push/index.vue": {
+      "ui": 19,
+      "other": 0
+    },
     "apps/admin/src/v2/views/report-review/index.vue": {
       "ui": 3,
+      "other": 0
+    },
+    "apps/admin/src/v2/views/riders/earnings.vue": {
+      "ui": 14,
       "other": 0
     },
     "apps/admin/src/v2/views/riders/index.vue": {
@@ -64,13 +84,25 @@
       "ui": 2,
       "other": 0
     },
+    "apps/admin/src/v2/views/settings/feed.vue": {
+      "ui": 5,
+      "other": 0
+    },
+    "apps/admin/src/v2/views/settings/switches.vue": {
+      "ui": 31,
+      "other": 0
+    },
+    "apps/admin/src/v2/views/trade/funds-ledger.vue": {
+      "ui": 3,
+      "other": 0
+    },
     "apps/admin/src/v2/views/users/index.vue": {
-      "ui": 22,
+      "ui": 25,
       "other": 0
     }
   },
   "total": {
-    "ui": 185,
+    "ui": 286,
     "other": 4
   }
 }

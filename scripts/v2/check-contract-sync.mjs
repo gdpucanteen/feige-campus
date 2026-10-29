@@ -825,6 +825,8 @@ const ADMIN_DOMAIN_PAIRS = [
   ['AdminRiderState', 'RIDER_STATE_DOMAIN'],
   // 提现队列（V77）：裁决队列的筛选值域抄本
   ['AdminWithdrawalState', 'WITHDRAWAL_STATE_DOMAIN'],
+  // 资金补偿工单（2026-10-29）：状态筛选与行 schema 共用同一枚枚举
+  ['CompensationCaseState', 'COMPENSATION_STATE_DOMAIN'],
   // 媒体审核台（P0-4）：机审结论筛选的抄本。这枚不叫 Admin*State，派生判据
   // （/^Admin.*State$/）扫不到它，靠下面 ADMIN_ENUM_PARAM_PAIRS 那条把值域链钉住。
   ['ModerationMachineDecision', 'MODERATION_MACHINE_DECISION_DOMAIN'],
@@ -866,6 +868,8 @@ const ADMIN_PARAM_PAIRS = [
   ['/api/v2/admin/errand/riders', 'AdminRiderRow', 'AdminRiderState'],
   // 提现队列（V77）：typed 控制器直查 settlement_record，state 与行 schema 同一枚
   ['/api/v2/admin/withdrawals', 'AdminWithdrawalRecord', 'AdminWithdrawalState'],
+  // 资金补偿工单（2026-10-29）：state 筛选与行 schema 同一枚
+  ['/api/v2/admin/funds/compensation-cases', 'AdminCompensationCase', 'CompensationCaseState'],
 ]
 
 /**

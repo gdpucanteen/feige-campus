@@ -119,8 +119,8 @@ class LoginLockoutPersistenceTest {
                     new LoginCommand("hunted", "Wrong-Pass-" + which, harness.device("dev-hunted"), null),
                     harness.trace("bad-" + which)));
         }
-        // 第 6 次尝试已落在锁定期：即使密码错误，也走锁定分支返回 LOGIN_LOCKED。
-        assertRejected(ErrorCode.LOGIN_LOCKED, () -> harness.services.identity().login(
+        // 第 6 次尝试已落在锁定期且口令仍错：必须与"登录名不存在"同码 401，不能泄露锁定态/账号存在性。
+        assertRejected(ErrorCode.AUTH_INVALID_CREDENTIALS, () -> harness.services.identity().login(
                 new LoginCommand("hunted", "Wrong-Pass-6", harness.device("dev-hunted"), null),
                 harness.trace("bad-6")));
 

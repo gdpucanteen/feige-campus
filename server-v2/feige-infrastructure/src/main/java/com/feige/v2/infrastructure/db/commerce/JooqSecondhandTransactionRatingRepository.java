@@ -125,6 +125,35 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
                 .fetch(this::map);
     }
     @Override
+    public List<PendingCommentEncryption> pendingCommentEncryption(int limit) {
+        if (limit < 1) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("重加密扫描批次必须为正");
+        }
+        return dsl.select(ID, COMMENT).from(RATINGS)
+                .where(COMMENT_CIPHERTEXT.isNull()).and(COMMENT.isNotNull())
+                .orderBy(CREATED_AT, ID)
+                .limit(limit)
+                .fetch(row -> new PendingCommentEncryption(
+                        requireColumn(id(row.get(ID)), "id", "评价", null),
+                        requireColumn(row.get(COMMENT), "comment_text", "评价", id(row.get(ID)))));
+    }
+
+    @Override
+    public boolean encryptComment(PublicId ratingId, String plaintext) {
+        Objects.requireNonNull(ratingId, "ratingId");
+        Objects.requireNonNull(plaintext, "plaintext");
+        // 条件更新 + 清空明文列：多副本并发只有一个能把这一行从"明文"推进到"密文"；
+        // 0 行 = 已被处理，调用方继续扫下一行即可。AAD 必须与本行写入时同源（评价 ID）。
+        return dsl.update(RATINGS)
+                .set(COMMENT_CIPHERTEXT, cipher.encrypt(plaintext, aad(ratingId)))
+                .set(COMMENT, (String) null)
+                .where(ID.eq(UuidBytes.toBytes(ratingId.uuid())))
+                .and(COMMENT_CIPHERTEXT.isNull())
+                .and(COMMENT.isNotNull())
+                .execute() == 1;
+    }
+
+    @Override
     public List<SecondhandTransactionRating> findForOrder(long tenantId, PublicId orderId) {
         Objects.requireNonNull(orderId, "orderId");
         return dsl.select(RATING_COLUMNS)

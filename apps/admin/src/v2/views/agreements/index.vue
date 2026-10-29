@@ -50,7 +50,7 @@
                 {{ t('admin.v2.agreements.actionEdit') }}
               </el-button>
               <el-button
-                v-if="asRow(row).status !== 'PUBLISHED'"
+                v-if="canPublish && asRow(row).status !== 'PUBLISHED'"
                 size="small"
                 type="primary"
                 :disabled="list.busy.value"
@@ -59,7 +59,7 @@
                 {{ t('admin.v2.agreements.actionPublish') }}
               </el-button>
               <el-button
-                v-else
+                v-else-if="canPublish"
                 size="small"
                 type="warning"
                 :disabled="list.busy.value"
@@ -100,13 +100,13 @@
         </el-form-item>
         <el-form-item :label="t('admin.v2.agreements.labelContent')">
           <div class="v2-agreements__editor">
-            <Toolbar class="v2-agreements__toolbar" :editor="editorRef" :defaultConfig="toolbarConfig" mode="default" />
+            <Toolbar class="v2-agreements__toolbar" :editor="editorRef" :default-config="toolbarConfig" mode="default" />
             <Editor
-              class="v2-agreements__editor-body"
               v-model="form.content"
-              :defaultConfig="editorConfig"
+              class="v2-agreements__editor-body"
+              :default-config="editorConfig"
               mode="default"
-              @onCreated="handleEditorCreated"
+              @on-created="handleEditorCreated"
             />
           </div>
         </el-form-item>
@@ -165,8 +165,12 @@ import {
 } from '../../api/agreements'
 import { formatRfc3339, type TagType } from '../shared/format'
 import { V2ApiError } from '../../api/client'
+import { usePermissions } from '../../shared/permissions'
 
 const { t } = useI18n()
+const { has: hasPermission } = usePermissions()
+/** 协议表是 GLOBAL：正式发布/下线是平台级动作，校级只保留起草与编辑。 */
+const canPublish = computed(() => hasPermission('miniapp.agreements.publish'))
 
 // ---------- 列表 ----------
 
