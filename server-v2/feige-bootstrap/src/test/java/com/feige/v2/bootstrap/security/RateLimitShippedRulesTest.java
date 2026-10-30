@@ -87,11 +87,12 @@ class RateLimitShippedRulesTest {
     }
 
     @Test
-    @DisplayName("规则精确命中本轮登记的端点：20 条，且前缀不串门")
+    @DisplayName("规则精确命中本轮登记的端点：22 条，且前缀不串门")
     void rulesAreExactEndpoints() throws IOException {
         List<String[]> rules = shipped();
         assertThat(rules).as("auth 族 5 条 + 私信 1 条 + 论坛域 7 条 + 2026-10-15 资金域 4 条"
-                + " + 2026-10-18 安全批次 3 条（课程评价/活动报名/媒体字节）").hasSize(20);
+                + " + 2026-10-18 安全批次 3 条（课程评价/活动报名/媒体字节）"
+                + " + 2026-10-30 认证面 2 条（微信无感登陆/注册）").hasSize(22);
 
         assertThat(rules).extracting(rule -> rule[0])
                 .containsExactlyInAnyOrder(
@@ -100,6 +101,8 @@ class RateLimitShippedRulesTest {
                         "/api/v2/auth/captcha",
                         "/api/v2/auth/password-reset/challenge",
                         "/api/v2/auth/password-reset/confirm",
+                        "/api/v2/auth/wechat/session",
+                        "/api/v2/auth/register",
                         "/api/v2/dm/conversations/{id}/messages",
                         "/api/v2/contents",
                         "/api/v2/feed",

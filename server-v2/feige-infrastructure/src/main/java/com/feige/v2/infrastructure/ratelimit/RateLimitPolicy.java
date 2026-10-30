@@ -56,6 +56,20 @@ public record RateLimitPolicy(String scope, int capacity, double refillPerSecond
                 // 即作废"的领域预算——两个阶段合计 5 次/分钟，重新发起挑战不能把额度还原。
                 // 不复用 login 档是因为两者的桶若共享，找回流程会把登录额度吃掉一半。
                 new RateLimitPolicy("auth-recovery", 5, 5.0 / 60, 1),
+                // 微信无感登陆档（2026-10-30 新增）。此前 /auth/wechat/session 没有应用层档位：
+                // 匿名可无限调用，每次触发一次微信 jscode2session 外呼（新客再加手机号解密与建号写库），
+                // 既是"把本站当微信 API 免费代理"的外呼放大面，也是绕过 /auth/register 直接建号的入口。
+                // 取值与 login 档相同（5 次/分），理由是**与边缘同速**：docker-v2/nginx 的 v2_login_limit
+                // 早已把 /auth/wechat/session 纳入 5r/m 慢速档（D-FA-093），应用层再放宽成 2/s 会让这一档
+                // 在 Compose 部署里永远轮不到先触发（C9 的"边缘更紧=档位永不生效"形状）；k8s 的 Ingress
+                // 只有 30r/s 粗筛，应用层挂 5/分才真正兜住外呼放大与建号 spam。
+                // 不复用 login 档：两者若共享桶，"开一次 App"会吃掉一半口令登录预算。
+                new RateLimitPolicy("wechat-session", 5, 5.0 / 60, 1),
+                // 注册档（2026-10-30 新增）。/auth/register 每次要跑一次 BCrypt cost=12（实测 153ms）
+                // 并落账号/凭据/关系三写：匿名无限打约 6.5 次/秒即可打满单核，还能刷垃圾账号。
+                // 60 容量 + 1/s 补充：开学集中注册一次突发可过 60 人，持续 1/s（约 15% 单核）兜住脚本。
+                // 不并入 login 档：两者量级不同，共享桶会让注册高峰吃掉登录额度。
+                new RateLimitPolicy("register", 60, 1.0, 1),
                 // 私信发送档（2026-10-18 新增）。登录态按 actorId 计桶，不涉及校园 NAT。
                 // 30 条/分钟 = 每 2 秒 1 条：正常对话（一条 10-20 字要打几秒）够用，
                 // 而连续 30 条/分钟的稳定输出已经是刷屏。为什么不用 publish 档（10/min）：

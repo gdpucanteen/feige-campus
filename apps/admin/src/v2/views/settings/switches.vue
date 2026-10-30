@@ -3,9 +3,9 @@
     <el-card>
       <template #header>
         <div class="v2-switches__bar">
-          <span class="v2-switches__title">功能开关</span>
-          <el-tag size="small">版本 {{ version }}</el-tag>
-          <el-button :disabled="loading" @click="load">刷新</el-button>
+          <span class="v2-switches__title">{{ t('admin.v2.switches.title') }}</span>
+          <el-tag size="small">{{ t('admin.v2.switches.versionLabel') }} {{ version }}</el-tag>
+          <el-button :disabled="loading" @click="load">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
@@ -13,8 +13,8 @@
         type="info"
         :closable="false"
         show-icon
-        title="所有开关均接真（GET/PUT /api/v2/admin/forum/settings）"
-        description="每个开关落 forum_setting 键（int 0/1），保存后经装配层 Supplier 在每次请求热读，命令路径在落库前如实拒绝。默认全部开启；关闭某项即立即停用对应能力，不是假开关。提现为 fail-closed：关闭时拒绝提现申请，不冻结资金、不改账。"
+        :title="t('admin.v2.switches.alertTitle')"
+        :description="t('admin.v2.switches.alertBody')"
       />
 
       <el-form v-if="values" label-width="180px" class="v2-switches__form">
@@ -26,14 +26,14 @@
           </el-form-item>
         </div>
 
-        <el-form-item label="变更理由">
+        <el-form-item :label="t('admin.v2.switches.reasonLabel')">
           <el-input v-model="reason" type="textarea" :rows="2" maxlength="200"
-                    placeholder="必填，2~200 字，进 forum_setting 行内审计" />
+                    :placeholder="t('admin.v2.switches.reasonPlaceholder')" />
         </el-form-item>
 
         <el-form-item>
           <el-button type="primary" :disabled="loading || saving || !dirty" @click="save">
-            {{ saving ? '保存中…' : '保存开关' }}
+            {{ saving ? t('admin.v2.switches.saving') : t('admin.v2.switches.save') }}
           </el-button>
         </el-form-item>
       </el-form>
@@ -53,9 +53,12 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { getForumSettings, updateForumSettings } from '../../api/admin'
 import type { AdminForumSettings } from '../../api/admin'
 import { describeActionFailure } from '../shared/errors'
+
+const { t } = useI18n()
 
 interface SwitchItem {
   key: string
@@ -63,41 +66,65 @@ interface SwitchItem {
   hint: string
 }
 
-const groups: Array<{ title: string; items: SwitchItem[] }> = [
+const groups = computed<Array<{ title: string; items: SwitchItem[] }>>(() => [
   {
-    title: '账号与登录',
+    title: t('admin.v2.switches.groupAccount'),
     items: [
-      { key: 'identity.registrationEnabled', label: '新用户注册', hint: '关闭后注册请求如实拒绝' },
-      { key: 'identity.loginEnabled', label: '登录 / 停服维护', hint: '关闭后拒绝一切新登录并提示系统维护中（不撤销既有会话）' },
+      {
+        key: 'identity.registrationEnabled',
+        label: t('admin.v2.switches.registration'),
+        hint: t('admin.v2.switches.registrationHint'),
+      },
+      {
+        key: 'identity.loginEnabled',
+        label: t('admin.v2.switches.login'),
+        hint: t('admin.v2.switches.loginHint'),
+      },
     ],
   },
   {
-    title: '内容与社交',
+    title: t('admin.v2.switches.groupContent'),
     items: [
-      { key: 'content.postingEnabled', label: '发帖', hint: '关闭后发帖/转发如实拒绝' },
-      { key: 'social.commentingEnabled', label: '评论', hint: '关闭后评论/回复如实拒绝' },
-      { key: 'social.dmEnabled', label: '私信 / IM', hint: '关闭后发起会话与发消息如实拒绝' },
+      { key: 'content.postingEnabled', label: t('admin.v2.switches.posting'), hint: t('admin.v2.switches.postingHint') },
+      { key: 'social.commentingEnabled', label: t('admin.v2.switches.commenting'), hint: t('admin.v2.switches.commentingHint') },
+      { key: 'social.dmEnabled', label: t('admin.v2.switches.dm'), hint: t('admin.v2.switches.dmHint') },
     ],
   },
   {
-    title: '交易与跑腿',
+    title: t('admin.v2.switches.groupCommerce'),
     items: [
-      { key: 'commerce.secondhandPublishEnabled', label: '二手发布', hint: '关闭后二手商品发布如实拒绝' },
-      { key: 'commerce.secondhandOrderEnabled', label: '二手下单', hint: '关闭后二手下单如实拒绝' },
-      { key: 'errand.publishEnabled', label: '跑腿发布', hint: '关闭后跑腿任务发布如实拒绝' },
-      { key: 'errand.acceptEnabled', label: '跑腿接单', hint: '关闭后骑手接单如实拒绝' },
+      {
+        key: 'commerce.secondhandPublishEnabled',
+        label: t('admin.v2.switches.secondhandPublish'),
+        hint: t('admin.v2.switches.secondhandPublishHint'),
+      },
+      {
+        key: 'commerce.secondhandOrderEnabled',
+        label: t('admin.v2.switches.secondhandOrder'),
+        hint: t('admin.v2.switches.secondhandOrderHint'),
+      },
+      {
+        key: 'errand.publishEnabled',
+        label: t('admin.v2.switches.errandPublish'),
+        hint: t('admin.v2.switches.errandPublishHint'),
+      },
+      {
+        key: 'errand.acceptEnabled',
+        label: t('admin.v2.switches.errandAccept'),
+        hint: t('admin.v2.switches.errandAcceptHint'),
+      },
     ],
   },
   {
-    title: '积分与资金',
+    title: t('admin.v2.switches.groupMoney'),
     items: [
-      { key: 'reward.checkinEnabled', label: '每日签到', hint: '关闭后签到如实拒绝' },
-      { key: 'money.withdrawalEnabled', label: '提现', hint: 'fail-closed：关闭后拒绝提现申请，不冻结资金、不改账' },
+      { key: 'reward.checkinEnabled', label: t('admin.v2.switches.checkin'), hint: t('admin.v2.switches.checkinHint') },
+      { key: 'money.withdrawalEnabled', label: t('admin.v2.switches.withdrawal'), hint: t('admin.v2.switches.withdrawalHint') },
     ],
   },
-]
+])
 
-const allKeys = groups.flatMap((g) => g.items.map((i) => i.key))
+const allKeys = groups.value.flatMap((g) => g.items.map((i) => i.key))
 
 const loading = ref(false)
 const saving = ref(false)
@@ -130,7 +157,7 @@ async function load(): Promise<void> {
 async function save(): Promise<void> {
   const text = reason.value.trim()
   if (text.length < 2) {
-    ElMessage.warning('变更理由为必填项（2~200 字）')
+    ElMessage.warning(t('admin.v2.switches.reasonRequired'))
     return
   }
   if (!dirty.value) return
@@ -148,7 +175,7 @@ async function save(): Promise<void> {
     values.value = saved.values
     version.value = saved.version
     reason.value = ''
-    ElMessage.success(`功能开关已保存（版本 ${saved.version}），60s 内全实例收敛`)
+    ElMessage.success(t('admin.v2.switches.saved', { version: saved.version }))
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
   } finally {

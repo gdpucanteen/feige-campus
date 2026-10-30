@@ -12,7 +12,7 @@
         <text>{{ t('mini.common.adminModeOn') }}</text>
       </view>
 
-      <!-- 账号受限状态卡（被禁言/被拉黑本人视角）：TODO(backend) 等 /auth/me 下发受限字段后由 store 驱动 -->
+      <!-- 账号受限状态卡（被禁言本人视角）：me() 回填 mutedUntil 后由共享 store 驱动。 -->
       <view v-if="restriction.kind === 'MUTED'" class="v2-profile__restrict-card">
         <text class="v2-profile__restrict-title">{{ t('mini.profile.muted') }}</text>
         <text class="v2-profile__restrict-detail">{{ muteStatusText }}</text>
@@ -53,6 +53,13 @@
             @tap="goAuth"
           >{{ t('mini.profile.verifyCta') }}</button>
         </view>
+      </view>
+
+      <!-- 账号 ID（中转交接用）：骑手之间转单要输入对方账号 ID，本人可在此复制后发给同事。 -->
+      <view v-if="user?.userId" class="v2-profile__account-id" @tap="copyAccountId">
+        <text class="v2-profile__account-id-label">{{ t('mini.profile.accountIdLabel') }}</text>
+        <text class="v2-profile__account-id-value">{{ user.userId }}</text>
+        <text class="v2-profile__account-id-copy">{{ t('mini.profile.accountIdCopy') }}</text>
       </view>
 
       <!-- 统计行（对标闲鱼：收藏/关注/粉丝），点击进各自列表；加载失败显示 — 不编造 0 -->
@@ -279,11 +286,12 @@ import { V2ApiError } from '../../services/api/client'
 import { listFavoriteFolders, listFollows } from '../../services/api/content'
 import { getWallet, listPayments, type PaymentOrder, type WalletAccount } from '../../services/api/money'
 import { me, myVerification, getProfilePrivacy } from '../../services/api/identity'
+import { copyTextWithToast } from '../../shared/clipboard'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
 import { errorTextOf, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import { adminModeEnabled, isAdminRole, resetAdminMode, setAdminModeEnabled } from '../shared/admin-mode'
-import { accountRestriction, alertAccountRestrictionOnEnter, formatMuteRemaining } from '../shared/account-restriction'
+import { accountRestriction, alertAccountRestrictionOnEnter, applyRestrictionFromProfile, formatMuteRemaining } from '../shared/account-restriction'
 // R-15 第二刀：登录态只读消费 session store（不写 storage、不改变数据获取逻辑）。
 import { useSessionStore } from '../../stores/session'
 
@@ -347,7 +355,7 @@ function toggleAdminMode(): void {
   setAdminModeEnabled(!adminModeEnabled.value)
 }
 
-// ---------- 账号受限状态（被禁言/被拉黑本人视角，TODO(backend) 等 /auth/me 下发字段后由 store 驱动） ----------
+// ---------- 账号受限状态（被禁言本人视角；me() 回填后由共享 store 驱动） ----------
 const restriction = accountRestriction
 const muteStatusText = computed(() => {
   if (restriction.value.kind !== 'MUTED') return ''
@@ -357,6 +365,13 @@ const muteStatusText = computed(() => {
 
 function bizLabel(bizType: string): string {
   return BIZ_LABELS[bizType] ?? bizType
+}
+
+/** 复制本人账号 ID（中转交接时发给对方骑手）。 */
+async function copyAccountId(): Promise<void> {
+  const id = user.value?.userId
+  if (!id) return
+  await copyTextWithToast(id, t('mini.profile.accountIdCopied'))
 }
 
 function goAuth(): void {
@@ -434,7 +449,9 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     errorText.value = ''
   }
   try {
-    user.value = await me()
+    const profile = await me()
+    user.value = profile
+    applyRestrictionFromProfile(profile)
     // 角色不再是管理员（换号/角色被回收）时强制复位管理模式：本地开关只是阅读偏好，不构成权限
     if (!isAdminRole(user.value.role)) resetAdminMode()
     // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）。
@@ -562,6 +579,21 @@ useDidShow(() => {
     color: var(--feige-text);
   }
   &__stat-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  /* 账号 ID（中转交接用）：骑手把 ID 发给同事，对方在跑腿单里发起交接。 */
+  &__account-id {
+    display: flex;
+    align-items: center;
+    gap: 12rpx;
+    margin-top: 4rpx;
+  }
+  &__account-id-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__account-id-value {
+    flex: 1;
+    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+    word-break: break-all;
+  }
+  &__account-id-copy { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary, #4f46e5); }
   /* 我的交易宫格（对标闲鱼）：4 列图标入口 */
   &__trade-grid {
     display: flex;

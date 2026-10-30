@@ -82,7 +82,7 @@ const REAL_TREE_RATIO_ALERTS = 3;
 const REAL_TREE_MARKED_GATE_ALERTS = 7;
 /** 真仓分层限流两侧的条数下限：读不出来时 C9 就是在空转，不能把"没有不一致"当成通过。 */
 const REAL_TREE_NGINX_ZONES = 6;
-const REAL_TREE_POLICY_SCOPES = 14;
+const REAL_TREE_POLICY_SCOPES = 22;
 /** 真仓 Pushgateway 出口发射的名字条数 / 被告警规则引用的外源名字条数（同理：读不出来时 C10 在空转）。 */
 const REAL_TREE_PUSHED_METRICS = 3;
 const REAL_TREE_EXTERNAL_REFERENCED = 2;
@@ -124,7 +124,7 @@ const K8S_GATE_EXEMPTIONS = [
 
 /**
  * C9：nginx zone ↔ 应用档位的对照表。**两边本来就不是一一对应**（实测 nginx 6 个 zone、
- * Java 目录 14 个档位），所以这张表是"哪些 zone 与应用层某个档位可比"的显式声明：
+ * Java 目录 22 个档位），所以这张表是"哪些 zone 与应用层某个档位可比"的显式声明：
  *  - `scope` 给了名字 ⇒ 比速率，边缘更紧就是"该档位永不生效"，要么改参数要么写理由；
  *  - `scope: null` ⇒ 该 zone 覆盖的路径在应用层由多个档位分担（或根本没有对应写路径），不比速率，
  *    但**必须带 reason**，否则它会被误当成"已经对齐了"。
@@ -726,7 +726,7 @@ function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS, joins = ZONE_SCOPE_JOIN
         }
     }
     // C9：分层限流的"边缘 ↔ 应用"对照。第 6 节原来写着"scope 与 nginx 分层的 8 类一致"，
-    // 实测两边都不等于 8（nginx 6 个 zone、Java 14 个档位），而且它们本来就不是一一对应关系。
+    // 实测两边都不等于 8（nginx 6 个 zone、Java 22 个档位），而且它们本来就不是一一对应关系。
     const zones = parseNginxZones(nginxText);
     const scopes = parsePolicyScopes(policyText);
     if (zones.length === 0 || scopes.length === 0) {

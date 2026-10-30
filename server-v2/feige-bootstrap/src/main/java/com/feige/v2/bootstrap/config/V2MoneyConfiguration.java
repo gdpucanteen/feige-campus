@@ -132,8 +132,11 @@ public class V2MoneyConfiguration {
     @Bean
     LedgerRepository moneyLedgerRepository(DSLContext dsl,
                                            @Qualifier("moneyCursorCodec") CursorCodec cursors,
-                                           TimeProvider time) {
-        return new JooqLedgerRepository(dsl, cursors, time);
+                                           TimeProvider time,
+                                           ObjectProvider<V2Metrics> metrics) {
+        JooqLedgerRepository repository = new JooqLedgerRepository(dsl, cursors, time);
+        repository.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return repository;
     }
 
     @Bean
@@ -173,8 +176,11 @@ public class V2MoneyConfiguration {
     @Bean
     IdempotentCommandRepository moneyIdempotentCommandRepository(
             DSLContext dsl, AesGcmCipher cipher,
-            @Value("${feige.v2.money.idempotency.retention:7d}") Duration retention) {
-        return new JooqIdempotentCommandRepository(dsl, cipher, retention);
+            @Value("${feige.v2.money.idempotency.retention:7d}") Duration retention,
+            ObjectProvider<V2Metrics> metrics) {
+        JooqIdempotentCommandRepository repository = new JooqIdempotentCommandRepository(dsl, cipher, retention);
+        repository.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return repository;
     }
 
     @Bean
@@ -214,11 +220,15 @@ public class V2MoneyConfiguration {
      */
     @Bean
     @ConditionalOnProperty(prefix = "feige.v2.payment.wechat", name = "enabled", havingValue = "true")
-    WechatPayGateway wechatPayGateway(V2WechatPayProperties props, TimeProvider time) {
+    WechatPayGateway wechatPayGateway(V2WechatPayProperties props, TimeProvider time,
+                                      ObjectProvider<V2Metrics> metrics) {
         WechatPayV3Crypto crypto = wechatCrypto(props);
-        return new WechatPayGateway(crypto, WechatPayGateway.jdkTransport(props.connectTimeout()), time,
+        WechatPayGateway gateway = new WechatPayGateway(crypto,
+                WechatPayGateway.jdkTransport(props.connectTimeout()), time,
                 props.appId().trim(), props.notifyUrl().trim(), props.refundNotifyUrl(), props.baseUrl(),
                 props.connectTimeout(), props.readTimeout(), props.maxRetries());
+        gateway.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return gateway;
     }
 
     /**

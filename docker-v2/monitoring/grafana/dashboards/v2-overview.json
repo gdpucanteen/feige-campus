@@ -302,8 +302,8 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "二手：发布结果与额度守卫",
-      "description": "发布按 outcome 分面（ok=成功、not_certified=未认证、quota_exceeded=额度满）；额度守卫下架是自动收缩，失败计数是守卫自身异常，二者都不应静默增长。",
+      "title": "二手：发布结果、额度守卫与档案查看",
+      "description": "发布按 outcome 分面（ok=成功、not_certified=未认证、quota_exceeded=额度满）；额度守卫下架是自动收缩，失败计数是守卫自身异常，二者都不应静默增长。档案查看计数是管理端 360° 档案的速率视图（明细在同名审计表）。",
       "datasource": {
         "type": "prometheus",
         "uid": "feige-v2-prometheus"
@@ -329,6 +329,11 @@
           "expr": "sum(increase(feige_v2_secondhand_quota_guard_failure_total[1h]))",
           "legendFormat": "额度守卫失败(1h)",
           "refId": "C"
+        },
+        {
+          "expr": "sum(increase(feige_v2_secondhand_profile_access_total[24h]))",
+          "legendFormat": "档案查看(24h)",
+          "refId": "D"
         }
       ],
       "fieldConfig": {

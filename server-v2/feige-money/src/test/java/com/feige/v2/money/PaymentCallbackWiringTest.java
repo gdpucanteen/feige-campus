@@ -270,6 +270,19 @@ class PaymentCallbackWiringTest {
         @Override public void notificationSend(String type, String result) { }
         @Override public void followAction(String action, String result) { }
         @Override public void search(String scope) { }
+        @Override public void ledgerEntry(String sourceType, String direction) { }
+        @Override public void ledgerBalanceNegative(String kind) { }
+        @Override public void reconciliationDifference(String kind) { }
+        @Override public void idempotentReplay(String scope) { }
+        @Override public void quotaExceeded(String kind) { }
+        @Override public void durableJobDuration(String jobType, java.time.Duration duration) { }
+        @Override public void outboxAttempt(String queueName, int attempts) { }
+        @Override public void accessPolicyCache(String outcome) { }
+        @Override public void externalCall(String provider, String outcome, java.time.Duration duration) { }
+        @Override public void externalCallCircuitOpen(String provider, boolean open) { }
+        @Override public void aiUsageCharged(String outcome) { }
+        @Override public void wsDeliveryDropped(String reason) { }
+        @Override public void wsRelayCrossInstance(String outcome) { }
     }
 
     /**

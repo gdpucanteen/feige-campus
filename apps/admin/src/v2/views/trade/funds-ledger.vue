@@ -5,8 +5,8 @@
         <div class="v2-funds-ledger__bar">
           <span class="v2-funds-ledger__title">{{ t('admin.v2.fundsLedger.title') }}</span>
           <el-button :disabled="list.busy.value" @click="refresh">{{ t('admin.v2.common.refresh') }}</el-button>
-          <el-button type="primary" :loading="excel.busy.value" @click="excel.start('LEDGER')">导出 Excel（全量）</el-button>
-          <el-button plain @click="openExportDrawer">导出记录</el-button>
+          <el-button type="primary" :loading="excel.busy.value" @click="excel.start('LEDGER')">{{ t('admin.v2.fundsLedger.exportExcelFull') }}</el-button>
+          <el-button plain @click="openExportDrawer">{{ t('admin.v2.fundsLedger.exportRecords') }}</el-button>
         </div>
       </template>
 
@@ -84,27 +84,27 @@
       </template>
     </el-card>
 
-    <el-drawer v-model="exportDrawerVisible" title="导出记录" size="480px">
+    <el-drawer v-model="exportDrawerVisible" :title="t('admin.v2.fundsLedger.exportRecords')" size="480px">
       <el-table v-if="exportDrawerVisible" :data="excel.records.value" size="small">
-        <el-table-column label="资源" prop="resource" width="100" />
-        <el-table-column label="格式" width="70">
+        <el-table-column :label="t('admin.v2.exportDrawer.resource')" prop="resource" width="100" />
+        <el-table-column :label="t('admin.v2.exportDrawer.format')" width="70">
           <template #default="{ row }">{{ row.format }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column :label="t('admin.v2.exportDrawer.state')" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="row.state === 'SUCCEEDED' ? 'success' : row.state === 'FAILED' ? 'danger' : 'info'">
               {{ row.state }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="行数" prop="rowCount" width="70" />
-        <el-table-column label="操作" width="80">
+        <el-table-column :label="t('admin.v2.exportDrawer.rowCount')" prop="rowCount" width="70" />
+        <el-table-column :label="t('admin.v2.exportDrawer.action')" width="80">
           <template #default="{ row }">
-            <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">下载</el-button>
+            <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">{{ t('admin.v2.fundsLedger.download') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="excel.records.value.length === 0" description="暂无导出记录" :image-size="60" />
+      <el-empty v-if="excel.records.value.length === 0" :description="t('admin.v2.exportDrawer.empty')" :image-size="60" />
     </el-drawer>
   </div>
 </template>

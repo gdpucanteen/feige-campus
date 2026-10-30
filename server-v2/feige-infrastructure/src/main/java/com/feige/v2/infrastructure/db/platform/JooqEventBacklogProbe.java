@@ -28,7 +28,8 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 /**
- * {@link EventBacklogProbe} 的 jOOQ 实现：四条整表聚合 SQL（Gauge 轮询频率 15s 级）。
+ * {@link EventBacklogProbe} 的 jOOQ 实现：六条整表聚合 SQL（Gauge 轮询频率 15s 级）；
+ * 除 outbox/inbox/死信/durable_job 外，还回答"未关闭补偿工单"与"未决回调"两笔人工队列长度。
  *
  * <p>动态列没有列元数据，时间列按运行时类型收取后再换 {@code Instant}（Handoff §2.5 的
  * 时间列强转教训，与 {@code OutboxRepositoryJooq#instant} 同一口径）；
@@ -49,6 +50,8 @@ public final class JooqEventBacklogProbe implements EventBacklogProbe {
     private static final Table<?> INBOX = table(name("inbox_event"));
     private static final Table<?> DEAD_LETTER = table(name("dead_letter_event"));
     private static final Table<?> DURABLE_JOB = table(name("durable_job"));
+    private static final Table<?> COMPENSATION_CASE = table(name("compensation_case"));
+    private static final Table<?> CALLBACK_INBOX = table(name("payment_callback_inbox"));
 
     /**
      * "未投递"的取值集合向 {@link OutboxState#terminal()} 要，不手抄字面量。
@@ -177,6 +180,42 @@ public final class JooqEventBacklogProbe implements EventBacklogProbe {
             String jobType = row.value1() == null ? "unknown" : row.value1();
             String state = row.value2() == null ? "unknown" : row.value2();
             result.put(jobType + ":" + state, row.value3() == null ? 0L : row.value3().longValue());
+        }
+        return result;
+    }
+
+    @Override
+    public Map<String, Long> compensationCasesOpenByKind() {
+        // 未关闭口径与 JooqCompensationCaseRepository#findOpenByTenant 一字不差：
+        // 两处若漂移，"人工队列长度"与"能查到的待办"就会给出两个数。
+        Field<String> kindColumn = field(name("kind"), String.class);
+        Result<Record2<String, Integer>> rows = dsl.select(kindColumn, count())
+                .from(COMPENSATION_CASE)
+                .where(field(name("state"), String.class).in("OPEN", "IN_REVIEW"))
+                .groupBy(kindColumn)
+                .fetch();
+        Map<String, Long> result = new LinkedHashMap<>();
+        for (Record2<String, Integer> row : rows) {
+            result.put(row.value1() == null ? "unknown" : row.value1(),
+                    row.value2() == null ? 0L : row.value2().longValue());
+        }
+        return result;
+    }
+
+    @Override
+    public Map<String, Long> paymentCallbacksUnresolvedByChannel() {
+        // PENDING 落库就是字符串 RECEIVED（JooqCallbackInboxRepository#processState 的映射），
+        // 写成 PENDING 会让这条 Gauge 永远为 0 且没有任何报错。
+        Field<String> channelColumn = field(name("channel"), String.class);
+        Result<Record2<String, Integer>> rows = dsl.select(channelColumn, count())
+                .from(CALLBACK_INBOX)
+                .where(field(name("process_state"), String.class).eq("RECEIVED"))
+                .groupBy(channelColumn)
+                .fetch();
+        Map<String, Long> result = new LinkedHashMap<>();
+        for (Record2<String, Integer> row : rows) {
+            result.put(row.value1() == null ? "unknown" : row.value1(),
+                    row.value2() == null ? 0L : row.value2().longValue());
         }
         return result;
     }

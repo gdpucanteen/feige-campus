@@ -71,6 +71,12 @@ public final class MediaApplicationService {
     private final MediaPolicy policy;
     private final TimeProvider time;
     private final MediaIdempotencyLog idempotency;
+    private com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = java.util.Objects.requireNonNull(metrics, "metrics");
+    }
 
     public MediaApplicationService(MediaObjectRepository media,
                                   BlobStorageGateway storage,
@@ -552,11 +558,13 @@ public final class MediaApplicationService {
     private void enforceQuota(long tenantId, PublicId ownerId, long incoming) {
         long ownerUsed = media.usedBytesByOwner(tenantId, ownerId);
         if (ownerUsed + incoming > policy.ownerQuotaBytes()) {
+            metrics.quotaExceeded("media_owner");
             throw ErrorCode.MEDIA_QUOTA_EXCEEDED.of("用户媒体配额已满：已用 " + ownerUsed + "，上限 "
                     + policy.ownerQuotaBytes());
         }
         long tenantUsed = media.usedBytesByTenant(tenantId);
         if (tenantUsed + incoming > policy.tenantQuotaBytes()) {
+            metrics.quotaExceeded("media_tenant");
             throw ErrorCode.MEDIA_QUOTA_EXCEEDED.of("学校媒体配额已满：已用 " + tenantUsed + "，上限 "
                     + policy.tenantQuotaBytes());
         }

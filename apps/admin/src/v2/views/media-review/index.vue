@@ -126,13 +126,10 @@ function machineTagType(decision: string): 'danger' | 'warning' | 'info' {
 const { t } = useI18n()
 
 /** 审核条目状态中文映射（2026-10-24）：此前只翻 OPEN，CLOSED 等其余值英文直出。 */
-const ITEM_STATE_LABEL: Record<string, string> = {
-  OPEN: '待审核',
-  CLOSED: '已结案',
-}
-
 function itemStateText(state: string): string {
-  return ITEM_STATE_LABEL[state] ?? state
+  if (state === 'OPEN') return t('admin.v2.mediaReview.itemStatePending')
+  if (state === 'CLOSED') return t('admin.v2.mediaReview.itemStateClosed')
+  return state
 }
 
 const phase = ref<'loading' | 'ready' | 'error'>('loading')

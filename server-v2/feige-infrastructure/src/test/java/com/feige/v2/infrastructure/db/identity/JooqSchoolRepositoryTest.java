@@ -4,6 +4,7 @@ import static com.feige.v2.infrastructure.db.identity.V2Rejections.assertRejecte
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -12,9 +13,9 @@ import java.util.List;
 import com.feige.v2.identity.domain.School;
 import com.feige.v2.identity.domain.SchoolStatus;
 import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
-import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.jooq.Field;
 import org.jooq.SQLDialect;
 import org.junit.jupiter.api.DisplayName;
@@ -41,16 +42,19 @@ class JooqSchoolRepositoryTest {
     private static final Field<String> CODE = field(name("code"), String.class);
     private static final Field<BigDecimal> LATITUDE = field(name("latitude"), BigDecimal.class);
     private static final Field<BigDecimal> LONGITUDE = field(name("longitude"), BigDecimal.class);
+    private static final Field<byte[]> DOMAIN_SUFFIX = field(name("domain_suffix_ciphertext"), byte[].class);
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
+    private static final byte[] CIPHER_KEY = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
 
     /** 正常一行：带 V10 才有的 version 列、V69 的切校策略列与 V78 的坐标列。 */
     private static final Field<?>[] ROW = {ID, NAME, STATUS, AGGREGATE_ID, CREATED_AT, UPDATED_AT, VERSION,
-            MEMBER_SWITCH_POLICY, LATITUDE, LONGITUDE};
+            MEMBER_SWITCH_POLICY, LATITUDE, LONGITUDE, DOMAIN_SUFFIX};
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
-    private final JooqSchoolRepository repository = new JooqSchoolRepository(db.dsl());
+    private final AesGcmCipher cipher = new AesGcmCipher(CIPHER_KEY);
+    private final JooqSchoolRepository repository = new JooqSchoolRepository(db.dsl(), cipher);
 
     private static School school(long schoolId, PublicId aggregateId, SchoolStatus status, String suffix) {
         return new School(schoolId, aggregateId, "肥哥大学", status, suffix, T0, T0, 1L, null, null, null);
@@ -61,7 +65,7 @@ class JooqSchoolRepositoryTest {
     void findBySchoolIdMapsRow() {
         PublicId aggregateId = PublicId.random();
         db.enqueueRows(ROW, new Object[] {41L, "肥哥大学", "ACTIVE", UuidBytes.toBytes(aggregateId.uuid()),
-                UTC_T0, UTC_T0, 3L, null, null, null});
+                UTC_T0, UTC_T0, 3L, null, null, null, null});
 
         School loaded = repository.findBySchoolId(41L).orElseThrow();
 
@@ -84,9 +88,9 @@ class JooqSchoolRepositoryTest {
         PublicId second = PublicId.random();
         db.enqueueRows(ROW,
                 new Object[] {51L, "A 校", "ACTIVE", UuidBytes.toBytes(first.uuid()), UTC_T0, UTC_T0, 1L, null,
-                        null, null},
+                        null, null, null},
                 new Object[] {52L, "B 校", "ARCHIVED", UuidBytes.toBytes(second.uuid()), UTC_T0, UTC_T0, 2L, null,
-                        null, null});
+                        null, null, null});
 
         List<School> loaded = repository.findBySchoolIds(List.of(52L, 51L));
 
@@ -102,7 +106,7 @@ class JooqSchoolRepositoryTest {
     void nullVersionColumnFailsLoudly() {
         PublicId aggregateId = PublicId.random();
         db.enqueueRows(ROW, new Object[] {42L, "肥哥大学", "ACTIVE", UuidBytes.toBytes(aggregateId.uuid()), UTC_T0,
-                UTC_T0, null, null, null, null});
+                UTC_T0, null, null, null, null, null});
 
         assertRejected(ErrorCode.INTERNAL_ERROR, "V10", () -> repository.findBySchoolId(42L));
     }
@@ -116,8 +120,9 @@ class JooqSchoolRepositoryTest {
         repository.insert(school(43L, aggregateId, SchoolStatus.ACTIVE, null));
 
         assertThat(db.lastSql()).containsIgnoringCase("insert into `school`");
-        assertThat(db.lastBindings()).containsExactly(43L, "S43", "肥哥大学", "ACTIVE",
+        assertThat(java.util.Arrays.copyOfRange(db.lastBindings(), 0, 11)).containsExactly(43L, "S43", "肥哥大学", "ACTIVE",
                 UuidBytes.toBytes(aggregateId.uuid()), UTC_T0, UTC_T0, 1L, "ALLOWED", null, null);
+        assertThat(db.lastBindings()[11]).as("未配置域名后缀时写 NULL，不写空串密文").isNull();
     }
 
     @Test
@@ -130,16 +135,48 @@ class JooqSchoolRepositoryTest {
     }
 
     @Test
-    @DisplayName("域名后缀没有列：写非 null 直接拒绝，不让它静默消失")
-    void domainSuffixIsRejectedUntilRepoEncryptionLands() {
-        ThrowingCallable insert = () -> repository.insert(
-                school(45L, PublicId.random(), SchoolStatus.ACTIVE, "edu.cn"));
+    @DisplayName("域名后缀只落密文：insert/update 绑定里没有明文，AAD 绑定学校 ID")
+    void domainSuffixIsEncryptedOnWrite() {
+        PublicId aggregateId = PublicId.random();
+        db.enqueueUpdateCount(1);
 
-        assertRejected(ErrorCode.INTERNAL_ERROR, "domain_suffix_ciphertext", insert);
-        assertRejected(ErrorCode.INTERNAL_ERROR, "domain_suffix_ciphertext",
-                () -> repository.update(new School(45L, PublicId.random(), "肥哥大学", SchoolStatus.ACTIVE,
-                        "edu.cn", T0, T0, 2L, null, null, null), 1L));
-        assertThat(db.statementCount()).as("拒绝发生在发语句之前").isZero();
+        repository.insert(school(45L, aggregateId, SchoolStatus.ACTIVE, "edu.cn"));
+
+        byte[] inserted = (byte[]) db.lastBindings()[11];
+        assertThat(new String(inserted, StandardCharsets.UTF_8)).doesNotContain("edu.cn");
+        assertThat(new String(cipher.decrypt(inserted, "school:45:domain-suffix"), StandardCharsets.UTF_8))
+                .isEqualTo("edu.cn");
+
+        db.enqueueUpdateCount(1);
+        repository.update(new School(45L, aggregateId, "肥哥大学", SchoolStatus.ACTIVE, "mail.edu.cn",
+                T0, T0, 2L, null, null, null), 1L);
+
+        byte[] updated = (byte[]) db.lastBindings()[7];
+        assertThat(new String(updated, StandardCharsets.UTF_8)).doesNotContain("mail.edu.cn");
+        assertThat(new String(cipher.decrypt(updated, "school:45:domain-suffix"), StandardCharsets.UTF_8))
+                .isEqualTo("mail.edu.cn");
+    }
+
+    @Test
+    @DisplayName("域名后缀读回解密；换学校 AAD 或篡改密文按数据损坏报错，不伪装成未配置")
+    void domainSuffixIsDecryptedOnReadAndFailsLoudly() {
+        PublicId aggregateId = PublicId.random();
+        byte[] ciphertext = cipher.encrypt("edu.cn".getBytes(StandardCharsets.UTF_8), "school:46:domain-suffix");
+        db.enqueueRows(ROW, new Object[] {46L, "肥哥大学", "ACTIVE", UuidBytes.toBytes(aggregateId.uuid()),
+                UTC_T0, UTC_T0, 1L, null, null, null, ciphertext});
+
+        assertThat(repository.findBySchoolId(46L).orElseThrow().domainSuffix()).isEqualTo("edu.cn");
+
+        byte[] wrongAad = cipher.encrypt("edu.cn".getBytes(StandardCharsets.UTF_8), "school:99:domain-suffix");
+        db.enqueueRows(ROW, new Object[] {46L, "肥哥大学", "ACTIVE", UuidBytes.toBytes(aggregateId.uuid()),
+                UTC_T0, UTC_T0, 1L, null, null, null, wrongAad});
+        assertRejected(ErrorCode.INTERNAL_ERROR, "无法解密", () -> repository.findBySchoolId(46L));
+
+        byte[] tampered = ciphertext.clone();
+        tampered[tampered.length - 1] ^= 0x01;
+        db.enqueueRows(ROW, new Object[] {46L, "肥哥大学", "ACTIVE", UuidBytes.toBytes(aggregateId.uuid()),
+                UTC_T0, UTC_T0, 1L, null, null, null, tampered});
+        assertRejected(ErrorCode.INTERNAL_ERROR, "无法解密", () -> repository.findBySchoolId(46L));
     }
 
     @Test
@@ -155,7 +192,7 @@ class JooqSchoolRepositoryTest {
                 .contains("`status` = ?").contains("`version` = ?");
         assertThat(db.wherePart()).contains("`id` = ?").contains("`version` = ?");
         assertThat(db.lastBindings()).containsExactly("更名的学校", "DISABLED", UTC_T0, 3L, "ALLOWED", null, null,
-                46L, 2L);
+                null, 46L, 2L);
     }
 
     @Test
@@ -194,7 +231,7 @@ class JooqSchoolRepositoryTest {
     void nullRequiredColumnFailsLoudly() {
         PublicId aggregateId = PublicId.random();
         db.enqueueRows(ROW, new Object[] {48L, "肥哥大学", null, UuidBytes.toBytes(aggregateId.uuid()), UTC_T0,
-                UTC_T0, 1L, null, null, null});
+                UTC_T0, 1L, null, null, null, null});
 
         assertRejected(ErrorCode.INTERNAL_ERROR, "status", () -> repository.findBySchoolId(48L));
     }
@@ -212,10 +249,10 @@ class JooqSchoolRepositoryTest {
         // 聚合层归一到 DECIMAL(9,6) 同刻度：绑定里是 30.500000 / -114.087900，不是浮点字面量。
         assertThat(db.lastBindings()).containsExactly(49L, "S49", "坐标大学", "ACTIVE",
                 UuidBytes.toBytes(aggregateId.uuid()), UTC_T0, UTC_T0, 1L, "LOCKED",
-                new BigDecimal("30.500000"), new BigDecimal("-114.087900"));
+                new BigDecimal("30.500000"), new BigDecimal("-114.087900"), null);
 
         db.enqueueRows(ROW, new Object[] {49L, "坐标大学", "ACTIVE", UuidBytes.toBytes(aggregateId.uuid()),
-                UTC_T0, UTC_T0, 1L, "LOCKED", new BigDecimal("30.500000"), new BigDecimal("-114.087900")});
+                UTC_T0, UTC_T0, 1L, "LOCKED", new BigDecimal("30.500000"), new BigDecimal("-114.087900"), null});
 
         School loaded = repository.findBySchoolId(49L).orElseThrow();
 

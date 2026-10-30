@@ -5,9 +5,10 @@ import { t } from '../../i18n'
 /**
  * 账号受限态（被禁言 / 被拉黑）客户端骨架。
  *
- * <p>TODO(backend)：契约 /auth/me 尚未下发 muteUntil / banned 字段；后端上线后由
- * {@link applyRestrictionFromServer} 统一注入（profile / feed / detail 拉 me() 的调用点）。
- * 当前默认 NONE：所有 guard 调用直接放行、不弹任何窗——UI 骨架先行，不编造受限事实。
+ * <p>2026-10-30：契约 {@code /auth/me} 已下发 {@code mutedUntil}；登录页与所有 {@code me()} 消费点
+ * （profile / feed / detail / chat / publish / 切校 / 用户主页）经 {@link applyRestrictionFromProfile}
+ * 统一回填。封禁账号在服务端 {@code /me} 前置即拒绝，客户端拿不到 BANNED 资料；
+ * 这里的 BANNED 分支保留给服务端未来下发（不编造）。
  *
  * <p>边界：
  * <ul>
@@ -36,6 +37,14 @@ let bannedAlertShownThisSession = false
 /** 后端受限字段上线后注入；传入 null/undefined 即恢复正常态。 */
 export function applyRestrictionFromServer(next: AccountRestriction | null): void {
   accountRestriction.value = next ?? { ...NONE }
+}
+
+/**
+ * 每个拉 {@code me()} 的页面统一回填受限态（profile / feed / detail / chat / publish / 切校）。
+ * 只靠登录页回填会在"带令牌直接进业务页"时漏掉——受限卡与写守卫都会停在 NONE。
+ */
+export function applyRestrictionFromProfile(profile: { mutedUntil?: string | null } | null | undefined): void {
+  applyRestrictionFromServer(profile ? restrictionFromProfile(profile) : null)
 }
 
 /**

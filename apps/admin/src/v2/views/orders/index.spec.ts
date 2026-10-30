@@ -18,6 +18,7 @@ const mockAdminApi = {
   listAdminOrders: vi.fn(),
   actOnOrder: vi.fn(),
   listOrderConversation: vi.fn(),
+  fileErrandRiskAppeal: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -395,6 +396,43 @@ describe('订单管理页（V2）', () => {
     wrapper.vm.openConversation(wrapper.vm.list.rows.value[0])
     expect(wrapper.vm.conversationVisible).toBe(false)
     expect(mockAdminApi.listOrderConversation).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('风险申诉：理由先过 2~500 字本地闸；成功登记后关闭弹窗，失败原话上屏', async () => {
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([
+      row({ orderId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0009', bizType: 'ERRAND' }),
+    ]))
+    mockAdminApi.fileErrandRiskAppeal.mockResolvedValue({ id: 'ap-1' })
+    const wrapper = await mountPage()
+
+    wrapper.vm.openAppeal(wrapper.vm.list.rows.value[0])
+    expect(wrapper.vm.appealVisible).toBe(true)
+    wrapper.vm.appealReason = '短'
+    await wrapper.vm.submitAppeal()
+    expect(mockAdminApi.fileErrandRiskAppeal).not.toHaveBeenCalled()
+    expect(wrapper.vm.appealError).toContain('2~500')
+
+    wrapper.vm.appealReason = '骑手按时送达，风险标注为误判'
+    await wrapper.vm.submitAppeal()
+    await flushPromises()
+    expect(mockAdminApi.fileErrandRiskAppeal).toHaveBeenCalledWith(
+      '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0009',
+      { reason: '骑手按时送达，风险标注为误判' },
+    )
+    expect(mockElMessage.success).toHaveBeenCalledWith('风险申诉已登记')
+    expect(wrapper.vm.appealVisible).toBe(false)
+
+    // 409（一单一申诉）：错误原话留在弹窗里，不伪装成功
+    wrapper.vm.openAppeal(wrapper.vm.list.rows.value[0])
+    wrapper.vm.appealReason = '重复提交'
+    mockAdminApi.fileErrandRiskAppeal.mockRejectedValue(new V2ApiError({
+      code: 'CONFLICT', number: 40_900, httpStatus: 409, message: '该订单已有申诉',
+      traceId: 'tr-o', retryable: false, details: {}, envelope: true,
+    }))
+    await wrapper.vm.submitAppeal()
+    await flushPromises()
+    expect(wrapper.vm.appealError).toContain('该订单已有申诉')
     wrapper.unmount()
   })
 })

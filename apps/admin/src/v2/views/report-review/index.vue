@@ -15,8 +15,8 @@
         type="info"
         :closable="false"
         show-icon
-        title="本队列只承载「维持折叠 / 误报解封」两种裁决"
-        description="删除内容请前往「内容审核」、禁言/拉黑请前往「用户管理」、停用骑手请前往「骑手列表」——这些动作有独立的权限域与审计口径，不在举报裁决契约内。"
+        :title="t('admin.v2.reportReview.queueScopeTitle')"
+        :description="t('admin.v2.reportReview.queueScopeBody')"
       />
 
       <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-report-review__phase">{{ t('admin.v2.common.loading') }}</div>
@@ -98,7 +98,7 @@
       <template v-else-if="targetComment">
         <p class="v2-report-review__dialog-fact">
           {{ t('admin.v2.reportReview.targetKindComment') }}
-          <el-tag size="small" type="warning">{{ COMMENT_STATE_LABEL[targetComment.state] ?? targetComment.state }}</el-tag>
+          <el-tag size="small" type="warning">{{ commentStateText(targetComment.state) }}</el-tag>
         </p>
         <p class="v2-report-review__target-body">{{ targetComment.body }}</p>
         <!-- 评论配图（V64）：与正文同抽屉复核，点开大图；签名失败的图如实缺席 -->
@@ -166,10 +166,11 @@ type DecisionOutcome = Schemas['AdminReportDecisionRequest']['outcome']
 const { t } = useI18n()
 
 /** 被举报评论状态中文映射（2026-10-24）：此前英文枚举直出（VISIBLE/DELETED/HIDDEN_BY_REPORT）。 */
-const COMMENT_STATE_LABEL: Record<string, string> = {
-  VISIBLE: '可见',
-  DELETED: '已删除',
-  HIDDEN_BY_REPORT: '被举报折叠',
+function commentStateText(state: string): string {
+  if (state === 'VISIBLE') return t('admin.v2.reportReview.commentStateVisible')
+  if (state === 'DELETED') return t('admin.v2.reportReview.commentStateDeleted')
+  if (state === 'HIDDEN_BY_REPORT') return t('admin.v2.reportReview.commentStateHiddenByReport')
+  return state
 }
 
 const STATUS_LABEL: Record<ReportRow['status'], string> = {

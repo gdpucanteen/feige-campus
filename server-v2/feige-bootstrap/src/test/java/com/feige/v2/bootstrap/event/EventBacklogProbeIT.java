@@ -68,6 +68,9 @@ class EventBacklogProbeIT {
         jdbc.update("delete from durable_job");
         jdbc.update("delete from inbox_event");
         jdbc.update("delete from dead_letter_event");
+        // 补偿工单与回调未决数同样按整表聚合，必须独占分母。
+        jdbc.update("delete from compensation_case");
+        jdbc.update("delete from payment_callback_inbox");
     }
 
     @Test
@@ -143,6 +146,44 @@ class EventBacklogProbeIT {
         assertThat(probe.inboxUnprocessed()).isZero();
         assertThat(probe.deadLetterOpenByEventType()).isEmpty();
         assertThat(probe.durableJobsByTypeAndState()).isEmpty();
+    }
+
+    /**
+     * 补偿工单未关闭数：口径必须与 {@code JooqCompensationCaseRepository#findOpenByTenant}
+     * 一字不差（OPEN/IN_REVIEW 才算待办），否则「人工队列长度」与「能查到的待办」会给出两个数。
+     */
+    @Test
+    @DisplayName("补偿工单未关闭数：OPEN/IN_REVIEW 计入并按 kind 分组，已结案不计")
+    void compensationCasesOpenCountsOnlyUnresolvedByKind() {
+        insertCompensationCase("LEDGER_IMBALANCE", "OPEN");
+        insertCompensationCase("LEDGER_IMBALANCE", "IN_REVIEW");
+        insertCompensationCase("LEDGER_IMBALANCE", "RESOLVED");
+        insertCompensationCase("RECONCILIATION_DIFFERENCE", "OPEN");
+        insertCompensationCase("RECONCILIATION_DIFFERENCE", "REJECTED");
+
+        assertThat(probe.compensationCasesOpenByKind())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        "LEDGER_IMBALANCE", 2L, "RECONCILIATION_DIFFERENCE", 1L));
+        assertThat(jdbc.queryForObject("select count(*) from compensation_case", Long.class))
+                .as("种子五行必须真的落库，否则上面的断言是空转")
+                .isEqualTo(5L);
+    }
+
+    /**
+     * 回调未决数：PENDING 在库里是字符串 {@code RECEIVED}（{@code processState} 的映射），
+     * 写成 PENDING 会让 Gauge 永远为 0 且没有任何报错。
+     */
+    @Test
+    @DisplayName("回调未决数：只数 process_state=RECEIVED，按 channel 分组")
+    void callbackUnresolvedCountsReceivedByChannel() {
+        insertCallbackInbox("WECHAT", "RECEIVED");
+        insertCallbackInbox("WECHAT", "RECEIVED");
+        insertCallbackInbox("WECHAT", "APPLIED");
+        insertCallbackInbox("TIANQUE", "RECEIVED");
+        insertCallbackInbox("TIANQUE", "REJECTED");
+
+        assertThat(probe.paymentCallbacksUnresolvedByChannel())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("WECHAT", 2L, "TIANQUE", 1L));
     }
 
     /**
@@ -280,6 +321,26 @@ class EventBacklogProbeIT {
                         + "values (?,?,?,?,?,repeat('0',64),?, UTC_TIMESTAMP(6), 1)",
                 eventId, consumerGroup, "w7.inbox.probe", "W7Inbox", uuid, state);
         assertThat(updated).as("种子消费事实必须真的落库").isEqualTo(1);
+    }
+
+    private static void insertCompensationCase(String kind, String state) {
+        String uuid = UUID.randomUUID().toString();
+        int updated = jdbc.update("insert into compensation_case (id,tenant_id,kind,aggregate_type,"
+                        + "aggregate_id,amount_minor,currency,detail_ciphertext,state,opened_at,version,"
+                        + "dedupe_key,updated_at) values (unhex(?),7301,?,?,unhex(?),100,'CNY',0x00,?,"
+                        + "UTC_TIMESTAMP(6),1,?,UTC_TIMESTAMP(6))",
+                uuid.replace("-", ""), kind, "PAYMENT_ORDER", uuid.replace("-", ""), state,
+                kind + ":" + uuid);
+        assertThat(updated).as("补偿工单种子必须真的落库").isEqualTo(1);
+    }
+
+    private static void insertCallbackInbox(String channel, String processState) {
+        String uuid = UUID.randomUUID().toString();
+        int updated = jdbc.update("insert into payment_callback_inbox (id,channel,notification_id,"
+                        + "raw_ciphertext,decrypt_state,process_state,received_at) "
+                        + "values (unhex(?),?,?,0x00,'OK',?,UTC_TIMESTAMP(6))",
+                uuid.replace("-", ""), channel, "notify-" + uuid, processState);
+        assertThat(updated).as("回调收件种子必须真的落库").isEqualTo(1);
     }
 
     private static void insertDeadLetter(String eventType, String state) {

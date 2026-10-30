@@ -244,8 +244,12 @@ public class V2CommerceConfiguration {
     }
 
     @Bean
-    IdempotentCommandRepository commerceIdempotentCommandRepository(DSLContext dsl) {
-        return new JooqIdempotentCommandRepository(dsl);
+    IdempotentCommandRepository commerceIdempotentCommandRepository(
+            DSLContext dsl,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.kernel.observability.V2Metrics> metrics) {
+        JooqIdempotentCommandRepository repository = new JooqIdempotentCommandRepository(dsl);
+        repository.setMetrics(metrics.getIfAvailable(com.feige.v2.kernel.observability.V2Metrics::noop));
+        return repository;
     }
 
     @Bean
@@ -357,8 +361,12 @@ public class V2CommerceConfiguration {
     /** 地址簿用例（V70）：跑腿取送与二手自取共用的地址选择器事实，订单侧只存文本快照。 */
     @Bean
     com.feige.v2.commerce.application.AddressBookApplicationService addressBookService(
-            com.feige.v2.commerce.port.AddressBookRepository addresses, TimeProvider time, UnitOfWork unitOfWork) {
-        return new com.feige.v2.commerce.application.AddressBookApplicationService(addresses, time, unitOfWork);
+            com.feige.v2.commerce.port.AddressBookRepository addresses, TimeProvider time, UnitOfWork unitOfWork,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.kernel.observability.V2Metrics> metrics) {
+        var service = new com.feige.v2.commerce.application.AddressBookApplicationService(addresses, time,
+                unitOfWork);
+        service.setMetrics(metrics.getIfAvailable(com.feige.v2.kernel.observability.V2Metrics::noop));
+        return service;
     }
 
     /** 商品留言（V66）：正文密文与商品描述同一把 AES 密钥、各自的 AAD 绑行身份。 */

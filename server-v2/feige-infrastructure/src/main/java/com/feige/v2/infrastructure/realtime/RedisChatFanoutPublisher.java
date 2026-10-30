@@ -38,10 +38,16 @@ public final class RedisChatFanoutPublisher implements RealtimeDeliveryPort {
 
     private final InMemoryRealtimeDelivery local;
     private final StringRedisTemplate redis;
+    private com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
 
     public RedisChatFanoutPublisher(InMemoryRealtimeDelivery local, StringRedisTemplate redis) {
         this.local = Objects.requireNonNull(local, "local");
         this.redis = Objects.requireNonNull(redis, "redis");
+    }
+
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     @Override
@@ -100,9 +106,11 @@ public final class RedisChatFanoutPublisher implements RealtimeDeliveryPort {
         try {
             redis.convertAndSend(CHANNEL, toJson(receipt, replacement));
         } catch (RedisConnectionFailureException unavailable) {
+            metrics.wsRelayCrossInstance("failure");
             return new Result(Outcome.OFFLINE_QUEUED, null,
                     "跨副本扇出失败（Redis 不可达），已按离线队列处理");
         }
+        metrics.wsRelayCrossInstance("success");
         return new Result(Outcome.ROUTED_REMOTE, null, null);
     }
 

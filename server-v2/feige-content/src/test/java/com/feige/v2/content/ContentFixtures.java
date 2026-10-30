@@ -173,6 +173,8 @@ public final class ContentFixtures {
 
         public void useMode(SchoolAccessPolicyMode mode) {
             policies.set(SCHOOL_A, mode);
+            // 与生产 accessPolicy.changed 事件消费方同一动作：显式失效快照缓存。
+            accessPolicy.invalidatePolicy(SCHOOL_A);
         }
     }
 

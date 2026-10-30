@@ -148,6 +148,8 @@ public final class AdminAuditService {
         CONTENT_FEATURED(false),
         /** 内容取消精华 */
         CONTENT_UNFEATURED(false),
+        /** 审核台揭示匿名内容作者的真实身份（PII 读取动作，必须留痕） */
+        CONTENT_AUTHOR_REVEAL(false),
         /** 管理员删除评论（终态 DELETED，不冒充作者自删） */
         COMMENT_DELETE(false),
         /** 平台级跨校读取 */

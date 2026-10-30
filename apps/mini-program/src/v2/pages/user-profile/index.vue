@@ -166,6 +166,7 @@ import { me } from '../../services/api/identity'
 // R-15 第三刀：当前 viewer 只读消费 session store（有缓存则不重复拉 me()；无缓存保持原逻辑）。
 import { useSessionStore } from '../../stores/session'
 import { errorTextOf, formatCount, relativeTimeCn, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import { REPORT_REASONS, reportReasonLabel, type ReportReasonValue } from '../shared/report-reasons'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
@@ -310,7 +311,7 @@ const itemTotalText = computed(() => (items.value.length > 0 ? t('mini.tpl.their
 // 两个口径都是"关系的真实总数"，不等于能翻到的条目数：隐私不可见的人不进 items 但仍在总数内。
 const followingCount = ref('0')
 const followersCount = ref('0')
-// 好评率外显（GET /users/{id}/rating，TODO(backend) 契约落库后换 Schemas 类型）。
+// 好评率外显（GET /users/{id}/rating，契约已登记 UserRatingSummary）。
 // 失败/无评价都不渲染数字行：loading 期为 null，有响应但 totalCount=0 显示"暂无评价"。
 const ratingSummary = ref<UserRatingSummary | null>(null)
 
@@ -409,6 +410,7 @@ async function loadSelf(): Promise<void> {
   try {
     const user = await me()
     selfUserId.value = user.userId
+    applyRestrictionFromProfile(user)
   } catch {
     selfUserId.value = ''
   }

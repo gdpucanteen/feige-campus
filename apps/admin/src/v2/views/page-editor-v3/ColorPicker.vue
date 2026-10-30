@@ -65,6 +65,9 @@
  * 预设与自定义一律落 HEX，运营在面板里所见即所得。
  */
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps<{ modelValue: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -97,14 +100,14 @@ const TRENDY_COLORS = [
   '#ec4899', '#f472b6', '#78350f', '#92400e', '#475569',
 ] as const
 
-const colorGroups = [
-  { name: '品牌色', colors: [...BRAND_SCALE] },
-  { name: '中性色', colors: [...NEUTRAL_SCALE] },
-  { name: '语义色', colors: [...SEMANTIC_COLORS] },
-  { name: '流行色', colors: [...TRENDY_COLORS] },
-]
+const colorGroups = computed(() => [
+  { name: t('admin.v2.pageEditor.color.brand'), colors: [...BRAND_SCALE] },
+  { name: t('admin.v2.pageEditor.color.neutral'), colors: [...NEUTRAL_SCALE] },
+  { name: t('admin.v2.pageEditor.color.semantic'), colors: [...SEMANTIC_COLORS] },
+  { name: t('admin.v2.pageEditor.color.trendy'), colors: [...TRENDY_COLORS] },
+])
 
-const peTitleFallback = '选择颜色'
+const peTitleFallback = computed(() => t('admin.v2.pageEditor.color.pickTitle'))
 
 function normalizeHex(raw: string): string {
   const trimmed = String(raw ?? '').trim()
@@ -116,7 +119,8 @@ function normalizeHex(raw: string): string {
 
 /** 当前值是否是可展示的 HEX（token:xxx 或空值不进色板高亮）。 */
 const displaySwatch = computed(() => (HEX_RE.test(props.modelValue) ? props.modelValue : 'transparent'))
-const displayHex = computed(() => (HEX_RE.test(props.modelValue) ? props.modelValue.toUpperCase() : props.modelValue || '未设置'))
+const displayHex = computed(() => (HEX_RE.test(props.modelValue) ? props.modelValue.toUpperCase()
+  : props.modelValue || t('admin.v2.pageEditor.color.unset')))
 
 /** el-color-picker 只吃 HEX；非 HEX 当前值（token 引用）给空，避免它渲染报错。 */
 const hexSafe = computed(() => (HEX_RE.test(props.modelValue) ? props.modelValue : ''))

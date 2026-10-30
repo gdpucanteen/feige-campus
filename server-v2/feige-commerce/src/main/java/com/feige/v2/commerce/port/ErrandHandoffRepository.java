@@ -43,6 +43,12 @@ public interface ErrandHandoffRepository {
     Optional<HandoffRow> findOpenByOrderAndRider(long tenantId, PublicId orderId, PublicId fromRider);
 
     /**
+     * 被指派给该骑手、仍在 OFFERED 的交接（发现入口）：按发起时间升序，量级小不分页。
+     * 承接人未接单前不在订单参与方之列，没有这条查询就永远看不到"别人要转给我"的事实。
+     */
+    java.util.List<HandoffRow> findIncoming(long tenantId, PublicId toRider);
+
+    /**
      * 后台/参与方交接流水翻页：按状态收窄（{@code status=null} = 不限），按发起时间升序，
      * 游标是本页最后一条的 {@code <fromEpochMillis>|<id>}。
      */

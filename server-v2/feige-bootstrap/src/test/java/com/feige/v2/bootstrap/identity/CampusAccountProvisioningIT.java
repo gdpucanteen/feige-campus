@@ -14,6 +14,7 @@ import com.feige.v2.identity.domain.School;
 import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
 import com.feige.v2.infrastructure.db.identity.JooqSchoolRepository;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.infrastructure.db.money.JooqTenantAccountProvisioning;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -72,7 +73,8 @@ class CampusAccountProvisioningIT {
         configuration.set(SQLDialect.MYSQL);
         dsl = DSL.using(configuration);
         unitOfWork = new JooqUnitOfWork(dsl);
-        schools = new JooqSchoolRepository(dsl);
+        var cipher = new AesGcmCipher(new byte[32]);
+        schools = new JooqSchoolRepository(dsl, cipher);
         time = TimeProvider.system();
     }
 

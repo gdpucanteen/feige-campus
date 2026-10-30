@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.DeadLetterRepository;
 import com.feige.v2.platform.port.EventTransport;
@@ -25,6 +26,11 @@ public final class OutboxPublisher {
     private final Duration lease;
     private final RetryPolicy retryPolicy;
     private final EventBusMetrics metrics;
+    private V2Metrics v2Metrics = V2Metrics.noop();
+
+    public void setMetrics(V2Metrics metrics) {
+        this.v2Metrics = Objects.requireNonNull(metrics, "metrics");
+    }
 
     public OutboxPublisher(OutboxRepository outbox,
                            EventTransport transport,
@@ -77,12 +83,14 @@ public final class OutboxPublisher {
                 } else {
                     retried++;
                 }
+                v2Metrics.outboxAttempt(event.queueName(), event.attempts());
                 if (!outbox.update(event, heldVersion)) {
                     lost++;
                 }
                 continue;
             }
             event.markPublished(workerId, time.now());
+            v2Metrics.outboxAttempt(event.queueName(), event.attempts());
             if (!outbox.update(event, heldVersion)) {
                 // 版本冲突意味着租约已被别人接管；本条结果丢弃，由接管方决定终态
                 lost++;

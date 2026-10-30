@@ -106,6 +106,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v2/auth/register:
     parameters:
@@ -132,6 +133,7 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/v2/auth/login:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -4911,6 +4913,25 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/errand/handoffs/incoming:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listIncomingErrandHandoffs
+      tags: [trade]
+      summary: 查给我的中转交接要约（承接人发现入口）
+      description: |
+        返回当前登录账号作为 toRider、仍为 OFFERED 的交接，按发起时间升序。承接人确认前不在订单
+        参与方之列，没有这条读入口就永远看不到"别人要把单转给我"。不接受任何账号入参——只按 token
+        身份收窄，不给枚举他人的入口。
+      x-roles: [STUDENT]
+      responses:
+        '200':
+          description: 给我的交接要约列表（无则空表）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandIncomingHandoffList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v2/errand/riders/me:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -6064,6 +6085,30 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminContentDetail' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/contents/{id}/author-identity:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    get:
+      operationId: adminRevealContentAuthorIdentity
+      tags: [admin]
+      summary: 揭示匿名内容作者的真实身份（治理视角，读取即审计）
+      description: |
+        匿名内容的公开呈现只有稳定别名，审核详情拿不到真实作者；本端点走治理视角原始内容
+        （MODERATE 权限 + 治理租户范围），返回真实昵称与**掩码学号**（学号原文按设计从不落库）。
+        每次调用都落一条 CONTENT_AUTHOR_REVEAL 操作审计，回执携带 auditLogId——PII 读取必须有
+        追责行，不能靠打开详情或前端日志冒充。
+      x-roles: [MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: 作者治理身份（学号仅掩码；未认证时该格缺席）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminContentAuthorIdentity' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -13947,6 +13992,20 @@ components:
         handoff: { type: integer, minimum: 0, maximum: 100 }
         comment: { type: string, maxLength: 500 }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminContentAuthorIdentity:
+      type: object
+      required: [contentId, authorId, displayName, auditLogId, revealedAt]
+      additionalProperties: false
+      description: |
+        审核台揭示匿名内容作者后的治理身份视图：真实昵称 + 掩码学号（学号原文从不落库，
+        未认证时 studentNumberMasked 缺席）。每次读取都对应一条 operation_audit 行。
+      properties:
+        contentId: { $ref: '#/components/schemas/UuidV7' }
+        authorId: { $ref: '#/components/schemas/UuidV7' }
+        displayName: { type: string, maxLength: 64 }
+        studentNumberMasked: { type: string, maxLength: 32, description: 掩码学号；未认证时省略 }
+        auditLogId: { $ref: '#/components/schemas/UuidV7' }
+        revealedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     AdminContentDetail:
       type: object
       required: [id, kind, moderationState, title, body, media, createdAt, pinned, collapsed]
@@ -15044,6 +15103,16 @@ components:
         toConfirmedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 承接方确认时刻；仅 status=CONFIRMED 后存在 }
         status: { type: string, enum: [OFFERED, CONFIRMED, CANCELLED], description: 交接状态（逐字同序） }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    ErrandIncomingHandoffList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      description: 给我的中转交接要约（仅 OFFERED，按发起时间升序；量级小，不做游标分页）。
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ErrandHandoffView' }
     AdminErrandUserProfile:
       type: object
       required: [userId, tenantId, phoneBound, errandStats, recentOrders, auditedAt]
@@ -16329,9 +16398,9 @@ components:
 
     AdminQueuesOverview:
       type: object
-      required: [pendingContentCount, overdueContentCount, pendingReportCount, pendingVerificationCount, pendingSecondhandReviewCount, openFeedbackCount]
+      required: [pendingContentCount, overdueContentCount, pendingReportCount, pendingVerificationCount, pendingSecondhandReviewCount, openFeedbackCount, openRescueTaskCount]
       additionalProperties: false
-      description: 六个待办队列的存量计数；overdueContentCount ⊆ pendingContentCount（超时是待审核的子集）
+      description: 七个待办队列的存量计数；overdueContentCount ⊆ pendingContentCount（超时是待审核的子集）
       properties:
         pendingContentCount: { type: integer, format: int64, minimum: 0, description: 待人工审核内容数（content.state=UNDER_REVIEW） }
         overdueContentCount: { type: integer, format: int64, minimum: 0, description: 已超 SLA（review_due_at 已过）的待审核内容数 }
@@ -16339,6 +16408,7 @@ components:
         pendingVerificationCount: { type: integer, format: int64, minimum: 0, description: 待审核认证数（student_verification.status=PENDING） }
         pendingSecondhandReviewCount: { type: integer, format: int64, minimum: 0, description: 待审核二手商品数（secondhand_listing.state=REVIEWING） }
         openFeedbackCount: { type: integer, format: int64, minimum: 0, description: 未结反馈工单数（feedback_ticket.state=OPEN） }
+        openRescueTaskCount: { type: integer, format: int64, minimum: 0, description: 未处置的跑腿救援任务数（errand_sla_task.status=OPEN；异常订单卡片的事实源） }
 
     AdminDailySeriesPoint:
       type: object

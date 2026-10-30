@@ -29,6 +29,7 @@ import com.feige.v2.identity.application.RequestContext;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.identity.domain.Account;
+import com.feige.v2.identity.domain.StudentVerification;
 import com.feige.v2.identity.domain.TenantMembership;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -149,6 +150,36 @@ public class V2AdminModerationController {
                                 signed.signedUrl()))
                         .toList(),
                 detail.createdAt(), detail.publishedAt(), detail.pinned(), detail.collapsed());
+    }
+
+    /**
+     * 审核台揭示匿名内容作者身份（契约 {@code adminRevealContentAuthorIdentity}）。
+     *
+     * <p>匿名内容在公开呈现里只给稳定别名，审核详情拿不到真实 authorId；本端点走治理视角原始内容
+     * （MODERATE 权限 + 治理租户范围），返回真实昵称与<b>掩码学号</b>（学号原文按设计从不落库），
+     * 每次读取都落一条 {@code CONTENT_AUTHOR_REVEAL} 操作审计——PII 读取必须有追责行，不能靠
+     * 前端 console 或"打开详情"冒充。
+     */
+    @GetMapping("/contents/{id}/author-identity")
+    public AuthorIdentityView revealContentAuthorIdentity(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        var snapshot = profiles.snapshotFor(admin.actorId(), admin.tenantId());
+        ViewerAccess viewer = new ViewerAccess(admin.actorId(), admin.role(), admin.tenantId(),
+                snapshot.status(), snapshot.verificationSchoolId(), snapshot.policyVersion(), admin.viewScope());
+        ContentApplicationService.GovernanceContent content = contents.governanceContent(viewer, requireContentId(id));
+        IdentityApplicationService.AccountDetail account = identity.adminAccountDetail(admin, content.authorId());
+        var verification = profiles.adminLatestFor(admin, content.authorId(), content.tenantId());
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.CONTENT_AUTHOR_REVEAL,
+                "account", content.authorId(), "内容审核揭示匿名作者身份", null, null,
+                "contentId=" + content.contentId().value(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AuthorIdentityView(content.contentId().value(), content.authorId().value(),
+                account.displayName(),
+                verification.map(StudentVerification::maskedStudentNumber).orElse(null),
+                entry.id().value(), entry.occurredAt());
+    }
+
+    public record AuthorIdentityView(String contentId, String authorId, String displayName,
+                                     String studentNumberMasked, String auditLogId, Instant revealedAt) {
     }
 
     /**

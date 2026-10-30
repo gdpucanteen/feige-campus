@@ -228,12 +228,18 @@ feige:
       # 〔2026-10-18 安全批次〕新用户写入面补三条：课程评价（comment 档，与评论同量级）、
       # 活动报名与媒体字节上传（publish 档，写动作按发帖量级兜底）。专属 upload/activity-signup
       # 档位需要改 RateLimitPolicy 目录（本轮写 scope 不含该模块），登记为后续项。
+      # 〔2026-10-30 认证面收口〕两条免登录端点此前既没在契约声明 429、也不在 rules 里，对账器因此
+      # 看不见它们（分母派生自契约的 429 清单）。先补契约声明、再挂档，缺口就无处可藏：
+      #   wechat-session 5/min → /auth/wechat/session（与 nginx v2_login_limit 同速：边缘早已覆盖
+      #     该路径 5r/m，应用层再放宽会让本档永不先触发；每次外呼微信 jscode2session，含建号入口）
+      #   register       1/s → /auth/register（BCrypt 153ms + 账号/凭据/关系三写；突发 60 兼顾问责与开学注册）
+      # 取值推导见 RateLimitPolicy.defaults() 行内注释，不在这里重复。
       # ⚠ 必须保持**单行**：RateLimitDeclarationCoverageTest.shippedRules 只解析 rules 所在的那一行，
       #   写成 YAML 流式续行（跨多行）会让它只读到第 1 条——配置看着生效、对账却只看见一条。
       # ⚠ 值内含 { 必须加引号：流式映射 [{…}] 里未加引号的 { 会被 SnakeYAML 当作嵌套映射起始，
       #   整份 application.yml 解析失败（Spring Boot 直接起不来）。V2ReleasePropertiesBindingTest 钉住这一点。
       #   对账测试（RateLimitDeclarationCoverageTest / RateLimitShippedRulesTest）的解析器同步脱引。
-      rules: [{ path-prefix: /api/v2/auth/login, scope: login }, { path-prefix: /api/v2/auth/mfa/verify, scope: login }, { path-prefix: /api/v2/auth/captcha, scope: captcha }, { path-prefix: /api/v2/auth/password-reset/challenge, scope: auth-recovery }, { path-prefix: /api/v2/auth/password-reset/confirm, scope: auth-recovery }, { path-prefix: "/api/v2/dm/conversations/{id}/messages", scope: dm-send }, { path-prefix: /api/v2/contents, scope: publish }, { path-prefix: /api/v2/feed, scope: feed }, { path-prefix: /api/v2/search/contents, scope: search }, { path-prefix: "/api/v2/contents/{id}/comments", scope: comment }, { path-prefix: /api/v2/reactions, scope: reaction }, { path-prefix: "/api/v2/contents/{id}/reports", scope: report }, { path-prefix: "/api/v2/comments/{id}/reports", scope: report }, { path-prefix: "/api/v2/payments/{id}/refund", scope: refund }, { path-prefix: "/api/v2/secondhand/orders/{id}/refund", scope: refund }, { path-prefix: "/api/v2/errand/orders/{id}/pay", scope: pay }, { path-prefix: /api/v2/wallet/top-up, scope: pay }, { path-prefix: "/api/v2/courses/{courseId}/ratings", scope: comment }, { path-prefix: "/api/v2/activities/{activityId}/signups", scope: publish }, { path-prefix: "/api/v2/media/{id}/bytes", scope: publish }]
+      rules: [{ path-prefix: /api/v2/auth/login, scope: login }, { path-prefix: /api/v2/auth/mfa/verify, scope: login }, { path-prefix: /api/v2/auth/captcha, scope: captcha }, { path-prefix: /api/v2/auth/password-reset/challenge, scope: auth-recovery }, { path-prefix: /api/v2/auth/password-reset/confirm, scope: auth-recovery }, { path-prefix: "/api/v2/dm/conversations/{id}/messages", scope: dm-send }, { path-prefix: /api/v2/contents, scope: publish }, { path-prefix: /api/v2/feed, scope: feed }, { path-prefix: /api/v2/search/contents, scope: search }, { path-prefix: "/api/v2/contents/{id}/comments", scope: comment }, { path-prefix: /api/v2/reactions, scope: reaction }, { path-prefix: "/api/v2/contents/{id}/reports", scope: report }, { path-prefix: "/api/v2/comments/{id}/reports", scope: report }, { path-prefix: "/api/v2/payments/{id}/refund", scope: refund }, { path-prefix: "/api/v2/secondhand/orders/{id}/refund", scope: refund }, { path-prefix: "/api/v2/errand/orders/{id}/pay", scope: pay }, { path-prefix: /api/v2/wallet/top-up, scope: pay }, { path-prefix: "/api/v2/courses/{courseId}/ratings", scope: comment }, { path-prefix: "/api/v2/activities/{activityId}/signups", scope: publish }, { path-prefix: "/api/v2/media/{id}/bytes", scope: publish }, { path-prefix: /api/v2/auth/wechat/session, scope: wechat-session }, { path-prefix: /api/v2/auth/register, scope: register }]
     events:
       transport: ${EVENTS_TRANSPORT:memory}        # memory|rabbit。memory 仅供本地/单机（投递即成功、重启即丢），
                                                    # 多副本/生产必须 rabbit（持久化 + mandatory，V2InfrastructureConfiguration 装配）

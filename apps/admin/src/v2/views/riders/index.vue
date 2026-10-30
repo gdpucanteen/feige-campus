@@ -135,6 +135,13 @@
                 >
                   {{ t('admin.v2.riders.viewProfile') }}
                 </el-button>
+                <!-- S1 证件查看：审批前看原件（短时效签名 URL），服务端每次查看写审计 -->
+                <el-button
+                  size="small"
+                  @click="openDocuments(row as RiderRow)"
+                >
+                  {{ t('admin.v2.riders.documents') }}
+                </el-button>
                 <!-- P0-1：审批只在待审态可用（已审批由服务端 409 兜底，这里先挡住必然失败的请求） -->
                 <el-button
                   size="small"
@@ -514,6 +521,41 @@
         <el-button type="primary" :disabled="busy" @click="confirmServiceZone">{{ t('admin.v2.riders.confirmServiceZone') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- S1 骑手证件：审批不再盲审。签名 URL 短时效；媒体已回收时如实显示“暂无地址”而不是空白。 -->
+    <el-drawer v-model="documentsVisible" size="620px"
+               :title="t('admin.v2.riders.documentsTitle', { rider: documentsTarget?.handle || documentsTarget?.userId || '' })">
+      <div v-if="documentsLoading" class="v2-riders__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="documentsError" class="v2-riders__phase v2-riders__phase--error">
+        <p>{{ documentsError }}</p>
+        <el-button @click="reloadDocuments">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
+      <el-empty v-else-if="!documents || documents.documents.length === 0"
+                :description="t('admin.v2.riders.documentsEmpty')" />
+      <el-table v-else :data="documents.documents" size="small">
+        <el-table-column :label="t('admin.v2.riders.colDocType')" width="120">
+          <template #default="{ row }">{{ docTypeText(row.docType) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('admin.v2.riders.colDocState')" width="100">
+          <template #default="{ row }">{{ docStateText(row.state) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('admin.v2.riders.colDocModeration')" width="110">
+          <template #default="{ row }">{{ row.moderationState ? docModerationText(row.moderationState) : '—' }}</template>
+        </el-table-column>
+        <el-table-column :label="t('admin.v2.riders.colDocUploaded')" width="180">
+          <template #default="{ row }">{{ formatRfc3339(row.uploadedAt) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('admin.v2.riders.colDocExpires')" width="180">
+          <template #default="{ row }">{{ row.expiresAt ? formatRfc3339(row.expiresAt) : '—' }}</template>
+        </el-table-column>
+        <el-table-column :label="t('admin.v2.riders.colDocAction')" width="100">
+          <template #default="{ row }">
+            <a v-if="row.url" :href="row.url" target="_blank" rel="noopener">{{ t('admin.v2.riders.docView') }}</a>
+            <span v-else>{{ t('admin.v2.riders.docUnavailable') }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
   </div>
 </template>
 
@@ -529,7 +571,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { approveErrandRider, denyErrandRider, listAdminRiders, getAdminUserErrandProfile, setErrandRiderQualification, setErrandRiderServiceWindow, setErrandRiderServiceZone, suspendErrandRider } from '../../api/admin'
+import { approveErrandRider, denyErrandRider, listAdminRiders, getAdminUserErrandProfile, setErrandRiderQualification, setErrandRiderServiceWindow, setErrandRiderServiceZone, suspendErrandRider, listErrandRiderDocuments } from '../../api/admin'
+import type { AdminRiderDocuments } from '../../api/admin'
 import type { components } from '@api-schema'
 import { useCursorList } from '../shared/useCursorList'
 import { formatMoneyMinor, formatRfc3339, RIDER_QUALIFICATION_LEVEL_DOMAIN, RIDER_STATE_DOMAIN } from '../shared/format'
@@ -642,12 +685,12 @@ function openApprove(row: RiderRow): void {
 
 function prepareApprove(): { ok: true; body: Schemas['ErrandRiderApproveRequest'] } | { ok: false; warning: string } {
   if (approveTarget.value.state !== 'PENDING') {
-    return { ok: false as const, warning: '仅待审骑手可审批（服务端同样会 409，本页不发这种请求）' }
+    return { ok: false as const, warning: t('admin.v2.riders.approveOnlyPending') }
   }
   const approval = approveApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: '审批必须携带审批单 approvalId（服务端缺位即 409）' }
+  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.approveNeedApprovalId') }
   const reason = approveReason.value.trim()
-  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '审批理由需 2~500 字' }
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.approveReasonLength') }
   return { ok: true as const, body: { approvalId: approval, reason } }
 }
 
@@ -661,7 +704,7 @@ async function confirmApprove(): Promise<void> {
   try {
     await approveErrandRider(approveTarget.value.userId, prepared.body)
     approveOpen.value = false
-    ElMessage.success('骑手已审批，可接单')
+    ElMessage.success(t('admin.v2.riders.approved'))
     await list.reload()
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
@@ -689,20 +732,20 @@ function openSuspend(row: RiderRow): void {
 
 function prepareSuspend(): { ok: true; body: Schemas['ErrandRiderSuspendRequest'] } | { ok: false; warning: string } {
   if (suspendTarget.value.state === 'PENDING') {
-    return { ok: false as const, warning: '待审档案不可停用，请先审批' }
+    return { ok: false as const, warning: t('admin.v2.riders.suspendPending') }
   }
   const approval = suspendApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: '停用必须携带审批单 approvalId（服务端缺位即 409）' }
+  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.suspendNeedApprovalId') }
   const reason = suspendReason.value.trim()
-  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '操作理由需 2~500 字' }
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.reasonLength') }
   const raw = suspendUntil.value.trim()
   if (!suspendLifting.value && raw === '') {
-    return { ok: false as const, warning: '停用须填写截止时刻（RFC3339）；解除停用请用「解除停用」按钮' }
+    return { ok: false as const, warning: t('admin.v2.riders.suspendNeedUntil') }
   }
   if (!suspendLifting.value) {
     const at = Date.parse(raw)
-    if (Number.isNaN(at)) return { ok: false as const, warning: '停用截止不是合法 RFC3339 时刻' }
-    if (at <= Date.now()) return { ok: false as const, warning: '停用截止必须晚于当前时刻（服务端同样会 400）' }
+    if (Number.isNaN(at)) return { ok: false as const, warning: t('admin.v2.riders.suspendUntilInvalid') }
+    if (at <= Date.now()) return { ok: false as const, warning: t('admin.v2.riders.suspendUntilPast') }
   }
   const body: Schemas['ErrandRiderSuspendRequest'] = { approvalId: approval, reason }
   if (!suspendLifting.value) body.suspendedUntil = raw
@@ -719,7 +762,7 @@ async function confirmSuspend(): Promise<void> {
   try {
     await suspendErrandRider(suspendTarget.value.userId, prepared.body)
     suspendOpen.value = false
-    ElMessage.success(suspendLifting.value ? '已解除停用' : '已停用')
+    ElMessage.success(suspendLifting.value ? t('admin.v2.riders.suspendLifted') : t('admin.v2.riders.suspended'))
     await list.reload()
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
@@ -743,12 +786,12 @@ function openDeny(row: RiderRow): void {
 
 function prepareDeny(): { ok: true; body: Schemas['ErrandRiderDenyRequest'] } | { ok: false; warning: string } {
   if (denyTarget.value.state !== 'PENDING') {
-    return { ok: false as const, warning: '仅待审骑手可驳回（已审批请改用停用；服务端同样会 409，本页不发这种请求）' }
+    return { ok: false as const, warning: t('admin.v2.riders.denyOnlyPending') }
   }
   const approval = denyApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: '驳回必须携带审批单 approvalId（服务端缺位即 409）' }
+  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.denyNeedApprovalId') }
   const reason = denyReason.value.trim()
-  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '驳回理由需 2~500 字' }
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.denyReasonLength') }
   return { ok: true as const, body: { approvalId: approval, reason } }
 }
 
@@ -762,7 +805,7 @@ async function confirmDeny(): Promise<void> {
   try {
     await denyErrandRider(denyTarget.value.userId, prepared.body)
     denyOpen.value = false
-    ElMessage.success('已驳回，骑手可补件后重新提交审核')
+    ElMessage.success(t('admin.v2.riders.denied'))
     await list.reload()
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
@@ -793,12 +836,12 @@ function openQualify(row: RiderRow): void {
 
 function prepareQualify(): { ok: true; body: Schemas['ErrandRiderQualificationRequest'] } | { ok: false; warning: string } {
   if (!qualifiable(qualifyTarget.value.state)) {
-    return { ok: false as const, warning: '仅已审批档案可调整资质等级，请先审批（服务端同样会 409，本页不发这种请求）' }
+    return { ok: false as const, warning: t('admin.v2.riders.qualifyOnlyApproved') }
   }
   const approval = qualifyApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: '调整必须携带审批单 approvalId（服务端缺位即 409）' }
+  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.qualifyNeedApprovalId') }
   const reason = qualifyReason.value.trim()
-  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '调整理由需 2~500 字' }
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.qualifyReasonLength') }
   return { ok: true as const, body: { level: qualifyLevel.value, approvalId: approval, reason } }
 }
 
@@ -812,7 +855,7 @@ async function confirmQualify(): Promise<void> {
   try {
     await setErrandRiderQualification(qualifyTarget.value.userId, prepared.body)
     qualifyOpen.value = false
-    ElMessage.success(`资质等级已调整为 ${qualificationLevelText(qualifyLevel.value)}`)
+    ElMessage.success(t('admin.v2.riders.qualified', { level: qualificationLevelText(qualifyLevel.value) }))
     await list.reload()
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
@@ -869,18 +912,18 @@ function openServiceWindow(row: RiderRow): void {
 
 function prepareServiceWindow(): { ok: true; body: Schemas['ErrandRiderServiceWindowRequest'] } | { ok: false; warning: string } {
   if (!qualifiable(serviceWindowTarget.value.state)) {
-    return { ok: false as const, warning: '仅已审批档案可配置可服务时段，请先审批（服务端同样会 409，本页不发这种请求）' }
+    return { ok: false as const, warning: t('admin.v2.riders.windowOnlyApproved') }
   }
   const from = serviceWindowFrom.value
   const to = serviceWindowTo.value
   // 零宽窗口（from == to）等价于“永关”，而骑手侧只会看到“此刻不在可服务时段内”——无法自证，故前端先挡。
   if (from !== undefined && to !== undefined && from === to) {
-    return { ok: false as const, warning: '起止时刻相同是零宽窗口（等于永关）；不限制请两个都清空' }
+    return { ok: false as const, warning: t('admin.v2.riders.windowZeroWidth') }
   }
   const approval = serviceWindowApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: '配置必须携带审批单 approvalId（服务端缺位即 409）' }
+  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.windowNeedApprovalId') }
   const reason = serviceWindowReason.value.trim()
-  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '配置理由需 2~500 字' }
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.windowReasonLength') }
   return {
     ok: true as const,
     body: {
@@ -902,7 +945,7 @@ async function confirmServiceWindow(): Promise<void> {
   try {
     await setErrandRiderServiceWindow(serviceWindowTarget.value.userId, prepared.body)
     serviceWindowOpen.value = false
-    ElMessage.success(`可服务时段已更新：${serviceWindowText(serviceWindowTarget.value)}`)
+    ElMessage.success(t('admin.v2.riders.windowUpdated', { window: serviceWindowText(serviceWindowTarget.value) }))
     await list.reload()
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
@@ -921,14 +964,14 @@ function openServiceZone(row: RiderRow): void {
 
 function prepareServiceZone(): { ok: true; body: Schemas['ErrandRiderServiceZoneRequest'] } | { ok: false; warning: string } {
   if (!qualifiable(serviceZoneTarget.value.state)) {
-    return { ok: false as const, warning: '仅已审批档案可配置可服务区域，请先审批（服务端同样会 409，本页不发这种请求）' }
+    return { ok: false as const, warning: t('admin.v2.riders.zoneOnlyApproved') }
   }
   const zone = serviceZoneName.value.trim()
-  if (zone.length > 64) return { ok: false as const, warning: '区域名长度必须落在 1~64' }
+  if (zone.length > 64) return { ok: false as const, warning: t('admin.v2.riders.zoneLength') }
   const approval = serviceZoneApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: '配置必须携带审批单 approvalId（服务端缺位即 409）' }
+  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.windowNeedApprovalId') }
   const reason = serviceZoneReason.value.trim()
-  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '配置理由需 2~500 字' }
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.windowReasonLength') }
   return {
     ok: true as const,
     body: {
@@ -949,13 +992,66 @@ async function confirmServiceZone(): Promise<void> {
   try {
     await setErrandRiderServiceZone(serviceZoneTarget.value.userId, prepared.body)
     serviceZoneOpen.value = false
-    ElMessage.success(`可服务区域已更新：${serviceZoneName.value.trim() || t('admin.v2.riders.unrestricted')}`)
+    ElMessage.success(t('admin.v2.riders.zoneUpdated', { zone: serviceZoneName.value.trim() || t('admin.v2.riders.unrestricted') }))
     await list.reload()
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
   } finally {
     busy.value = false
   }
+}
+
+// ---------- S1 证件查看（审批不再盲审） ----------
+const documentsVisible = ref(false)
+const documentsTarget = ref<RiderRow | null>(null)
+const documentsLoading = ref(false)
+const documentsError = ref('')
+const documents = ref<AdminRiderDocuments | null>(null)
+
+async function loadDocuments(): Promise<void> {
+  const target = documentsTarget.value
+  if (!target) return
+  documentsLoading.value = true
+  documentsError.value = ''
+  try {
+    documents.value = await listErrandRiderDocuments(target.userId)
+  } catch (cause) {
+    documentsError.value = describeActionFailure(cause)
+  } finally {
+    documentsLoading.value = false
+  }
+}
+
+function openDocuments(row: RiderRow): void {
+  documentsTarget.value = row
+  documentsVisible.value = true
+  documents.value = null
+  void loadDocuments()
+}
+
+function reloadDocuments(): void {
+  void loadDocuments()
+}
+
+function docTypeText(type: string): string {
+  if (type === 'ID_CARD') return t('admin.v2.riders.docIdCard')
+  if (type === 'STUDENT_CARD') return t('admin.v2.riders.docStudentCard')
+  if (type === 'VEHICLE_LICENSE') return t('admin.v2.riders.docVehicleLicense')
+  return type
+}
+
+function docStateText(state: string): string {
+  if (state === 'SUBMITTED') return t('admin.v2.riders.docStateSubmitted')
+  if (state === 'WITHDRAWN') return t('admin.v2.riders.docStateWithdrawn')
+  return state
+}
+
+function docModerationText(state: string): string {
+  if (state === 'PENDING_UPLOAD') return t('admin.v2.riders.docModerationPendingUpload')
+  if (state === 'PENDING') return t('admin.v2.riders.docModerationPending')
+  if (state === 'APPROVED') return t('admin.v2.riders.docModerationApproved')
+  if (state === 'REJECTED') return t('admin.v2.riders.docModerationRejected')
+  return state
 }
 
 defineExpose({
@@ -969,6 +1065,8 @@ defineExpose({
   openServiceWindow, prepareServiceWindow, confirmServiceWindow, serviceWindowText, minuteText, MINUTE_OPTIONS,
   serviceZoneOpen, serviceZoneTarget, serviceZoneName, serviceZoneApprovalId, serviceZoneReason,
   openServiceZone, prepareServiceZone, confirmServiceZone,
+  documentsVisible, documentsTarget, documentsLoading, documentsError, documents, openDocuments, reloadDocuments,
+  docTypeText, docStateText, docModerationText,
 })
 
 onMounted(() => {

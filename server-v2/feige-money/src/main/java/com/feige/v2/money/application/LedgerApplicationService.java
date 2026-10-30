@@ -122,7 +122,7 @@ public class LedgerApplicationService {
             expectedVersions.put(key, balance.checkpointVersion());
         });
         LedgerPosting posting = LedgerPosting.build(businessEventId, tenantId, legs,
-                new LedgerPosting.Context(accounts, baselines, operatorId, now, ids::next));
+                new LedgerPosting.Context(accounts, baselines, operatorId, now, ids::next, metrics));
         LedgerRepository.AppendResult appended = ledger.append(posting, expectedVersions);
         // 增量始终从落地的分录推导：重试命中重放时，未完成的投影仍会被补齐且只补一次。
         projectWallets(appended.entries(), accounts, businessEventId, posting.currency(), now);

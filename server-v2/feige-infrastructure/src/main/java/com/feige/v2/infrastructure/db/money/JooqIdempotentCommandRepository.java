@@ -18,6 +18,7 @@ import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.money.port.IdempotentCommandRepository;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -65,6 +66,11 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
     private final Duration retention;
+    private V2Metrics metrics = V2Metrics.noop();
+
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
 
     public JooqIdempotentCommandRepository(DSLContext dsl, AesGcmCipher cipher, Duration retention) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
@@ -129,6 +135,7 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
             }
             CommandRecord replayed = map(requireKey(scopedKey), existing, actorId, now, false);
             if (replayed.completed()) {
+                metrics.idempotentReplay("money");
                 return replayed;
             }
             if (isExpired(existing, now)) {

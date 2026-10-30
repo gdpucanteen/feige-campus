@@ -133,8 +133,7 @@
       "deleteContent": "This cannot be undone. Delete this post?",
       "deleted": "Deleted",
       "deleteFailed": "Failed to delete",
-      "loadFailed": "Failed to load content"
-    ,
+      "loadFailed": "Failed to load content",
       "reportDetailPlaceholder": "詳細を追加（任意、最大500文字）",
       "reportCooldownHint": "報告を送信しました。確認中です、再送信は不要です"
     },
@@ -392,7 +391,10 @@
         "REVOKED": "Verification revoked"
       },
       "muteRemaining": "Time remaining: {remaining}",
-      "mutedForever": "Muted indefinitely"
+      "mutedForever": "Muted indefinitely",
+      "accountIdLabel": "アカウント ID（中継引き継ぎ用）",
+      "accountIdCopy": "コピー",
+      "accountIdCopied": "アカウント ID をコピーしました"
     },
     "errandOrder": {
       "riderOnboarding": "Become a rider",
@@ -410,7 +412,23 @@
       "expectedDeliveryPrefix": "Delivery ",
       "emptyPublisher": "No errand orders you published yet",
       "emptyRider": "No errand orders you accepted yet",
-      "riderGateBlocked": "Rider qualification not approved. Complete onboarding or submit materials first"
+      "riderGateBlocked": "Rider qualification not approved. Complete onboarding or submit materials first",
+      "handoffIncomingTitle": "受諾待ちの中継引き継ぎ",
+      "handoffIncomingLine": "注文 {order} · 配達員 {rider} からの引き継ぎ",
+      "handoffConfirm": "引き継ぎを承認",
+      "handoffAction": "中継引き継ぎ",
+      "handoffOfferedTo": "配達員 {rider} に提示済み。承認待ちです",
+      "handoffWithdraw": "引き継ぎを撤回",
+      "handoffTargetPlaceholder": "相手配達員のアカウント ID（UUID）",
+      "handoffOffer": "引き継ぎを提示",
+      "handoffTargetInvalid": "相手配達員の完全なアカウント ID を入力してください",
+      "handoffOffered": "引き継ぎを提示しました。承認待ちです",
+      "handoffOfferFailed": "引き継ぎの提示に失敗しました。後でもう一度お試しください",
+      "handoffWithdrawn": "引き継ぎを撤回しました",
+      "handoffWithdrawFailed": "引き継ぎの撤回に失敗しました。後でもう一度お試しください",
+      "handoffConfirmed": "引き継ぎを承認しました",
+      "handoffConfirmFailed": "引き継ぎの承認に失敗しました。後でもう一度お試しください",
+      "handoffLoadFailed": "引き継ぎ状態の読み込みに失敗しました"
     },
     "riderOnboarding": {
       "sectionQualification": "Rider qualification",
@@ -509,8 +527,7 @@
       "onSaleTab": "On sale",
       "offSaleTab": "Removed",
       "catalogLoadFailed": "Failed to load catalog, using defaults",
-      "deletedEmptyHint": "Removed listings can be relisted or deleted here"
-    ,
+      "deletedEmptyHint": "Removed listings can be relisted or deleted here",
       "reportNotWired": "商品の報告機能はまもなく利用可能になります"
     },
     "errandPublish": {
@@ -675,7 +692,23 @@
     },
     "campus": {
       "requiresVerification": "Student verification required",
-      "staleNotice": "Failed to load the new version; showing the latest valid version"
+      "staleNotice": "Failed to load the new version; showing the latest valid version",
+      "signup": "参加申込",
+      "cancelSignup": "申込をキャンセル",
+      "signupStateSignedUp": "申込済み",
+      "signupStateWaitlisted": "キャンセル待ち",
+      "signupStateCheckedIn": "チェックイン済み",
+      "signupStateCancelled": "キャンセル済み",
+      "unlimitedSlots": "定員なし",
+      "signupSucceeded": "参加申込が完了しました",
+      "waitlistSucceeded": "満員のためキャンセル待ちに登録しました",
+      "cancelSignupSucceeded": "参加申込をキャンセルしました",
+      "signupFailed": "参加申込に失敗しました。後でもう一度お試しください",
+      "cancelSignupFailed": "参加申込のキャンセルに失敗しました。後でもう一度お試しください",
+      "coursesTab": "授業",
+      "credit": "単位 {credit}",
+      "emptyCourses": "授業はまだありません",
+      "emptyCoursesCopy": "教務が取り込むとここに表示され、評価とレビューを確認できます"
     },
     "dmList": {
       "title": "Messages",
@@ -715,7 +748,11 @@
     "membership": {
       "noMembershipTitle": "No active membership",
       "noMembershipMeta": "Membership offers higher listing quotas and benefits; listings are not silently removed at expiry.",
-      "expiryPreviewTitle": "Expiry impact preview"
+      "expiryPreviewTitle": "Expiry impact preview",
+      "creditTitle": "中古取引クレジット",
+      "creditValue": "{score} 点",
+      "creditInsufficient": "取引データがまだ十分ではありません",
+      "creditUpdated": "{time} 更新"
     },
     "follows": {
       "followed": "Following"
@@ -2186,8 +2223,7 @@
       "title": "収益ダッシュボード（完了済み決済分）",
       "today": "今日：{count} 件 · ¥{yuan}",
       "week": "過去 7 日：{count} 件 · ¥{yuan}",
-      "month": "過去 30 日：{count} 件 · ¥{yuan}"
-    ,
+      "month": "過去 30 日：{count} 件 · ¥{yuan}",
       "pageTitle": "ライダー収益",
       "availableBalance": "引出可能残高",
       "cumulative": "累計収益",
@@ -2267,6 +2303,28 @@
       },
       "reviewNoteLabel": "却下理由",
       "paidAt": "{time} に振込"
+    },
+    "course": {
+      "noAverage": "評価はまだありません",
+      "average": "平均 {average}",
+      "ratingCount": "{count} 件の評価",
+      "credit": "単位 {credit}",
+      "submitTitle": "授業レビューを書く",
+      "commentPlaceholder": "この授業について（任意、最大1000文字）",
+      "submit": "レビューを送信",
+      "ratedHint": "この授業は評価済みです。変更するには自分のレビューを削除してください",
+      "ratingsTitle": "レビュー",
+      "maskedComment": "（このレビュー本文は非表示です）",
+      "noComment": "（本文なし）",
+      "delete": "削除",
+      "deleteConfirm": "自分のレビューを削除しますか？",
+      "submitSucceeded": "レビューを送信しました",
+      "submitFailed": "送信に失敗しました。後でもう一度お試しください",
+      "deleteSucceeded": "レビューを削除しました",
+      "deleteFailed": "削除に失敗しました。後でもう一度お試しください",
+      "emptyRatings": "レビューはまだありません",
+      "needScore": "先に評価を選んでください",
+      "loadFailed": "授業の読み込みに失敗しました"
     }
   }
 }

@@ -395,11 +395,11 @@ function defaultDraftForm(): DraftForm {
   })
   return {
     items: [
-      item('home', '首页', 'home', '/v2/pages/feed/index'),
-      item('dm', '消息', 'dm', '/v2/pages/dm-list/index'),
+      item('home', '首页', 'home', '/v2/pages/feed/index'), // bug4-ignore: 导航项数据默认值（小程序内容，不是后台 UI 文案）
+      item('dm', '消息', 'dm', '/v2/pages/dm-list/index'), // bug4-ignore: 导航项数据默认值（小程序内容，不是后台 UI 文案）
       item('create', '', 'create', '/v2/pages/publish/index', true),
-      item('notifications', '通知', 'notifications', '/v2/pages-trade/notifications/index', false, 'unread'),
-      item('profile', '我的', 'profile', '/v2/pages/profile/index'),
+      item('notifications', '通知', 'notifications', '/v2/pages-trade/notifications/index', false, 'unread'), // bug4-ignore: 导航项数据默认值（小程序内容，不是后台 UI 文案）
+      item('profile', '我的', 'profile', '/v2/pages/profile/index'), // bug4-ignore: 导航项数据默认值（小程序内容，不是后台 UI 文案）
     ],
     backgroundColor: '#ffffff',
     color: '#999999',

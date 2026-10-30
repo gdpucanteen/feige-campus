@@ -33,11 +33,17 @@ public final class RedisChatFanoutSubscriber implements MessageListener {
 
     private final InMemoryRealtimeDelivery local;
     private final java.util.function.Consumer<RealtimeDeliveryPort.Receipt> deliveredListener;
+    private com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
 
     public RedisChatFanoutSubscriber(InMemoryRealtimeDelivery local,
                                      java.util.function.Consumer<RealtimeDeliveryPort.Receipt> deliveredListener) {
         this.local = Objects.requireNonNull(local, "local");
         this.deliveredListener = deliveredListener;
+    }
+
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     @Override
@@ -63,6 +69,9 @@ public final class RedisChatFanoutSubscriber implements MessageListener {
             return;
         }
         RealtimeDeliveryPort.Result result = local.deliver(receipt);
+        if (result.outcome() == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL) {
+            metrics.wsRelayCrossInstance("delivered");
+        }
         if (result.outcome() == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL && deliveredListener != null) {
             try {
                 deliveredListener.accept(receipt);

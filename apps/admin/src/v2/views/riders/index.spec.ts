@@ -27,6 +27,8 @@ const mockAdminApi = {
   // P3-29：可服务时段 / 可服务区域（active_from/active_to 零写入口；allowed_zone 零写入口 + 零判定读者）
   setErrandRiderServiceWindow: vi.fn(),
   setErrandRiderServiceZone: vi.fn(),
+  // S1：证件查看（短时效签名 URL；查看即审计）
+  listErrandRiderDocuments: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -500,6 +502,31 @@ describe('骑手列表页（V2）', () => {
       approvalId: APPROVAL,
       reason: '取消区域限制',
     })
+    wrapper.unmount()
+  })
+
+  it('证件：按骑手拉短时效签名地址；没有 url 的证件如实显示“暂无地址”', async () => {
+    mockAdminApi.listErrandRiderDocuments.mockResolvedValue({
+      riderId: ID,
+      documents: [
+        { docType: 'ID_CARD', mediaId: 'm-1', state: 'SUBMITTED', url: 'https://signed.example/id',
+          expiresAt: '2026-10-30T00:10:00Z', moderationState: 'PENDING',
+          uploadedAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' },
+        { docType: 'STUDENT_CARD', mediaId: 'm-2', state: 'WITHDRAWN',
+          uploadedAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-02T00:00:00Z' },
+      ],
+    })
+    const wrapper = await mountPage()
+    wrapper.vm.openDocuments(rider())
+    await flushPromises()
+
+    expect(mockAdminApi.listErrandRiderDocuments).toHaveBeenCalledWith(ID)
+    expect(wrapper.vm.documentsVisible).toBe(true)
+    expect(wrapper.vm.documents?.documents).toHaveLength(2)
+    expect(wrapper.vm.docTypeText('ID_CARD')).toBe('身份证')
+    expect(wrapper.vm.docStateText('WITHDRAWN')).toBe('已撤回')
+    expect(wrapper.vm.docModerationText('PENDING')).toBe('待审核')
+    expect(wrapper.text()).toContain('暂无地址')
     wrapper.unmount()
   })
 })

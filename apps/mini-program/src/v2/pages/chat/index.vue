@@ -277,6 +277,7 @@ import { getListing } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
 import { errorTextOf, uuidV7, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
@@ -974,6 +975,7 @@ async function load(): Promise<void> {
       try {
         const user = await me()
         selfUserId.value = user.userId
+        applyRestrictionFromProfile(user)
       } catch {
         selfUserId.value = ''
       }

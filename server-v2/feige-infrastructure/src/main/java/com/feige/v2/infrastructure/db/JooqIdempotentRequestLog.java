@@ -14,6 +14,7 @@ import java.util.Optional;
 import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.observability.V2Metrics;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
@@ -38,6 +39,11 @@ public final class JooqIdempotentRequestLog implements IdempotentRequestLog {
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
     private final java.time.Duration retention;
+    private V2Metrics metrics = V2Metrics.noop();
+
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
 
     public JooqIdempotentRequestLog(DSLContext dsl, AesGcmCipher cipher, java.time.Duration retention) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
@@ -116,6 +122,7 @@ public final class JooqIdempotentRequestLog implements IdempotentRequestLog {
             if (!DuplicateKeys.isDuplicateKey(ex)) {
                 throw ex;
             }
+            metrics.idempotentReplay("identity");
             return false;
         }
     }

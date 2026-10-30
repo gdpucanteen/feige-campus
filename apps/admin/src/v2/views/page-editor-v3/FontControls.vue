@@ -20,6 +20,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 /**
  * 字体类枚举的分段控件（fontWeight / textAlign）。
  *
@@ -36,23 +37,20 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
-const WEIGHT_LABELS: Record<string, string> = {
-  normal: '正常',
-  bold: '加粗',
-  '400': '正常',
-  '500': '中等',
-  '700': '加粗',
-}
-
-const ALIGN_LABELS: Record<string, string> = {
-  left: '左对齐',
-  center: '居中',
-  right: '右对齐',
-  justify: '两端对齐',
-}
+const { t } = useI18n()
 
 function labelOf(opt: string): string {
-  return props.variant === 'weight' ? (WEIGHT_LABELS[opt] ?? opt) : (ALIGN_LABELS[opt] ?? opt)
+  if (props.variant === 'weight') {
+    if (opt === 'bold' || opt === '700') return t('admin.v2.pageEditor.font.bold')
+    if (opt === '500') return t('admin.v2.pageEditor.font.medium')
+    if (opt === 'normal' || opt === '400') return t('admin.v2.pageEditor.font.normal')
+    return opt
+  }
+  if (opt === 'left') return t('admin.v2.pageEditor.font.alignLeft')
+  if (opt === 'center') return t('admin.v2.pageEditor.font.alignCenter')
+  if (opt === 'right') return t('admin.v2.pageEditor.font.alignRight')
+  if (opt === 'justify') return t('admin.v2.pageEditor.font.alignJustify')
+  return opt
 }
 
 function choose(opt: string): void {

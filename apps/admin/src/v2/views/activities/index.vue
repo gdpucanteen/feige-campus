@@ -50,6 +50,11 @@
           <el-table-column :label="t('admin.v2.activities.colLocation')" min-width="120">
             <template #default="{ row }">{{ optional(asRow(row).location) }}</template>
           </el-table-column>
+          <el-table-column :label="t('admin.v2.activities.colAction')" width="120">
+            <template #default="{ row }">
+              <el-button size="small" @click="openSignups(asRow(row))">{{ t('admin.v2.activities.actionSignups') }}</el-button>
+            </template>
+          </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-activities__more">
@@ -85,6 +90,49 @@
         <el-button type="primary" :disabled="list.busy.value" @click="submitCreate">{{ t('admin.v2.activities.create') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- V94 报名名单 + 现场签到：名单含取消/候补行，现场要能回答“这个人为什么不在座位上”。 -->
+    <el-drawer v-model="signupDrawerVisible" size="640px"
+               :title="t('admin.v2.activities.signupTitle', { title: signupActivityTitle || signupActivityId })">
+      <div v-if="signups.phase.value === 'loading' && signups.loaded.value.length === 0" class="v2-activities__phase">
+        {{ t('admin.v2.common.loading') }}
+      </div>
+      <div v-else-if="signups.phase.value === 'error'" class="v2-activities__phase v2-activities__phase--error">
+        <p>{{ signups.errorText.value }}</p>
+        <el-button @click="signups.reload()">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
+      <el-empty v-else-if="signups.phase.value === 'empty'" :description="t('admin.v2.activities.signupEmpty')" />
+      <template v-else>
+        <el-table :data="signups.rows.value" size="small">
+          <el-table-column :label="t('admin.v2.activities.colAccount')" prop="accountId" min-width="220" />
+          <el-table-column :label="t('admin.v2.activities.colSignupState')" width="100">
+            <template #default="{ row }">
+              <el-tag :type="row.state === 'CHECKED_IN' ? 'success' : row.state === 'CANCELLED' ? 'info' : 'warning'">
+                {{ signupStateText(row.state) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.activities.colSignedUpAt')" width="180">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.activities.colCheckedInAt')" width="180">
+            <template #default="{ row }">{{ row.checkedInAt ? formatRfc3339(row.checkedInAt) : '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.activities.colAction')" width="90">
+            <template #default="{ row }">
+              <el-button v-if="row.state === 'SIGNED_UP'" size="small" type="primary" @click="checkIn(row)">
+                {{ t('admin.v2.activities.actionCheckIn') }}
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-if="signups.hasMore.value" class="v2-activities__more">
+          <el-button :loading="signups.loadingMore.value" @click="signups.loadMore()">
+            {{ t('admin.v2.common.loadMore') }}
+          </el-button>
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -100,7 +148,7 @@
 import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { createActivity, listActivities } from '../../api/admin'
+import { createActivity, listActivities, listAdminActivitySignups, checkInActivitySignup, type AdminActivitySignup } from '../../api/admin'
 import { ACTIVITY_STATE_DOMAIN, formatMoneyMinor, formatRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
@@ -134,6 +182,42 @@ function optional(value: unknown): string {
 function ticketText(row: ActivityRow): string {
   if (row.ticketAmountMinor === undefined) return t('admin.v2.activities.notIssued')
   return row.ticketAmountMinor === 0 ? t('admin.v2.activities.free') : formatMoneyMinor(row.ticketAmountMinor, row.currency)
+}
+
+// ---------- V94 报名名单 / 现场签到（名单含取消与候补行） ----------
+const signupDrawerVisible = ref(false)
+const signupActivityId = ref('')
+const signupActivityTitle = ref('')
+const signups = useCursorList<AdminActivitySignup, { activityId: string }>({
+  fetchPage: (query) => listAdminActivitySignups(query.activityId,
+    { cursor: query.cursor, limit: query.limit }),
+  filter: () => ({ activityId: signupActivityId.value }),
+})
+
+function openSignups(row: ActivityRow): void {
+  signupActivityId.value = row.id
+  signupActivityTitle.value = row.title ?? ''
+  signupDrawerVisible.value = true
+  void signups.reload()
+}
+
+function signupStateText(state: string): string {
+  if (state === 'SIGNED_UP') return t('admin.v2.activities.signupStateSignedUp')
+  if (state === 'WAITLISTED') return t('admin.v2.activities.signupStateWaitlisted')
+  if (state === 'CHECKED_IN') return t('admin.v2.activities.signupStateCheckedIn')
+  if (state === 'CANCELLED') return t('admin.v2.activities.signupStateCancelled')
+  return state
+}
+
+async function checkIn(row: AdminActivitySignup): Promise<void> {
+  if (signups.phase.value === 'submitting') return
+  const result = await signups.runAction(() => checkInActivitySignup(row.id))
+  if (!result.ok) {
+    ElMessage.warning(describeActionFailure(result.cause))
+    return
+  }
+  ElMessage.success(t('admin.v2.activities.checkedIn'))
+  await signups.reload()
 }
 
 const createVisible = ref(false)
@@ -192,7 +276,8 @@ async function submitCreate(): Promise<void> {
   await list.reload()
 }
 
-defineExpose({ list, stateFilter, optional, ticketText, openCreate, submitCreate, createVisible, createError, createForm })
+defineExpose({ list, stateFilter, optional, ticketText, openCreate, submitCreate, createVisible, createError,
+  createForm, signups, signupDrawerVisible, openSignups, signupStateText, checkIn })
 
 onMounted(() => {
   void list.reload()

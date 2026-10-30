@@ -114,7 +114,7 @@ class RegisterAtomicityVerticalSliceIT {
                 new OutboxRepositoryJooq(dsl, new JacksonEventCodec(cipher), 5),
                 new JacksonEventCodec(cipher), time);
 
-        new JooqSchoolRepository(dsl).insert(
+        new JooqSchoolRepository(dsl, cipher).insert(
                 com.feige.v2.identity.domain.School.open(SCHOOL, PublicId.random(), "原子示范大学", null,
                         Instant.now()));
         new JooqSchoolAccessPolicyRepository(dsl).insert(
@@ -126,7 +126,7 @@ class RegisterAtomicityVerticalSliceIT {
                         "0123456789abcdef0123456789abcdef".getBytes())),
                 new JooqDeviceSessionRepository(dsl),
                 new JooqStudentVerificationRepository(dsl, cipher),
-                new JooqSchoolRepository(dsl),
+                new JooqSchoolRepository(dsl, cipher),
                 new JooqSchoolAccessPolicyRepository(dsl),
                 new JooqTenantMembershipRepository(dsl),
                 bcrypt, bcrypt, jwt, jwt, index,

@@ -120,6 +120,14 @@ public final class WechatPayGateway implements PaymentGatewayPort {
     private final Duration readTimeout;
     private final int maxRetries;
     private final SplittableRandom random = new SplittableRandom();
+    /**
+     * 传输层熔断器：只统计"请求没拿到响应"（连接失败/读超时/中断），不把业务 4xx/5xx
+     * 当作熔断信号——那两类都已经有各自的返回处理。OPEN 期间请求不会发出，按
+     * {@code channelMayHaveAccepted=false} 快速失败，调用方可安全地稍后重试。
+     */
+    private final io.github.resilience4j.circuitbreaker.CircuitBreaker circuitBreaker;
+    private com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
 
     public WechatPayGateway(WechatPayV3Crypto crypto, HttpTransport transport, TimeProvider time,
                             String appId, String notifyUrl, String refundNotifyUrl, String baseUrl,
@@ -144,6 +152,25 @@ public final class WechatPayGateway implements PaymentGatewayPort {
         this.connectTimeout = connectTimeout;
         this.readTimeout = readTimeout;
         this.maxRetries = maxRetries;
+        this.circuitBreaker = io.github.resilience4j.circuitbreaker.CircuitBreaker.of("wechat-pay",
+                io.github.resilience4j.circuitbreaker.CircuitBreakerConfig.custom()
+                        .slidingWindowSize(20)
+                        .minimumNumberOfCalls(10)
+                        .failureRateThreshold(50f)
+                        .waitDurationInOpenState(Duration.ofSeconds(30))
+                        .permittedNumberOfCallsInHalfOpenState(2)
+                        .build());
+        this.circuitBreaker.getEventPublisher().onStateTransition(event ->
+                metrics.externalCallCircuitOpen("wechat",
+                        event.getStateTransition().getToState()
+                                == io.github.resilience4j.circuitbreaker.CircuitBreaker.State.OPEN));
+    }
+
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+        metrics.externalCallCircuitOpen("wechat",
+                circuitBreaker.getState()
+                        == io.github.resilience4j.circuitbreaker.CircuitBreaker.State.OPEN);
     }
 
     /** 生产装配用：JDK HttpClient 接缝。测试绝不调用（注入假传输）。 */
@@ -611,8 +638,34 @@ public final class WechatPayGateway implements PaymentGatewayPort {
                 + crypto.certificateSerialNumber() + "\"");
         headers.put("Content-Type", "application/json");
         headers.put("User-Agent", "feige-campus-v2");
-        return transport.send(new HttpTransport.Request(method, absoluteUrl, headers, body,
+        return send(new HttpTransport.Request(method, absoluteUrl, headers, body,
                 connectTimeout, readTimeout));
+    }
+
+    /**
+     * 统一出口：计时 + 熔断。熔断只在传输层失败时累计（连接失败/读超时/中断）；
+     * OPEN 时请求根本没有发出，因此以 {@code channelMayHaveAccepted=false} 快速失败，
+     * 允许调用方稍后重试而无需先查询渠道。
+     */
+    private HttpTransport.Response send(HttpTransport.Request request) throws IOException, InterruptedException {
+        long startedNanos = System.nanoTime();
+        try {
+            HttpTransport.Response response = circuitBreaker.executeCallable(() -> transport.send(request));
+            metrics.externalCall("wechat", "success", Duration.ofNanos(System.nanoTime() - startedNanos));
+            return response;
+        } catch (io.github.resilience4j.circuitbreaker.CallNotPermittedException ex) {
+            metrics.externalCall("wechat", "circuit_open", Duration.ofNanos(System.nanoTime() - startedNanos));
+            throw new GatewayUnavailableException("微信支付通道熔断中，请求未提交", null, false);
+        } catch (IOException | InterruptedException ex) {
+            metrics.externalCall("wechat", "error", Duration.ofNanos(System.nanoTime() - startedNanos));
+            throw ex;
+        } catch (Exception ex) {
+            metrics.externalCall("wechat", "error", Duration.ofNanos(System.nanoTime() - startedNanos));
+            if (ex instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new GatewayUnavailableException("渠道请求异常（结果未知，禁止直接重发）", ex, true);
+        }
     }
 
     private static Integer requireColumn(Map<String, Integer> header, String name) {
@@ -694,7 +747,7 @@ public final class WechatPayGateway implements PaymentGatewayPort {
                 + crypto.certificateSerialNumber() + "\"");
         headers.put("Content-Type", "application/json");
         headers.put("User-Agent", "feige-campus-v2");
-        return transport.send(new HttpTransport.Request(method, baseUrl + pathWithQuery, headers, body,
+        return send(new HttpTransport.Request(method, baseUrl + pathWithQuery, headers, body,
                 connectTimeout, readTimeout));
     }
 

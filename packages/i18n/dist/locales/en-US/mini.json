@@ -391,7 +391,10 @@
                 "REVOKED": "Verification revoked"
             },
             "muteRemaining": "Time remaining: {remaining}",
-            "mutedForever": "Muted indefinitely"
+            "mutedForever": "Muted indefinitely",
+            "accountIdLabel": "Account ID (for handoffs)",
+            "accountIdCopy": "Copy",
+            "accountIdCopied": "Account ID copied"
         },
         "errandOrder": {
             "riderOnboarding": "Become a rider",
@@ -409,7 +412,23 @@
             "expectedDeliveryPrefix": "Delivery ",
             "emptyPublisher": "No errand orders you published yet",
             "emptyRider": "No errand orders you accepted yet",
-            "riderGateBlocked": "Rider qualification not approved. Complete onboarding or submit materials first"
+            "riderGateBlocked": "Rider qualification not approved. Complete onboarding or submit materials first",
+            "handoffIncomingTitle": "Incoming handoffs",
+            "handoffIncomingLine": "Order {order} · handoff from rider {rider}",
+            "handoffConfirm": "Accept handoff",
+            "handoffAction": "Hand off",
+            "handoffOfferedTo": "Offered to rider {rider}; waiting for confirmation",
+            "handoffWithdraw": "Withdraw handoff",
+            "handoffTargetPlaceholder": "Target rider account ID (UUID)",
+            "handoffOffer": "Offer handoff",
+            "handoffTargetInvalid": "Enter the target rider's full account ID",
+            "handoffOffered": "Handoff offered; waiting for confirmation",
+            "handoffOfferFailed": "Failed to offer the handoff; try again later",
+            "handoffWithdrawn": "Handoff withdrawn",
+            "handoffWithdrawFailed": "Failed to withdraw the handoff; try again later",
+            "handoffConfirmed": "Handoff accepted",
+            "handoffConfirmFailed": "Failed to accept the handoff; try again later",
+            "handoffLoadFailed": "Failed to load the handoff state"
         },
         "riderOnboarding": {
             "sectionQualification": "Rider qualification",
@@ -673,7 +692,23 @@
         },
         "campus": {
             "requiresVerification": "Student verification required",
-            "staleNotice": "Failed to load the new version; showing the latest valid version"
+            "staleNotice": "Failed to load the new version; showing the latest valid version",
+            "signup": "Sign up",
+            "cancelSignup": "Cancel sign-up",
+            "signupStateSignedUp": "Signed up",
+            "signupStateWaitlisted": "Waitlisted",
+            "signupStateCheckedIn": "Checked in",
+            "signupStateCancelled": "Cancelled",
+            "unlimitedSlots": "Unlimited",
+            "signupSucceeded": "Signed up",
+            "waitlistSucceeded": "Event is full; you joined the waitlist",
+            "cancelSignupSucceeded": "Sign-up cancelled",
+            "signupFailed": "Sign-up failed; try again later",
+            "cancelSignupFailed": "Failed to cancel the sign-up; try again later",
+            "coursesTab": "Courses",
+            "credit": "{credit} credits",
+            "emptyCourses": "No courses yet",
+            "emptyCoursesCopy": "Courses appear here after the academic office imports them; view ratings and reviews"
         },
         "dmList": {
             "title": "Messages",
@@ -713,7 +748,11 @@
         "membership": {
             "noMembershipTitle": "No active membership",
             "noMembershipMeta": "Membership offers higher listing quotas and benefits; listings are not silently removed at expiry.",
-            "expiryPreviewTitle": "Expiry impact preview"
+            "expiryPreviewTitle": "Expiry impact preview",
+            "creditTitle": "Secondhand credit score",
+            "creditValue": "{score} pts",
+            "creditInsufficient": "Not enough trade data yet",
+            "creditUpdated": "Updated {time}"
         },
         "follows": {
             "followed": "Following"
@@ -2264,6 +2303,28 @@
             },
             "reviewNoteLabel": "Rejection reason",
             "paidAt": "Paid on {time}"
+        },
+        "course": {
+            "noAverage": "No ratings yet",
+            "average": "Average {average}",
+            "ratingCount": "{count} reviews",
+            "credit": "{credit} credits",
+            "submitTitle": "Write a review",
+            "commentPlaceholder": "Tell others about this course (optional, up to 1000 characters)",
+            "submit": "Submit review",
+            "ratedHint": "You have reviewed this course; delete your review first to change the score",
+            "ratingsTitle": "Reviews",
+            "maskedComment": "(This review is not visible)",
+            "noComment": "(No written review)",
+            "delete": "Delete",
+            "deleteConfirm": "Delete your review?",
+            "submitSucceeded": "Review submitted",
+            "submitFailed": "Failed to submit; try again later",
+            "deleteSucceeded": "Review deleted",
+            "deleteFailed": "Failed to delete; try again later",
+            "emptyRatings": "No reviews yet",
+            "needScore": "Pick a score first",
+            "loadFailed": "Failed to load the course"
         }
     }
 }

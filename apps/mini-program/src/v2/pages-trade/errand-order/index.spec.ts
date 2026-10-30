@@ -36,14 +36,19 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
       errandOrder: (id: string) => `/api/v2/errand/orders/${id}`,
     },
     acceptErrandOrder: vi.fn(),
+    cancelErrandHandoff: vi.fn(),
     cancelErrandOrder: vi.fn(),
+    confirmErrandHandoff: vi.fn(),
     deliverErrandOrder: vi.fn(),
+    getErrandHandoff: vi.fn(),
     getErrandOrder: vi.fn(),
     getErrandOrderContact: vi.fn(),
     getErrandOrderEvidence: vi.fn(),
     getMyRiderEligibility: vi.fn(),
     listErrandOrders: vi.fn(),
+    listIncomingErrandHandoffs: vi.fn(),
     listOpenErrandOrders: vi.fn(),
+    offerErrandHandoff: vi.fn(),
     openErrandDispute: vi.fn(),
     payErrandOrder: vi.fn(),
     pickupErrandOrder: vi.fn(),
@@ -193,6 +198,13 @@ type ErrandVm = {
   handleCancel: (order: Record<string, unknown>) => Promise<void>
   handleChooseProof: (order: Record<string, unknown>) => void
   uploadProofs: (order: Record<string, unknown>, filePaths: string[]) => Promise<void>
+  incomingHandoffs: Record<string, unknown>[]
+  handoffTargets: Record<string, string>
+  handoffByOrder: Record<string, Record<string, unknown> | null>
+  toggleHandoffPanel: (order: Record<string, unknown>) => Promise<void>
+  offerHandoff: (order: Record<string, unknown>) => Promise<void>
+  withdrawHandoff: (order: Record<string, unknown>) => Promise<void>
+  confirmIncomingHandoff: (handoff: Record<string, unknown>) => Promise<void>
 }
 
 beforeEach(() => {
@@ -202,6 +214,7 @@ beforeEach(() => {
   taro.showModal.mockResolvedValue({ confirm: true })
   taro.getLocation.mockResolvedValue({ latitude: 30.5, longitude: 114.4, accuracy: 20 })
   trade.listErrandOrders.mockResolvedValue(page([]))
+  trade.listIncomingErrandHandoffs.mockResolvedValue([])
   trade.reportErrandLocation.mockResolvedValue({ status: 'ACTIVE', serverNow: '2026-09-19T08:00:01Z' })
   // V4 二批面板默认口径：联系窗口默认 hidden、证据清单默认空，命中这些用例再覆写
   trade.getErrandOrderContact.mockResolvedValue(contactView())
@@ -320,6 +333,74 @@ describe('v2 跑腿订单页 · 列表模式', () => {
     expect(vm.riderGate).toBe('ok')
     expect(vm.visibleOrders).toHaveLength(1)
     expect(trade.listErrandOrders).toHaveBeenLastCalledWith(expect.objectContaining({ role: 'RIDER', limit: 20 }))
+    wrapper.unmount()
+  })
+
+  it('交接收件箱：展示"给我的转单"，确认后调服务端并把该条移出收件箱', async () => {
+    const handoff = {
+      id: 'ho-1', orderId: 'eo-h1', fromRider: 'rider-from', toRider: 'rider-to',
+      stage: 'ACCEPTED', status: 'OFFERED', fromConfirmedAt: '2026-09-19T08:00:00Z',
+      createdAt: '2026-09-19T08:00:00Z',
+    }
+    trade.listIncomingErrandHandoffs.mockResolvedValue([handoff])
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-r1', state: 'ACCEPTED' })]))
+    trade.confirmErrandHandoff.mockResolvedValue({ ...handoff, status: 'CONFIRMED' })
+
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await vm.switchTab('RIDER')
+    await flushPromises()
+
+    expect(vm.incomingHandoffs).toHaveLength(1)
+    expect(wrapper.text()).toContain('待承接的中转交接')
+
+    await vm.confirmIncomingHandoff(handoff)
+    await flushPromises()
+
+    expect(trade.confirmErrandHandoff).toHaveBeenCalledWith('eo-h1')
+    expect(vm.incomingHandoffs).toHaveLength(0)
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '已承接该订单', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('中转交接：非法目标不发请求；合法 UUID 发起后显示"等待确认"，可撤回', async () => {
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-r2', state: 'ACCEPTED' })]))
+    trade.getErrandHandoff.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '该订单没有进行中的交接', 404))
+    const offered = {
+      id: 'ho-2', orderId: 'eo-r2', fromRider: 'me', toRider: '018f0000-0000-7000-8000-0000000000b2',
+      stage: 'ACCEPTED', status: 'OFFERED', fromConfirmedAt: '2026-09-19T08:00:00Z',
+      createdAt: '2026-09-19T08:00:00Z',
+    }
+    trade.offerErrandHandoff.mockResolvedValue(offered)
+    trade.cancelErrandHandoff.mockResolvedValue({ ...offered, status: 'CANCELLED' })
+
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await vm.switchTab('RIDER')
+    await flushPromises()
+    const target = vm.visibleOrders[0]
+
+    await vm.toggleHandoffPanel(target)
+    await flushPromises()
+    expect(vm.handoffByOrder['eo-r2']).toBeNull()
+
+    vm.handoffTargets['eo-r2'] = 'not-a-uuid'
+    await vm.offerHandoff(target)
+    expect(trade.offerErrandHandoff).not.toHaveBeenCalled()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '请输入对方骑手完整的账号 ID', icon: 'none' })
+
+    vm.handoffTargets['eo-r2'] = '018f0000-0000-7000-8000-0000000000b2'
+    await vm.offerHandoff(target)
+    await flushPromises()
+    expect(trade.offerErrandHandoff).toHaveBeenCalledWith('eo-r2', '018f0000-0000-7000-8000-0000000000b2')
+    expect(vm.handoffByOrder['eo-r2']?.status).toBe('OFFERED')
+
+    await vm.withdrawHandoff(target)
+    await flushPromises()
+    expect(trade.cancelErrandHandoff).toHaveBeenCalledWith('eo-r2')
+    expect(vm.handoffByOrder['eo-r2']?.status).toBe('CANCELLED')
     wrapper.unmount()
   })
 })

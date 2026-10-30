@@ -34,4 +34,10 @@ public interface EventBacklogProbe {
      * 从"现在有多少待办"变成"累计开过多少任务"；而 FAILED/BLOCKED 不会自愈，必须留在读数里。
      */
     Map<String, Long> durableJobsByTypeAndState();
+
+    /** {@code compensation_case} 未关闭（OPEN/IN_REVIEW）条数，按 kind 分组；人工处置队列的长度。 */
+    Map<String, Long> compensationCasesOpenByKind();
+
+    /** {@code payment_callback_inbox} 未决（process_state=RECEIVED）条数，按 channel 分组。 */
+    Map<String, Long> paymentCallbacksUnresolvedByChannel();
 }

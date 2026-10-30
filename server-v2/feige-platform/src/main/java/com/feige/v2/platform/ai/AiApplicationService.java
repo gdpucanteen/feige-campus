@@ -72,6 +72,12 @@ public final class AiApplicationService {
     private final DomainEventPublisher events;
     private final TimeProvider time;
     private final AiChargePolicy chargePolicy;
+    private com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
 
     public AiApplicationService(AiRecordStore store,
                                 AiGatewayPort gateway,
@@ -181,6 +187,7 @@ public final class AiApplicationService {
         if (!store.updateUsage(charged, existing.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI 回合扣费确认并发冲突，请用同一幂等键重试");
         }
+        metrics.aiUsageCharged("CHARGED");
 
         AiGatewayPort.Turn turn;
         try {
@@ -455,6 +462,7 @@ public final class AiApplicationService {
                 if (!store.updateUsage(charged, current.version())) {
                     continue;
                 }
+                metrics.aiUsageCharged("CHARGED");
                 current = charged;
             }
 
@@ -653,6 +661,7 @@ public final class AiApplicationService {
         if (!store.updateUsage(refunded, pending.version())) {
             return store.usage(usageId).orElse(refunded);
         }
+        metrics.aiUsageCharged("REFUNDED");
         events.publish(DomainEventEnvelope.of(EventKind.AI_USAGE_REFUNDED,
                 stableEventId(EventKind.AI_USAGE_REFUNDED, refunded.id()),
                 refunded.id().value(), refunded.tenantId(), time.now(), null,

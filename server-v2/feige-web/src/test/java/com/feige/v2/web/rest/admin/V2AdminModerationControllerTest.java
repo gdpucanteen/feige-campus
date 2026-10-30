@@ -166,6 +166,38 @@ class V2AdminModerationControllerTest {
     }
 
     @Test
+    @DisplayName("GET /admin/contents/{id}/author-identity：返回真实昵称+掩码学号，并落 CONTENT_AUTHOR_REVEAL 审计")
+    void revealsContentAuthorIdentityWithAudit() throws Exception {
+        var governance = new com.feige.v2.content.application.ContentApplicationService.GovernanceContent(
+                CONTENT_ID, EXPOSED_AUTHOR, 101L);
+        when(contents.governanceContent(any(), eq(CONTENT_ID))).thenReturn(governance);
+        when(identity.adminAccountDetail(any(), eq(EXPOSED_AUTHOR)))
+                .thenReturn(new IdentityApplicationService.AccountDetail(EXPOSED_AUTHOR, 101L, "王小明",
+                        false, null, null, null,
+                        Instant.parse("2026-03-01T00:00:00Z"), Instant.parse("2026-03-02T00:00:00Z"), false));
+        var verification = mock(com.feige.v2.identity.domain.StudentVerification.class);
+        when(verification.maskedStudentNumber()).thenReturn("2023****1234");
+        when(profiles.adminLatestFor(any(), eq(EXPOSED_AUTHOR), eq(101L))).thenReturn(java.util.Optional.of(verification));
+
+        mvc.perform(get("/api/v2/admin/contents/{id}/author-identity", CONTENT_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contentId").value(CONTENT_ID.value()))
+                .andExpect(jsonPath("$.authorId").value(EXPOSED_AUTHOR.value()))
+                .andExpect(jsonPath("$.displayName").value("王小明"))
+                .andExpect(jsonPath("$.studentNumberMasked").value("2023****1234"))
+                .andExpect(jsonPath("$.auditLogId").isNotEmpty());
+
+        assertThat(audit.appended)
+                .as("PII 读取必须留一条 CONTENT_AUTHOR_REVEAL 操作审计")
+                .anySatisfy(entry -> {
+                    assertThat(entry.action()).isEqualTo("CONTENT_AUTHOR_REVEAL");
+                    assertThat(entry.targetId()).isEqualTo(EXPOSED_AUTHOR);
+                    assertThat(entry.afterSummary()).isEqualTo("contentId=" + CONTENT_ID.value());
+                });
+    }
+
+    @Test
     @DisplayName("GET /admin/contents/{id}：领域返回缺失作者时 fail-closed，不生成空作者对象")
     void missingAuthorIsRejectedInsteadOfFakingAuthor() throws Exception {
         var noMedia = java.util.Collections.<com.feige.v2.content.port.MediaAccessPort.SignedMedia>emptyList();

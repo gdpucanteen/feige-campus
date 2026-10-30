@@ -161,35 +161,35 @@ type SlaRow = Schemas['AdminErrandSlaTaskRow']
 
 const { t } = useI18n()
 
-const SLA_KIND_TEXT: Record<SlaKind, string> = {
-  ACCEPT_OVERDUE: '接单超时',
-  DELIVERY_OVERDUE: '送达超时',
-  AUTO_COMPLETE_BLOCK: '自动完结被阻断',
-  LOCATION_STALE: '定位过期',
-  RECEIPT_LOCKED: '收货码锁定',
-  DISPUTE_IDLE: '争议搁置',
-  CUSTOM: '自定义',
+const SLA_KIND_KEY: Record<SlaKind, string> = {
+  ACCEPT_OVERDUE: 'kindAcceptOverdue',
+  DELIVERY_OVERDUE: 'kindDeliveryOverdue',
+  AUTO_COMPLETE_BLOCK: 'kindAutoCompleteBlock',
+  LOCATION_STALE: 'kindLocationStale',
+  RECEIPT_LOCKED: 'kindReceiptLocked',
+  DISPUTE_IDLE: 'kindDisputeIdle',
+  CUSTOM: 'kindCustom',
 }
-const SLA_LAYER_TEXT: Record<SlaLayer, string> = { WARN: '预警', BREACH: '违约', CRITICAL: '紧急' }
+const SLA_LAYER_KEY: Record<SlaLayer, string> = { WARN: 'layerWarn', BREACH: 'layerBreach', CRITICAL: 'layerCritical' }
 const SLA_LAYER_TAG: Record<SlaLayer, TagType> = { WARN: 'warning', BREACH: 'danger', CRITICAL: 'danger' }
-const SLA_STATUS_TEXT: Record<SlaStatus, string> = {
-  OPEN: '进行中',
-  DONE: '已处置',
-  CANCELLED: '已取消',
+const SLA_STATUS_KEY: Record<SlaStatus, string> = {
+  OPEN: 'statusOpen',
+  DONE: 'statusDone',
+  CANCELLED: 'statusCancelled',
 }
 const SLA_STATUS_TAG: Record<SlaStatus, TagType> = { OPEN: 'primary', DONE: 'success', CANCELLED: 'info' }
 
 function slaKindText(kind: SlaKind): string {
-  return SLA_KIND_TEXT[kind]
+  return t(`admin.v2.slaTasks.${SLA_KIND_KEY[kind]}`)
 }
 function slaLayerText(layer: SlaLayer): string {
-  return SLA_LAYER_TEXT[layer]
+  return t(`admin.v2.slaTasks.${SLA_LAYER_KEY[layer]}`)
 }
 function slaLayerTag(layer: SlaLayer): TagType {
   return SLA_LAYER_TAG[layer]
 }
 function slaStatusText(status: SlaStatus): string {
-  return SLA_STATUS_TEXT[status]
+  return t(`admin.v2.slaTasks.${SLA_STATUS_KEY[status]}`)
 }
 function slaStatusTag(status: SlaStatus): TagType {
   return SLA_STATUS_TAG[status]
@@ -260,21 +260,21 @@ const submitting = ref(false)
 async function closeTask(row: SlaRow): Promise<void> {
   if (submitting.value) return
   if (row.status !== 'OPEN') {
-    ElMessage.warning('只有进行中（OPEN）的任务可以关单')
+    ElMessage.warning(t('admin.v2.slaTasks.closeOnlyOpen'))
     return
   }
   let result: string
   try {
     const answer = await ElMessageBox.prompt(
-      `关闭后任务进入终态（终态再动会被服务端 409）。处置结论将写入操作审计。`,
-      `关单 · ${slaKindText(row.kind)} · 订单 ${row.orderId}`,
+      t('admin.v2.slaTasks.closePrompt'),
+      t('admin.v2.slaTasks.closeTitle', { kind: slaKindText(row.kind), orderId: row.orderId }),
       {
         type: 'warning',
-        confirmButtonText: '确认关闭',
-        cancelButtonText: '取消',
-        inputPlaceholder: '请输入处置结论（2-500 个字符）',
+        confirmButtonText: t('admin.v2.slaTasks.confirmClose'),
+        cancelButtonText: t('admin.v2.slaTasks.cancel'),
+        inputPlaceholder: t('admin.v2.slaTasks.closeInputPlaceholder'),
         inputPattern: /^[\s\S]{2,500}$/,
-        inputErrorMessage: '处置结论需 2-500 个字符',
+        inputErrorMessage: t('admin.v2.slaTasks.closeInputError'),
       },
     )
     result = (answer.value ?? '').trim()
@@ -282,19 +282,19 @@ async function closeTask(row: SlaRow): Promise<void> {
     return // 用户取消
   }
   if (result.length < 2 || result.length > 500) {
-    ElMessage.warning('处置结论需 2-500 个字符（进操作审计）')
+    ElMessage.warning(t('admin.v2.slaTasks.closeTooShort'))
     return
   }
   submitting.value = true
   try {
     const receipt = await closeErrandSlaTask(row.id, { result })
     ElMessage.success(receipt.state === 'NO_OP'
-      ? '服务端判定无需变更（同键重放）'
-      : `任务已关闭（审计 ${receipt.auditLogId}）`)
+      ? t('admin.v2.slaTasks.closeNoop')
+      : t('admin.v2.slaTasks.closed', { auditId: receipt.auditLogId }))
     await list.reload()
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 409) {
-      ElMessage.error('任务已被他人处置或状态已变化，列表已刷新，请基于最新状态重新操作')
+      ElMessage.error(t('admin.v2.slaTasks.closeConflict'))
       await list.reload()
       return
     }
@@ -315,12 +315,12 @@ const creating = ref(false)
 function prepareCreate(): { ok: true; orderId: string; body: Schemas['ErrandSlaTaskCreateRequest'] }
   | { ok: false; warning: string } {
   const orderId = createOrderId.value.trim()
-  if (!isUuidV7(orderId)) return { ok: false as const, warning: '订单 ID 需为 UUIDv7 格式' }
+  if (!isUuidV7(orderId)) return { ok: false as const, warning: t('admin.v2.slaTasks.orderIdInvalid') }
   const body: Schemas['ErrandSlaTaskCreateRequest'] = { kind: createKind.value, layer: createLayer.value }
   const dueAt = createDueAt.value.trim()
   if (dueAt !== '') {
     if (!isRfc3339(dueAt)) {
-      return { ok: false as const, warning: '到期时刻需为 RFC3339 格式（必须带时区偏移，如 2026-10-09T18:00:00+08:00）' }
+      return { ok: false as const, warning: t('admin.v2.slaTasks.dueAtInvalid') }
     }
     body.dueAt = dueAt
   }
@@ -338,7 +338,7 @@ async function submitCreate(): Promise<void> {
   try {
     const row = await createErrandSlaTask(prepared.orderId, prepared.body)
     // 去重旗标（X-Errand-Task-Deduped）在响应头里，客户端读不到：如实说"服务端幂等去重"，不承诺新建
-    ElMessage.success(`任务已开立（${slaKindText(row.kind)} · ${slaLayerText(row.layer)}）；同单同类型的重复开立由服务端幂等去重`)
+    ElMessage.success(t('admin.v2.slaTasks.created', { kind: slaKindText(row.kind), layer: slaLayerText(row.layer) }))
     createOrderId.value = ''
     createDueAt.value = ''
     await list.reload()

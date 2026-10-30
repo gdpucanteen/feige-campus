@@ -116,7 +116,16 @@ final class SessionAuthService {
                 cmd, ctx.traceId()), "REGISTER");
     }
 
-    /** 微信 openid 免密签发链（无口令校验、无失败计数）：按账号取凭据，绑定或注册后共用。 */
+    /**
+     * 微信 openid 免密签发链：按账号取凭据，绑定或注册后共用。
+     *
+     * <p><b>锁定口径（2026-10-30 定，与口令链/管理 MFA 同一张失败预算表、不同的闸）</b>：
+     * {@code principal_login_state} 只拦截"可被猜的因素"——口令登录与 TOTP 验码先查锁再记失败；
+     * 微信 openid 是微信侧签发、不可猜的独立身份证明，本路径<b>不查口令锁</b>：否则攻击者拿登录名
+     * 连打 5 次错口令，就能把账号主人在锁定期内一并挡在免密登陆之外（把锁定变成可用性武器）。
+     * 成功签发则与其余身份证明同口径 {@code resetOnSuccess}——证明强度不低于口令，沿用同一清零语义；
+     * 该结论由 {@code WechatSessionLoginTest} 的"锁定后免密可登且清零"用例钉住。
+     */
     private LoginResult wechatIssueFor(long tenantId, PublicId accountId, WechatSessionCommand cmd, String traceId) {
         Instant now = support.time.now();
         Credential credential = support.credentials.findByAccountId(accountId)

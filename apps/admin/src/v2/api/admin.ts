@@ -20,6 +20,8 @@ export type SchoolAccessPolicy = Schemas['SchoolAccessPolicy']
 export const ADMIN_PATHS = {
   contents: '/api/v2/admin/contents',
   content: (contentId: string) => `/api/v2/admin/contents/${contentId}`,
+  // 2026-10-30 审核台揭示匿名作者：治理视角原始内容 + 掩码学号，读取即审计
+  contentAuthorIdentity: (contentId: string) => `/api/v2/admin/contents/${contentId}/author-identity`,
   // 2026-10-24 治理视角评论列表（查看全文的评论区半区）
   contentComments: (contentId: string) => `/api/v2/admin/contents/${contentId}/comments`,
   // 2026-10-06 话题管理：幂等创建 + 全量列表（与 C 端广场同投影）
@@ -56,6 +58,9 @@ export const ADMIN_PATHS = {
   adminMediaModerationQueue: '/api/v2/admin/media/moderation-queue',
   adminMediaModeration: (mediaId: string) => `/api/v2/admin/media/${mediaId}/moderation`,
   activities: '/api/v2/admin/activities',
+  // V94 活动报名名单 + 现场签到（名单含取消/候补行，签到只对 SIGNED_UP 生效且幂等）
+  activitySignups: (activityId: string) => `/api/v2/admin/activities/${activityId}/signups`,
+  activitySignupCheckIn: (signupId: string) => `/api/v2/admin/activity-signups/${signupId}/check-in`,
   courses: '/api/v2/admin/courses',
   ratings: '/api/v2/admin/ratings',
   feedback: '/api/v2/admin/feedback',
@@ -121,11 +126,14 @@ export const ADMIN_PATHS = {
   adminRiders: '/api/v2/admin/errand/riders',
   // 骑手收益看板（管理端视角）：累计结算收入 lifetime 桶 + 钱包余额 + 最近 20 条提现记录
   adminRiderEarnings: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/earnings`,
+  // S1 骑手证件（审批不再盲审）：短时效签名 URL + 每次查看写 operation_audit
+  adminRiderDocuments: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/documents`,
   // 2026-10-09 跑腿 V4 第四/五批：SLA 救援任务、风险误判申诉、校园取送区域
   errandSlaTasks: '/api/v2/admin/errand/sla-tasks',
   errandOrderSlaTasks: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/sla-tasks`,
   errandSlaTaskClose: (taskId: string) => `/api/v2/admin/errand/sla-tasks/${taskId}/close`,
   errandRiskAppeals: '/api/v2/admin/errand/risk-appeals',
+  errandRiskAppealFile: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/risk-appeals`,
   errandRiskAppealResolve: (appealId: string) => `/api/v2/admin/errand/risk-appeals/${appealId}/resolve`,
   errandZones: '/api/v2/admin/errand/zones',
   errandZone: (zoneId: string) => `/api/v2/admin/errand/zones/${zoneId}`,
@@ -233,6 +241,15 @@ export type AdminContentDetail = Schemas['AdminContentDetail']
 
 export function getAdminContent(contentId: string, options?: RequestOptions): Promise<AdminContentDetail> {
   return apiClient.get<AdminContentDetail>(ADMIN_PATHS.content(contentId), undefined, options)
+}
+
+/** 审核台揭示匿名内容作者：返回真实昵称 + 掩码学号，服务端每次读取落 CONTENT_AUTHOR_REVEAL 审计。 */
+export type AdminContentAuthorIdentity = Schemas['AdminContentAuthorIdentity']
+
+export function revealContentAuthorIdentity(contentId: string,
+                                            options?: RequestOptions): Promise<AdminContentAuthorIdentity> {
+  return apiClient.get<AdminContentAuthorIdentity>(ADMIN_PATHS.contentAuthorIdentity(contentId), undefined,
+    { skipCache: true, ...options })
 }
 
 /**
@@ -359,6 +376,15 @@ export function listAdminRiders(query: ListQuery<'adminListRiders'> = {}): Promi
 /** 单个骑手收益看板（GET /admin/errand/riders/{id}/earnings）：累计结算收入 + 余额 + 最近提现记录。 */
 export function getAdminRiderEarnings(riderId: string, options?: RequestOptions): Promise<Schemas['AdminRiderEarningsView']> {
   return apiClient.get<Schemas['AdminRiderEarningsView']>(ADMIN_PATHS.adminRiderEarnings(riderId), undefined, { skipCache: true, ...options })
+}
+
+/** S1 骑手证件（GET /admin/errand/riders/{id}/documents）：全部证件 + 短时效签名 URL；查看即审计。 */
+export type AdminRiderDocuments = Schemas['AdminRiderDocumentsView']
+
+export function listErrandRiderDocuments(riderId: string,
+                                         options?: RequestOptions): Promise<AdminRiderDocuments> {
+  return apiClient.get<AdminRiderDocuments>(ADMIN_PATHS.adminRiderDocuments(riderId), undefined,
+    { skipCache: true, ...options })
 }
 
 /** 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）。 */
@@ -715,6 +741,23 @@ export function appendPageDraft(pageId: string, body: Schemas['PageDraftAppendRe
 
 export function listActivities(query: ListQuery<'adminListActivities'> = {}): Promise<CursorPage<Schemas['Activity']>> {
   return apiClient.page<Schemas['Activity']>(ADMIN_PATHS.activities, query as QueryParams)
+}
+
+/** V94 报名事实（名单含已取消/候补行）。 */
+export type AdminActivitySignup = Schemas['ActivitySignupItem']
+
+/** 活动报名名单（按报名先后；跨校 activityId 404）。 */
+export function listAdminActivitySignups(activityId: string,
+                                         query: { cursor?: string; limit?: number } = {}):
+Promise<CursorPage<AdminActivitySignup>> {
+  return apiClient.page<AdminActivitySignup>(ADMIN_PATHS.activitySignups(activityId), query as QueryParams)
+}
+
+/** 现场签到（只对占座的 SIGNED_UP 生效；重复扫码幂等返回现状）。 */
+export function checkInActivitySignup(signupId: string,
+                                      options?: RequestOptions): Promise<AdminActivitySignup> {
+  return apiClient.post<AdminActivitySignup>(ADMIN_PATHS.activitySignupCheckIn(signupId), undefined,
+    { skipRetry: true, ...options })
 }
 
 export function listCourses(query: ListQuery<'adminListCourses'> = {}): Promise<CursorPage<Schemas['Course']>> {
@@ -1335,6 +1378,13 @@ export function listErrandRiskAppeals(query: ListQuery<'listErrandRiskAppeals'> 
                                      options?: RequestOptions): Promise<Schemas['ErrandRiskAppealListResponse']> {
   return apiClient.get<Schemas['ErrandRiskAppealListResponse']>(ADMIN_PATHS.errandRiskAppeals,
     query as QueryParams, options)
+}
+
+/** 登记风险误判申诉（POST /admin/errand/orders/{id}/risk-appeals）：一单一申诉，已有 409；理由进审计。 */
+export function fileErrandRiskAppeal(orderId: string, body: Schemas['ErrandRiskAppealFileRequest'],
+                                     options?: RequestOptions): Promise<Schemas['AdminErrandRiskAppealRow']> {
+  return apiClient.post<Schemas['AdminErrandRiskAppealRow']>(ADMIN_PATHS.errandRiskAppealFile(orderId), body,
+    { skipRetry: true, ...options })
 }
 
 /** 裁决申诉（POST /admin/errand/risk-appeals/{appealId}/resolve）：uphold=true 维持 / false 误判翻案；并发裁决 CAS 单胜，败方 409。 */

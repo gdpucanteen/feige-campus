@@ -260,7 +260,8 @@ const { t } = useI18n()
 
 /** 校区状态中文映射（2026-10-24）：此前英文枚举直出（ACTIVE/DISABLED）。 */
 function campusStatusText(status: string): string {
-  return status === 'ACTIVE' ? '启用' : status === 'DISABLED' ? '停用' : status
+  return status === 'ACTIVE' ? t('admin.v2.campuses.actionEnable')
+    : status === 'DISABLED' ? t('admin.v2.campuses.actionDisable') : status
 }
 
 const rows = ref<CampusRecord[]>([])

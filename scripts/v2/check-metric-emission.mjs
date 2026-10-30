@@ -72,41 +72,10 @@ const REPO = join(HERE, '..', '..');
 
 /** 已知未发射的指标：值 = 该由谁补。补上之后请删掉那一行（R4 会盯着）。 */
 const KNOWN_UNEMITTED = {
-    feige_v2_ledger_imbalance_total: 'money：账本校验计数器（V2LedgerImbalance 告警 + 发布门禁在用）',
-    feige_v2_ledger_entry_total: 'money',
-    feige_v2_ledger_balance_negative_total: 'money',
-    feige_v2_reconciliation_difference_total: 'money',
-    feige_v2_compensation_case_open: 'money',
-    feige_v2_payment_callback_received_total: 'money/回调（告警 + 看板在用）',
-    feige_v2_payment_callback_signature_failure_total: 'money/回调（告警 + 看板在用）',
-    feige_v2_payment_callback_unresolved_count: 'money/回调',
-    feige_v2_tenant_mismatch_total: 'identity/租户闸门（告警 + 发布门禁在用）',
-    feige_v2_quota_exceeded_total: 'platform',
-    feige_v2_content_reads_total: 'content（告警在用）',
-    feige_v2_content_visibility_denied_total: 'content（告警 + 看板在用）',
-    feige_v2_access_policy_cache_hit_total: 'content/权限缓存',
-    feige_v2_cursor_decode_failure_total: '共享游标层（告警 + 发布门禁在用）',
-    feige_v2_idempotent_replay_total: 'commerce/content 幂等层',
-    feige_v2_durable_job_duration_seconds: 'platform/jobs（与 job_run_history 对齐）',
-    feige_v2_outbox_attempts: 'platform/event（Summary 分位数）',
-    feige_v2_external_call_duration_seconds: 'infrastructure 出口',
-    feige_v2_external_call_circuit_open: 'infrastructure 出口',
-    feige_v2_ws_online_sessions: 'social/ws（告警 + 看板在用）',
-    feige_v2_ws_delivery_p99_seconds: 'social/ws（告警 + 看板在用）',
-    feige_v2_ws_relay_cross_instance_total: 'social/ws',
-    feige_v2_ws_delivery_dropped_total: 'social/ws',
-    feige_v2_ai_usage_charged_total: 'ai',
 };
 
 // External/script-owned names are explicitly tracked, but are not Java/Micrometer emissions.
 Object.assign(KNOWN_UNEMITTED, {
-    v2_backup_size_bytes: 'backup script capacity fact; no alert/dashboard consumer',
-    v2_login_limit: 'nginx edge limit zone; observed by nginx/exporter',
-    v2_sms_limit: 'nginx edge limit zone; observed by nginx/exporter',
-    v2_pay_limit: 'nginx edge limit zone; observed by nginx/exporter',
-    v2_cb_limit: 'nginx edge limit zone; observed by nginx/exporter',
-    v2_admin_limit: 'nginx edge limit zone; observed by nginx/exporter',
-    v2_api_limit: 'nginx edge limit zone; observed by nginx/exporter',
 });
 
 /** 由中间件 / 外部 exporter 提供，不该由本仓 Java 发射的名字。 */

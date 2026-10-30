@@ -15,6 +15,7 @@ import com.feige.v2.infrastructure.db.DuplicateKeys;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -57,6 +58,11 @@ public final class JooqContentIdempotentCommandRepository implements IdempotentC
     private final AesGcmCipher cipher;
     private final TimeProvider time;
     private final Duration retention;
+    private V2Metrics metrics = V2Metrics.noop();
+
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
 
     public JooqContentIdempotentCommandRepository(DSLContext dsl, AesGcmCipher cipher, TimeProvider time,
                                                   Duration retention) {
@@ -90,7 +96,11 @@ public final class JooqContentIdempotentCommandRepository implements IdempotentC
             byte[] snapshot = dsl.select(SNAPSHOT).from(RECORD).where(SCOPED_KEY.eq(key))
                     .forUpdate()
                     .fetchOne(SNAPSHOT);
-            return snapshot == null ? State.IN_FLIGHT : State.REPLAY;
+            if (snapshot == null) {
+                return State.IN_FLIGHT;
+            }
+            metrics.idempotentReplay("content");
+            return State.REPLAY;
         }
     }
 

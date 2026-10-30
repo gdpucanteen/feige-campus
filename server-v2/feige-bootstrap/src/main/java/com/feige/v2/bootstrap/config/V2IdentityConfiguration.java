@@ -34,6 +34,7 @@ import com.feige.v2.infrastructure.db.identity.JooqTenantMembershipRepository;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.time.TimeProvider;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -116,8 +117,8 @@ public class V2IdentityConfiguration {
     }
 
     @Bean
-    SchoolRepository schoolRepository(DSLContext dsl) {
-        return new JooqSchoolRepository(dsl);
+    SchoolRepository schoolRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqSchoolRepository(dsl, cipher);
     }
 
     @Bean
@@ -451,8 +452,14 @@ public class V2IdentityConfiguration {
 
     @Bean
     StudentVerificationApplicationService studentVerificationApplicationService(
-            IdentityConfiguration.IdentityServices services) {
-        return services.verifications();
+            IdentityConfiguration.IdentityServices services,
+            ObjectProvider<com.feige.v2.content.application.ContentAccessPolicy> accessPolicy) {
+        StudentVerificationApplicationService verifications = services.verifications();
+        // 同 JVM 的策略读者有快照缓存：策略提交后立刻失效，不能等 outbox 事件转一圈
+        // （事件链路正常时它是秒级，异常时是 5s TTL 兜底——而"改完仍放行"一次都不能有）。
+        verifications.setPolicyChangeListener(
+                schoolId -> accessPolicy.ifAvailable(policy -> policy.invalidatePolicy(schoolId)));
+        return verifications;
     }
 
     @Bean

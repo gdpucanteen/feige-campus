@@ -33,7 +33,7 @@
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.contentReview.empty')" />
 
       <template v-else>
-        <!-- 批量处置工具栏（2026-10-17）：勾选后出现；端点后端开发中，提交打到 TODO 桩。 -->
+        <!-- 批量处置工具栏（2026-10-17）：勾选后出现；2026-10 起直连 content/batch-action 端点。 -->
         <div v-if="selectedRows.length > 0" class="v2-content-review__batch-bar">
           <span class="v2-content-review__batch-count">{{ t('admin.v2.contentReview.selectedCount', { n: selectedRows.length }) }}</span>
           <el-button
@@ -132,7 +132,7 @@
                 :type="buttonType(action)"
                 :disabled="list.busy.value"
                 @click="openAction(asRow(row), action)"
-              >{{ ACTION_LABEL[action] }}</el-button>
+              >{{ actionLabel(action) }}</el-button>
               <span v-if="actionsFor(asRow(row)).length === 0" class="v2-content-review__noop">{{ t('admin.v2.contentReview.noAction') }}</span>
             </template>
           </el-table-column>
@@ -202,18 +202,21 @@
         <!-- 匿名/脱敏内容：公开视图只见别名，管理员可一键揭示真实身份（治理视角）。
              每次揭示都记审计日志；真实昵称/学号由后端治理视角随详情下发，未下发时如实提示，不编造。 -->
         <template v-if="isAnonymousBodyAuthor">
-          <el-button v-if="!realIdentityVisible" size="small" plain type="warning"
-                     :disabled="bodyLoading" @click="revealRealIdentity">查看真实身份</el-button>
+          <el-button v-if="!realIdentity" size="small" plain type="warning"
+                     :loading="realIdentityLoading"
+                     :disabled="bodyLoading" @click="revealRealIdentity">{{ t('admin.v2.contentReview.revealRealIdentity') }}</el-button>
           <div v-else class="v2-content-review__real-id">
             <p class="v2-content-review__real-id-row">
-              <span class="v2-content-review__real-id-label">真实昵称</span>
-              <span>{{ bodyRow?.author?.realName || '（后端未下发）' }}</span>
+              <span class="v2-content-review__real-id-label">{{ t('admin.v2.contentReview.realNameLabel') }}</span>
+              <span>{{ realIdentity.displayName || t('admin.v2.contentReview.notProvided') }}</span>
             </p>
             <p class="v2-content-review__real-id-row">
-              <span class="v2-content-review__real-id-label">学号</span>
-              <span>{{ bodyRow?.author?.studentNo || '（后端未下发）' }}</span>
+              <span class="v2-content-review__real-id-label">{{ t('admin.v2.contentReview.studentNoLabel') }}</span>
+              <span>{{ realIdentity.studentNumberMasked || t('admin.v2.contentReview.notProvided') }}</span>
             </p>
-            <p class="v2-content-review__dialog-note">该操作已记入审计日志</p>
+            <p class="v2-content-review__dialog-note">
+              {{ t('admin.v2.contentReview.auditedNote') }} · {{ realIdentity.auditLogId }}
+            </p>
           </div>
         </template>
         <p class="v2-content-review__body-text">{{ bodyRow?.body }}</p>
@@ -302,8 +305,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getAdminContent, listAdminContents, listAdminContentComments, moderateContent, batchModerateContents } from '../../api/admin'
-import type { AdminContentDetail, AdminCommentRow } from '../../api/admin'
+import { getAdminContent, listAdminContents, listAdminContentComments, moderateContent, batchModerateContents,
+  revealContentAuthorIdentity } from '../../api/admin'
+import type { AdminContentDetail, AdminCommentRow, AdminContentAuthorIdentity } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import {
   CONTENT_STATE_DOMAIN,
@@ -320,32 +324,32 @@ import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
-/** 匿名真实身份扩展：后端按需下发，契约未登记；前端按可选字段消费 */
-type AuthorWithRealIdentity = Schemas['AdminContentRecord']['author'] & {
-  realName?: string
-  studentNo?: string
-  anonymous?: boolean
-}
+/** 列表行作者就用契约形状（真实身份不再随列表/详情下发，改由作者身份揭示端点按需读取）。 */
+type AuthorWithRealIdentity = Schemas['AdminContentRecord']['author']
 type ContentRow = Omit<Schemas['AdminContentRecord'], 'author'> & { author?: AuthorWithRealIdentity }
 type ContentAction = Schemas['AdminContentModerationRequest']['action']
 type ContentListFilter = { state?: Schemas['AdminContentState']; reviewOnly?: boolean; pinned?: boolean }
 
 const { t } = useI18n()
 
-const ACTION_LABEL: Record<ContentAction, string> = {
-  APPROVE: '通过',
-  REJECT: '拒绝',
-  FOLD: '折叠',
-  UNFOLD: '取消折叠',
-  TOP: '置顶',
-  UNTOP: '取消置顶',
+const ACTION_LABEL_KEY: Record<ContentAction, string> = {
+  APPROVE: 'admin.v2.contentReview.approve',
+  REJECT: 'admin.v2.contentReview.reject',
+  FOLD: 'admin.v2.contentReview.action.fold',
+  UNFOLD: 'admin.v2.contentReview.action.unfold',
+  TOP: 'admin.v2.contentReview.action.top',
+  UNTOP: 'admin.v2.contentReview.action.untop',
   // 2026-10-18：契约动作枚举扩 FEATURED/UNFEATURED（内容加精），Record 键与
   // AdminContentModerationRequest.action 一比一——漏一个键就是编译错误，
   // 逼着这里跟契约同步，而不是留 ?? 兜底把按钮显示成 "undefined"。
-  FEATURED: '加精',
-  UNFEATURED: '取消加精',
-  DELETE: '强制删除',
-  RESTORE: '恢复',
+  FEATURED: 'admin.v2.contentReview.action.featured',
+  UNFEATURED: 'admin.v2.contentReview.action.unfeatured',
+  DELETE: 'admin.v2.contentReview.action.delete',
+  RESTORE: 'admin.v2.contentReview.action.restore',
+}
+
+function actionLabel(action: ContentAction): string {
+  return t(ACTION_LABEL_KEY[action])
 }
 
 /**
@@ -480,7 +484,7 @@ async function confirmBatch(): Promise<void> {
   }
   const mapped = batchActionMap[batchAction.value]
   if (!mapped) {
-    ElMessage.warning('当前动作不支持批量')
+    ElMessage.warning(t('admin.v2.contentReview.batchUnsupported'))
     return
   }
   const result = await list.runAction(() => batchModerateContents({
@@ -495,8 +499,8 @@ async function confirmBatch(): Promise<void> {
   batchDialogVisible.value = false
   const failed = result.value.failedIds ?? []
   ElMessage.success(failed.length === 0
-    ? `批量处置完成（成功 ${result.value.successCount} 条）`
-    : `批量处置完成（成功 ${result.value.successCount} 条，失败 ${failed.length} 条）`)
+    ? t('admin.v2.contentReview.batchDone', { count: result.value.successCount })
+    : t('admin.v2.contentReview.batchDonePartial', { count: result.value.successCount, failed: failed.length }))
   selectedRows.value = []
   await list.reload()
 }
@@ -510,7 +514,8 @@ function actionsFor(row: ContentRow): readonly ContentAction[] {
 
 /** 行上的标志位显示：不显示就等于让管理员从两枚按钮里猜当前是哪一枚。 */
 function flagText(row: ContentRow): string {
-  const flags = [row.pinned ? '置顶' : '', row.collapsed ? '已折叠' : ''].filter(Boolean)
+  const flags = [row.pinned ? t('admin.v2.contentReview.flagPinned') : '',
+    row.collapsed ? t('admin.v2.contentReview.flagFolded') : ''].filter(Boolean)
   return flags.length === 0 ? '' : ` · ${flags.join(' · ')}`
 }
 
@@ -524,8 +529,10 @@ function buttonType(action: ContentAction): 'primary' | 'success' | 'warning' | 
 /** 作者快照缺 handle 时退回账号 ID 前缀，绝不显示空白让管理员以为无作者。 */
 function authorText(row: ContentRow): string {
   const author = row.author
-  if (!author) return '匿名/未下发'
-  return author.handle ? `${author.handle}（${author.authorId.slice(0, 8)}…）` : `${author.authorId.slice(0, 8)}…（昵称未下发）`
+  if (!author) return t('admin.v2.contentReview.authorAnonymous')
+  return author.handle
+    ? `${author.handle}（${author.authorId.slice(0, 8)}…）`
+    : t('admin.v2.contentReview.authorNoNickname', { id: author.authorId.slice(0, 8) })
 }
 
 // ---------- 作者联动（V69）：审核台 ↔ 用户档案 双向可达 ----------
@@ -548,14 +555,15 @@ function goBodyAuthor(detail: AdminContentDetail): void {
 
 // ---------- 机审结论（V69）：PASS 已自动发布 / RISKY 转人工 / ERROR 显式降级 ----------
 
-const MACHINE_TEXT: Record<string, string> = {
-  PASS: '机审通过',
-  RISKY: '机审转人工',
-  ERROR: '机审降级',
+const MACHINE_KEY: Record<string, string> = {
+  PASS: 'machinePass',
+  RISKY: 'machineRisky',
+  ERROR: 'machineError',
 }
 
 function machineText(value: ContentRow['machineDecision']): string {
-  return value ? MACHINE_TEXT[value] ?? value : '—'
+  const key = value ? MACHINE_KEY[value] : undefined
+  return key ? t(`admin.v2.contentReview.${key}`) : (value ?? '—')
 }
 
 function machineTag(value: ContentRow['machineDecision']): TagType {
@@ -593,19 +601,21 @@ function slaCell(row: ContentRow): { text: string; type: TagType } | null {
   if (row.state !== 'UNDER_REVIEW' || !row.reviewDueAt) return null
   const millis = Date.parse(row.reviewDueAt) - now.value
   if (!Number.isFinite(millis)) return null
-  if (millis <= 0) return { text: `已超时 ${overdueHours(-millis)} 小时`, type: 'danger' }
-  if (millis < 3_600_000) return { text: `剩 ${Math.max(1, Math.floor(millis / 60_000))} 分钟`, type: 'warning' }
-  return { text: `剩 ${Math.floor(millis / 3_600_000)} 小时`, type: 'primary' }
+  if (millis <= 0) return { text: t('admin.v2.contentReview.slaOverdue', { hours: overdueHours(-millis) }), type: 'danger' }
+  if (millis < 3_600_000) {
+    return { text: t('admin.v2.contentReview.slaRemainingMinutes', { minutes: Math.max(1, Math.floor(millis / 60_000)) }), type: 'warning' }
+  }
+  return { text: t('admin.v2.contentReview.slaRemainingHours', { hours: Math.floor(millis / 3_600_000) }), type: 'primary' }
 }
 
 // ---------- 可见性（V69）：帖级可见范围在处置前必须可见 ----------
 
-const VISIBILITY_TEXT: Record<string, string> = {
-  PUBLIC: '公开',
-  SCHOOL_ONLY: '仅本校',
-  PRIVATE: '私密',
-  FRIENDS_ONLY: '仅关注',
-  VERIFIED_ONLY: '仅认证用户',
+const VISIBILITY_KEY: Record<string, string> = {
+  PUBLIC: 'visibilityPublic',
+  SCHOOL_ONLY: 'visibilitySchoolOnly',
+  PRIVATE: 'visibilityPrivate',
+  FRIENDS_ONLY: 'visibilityFriends',
+  VERIFIED_ONLY: 'visibilityVerified',
 }
 
 const VISIBILITY_TAG: Record<string, TagType> = {
@@ -617,7 +627,8 @@ const VISIBILITY_TAG: Record<string, TagType> = {
 }
 
 function visibilityText(value: ContentRow['visibility']): string {
-  return value ? VISIBILITY_TEXT[value] ?? value : '—'
+  const key = value ? VISIBILITY_KEY[value] : undefined
+  return key ? t(`admin.v2.contentReview.${key}`) : (value ?? '—')
 }
 
 function visibilityTag(value: ContentRow['visibility']): TagType {
@@ -628,10 +639,8 @@ function visibilityTag(value: ContentRow['visibility']): TagType {
 const bodyVisible = ref(false)
 const bodyLoading = ref(false)
 const bodyError = ref('')
-/** 详情类型扩展 author 真实身份字段（后端按需下发） */
-type AdminContentDetailWithRealId = Omit<AdminContentDetail, 'author'> & {
-  author?: AdminContentDetail['author'] & { realName?: string; studentNo?: string; anonymous?: boolean }
-}
+/** 详情类型：作者身份不随详情下发，揭示走独立端点并落审计。 */
+type AdminContentDetailWithRealId = AdminContentDetail
 const bodyRow = ref<AdminContentDetailWithRealId | null>(null)
 // P1-2 修复：正文详情请求代次。深链/快速切行会连续触发 openBody，先发后到的旧响应
 // 绝不允许覆盖当前行（否则抽屉展示/揭示错行的正文与 PII）——与 useCursorList 同模式。
@@ -639,27 +648,28 @@ let bodyRequestSeq = 0
 
 // ---------- 匿名内容真实身份揭示（治理视角） ----------
 // 公开视图只见随机网名/预设头像；管理员在审核台可揭示真实昵称+学号。每次揭示留审计日志。
-const realIdentityVisible = ref(false)
+const realIdentity = ref<AdminContentAuthorIdentity | null>(null)
+const realIdentityLoading = ref(false)
 
 /** 仅当本条内容确实匿名/脱敏时才给"查看真实身份"入口，避免对正常用户挂一个无意义按钮。 */
-const isAnonymousBodyAuthor = computed(() => {
-  const author = bodyRow.value?.author
-  return Boolean(author && (author.anonymous || author.masked))
-})
+const isAnonymousBodyAuthor = computed(() => Boolean(bodyRow.value?.author?.masked))
 
 /**
- * 管理员点击揭示真实身份：展开治理视角面板。
- *
- * 安全约束：真实昵称/学号是 PII，绝不打印到浏览器控制台（旧实现曾把 realName+studentNo
- * 打到 console，等于把敏感信息写进任何开着 DevTools 的现场）。
- *
- * TODO(audit): 服务端治理视角审计矩阵接入后，这里应改为调用一个显式审计接口
- * （如 POST /admin/contents/{contentId}/reveal-real-identity，由服务端落 operation_audit：
- * operator/contentId/authorId），成功后再展开面板。当前后端随详情按需下发 PII，
- * 揭示动作本身尚未产生独立审计行——这是已知缺口，不要靠 console 留痕冒充审计。
+ * 管理员点击揭示真实身份：走治理视角端点（真实昵称 + 掩码学号），<b>每次读取都落一条
+ * CONTENT_AUTHOR_REVEAL 操作审计</b>，回执带 auditLogId 并展示在面板里。
+ * 失败按服务端原话上屏（403 治理范围/权限、404 内容不存在），不伪造成功。
  */
-function revealRealIdentity(): void {
-  realIdentityVisible.value = true
+async function revealRealIdentity(): Promise<void> {
+  const contentId = bodyRow.value?.id
+  if (!contentId || realIdentityLoading.value) return
+  realIdentityLoading.value = true
+  try {
+    realIdentity.value = await revealContentAuthorIdentity(contentId)
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    realIdentityLoading.value = false
+  }
 }
 
 async function openBody(row: { contentId: string }): Promise<void> {
@@ -668,7 +678,7 @@ async function openBody(row: { contentId: string }): Promise<void> {
   bodyLoading.value = true
   bodyError.value = ''
   bodyRow.value = null
-  realIdentityVisible.value = false
+  realIdentity.value = null
   resetComments()
   try {
     const detail = await getAdminContent(row.contentId, { skipCache: true })
@@ -728,14 +738,15 @@ function loadMoreComments(): void {
   void loadComments(contentId, commentsNextCursor.value)
 }
 
-const COMMENT_STATE_TEXT: Record<string, string> = {
-  VISIBLE: '可见',
-  DELETED: '已删除',
-  HIDDEN_BY_REPORT: '被举报折叠',
+const COMMENT_STATE_KEY: Record<string, string> = {
+  VISIBLE: 'commentStateVisible',
+  DELETED: 'commentStateDeleted',
+  HIDDEN_BY_REPORT: 'commentStateHidden',
 }
 
 function commentStateText(status: string): string {
-  return COMMENT_STATE_TEXT[status] ?? status
+  const key = COMMENT_STATE_KEY[status]
+  return key ? t(`admin.v2.contentReview.${key}`) : status
 }
 
 function commentStateTag(status: string): TagType {
@@ -787,11 +798,11 @@ function applyReasonTemplate(key: string): void {
   reason.value = current === '' ? tpl.label : `${current}；${tpl.label}`
 }
 
-const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}`)
+const dialogTitle = computed(() => `${activeAction.value ? actionLabel(activeAction.value) : ''}`)
 
 function openAction(row: ContentRow, action: ContentAction): void {
   if (!actionsFor(row).includes(action)) {
-    ElMessage.warning('当前状态下不可执行该操作')
+    ElMessage.warning(t('admin.v2.contentReview.actionUnavailable'))
     return
   }
   activeRow.value = row
@@ -807,11 +818,11 @@ async function confirm(): Promise<void> {
 
   const text = reason.value.trim()
   if (text.length < 2) {
-    ElMessage.warning('审核说明至少 2 个字符（进审计日志）')
+    ElMessage.warning(t('admin.v2.contentReview.reasonTooShort'))
     return
   }
   if (text.length > 500) {
-    ElMessage.warning('审核说明最长 500 个字符')
+    ElMessage.warning(t('admin.v2.contentReview.reasonTooLong'))
     return
   }
 
@@ -835,9 +846,11 @@ async function confirm(): Promise<void> {
 
 function receiptText(receipt: Schemas['AdminActionReceipt']): string {
   const audit = receipt.auditLogId ?? ''
-  const parts = [`已受理（${receipt.state}）`]
+  const parts = [t('admin.v2.contentReview.accepted', { state: receipt.state })]
   if (receipt.message) parts.push(receipt.message)
-  parts.push(audit === '' ? '审计日志 ID 未回填（管理端审计矩阵待接入）' : `审计 ${audit}`)
+  parts.push(audit === ''
+    ? t('admin.v2.contentReview.auditMissing')
+    : t('admin.v2.contentReview.auditRecorded', { auditId: audit }))
   return parts.join('；')
 }
 
@@ -864,7 +877,8 @@ defineExpose({
   loadMoreComments,
   commentStateText,
   commentStateTag,
-  realIdentityVisible,
+  realIdentity,
+  realIdentityLoading,
   isAnonymousBodyAuthor,
   revealRealIdentity,
   actionsFor,

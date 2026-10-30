@@ -142,12 +142,27 @@ function blankLineComment(line) {
 
 /** SFC 分层：取出某个标签的全部内容块（含 `<template #slot>` 等内层块），带起始行偏移 */
 export function blocks(content, tag) {
-  const re = new RegExp('<' + tag + '(\\s[^>]*)?>([\\s\\S]*?)</' + tag + '>', 'g')
+  // 嵌套感知（2026-10-30 修）：旧实现用非贪婪 `([\s\S]*?)</template>`，在**第一个嵌套
+  // `<template #default>` 的闭合处就收尾**——表格列、抽屉、弹窗等 slot 之后的模板文案
+  // 从未进入分母（orders/users/funds-ledger 的"行数/操作/暂无导出记录"即被隐藏的债）。
+  // 这里按开闭标签配平取顶层块；脚本块无嵌套，走同一实现。
+  const re = new RegExp('<' + tag + '(\\s[^>]*)?>|</' + tag + '>', 'g')
   const out = []
+  let depth = 0
+  let startIdx = -1
   let m
   while ((m = re.exec(content)) !== null) {
-    const start = content.slice(0, m.index).split('\n').length - 1
-    out.push({ lineOffset: start, text: m[2] })
+    if (!m[0].startsWith('</')) {
+      if (depth === 0) startIdx = m.index + m[0].length
+      depth++
+      continue
+    }
+    depth--
+    if (depth === 0 && startIdx >= 0) {
+      const start = content.slice(0, startIdx).split('\n').length - 1
+      out.push({ lineOffset: start, text: content.slice(startIdx, m.index) })
+      startIdx = -1
+    }
   }
   return out
 }
@@ -201,6 +216,9 @@ function scanLayer(text, layer, file, lineOffset, hits) {
   let sinkDepth = 0 // >0 表示正处于某个 UI sink 调用的参数区（多行调用）
   const lines = text.split('\n')
   for (let i = 0; i < lines.length; i++) {
+    // 显式豁免：`bug4-ignore: <理由>` 必须同一行且带 ≥2 字理由（数据样例/内容默认值不是 UI 文案）。
+    // 判据在 blanking 之前取原始行：理由本身写在注释里，blanking 之后就看不见了。
+    const ignored = /bug4-ignore:\s*(?![-*>])\S{2,}/.test(lines[i])
     let line = blankBlock(lines[i], isTpl ? '<!--' : '/*', isTpl ? '-->' : '*/', state).text
     if (state.inBlock) continue
     if (!isTpl) line = blankLineComment(line)
@@ -208,7 +226,7 @@ function scanLayer(text, layer, file, lineOffset, hits) {
     const balance = (line.match(/\(/g) || []).length - (line.match(/\)/g) || []).length
     const lineHasSink = UI_SINKS.some((s) => line.indexOf(s) >= 0)
     if (lineHasSink || sinkDepth > 0) sinkDepth = Math.max(0, sinkDepth + balance)
-    if (!CJK.test(line)) continue
+    if (ignored || !CJK.test(line)) continue
     const push = (sink, raw) => hits.push({
       file,
       line: lineOffset + i + 1,

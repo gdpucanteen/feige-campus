@@ -23,7 +23,7 @@ public record School(
         PublicId aggregateId,
         String name,
         SchoolStatus status,
-        String encryptedDomainSuffix,
+        String domainSuffix,
         Instant createdAt,
         Instant updatedAt,
         long version,
@@ -95,7 +95,7 @@ public record School(
         DomainGuard.requireNotNull(next, ErrorCode.VALIDATION_FAILED, "学校状态");
         DomainGuard.requireNotNull(operatorId, ErrorCode.VALIDATION_FAILED, "操作者");
         DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "状态变更原因");
-        return new School(schoolId, aggregateId, name, next, encryptedDomainSuffix, createdAt, now, version + 1,
+        return new School(schoolId, aggregateId, name, next, domainSuffix, createdAt, now, version + 1,
                 memberSwitchPolicy, latitude, longitude);
     }
 
@@ -104,7 +104,7 @@ public record School(
         DomainGuard.requireNotNull(next, ErrorCode.VALIDATION_FAILED, "切校策略");
         // 传参数 next 而不是字段 memberSwitchPolicy：传字段等于"改了个寂寞"，
         // 管理端切 LOCKED 永远落回 ALLOWED（V78 单测抓到的真实缺陷）。
-        return new School(schoolId, aggregateId, name, status, encryptedDomainSuffix, createdAt, now, version + 1,
+        return new School(schoolId, aggregateId, name, status, domainSuffix, createdAt, now, version + 1,
                 next, latitude, longitude);
     }
 
@@ -114,7 +114,7 @@ public record School(
      */
     public School withCoordinates(BigDecimal latitude, BigDecimal longitude, Instant now) {
         Objects.requireNonNull(now, "now");
-        return new School(schoolId, aggregateId, name, status, encryptedDomainSuffix, createdAt, now, version + 1,
+        return new School(schoolId, aggregateId, name, status, domainSuffix, createdAt, now, version + 1,
                 memberSwitchPolicy, latitude, longitude);
     }
 

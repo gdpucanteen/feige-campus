@@ -24,11 +24,24 @@ export type Feedback = Schemas['Feedback']
 export type FeedbackCreateRequest = Schemas['FeedbackCreateRequest']
 /** 反馈分类枚举，来源：schema FeedbackCreateRequest.category（BUG/SUGGESTION/ABUSE/PAYMENT/OTHER）。 */
 export type FeedbackCategory = FeedbackCreateRequest['category']
+/** V94 活动报名事实（一人一活动一行；取消后复用同一行，state=CANCELLED）。 */
+export type ActivitySignupItem = Schemas['ActivitySignupItem']
+export type ActivitySignupReceipt = Schemas['ActivitySignupReceipt']
+export type ActivitySignupCancelReceipt = Schemas['ActivitySignupCancelReceipt']
 
 export const CAMPUS_PATHS = {
   announcements: '/api/v2/announcements',
   activities: '/api/v2/activities',
+  // V94 活动报名：报名/我的报名/取消报名（名额裁决在服务端单行条件 UPDATE，满员自动转候补）
+  activitySignups: (activityId: string) => `/api/v2/activities/${activityId}/signups`,
+  activityMySignup: (activityId: string) => `/api/v2/activities/${activityId}/signups/me`,
+  myActivitySignups: '/api/v2/activities/signups/mine',
   boards: '/api/v2/boards',
+  // V94 课程域（学生侧）：本校课程列表/详情（含评分聚合）/评课列表与提交
+  courses: '/api/v2/courses',
+  course: (courseId: string) => `/api/v2/courses/${courseId}`,
+  courseRatings: (courseId: string) => `/api/v2/courses/${courseId}/ratings`,
+  courseRating: (ratingId: string) => `/api/v2/ratings/${ratingId}`,
   feedback: '/api/v2/feedback',
   campuses: '/api/v2/campuses',
   // V109 公开协议/政策文档（免登录，只回 PUBLISHED；DRAFT/OFFLINE/未登记 docKey 一律 404）
@@ -86,6 +99,73 @@ export function activitiesPager(query: { cursor?: string; limit?: number } = {})
 
 export function listActivities(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<UserActivity>> {
   return apiClient.page<UserActivity>(CAMPUS_PATHS.activities, query)
+}
+
+// ---------- 活动报名（V94）：满员进候补也是成功（201/200 都是“我报上了”） ----------
+
+/**
+ * 报名活动（POST /activities/{id}/signups）：幂等，已报过返回 200+现状；
+ * 满员自动进候补（WAITLISTED），截止/结束 409，跨校 404。写操作自动带 Idempotency-Key。
+ */
+export function signUpForActivity(activityId: string, options?: RequestOptions): Promise<ActivitySignupReceipt> {
+  return apiClient.post<ActivitySignupReceipt>(CAMPUS_PATHS.activitySignups(activityId), undefined,
+    { skipRetry: true, ...options })
+}
+
+/** 我在该活动的报名事实（未报名 404；已取消的行照常返回）。 */
+export function getMyActivitySignup(activityId: string, options?: RequestOptions): Promise<ActivitySignupItem> {
+  return apiClient.get<ActivitySignupItem>(CAMPUS_PATHS.activityMySignup(activityId), undefined, options)
+}
+
+/** 取消报名（DELETE）：已签到 409；回执里的 promoted 表示本次取消递补了一位候补。 */
+export function cancelMyActivitySignup(activityId: string,
+                                       options?: RequestOptions): Promise<ActivitySignupCancelReceipt> {
+  return apiClient.del<ActivitySignupCancelReceipt>(CAMPUS_PATHS.activityMySignup(activityId),
+    { skipRetry: true, ...options })
+}
+
+/** 我的报名列表（含已取消；游标分页）。用于校园页一次性回填“哪些活动我已报名”。 */
+export function listMyActivitySignups(query: { cursor?: string; limit?: number } = {}):
+Promise<CursorPage<ActivitySignupItem>> {
+  return apiClient.page<ActivitySignupItem>(CAMPUS_PATHS.myActivitySignups, query)
+}
+
+// ---------- 课程域（V94，学生侧）：列表 / 详情（含评分聚合）/ 评课 ----------
+
+export type CourseBrowseItem = Schemas['CourseBrowseItem']
+export type CourseDetail = Schemas['CourseDetail']
+export type CourseRatingItem = Schemas['CourseRatingItem']
+export type CourseRatingSubmission = Schemas['CourseRatingSubmission']
+
+export function coursesPager(query: { cursor?: string; limit?: number } = {}): CursorPager<CourseBrowseItem> {
+  return apiClient.pager<CourseBrowseItem>(CAMPUS_PATHS.courses, query)
+}
+
+export function listCourses(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<CourseBrowseItem>> {
+  return apiClient.page<CourseBrowseItem>(CAMPUS_PATHS.courses, query)
+}
+
+/** 课程详情（含评分聚合）；跨校 403、不存在 404。 */
+export function getCourse(courseId: string, options?: RequestOptions): Promise<CourseDetail> {
+  return apiClient.get<CourseDetail>(CAMPUS_PATHS.course(courseId), undefined, options)
+}
+
+/** 评价列表：不可读评价仍占位（masked=true），分页数量稳定。 */
+export function listCourseRatings(courseId: string, query: { cursor?: string; limit?: number } = {}):
+Promise<CursorPage<CourseRatingItem>> {
+  return apiClient.page<CourseRatingItem>(CAMPUS_PATHS.courseRatings(courseId), query)
+}
+
+/** 提交评课（一人一课一条；重复 409，改分需先删再提交）。 */
+export function submitCourseRating(courseId: string, body: CourseRatingSubmission,
+                                   options?: RequestOptions): Promise<CourseRatingItem> {
+  return apiClient.post<CourseRatingItem>(CAMPUS_PATHS.courseRatings(courseId), body,
+    { skipRetry: true, ...options })
+}
+
+/** 删除自己的评课（204；不是本人 403/404）。 */
+export function deleteCourseRating(ratingId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(CAMPUS_PATHS.courseRating(ratingId), { skipRetry: true, ...options })
 }
 
 // ---------- 板块（本校 ACTIVE） ----------

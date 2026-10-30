@@ -66,6 +66,7 @@ public final class ContentConfiguration {
         ContentCacheKeyFactory keys = new ContentCacheKeyFactory();
         ContentAccessPolicy access = new ContentAccessPolicy(ports.policies(), ports.authors(),
                 new AccessPolicyEngine(), ports.time());
+        access.setMetrics(metrics);
         ContentOutletService outlets = new ContentOutletService(ports.contents(), access, keys, ports.cache(),
                 ports.commentThreads(), ports.media(), ports.searchIndex(), ports.facts(),
                 ports.authors(), settings, ports.time(), metrics);

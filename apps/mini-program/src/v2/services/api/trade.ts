@@ -83,10 +83,12 @@ export type SecondhandSort = 'LATEST' | 'PRICE_ASC' | 'PRICE_DESC' | 'RATING_DES
 export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
   // 2026-09-30 二手闲置 V2 批次：发布资格策略 / 会员（服务端统一解释，前端只渲染）；
-  // 信用分（/secondhand/credit-score）已随 user_credit 表下线，改为好评率聚合（/secondhand/rating）。
+  // 注意：V115 下线的是 user_credit（通用信用分）；二手交易信用分 secondhand_credit_* 独立保留，
+  // 由交易完成 +2 / 仲裁败诉 -10 驱动，GET /secondhand/credit-score 仍可用。
   publishPolicy: '/api/v2/secondhand/publish-policy',
   membership: '/api/v2/secondhand/membership',
   membershipOrders: '/api/v2/secondhand/membership/orders',
+  creditScore: '/api/v2/secondhand/credit-score',
   // 好评率聚合：后端 V2UserRatingController 暴露 GET /api/v2/me/rating 与 /api/v2/users/{id}/rating。
   myRating: '/api/v2/me/rating',
   userRating: (id: string) => `/api/v2/users/${id}/rating`,
@@ -140,6 +142,10 @@ export const TRADE_PATHS = {
   errandSearch: '/api/v2/errand/orders/search',
   errandAccept: (id: string) => `/api/v2/errand/orders/${id}/accept`,
   errandRelease: (id: string) => `/api/v2/errand/orders/${id}/release`,
+  errandHandoff: (id: string) => `/api/v2/errand/orders/${id}/handoff`,
+  errandHandoffConfirm: (id: string) => `/api/v2/errand/orders/${id}/handoff/confirm`,
+  errandHandoffCancel: (id: string) => `/api/v2/errand/orders/${id}/handoff/cancel`,
+  errandIncomingHandoffs: '/api/v2/errand/handoffs/incoming',
   errandLocation: (id: string) => `/api/v2/errand/orders/${id}/location`,
   errandPickup: (id: string) => `/api/v2/errand/orders/${id}/pickup`,
   errandDeliver: (id: string) => `/api/v2/errand/orders/${id}/deliver`,
@@ -187,10 +193,17 @@ export function purchaseMembership(body: SecondhandMembershipPurchaseRequest,
 
 /**
  * 我的好评率聚合（二手会员页展示；好评数/评价总数）。
- * 信用分 GET /secondhand/credit-score 已下线，统一走好评率聚合 GET /me/rating。
+ * 与二手信用分是两套事实：好评率来自评价，信用分来自交易完成/仲裁事件。
  */
 export function getMyRating(options?: RequestOptions): Promise<UserRatingSummary> {
   return apiClient.get<UserRatingSummary>(TRADE_PATHS.myRating, undefined, options)
+}
+
+/** 二手信用分（GET /secondhand/credit-score）：0~100，sufficientData=false 表示暂无足够交易数据。 */
+export type SecondhandCreditScore = Schemas['SecondhandCreditScore']
+
+export function getMySecondhandCreditScore(options?: RequestOptions): Promise<SecondhandCreditScore> {
+  return apiClient.get<SecondhandCreditScore>(TRADE_PATHS.creditScore, undefined, options)
 }
 
 /** 公开用户好评率（用户主页外显；无评价时 totalCount=0、rating="暂无评价"）。 */
@@ -580,6 +593,39 @@ export function acceptErrandOrder(payload: ErrandAcceptInput, options?: RequestO
  */
 export function releaseErrandOrder(orderId: string, body: Schemas['OrderReleaseRequest'], options?: RequestOptions): Promise<ErrandOrder> {
   return apiClient.post<ErrandOrder>(TRADE_PATHS.errandRelease(orderId), body, { skipRetry: true, ...options })
+}
+
+/** 中转交接视图（6.1）：发起即发起方确认，承接方 confirm 后才换人。 */
+export type ErrandHandoff = Schemas['ErrandHandoffView']
+
+/** 读取订单当前进行中的交接（参与方含被指定承接人；无 OPEN 行 404）。 */
+export function getErrandHandoff(orderId: string, options?: RequestOptions): Promise<ErrandHandoff> {
+  return apiClient.get<ErrandHandoff>(TRADE_PATHS.errandHandoff(orderId), undefined, options)
+}
+
+/** 发起中转交接（当前承接骑手 → toRider）：同键重放返回首次结果，已有 OPEN 409。 */
+export function offerErrandHandoff(orderId: string, toRider: string,
+                                   options?: RequestOptions): Promise<ErrandHandoff> {
+  return apiClient.post<ErrandHandoff>(TRADE_PATHS.errandHandoff(orderId),
+    { toRider } satisfies Schemas['ErrandHandoffOfferRequest'], { skipRetry: true, ...options })
+}
+
+/** 承接骑手确认交接（token 身份必须等于 toRider）。 */
+export function confirmErrandHandoff(orderId: string, options?: RequestOptions): Promise<ErrandHandoff> {
+  return apiClient.post<ErrandHandoff>(TRADE_PATHS.errandHandoffConfirm(orderId), undefined,
+    { skipRetry: true, ...options })
+}
+
+/** 发起骑手撤回交接（只有 fromRider 可撤回）。 */
+export function cancelErrandHandoff(orderId: string, options?: RequestOptions): Promise<ErrandHandoff> {
+  return apiClient.post<ErrandHandoff>(TRADE_PATHS.errandHandoffCancel(orderId), undefined,
+    { skipRetry: true, ...options })
+}
+
+/** 给我的交接要约（仅 OFFERED，按发起时间升序）：承接人的发现入口。 */
+export function listIncomingErrandHandoffs(options?: RequestOptions): Promise<ErrandHandoff[]> {
+  return apiClient.get<Schemas['ErrandIncomingHandoffList']>(TRADE_PATHS.errandIncomingHandoffs, undefined,
+    options).then((page) => page.items)
 }
 
 export type ErrandLocationReportInput = {

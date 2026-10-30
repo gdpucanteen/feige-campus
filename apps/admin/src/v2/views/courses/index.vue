@@ -136,7 +136,7 @@ const { t } = useI18n()
  * 行数组示例是 JSON 载荷样例，不是 UI 文案：保持字面量，不进 i18n
  * （vue-i18n 把 `{`/`}` 当插值语法，样例里的花括号得逐个转义，得不偿失）。
  */
-const ROWS_PLACEHOLDER = '[{"courseCode":"CS101","courseName":"计算机导论","credit":3,"weekday":1,"startSlot":1,"endSlot":2,"weekParity":"ALL"}]'
+const ROWS_PLACEHOLDER = '[{"courseCode":"CS101","courseName":"计算机导论","credit":3,"weekday":1,"startSlot":1,"endSlot":2,"weekParity":"ALL"}]' // bug4-ignore: JSON 载荷样例（非 UI 文案）
 
 const keyword = ref('')
 

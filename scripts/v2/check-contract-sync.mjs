@@ -173,16 +173,9 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   // 这 6 条必须成组存在：只给"报名"不给"我的报名状态/取消"是假闭环（用户报完看不见、退不掉），
   // 只给用户侧不给管理端名单/核销，签到就没有可核销的入口（同 CT-A2 的教训）。
   // 页面接入后按惯例删掉对应登记，STALE_ALLOWLIST 会强制清理残留。
-  ['POST /api/v2/activities/{activityId}/signups', '前端接入排期：小程序活动详情页「报名」按钮待接（后端与契约已交付，V94/CT-A1）'],
-  ['GET /api/v2/activities/{activityId}/signups/me', '前端接入排期：活动详情页据此渲染「已报名/候补中/已签到」（后端与契约已交付，V94/CT-A1）'],
-  ['DELETE /api/v2/activities/{activityId}/signups/me', '前端接入排期：活动详情页「取消报名」待接（后端与契约已交付，V94/CT-A1）'],
-  ['GET /api/v2/activities/signups/mine', '前端接入排期：「我的报名」页待建（后端与契约已交付，V94/CT-A1）'],
-  ['GET /api/v2/admin/activities/{activityId}/signups', '前端接入排期：管理端活动详情「报名名单」标签页待接（后端与契约已交付，V94/CT-A1）'],
-  ['POST /api/v2/admin/activity-signups/{signupId}/check-in', '前端接入排期：管理端扫码核销页待接；没有它时名单接口也拿不到可核销的 signupId（后端与契约已交付，V94/CT-A1）'],
   ['GET /api/v2/activities/{activityId}', '低代码数据源 ds-activity-detail 的背书端点：调用点在数据源注册表（provider.path 动态拼 activityId），由 DATASOURCE_PATH_UNCONTRACTED 断言对账，A 段调用扫描天然看不见（2026-10-02 staging 实测登记的缺口补齐）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
   ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）'],
-  ['GET /api/v2/secondhand/credit-score', '前端接入排期：二手信用分展示（V2 PM 审查新增；后端/契约已闭环，页面接入后按惯例删除本登记）'],
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
   ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
   ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
@@ -190,18 +183,14 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   // 2026-10-09：管理端 SLA 任务/申诉列表/区域配置页已落地（apps/admin/src/v2/views/errand/
   // sla-tasks.vue、risk-appeals.vue、zones.vue），此前八条"前端接入排期"豁免随之删除——
   // 页面真实消费，走 A/B 正常对账（STALE_ALLOWLIST 强制）。
-  // 仍豁免的两类：申诉"登记"入口在订单处置上下文（本迭代未接）；骑手端交接卡片随下一迭代接入。
-  ['POST /api/v2/admin/errand/orders/{id}/risk-appeals', '前端接入排期：风险申诉登记在工作台订单处置上下文接入（后端/契约/审计已闭环）'],
+  // 仍豁免的一类：申诉"登记"入口在订单处置上下文（本迭代未接）。
+  // 2026-10-30：骑手交接四端点已由小程序消费（发起/确认/撤回/查看 + 交接收件箱），豁免删除。
   // 骑手审批链闭环（P0-1）：approve/suspend/deny 已由管理端骑手管理页真实消费（A/B 正常对账）。
-  ['POST /api/v2/errand/orders/{id}/handoff', '前端接入排期：骑手交接发起卡随下一迭代接入（后端/契约已闭环）'],
-  ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
-  ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
-  ['GET /api/v2/errand/orders/{id}/handoff', '前端接入排期：交接状态查看随下一迭代接入'],
   // 搜索链路（2026-10-28 follow-up）：跑腿任务搜索 / 聚合搜索三域分组 / 热搜词
   // 三条用户侧路由后端+契约已交付，小程序前端本轮已接入（trade.searchErrandOrders /
   // content.aggregateSearch / content.searchHotWords），登记按惯例删除。
   // 小程序码（wxacode）海报场景仍待接，保留下方登记，STALE_ALLOWLIST 会在接入后强制清理。
-  ['GET /api/v2/mini-program/wxacode', '前端接入排期：小程序海报/分享场景小程序码生成（未配置微信凭据时 503 fail-closed）待接（后端/契约已闭环）'],
+  ['GET /api/v2/mini-program/wxacode', '海报二维码走 downloadFile/fetch 取二进制（带 Authorization），不带 JSON 客户端形状，A 段调用扫描看不见；调用点见 shared/poster/poster-qr.ts（未配置微信凭据时 503，调用方降级链接码）'],
   // 骑手放弃接单（P2-31）：POST /{id}/release 已由小程序骑手端真实消费
   // （pages-trade/errand-order/index.vue 的 handleRelease → services/api/trade.ts 的
   // releaseErrandOrder），按本表惯例删掉"前端接入排期"登记，回到 A/B 正常对账。
@@ -217,15 +206,9 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   // 论坛治理闭环（2026-09-30）：管理端举报裁决页已落地（apps/admin/src/v2/views/report-review），
   // 此前两条"前端接入排期"豁免随之删除——页面真实消费，走 A/B 正常对账。
   ['GET /api/v2/admin/review-notifications/stream', 'SSE 长连（管理端控制台人工审核推送）：前端经 fetch+ReadableStream 订阅并手解 event 帧，带不了 apiClient 的 JSON 收发形状，A 段调用扫描天然看不见（V82）'],
-  ['GET /api/v2/admin/errand/riders/{id}/documents', '前端接入排期：S1 审批证件照片查看随管理端骑手审批页下一迭代接入（后端/契约/审计已闭环）'],
   // 课程与评课（CT-A2，2026-10-18）：后端 + 契约 + 聚合重算已闭环，学生端此前无任何课程出口，
   // 所以这五条是"先把入口开出来"——页面随小程序课程模块接入后按本表惯例逐条删除，
   // STALE_ALLOWLIST 会在前端真正接上时反过来强制删除。
-  ['GET /api/v2/courses', '前端接入排期：课程列表页随小程序课程模块接入（后端/契约已闭环；这是课程域第一个用户端读出口，学生靠它取 courseId）'],
-  ['GET /api/v2/courses/{courseId}', '前端接入排期：课程详情页随小程序课程模块接入（后端/契约已闭环，含只读派生评分聚合）'],
-  ['GET /api/v2/courses/{courseId}/ratings', '前端接入排期：评课列表随课程详情页接入（后端/契约已闭环，masked 占位与内容出口同口径）'],
-  ['POST /api/v2/courses/{courseId}/ratings', '前端接入排期：提交评课随课程详情页接入（后端/契约已闭环；一人一课一条事实，重复提交 409）'],
-  ['DELETE /api/v2/ratings/{ratingId}', '前端接入排期：删除自己的评课随"我的评价"入口接入（后端/契约已闭环，作者归属按签名态判定）'],
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */

@@ -22,6 +22,7 @@ const { taro, trade } = vi.hoisted(() => ({
   trade: {
     getMembership: vi.fn(),
     getMyRating: vi.fn(),
+    getMySecondhandCreditScore: vi.fn(),
     getExpiryPreview: vi.fn(),
     purchaseMembership: vi.fn(),
   },
@@ -82,6 +83,7 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 function happyPaths(): void {
   trade.getMembership.mockResolvedValue(membershipView())
   trade.getMyRating.mockResolvedValue(rating())
+  trade.getMySecondhandCreditScore.mockResolvedValue({ score: 100, sufficientData: false })
   trade.getExpiryPreview.mockResolvedValue(preview())
 }
 
@@ -99,6 +101,21 @@ describe('装载：三个只读请求并发，预览那一路坏了不许拖垮�
     expect(wrapper.find('.feige-phase').exists()).toBe(false)
     expect(wrapper.text()).toContain('当前无生效会员')
     expect(wrapper.find('.v2-mv__card--active').exists()).toBe(false)
+  })
+
+  it('信用分：数据不足显示提示；足够时显示分数与更新时间', async () => {
+    let wrapper = await mountPage()
+    expect(trade.getMySecondhandCreditScore).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('暂无足够交易数据')
+    wrapper.unmount()
+
+    trade.getMySecondhandCreditScore.mockResolvedValue({
+      score: 92, sufficientData: true, updatedAt: '2026-10-01T00:00:00Z',
+    })
+    wrapper = await mountPage()
+    expect(wrapper.text()).toContain('92 分')
+    expect(wrapper.text()).toContain('更新于')
+    wrapper.unmount()
   })
 
   it('权益卡只按服务端下发的 entitlement 渲染，到期日取日期部分', async () => {

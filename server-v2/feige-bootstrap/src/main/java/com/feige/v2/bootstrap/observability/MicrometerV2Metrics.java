@@ -6,8 +6,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.feige.v2.kernel.observability.V2Metrics;
+import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 
 /** Micrometer implementation of the kernel metrics port. */
 public final class MicrometerV2Metrics implements V2Metrics {
@@ -15,6 +17,7 @@ public final class MicrometerV2Metrics implements V2Metrics {
     private final MeterRegistry registry;
     private final AtomicInteger onlineSessions = new AtomicInteger();
     private final ConcurrentHashMap<String, LatencyWindow> deliveryP99 = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AtomicInteger> circuitOpen = new ConcurrentHashMap<>();
 
     public MicrometerV2Metrics(MeterRegistry registry) {
         this.registry = registry;
@@ -132,6 +135,84 @@ public final class MicrometerV2Metrics implements V2Metrics {
 
     @Override public void search(String scope) {
         registry.counter("feige_v2_search_total", "scope", normalize(scope)).increment();
+    }
+
+    @Override public void ledgerEntry(String sourceType, String direction) {
+        registry.counter("feige_v2_ledger_entry_total",
+                "source_type", normalize(sourceType), "direction", normalize(direction)).increment();
+    }
+
+    @Override public void ledgerBalanceNegative(String kind) {
+        registry.counter("feige_v2_ledger_balance_negative_total", "kind", normalize(kind)).increment();
+    }
+
+    @Override public void reconciliationDifference(String kind) {
+        registry.counter("feige_v2_reconciliation_difference_total", "kind", normalize(kind)).increment();
+    }
+
+    @Override public void idempotentReplay(String scope) {
+        registry.counter("feige_v2_idempotent_replay_total", "scope", normalize(scope)).increment();
+    }
+
+    @Override public void quotaExceeded(String kind) {
+        registry.counter("feige_v2_quota_exceeded_total", "kind", normalize(kind)).increment();
+    }
+
+    @Override public void durableJobDuration(String jobType, Duration duration) {
+        Timer.builder("feige_v2_durable_job_duration_seconds")
+                .tag("job_type", normalize(jobType))
+                .publishPercentileHistogram()
+                .description("durable_job 单次执行耗时，口径与 job_run_history.duration_ms 对齐")
+                .register(registry)
+                .record(duration == null ? Duration.ZERO : duration);
+    }
+
+    @Override public void outboxAttempt(String queueName, int attempts) {
+        DistributionSummary.builder("feige_v2_outbox_attempts")
+                .tag("queue_name", normalize(queueName))
+                .publishPercentileHistogram()
+                .description("outbox 单条事件投递尝试次数分布（含首次成功与重试后成功）")
+                .register(registry)
+                .record(Math.max(0, attempts));
+    }
+
+    @Override public void accessPolicyCache(String outcome) {
+        registry.counter("feige_v2_access_policy_cache_hit_total", "outcome", normalize(outcome)).increment();
+    }
+
+    @Override public void externalCall(String provider, String outcome, Duration duration) {
+        Timer.builder("feige_v2_external_call_duration_seconds")
+                .tag("provider", normalize(provider))
+                .tag("outcome", normalize(outcome))
+                .publishPercentileHistogram()
+                .description("外部依赖调用耗时（按 provider/outcome 分组）")
+                .register(registry)
+                .record(duration == null ? Duration.ZERO : duration);
+    }
+
+    @Override public void externalCallCircuitOpen(String provider, boolean open) {
+        String key = normalize(provider);
+        AtomicInteger value = circuitOpen.computeIfAbsent(key, k -> {
+            AtomicInteger state = new AtomicInteger();
+            Gauge.builder("feige_v2_external_call_circuit_open", state, AtomicInteger::doubleValue)
+                    .tag("provider", k)
+                    .description("外部依赖熔断器状态：1=OPEN，0=CLOSED/HALF_OPEN")
+                    .register(registry);
+            return state;
+        });
+        value.set(open ? 1 : 0);
+    }
+
+    @Override public void aiUsageCharged(String outcome) {
+        registry.counter("feige_v2_ai_usage_charged_total", "outcome", normalize(outcome)).increment();
+    }
+
+    @Override public void wsDeliveryDropped(String reason) {
+        registry.counter("feige_v2_ws_delivery_dropped_total", "reason", normalize(reason)).increment();
+    }
+
+    @Override public void wsRelayCrossInstance(String outcome) {
+        registry.counter("feige_v2_ws_relay_cross_instance_total", "outcome", normalize(outcome)).increment();
     }
 
     private static String normalize(String value) {

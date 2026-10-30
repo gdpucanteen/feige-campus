@@ -18,6 +18,7 @@ import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.observability.V2Metrics;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
@@ -57,6 +58,11 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
             REQUEST_FINGERPRINT};
 
     private final DSLContext dsl;
+    private V2Metrics metrics = V2Metrics.noop();
+
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
 
     public JooqIdempotentCommandRepository(DSLContext dsl) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
@@ -106,6 +112,7 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
+            metrics.idempotentReplay("commerce");
             return false;
         }
         return true;

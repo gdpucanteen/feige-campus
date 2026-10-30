@@ -94,7 +94,7 @@ class AdminExportJobWorkerTest {
 
         @Override
         public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, java.time.Instant now) {
-            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0);
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0);
         }
 
         @Override
@@ -159,7 +159,7 @@ class AdminExportJobWorkerTest {
 
         @Override
         public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, Instant now) {
-            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0);
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0);
         }
 
         @Override

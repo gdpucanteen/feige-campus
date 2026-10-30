@@ -79,8 +79,31 @@
           <text class="v2-campus__card-meta">{{ t('mini.tpl.event-time') }}{{ activityTimeOf(item) }}</text>
           <view class="v2-campus__card-foot">
             <text v-if="activityPriceOf(item)" class="v2-campus__price">{{ activityPriceOf(item) }}</text>
-            <text v-if="item.capacity !== undefined" class="v2-campus__quota">{{ t('mini.tpl.slots') }} {{ item.capacity }}</text>
+            <text v-if="item.capacity !== undefined" class="v2-campus__quota">
+              {{ item.capacity > 0 ? `${item.signedUpCount ?? 0}/${item.capacity}` : t('mini.campus.unlimitedSlots') }}
+            </text>
           </view>
+          <!-- V94 报名：满员转候补同样是成功；已签到不可取消（服务端 409 兜底） -->
+          <view class="v2-campus__signup">
+            <text v-if="signupStateOf(item.id)" class="v2-campus__badge">{{ signupLabelOf(item.id) }}</text>
+            <button v-if="canSignUp(item)" class="feige-pill" :disabled="signupBusyId !== ''" @tap.stop="signUp(item)">
+              {{ signupBusyId === item.id ? t('mini.common.processing') : t('mini.campus.signup') }}
+            </button>
+            <button v-else-if="canCancel(item)" class="feige-pill" :disabled="signupBusyId !== ''" @tap.stop="cancelSignup(item)">
+              {{ signupBusyId === item.id ? t('mini.common.processing') : t('mini.campus.cancelSignup') }}
+            </button>
+          </view>
+        </view>
+      </view>
+
+      <!-- 课程：教务导入产生的当前课程事实；点开看评分聚合与评课 -->
+      <view v-else-if="activeTab === 'courses'" class="v2-campus__list">
+        <view v-for="item in courses" :key="item.id" class="v2-campus__card" @tap="openCourse(item)">
+          <view class="v2-campus__card-head">
+            <text class="v2-campus__card-title">{{ item.name }}</text>
+            <text v-if="item.creditBps !== undefined" class="v2-campus__badge">{{ courseCreditOf(item) }}</text>
+          </view>
+          <text class="v2-campus__card-meta">{{ item.code }}</text>
         </view>
       </view>
 
@@ -118,13 +141,19 @@ import { useFontScale } from '../../shared/theme'
  *  - GET /api/v2/boards 只出 ACTIVE 板块；契约注明 description 在 board 表没有列、响应当前不携带。
  * 三个 Tab 复用同一套五态加载状态机，切换即重建游标（旧响应按 generation 丢弃，不覆盖新列表）。
  */
-import { computed, onMounted, ref } from 'vue'
-import { useReachBottom } from '@tarojs/taro'
+import { computed, onMounted, reactive, ref } from 'vue'
+import Taro, { useReachBottom } from '@tarojs/taro'
 import {
   activitiesPager,
   announcementsPager,
   boardsPager,
+  cancelMyActivitySignup,
+  coursesPager,
+  listMyActivitySignups,
+  signUpForActivity,
+  type ActivitySignupItem,
   type Board,
+  type CourseBrowseItem,
   type UserActivity,
   type UserAnnouncement,
 } from '../../services/api/campus'
@@ -175,6 +204,7 @@ function onLowcodeFormField(payload: { key: string; value: string }): void {
 const TABS = [
   { key: 'announcements', get label() { return t('mini.enums.data.announcement') } },
   { key: 'activities', get label() { return t('mini.enums.data.event') } },
+  { key: 'courses', get label() { return t('mini.campus.coursesTab') } },
   { key: 'boards', get label() { return t('mini.enums.data.plate') } },
 ] as const
 type TabKey = (typeof TABS)[number]['key']
@@ -183,12 +213,14 @@ const PAGE_SIZE = 20
 const EMPTY_TEXT: Record<TabKey, string> = {
   get announcements() { return t('mini.enums.data.no-campus-announcements-yet') },
   get activities() { return t('mini.enums.data.no-events-yet') },
+  get courses() { return t('mini.campus.emptyCourses') },
   get boards() { return t('mini.enums.data.no-boards-yet') },
 }
 
 const EMPTY_COPY: Record<TabKey, string> = {
   get announcements() { return t('mini.enums.data.new-announcements-will-be-pushed-to-you-first') },
   get activities() { return t('mini.enums.data.follow-campus-updates-new-events-appear-here') },
+  get courses() { return t('mini.campus.emptyCoursesCopy') },
   get boards() { return t('mini.enums.data.boards-are-created-by-campus-operations-check-ba') },
 }
 
@@ -209,23 +241,107 @@ const errorKind = ref<PageErrorKind>('error')
 const activeTab = ref<TabKey>('announcements')
 const announcements = ref<UserAnnouncement[]>([])
 const activities = ref<UserActivity[]>([])
+const courses = ref<CourseBrowseItem[]>([])
 const boards = ref<Board[]>([])
 const loadingMore = ref(false)
 const moreError = ref('')
 const exhausted = ref(false)
 
-let pager: CursorPager<UserAnnouncement> | CursorPager<UserActivity> | CursorPager<Board> | null = null
+// V94 报名：activityId → 我的报名事实（含已取消行，用来区分“没报过”和“取消过”）
+const mySignups = reactive<Record<string, ActivitySignupItem>>({})
+const signupBusyId = ref('')
+
+async function loadMySignups(): Promise<void> {
+  try {
+    const page = await listMyActivitySignups({ limit: 100 })
+    for (const row of page.items) mySignups[row.activityId] = row
+  } catch {
+    // 静默：报名状态是列表增强信息，失败不打断活动浏览
+  }
+}
+
+function signupStateOf(activityId: string): string {
+  return mySignups[activityId]?.state ?? ''
+}
+
+function signupLabelOf(activityId: string): string {
+  const state = signupStateOf(activityId)
+  if (state === 'SIGNED_UP') return t('mini.campus.signupStateSignedUp')
+  if (state === 'WAITLISTED') return t('mini.campus.signupStateWaitlisted')
+  if (state === 'CHECKED_IN') return t('mini.campus.signupStateCheckedIn')
+  if (state === 'CANCELLED') return t('mini.campus.signupStateCancelled')
+  return ''
+}
+
+/** 可报名：活动仍在报名窗口（OPEN/FULL）且我没报或已取消；FULL 时服务端自动转候补。 */
+function canSignUp(item: UserActivity): boolean {
+  const state = signupStateOf(item.id)
+  return (item.state === 'OPEN' || item.state === 'FULL') && (state === '' || state === 'CANCELLED')
+}
+
+/** 可取消：占座或候补；已签到不可取消（服务端 409）。 */
+function canCancel(item: UserActivity): boolean {
+  const state = signupStateOf(item.id)
+  return state === 'SIGNED_UP' || state === 'WAITLISTED'
+}
+
+function replaceActivity(next: UserActivity): void {
+  const index = activities.value.findIndex((item) => item.id === next.id)
+  if (index >= 0) activities.value[index] = next
+}
+
+async function signUp(item: UserActivity): Promise<void> {
+  if (signupBusyId.value !== '') return
+  signupBusyId.value = item.id
+  try {
+    const receipt = await signUpForActivity(item.id)
+    mySignups[item.id] = receipt.signup
+    replaceActivity(receipt.activity)
+    Taro.showToast({
+      title: receipt.signup.state === 'WAITLISTED'
+        ? t('mini.campus.waitlistSucceeded') : t('mini.campus.signupSucceeded'),
+      icon: 'none',
+    })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.campus.signupFailed')), icon: 'none' })
+  } finally {
+    signupBusyId.value = ''
+  }
+}
+
+async function cancelSignup(item: UserActivity): Promise<void> {
+  if (signupBusyId.value !== '') return
+  signupBusyId.value = item.id
+  try {
+    const receipt = await cancelMyActivitySignup(item.id)
+    mySignups[item.id] = receipt.signup
+    replaceActivity(receipt.activity)
+    Taro.showToast({ title: t('mini.campus.cancelSignupSucceeded'), icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.campus.cancelSignupFailed')), icon: 'none' })
+  } finally {
+    signupBusyId.value = ''
+  }
+}
+
+let pager: CursorPager<UserAnnouncement> | CursorPager<UserActivity> | CursorPager<CourseBrowseItem>
+  | CursorPager<Board> | null = null
 let loadGeneration = 0
 
-function createPager(tab: TabKey): CursorPager<UserAnnouncement> | CursorPager<UserActivity> | CursorPager<Board> {
+function createPager(tab: TabKey): CursorPager<UserAnnouncement> | CursorPager<UserActivity>
+  | CursorPager<CourseBrowseItem> | CursorPager<Board> {
   if (tab === 'activities') return activitiesPager({ limit: PAGE_SIZE })
+  if (tab === 'courses') return coursesPager({ limit: PAGE_SIZE })
   if (tab === 'boards') return boardsPager({ limit: PAGE_SIZE })
   return announcementsPager({ limit: PAGE_SIZE })
 }
 
-function applyPage(items: UserAnnouncement[] | UserActivity[] | Board[], append: boolean): void {
+function applyPage(items: UserAnnouncement[] | UserActivity[] | CourseBrowseItem[] | Board[],
+                   append: boolean): void {
   if (activeTab.value === 'activities') {
     activities.value = append ? [...activities.value, ...(items as UserActivity[])] : (items as UserActivity[])
+  } else if (activeTab.value === 'courses') {
+    courses.value = append ? [...courses.value, ...(items as CourseBrowseItem[])] : (items as CourseBrowseItem[])
   } else if (activeTab.value === 'boards') {
     boards.value = append ? [...boards.value, ...(items as Board[])] : (items as Board[])
   } else {
@@ -246,6 +362,16 @@ function activityStateLabel(activityState: UserActivity['state']): string {
 
 function activityTimeOf(item: UserActivity): string {
   return `${formatDateTime(item.startsAt)} ~ ${formatDateTime(item.endsAt)}`
+}
+
+/** 学分是 creditBps 整数（×100），展示成一位小数；缺省不渲染。 */
+function courseCreditOf(item: CourseBrowseItem): string {
+  if (item.creditBps === undefined) return ''
+  return t('mini.campus.credit', { credit: (item.creditBps / 100).toFixed(1) })
+}
+
+function openCourse(item: CourseBrowseItem): void {
+  void Taro.navigateTo({ url: `/v2/pages-trade/course/index?id=${item.id}` })
 }
 
 // 契约：ticketAmountMinor 缺省不渲染；0 表示免费；金额一律走整数分格式化
@@ -298,6 +424,7 @@ function switchTab(tab: TabKey): void {
   if (tab === activeTab.value) return
   activeTab.value = tab
   void load()
+  if (tab === 'activities') void loadMySignups()
 }
 
 useReachBottom(() => void loadMore())
@@ -308,6 +435,7 @@ defineExpose({
   activeTab,
   announcements,
   activities,
+  courses,
   boards,
   exhausted,
   loadingMore,
@@ -319,10 +447,22 @@ defineExpose({
   activityStateLabel,
   activityTimeOf,
   activityPriceOf,
+  courseCreditOf,
+  openCourse,
+  mySignups,
+  signupBusyId,
+  signupStateOf,
+  signupLabelOf,
+  canSignUp,
+  canCancel,
+  signUp,
+  cancelSignup,
+  loadMySignups,
 })
 
 onMounted(() => {
   void load()
+  void loadMySignups()
   // 低代码壳：启动即拉取页面配置；失败/未发布静默回退硬编码布局，不打断业务加载
   void lowcode.refresh()
 })
@@ -386,5 +526,6 @@ onMounted(() => {
   &__card-foot { display: flex; align-items: center; gap: 20rpx; margin-top: 4rpx; }
   &__price { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); font-weight: 700; font-variant-numeric: tabular-nums; }
   &__quota { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__signup { display: flex; align-items: center; gap: 16rpx; margin-top: 12rpx; }
 }
 </style>

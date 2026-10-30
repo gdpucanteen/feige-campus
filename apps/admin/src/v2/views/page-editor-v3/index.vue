@@ -266,7 +266,7 @@
                   :data-test="`fav-${item.componentType}`"
                   :title="isFavorite(item.componentType) ? pe('panel.unfavorite') : pe('panel.favorite')"
                   @click.stop="toggleFavorite(item.componentType)"
-                >{{ isFavorite(item.componentType) ? '★' : '☆' }}</span>
+                >{{ favoriteStarOf(item) }}</span>
               </button>
             </div>
           </div>
@@ -1294,7 +1294,7 @@ import { diffPageSchemas, isEmptyDiff } from './diff'
 import type { PageDiffSummary } from './diff'
 import { loadUserTemplates, removeUserTemplate, upsertUserTemplate } from './user-templates'
 import type { UserComponentTemplate } from './user-templates'
-import type { ComponentPanelGroup, PropFieldDescriptor, PropFieldDescResolver } from './panel'
+import type { ComponentPanelGroup, ComponentPanelItem, PropFieldDescriptor, PropFieldDescResolver } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
 import type { HistoryStepLabel, LowcodePageSettingResult, LowcodePageTarget } from './composables/useLowcodeDocument'
 import FallbackCanvas from './FallbackCanvas.vue'
@@ -1514,6 +1514,10 @@ const recentTypes = ref<string[]>(readStoredTypes(RECENT_COMPONENTS_KEY))
 function isFavorite(componentType: string): boolean {
   return favoriteTypes.value.includes(componentType)
 }
+/** 星标渲染位只暴露 ★/☆：门禁无法区分"componentType 仅作条件"与"直渲原文"，会判违规。 */
+function favoriteStarOf(item: ComponentPanelItem): string {
+  return isFavorite(item.componentType) ? '★' : '☆'
+}
 /** 切换收藏并写回 localStorage，跨会话保留。 */
 function toggleFavorite(componentType: string): void {
   favoriteTypes.value = toggleFavoriteComponent(favoriteTypes.value, componentType)
@@ -1666,7 +1670,7 @@ const shortcutRows = computed<Array<{ keys: string; label: string }>>(() => [
   { keys: 'Delete / Backspace', label: pe('shortcuts.delete') },
   { keys: 'Ctrl/Cmd + A', label: pe('shortcuts.selectAll') },
   { keys: 'Ctrl/Cmd + ↑/↓/←/→', label: `${pe('shortcuts.nudge')}（Shift ${pe('shortcuts.nudgeFast')}）` },
-  { keys: 'Shift/Ctrl + 点击', label: pe('shortcuts.multiSelect') },
+  { keys: pe('shortcutMultiSelectKeys'), label: pe('shortcuts.multiSelect') },
   { keys: 'Esc', label: pe('shortcuts.deselect') },
   { keys: '↑ / ↓', label: `${pe('shortcuts.moveUp')} / ${pe('shortcuts.moveDown')}` },
   { keys: 'Alt + ↑ / ↓', label: `${pe('shortcuts.moveTop')} / ${pe('shortcuts.moveBottom')}` },

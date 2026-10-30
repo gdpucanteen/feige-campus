@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.observability.V2Metrics;
 
 /**
  * 一次业务事实对应的完整双式分录（append-only 的最小提交单元）。
@@ -57,7 +58,8 @@ public final class LedgerPosting {
                           Map<AccountSlot, Money> baselines,
                           PublicId operatorId,
                           Instant occurredAt,
-                          Supplier<PublicId> entryIds) {
+                          Supplier<PublicId> entryIds,
+                          V2Metrics metrics) {
 
         public Context {
             accounts = Map.copyOf(Objects.requireNonNull(accounts, "accounts"));
@@ -65,6 +67,12 @@ public final class LedgerPosting {
             // operatorId 可为空：渠道回调与 worker 触发的分录没有人工操作者。
             Objects.requireNonNull(occurredAt, "occurredAt");
             Objects.requireNonNull(entryIds, "entryIds");
+            metrics = metrics == null ? V2Metrics.noop() : metrics;
+        }
+
+        public Context(Map<PublicId, LedgerAccount> accounts, Map<AccountSlot, Money> baselines,
+                       PublicId operatorId, Instant occurredAt, Supplier<PublicId> entryIds) {
+            this(accounts, baselines, operatorId, occurredAt, entryIds, V2Metrics.noop());
         }
     }
 
@@ -104,6 +112,8 @@ public final class LedgerPosting {
             Money current = running.getOrDefault(key, Money.ofMinor(0L, currency));
             Money next = current.add(leg.delta(account.nature()));
             if (next.isNegative()) {
+                // 负余额守卫是账本最硬的一条不变量：拒绝事实必须可观测，否则"有人想透支"只剩日志。
+                context.metrics().ledgerBalanceNegative(account.type().name());
                 throw ErrorCode.LEDGER_INSUFFICIENT_BALANCE.of("账户 " + account.accountId() + " 槽位 " + leg.slot()
                         + " 余额 " + current + " 不足以记入 " + leg.amount() + "（业务事件 " + businessEventId + "）");
             }

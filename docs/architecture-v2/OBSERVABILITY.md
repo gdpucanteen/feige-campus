@@ -334,24 +334,24 @@ R14 一并核：标题里的数必须能在"本面板自己的档位 ∪ 本节�
 所以 `hikaricp_connections_pending` 异常升高时要同时看 `feige_v2_rate_limit_rejected_total{scope="*"}` 是否暴涨。
 
 **"边缘与应用一一对应"这句以前是错的，这里按实测写**（2026-09-21，`node scripts/v2/check-metrics-contract.mjs` 的 C9 打印）：
-nginx 有 **6 个 zone**（按路径前缀），`RateLimitPolicy.defaults()` 有 **20 个档位**（按 scope），
+nginx 有 **6 个 zone**（按路径前缀），`RateLimitPolicy.defaults()` 有 **22 个档位**（按 scope），
 两者**不是一一对应**，原话里那个计数（说两层"一致"的那个数字）与哪一边都不相等，已删；
 下面按实测写。逐 zone 比速率后的结论：
 
-| nginx zone | 边缘 | 可比档位 | 应用 | 谁先触发 |
+| nginx zone（标识，非指标） | 边缘 | 可比档位 | 应用 | 谁先触发 |
 |---|---|---|---|---|
-| `v2_login_limit` | 5r/m | `login`（覆盖 `/auth/login` 与 `/auth/mfa/verify`） | 5 次/分 | 两层同速 |
-| `v2_sms_limit` | 1r/s | `sms` | 3 次/分 | 应用 |
-| `v2_pay_limit` | 20r/m | `pay` | 10 次/分 | 应用 |
-| `v2_cb_limit` | 50r/s | `callback` | 5 次/秒 | 应用 |
-| `v2_admin_limit` | 10r/s | `admin-write`（应用层另拆 `admin-read`/`admin-export`） | 20 次/分 | 应用 |
-| `v2_api_limit` | 30r/s | — 全站兜底，应用层由 `feed`/`search`/`publish`/`captcha`/`auth-recovery` 等分担 | — | 不比 |
+| v2_login_limit | 5r/m | `login` / `wechat-session`（覆盖 `/auth/login`、`/auth/mfa/verify` 与 `/auth/wechat/session`；`/auth/refresh` 只有边缘慢速档） | 5 次/分 | 两层同速 |
+| v2_sms_limit | 1r/s | `sms` | 3 次/分 | 应用 |
+| v2_pay_limit | 20r/m | `pay` | 10 次/分 | 应用 |
+| v2_cb_limit | 50r/s | `callback` | 5 次/秒 | 应用 |
+| v2_admin_limit | 10r/s | `admin-write`（应用层另拆 `admin-read`/`admin-export`） | 20 次/分 | 应用 |
+| v2_api_limit | 30r/s | — 全站兜底，应用层由 `feed`/`search`/`publish`/`captcha`/`auth-recovery` 等分担 | — | 不比 |
 
 ⇒ **实测没有任何一个 zone 比应用档位更紧**，也就是当前参数下这 6 个 zone 都不会先触发
 （`burst=… nodelay` 只影响瞬时，不改变持续速率）。这一层今天的作用是"应用层挂掉时的粗筛"，
 不是第二道独立限额；把某条限额"调到边缘层"目前不会生效。对照表本身由 C9 核对：
 新增 zone 而没说明它与哪个档位可比 ⇒ 红；文档里的速率与 `nginx.conf` 不一致 ⇒ 红；
-出现与实测（6 / 20）不符的"N 类"计数句 ⇒ 红。
+出现与实测（6 / 22）不符的"N 类"计数句 ⇒ 红。
 
 
 ## 7. 实现待补（阻塞项，需 Java 侧）
@@ -403,41 +403,39 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 
 | 数 | 含义 |
 |---|---|
-| 74 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
-| 51 | 发射面名字（`src/main` 里 13 个类碰 Micrometer，另有 Pushgateway 脚本的两个时效指标；其中 47 个被消费面点名、4 个"发射了但没人查"） |
-| 22 | 点名了但**没有任何发射点**的指标，逐条与 owner 记在脚本的 `KNOWN_UNEMITTED` 里 |
+| 68 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
+| 67 | 发射面名字（`src/main` 里 13 个类碰 Micrometer，另有 Pushgateway 脚本的时效与容量指标；其中 63 个被消费面点名、4 个"发射了但没人查"） |
+| 0 | 点名了但**没有任何发射点**的指标（`KNOWN_UNEMITTED` 已清空；边缘 6 个 nginx zone 是标识而非指标，见下方说明） |
 
-> 2026-10-18 现读（`node scripts/v2/check-metric-emission.mjs --dump`）：上表三个数为 74/51/22；
-> 相对基线登记的 31 个已知缺口，已有 9 个转为已发射。下方"缺口按面归拢"表是历史分组名单，
-> 尚未按剩余 22 个逐项重排；引用缺口名单时以脚本 `--dump` 现读为准（门禁 R5 仍逐名绑定本节表与 `KNOWN_UNEMITTED`）。
+> 2026-10-31 现读（`node scripts/v2/check-metric-emission.mjs --dump`）：上表三个数为 68/67/0。
+> 原 Java 侧 15 个缺口已全部接上真实打点：`ledger_entry`/`ledger_balance_negative`/
+> `reconciliation_difference`/`compensation_case_open`/`payment_callback_unresolved_count`/
+> `idempotent_replay`（money/commerce/content/social/identity 五个仓储）/
+> `durable_job_duration`/`outbox_attempts`/`quota_exceeded`/`access_policy_cache_hit`/
+> `external_call_duration`/`external_call_circuit_open`（Resilience4j 真熔断）/
+> `ai_usage_charged`/`ws_delivery_dropped`/`ws_relay_cross_instance`（Redis 扇出真链路）。
+> 其中 `v2_backup_size_bytes` 本来就在 `scripts/v2/backup-v2.sh` 里随备份成功一起推送，
+> 此前被门禁的"引号开头"识别式漏读（名字紧跟在字面量 `\n` 后面）——已把脚本改成两条独立
+> `printf`，并把该名字移出缺口基线。边缘限流的 6 个 nginx zone 名是 **zone 标识，不是
+> Prometheus 指标**（nginx 不产序列，见 §6），也已从指标契约里移出；它们背后的
+> "边缘 429 不可观测"仍在 §6 明确登记为未实现，不当作已闭合。
 
-缺口里最该先补的是**发布门禁点名的那 4 条**（`scripts/v2/lib/observe-gates.ps1` 的表）：
-账本不平、TENANT_MISMATCH 命中率（分母 `feige_v2_http_requests_total` 同样没有）、回调验签失败率、
-游标解码失败速率。切换窗口现在会**因取不到样本而按未判定阻断**（`-AllowMissingMetrics` 才降级放行），
-所以这 4 条不补，一次性切换的观察窗口实际上只能靠 outbox 与死信那 2 条撑着。
+发布门禁点名的那 4 条（`scripts/v2/lib/observe-gates.ps1` 的表：账本不平、TENANT_MISMATCH 命中率、
+回调验签失败率、游标解码失败速率）此前都因"取不到样本"而让切换窗口按未判定阻断
+（`-AllowMissingMetrics` 才降级放行）；2026-10-31 已全部接上真实发射点，观察窗口不再靠
+outbox 与死信两条撑着。
 
 缺口按面归拢，逐条点名（这张表与脚本的 `KNOWN_UNEMITTED` 由门禁 R5 双向绑死：
 任何一边增删而另一边没跟上，`check-metric-emission.mjs` 即红）：
 
-| 需要补的 | 指标（共 22 个，名单以 `--dump` 现读为准） | 位置 | 缺失后果 |
-|---|---|---|---|
-| 账本与对账、补偿留痕 | `feige_v2_ledger_imbalance_total`、`feige_v2_ledger_entry_total`、`feige_v2_ledger_balance_negative_total`、`feige_v2_reconciliation_difference_total`、`feige_v2_compensation_case_open` | `feige-money` 账本校验与对账任务 | §4 `V2LedgerImbalance` 永不触发；发布门禁第 1 条空转 |
-| 回调接收 / 验签失败 / 未决数 | `feige_v2_payment_callback_received_total`、`feige_v2_payment_callback_signature_failure_total`、`feige_v2_payment_callback_unresolved_count` | `feige-money` 回调链路 | `V2PaymentCallbackSignatureFailure` 永不触发；看板第 6 个面板空图 |
-| 配额超限 | `feige_v2_quota_exceeded_total` | `feige-web` 请求与限流层 | 第 6 节口径只有文档没有读数 |
-| 租户不匹配、内容可见性拒绝、内容读、策略缓存命中 | `feige_v2_tenant_mismatch_total`、`feige_v2_content_visibility_denied_total`、`feige_v2_content_reads_total`、`feige_v2_access_policy_cache_hit_total` | `ContentAccessPolicy` / `ActiveTenant` | 3.3 节命中率类告警全部失去分子与分母 |
-| 游标解码失败计数 | `feige_v2_cursor_decode_failure_total` | 分页解码器 | `V2CursorDecodeFailure` 与发布门禁第 6 条空转 |
-| 幂等重放命中 | `feige_v2_idempotent_replay_total` | commerce/content 幂等层 | 幂等生效只能靠日志证 |
-| `durable_job` 耗时、outbox 重试次数分布 | `feige_v2_durable_job_duration_seconds`、`feige_v2_outbox_attempts` | `platform/jobs`、`platform/event` | 3.1 节两项 Summary/Histogram 缺位 |
-| 外部调用耗时与熔断开合 | `feige_v2_external_call_duration_seconds`、`feige_v2_external_call_circuit_open` | `feige-infrastructure` 各出口 | 3.5 节不可观测 |
-| WS 在线数 / 投递 p99 / 跨实例转发 / 丢弃 | `feige_v2_ws_online_sessions`、`feige_v2_ws_delivery_p99_seconds`、`feige_v2_ws_relay_cross_instance_total`、`feige_v2_ws_delivery_dropped_total` | 私信与提醒 handler + Redis 路由表 | 3.4 节整段不可观测，两条告警永不触发 |
-| AI 计费用量 | `feige_v2_ai_usage_charged_total` | `feige-ai` | 额度与成本不可观测 |
-| 外部备份容量事实 | `v2_backup_size_bytes` | backup Pushgateway | 当前无告警或看板消费者；作为容量趋势事实保留，非 Java/Micrometer 发射点 |
-| 边缘限流 zone | `v2_login_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
-| 边缘限流 zone | `v2_sms_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
-| 边缘限流 zone | `v2_pay_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
-| 边缘限流 zone | `v2_cb_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
-| 边缘限流 zone | `v2_admin_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
-| 边缘限流 zone | `v2_api_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
+| 指标 | 状态 | 说明 |
+|---|---|---|
+| （无） | — | 现读缺口为 0：契约里点名的每个指标都有发射点。 |
+
+> 边缘限流的 6 个 nginx zone（v2_login_limit 等）是 **zone 标识，不是 Prometheus 指标**：
+> nginx 自己返回 429，不产序列，被拒请求也到不了应用计数器（见 §6 第 1 行）。
+> 这仍是边缘层可观测性的一个真实缺口——要告警得引入 log-based exporter 或改由应用层
+> 记录边缘拒绝事实；在机制落地前不把 zone 名登记成"空白指标"，也不假装已有序列。
 
 原第 7 节还挂着一条"actuator 未暴露 `health/liveness`、`health/readiness`、`prometheus`"——**这条已不成立**：
 `application.yml` 的 `management.endpoints.web.exposure.include` 是 `health,info,prometheus,metrics`，
@@ -447,8 +445,9 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 
 * `docker-v2/monitoring/tests/v2-alerts-test.yml` —— `promtool test rules` 的单元测试，喂**假序列**，
   不依赖 Java 发射点：本轮覆盖 24 条告警里的 8 条（含 4 条"不该响"的反向用例），其中
-  `feige_v2_ledger_imbalance_total` 正是空白清单里的一个。它的作用是把"规则写错了"和
-  "应用没发射"拆成两类能分别证伪的事实——**不是全覆盖**，其余空白指标要按同一形状继续补用例。
+  `feige_v2_ledger_imbalance_total` 在立项时曾是空白清单里的一个（现已发射，假序列用例仍保留为规则回归）。
+  它的作用是把"规则写错了"和"应用没发射"拆成两类能分别证伪的事实——**不是全覆盖**，
+  其余规则要按同一形状继续补用例。
   跑法与实测读数见 `docker-v2/README.md` §8。
 * 空白指标在规则旁逐条挂 `# INERT` 注释（门禁 R6 双向钉）：值班翻告警列表时，"这条永不触发"
   得写在那条规则上，而不是只写在本文的一张总表里。
@@ -480,11 +479,26 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 
 | 指标 | owner | 状态 | 消费告警/用途 |
 |---|---|---|---|
-| `feige_v2_payment_callback_received_total` | feige-web | 待补 | `V2PaymentCallbackSignatureFailure` 分母 |
-| `feige_v2_payment_callback_signature_failure_total` | feige-money | 待补 | `V2PaymentCallbackSignatureFailure` 分子 |
-| `feige_v2_tenant_mismatch_total` | feige-web | 待补 | `V2TenantMismatchRate` 分子 |
-| `feige_v2_content_visibility_denied_total` | feige-content | 待补 | `V2ContentVisibilityDeniedRate` 分子 |
-| `feige_v2_content_reads_total` | feige-content | 待补 | `V2ContentVisibilityDeniedRate` 分母 |
+| `feige_v2_payment_callback_received_total` | feige-web | 已注册 | `V2PaymentCallbackSignatureFailure` 分母 |
+| `feige_v2_payment_callback_signature_failure_total` | feige-money | 已注册 | `V2PaymentCallbackSignatureFailure` 分子 |
+| `feige_v2_payment_callback_unresolved_count` | feige-infrastructure | 已注册 | `EventBacklogGauges` 轮询 `payment_callback_inbox`（RECEIVED 按 channel） |
+| `feige_v2_tenant_mismatch_total` | feige-web | 已注册 | `V2TenantMismatchRate` 分子 |
+| `feige_v2_content_visibility_denied_total` | feige-content | 已注册 | `V2ContentVisibilityDeniedRate` 分子 |
+| `feige_v2_content_reads_total` | feige-content | 已注册 | `V2ContentVisibilityDeniedRate` 分母 |
+| `feige_v2_access_policy_cache_hit_total` | feige-content | 已注册 | `ContentAccessPolicy#policyOf` 快照缓存（hit/miss），策略事件显式失效 + 30s TTL 兜底 |
+| `feige_v2_idempotent_replay_total` | feige-infrastructure | 已注册 | 五个幂等仓储的 REPLAY 分支（money/commerce/content/social/identity） |
+| `feige_v2_ledger_entry_total` | feige-infrastructure | 已注册 | `JooqLedgerRepository#insertEntry`，按 source_type/direction |
+| `feige_v2_ledger_balance_negative_total` | feige-money | 已注册 | `LedgerPosting#build` 负余额守卫，按账户类型 |
+| `feige_v2_reconciliation_difference_total` | feige-money | 已注册 | `ReconciliationApplicationService` 差异检出，按差异类型 |
+| `feige_v2_compensation_case_open` | feige-infrastructure | 已注册 | `EventBacklogGauges` 轮询 `compensation_case`（OPEN/IN_REVIEW 按 kind） |
+| `feige_v2_durable_job_duration_seconds` | feige-platform | 已注册 | `DurableJobRunner` 单次执行计时（job_type 标签） |
+| `feige_v2_outbox_attempts` | feige-platform | 已注册 | `OutboxPublisher` 每条事件的尝试次数分布（queue_name 标签） |
+| `feige_v2_quota_exceeded_total` | feige-platform / feige-commerce | 已注册 | 媒体（owner/tenant）、二手、地址簿、导出配额拒绝点 |
+| `feige_v2_external_call_duration_seconds` | feige-infrastructure | 已注册 | `WechatPayGateway` 传输出口（provider/outcome 标签） |
+| `feige_v2_external_call_circuit_open` | feige-infrastructure | 已注册 | `WechatPayGateway` 的 Resilience4j 传输层熔断器状态 |
+| `feige_v2_ai_usage_charged_total` | feige-platform | 已注册 | `AiApplicationService` 扣费/退款落库成功点（CHARGED/REFUNDED） |
+| `feige_v2_ws_delivery_dropped_total` | feige-infrastructure | 已注册 | `InMemoryRealtimeDelivery` 三条退队分支（no_session/session_gone/queue_full） |
+| `feige_v2_ws_relay_cross_instance_total` | feige-infrastructure | 已注册 | `RedisChatFanoutPublisher/Subscriber` 跨副本扇出（success/failure/delivered） |
 | `feige_v2_dead_letter_total` | feige-infrastructure | 已注册 | `V2DeadLetterOpen`；死信新增计数，按 `source_table`/`event_type` 分组 |
 | `feige_v2_inbox_payload_conflict_total` | feige-platform | 已注册 | `V2InboxPayloadConflict`；同一 `eventId` 出现不同 `payload_hash` |
 | `feige_v2_outbox_batch_healthy` | feige-platform | 已注册 | `V2OutboxBatchUnhealthy`；最近 Outbox 批次健康状态（1/0） |
@@ -567,26 +581,26 @@ Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
 | `feige_v2_outbox_oldest_pending_seconds` | feige-infrastructure | `EventBacklogGauges#outboxOldestPendingSeconds`；`OutboxRepositoryJooq#oldestPendingCreatedAt:153` | ✅ 已注册；按最老非终态事件计算年龄 |
 | `feige_v2_outbox_batch_healthy` | feige-platform | `MicrometerEventBusMetrics#outboxBatchHealthy`；`OutboxPublisher#publishBatch` | ✅ 已注册；最近批次无死信为 1，否则为 0 |
 | `feige_v2_outbox_publish_total` | feige-platform | `OutboxPublisher#publishBatch`：`transport.send(event.queueName(), ...)` 在 `:54`，失败 catch 在 `:55` | 待补：`queue_name` 只在 `:54` 这一行有意义，`publishBatch` 返回的 `Outcome`(`:98`) 只有 claimed/published/retried/dead/lost 五个总数，带不出队列维度 |
-| `feige_v2_outbox_attempts` | feige-infrastructure | `outbox_event.attempts` 列存在（`V5__outbox_inbox_jobs.sql:24`），读写在 `OutboxRepositoryJooq:135`/`:190` | 待补 |
+| `feige_v2_outbox_attempts` | feige-platform | `OutboxPublisher#publishBatch`：成功/重试/死信三条终局都记 `event.attempts()` 分布（`queue_name` 标签） | ✅ 已注册 |
 | `feige_v2_dead_letter_total` | feige-infrastructure | `MicrometerEventBusMetrics#deadLetter`；`JooqDeadLetterRepository#append:64`（`SOURCE_TABLE:38`、`EVENT_TYPE:40` 都是它的列） | ✅ 已注册；OUTBOX/INBOX 事件进入死信时计数，MQ 侧仍由 Rabbit DLX 承担 |
 | `feige_v2_dlq_open_count` | feige-infrastructure | `JooqDeadLetterRepository#findOpen:87` | **待实现**：该方法带 limit 且返回行，没有 `COUNT`、没有按 `event_type` 分组 |
 | `feige_v2_inbox_duplicate_total` | feige-platform | `InboxConsumerTemplate:77-79`（`insertIfAbsent` 返回 false 就是主键重复投递） | 待补 |
 | `feige_v2_inbox_payload_conflict_total` | feige-platform | `MicrometerEventBusMetrics#inboxPayloadConflict`；`InboxEvent#assertSamePayload:82`（唯一调用点 `InboxConsumerTemplate:62`） | ✅ 已注册；P0 同 eventId 不同 payload_hash |
 | `feige_v2_durable_job_state` | feige-platform | `EventBacklogGauges#durableJobState`；`DurableJobRunner#runBatch:65`（分支 `:81`/`:85`/`:89`/`:92`） | ✅ 已注册；按 `job_type`/`state` 发布未收敛状态 |
-| `feige_v2_durable_job_duration_seconds` | feige-platform | 无 | **待实现**：没有任何地方计算单个任务的起止差（`:66` 与 `:81` 是两次独立 `time.now()`） |
+| `feige_v2_durable_job_duration_seconds` | feige-platform | `DurableJobRunner#runBatch`：每个任务处理前后用 `TimeProvider` 取起止差（Timer，`job_type` 标签） | ✅ 已注册 |
 
 ### 9.2 资金与账本（3.2）
 
 | 指标 | 模块 | 打点位置 | 状态 |
 |---|---|---|---|
 | `feige_v2_ledger_imbalance_total` | feige-money | `LedgerPosting#build`（`:75` 无腿、`:80` 币种、`:87` 借贷不等）；`DUPLICATE_EVENT` 在 `JooqLedgerRepository#replayOrDuplicate` | 待补：critical 且关写入口 |
-| `feige_v2_ledger_entry_total` | feige-infrastructure | `JooqLedgerRepository#insertEntry:380`（`DIRECTION:386`、`SOURCE_TYPE:389` 给两个 label） | 待补 |
-| `feige_v2_ledger_balance_negative_total` | feige-money | `LedgerPosting:106-107`（`next.isNegative()` → `LEDGER_INSUFFICIENT_BALANCE`）；另一处 `LedgerEntry:58-59` | 待补 |
+| `feige_v2_ledger_entry_total` | feige-infrastructure | `JooqLedgerRepository#insertEntry`：分录 INSERT 成功后按 `source_type`/`direction` 计数 | ✅ 已注册 |
+| `feige_v2_ledger_balance_negative_total` | feige-money | `LedgerPosting#build` 的 `next.isNegative()` 守卫，抛错前按账户类型计数 | ✅ 已注册 |
 | `feige_v2_payment_callback_received_total` | feige-web | `PaymentCallbackController#wechatPay:43` | 待补：这是唯一在验签**之前**记"收到量"的点，写别处就把重复回调丢了。消费方 V2PaymentCallbackSignatureFailure 的**分母** |
 | `feige_v2_payment_callback_signature_failure_total` | feige-money | `PaymentApplicationService#handleCallbackInTx`（SIGNATURE `:310`、MERCHANT `:315`、CHANNEL `:320`、AMOUNT `:325`）；早退路径在 `PaymentCallbackApplicationService:65` | 待补：两处都要，否则分母与分子不来自同一条链。消费方 V2PaymentCallbackSignatureFailure 的**分子**（critical、关写入口）；该比率**两端都缺**，只补这一条它仍恒不响 |
-| `feige_v2_payment_callback_unresolved_count` | feige-infrastructure | 未决谓词在 `JooqCallbackInboxRepository#decide:157`：`.and(PROCESS_STATE.eq(processState(PENDING)))` 在 `:168`，而 `PENDING` 落库就是字符串 `RECEIVED`（映射在 `:206`） | **待实现**：该仓储没有任何计数方法，"未决条数"目前问不出来 |
-| `feige_v2_reconciliation_difference_total` | feige-money | `ReconciliationApplicationService:144-146`（对 `differences` 的循环） | 待补 |
-| `feige_v2_compensation_case_open` | feige-infrastructure | `JooqCompensationCaseRepository#openIfAbsent:88`；读侧 `findOpenByTenant:151` | **待实现**：要的是全局未关闭数，现有读方法按租户且返回行 |
+| `feige_v2_payment_callback_unresolved_count` | feige-infrastructure | `JooqEventBacklogProbe#paymentCallbacksUnresolvedByChannel`（`process_state=RECEIVED` 按 channel），由 `EventBacklogGauges` 每 15s 刷新 | ✅ 已注册 |
+| `feige_v2_reconciliation_difference_total` | feige-money | `ReconciliationApplicationService#reconcilePaymentOrderInTx` 的差异循环，按差异类型计数 | ✅ 已注册 |
+| `feige_v2_compensation_case_open` | feige-infrastructure | `JooqEventBacklogProbe#compensationCasesOpenByKind`（OPEN/IN_REVIEW 按 kind），由 `EventBacklogGauges` 刷新 | ✅ 已注册 |
 
 ### 9.3 租户与访问策略（3.3）
 
@@ -596,9 +610,9 @@ Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
 | `feige_v2_tenant_mismatch_total` | 三域各一处 | content `AccessPolicyEngine:79`、commerce `TradeApplicationService:316`、identity `IdentityApplicationService:446` | 待补：没有单一漏斗。若改为在 `RestErrorHandler#onDomain:41` 统一打点，`domain` label 只能从 route 反推——两种取舍请先定口径。消费方 V2TenantMismatchRate 的**分子**（critical、关写入口）；其分母 `feige_v2_http_requests_total` 已注册，所以这条告警今天只差分子 |
 | `feige_v2_content_visibility_denied_total` | feige-content | 单一漏斗 `ContentAccessPolicy#canRead:67`；`reason` 细节在 `:187` 与 `AccessPolicyEngine:76-84`/`:97`/`:103` | 待补。消费方 V2ContentVisibilityDeniedRate 的**分子** |
 | `feige_v2_content_reads_total` | feige-content | `ContentOutletService#detail:85`、`#list:136`、`#search:162`；feed 在 `ContentApplicationService#feed:363`、`#profileFeed:357` | 待补：V2ContentVisibilityDeniedRate 的**分母**（该告警分子 `content_visibility_denied_total` 也还没注册，两端各一处） |
-| `feige_v2_access_policy_cache_hit_total` | — | 无策略缓存可打 | **待实现**：本仓没有策略快照缓存。最近的 `JooqContentAccessPolicyRepository#findPolicy:49` 每次查库，`RedisContentCacheAdapter#get:55` 缓存的是内容投影不是策略 |
+| `feige_v2_access_policy_cache_hit_total` | feige-content | `ContentAccessPolicy#policyOf` 的按租户快照缓存（hit/miss）；`accessPolicy.changed` 消费方提交后显式 `invalidatePolicy`，5s TTL 兜底 | ✅ 已注册 |
 | `feige_v2_cursor_decode_failure_total` | feige-kernel → 调用方 | 抛点 `CursorCodec:53`（另有 `:57`/`:62`/`:68`/`:72`/`:78`/`:85`），但 `surface` 不在那里 | 待补：要打点必须在调用方 `ContentValues:118`、`MoneyValues:89` |
-| `feige_v2_idempotent_replay_total` | feige-infrastructure | `JooqIdempotentCommandRepository#reserve`（replay 返回 `:128`/`:144`）；同形兄弟 `db/commerce/`、`db/content/`、`db/social/`、`JooqIdempotentRequestLog` | 待补：四个仓储都要，漏一个就是"幂等在工作但看不见" |
+| `feige_v2_idempotent_replay_total` | feige-infrastructure | 五处：money `reserve`/commerce `tryClaim`/content `start`/social `start`/identity `tryReserve` 的重放分支，各自带 `scope` 标签 | ✅ 已注册 |
 | `feige_v2_write_frozen` | feige-web | `V2WebConfiguration#writeFrozenGauge` 绑 `WriteGate#frozen()` | ✅ 已注册（切换窗口四块看板之一） |
 
 ### 9.4 实时与外部依赖（3.4）
@@ -607,18 +621,18 @@ Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
 |---|---|---|---|
 | `feige_v2_ws_online_sessions` | feige-infrastructure | `InMemoryRealtimeDelivery#localSessionCount:182`（`sessions.size()`） | 待补但**语义不等于契约**：这是本实例计数，契约要的是"全集群（Redis 路由表聚合）"，而 `routes`/`sessions` 都是本进程的 `ConcurrentHashMap`（`:56-57`），跨实例聚合今天不存在 |
 | `feige_v2_ws_delivery_p99_seconds` | — | 无 | **待实现**：没有"发送→接收"时延可取。该类里唯一的 `System.currentTimeMillis()` 在 `:254`，那是队列满时的等待上限，不是投递耗时 |
-| `feige_v2_ws_relay_cross_instance_total` | — | 无 | **待实现**：跨实例现在根本不转发——`deliver` 在 `:86-88` 直接返回 `OFFLINE_QUEUED`，`ROUTED_REMOTE` 只作为预留语义写在类注释 `:30`。此刻打这个点只会恒记"未转发"，要先有 rabbit 转发轮 |
-| `feige_v2_ws_delivery_dropped_total` | feige-infrastructure | `deliver` 的三条退队分支：`:83`（无有效会话）、`:92`（令牌指向本实例但会话已断）、`:98`（队列满/慢消费者） | 待补：契约要求"不允许静默"，今天只有 `reason` 文案带过，没有任何计数 |
-| `feige_v2_external_call_duration_seconds` | feige-infrastructure | wechat：`WechatPayGateway` 两个 send 出口 `:577`/`:660`（重试循环 `:631`） | 待补：tianque/sms/oss/ai 目前都是 `Unconfigured*Adapter` 桩，桩上没有真实调用可计时 |
-| `feige_v2_external_call_circuit_open` | feige-infrastructure | 无使用点 | **待实现**：`resilience4j-circuitbreaker` / `resilience4j-retry` 已在 `feige-infrastructure/pom.xml:80-86` 声明、版本由根 pom 管，但**全仓 Java 侧 0 处使用**；微信侧目前是 `WechatPayGateway#maxRetries` 手写的重试（`:141` 限定 ≤5）。所以缺的是"真的挂上熔断器"，不是"缺一个依赖" |
-| `feige_v2_ai_usage_charged_total` | feige-platform | `AiApplicationService`：CHARGED `:110`、REFUNDED `:357`（在 `refund:337` 内） | 待补："只扣不退"唯一的可见方式 |
+| `feige_v2_ws_relay_cross_instance_total` | feige-infrastructure | `RedisChatFanoutPublisher#tryFanout`（success/failure）与 `RedisChatFanoutSubscriber#forward`（delivered）；跨副本转发已由 Redis pub/sub 扇出落地 | ✅ 已注册 |
+| `feige_v2_ws_delivery_dropped_total` | feige-infrastructure | `InMemoryRealtimeDelivery#deliver` 三条退队分支（`no_session`/`session_gone`/`queue_full`） | ✅ 已注册 |
+| `feige_v2_external_call_duration_seconds` | feige-infrastructure | `WechatPayGateway#send`（`exchange`/`exchangeAbsolute` 的唯一出口），按 provider/outcome 计时；其余桩适配器无真实调用可计时 | ✅ 已注册（真实调用面仅 wechat） |
+| `feige_v2_external_call_circuit_open` | feige-infrastructure | `WechatPayGateway` 的 Resilience4j `CircuitBreaker`（传输层失败 50%/20 窗口/10 最小样本），状态转移写入 Gauge；OPEN 时请求不发出、按未受理快速失败 | ✅ 已注册 |
+| `feige_v2_ai_usage_charged_total` | feige-platform | `AiApplicationService`：正常扣费/恢复扣费落库成功记 CHARGED，退款落库成功记 REFUNDED | ✅ 已注册 |
 
 ### 9.5 限流与配额（第 6 节引入的两个名字）
 
 | 指标 | 模块 | 打点位置 | 状态 |
 |---|---|---|---|
 | `feige_v2_rate_limit_rejected_total` | feige-web | `V2RateLimitFilter#reject` | ✅ 已注册 |
-| `feige_v2_quota_exceeded_total` | feige-platform / feige-commerce | 业务配额抛点 `MediaApplicationService:202`/`:207`、`TradeApplicationService:276` | 待补 |
+| `feige_v2_quota_exceeded_total` | feige-platform / feige-commerce | 媒体（owner/tenant）、二手发布/重上架、地址簿四条业务配额拒绝点，按 kind 分组 | ✅ 已注册 |
 
 > 另：第 6 节的边缘层那一行写的是 `feige_v2_http_requests_total{status="429",layer="edge"}`。
 > nginx 的 `limit_req` 不产 Prometheus 序列，这一行在 Java 侧无法满足（`layer` 也不在第 3 节的

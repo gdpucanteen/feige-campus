@@ -4159,6 +4159,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/errand/handoffs/incoming": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查给我的中转交接要约（承接人发现入口）
+         * @description 返回当前登录账号作为 toRider、仍为 OFFERED 的交接，按发起时间升序。承接人确认前不在订单
+         *     参与方之列，没有这条读入口就永远看不到"别人要把单转给我"。不接受任何账号入参——只按 token
+         *     身份收窄，不给枚举他人的入口。
+         */
+        get: operations["listIncomingErrandHandoffs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/errand/riders/me": {
         parameters: {
             query?: never;
@@ -5204,6 +5229,35 @@ export interface paths {
          *     服务端固定审计理由三闸在领域内裁决。查看本身不落审计行，随后的治理动作才携带可追责理由。
          */
         get: operations["adminGetContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/contents/{id}/author-identity": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 揭示匿名内容作者的真实身份（治理视角，读取即审计）
+         * @description 匿名内容的公开呈现只有稳定别名，审核详情拿不到真实作者；本端点走治理视角原始内容
+         *     （MODERATE 权限 + 治理租户范围），返回真实昵称与**掩码学号**（学号原文按设计从不落库）。
+         *     每次调用都落一条 CONTENT_AUTHOR_REVEAL 操作审计，回执携带 auditLogId——PII 读取必须有
+         *     追责行，不能靠打开详情或前端日志冒充。
+         */
+        get: operations["adminRevealContentAuthorIdentity"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11828,6 +11882,19 @@ export interface components {
             comment?: string;
             createdAt: components["schemas"]["DateTimeRfc3339"];
         };
+        /**
+         * @description 审核台揭示匿名内容作者后的治理身份视图：真实昵称 + 掩码学号（学号原文从不落库，
+         *     未认证时 studentNumberMasked 缺席）。每次读取都对应一条 operation_audit 行。
+         */
+        AdminContentAuthorIdentity: {
+            contentId: components["schemas"]["UuidV7"];
+            authorId: components["schemas"]["UuidV7"];
+            displayName: string;
+            /** @description 掩码学号；未认证时省略 */
+            studentNumberMasked?: string;
+            auditLogId: components["schemas"]["UuidV7"];
+            revealedAt: components["schemas"]["DateTimeRfc3339"];
+        };
         /** @description 面向授权管理员的审核详情。 */
         AdminContentDetail: {
             id: components["schemas"]["UuidV7"];
@@ -12911,6 +12978,10 @@ export interface components {
              */
             status: "OFFERED" | "CONFIRMED" | "CANCELLED";
             createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /** @description 给我的中转交接要约（仅 OFFERED，按发起时间升序；量级小，不做游标分页）。 */
+        ErrandIncomingHandoffList: {
+            items: components["schemas"]["ErrandHandoffView"][];
         };
         /**
          * @description 管理端用户跑腿档案（V4 第三批）。tenantId 是服务端按当前安全租户解析出的口径标签
@@ -14112,7 +14183,7 @@ export interface components {
             tenants?: components["schemas"]["TenantStat"][];
             truncated?: boolean;
         };
-        /** @description 六个待办队列的存量计数；overdueContentCount ⊆ pendingContentCount（超时是待审核的子集） */
+        /** @description 七个待办队列的存量计数；overdueContentCount ⊆ pendingContentCount（超时是待审核的子集） */
         AdminQueuesOverview: {
             /**
              * Format: int64
@@ -14144,6 +14215,11 @@ export interface components {
              * @description 未结反馈工单数（feedback_ticket.state=OPEN）
              */
             openFeedbackCount: number;
+            /**
+             * Format: int64
+             * @description 未处置的跑腿救援任务数（errand_sla_task.status=OPEN；异常订单卡片的事实源）
+             */
+            openRescueTaskCount: number;
         };
         /** @description 按天序列点（UTC 日界）；该日没发生的事实为 0。运营报表扩展（V2 报表）新增格均为可选，旧客户端可忽略。 */
         AdminDailySeriesPoint: {
@@ -14850,6 +14926,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["RateLimited"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -14892,6 +14969,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["RateLimited"];
         };
     };
     authLogin: {
@@ -22299,6 +22377,30 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    listIncomingErrandHandoffs: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 给我的交接要约列表（无则空表） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandIncomingHandoffList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
     getMyRiderProfile: {
         parameters: {
             query?: never;
@@ -23896,6 +23998,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminContentDetail"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminRevealContentAuthorIdentity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 作者治理身份（学号仅掩码；未认证时该格缺席） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminContentAuthorIdentity"];
                 };
             };
             400: components["responses"]["ValidationError"];

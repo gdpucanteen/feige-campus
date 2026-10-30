@@ -232,6 +232,9 @@ public class SecondhandListingApplicationService {
             policy.assertCanPublish(actor);
         } catch (V2Exception e) {
             // 发布结果计数：准入拒绝按认证/额度分面（观测发布成功率与认证阻断率的直接口径）
+            if (e.errorCode() == ErrorCode.QUOTA_EXCEEDED) {
+                metrics.quotaExceeded("secondhand");
+            }
             metrics.secondhandListingPublish(
                     e.errorCode() == ErrorCode.QUOTA_EXCEEDED ? "quota_exceeded" : "not_certified");
             throw e;
@@ -268,6 +271,7 @@ public class SecondhandListingApplicationService {
                 if (listings.compareAndSet(withdrawn, published.state(), published.version())) {
                     // CAS 成功：确实把自己刚插入的这件撤下来了 → 以超额拒绝（真实事务下抛错即回滚整段）。
                     idempotency.abandon(scopedKey);
+                    metrics.quotaExceeded("secondhand");
                     metrics.secondhandListingPublish("quota_exceeded");
                     throw ErrorCode.QUOTA_EXCEEDED.of("在线商品数已达额度上限（并发保护，请稍后重试）");
                 }
@@ -343,6 +347,7 @@ public class SecondhandListingApplicationService {
                     SecondhandListing withdrawn =
                             relisted.remove(relisted.state(), relisted.version(), now);
                     if (listings.compareAndSet(withdrawn, relisted.state(), relisted.version())) {
+                        metrics.quotaExceeded("secondhand");
                         throw ErrorCode.QUOTA_EXCEEDED.of("在线商品数已达额度上限（并发保护，请稍后重试）");
                     }
                     // CAS 落败 = 刚上架的商品已被并发方推进（被下单锁定等），按实际状态放行。

@@ -129,6 +129,26 @@ class WechatPayGatewayTest {
     }
 
     @Test
+    @DisplayName("传输层连续失败触发熔断：OPEN 后不再发请求，按未受理快速失败")
+    void transportFailuresOpenCircuitAndStopSending() {
+        wire(new FakeTransport(List.of(), new IOException("connect reset")));
+
+        for (int attempt = 0; attempt < 10; attempt++) {
+            assertThatThrownBy(() -> gateway.createPayment(newOrder()))
+                    .isInstanceOf(GatewayUnavailableException.class);
+        }
+        int sentBeforeOpen = transport.requests.size();
+        assertThat(sentBeforeOpen).as("前 10 次失败都真实发出过请求").isEqualTo(10);
+
+        assertThatThrownBy(() -> gateway.createPayment(newOrder()))
+                .isInstanceOf(GatewayUnavailableException.class)
+                .satisfies(ex -> assertThat(((GatewayUnavailableException) ex).channelMayHaveAccepted())
+                        .as("熔断时请求未发出，可安全重试")
+                        .isFalse());
+        assertThat(transport.requests).as("熔断 OPEN 期间不会再向渠道发请求").hasSize(sentBeforeOpen);
+    }
+
+    @Test
     @DisplayName("响应验签失败：内容不可采信，按结果未知处理")
     void tamperedResponseIsRejected() {
         Map<String, String> headers = new LinkedHashMap<>();

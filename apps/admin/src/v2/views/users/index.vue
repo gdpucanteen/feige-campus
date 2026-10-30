@@ -34,8 +34,8 @@
             :end-placeholder="t('admin.v2.users.registeredTo')"
           />
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
-          <el-button type="primary" :loading="excel.busy.value" @click="excel.start('USERS')">导出 Excel（全量）</el-button>
-          <el-button plain @click="openExportDrawer">导出记录</el-button>
+          <el-button type="primary" :loading="excel.busy.value" @click="excel.start('USERS')">{{ t('admin.v2.users.exportExcelFull') }}</el-button>
+          <el-button plain @click="openExportDrawer">{{ t('admin.v2.users.exportRecords') }}</el-button>
         </div>
       </template>
 
@@ -142,27 +142,27 @@
       </template>
     </el-card>
 
-    <el-drawer v-model="exportDrawerVisible" title="导出记录" size="480px">
+    <el-drawer v-model="exportDrawerVisible" :title="t('admin.v2.users.exportRecords')" size="480px">
       <el-table v-if="exportDrawerVisible" :data="excel.records.value" size="small">
-        <el-table-column label="资源" prop="resource" width="100" />
-        <el-table-column label="格式" width="70">
+        <el-table-column :label="t('admin.v2.exportDrawer.resource')" prop="resource" width="100" />
+        <el-table-column :label="t('admin.v2.exportDrawer.format')" width="70">
           <template #default="{ row }">{{ row.format }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column :label="t('admin.v2.exportDrawer.state')" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="row.state === 'SUCCEEDED' ? 'success' : row.state === 'FAILED' ? 'danger' : 'info'">
               {{ row.state }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="行数" prop="rowCount" width="70" />
-        <el-table-column label="操作" width="80">
+        <el-table-column :label="t('admin.v2.exportDrawer.rowCount')" prop="rowCount" width="70" />
+        <el-table-column :label="t('admin.v2.exportDrawer.action')" width="80">
           <template #default="{ row }">
-            <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">下载</el-button>
+            <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">{{ t('admin.v2.users.download') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="excel.records.value.length === 0" description="暂无导出记录" :image-size="60" />
+      <el-empty v-if="excel.records.value.length === 0" :description="t('admin.v2.exportDrawer.empty')" :image-size="60" />
     </el-drawer>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
@@ -196,8 +196,7 @@
       </template>
     </el-dialog>
 
-    <!-- 禁言 / 拉黑骨架对话框（2026-10-17）：端点后端开发中，表单已点焊；
-         提交打到 admin.ts 的 TODO 桩函数，接通前如实提示"接口待接通"，不发假请求。 -->
+    <!-- 禁言 / 拉黑对话框（2026-10-17 起接真）：动作直连用户处置端点，可带 OTP 过管理端高风险闸。 -->
     <el-dialog v-model="sanctionVisible" :title="sanctionDialogTitle" width="520px">
       <p class="v2-users__dialog-fact">
         {{ t('admin.v2.users.dialogAccount') }} {{ sanctionTarget?.userId }} · {{ maskedOrDash(sanctionTarget?.nickname) }} ·
@@ -351,7 +350,7 @@
               @click="openAction(detailUser, action.action)"
             >{{ action.label }}</el-button>
           </el-tooltip>
-          <!-- 禁言 / 拉黑（2026-10-17 骨架）：端点后端开发中，对话框已点焊，提交打到 TODO 桩。 -->
+          <!-- 禁言 / 拉黑（2026-10-17 起接真，可带 OTP 过二次因子闸）。 -->
           <el-button size="small" type="warning" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'MUTE')">{{ t('admin.v2.users.actionMute') }}</el-button>
           <el-button size="small" type="warning" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'UNMUTE')">{{ t('admin.v2.users.actionUnmute') }}</el-button>
           <el-button size="small" type="danger" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'BLACKLIST')">{{ t('admin.v2.users.actionBlacklist') }}</el-button>
@@ -369,7 +368,7 @@
 
       <el-divider />
 
-      <!-- 行为时间线（2026-10-17）：论坛帖子已接服务端；评论/跑腿/二手是 TODO 桩，切到才加载。 -->
+      <!-- 行为时间线（2026-10-17 起接真）：论坛/评论/跑腿/二手四个页签都走服务端时间线。 -->
       <el-tabs v-model="activeTimelineTab" @tab-change="onTimelineTabChange">
         <el-tab-pane :label="t('admin.v2.users.timelineTabForum')" name="forum">
           <h4 class="v2-users__posts-title">{{ t('admin.v2.users.authorPostsTitle') }}</h4>
@@ -871,10 +870,8 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
   return `${statePart}；${auditPart}`
 }
 
-// ---------- 禁言 / 拉黑骨架（2026-10-17）：动作端点后端开发中 ----------
-// 契约 AdminUserActionRequest.action 还没有 MUTE/UNMUTE/BLACKLIST/UNBLACKLIST 四枚。
-// 对话框、时长/原因表单与调用链已点焊好；提交打到 admin.ts 的 TODO 桩函数——桩函数在接通前
-// 直接拒绝并说明待接通端点，不向不存在的路由发请求。后端接通后只换桩函数体，页面不动。
+// ---------- 禁言 / 拉黑（2026-10-17 起接真，2026-10-30 注释校正） ----------
+// 四个动作已由契约 AdminUserActionRequest 承载并落审计；每次提交可带 OTP（MFA 高风险动作闸）。
 
 type SanctionKind = 'MUTE' | 'UNMUTE' | 'BLACKLIST' | 'UNBLACKLIST'
 
@@ -1080,46 +1077,46 @@ function amountText(value: number | undefined): string {
 }
 
 function errandRoleText(role: string | undefined): string {
-  if (role === 'PUBLISHER') return '发单'
-  if (role === 'RIDER') return '接单'
+  if (role === 'PUBLISHER') return t('admin.v2.users.errandRolePublisher')
+  if (role === 'RIDER') return t('admin.v2.users.errandRoleRider')
   return role || '—'
 }
 
 function secondhandRoleText(role: string | undefined): string {
-  if (role === 'SELLER') return '卖家'
-  if (role === 'BUYER') return '买家'
+  if (role === 'SELLER') return t('admin.v2.users.secondhandRoleSeller')
+  if (role === 'BUYER') return t('admin.v2.users.secondhandRoleBuyer')
   return role || '—'
 }
 
 /** 跑腿订单状态中文映射（2026-10-24）：此前英文枚举直出，时间线表格里一列大写英文。 */
-const ERRAND_STATE_TEXT: Record<string, string> = {
-  UNPAID: '待支付',
-  PAID: '待接单',
-  ACCEPTED: '已接单',
-  PICKED_UP: '已取货',
-  DELIVERED_AWAITING_CONFIRMATION: '已送达待确认',
-  COMPLETED_MANUAL: '已完成（收货码）',
-  COMPLETED_AUTO: '已完成（自动）',
-  COMPLETED_ADMIN: '已完成（人工）',
-  CANCELLED: '已取消',
-  DISPUTED: '异议中',
-  POST_COMPLETION_DISPUTE: '售后争议',
+const ERRAND_STATE_KEY: Record<string, string> = {
+  UNPAID: 'stateUnpaid',
+  PAID: 'statePaid',
+  ACCEPTED: 'stateAccepted',
+  PICKED_UP: 'statePickedUp',
+  DELIVERED_AWAITING_CONFIRMATION: 'stateDeliveredAwaiting',
+  COMPLETED_MANUAL: 'stateCompletedManual',
+  COMPLETED_AUTO: 'stateCompletedAuto',
+  COMPLETED_ADMIN: 'stateCompletedAdmin',
+  CANCELLED: 'stateCancelled',
+  DISPUTED: 'stateDisputed',
+  POST_COMPLETION_DISPUTE: 'statePostCompletionDispute',
 }
 
-const SECONDHAND_STATE_TEXT: Record<string, string> = {
-  DRAFT: '草稿',
-  REVIEWING: '审核中',
-  ON_SALE: '在售',
-  LOCKED: '交易锁定',
-  SOLD: '已售出',
-  REMOVED: '已下架',
-  REJECTED: '已驳回',
+const SECONDHAND_STATE_KEY: Record<string, string> = {
+  DRAFT: 'shStateDraft',
+  REVIEWING: 'shStateReviewing',
+  ON_SALE: 'shStateOnSale',
+  LOCKED: 'shStateLocked',
+  SOLD: 'shStateSold',
+  REMOVED: 'shStateRemoved',
+  REJECTED: 'shStateRejected',
 }
 
 function timelineStateText(domain: 'errand' | 'secondhand', state: string | undefined): string {
   if (!state) return '—'
-  if (domain === 'errand') return ERRAND_STATE_TEXT[state] ?? state
-  return SECONDHAND_STATE_TEXT[state] ?? state
+  const key = domain === 'errand' ? ERRAND_STATE_KEY[state] : SECONDHAND_STATE_KEY[state]
+  return key ? t(`admin.v2.users.${key}`) : state
 }
 
 async function loadTimelineTab(tab: string, userId: string): Promise<void> {

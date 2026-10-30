@@ -110,7 +110,7 @@ class IdentityVerticalSliceIT {
                 new JooqCredentialRepository(dsl, cipher, new com.feige.v2.infrastructure.security.HmacIndexer("0123456789abcdef0123456789abcdef".getBytes())),
                 sessions,
                 new JooqStudentVerificationRepository(dsl, cipher),
-                new JooqSchoolRepository(dsl),
+                new JooqSchoolRepository(dsl, cipher),
                 new JooqSchoolAccessPolicyRepository(dsl),
                 new JooqTenantMembershipRepository(dsl),
                 bcrypt, bcrypt, jwt, jwt, index,
@@ -124,9 +124,8 @@ class IdentityVerticalSliceIT {
     }
 
     private void seedSchool(org.jooq.DSLContext dsl) {
-        var schools = new JooqSchoolRepository(dsl);
-        // 域名后缀留 null：仓储侧的加密落库还没实现（见 JooqSchoolRepository 守卫）。
-        // 本切片要证的是 register/login/refresh/logout，与邮箱自动认证无关，
+        var schools = new JooqSchoolRepository(dsl, cipher);
+        // 域名后缀留 null：本切片证的是 register/login/refresh/logout，与邮箱自动认证无关。
         // 因此这里刻意不依赖那条未实现的路径，而不是把它一起半做完。
         schools.insert(com.feige.v2.identity.domain.School.open(SCHOOL, PublicId.random(), "肥哥示范大学",
                 null, Instant.now()));

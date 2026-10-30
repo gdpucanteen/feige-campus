@@ -35,10 +35,23 @@ public record PublicId(UUID uuid) {
     }
 
     public static PublicId random() {
-        return random(System.currentTimeMillis(), new SecureRandom());
+        return randomAt(System.currentTimeMillis(), new SecureRandom());
+    }
+
+    /**
+     * 系统时钟入口（包内可见供回拨用例）：时钟回拨时以已发出的最大毫秒为准，
+     * 保证 {@code ORDER BY id} 不会因为 NTP 回拨把新行排到旧行之前。
+     */
+    static PublicId randomAt(long nowMillis, SecureRandom random) {
+        return generate(nowMillis, true, random);
     }
 
     public static PublicId random(long createdAtMillis, SecureRandom random) {
+        // 显式毫秒保持调用方给定值（测试夹具/固定时刻常量依赖它），但同毫秒计数器仍走 CAS。
+        return generate(createdAtMillis, false, random);
+    }
+
+    private static PublicId generate(long requestedMillis, boolean neverRewind, SecureRandom random) {
         byte[] entropy = new byte[10];
         random.nextBytes(entropy);
         long randB = ((long) (entropy[2] & 0x3F) << 56) | ((long) (entropy[3] & 0xFF) << 48)
@@ -48,24 +61,36 @@ public record PublicId(UUID uuid) {
 
         // 单调 UUIDv7（fullaudit-20261006 D-FA-095）：同毫秒内 rand_a 递增替代随机，
         // 消除同毫秒双写时 ORDER BY id 叙事序/分页序随机翻转。rand_a 12 位够 4096 id/ms。
-        long state = MONOTONIC_STATE.get();
-        long prevMs = state >>> 20;
-        long prevCounter = state & 0xFFFFF;
+        // 2026-10-30 修：原实现 get 后 set 不是原子操作，并发同毫秒会写出相同 counter；
+        // 改为 CAS 循环（每个 id 拿到唯一序号），并让系统时钟路径在回拨时钳到已发出的最大毫秒。
+        long ms;
         long counter;
-        if (createdAtMillis == prevMs) {
-            counter = prevCounter + 1;
-            if (counter > 0x0FFF) {
-                // 同毫秒超 4096 个 id：极罕见，跳毫秒保持单调
-                createdAtMillis++;
-                counter = 0;
+        while (true) {
+            long state = MONOTONIC_STATE.get();
+            long prevMs = state >>> 20;
+            long prevCounter = state & 0xFFFFF;
+            long candidateMs = neverRewind ? Math.max(requestedMillis, prevMs) : requestedMillis;
+            long candidateCounter;
+            if (candidateMs == prevMs) {
+                candidateCounter = prevCounter + 1;
+                if (candidateCounter > 0x0FFF) {
+                    // 同毫秒超 4096 个 id：极罕见，跳毫秒保持单调
+                    candidateMs = prevMs + 1;
+                    candidateCounter = 0;
+                }
+            } else {
+                candidateCounter = 0;
             }
-        } else {
-            counter = 0;
+            long next = (candidateMs << 20) | candidateCounter;
+            if (MONOTONIC_STATE.compareAndSet(state, next)) {
+                ms = candidateMs;
+                counter = candidateCounter;
+                break;
+            }
         }
-        MONOTONIC_STATE.set((createdAtMillis << 20) | counter);
         long randA = counter & 0x0FFF;
 
-        long msb = ((createdAtMillis & 0x0000_FFFF_FFFF_FFFFL) << 16) | 0x7000L | randA;
+        long msb = ((ms & 0x0000_FFFF_FFFF_FFFFL) << 16) | 0x7000L | randA;
         long lsb = VARIANT_BITS | randB;
         return new PublicId(new UUID(msb, lsb));
     }

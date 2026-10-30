@@ -38,6 +38,10 @@ public final class EventBacklogGauges {
     private final Map<String, AtomicLong> deadLetterOpen = new ConcurrentHashMap<>();
     /** "jobType:state" → 条数。 */
     private final Map<String, AtomicLong> durableJobs = new ConcurrentHashMap<>();
+    /** kind → 未关闭补偿工单数。 */
+    private final Map<String, AtomicLong> compensationOpen = new ConcurrentHashMap<>();
+    /** channel → 未决回调数。 */
+    private final Map<String, AtomicLong> callbackUnresolved = new ConcurrentHashMap<>();
 
     public EventBacklogGauges(EventBacklogProbe probe, MeterRegistry registry) {
         this.probe = Objects.requireNonNull(probe, "probe");
@@ -76,6 +80,18 @@ public final class EventBacklogGauges {
             applyByType(durableJobs, probe.durableJobsByTypeAndState(), this::registerDurableJobGauge);
         } catch (RuntimeException ex) {
             log.error("durable_job 积压探针失败，保留上次快照", ex);
+        }
+        try {
+            applyByType(compensationOpen, probe.compensationCasesOpenByKind(),
+                    this::registerCompensationOpenGauge);
+        } catch (RuntimeException ex) {
+            log.error("补偿工单未关闭数探针失败，保留上次快照", ex);
+        }
+        try {
+            applyByType(callbackUnresolved, probe.paymentCallbacksUnresolvedByChannel(),
+                    this::registerCallbackUnresolvedGauge);
+        } catch (RuntimeException ex) {
+            log.error("回调未决数探针失败，保留上次快照", ex);
         }
     }
 
@@ -136,6 +152,24 @@ public final class EventBacklogGauges {
                 .tag("job_type", jobType)
                 .tag("state", state)
                 .description("durable_job 未收敛状态分布（SUCCEEDED 是历史，不进读数）")
+                .register(registry);
+        return value;
+    }
+
+    private AtomicLong registerCompensationOpenGauge(String kind) {
+        AtomicLong value = new AtomicLong();
+        Gauge.builder("feige_v2_compensation_case_open", value, AtomicLong::doubleValue)
+                .tag("kind", kind)
+                .description("compensation_case 未关闭（OPEN/IN_REVIEW）条数，按差异类型分组")
+                .register(registry);
+        return value;
+    }
+
+    private AtomicLong registerCallbackUnresolvedGauge(String channel) {
+        AtomicLong value = new AtomicLong();
+        Gauge.builder("feige_v2_payment_callback_unresolved_count", value, AtomicLong::doubleValue)
+                .tag("channel", channel)
+                .description("payment_callback_inbox 中未决（RECEIVED）回调条数，按渠道分组")
                 .register(registry);
         return value;
     }

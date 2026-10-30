@@ -94,8 +94,12 @@ public class V2ContentConfiguration {
     IdempotentCommandRepository idempotentCommandRepository(DSLContext dsl, AesGcmCipher cipher,
                                                             TimeProvider time,
                                                             @Value("${feige.v2.idempotency.retention:7d}")
-                                                            Duration retention) {
-        return new JooqContentIdempotentCommandRepository(dsl, cipher, time, retention);
+                                                            Duration retention,
+                                                            ObjectProvider<V2Metrics> metrics) {
+        JooqContentIdempotentCommandRepository repository =
+                new JooqContentIdempotentCommandRepository(dsl, cipher, time, retention);
+        repository.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return repository;
     }
 
     /** 幂等记录保留期回收调度（论坛 P1-14）：保留期只写不回收会让表无界增长。 */

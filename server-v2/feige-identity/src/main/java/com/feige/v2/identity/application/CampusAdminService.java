@@ -159,7 +159,7 @@ public class CampusAdminService {
         // requireNextVersion 误判"版本不连续"（"改名+改策略"必 409 的真实根因）。
         // 所有字段合并完成后，统一把版本钉到 expectedVersion+1。
         next = new School(next.schoolId(), next.aggregateId(), next.name(), next.status(),
-                next.encryptedDomainSuffix(), next.createdAt(), now, cmd.expectedVersion() + 1,
+                next.domainSuffix(), next.createdAt(), now, cmd.expectedVersion() + 1,
                 next.memberSwitchPolicy(), next.latitude(), next.longitude());
         summary = describeChange(current, next);
         School saved;
@@ -178,7 +178,7 @@ public class CampusAdminService {
     /** 名称是唯一不走聚合状态机的字段：单独改名也要 bump 版本（仓储 CAS 依赖 version 连续）。 */
     private School rename(School school, String name) {
         return new School(school.schoolId(), school.aggregateId(), name.trim(), school.status(),
-                school.encryptedDomainSuffix(), school.createdAt(), time.now(), school.version() + 1,
+                school.domainSuffix(), school.createdAt(), time.now(), school.version() + 1,
                 school.memberSwitchPolicy(), school.latitude(), school.longitude());
     }
 

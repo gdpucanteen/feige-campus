@@ -540,8 +540,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 inScope.and(text("state").eq("REVIEWING"))
                         .and(field(name("deleted_at"), LocalDateTime.class).isNull()));
         long openFeedback = count(table(name("feedback_ticket")), inScope.and(text("state").eq("OPEN")));
+        // 救援任务存量（异常订单卡片的事实地基）：OPEN 即尚未处置，DONE/CANCELLED 是终态。
+        long openRescueTasks = count(table(name("errand_sla_task")), inScope.and(text("status").eq("OPEN")));
         return new QueuesOverview(pendingContent, overdueContent, pendingReports, pendingVerifications,
-                pendingSecondhandReviews, openFeedback);
+                pendingSecondhandReviews, openFeedback, openRescueTasks);
     }
 
     @Override

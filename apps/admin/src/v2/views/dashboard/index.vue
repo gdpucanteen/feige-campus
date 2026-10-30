@@ -747,9 +747,9 @@ function renderScreenOrderChart(): void {
       axisLabel: { color: SCREEN_AXIS_COLOR },
     },
     yAxis: [
-      { type: 'value', name: '单数', nameTextStyle: { color: SCREEN_AXIS_COLOR }, axisLabel: { color: SCREEN_AXIS_COLOR }, splitLine: { lineStyle: { color: SCREEN_SPLIT_LINE } } },
+      { type: 'value', name: t('admin.v2.dashboard.chartOrdersAxis'), nameTextStyle: { color: SCREEN_AXIS_COLOR }, axisLabel: { color: SCREEN_AXIS_COLOR }, splitLine: { lineStyle: { color: SCREEN_SPLIT_LINE } } },
       {
-        type: 'value', name: 'GMV(元)', nameTextStyle: { color: SCREEN_AXIS_COLOR },
+        type: 'value', name: t('admin.v2.dashboard.chartGmvAxis'), nameTextStyle: { color: SCREEN_AXIS_COLOR },
         axisLabel: { color: SCREEN_AXIS_COLOR, formatter: (value: number) => (value / 100).toFixed(0) },
         splitLine: { show: false },
       },

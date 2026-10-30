@@ -1,10 +1,13 @@
 package com.feige.v2.content.application;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
@@ -21,6 +24,7 @@ import com.feige.v2.content.port.AccessPolicyRepository;
 import com.feige.v2.content.port.AuthorQueryPort;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 
 /**
@@ -37,10 +41,19 @@ public final class ContentAccessPolicy {
     /** 与 {@code AuthorSnapshot.masked} 保持一致的脱敏展示名。 */
     public static final String MASKED_AUTHOR_HANDLE = "认证用户";
 
+    /**
+     * 策略快照缓存 TTL：策略变更有 {@code accessPolicy.changed} 事件驱动的显式失效，
+     * TTL 只是"事件丢失/实例离线"时的兜底上界。取 5s 而不是分钟级：收紧策略的生效延迟
+     * 也是安全边界的一部分。
+     */
+    private static final Duration POLICY_CACHE_TTL = Duration.ofSeconds(5);
+
     private final AccessPolicyRepository policyRepository;
     private final AuthorQueryPort authorPort;
     private final AccessPolicyEngine engine;
     private final TimeProvider time;
+    private final Map<Long, CachedPolicy> policyCache = new ConcurrentHashMap<>();
+    private V2Metrics metrics = V2Metrics.noop();
 
     public ContentAccessPolicy(AccessPolicyRepository policyRepository, AuthorQueryPort authorPort,
                                AccessPolicyEngine engine, TimeProvider time) {
@@ -48,6 +61,15 @@ public final class ContentAccessPolicy {
         this.authorPort = Objects.requireNonNull(authorPort, "authorPort");
         this.engine = Objects.requireNonNull(engine, "engine");
         this.time = Objects.requireNonNull(time, "time");
+    }
+
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
+
+    /** 策略变更事件消费方（每个副本）必须调用：快照缓存的正确性依赖这条显式失效。 */
+    public void invalidatePolicy(long tenantId) {
+        policyCache.remove(tenantId);
     }
 
     // ------------------------------------------------------------------ 读取
@@ -139,7 +161,23 @@ public final class ContentAccessPolicy {
     // ------------------------------------------------------------------ 策略版本
 
     public SchoolAccessPolicy policyOf(long tenantId) {
-        return policyRepository.currentPolicy(tenantId, time.now());
+        Instant now = time.now();
+        CachedPolicy cached = policyCache.get(tenantId);
+        if (cached != null && !cached.expired(now)) {
+            metrics.accessPolicyCache("hit");
+            return cached.policy();
+        }
+        metrics.accessPolicyCache("miss");
+        SchoolAccessPolicy fresh = policyRepository.currentPolicy(tenantId, now);
+        policyCache.put(tenantId, new CachedPolicy(fresh, now));
+        return fresh;
+    }
+
+    private record CachedPolicy(SchoolAccessPolicy policy, Instant loadedAt) {
+
+        boolean expired(Instant now) {
+            return Duration.between(loadedAt, now).compareTo(POLICY_CACHE_TTL) >= 0;
+        }
     }
 
     /**
@@ -154,7 +192,7 @@ public final class ContentAccessPolicy {
 
     private AccessPolicyRequest newRequest(ViewerAccess viewer, ContentVisibilitySnapshot snapshot,
                                            AccessPurpose purpose, String reviewJustification) {
-        SchoolAccessPolicy policy = policyRepository.currentPolicy(snapshot.contentSchoolId(), time.now());
+        SchoolAccessPolicy policy = policyOf(snapshot.contentSchoolId());
         return new AccessPolicyRequest(policy, viewer, snapshot, purpose, reviewJustification,
                 relationshipExists(viewer, snapshot));
     }

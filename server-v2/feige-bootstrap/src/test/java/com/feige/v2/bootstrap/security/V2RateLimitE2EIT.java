@@ -42,7 +42,9 @@ class V2RateLimitE2EIT extends V2EndToEndFixture {
     static void wireMiddleware(DynamicPropertyRegistry props) {
         registerMiddleware(props, Map.of(
                 "feige.v2.ratelimit.rules[0].path-prefix", "/api/v2/auth/login",
-                "feige.v2.ratelimit.rules[0].scope", "login"));
+                "feige.v2.ratelimit.rules[0].scope", "login",
+                "feige.v2.ratelimit.rules[1].path-prefix", "/api/v2/auth/wechat/session",
+                "feige.v2.ratelimit.rules[1].scope", "wechat-session"));
     }
 
     /** 每个用例从空桶开始：两条用例共用同一来源 IP（loopback）与 login 档位，不隔离会互相打满。 */
@@ -123,6 +125,23 @@ class V2RateLimitE2EIT extends V2EndToEndFixture {
                         + "body=%s", response.body())
                 .isEqualTo(429);
         assertThat(response.body()).contains("RATE_LIMITED");
+    }
+
+    @Test
+    @DisplayName("微信无感登陆档：5/分钟桶打满后 429，且桶事实落在 wechat-session 档（新挂端点真在链路上）")
+    void wechatSessionRuleActuallyTrips() {
+        java.util.List<Integer> statuses = new java.util.ArrayList<>();
+        for (int attempt = 0; attempt < 12; attempt++) {
+            statuses.add(post("/api/v2/auth/wechat/session", null, newKey("rl-wx"), body()
+                    .put("jsCode", "it-rl-wx-code-" + attempt)
+                    .put("deviceId", "dev-rl-wx").put("deviceFingerprint", "fp-rl-wx")).status());
+        }
+        int firstLimited = statuses.indexOf(429);
+        assertThat(firstLimited).as("容量 5 ⇒ 首次 429 必须不早于第 6 笔；实际首次下标=%d，全部=%s",
+                firstLimited, statuses).isGreaterThanOrEqualTo(5);
+        assertThat(statuses.get(0)).as("首笔必须还没被拦（否则是路由恒 429，不是限流）").isNotEqualTo(429);
+        assertThat(count("SELECT COUNT(*) FROM rate_limit_bucket WHERE scope = 'wechat-session'"))
+                .as("新规则必须真的把'微信无感登陆'档写进桶表，否则它只是配置里的一行字").isPositive();
     }
 
     private long count(String sql, Object... args) {

@@ -25,10 +25,11 @@ import com.feige.v2.social.port.RealtimeDeliveryPort;
  * 绝不让一条慢连接拖住调用方线程（端口契约：端口的职责只是路由，没有权限补救能力）。
  * 消费端通过 {@link SessionSink#push(Payload)} 收到信封（正文必须已过访问判定）。
  *
- * <p><b>跨实例路由待 rabbit 传输轮</b>：令牌属于其它实例时，本适配器没有转发通道，
- * 返回 {@code OFFLINE_QUEUED} 并写明原因（调用方按离线路径落
- * {@code direct_message.delivered_at IS NULL}，由上线补发兜底），同时保留
- * {@code ROUTED_REMOTE} 语义给未来的 rabbit 转发实现，届时只改本类一处。
+ * <p><b>跨实例路由由装饰器承担</b>：本类是每实例的本地半区，令牌属于其它实例时只返回
+ * {@code OFFLINE_QUEUED}（调用方按离线路径落 {@code direct_message.delivered_at IS NULL}，
+ * 由上线补发兜底）。生产多副本装配包一层 {@link RedisChatFanoutPublisher}：本地未命中即经
+ * Redis pub/sub 广播，由连接所在副本的 {@link RedisChatFanoutSubscriber} 本地投递并补记
+ * 投递事实；跨副本结果记 {@code feige_v2_ws_relay_cross_instance_total}。
  *
  * <p>生命周期：{@code registerSession} 以"最新代次为准"覆盖旧会话并停掉旧线程；
  * {@code unregister} 在断开时清理路由与队列；实现 {@link AutoCloseable} 供装配层停机调用。
@@ -97,6 +98,7 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
                 // 过期令牌立即摘除，避免后续投递继续打到已死的会话上。
                 routes.remove(key(receipt.recipientId()), token);
             }
+            metrics.wsDeliveryDropped("no_session");
             return new Result(Outcome.OFFLINE_QUEUED, null, "收件人无有效会话，进入离线补发队列");
         }
         if (!token.instanceId().equals(selfInstanceId)) {
@@ -106,12 +108,14 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         }
         Session session = sessions.get(key(receipt.recipientId()));
         if (session == null || !session.token().sameSessionAs(token)) {
+            metrics.wsDeliveryDropped("session_gone");
             return new Result(Outcome.OFFLINE_QUEUED, null, "路由令牌指向本实例但会话已断开");
         }
         if (session.offer(payload(receipt, false))) {
             return new Result(Outcome.DELIVERED_LOCAL, null, null);
         }
         // 有界队列已满：宁可回退离线补发，也不阻塞调用方线程。
+        metrics.wsDeliveryDropped("queue_full");
         return new Result(Outcome.OFFLINE_QUEUED, null, "会话队列已满（慢消费者），已回退离线补发");
     }
 

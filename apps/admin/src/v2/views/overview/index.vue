@@ -891,9 +891,8 @@ interface AlertRow {
 
 const alertRows = computed<AlertRow[]>(() => {
   const stock = overview.value?.queues
-  // 异常订单：契约 queues 不下发救援/异常计数，这里复用已加载的救援队列首屏条数，
-  // 并明确标注 TODO——等后端在 stats/overview 补异常订单存量字段后切换。
-  const rescueCount = queueRescue.phase === 'success' ? queueRescue.items.length : 0
+  // 异常订单：后端 queues 已下发未处置救援任务存量（errand_sla_task.status=OPEN），不再拿首屏条数近似。
+  const rescueCount = stock?.openRescueTaskCount
   const pendingContent = stock?.pendingContentCount
   const pendingDispute = stock?.pendingReportCount
   return [
@@ -915,8 +914,8 @@ const alertRows = computed<AlertRow[]>(() => {
     {
       key: 'abnormal',
       label: t('admin.v2.overview.alertAbnormalOrders'),
-      badgeText: String(rescueCount),
-      danger: rescueCount > 0,
+      badgeText: rescueCount === undefined ? '—' : String(rescueCount),
+      danger: (rescueCount ?? 0) > 0,
       path: '/v2/errand',
       note: t('admin.v2.overview.alertAbnormalNote'),
     },
@@ -1218,7 +1217,7 @@ onMounted(async () => {
     adminName.value = ''
   }
   reviewPush = subscribeReviewNotifications(currentV2BaseUrl(), () => {
-    ElNotification.info({ title: '人工审核提醒', message: '有内容进入人工审核队列，请及时处理' })
+    ElNotification.info({ title: t('admin.v2.overview.reviewPushTitle'), message: t('admin.v2.overview.reviewPushBody') })
     scheduleQueueRefresh()
   }, {
     onStatusChange: (status) => { reviewPushStatus.value = status },
@@ -1228,7 +1227,10 @@ onMounted(async () => {
         await me({ skipCache: true })
         return true
       } catch {
-        ElNotification.error({ title: '审核推送已断开', message: '登录态已失效，请重新登录后恢复实时提醒' })
+        ElNotification.error({
+          title: t('admin.v2.overview.reviewPushDisconnectedTitle'),
+          message: t('admin.v2.overview.reviewPushDisconnectedBody'),
+        })
         return false
       }
     },

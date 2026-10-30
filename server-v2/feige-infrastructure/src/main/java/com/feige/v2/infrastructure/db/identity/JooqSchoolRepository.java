@@ -11,6 +11,7 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -22,6 +23,7 @@ import com.feige.v2.identity.domain.School;
 import com.feige.v2.identity.domain.SchoolStatus;
 import com.feige.v2.identity.port.SchoolRepository;
 import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import org.jooq.DSLContext;
@@ -43,17 +45,13 @@ import org.jooq.impl.DSL;
  *       update 永不覆写，人工对齐过的编码不会被一次状态变更冲掉。</li>
  * </ul>
  *
- * <p><b>两处 V9 没补到的落点（需要 V10，本类按缺口如实报错，不做假象映射）</b>：
+ * <p><b>V10 补齐的两处落点</b>：
  * <ol>
- *   <li>{@code school} 没有 {@code version} 列（V9 给 account/credential 都补了，school 漏了）。
- *       {@link School#version()} 因此读不出来、{@link #update(School, long)} 也没有 CAS 谓词可用。
- *       补齐语句：{@code ALTER TABLE school ADD COLUMN version BIGINT NOT NULL DEFAULT 1;}
- *       在此之前所有 {@code findBySchoolId} 会带这句话报错——注意注册/登录链路会读学校，所以 V10 上线前
- *       登录链路只能靠把学校读通来验证。</li>
- *   <li>{@link School#encryptedDomainSuffix()} 没有任何列（域名后缀是"哪些邮箱属于本校"的事实，
- *       明文落库等于把招生信息给所有读权限方）。写非 null 直接拒绝，读一律 null。
- *       补齐语句：{@code ALTER TABLE school ADD COLUMN domain_suffix_ciphertext VARBINARY(512) NULL;}，
- *       AAD 用 {@code school:<schoolId>:domain-suffix}。</li>
+ *   <li>{@code school.version} 列：{@link #update(School, long)} 的 CAS 谓词依赖它；缺列时按 INTERNAL_ERROR
+ *       点名 V10，而不是返回一个假的 1。</li>
+ *   <li>{@code domain_suffix_ciphertext}：域名后缀是"哪些邮箱属于本校"的事实，明文落库等于把招生规则
+ *       交给所有读权限方。写侧 AES-256-GCM 加密（AAD {@code school:<schoolId>:domain-suffix}），
+ *       读侧解密；密文损坏/换密钥按数据损坏上抛，不伪装成"未配置"。</li>
  * </ol>
  */
 public final class JooqSchoolRepository implements SchoolRepository {
@@ -68,6 +66,8 @@ public final class JooqSchoolRepository implements SchoolRepository {
     private static final Field<LocalDateTime> UPDATED_AT = field(name("updated_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
     /** V10 补的列：域名后缀决定"哪些邮箱属于本校"，明文落库等于把招生规则交给任何读权限方。 */
+    private static final Field<byte[]> DOMAIN_SUFFIX =
+            field(name("domain_suffix_ciphertext"), byte[].class);
     /** V69 补的列：会员切校策略（ALLOWED/LOCKED），切校动作在 TenantApplicationService 执行它。 */
     private static final Field<String> MEMBER_SWITCH_POLICY =
             field(name("member_switch_policy"), String.class);
@@ -81,15 +81,17 @@ public final class JooqSchoolRepository implements SchoolRepository {
      * 出现，类型化读取就抛 ClassCastException。声明列类型让 jOOQ 负责转换。
      */
     private static final Field<?>[] COLUMNS = {ID, NAME, STATUS, AGGREGATE_ID, CREATED_AT, UPDATED_AT, VERSION,
-            MEMBER_SWITCH_POLICY, LATITUDE, LONGITUDE};
+            MEMBER_SWITCH_POLICY, LATITUDE, LONGITUDE, DOMAIN_SUFFIX};
 
     /** V1 的跨环境稳定编码前缀。 */
     static final String CODE_PREFIX = "S";
 
     private final DSLContext dsl;
+    private final AesGcmCipher cipher;
 
-    public JooqSchoolRepository(DSLContext dsl) {
+    public JooqSchoolRepository(DSLContext dsl, AesGcmCipher cipher) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.cipher = Objects.requireNonNull(cipher, "cipher");
     }
 
     @Override
@@ -98,7 +100,7 @@ public final class JooqSchoolRepository implements SchoolRepository {
                 .from(SCHOOL)
                 .where(ID.eq(schoolId))
                 .limit(1)
-                .fetch(JooqSchoolRepository::map)
+                .fetch(this::map)
                 .stream()
                 .findFirst();
     }
@@ -108,12 +110,12 @@ public final class JooqSchoolRepository implements SchoolRepository {
         if (schoolIds == null || schoolIds.isEmpty()) {
             return List.of();
         }
-        return dsl.select(COLUMNS).from(SCHOOL).where(ID.in(schoolIds)).orderBy(ID.asc()).fetch(JooqSchoolRepository::map);
+        return dsl.select(COLUMNS).from(SCHOOL).where(ID.in(schoolIds)).orderBy(ID.asc()).fetch(this::map);
     }
 
     @Override
     public List<School> findAll() {
-        return dsl.select(COLUMNS).from(SCHOOL).orderBy(ID.asc()).fetch(JooqSchoolRepository::map);
+        return dsl.select(COLUMNS).from(SCHOOL).orderBy(ID.asc()).fetch(this::map);
     }
 
     @Override
@@ -126,7 +128,6 @@ public final class JooqSchoolRepository implements SchoolRepository {
     public School insert(School school) {
         Objects.requireNonNull(school, "school");
         requireFreshVersion(school.version(), "学校", school.schoolId());
-        rejectDomainSuffix(school);
         try {
             dsl.insertInto(SCHOOL)
                     .set(ID, school.schoolId())
@@ -140,6 +141,7 @@ public final class JooqSchoolRepository implements SchoolRepository {
                     .set(MEMBER_SWITCH_POLICY, school.memberSwitchPolicy().name())
                     .set(LATITUDE, school.latitude())
                     .set(LONGITUDE, school.longitude())
+                    .set(DOMAIN_SUFFIX, encryptDomainSuffix(school))
                     .execute();
         } catch (RuntimeException ex) {
             // INSERT IGNORE 会把列宽溢出、非空违规这类真 bug 一起降级成 warning，
@@ -156,7 +158,6 @@ public final class JooqSchoolRepository implements SchoolRepository {
     public School update(School next, long expectedVersion) {
         Objects.requireNonNull(next, "next");
         requireNextVersion(next.version(), expectedVersion + 1, "学校", next.schoolId());
-        rejectDomainSuffix(next);
         int affected = dsl.update(SCHOOL)
                 .set(NAME, requireWidth(next.name(), 128, "name", "学校"))
                 .set(STATUS, next.status().name())
@@ -165,6 +166,7 @@ public final class JooqSchoolRepository implements SchoolRepository {
                 .set(MEMBER_SWITCH_POLICY, next.memberSwitchPolicy().name())
                 .set(LATITUDE, next.latitude())
                 .set(LONGITUDE, next.longitude())
+                .set(DOMAIN_SUFFIX, encryptDomainSuffix(next))
                 .where(ID.eq(next.schoolId()))
                 // code 不在 SET 里（见类注释）；版本谓词用列值本身，不 SELECT-then-UPDATE。
                 .and(VERSION.eq(expectedVersion))
@@ -188,7 +190,7 @@ public final class JooqSchoolRepository implements SchoolRepository {
         return CODE_PREFIX + schoolId;
     }
 
-    static School map(Record row) {
+    private School map(Record row) {
         Long schoolId = requireColumn(row.get(ID), "id", "学校", null);
         byte[] aggregateId = requireColumn(row.get(AGGREGATE_ID), "aggregate_id", "学校", schoolId);
         String status = requireColumn(row.get(STATUS), "status", "学校", schoolId);
@@ -197,7 +199,7 @@ public final class JooqSchoolRepository implements SchoolRepository {
                 PublicId.of(UuidBytes.fromBytes(aggregateId)),
                 requireColumn(row.get(NAME), "name", "学校", schoolId),
                 SchoolStatus.valueOf(status.trim().toUpperCase(Locale.ROOT)),
-                null,
+                decryptDomainSuffix(row.get(DOMAIN_SUFFIX), schoolId),
                 requireInstant(row.get(CREATED_AT), "created_at", "学校", schoolId),
                 requireInstant(row.get(UPDATED_AT), "updated_at", "学校", schoolId),
                 readVersion(row, schoolId),
@@ -207,14 +209,30 @@ public final class JooqSchoolRepository implements SchoolRepository {
                 row.get(LONGITUDE));
     }
 
-    private static void rejectDomainSuffix(School school) {
-        if (school.encryptedDomainSuffix() != null) {
-            // V10 已备好 domain_suffix_ciphertext 列与 AAD 约定（school:<schoolId>:domain-suffix），
-            // 但仓储侧加解密连同测试还没做完，此处先拒绝而不是静默少写一列：
-            // 域名后缀决定"哪些邮箱属于本校"，丢了就会把学生自动认证到错误的学校，属租户隔离事故。
-            throw ErrorCode.INTERNAL_ERROR.of("学校 " + school.schoolId()
-                    + " 的域名后缀暂不可持久化：domain_suffix_ciphertext 列已在 V10 备好，但仓储加解密未实现，请先传 null");
+    private byte[] encryptDomainSuffix(School school) {
+        String suffix = school.domainSuffix();
+        if (suffix == null) {
+            return null;
         }
+        return cipher.encrypt(suffix.getBytes(StandardCharsets.UTF_8), domainSuffixAad(school.schoolId()));
+    }
+
+    private String decryptDomainSuffix(byte[] ciphertext, long schoolId) {
+        if (ciphertext == null) {
+            return null;
+        }
+        try {
+            return new String(cipher.decrypt(ciphertext, domainSuffixAad(schoolId)), StandardCharsets.UTF_8);
+        } catch (RuntimeException ex) {
+            // 密钥轮换/密文被改：按数据损坏上抛。返回 null 会把"邮箱自动认证失效"伪造成"未配置"。
+            throw ErrorCode.INTERNAL_ERROR.of("学校 " + schoolId
+                    + " 的域名后缀密文无法解密（密钥轮换或密文损坏）");
+        }
+    }
+
+    /** AAD 绑学校：与 V10 列注释的口径一致，密文搬不到别的学校行上解密。 */
+    private static String domainSuffixAad(long schoolId) {
+        return "school:" + schoolId + ":domain-suffix";
     }
 
     private static Long readVersion(Record row, long schoolId) {

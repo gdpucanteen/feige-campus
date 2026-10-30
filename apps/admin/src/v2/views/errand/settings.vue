@@ -231,9 +231,9 @@ const { t } = useI18n()
 
 /** 配置版本状态中文映射（2026-10-24）：此前英文枚举直出（PUBLISHED/SUPERSEDED），用户看不懂。 */
 function configStatusText(status: string): string {
-  if (status === 'DRAFT') return '草稿'
-  if (status === 'PUBLISHED') return '已发布'
-  if (status === 'SUPERSEDED') return '已被新版本替换'
+  if (status === 'DRAFT') return t('admin.v2.errandSettings.statusDraft')
+  if (status === 'PUBLISHED') return t('admin.v2.errandSettings.statusPublished')
+  if (status === 'SUPERSEDED') return t('admin.v2.errandSettings.statusSuperseded')
   return status
 }
 
@@ -292,9 +292,9 @@ const quotePerKmYuan = computed({
 const effectMode = ref<'immediate' | 'scheduled'>('immediate')
 const effectiveAtDate = ref<Date | null>(null)
 const effectiveShortcuts = [
-  { text: '+1 小时', value: () => new Date(Date.now() + 60 * 60 * 1000) },
-  { text: '+24 小时', value: () => new Date(Date.now() + 24 * 60 * 60 * 1000) },
-  { text: '+7 天', value: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+  { text: t('admin.v2.errandSettings.shortcutPlus1Hour'), value: () => new Date(Date.now() + 60 * 60 * 1000) },
+  { text: t('admin.v2.errandSettings.shortcutPlus24Hours'), value: () => new Date(Date.now() + 24 * 60 * 60 * 1000) },
+  { text: t('admin.v2.errandSettings.shortcutPlus7Days'), value: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
 ]
 
 const approvalOpen = ref(false)

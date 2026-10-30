@@ -751,6 +751,7 @@ import { uploadMediaFile } from '../../services/api/media'
 import type { Comment, Content, ReactionActor } from '../../services/api/content'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, formatDateTime, relativeTimeCn as relativeTimeOf, isResourceGone, remedyLabelOf, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
@@ -897,6 +898,7 @@ async function loadSelf(): Promise<void> {
     const user = await me()
     selfUserId.value = user.userId
     selfNickname.value = user.nickname || ''
+    applyRestrictionFromProfile(user)
     // 角色不再是管理员时本地管理模式强制复位（与 profile/feed 同口径）
     if (!isAdminRole(user.role)) resetAdminMode()
     // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）

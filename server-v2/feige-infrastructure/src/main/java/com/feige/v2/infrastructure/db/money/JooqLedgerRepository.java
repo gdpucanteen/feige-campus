@@ -29,6 +29,7 @@ import java.util.Set;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.pagination.CursorCodec;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -122,12 +123,17 @@ public final class JooqLedgerRepository implements LedgerRepository {
     private final CursorCodec cursors;
     private final TimeProvider time;
     private final LedgerAccountCas accountCas;
+    private V2Metrics metrics = V2Metrics.noop();
 
     public JooqLedgerRepository(DSLContext dsl, CursorCodec cursors, TimeProvider time) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.cursors = Objects.requireNonNull(cursors, "cursors");
         this.time = Objects.requireNonNull(time, "time");
         this.accountCas = new LedgerAccountCas(dsl);
+    }
+
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     // ------------------------------------------------------------------ 开户与账户读取
@@ -472,6 +478,7 @@ public final class JooqLedgerRepository implements LedgerRepository {
                 .set(OPERATOR_ID, bytes(entry.operatorId()))
                 .set(OCCURRED_AT, utc(entry.occurredAt()))
                 .execute();
+        metrics.ledgerEntry(entry.sourceType().name(), entry.direction().name());
     }
 
     /**

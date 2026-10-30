@@ -384,6 +384,7 @@ import { me } from '../../services/api/identity'
 // R-15 第二刀：登录态只读消费 session store（不写 storage、不改变数据获取逻辑）。
 import { useSessionStore } from '../../stores/session'
 import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import { recallFeedScroll, rememberFeedScroll } from '../shared/feed-scroll-memory'
 import { buildShareLink } from '../../shared/share-link'
@@ -1511,6 +1512,7 @@ onMounted(() => {
     try {
       const user = await me()
       selfUserId.value = user.userId
+      applyRestrictionFromProfile(user)
       // 角色不再是管理员时本地管理模式强制复位（与 profile 同口径）
       if (!isAdminRole(user.role)) resetAdminMode()
     } catch {

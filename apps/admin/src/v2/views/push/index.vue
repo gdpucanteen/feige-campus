@@ -3,50 +3,50 @@
     <!-- 新建推送 -->
     <el-card class="v2-push__card">
       <template #header>
-        <span class="v2-push__title">新建运营推送（活动通知）</span>
+        <span class="v2-push__title">{{ t('admin.v2.push.newTitle') }}</span>
       </template>
 
       <el-alert
         class="v2-push__notice"
         type="info"
         :closable="false"
-        title="站内信必达：推送会作为系统公告落到每位目标用户的站内信。订阅消息按用户授权状态尽力而为——未授权或通道未开启自动跳过，不会假装送达。单用户每日最多收到 3 条运营推送。"
+        :title="t('admin.v2.push.noticeTitle')"
       />
 
       <el-form label-width="110px" class="v2-push__form">
-        <el-form-item label="标题" required>
-          <el-input v-model="form.title" maxlength="120" show-word-limit placeholder="例如：双十一校园活动通知" />
+        <el-form-item :label="t('admin.v2.push.labelTitle')" required>
+          <el-input v-model="form.title" maxlength="120" show-word-limit :placeholder="t('admin.v2.push.titlePlaceholder')" />
         </el-form-item>
-        <el-form-item label="正文" required>
+        <el-form-item :label="t('admin.v2.push.labelBody')" required>
           <el-input
             v-model="form.body"
             type="textarea"
             :rows="4"
             maxlength="2000"
             show-word-limit
-            placeholder="推送正文，最多 2000 字"
+            :placeholder="t('admin.v2.push.bodyPlaceholder')"
           />
         </el-form-item>
-        <el-form-item label="目标范围">
+        <el-form-item :label="t('admin.v2.push.labelTarget')">
           <el-radio-group v-model="form.targetType">
-            <el-radio value="ALL">全部用户</el-radio>
-            <el-radio value="SCHOOLS">按校区</el-radio>
-            <el-radio value="TIER">按活跃度分层</el-radio>
+            <el-radio value="ALL">{{ t('admin.v2.push.targetAllUsers') }}</el-radio>
+            <el-radio value="SCHOOLS">{{ t('admin.v2.push.targetSchools') }}</el-radio>
+            <el-radio value="TIER">{{ t('admin.v2.push.targetTierByActivity') }}</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item v-if="form.targetType === 'SCHOOLS'" label="校区 ID">
-          <el-input v-model="schoolIdsText" placeholder="多个学校 ID 用英文逗号分隔（仅平台管理员可跨校）" />
+        <el-form-item v-if="form.targetType === 'SCHOOLS'" :label="t('admin.v2.push.labelSchoolIds')">
+          <el-input v-model="schoolIdsText" :placeholder="t('admin.v2.push.schoolIdsPlaceholder')" />
         </el-form-item>
-        <el-form-item v-if="form.targetType === 'TIER'" label="活跃度分层">
+        <el-form-item v-if="form.targetType === 'TIER'" :label="t('admin.v2.push.labelTiers')">
           <el-checkbox-group v-model="form.tiers">
-            <el-checkbox value="NEW">新用户（积分 &lt; 100）</el-checkbox>
-            <el-checkbox value="ACTIVE">活跃用户（100~999）</el-checkbox>
-            <el-checkbox value="LOYAL">高活用户（≥ 1000）</el-checkbox>
+            <el-checkbox value="NEW">{{ t('admin.v2.push.tierNew') }}</el-checkbox>
+            <el-checkbox value="ACTIVE">{{ t('admin.v2.push.tierActive') }}</el-checkbox>
+            <el-checkbox value="LOYAL">{{ t('admin.v2.push.tierLoyal') }}</el-checkbox>
           </el-checkbox-group>
         </el-form-item>
         <el-form-item>
-          <el-button :loading="previewing" @click="onPreview">预览</el-button>
-          <el-button type="primary" :loading="sending" :disabled="previewing" @click="onSend">立即发送</el-button>
+          <el-button :loading="previewing" @click="onPreview">{{ t('admin.v2.push.preview') }}</el-button>
+          <el-button type="primary" :loading="sending" :disabled="previewing" @click="onSend">{{ t('admin.v2.push.sendNow') }}</el-button>
         </el-form-item>
       </el-form>
 
@@ -55,7 +55,7 @@
         class="v2-push__notice"
         :type="preview.failed ? 'error' : 'success'"
         :closable="false"
-        :title="preview.failed ? preview.message : `预览：目标用户约 ${preview.estimated} 人`"
+        :title="preview.failed ? preview.message : t('admin.v2.push.previewTitle', { count: preview.estimated })"
       />
     </el-card>
 
@@ -63,57 +63,57 @@
     <el-card class="v2-push__card">
       <template #header>
         <div class="v2-push__bar">
-          <span class="v2-push__title">历史推送</span>
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
+          <span class="v2-push__title">{{ t('admin.v2.push.historyTitle') }}</span>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-push__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-push__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-push__phase v2-push__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="还没有推送记录" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.push.emptyHistory')" />
 
       <el-table v-else :data="list.rows.value" class="v2-push__table">
-        <el-table-column label="发送时间" min-width="160">
+        <el-table-column :label="t('admin.v2.push.colCreatedAt')" min-width="160">
           <template #default="{ row }">{{ formatRfc3339((row as PushTaskView).createdAt ?? undefined) || '—' }}</template>
         </el-table-column>
-        <el-table-column label="标题" min-width="180" prop="show-overflow-tooltip">
+        <el-table-column :label="t('admin.v2.push.colTitle')" min-width="180" prop="show-overflow-tooltip">
           <template #default="{ row }">{{ (row as PushTaskView).title }}</template>
         </el-table-column>
-        <el-table-column label="范围" min-width="140">
+        <el-table-column :label="t('admin.v2.push.colScope')" min-width="140">
           <template #default="{ row }">
             <span>{{ targetTypeText((row as PushTaskView).targetType) }}</span>
             <span class="v2-push__muted">{{ (row as PushTaskView).targetScope }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column :label="t('admin.v2.push.colState')" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="stateTag((row as PushTaskView).pushState)">
               {{ stateText((row as PushTaskView).pushState) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="目标数" width="90" align="right">
+        <el-table-column :label="t('admin.v2.push.colTotal')" width="90" align="right">
           <template #default="{ row }">{{ (row as PushTaskView).totalTargets }}</template>
         </el-table-column>
-        <el-table-column label="成功" width="90" align="right">
+        <el-table-column :label="t('admin.v2.push.colDelivered')" width="90" align="right">
           <template #default="{ row }">
             <span class="v2-push__delivered">{{ (row as PushTaskView).deliveredCount }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="跳过" width="90" align="right">
+        <el-table-column :label="t('admin.v2.push.colSkipped')" width="90" align="right">
           <template #default="{ row }">{{ (row as PushTaskView).skippedCount }}</template>
         </el-table-column>
-        <el-table-column label="失败" width="90" align="right">
+        <el-table-column :label="t('admin.v2.push.colFailed')" width="90" align="right">
           <template #default="{ row }">
             <span :class="{ 'v2-push__failed': (row as PushTaskView).failedCount > 0 }">
               {{ (row as PushTaskView).failedCount }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="失败原因" min-width="160" prop="show-overflow-tooltip">
+        <el-table-column :label="t('admin.v2.push.colFailureReason')" min-width="160" prop="show-overflow-tooltip">
           <template #default="{ row }">{{ (row as PushTaskView).failureReason || '—' }}</template>
         </el-table-column>
       </el-table>
@@ -130,6 +130,7 @@
  */
 import { onMounted, ref, type Ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import {
   createPushTask,
   listPushTasks,
@@ -138,6 +139,8 @@ import {
 } from '../../api/pushTasks'
 import { formatRfc3339 } from '../shared/format'
 import { V2ApiError } from '../../api/client'
+
+const { t } = useI18n()
 
 // ---------- 表单 ----------
 type PushTier = 'NEW' | 'ACTIVE' | 'LOYAL'
@@ -195,9 +198,9 @@ async function onSend(): Promise<void> {
   if (!validate()) return
   try {
     await ElMessageBox.confirm(
-      `确认向约 ${preview.value?.estimated ?? '?'} 名用户发送这条运营推送？发送后不可撤回。`,
-      '发送确认',
-      { type: 'warning', confirmButtonText: '发送', cancelButtonText: '取消' },
+      t('admin.v2.push.sendConfirm', { count: preview.value?.estimated ?? '?' }),
+      t('admin.v2.push.sendConfirmTitle'),
+      { type: 'warning', confirmButtonText: t('admin.v2.push.send'), cancelButtonText: t('admin.v2.push.cancel') },
     )
   } catch {
     return
@@ -205,7 +208,7 @@ async function onSend(): Promise<void> {
   sending.value = true
   try {
     await createPushTask(buildRequest(false))
-    ElMessage.success('推送已创建，正在后台分发')
+    ElMessage.success(t('admin.v2.push.created'))
     form.value.title = ''
     form.value.body = ''
     preview.value = null
@@ -219,19 +222,19 @@ async function onSend(): Promise<void> {
 
 function validate(): boolean {
   if (!form.value.title.trim()) {
-    ElMessage.warning('请填写推送标题')
+    ElMessage.warning(t('admin.v2.push.titleRequired'))
     return false
   }
   if (!form.value.body.trim()) {
-    ElMessage.warning('请填写推送正文')
+    ElMessage.warning(t('admin.v2.push.bodyRequired'))
     return false
   }
   if (form.value.targetType === 'SCHOOLS' && parseSchoolIds().length === 0) {
-    ElMessage.warning('按校区推送请填写至少一个学校 ID')
+    ElMessage.warning(t('admin.v2.push.schoolsRequired'))
     return false
   }
   if (form.value.targetType === 'TIER' && form.value.tiers.length === 0) {
-    ElMessage.warning('按分层推送请至少选择一个分层')
+    ElMessage.warning(t('admin.v2.push.tiersRequired'))
     return false
   }
   return true
@@ -239,18 +242,18 @@ function validate(): boolean {
 
 function targetTypeText(type: string): string {
   switch (type) {
-    case 'SCHOOLS': return '按校区'
-    case 'TIER': return '按分层'
-    default: return '全部'
+    case 'SCHOOLS': return t('admin.v2.push.targetSchools')
+    case 'TIER': return t('admin.v2.push.targetTier')
+    default: return t('admin.v2.push.targetAll')
   }
 }
 
 function stateText(state: string): string {
   switch (state) {
-    case 'PENDING': return '排队中'
-    case 'RUNNING': return '分发中'
-    case 'DONE': return '完成'
-    case 'FAILED': return '失败'
+    case 'PENDING': return t('admin.v2.push.statePending')
+    case 'RUNNING': return t('admin.v2.push.stateRunning')
+    case 'DONE': return t('admin.v2.push.stateDone')
+    case 'FAILED': return t('admin.v2.push.stateFailed')
     default: return state
   }
 }

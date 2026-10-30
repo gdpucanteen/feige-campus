@@ -128,6 +128,16 @@ class ErrandHandoffServiceTest {
         }
 
         @Override
+        public List<HandoffRow> findIncoming(long tenantId, PublicId toRider) {
+            return store.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && row.toRider().equals(toRider)
+                            && row.status() == HandoffStatus.OFFERED)
+                    .sorted(java.util.Comparator.comparing(HandoffRow::createdAt)
+                            .thenComparing(row -> row.id().value()))
+                    .toList();
+        }
+
+        @Override
         public CursorPage<HandoffRow> page(long tenantId, HandoffStatus status, String cursor, int limit) {
             List<HandoffRow> rows = store.values().stream()
                     .filter(row -> row.tenantId() == tenantId)

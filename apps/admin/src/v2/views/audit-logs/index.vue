@@ -8,14 +8,14 @@
           <el-select
             v-model="actionQuickPick"
             class="v2-audit__action-pick"
-            placeholder="常用动作"
+            :placeholder="t('admin.v2.auditLogs.quickPickPlaceholder')"
             clearable
             @change="onActionQuickPick"
           >
             <el-option
               v-for="item in ACTION_QUICK_PICKS"
               :key="item.value"
-              :label="item.label"
+              :label="t(item.labelKey)"
               :value="item.value"
             />
           </el-select>
@@ -258,26 +258,26 @@ const actionFilter = ref('')
  * 常用动作码快捷选择：仅用于把已知高频动作码一键填进 actionFilter（服务端精确匹配），
  * 不作为唯一入口——冷门动作码仍走自由文本输入。取值来自各业务页实际落审计的 action 字符串。
  */
-const ACTION_QUICK_PICKS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'REPORT_UPHELD', label: '举报维持（下架/折叠）' },
-  { value: 'REPORT_REJECTED', label: '举报驳回（误报解封）' },
-  { value: 'CONTENT_FOLD', label: '内容折叠' },
-  { value: 'CONTENT_DELETE', label: '内容删除' },
-  { value: 'CONTENT_RESTORE', label: '内容恢复' },
-  { value: 'CONTENT_TOP', label: '内容置顶' },
-  { value: 'ERRAND_RIDER_APPROVE', label: '骑手审批通过' },
-  { value: 'ERRAND_RIDER_SUSPEND', label: '骑手停用/解除' },
-  { value: 'ERRAND_RIDER_DENY', label: '骑手驳回' },
-  { value: 'ERRAND_RIDER_QUALIFY', label: '骑手资质调整' },
-  { value: 'ERRAND_PROFILE_VIEW', label: '跑腿档案查看' },
-  { value: 'ERRAND_SLA_TASK_CLOSE', label: '跑腿救援闭环' },
-  { value: 'ERRAND_RISK_APPEAL_RESOLVE', label: '跑腿风险申诉处置' },
-  { value: 'FORCE_REFUND', label: '强制退款' },
-  { value: 'RULE_ARBITRATION', label: '订单仲裁' },
-  { value: 'PUBLISH', label: '页面发布' },
-  { value: 'ROLLBACK', label: '页面回滚' },
-  { value: 'BAN_ACCOUNT', label: '账号封禁' },
-  { value: 'FORUM_SETTING_UPDATE', label: '论坛设置变更' },
+const ACTION_QUICK_PICKS: ReadonlyArray<{ value: string; labelKey: string }> = [
+  { value: 'REPORT_UPHELD', labelKey: 'admin.v2.auditLogs.quickPick.REPORT_UPHELD' },
+  { value: 'REPORT_REJECTED', labelKey: 'admin.v2.auditLogs.quickPick.REPORT_REJECTED' },
+  { value: 'CONTENT_FOLD', labelKey: 'admin.v2.auditLogs.quickPick.CONTENT_FOLD' },
+  { value: 'CONTENT_DELETE', labelKey: 'admin.v2.auditLogs.quickPick.CONTENT_DELETE' },
+  { value: 'CONTENT_RESTORE', labelKey: 'admin.v2.auditLogs.quickPick.CONTENT_RESTORE' },
+  { value: 'CONTENT_TOP', labelKey: 'admin.v2.auditLogs.quickPick.CONTENT_TOP' },
+  { value: 'ERRAND_RIDER_APPROVE', labelKey: 'admin.v2.auditLogs.quickPick.ERRAND_RIDER_APPROVE' },
+  { value: 'ERRAND_RIDER_SUSPEND', labelKey: 'admin.v2.auditLogs.quickPick.ERRAND_RIDER_SUSPEND' },
+  { value: 'ERRAND_RIDER_DENY', labelKey: 'admin.v2.auditLogs.quickPick.ERRAND_RIDER_DENY' },
+  { value: 'ERRAND_RIDER_QUALIFY', labelKey: 'admin.v2.auditLogs.quickPick.ERRAND_RIDER_QUALIFY' },
+  { value: 'ERRAND_PROFILE_VIEW', labelKey: 'admin.v2.auditLogs.quickPick.ERRAND_PROFILE_VIEW' },
+  { value: 'ERRAND_SLA_TASK_CLOSE', labelKey: 'admin.v2.auditLogs.quickPick.ERRAND_SLA_TASK_CLOSE' },
+  { value: 'ERRAND_RISK_APPEAL_RESOLVE', labelKey: 'admin.v2.auditLogs.quickPick.ERRAND_RISK_APPEAL_RESOLVE' },
+  { value: 'FORCE_REFUND', labelKey: 'admin.v2.auditLogs.quickPick.FORCE_REFUND' },
+  { value: 'RULE_ARBITRATION', labelKey: 'admin.v2.auditLogs.quickPick.RULE_ARBITRATION' },
+  { value: 'PUBLISH', labelKey: 'admin.v2.auditLogs.quickPick.PUBLISH' },
+  { value: 'ROLLBACK', labelKey: 'admin.v2.auditLogs.quickPick.ROLLBACK' },
+  { value: 'BAN_ACCOUNT', labelKey: 'admin.v2.auditLogs.quickPick.BAN_ACCOUNT' },
+  { value: 'FORUM_SETTING_UPDATE', labelKey: 'admin.v2.auditLogs.quickPick.FORUM_SETTING_UPDATE' },
 ]
 const actionQuickPick = ref('')
 function onActionQuickPick(value: string): void {

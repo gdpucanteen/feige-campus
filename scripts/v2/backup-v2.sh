@@ -261,8 +261,11 @@ if [ "${UPLOAD_STATE}" != "ok" ]; then
 fi
 if [ -n "${PUSH_GATEWAY_URL}" ]; then
     NOW="$(date +%s)"
-    printf 'v2_backup_last_success_timestamp_seconds %s\nv2_backup_size_bytes %s\n' "${NOW}" "${BYTES}" \
-      | curl -sf --data-binary @- "${PUSH_GATEWAY_URL}/metrics/job/v2_backup/instance/${MYSQL_HOST}" || \
+    # 两条指标各写一行独立的 printf：把第二个名字接在字面量 \n 后面会让
+    # check-metric-emission 的"引号开头"识别式看不见它（v2_backup_size_bytes 曾被误报为缺口）。
+    { printf 'v2_backup_last_success_timestamp_seconds %s\n' "${NOW}"
+      printf 'v2_backup_size_bytes %s\n' "${BYTES}"
+    } | curl -sf --data-binary @- "${PUSH_GATEWAY_URL}/metrics/job/v2_backup/instance/${MYSQL_HOST}" || \
         log "WARN: 推送 Pushgateway 失败，V2BackupStale 可能误报"
 fi
 log "结果：OK（本地产物 + 跨故障域副本 + manifest）"

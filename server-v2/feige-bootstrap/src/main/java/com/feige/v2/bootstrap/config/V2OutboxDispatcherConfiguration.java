@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import com.feige.v2.bootstrap.event.OutboxDispatcher;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.OutboxPublisher;
@@ -35,9 +36,11 @@ public class V2OutboxDispatcherConfiguration {
                                       @Value("${feige.v2.events.outbox.lease:30s}") Duration lease,
                                       @Value("${feige.v2.events.outbox.max-attempts:8}") int maxAttempts,
                                       @Value("${feige.v2.events.outbox.batch-size:100}") int batchSize,
-                                      @Value("${feige.v2.events.outbox.worker-id:}") String configuredWorkerId) {
+                                      @Value("${feige.v2.events.outbox.worker-id:}") String configuredWorkerId,
+                                      org.springframework.beans.factory.ObjectProvider<V2Metrics> metrics) {
         OutboxPublisher publisher = new OutboxPublisher(outbox, transport, deadLetters, time, lease,
                 new RetryPolicy(Duration.ofSeconds(2), Duration.ofMinutes(15), maxAttempts), eventBusMetrics);
+        publisher.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
         String workerId = configuredWorkerId == null || configuredWorkerId.isBlank()
                 ? "outbox-" + UUID.randomUUID().toString().substring(0, 8)
                 : configuredWorkerId.trim();

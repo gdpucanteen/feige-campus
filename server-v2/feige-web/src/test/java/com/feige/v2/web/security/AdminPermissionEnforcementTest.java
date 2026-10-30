@@ -70,6 +70,12 @@ class AdminPermissionEnforcementTest {
             return "roles-ok";
         }
 
+        /** 页面列表：发布与装修共用的读入口（双键规则）。 */
+        @GetMapping("/api/v2/admin/pages")
+        String pages() {
+            return "pages-ok";
+        }
+
         @GetMapping("/api/v2/health/probe")
         String health() {
             return "health-ok";
@@ -114,6 +120,30 @@ class AdminPermissionEnforcementTest {
                 java.time.Instant.parse("2026-10-09T00:15:00Z"));
         org.springframework.security.core.context.SecurityContextHolder.getContext()
                 .setAuthentication(new V2Principal(tenant, claims));
+    }
+
+    @Test
+    @DisplayName("页面列表：发布键或装修键任一即可读；两个都没有 403 且点名需要的键")
+    void pageListAcceptsEitherPublisherOrEditorKey() throws Exception {
+        loginAs(ActorRole.STUDENT);
+
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("miniapp.editor"), "CUSTOM", PublicId.random(), "装修"));
+        mvc.perform(get("/api/v2/admin/pages")).andExpect(status().isOk());
+
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("miniapp.pages"), "CUSTOM", PublicId.random(), "发布"));
+        mvc.perform(get("/api/v2/admin/pages")).andExpect(status().isOk());
+
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("forum.contents"), "CUSTOM", PublicId.random(), "版主"));
+        mvc.perform(get("/api/v2/admin/pages"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("miniapp.pages")));
     }
 
     @Test

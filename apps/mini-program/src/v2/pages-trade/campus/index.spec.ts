@@ -23,6 +23,11 @@ const { taro, campusApi } = vi.hoisted(() => ({
     announcementsPager: vi.fn(),
     activitiesPager: vi.fn(),
     boardsPager: vi.fn(),
+    coursesPager: vi.fn(),
+    signUpForActivity: vi.fn(),
+    getMyActivitySignup: vi.fn(),
+    cancelMyActivitySignup: vi.fn(),
+    listMyActivitySignups: vi.fn(),
   },
 }))
 
@@ -73,10 +78,35 @@ function activity(id: string, overrides: Record<string, unknown> = {}): Record<s
     description: `活动说明 ${id}`,
     state: 'OPEN',
     capacity: 100,
+    signedUpCount: 0,
     ticketAmountMinor: 0,
     currency: 'CNY',
     startsAt: '2026-10-01T09:00:00Z',
     endsAt: '2026-10-01T12:00:00Z',
+    ...overrides,
+  }
+}
+
+/** V94 报名事实（ActivitySignupItem）。 */
+function signup(id: string, activityId: string, state: string): Record<string, unknown> {
+  return {
+    id,
+    activityId,
+    accountId: 'acc-1',
+    state,
+    createdAt: '2026-09-30T09:00:00Z',
+    updatedAt: '2026-09-30T09:00:00Z',
+  }
+}
+
+/** V94 学生侧课程行（CourseBrowseItem）。 */
+function course(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    tenantId: '101',
+    code: `CS-${id}`,
+    name: `课程 ${id}`,
+    creditBps: 300,
     ...overrides,
   }
 }
@@ -109,6 +139,7 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
+  campusApi.listMyActivitySignups.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
   // 低代码壳默认未接管（regions 空）→ 既有用例全部走硬编码 fallback，行为零变化
   lowcodeMocks.useLowcodePage.mockReturnValue({
     status: ref('ready'),
@@ -163,9 +194,81 @@ describe('v2 校园公告 · 活动', () => {
     expect(wrapper.text()).toContain(`活动时间：${formatDateTime('2026-10-01T09:00:00Z')} ~ ${formatDateTime('2026-10-01T12:00:00Z')}`)
     expect(wrapper.text()).toContain('免费')
     expect(wrapper.text()).toContain('¥9.90')
-    expect(wrapper.text()).toContain('名额 100')
+    expect(wrapper.text()).toContain('0/100')
     // ticketAmountMinor 缺省不渲染价格，capacity 缺省不渲染名额
     expect(wrapper.text()).not.toContain('名额 undefined')
+    wrapper.unmount()
+  })
+
+  it('活动报名：已报名显示状态与取消入口；报名满员回执进候补，取消后回到可报名', async () => {
+    campusApi.announcementsPager.mockReturnValue(makePager([{ items: [announcement('a-1')], hasMore: false }]))
+    campusApi.activitiesPager.mockReturnValue(makePager([
+      { items: [activity('ac-1'), activity('ac-2', { state: 'FULL', signedUpCount: 1, capacity: 1 })], hasMore: false },
+    ]))
+    campusApi.listMyActivitySignups.mockResolvedValue({
+      items: [signup('s-1', 'ac-1', 'SIGNED_UP')], nextCursor: null, hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      switchTab: (tab: 'activities') => Promise<void>
+      activities: Array<Record<string, unknown>>
+      mySignups: Record<string, Record<string, unknown>>
+      signUp: (item: Record<string, unknown>) => Promise<void>
+      cancelSignup: (item: Record<string, unknown>) => Promise<void>
+    }
+    await vm.switchTab('activities')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('已报名')
+    expect(wrapper.text()).toContain('取消报名')
+    expect(wrapper.text()).toContain('0/100')
+    expect(wrapper.text()).toContain('1/1')
+
+    // 满员活动报名 → 服务端回候补，页面如实显示候补中
+    campusApi.signUpForActivity.mockResolvedValue({
+      signup: signup('s-2', 'ac-2', 'WAITLISTED'),
+      activity: activity('ac-2', { state: 'FULL', signedUpCount: 1, capacity: 1 }),
+    })
+    await vm.signUp(vm.activities[1])
+    await flushPromises()
+    expect(campusApi.signUpForActivity).toHaveBeenCalledWith('ac-2')
+    expect(vm.mySignups['ac-2']?.state).toBe('WAITLISTED')
+    expect(wrapper.text()).toContain('候补中')
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '名额已满，已加入候补', icon: 'none' })
+
+    campusApi.cancelMyActivitySignup.mockResolvedValue({
+      signup: signup('s-2', 'ac-2', 'CANCELLED'),
+      activity: activity('ac-2', { state: 'OPEN', signedUpCount: 0, capacity: 1 }),
+    })
+    await vm.cancelSignup(vm.activities[1])
+    await flushPromises()
+    expect(campusApi.cancelMyActivitySignup).toHaveBeenCalledWith('ac-2')
+    expect(vm.mySignups['ac-2']?.state).toBe('CANCELLED')
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '已取消报名', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('课程 Tab：渲染名称/编码/学分，点击进课程详情页', async () => {
+    campusApi.announcementsPager.mockReturnValue(makePager([{ items: [announcement('a-1')], hasMore: false }]))
+    campusApi.coursesPager.mockReturnValue(makePager([
+      { items: [course('c-1'), course('c-2', { creditBps: undefined })], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      switchTab: (tab: 'courses') => Promise<void>
+      courses: Array<Record<string, unknown>>
+      openCourse: (item: Record<string, unknown>) => void
+    }
+    await vm.switchTab('courses')
+    await flushPromises()
+
+    expect(campusApi.coursesPager).toHaveBeenCalledWith({ limit: 20 })
+    expect(wrapper.text()).toContain('课程 c-1')
+    expect(wrapper.text()).toContain('CS-c-1')
+    expect(wrapper.text()).toContain('学分 3.0')
+
+    vm.openCourse(vm.courses[0])
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/course/index?id=c-1' })
     wrapper.unmount()
   })
 

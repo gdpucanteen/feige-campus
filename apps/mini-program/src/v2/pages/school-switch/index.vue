@@ -55,6 +55,7 @@ import { V2ApiError } from '../../services/api/client'
 import { me, switchSchool } from '../../services/api/identity'
 import type { CurrentUser } from '../../services/api/identity'
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -75,6 +76,7 @@ async function loadCurrent(): Promise<void> {
   errorText.value = ''
   try {
     currentUser.value = await me()
+    applyRestrictionFromProfile(currentUser.value)
     state.value = currentUser.value ? 'success' : 'empty'
   } catch (cause) {
     const info = describePageError(cause)
@@ -111,6 +113,7 @@ async function handleSwitch(): Promise<void> {
   switchOk.value = true
   try {
     currentUser.value = await me()
+    applyRestrictionFromProfile(currentUser.value)
     feedback.value = t('mini.tpl.switched-refreshing-campus-info')
   } catch (cause) {
     feedback.value = errorTextOf(cause, t('mini.tpl.switched-refreshing-campus-info'))

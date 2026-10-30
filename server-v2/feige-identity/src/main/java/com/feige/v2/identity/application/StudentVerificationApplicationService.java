@@ -71,6 +71,16 @@ public class StudentVerificationApplicationService {
     private final AdminMfaService adminMfa;
     private final IdentityPolicy policy;
     private final TimeProvider time;
+    /**
+     * 本实例策略变更后的同步失效钩子：内容侧有按租户的访问策略快照缓存，
+     * 事件消费者（同一 JVM 也要走 outbox）之前先把它清掉，避免"改完策略仍按旧策略放行"。
+     * 多副本仍由 {@code accessPolicy.changed} 事件逐个副本失效。
+     */
+    private java.util.function.LongConsumer policyChangeListener = schoolId -> { };
+
+    public void setPolicyChangeListener(java.util.function.LongConsumer listener) {
+        this.policyChangeListener = Objects.requireNonNull(listener, "listener");
+    }
 
     public StudentVerificationApplicationService(StudentVerificationRepository verifications,
                                                  AccountRepository accounts,
@@ -269,6 +279,7 @@ public class StudentVerificationApplicationService {
         SchoolAccessPolicy after = policies.update(
                 before.change(admin.actorId(), cmd.mode(), cmd.studentVerificationEnabled(), cmd.reason(), now),
                 before.policyVersion());
+        policyChangeListener.accept(after.schoolId());
         audit.allow(admin, "policy.change", "school_access_policy", String.valueOf(after.schoolId()),
                 before.effectiveMode() + " -> " + after.effectiveMode() + " v" + before.policyVersion() + "->v"
                         + after.policyVersion() + "：" + cmd.reason(), now, ctx.traceId());
@@ -323,6 +334,21 @@ public class StudentVerificationApplicationService {
     /** 当前生效的那条认证（{@code GET /api/v2/verifications/me}）；从未提交过时为空，由交付层回 UNVERIFIED 占位。 */
     public Optional<StudentVerification> latestFor(ActiveTenant actor) {
         return verifications.findLatestForAccount(actor.actorId(), actor.tenantId(), time.now());
+    }
+
+    /**
+     * 管理端治理读：目标账号在指定校的最近一条认证（只暴露掩码学号，不返回原文）。
+     *
+     * <p>调用方必须是管理员且目标校在治理范围内（平台管理员按 PLATFORM_SCOPE 跨校）。
+     * 本方法自身不写审计——揭示动作由调用方（审核台的 reveal 端点）统一落一条
+     * {@code CONTENT_AUTHOR_REVEAL} 操作审计，避免同一动作两行互相稀释。
+     */
+    public Optional<StudentVerification> adminLatestFor(ActiveTenant admin, PublicId targetAccountId,
+                                                        long targetSchoolId) {
+        DomainGuard.requireState(admin.isAdmin(), ErrorCode.ACCESS_DENIED, "仅管理员可读取他人认证记录");
+        DomainGuard.requireState(admin.viewScopeAllowed(targetSchoolId), ErrorCode.TENANT_MISMATCH,
+                "目标账号不在当前治理范围内");
+        return verifications.findLatestForAccount(targetAccountId, targetSchoolId, time.now());
     }
 
     /**

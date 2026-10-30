@@ -48,6 +48,19 @@
         <text v-else class="v2-mv__meta">{{ t('mini.tpl.loading-2') }}</text>
       </view>
 
+      <!-- 二手信用分（交易事件驱动，0~100）：与好评率是两套事实；数据不足时不把初始分当满分展示 -->
+      <view class="v2-mv__card">
+        <text class="v2-mv__title">{{ t('mini.membership.creditTitle') }}</text>
+        <text v-if="creditScore && creditScore.sufficientData" class="v2-mv__score">
+          {{ t('mini.membership.creditValue', { score: creditScore.score }) }}
+        </text>
+        <text v-else-if="creditScore" class="v2-mv__meta">{{ t('mini.membership.creditInsufficient') }}</text>
+        <text v-else class="v2-mv__meta">{{ t('mini.tpl.loading-2') }}</text>
+        <text v-if="creditScore?.updatedAt" class="v2-mv__meta">
+          {{ t('mini.membership.creditUpdated', { time: formatDate(creditScore.updatedAt) }) }}
+        </text>
+      </view>
+
       <text class="v2-mv__section">{{ t('mini.tpl.membership-plans') }}</text>
       <view
         v-for="plan in purchasablePlans"
@@ -89,8 +102,8 @@ import { useFontScale } from '../../shared/theme'
 import { computed, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
-import { getExpiryPreview, getMembership, getMyRating, purchaseMembership } from '../../services/api/trade'
-import type { SecondhandExpiryPreview, SecondhandMembershipView, UserRatingSummary } from '../../services/api/trade'
+import { getExpiryPreview, getMembership, getMyRating, getMySecondhandCreditScore, purchaseMembership } from '../../services/api/trade'
+import type { SecondhandCreditScore, SecondhandExpiryPreview, SecondhandMembershipView, UserRatingSummary } from '../../services/api/trade'
 import { errorTextOf, describePageError, type PageErrorKind } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
@@ -112,6 +125,7 @@ const errorText = ref('')
 const errorKind = ref<PageErrorKind>('error')
 const view = ref<SecondhandMembershipView | null>(null)
 const rating = ref<UserRatingSummary | null>(null)
+const creditScore = ref<SecondhandCreditScore | null>(null)
 const expiryPreview = ref<SecondhandExpiryPreview | null>(null)
 
 const selectedPlan = ref<string>('')
@@ -127,10 +141,12 @@ async function load(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
   try {
-    const [membership, myRating, preview] = await Promise.all([getMembership(), getMyRating(),
-      getExpiryPreview().catch(() => null)])
+    const [membership, myRating, preview, credit] = await Promise.all([getMembership(), getMyRating(),
+      getExpiryPreview().catch(() => null), getMySecondhandCreditScore().catch(() => null)])
     view.value = membership
     rating.value = myRating
+    // 信用分是旁路事实：读取失败不挡会员页
+    creditScore.value = credit
     // 预览失败不挡会员页（纯提示性信息），如实置空
     expiryPreview.value = preview
     if (purchasablePlans.value.length > 0 && !selectedPlan.value) {
@@ -205,7 +221,7 @@ function cashierParamsOf(params: Record<string, string> | undefined): {
 
 void load()
 
-defineExpose({ state, errorText, view, entitlement, rating, expiryPreview, selectedPlan, purchasablePlans, load, purchase, formatYuan, formatDate })
+defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryPreview, selectedPlan, purchasablePlans, load, purchase, formatYuan, formatDate })
 </script>
 
 <style lang="scss">

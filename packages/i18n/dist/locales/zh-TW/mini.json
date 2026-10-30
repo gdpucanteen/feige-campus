@@ -391,7 +391,10 @@
                 "REVOKED": "認證已撤銷"
             },
             "muteRemaining": "剩餘時間：{remaining}",
-            "mutedForever": "永久禁言中"
+            "mutedForever": "永久禁言中",
+            "accountIdLabel": "帳號 ID（中轉交接用）",
+            "accountIdCopy": "複製",
+            "accountIdCopied": "帳號 ID 已複製"
         },
         "errandOrder": {
             "riderOnboarding": "去入駐",
@@ -409,7 +412,23 @@
             "expectedDeliveryPrefix": "要求送達：",
             "emptyPublisher": "暫無我釋出的跑腿訂單",
             "emptyRider": "暫無我接的跑腿訂單",
-            "riderGateBlocked": "騎手資格未通過，請先完成入駐或資質提交"
+            "riderGateBlocked": "騎手資格未通過，請先完成入駐或資質提交",
+            "handoffIncomingTitle": "待承接的中轉交接",
+            "handoffIncomingLine": "訂單 {order} · 來自騎手 {rider} 的轉單",
+            "handoffConfirm": "確認承接",
+            "handoffAction": "中轉交接",
+            "handoffOfferedTo": "已轉給騎手 {rider}，等待對方確認",
+            "handoffWithdraw": "撤回交接",
+            "handoffTargetPlaceholder": "對方騎手帳號 ID（36 位 UUID）",
+            "handoffOffer": "發起交接",
+            "handoffTargetInvalid": "請輸入對方騎手完整的帳號 ID",
+            "handoffOffered": "交接要約已發出，等待對方確認",
+            "handoffOfferFailed": "發起交接失敗，請稍後重試",
+            "handoffWithdrawn": "交接已撤回",
+            "handoffWithdrawFailed": "撤回交接失敗，請稍後重試",
+            "handoffConfirmed": "已承接該訂單",
+            "handoffConfirmFailed": "承接失敗，請稍後重試",
+            "handoffLoadFailed": "交接狀態載入失敗"
         },
         "riderOnboarding": {
             "sectionQualification": "騎手資格",
@@ -673,7 +692,23 @@
         },
         "campus": {
             "requiresVerification": "需學生認證",
-            "staleNotice": "新版本載入失敗，當前展示最近一次有效版本"
+            "staleNotice": "新版本載入失敗，當前展示最近一次有效版本",
+            "signup": "報名",
+            "cancelSignup": "取消報名",
+            "signupStateSignedUp": "已報名",
+            "signupStateWaitlisted": "候補中",
+            "signupStateCheckedIn": "已簽到",
+            "signupStateCancelled": "已取消",
+            "unlimitedSlots": "不限名額",
+            "signupSucceeded": "報名成功",
+            "waitlistSucceeded": "名額已滿，已加入候補",
+            "cancelSignupSucceeded": "已取消報名",
+            "signupFailed": "報名失敗，請稍後重試",
+            "cancelSignupFailed": "取消報名失敗，請稍後重試",
+            "coursesTab": "課程",
+            "credit": "學分 {credit}",
+            "emptyCourses": "暫無課程",
+            "emptyCoursesCopy": "課程由教務匯入後在這裡展示，可查看評分與評課"
         },
         "dmList": {
             "title": "訊息",
@@ -713,7 +748,11 @@
         "membership": {
             "noMembershipTitle": "當前無生效會員",
             "noMembershipMeta": "會員提供更高線上商品額度與權益，到期不靜默刪除商品。",
-            "expiryPreviewTitle": "到期影響預覽"
+            "expiryPreviewTitle": "到期影響預覽",
+            "creditTitle": "二手信用分",
+            "creditValue": "{score} 分",
+            "creditInsufficient": "暫無足夠交易資料",
+            "creditUpdated": "更新於 {time}"
         },
         "follows": {
             "followed": "已關注"
@@ -2264,6 +2303,28 @@
             },
             "reviewNoteLabel": "駁回原因",
             "paidAt": "打款於 {time}"
+        },
+        "course": {
+            "noAverage": "暫無評分",
+            "average": "平均 {average} 分",
+            "ratingCount": "{count} 則評價",
+            "credit": "學分 {credit}",
+            "submitTitle": "寫評課",
+            "commentPlaceholder": "說說這門課（選填，最多 1000 字）",
+            "submit": "提交評課",
+            "ratedHint": "你已評過這門課；改分請先刪除自己的評價",
+            "ratingsTitle": "評課",
+            "maskedComment": "（該評價正文不可見）",
+            "noComment": "（無文字評價）",
+            "delete": "刪除",
+            "deleteConfirm": "確定刪除自己的這則評課？",
+            "submitSucceeded": "評課已提交",
+            "submitFailed": "提交失敗，請稍後重試",
+            "deleteSucceeded": "評課已刪除",
+            "deleteFailed": "刪除失敗，請稍後重試",
+            "emptyRatings": "還沒有評課",
+            "needScore": "請先選擇評分",
+            "loadFailed": "課程載入失敗"
         }
     }
 }

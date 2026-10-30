@@ -150,8 +150,12 @@ public class V2SocialConfiguration {
     IdempotentCommandRepository socialIdempotentCommandRepository(DSLContext dsl, AesGcmCipher cipher,
                                                                   TimeProvider time,
                                                                   @Value("${feige.v2.idempotency.retention:7d}")
-                                                                  Duration retention) {
-        return new JooqSocialIdempotentCommandRepository(dsl, cipher, time, retention);
+                                                                  Duration retention,
+                                                                  org.springframework.beans.factory.ObjectProvider<V2Metrics> metrics) {
+        JooqSocialIdempotentCommandRepository repository =
+                new JooqSocialIdempotentCommandRepository(dsl, cipher, time, retention);
+        repository.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return repository;
     }
 
     // ---------------------------------------------------------------- 查询与治理端口
@@ -244,8 +248,11 @@ public class V2SocialConfiguration {
             prefix = "feige.v2.realtime", name = "fanout", havingValue = "true")
     com.feige.v2.social.port.RealtimeDeliveryPort socialRealtimeDeliveryWithFanout(
             InMemoryRealtimeDelivery local,
-            org.springframework.data.redis.core.StringRedisTemplate redis) {
-        return new com.feige.v2.infrastructure.realtime.RedisChatFanoutPublisher(local, redis);
+            org.springframework.data.redis.core.StringRedisTemplate redis,
+            org.springframework.beans.factory.ObjectProvider<V2Metrics> metrics) {
+        var publisher = new com.feige.v2.infrastructure.realtime.RedisChatFanoutPublisher(local, redis);
+        publisher.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return publisher;
     }
 
     /** 单副本（默认）：端口直绑本地半区。 */
@@ -268,13 +275,15 @@ public class V2SocialConfiguration {
     org.springframework.data.redis.listener.RedisMessageListenerContainer redisChatFanoutListenerContainer(
             org.springframework.data.redis.connection.RedisConnectionFactory connectionFactory,
             InMemoryRealtimeDelivery local,
-            org.springframework.beans.factory.ObjectProvider<com.feige.v2.social.application.DirectMessageApplicationService> directMessages) {
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.social.application.DirectMessageApplicationService> directMessages,
+            org.springframework.beans.factory.ObjectProvider<V2Metrics> metrics) {
         org.springframework.data.redis.listener.RedisMessageListenerContainer container =
                 new org.springframework.data.redis.listener.RedisMessageListenerContainer();
         container.setConnectionFactory(connectionFactory);
-        container.addMessageListener(
-                new com.feige.v2.infrastructure.realtime.RedisChatFanoutSubscriber(local,
-                        receipt -> directMessages.ifAvailable(service -> service.markDeliveredFromFanout(receipt))),
+        var subscriber = new com.feige.v2.infrastructure.realtime.RedisChatFanoutSubscriber(local,
+                receipt -> directMessages.ifAvailable(service -> service.markDeliveredFromFanout(receipt)));
+        subscriber.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        container.addMessageListener(subscriber,
                 new org.springframework.data.redis.listener.ChannelTopic(
                         com.feige.v2.infrastructure.realtime.RedisChatFanoutPublisher.CHANNEL));
         return container;

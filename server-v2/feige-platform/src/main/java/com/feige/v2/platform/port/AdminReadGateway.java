@@ -151,13 +151,13 @@ public interface AdminReadGateway {
     }
 
     /**
-     * 六个待办队列的存量计数（V69）。
+     * 七个待办队列的存量计数（V69 + 2026-10-30 救援任务）。
      * {@code overdueContentCount} 是 UNDER_REVIEW 且 review_due_at 已过的子集——
      * "待审核"与"已超时"是包含关系，页面分别渲染，不在这里合并。
      */
     record QueuesOverview(long pendingContentCount, long overdueContentCount, long pendingReportCount,
                           long pendingVerificationCount, long pendingSecondhandReviewCount,
-                          long openFeedbackCount) {
+                          long openFeedbackCount, long openRescueTaskCount) {
     }
 
     /** 统计：按租户分组返回，绝不允许返回未收窄的总量。 */

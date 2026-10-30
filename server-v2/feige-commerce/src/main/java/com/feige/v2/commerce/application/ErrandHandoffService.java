@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.application;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -222,6 +223,14 @@ public class ErrandHandoffService {
     /** 交接流水：按状态收窄（null = 全部），发起时间升序 keyset 翻页。 */
     public CursorPage<HandoffRow> list(long tenantId, HandoffStatus status, String cursor, int limit) {
         return handoffs.page(tenantId, status, cursor, limit);
+    }
+
+    /**
+     * 给我的交接要约（发现入口）：当前账号作为承接人、仍 OFFERED 的记录。
+     * 承接人尚未接单、不在订单参与方之列，缺了这条读路径 App 里就永远看不到别人转来的单。
+     */
+    public List<HandoffRow> incoming(long tenantId, PublicId toRider) {
+        return handoffs.findIncoming(tenantId, toRider);
     }
 
     // ------------------------------------------------------------------ 内部

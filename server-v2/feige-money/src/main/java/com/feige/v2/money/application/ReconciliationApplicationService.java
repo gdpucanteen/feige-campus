@@ -13,6 +13,7 @@ import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
@@ -69,6 +70,11 @@ public class ReconciliationApplicationService {
     private final UnitOfWork unitOfWork;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
+    private V2Metrics metrics = V2Metrics.noop();
+
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
 
     public ReconciliationApplicationService(PaymentOrderRepository orders, RefundOrderRepository refunds,
                                             SettlementRepository settlements, WalletRepository wallets,
@@ -153,6 +159,7 @@ public class ReconciliationApplicationService {
         List<ReconciliationDifference> differences = FourWayReconciliation.INSTANCE.compare(snapshot);
         Map<ReconciliationDifference.Kind, PublicId> caseIds = new LinkedHashMap<>();
         for (ReconciliationDifference difference : differences) {
+            metrics.reconciliationDifference(difference.kind().name());
             CompensationCase opening = CompensationCase.open(ids.next(), order.tenantId(),
                     difference.compensationKind(), difference.subjectType(), difference.subjectId(),
                     difference.discrepancyAmount(), difference.kind() + ": " + difference.detail(), null,

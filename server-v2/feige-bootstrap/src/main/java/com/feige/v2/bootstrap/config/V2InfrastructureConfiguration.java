@@ -219,8 +219,11 @@ public class V2InfrastructureConfiguration {
 
     @Bean
     IdempotentRequestLog idempotentRequestLog(DSLContext dsl, AesGcmCipher cipher,
-                                              @Value("${feige.v2.idempotency.retention:7d}") Duration retention) {
-        return new JooqIdempotentRequestLog(dsl, cipher, retention);
+                                              @Value("${feige.v2.idempotency.retention:7d}") Duration retention,
+                                              org.springframework.beans.factory.ObjectProvider<com.feige.v2.kernel.observability.V2Metrics> metrics) {
+        JooqIdempotentRequestLog log = new JooqIdempotentRequestLog(dsl, cipher, retention);
+        log.setMetrics(metrics.getIfAvailable(com.feige.v2.kernel.observability.V2Metrics::noop));
+        return log;
     }
 
     /**

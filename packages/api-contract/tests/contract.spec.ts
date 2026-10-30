@@ -281,6 +281,10 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/topics/{topicId}': ['patch', 'delete'],
   // 2026-09-30 论坛审核台查看全文
   '/api/v2/admin/contents/{id}': ['get'],
+  // 2026-10-30 审核台揭示匿名作者：治理视角原始内容 + 掩码学号，每次读取落 CONTENT_AUTHOR_REVEAL 审计
+  '/api/v2/admin/contents/{id}/author-identity': ['get'],
+  // 2026-10-30 交接收件箱：承接人（确认前不是订单参与方）发现「别人转给我」的唯一读入口
+  '/api/v2/errand/handoffs/incoming': ['get'],
   // 2026-10-24 治理视角评论列表：审核台"查看全文"的评论区半区（不过滤状态、正文给原文）
   '/api/v2/admin/contents/{contentId}/comments': ['get'],
   // 管理端评论治理：GET 审核预览 + POST 删除（走 hideByModeration，理由必填落审计）
@@ -571,6 +575,9 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   'components/schemas/ErrandEvidenceListResponse',
   'components/schemas/ErrandConfigBoard',
   'components/schemas/ErrandRiskAppealListResponse',
+  // 2026-10-30 交接收件箱：只含"给我的、仍 OFFERED"的交接，单账号同时可接要约以个位数计
+  // （发起方同一订单同时只能有一条 OPEN，且交接是短时动作），maxItems 100，一次拉全不翻页。
+  'components/schemas/ErrandIncomingHandoffList',
   // 2026-10-09 地址簿：每账号硬上限 50 条（服务端 QUOTA_EXCEEDED），列表一次拉全、不翻页。
   'components/schemas/AddressBookListResponse',
   // 2026-10-10 V72 权限目录分组：items 是 AdminPermissionCatalog 的固定词表（条数由代码封死，
@@ -893,7 +900,9 @@ describe('V2 路由表', () => {
     // V126 运营推送：+3（GET 历史列表、POST 创建/预览、GET 详情统计），394 → 397。
     // 2026-10-29 资金补偿工单：+6（列表 GET、详情 GET、裁决 POST、红冲 POST、退款重试 POST、释放 POST），
     // 397 → 403。
-    expect(TABLE_OPERATIONS.length).toBe(403)
+    // 2026-10-30 审核台揭示匿名作者：+1 GET /admin/contents/{id}/author-identity，403 → 404。
+    // 2026-10-30 交接收件箱：+1 GET /errand/handoffs/incoming（承接人发现入口），404 → 405。
+    expect(TABLE_OPERATIONS.length).toBe(405)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1485,7 +1494,8 @@ describe('客户端版本与安全面', () => {
     // V126 运营推送 +3（历史列表 GET、创建/预览 POST、详情 GET，x-roles SCHOOL/PLATFORM_ADMIN），
     // 166 → 169。
     // 2026-10-29 资金补偿工单 +6 管理端操作，169 → 175。
-    expect(TABLE_ADMIN_COUNT).toBe(175)
+    // 2026-10-30 审核台揭示匿名作者 +1 管理端操作，175 → 176。
+    expect(TABLE_ADMIN_COUNT).toBe(176)
   })
 })
 

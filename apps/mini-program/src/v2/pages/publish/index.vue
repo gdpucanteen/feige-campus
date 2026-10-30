@@ -376,6 +376,7 @@ import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '@api-schema'
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
+import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import { assertWriteAllowed, alertAccountRestrictionOnEnter } from '../shared/account-restriction'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 // R-15 第二刀：发布草稿统一经 draft store 读写（沿用既有两个 draft key，不新增 key 体系）。
@@ -528,7 +529,9 @@ onMounted(() => {
   void loadTopicOptions()
   void (async () => {
     try {
-      nickname.value = (await me()).nickname
+      const user = await me()
+      nickname.value = user.nickname
+      applyRestrictionFromProfile(user)
     } catch {
       nickname.value = ''
     }

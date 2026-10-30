@@ -55,7 +55,7 @@
             type="button"
             class="si__link"
             :class="{ 'is-linked': linked }"
-            :title="linked ? '已联动：四角同值，点击断开' : '未联动：点击一键同步四角'"
+            :title="linked ? t('admin.v2.pageEditor.radiusLinked') : t('admin.v2.pageEditor.radiusUnlinked')"
             :data-test="`radius-link-${linked ? 'on' : 'off'}`"
             @click="linked = !linked"
           >🔗</button>
@@ -109,7 +109,7 @@
             type="button"
             class="si__link"
             :class="{ 'is-linked': linked }"
-            :title="linked ? '已联动：四边同值' : '未联动：点击一键同步四边'"
+            :title="linked ? t('admin.v2.pageEditor.spacingLinked') : t('admin.v2.pageEditor.spacingUnlinked')"
             :data-test="`spacing-link-${linked ? 'on' : 'off'}`"
             @click="linked = !linked"
           >🔗</button>
@@ -154,6 +154,9 @@
  *    {value, unit} 形状，只是落到对应单向键上。
  */
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 type SizeInputModel = number | { value?: number, unit?: string } | undefined
 

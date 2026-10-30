@@ -78,6 +78,8 @@ export default defineAppConfig({
         // 2026-10-09 主包瘦身移入：通知中心 / 校园公告·活动 / 我的收藏（均非 tab 页）
         'notifications/index',
         'campus/index',
+        // 2026-10-30 课程域学生侧：详情 + 评分聚合 + 评课
+        'course/index',
         'favorites/index',
         // 同批移入（主包 2177KB 超 2048 上限）：搜索 / 新建私信 / 关注·粉丝 / 安全中心
         'search/index',

@@ -3,9 +3,9 @@
     <el-card>
       <template #header>
         <div class="v2-feed-settings__bar">
-          <span class="v2-feed-settings__title">Feed 推荐设置</span>
-          <el-tag size="small">版本 {{ version }}</el-tag>
-          <el-button :disabled="loading" @click="load">刷新</el-button>
+          <span class="v2-feed-settings__title">{{ t('admin.v2.feedSettings.title') }}</span>
+          <el-tag size="small">{{ t('admin.v2.feedSettings.versionLabel') }} {{ version }}</el-tag>
+          <el-button :disabled="loading" @click="load">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
@@ -13,8 +13,8 @@
         type="info"
         :closable="false"
         show-icon
-        title="推荐模式已接入设置中心（GET/PUT /api/v2/admin/forum/settings）"
-        description="推荐模式经 forum_setting 键 feed.recommendMode 落库，保存后热生效（60s 缓存收敛）。ON=个性化叠加位（当前数据面为时间线）；OFF=纯时间线；COLD_START=新账号无信号回退近 14 天热门流。下方四项排序权重尚未在后端登记，保持禁用，不做假保存。"
+        :title="t('admin.v2.feedSettings.alertTitle')"
+        :description="t('admin.v2.feedSettings.alertBody')"
       />
 
       <el-form
@@ -22,45 +22,45 @@
         label-width="140px"
         class="v2-feed-settings__form"
       >
-        <el-form-item label="推荐状态">
+        <el-form-item :label="t('admin.v2.feedSettings.labelMode')">
           <el-radio-group v-model="modeDraft">
-            <el-radio-button :value="1">ON（开启，默认）</el-radio-button>
-            <el-radio-button :value="0">OFF（纯时间线）</el-radio-button>
-            <el-radio-button :value="2">COLD_START（冷启动回退热门）</el-radio-button>
+            <el-radio-button :value="1">{{ t('admin.v2.feedSettings.modeOn') }}</el-radio-button>
+            <el-radio-button :value="0">{{ t('admin.v2.feedSettings.modeOff') }}</el-radio-button>
+            <el-radio-button :value="2">{{ t('admin.v2.feedSettings.modeColdStart') }}</el-radio-button>
           </el-radio-group>
           <div class="v2-feed-settings__hint">
-            该开关真实控制 GET /api/v2/feed 的 RECOMMEND/SCHOOL 分支：COLD_START 时回退热门流排序。
+            {{ t('admin.v2.feedSettings.modeHint') }}
           </div>
         </el-form-item>
 
-        <el-form-item label="时间权重">
+        <el-form-item :label="t('admin.v2.feedSettings.labelWeightTime')">
           <el-input-number v-model="weightTime" :min="0" :max="100" disabled />
-          <span class="v2-feed-settings__hint">时间衰减对排序的影响（0~100，待后端权重契约）</span>
+          <span class="v2-feed-settings__hint">{{ t('admin.v2.feedSettings.hintWeightTime') }}</span>
         </el-form-item>
 
-        <el-form-item label="互动权重">
+        <el-form-item :label="t('admin.v2.feedSettings.labelWeightEngagement')">
           <el-input-number v-model="weightEngagement" :min="0" :max="100" disabled />
-          <span class="v2-feed-settings__hint">点赞/评论/收藏对排序的影响（0~100，待后端权重契约）</span>
+          <span class="v2-feed-settings__hint">{{ t('admin.v2.feedSettings.hintWeightEngagement') }}</span>
         </el-form-item>
 
-        <el-form-item label="关注权重">
+        <el-form-item :label="t('admin.v2.feedSettings.labelWeightFollow')">
           <el-input-number v-model="weightFollow" :min="0" :max="100" disabled />
-          <span class="v2-feed-settings__hint">关注关系对排序的影响（0~100，待后端权重契约）</span>
+          <span class="v2-feed-settings__hint">{{ t('admin.v2.feedSettings.hintWeightFollow') }}</span>
         </el-form-item>
 
-        <el-form-item label="新内容加权">
+        <el-form-item :label="t('admin.v2.feedSettings.labelWeightFresh')">
           <el-input-number v-model="weightFresh" :min="0" :max="100" disabled />
-          <span class="v2-feed-settings__hint">24 小时内新内容的额外曝光加权（0~100，待后端权重契约）</span>
+          <span class="v2-feed-settings__hint">{{ t('admin.v2.feedSettings.hintWeightFresh') }}</span>
         </el-form-item>
 
-        <el-form-item label="变更理由">
+        <el-form-item :label="t('admin.v2.feedSettings.reasonLabel')">
           <el-input v-model="reason" type="textarea" :rows="2" maxlength="200"
-                    placeholder="必填，2~200 字，进 forum_setting 行内审计" />
+                    :placeholder="t('admin.v2.feedSettings.reasonPlaceholder')" />
         </el-form-item>
 
         <el-form-item>
           <el-button type="primary" :disabled="loading || saving || !dirty" @click="save">
-            {{ saving ? '保存中…' : '保存推荐模式' }}
+            {{ saving ? t('admin.v2.feedSettings.saving') : t('admin.v2.feedSettings.save') }}
           </el-button>
         </el-form-item>
       </el-form>
@@ -82,9 +82,12 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { getForumSettings, updateForumSettings } from '../../api/admin'
 import type { AdminForumSettings } from '../../api/admin'
 import { describeActionFailure } from '../shared/errors'
+
+const { t } = useI18n()
 
 const MODE_KEY = 'feed.recommendMode'
 
@@ -122,7 +125,7 @@ async function load(): Promise<void> {
 async function save(): Promise<void> {
   const text = reason.value.trim()
   if (text.length < 2) {
-    ElMessage.warning('变更理由为必填项（2~200 字）')
+    ElMessage.warning(t('admin.v2.feedSettings.reasonRequired'))
     return
   }
   if (!dirty.value) return
@@ -136,7 +139,7 @@ async function save(): Promise<void> {
     values.value = saved.values
     version.value = saved.version
     reason.value = ''
-    ElMessage.success(`推荐模式已保存（版本 ${saved.version}），60s 内全实例收敛`)
+    ElMessage.success(t('admin.v2.feedSettings.saved', { version: saved.version }))
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
   } finally {

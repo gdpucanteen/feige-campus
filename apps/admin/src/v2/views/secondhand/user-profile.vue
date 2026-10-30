@@ -208,16 +208,30 @@ const ratingText = computed(() => {
  * （与 shared/format 同口径），不替服务端编它写不出的说法。
  */
 const LISTING_STATE_TEXT: Record<string, string> = {
-  DRAFT: '草稿', REVIEWING: '待审核', ON_SALE: '在售', LOCKED: '交易中',
-  SOLD: '已售出', REMOVED: '已下架', REJECTED: '已驳回',
+  DRAFT: 'admin.v2.secondhandProfile.stateDraft',
+  REVIEWING: 'admin.v2.secondhandReview.stateReviewing',
+  ON_SALE: 'admin.v2.secondhandReview.stateOnSale',
+  LOCKED: 'admin.v2.secondhandReview.stateLocked',
+  SOLD: 'admin.v2.secondhandReview.stateSold',
+  REMOVED: 'admin.v2.secondhandReview.stateRemoved',
+  REJECTED: 'admin.v2.secondhandReview.stateRejected',
 }
-const ORDER_ROLE_TEXT: Record<string, string> = { BUYER: '买家', SELLER: '卖家' }
-const ERRAND_ROLE_TEXT: Record<string, string> = { PUBLISHER: '发布人', RIDER: '骑手' }
-const READ_STATUS_TEXT: Record<string, string> = { SENT: '已发送', READ: '已读' }
+const ORDER_ROLE_TEXT: Record<string, string> = {
+  BUYER: 'admin.v2.secondhandProfile.roleBuyer',
+  SELLER: 'admin.v2.secondhandProfile.roleSeller',
+}
+const ERRAND_ROLE_TEXT: Record<string, string> = {
+  PUBLISHER: 'admin.v2.secondhandProfile.rolePublisher',
+  RIDER: 'admin.v2.secondhandProfile.roleRider',
+}
+const READ_STATUS_TEXT: Record<string, string> = {
+  SENT: 'admin.v2.secondhandProfile.readSent',
+  READ: 'admin.v2.secondhandProfile.readRead',
+}
 
 function mapText(map: Record<string, string>, value?: string): string {
   if (!value) return '—'
-  return map[value] ?? value
+  return map[value] ? t(map[value]) : value
 }
 
 function errorTextOf(cause: unknown, fallback: string): string {

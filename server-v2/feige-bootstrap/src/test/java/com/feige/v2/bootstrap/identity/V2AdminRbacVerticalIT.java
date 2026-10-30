@@ -112,7 +112,7 @@ class V2AdminRbacVerticalIT {
         var outbox = new OutboxRepositoryJooq(dsl, new JacksonEventCodec(cipher), 5);
         var appender = new OutboxAppenders.Appender(outbox, new JacksonEventCodec(cipher), time);
 
-        seedSchool(dsl);
+        seedSchool(dsl, cipher);
 
         var accounts = new JooqAccountRepository(dsl, cipher);
         var ports = new IdentityConfiguration.PortBundle(
@@ -120,7 +120,7 @@ class V2AdminRbacVerticalIT {
                 new JooqCredentialRepository(dsl, cipher, new HmacIndexer("0123456789abcdef0123456789abcdef".getBytes())),
                 new JooqDeviceSessionRepository(dsl),
                 new JooqStudentVerificationRepository(dsl, cipher),
-                new JooqSchoolRepository(dsl),
+                new JooqSchoolRepository(dsl, cipher),
                 new JooqSchoolAccessPolicyRepository(dsl),
                 new JooqTenantMembershipRepository(dsl),
                 bcrypt, bcrypt, jwt, jwt,
@@ -152,8 +152,8 @@ class V2AdminRbacVerticalIT {
         holderId = memberRegistration.accountId();
     }
 
-    private void seedSchool(org.jooq.DSLContext dsl) {
-        new JooqSchoolRepository(dsl).insert(
+    private void seedSchool(org.jooq.DSLContext dsl, AesGcmCipher cipher) {
+        new JooqSchoolRepository(dsl, cipher).insert(
                 com.feige.v2.identity.domain.School.open(SCHOOL, PublicId.random(), "RBAC 示范大学",
                         null, Instant.now()));
         new JooqSchoolAccessPolicyRepository(dsl).insert(

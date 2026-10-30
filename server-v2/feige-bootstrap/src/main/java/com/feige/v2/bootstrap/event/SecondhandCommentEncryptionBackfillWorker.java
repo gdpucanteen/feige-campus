@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
  * <p>迁移无法在 SQL 里完成这件事（密钥与 AAD 只在应用侧），所以这必须是常驻作业而不是一次性脚本。
  */
 @Component
-public class SecondhandCommentEncryptionBackfillWorker {
+public final class SecondhandCommentEncryptionBackfillWorker {
 
     private static final Logger log = LoggerFactory.getLogger(SecondhandCommentEncryptionBackfillWorker.class);
 

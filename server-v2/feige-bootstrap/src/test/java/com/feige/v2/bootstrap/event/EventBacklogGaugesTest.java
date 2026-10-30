@@ -23,6 +23,8 @@ class EventBacklogGaugesTest {
         private long inbox;
         private Map<String, Long> dead = Map.of();
         private Map<String, Long> jobs = Map.of();
+        private Map<String, Long> compensation = Map.of();
+        private Map<String, Long> callbacks = Map.of();
         private boolean failNext;
 
         @Override public Map<String, Long> outboxPendingByEventType() {
@@ -33,6 +35,8 @@ class EventBacklogGaugesTest {
         @Override public long inboxUnprocessed() { return inbox; }
         @Override public Map<String, Long> deadLetterOpenByEventType() { return dead; }
         @Override public Map<String, Long> durableJobsByTypeAndState() { return jobs; }
+        @Override public Map<String, Long> compensationCasesOpenByKind() { return compensation; }
+        @Override public Map<String, Long> paymentCallbacksUnresolvedByChannel() { return callbacks; }
     }
 
     private FakeProbe probe;
@@ -44,6 +48,31 @@ class EventBacklogGaugesTest {
         probe = new FakeProbe();
         registry = new SimpleMeterRegistry();
         gauges = new EventBacklogGauges(probe, registry);
+    }
+
+    @Test
+    @DisplayName("资金积压 Gauge：补偿工单未关闭数/回调未决数按标签呈现，清空后归零")
+    void moneyGaugesTrackProbeAndResetToZero() {
+        probe.compensation = Map.of("LEDGER_IMBALANCE", 2L);
+        probe.callbacks = Map.of("WECHAT", 3L);
+
+        gauges.refresh();
+
+        assertThat(registry.get("feige_v2_compensation_case_open")
+                .tag("kind", "LEDGER_IMBALANCE").gauge().value()).isEqualTo(2d);
+        assertThat(registry.get("feige_v2_payment_callback_unresolved_count")
+                .tag("channel", "WECHAT").gauge().value()).isEqualTo(3d);
+
+        probe.compensation = Map.of();
+        probe.callbacks = Map.of();
+        gauges.refresh();
+
+        assertThat(registry.get("feige_v2_compensation_case_open")
+                .tag("kind", "LEDGER_IMBALANCE").gauge().value())
+                .as("队列清空后必须回 0，否则告警永远响")
+                .isZero();
+        assertThat(registry.get("feige_v2_payment_callback_unresolved_count")
+                .tag("channel", "WECHAT").gauge().value()).isZero();
     }
 
     @Test

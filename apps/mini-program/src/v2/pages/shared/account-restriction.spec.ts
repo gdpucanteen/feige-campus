@@ -101,6 +101,17 @@ describe('applyRestrictionFromServer / getAccountRestriction', () => {
     m.applyRestrictionFromServer(undefined as unknown as null)
     expect(m.getAccountRestriction().kind).toBe('NONE')
   })
+
+  it('applyRestrictionFromProfile：/me 的 mutedUntil 在未来 → MUTED；缺席/过期 → NONE', async () => {
+    const m = await freshModule()
+    const future = new Date(Date.now() + 3_600_000).toISOString()
+    m.applyRestrictionFromProfile({ mutedUntil: future })
+    expect(m.getAccountRestriction()).toEqual({ kind: 'MUTED', muteExpiresAt: future })
+    m.applyRestrictionFromProfile({ mutedUntil: new Date(Date.now() - 60_000).toISOString() })
+    expect(m.getAccountRestriction().kind).toBe('NONE')
+    m.applyRestrictionFromProfile({})
+    expect(m.getAccountRestriction().kind).toBe('NONE')
+  })
 })
 
 describe('assertWriteAllowed（写操作守卫）', () => {

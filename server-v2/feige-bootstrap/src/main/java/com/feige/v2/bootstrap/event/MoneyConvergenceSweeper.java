@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
  * 关单扫描直接按 {@code expires_at <= now} 取集，关单本身先查渠道再关，不会误关已付款订单。
  */
 @Component
-public class MoneyConvergenceSweeper {
+public final class MoneyConvergenceSweeper {
 
     private static final Logger log = LoggerFactory.getLogger(MoneyConvergenceSweeper.class);
 

@@ -17,6 +17,8 @@ type ActivityRow = Schemas['Activity']
 const mockAdminApi = {
   listActivities: vi.fn(),
   createActivity: vi.fn(),
+  listAdminActivitySignups: vi.fn(),
+  checkInActivitySignup: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -45,6 +47,16 @@ async function mountPage() {
 beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listActivities.mockResolvedValue({ items: [activity()], nextCursor: null, hasMore: false })
+  mockAdminApi.listAdminActivitySignups.mockResolvedValue({
+    items: [
+      { id: 'sg-1', activityId: ACTIVITY_ID, accountId: 'acc-1', state: 'SIGNED_UP',
+        createdAt: '2026-10-01T09:00:00Z', updatedAt: '2026-10-01T09:00:00Z' },
+      { id: 'sg-2', activityId: ACTIVITY_ID, accountId: 'acc-2', state: 'CANCELLED',
+        createdAt: '2026-10-01T09:10:00Z', updatedAt: '2026-10-01T09:20:00Z' },
+    ],
+    nextCursor: null,
+    hasMore: false,
+  })
 })
 
 describe('活动管理（V2）', () => {
@@ -63,6 +75,32 @@ describe('活动管理（V2）', () => {
     expect(mockAdminApi.listActivities).toHaveBeenLastCalledWith(
       expect.objectContaining({ state: 'CLOSED' }),
     )
+    wrapper.unmount()
+  })
+
+  it('报名名单：按活动打开抽屉；只有 SIGNED_UP 行给签到，签到后重拉名单', async () => {
+    mockAdminApi.checkInActivitySignup.mockResolvedValue({
+      id: 'sg-1', activityId: ACTIVITY_ID, accountId: 'acc-1', state: 'CHECKED_IN',
+      checkedInAt: '2026-10-20T02:05:00Z',
+      createdAt: '2026-10-01T09:00:00Z', updatedAt: '2026-10-20T02:05:00Z',
+    })
+    const wrapper = await mountPage()
+    wrapper.vm.openSignups(activity())
+    await flushPromises()
+
+    expect(mockAdminApi.listAdminActivitySignups)
+      .toHaveBeenCalledWith(ACTIVITY_ID, { cursor: undefined, limit: 20 })
+    expect(wrapper.vm.signupDrawerVisible).toBe(true)
+    expect(wrapper.vm.signups.rows.value).toHaveLength(2)
+    expect(wrapper.vm.signupStateText('SIGNED_UP')).toBe('已报名')
+    expect(wrapper.vm.signupStateText('CANCELLED')).toBe('已取消')
+
+    mockAdminApi.listAdminActivitySignups.mockClear()
+    await wrapper.vm.checkIn(wrapper.vm.signups.rows.value[0])
+    await flushPromises()
+    expect(mockAdminApi.checkInActivitySignup).toHaveBeenCalledWith('sg-1')
+    expect(mockElMessage.success).toHaveBeenCalledWith('已签到')
+    expect(mockAdminApi.listAdminActivitySignups).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

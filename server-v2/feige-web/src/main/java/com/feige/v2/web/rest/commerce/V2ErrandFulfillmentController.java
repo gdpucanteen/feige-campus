@@ -257,7 +257,7 @@ public class V2ErrandFulfillmentController {
     // ------------------------------------------------------------------ 私有
 
     /** 交接状态行出参：status/stage 值域由服务层在写入时收敛，这里只做字段映射。 */
-    private static ErrandHandoffView handoffViewOf(HandoffRow row) {
+    static ErrandHandoffView handoffViewOf(HandoffRow row) {
         return new ErrandHandoffView(row.id().uuid(), row.orderId().uuid(), row.fromRider().uuid(),
                 row.toRider().uuid(), row.stage(),
                 row.evidenceMediaId() == null ? null : row.evidenceMediaId().uuid(),

@@ -686,7 +686,8 @@ public class V2AdminReadController {
     private static QueuesView toQueueView(AdminReadGateway.QueuesOverview queues) {
         return new QueuesView(queues.pendingContentCount(), queues.overdueContentCount(),
                 queues.pendingReportCount(), queues.pendingVerificationCount(),
-                queues.pendingSecondhandReviewCount(), queues.openFeedbackCount());
+                queues.pendingSecondhandReviewCount(), queues.openFeedbackCount(),
+                queues.openRescueTaskCount());
     }
 
     /**
@@ -699,12 +700,12 @@ public class V2AdminReadController {
     }
 
     /**
-     * 六个待办队列的存量计数（存量口径不看时间窗）。
+     * 七个待办队列的存量计数（存量口径不看时间窗）。
      * pendingContentCount 与 overdueContentCount 是包含关系（超时 ⊆ 待审核）。
      */
     public record QueuesView(long pendingContentCount, long overdueContentCount, long pendingReportCount,
                              long pendingVerificationCount, long pendingSecondhandReviewCount,
-                             long openFeedbackCount) {
+                             long openFeedbackCount, long openRescueTaskCount) {
     }
 
     /** 按天序列点（UTC 日界）；没发生事实的日期由前端补零。运营报表扩展格均为 0（无事实即 0，不下发 null）。 */

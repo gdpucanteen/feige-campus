@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.DurableJobRepository;
 
@@ -54,6 +55,11 @@ public final class DurableJobRunner {
     private final TimeProvider time;
     private final Duration lease;
     private final Duration backoff;
+    private V2Metrics metrics = V2Metrics.noop();
+
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
 
     public DurableJobRunner(DurableJobRepository jobs, TimeProvider time, Duration lease, Duration backoff) {
         this.jobs = Objects.requireNonNull(jobs, "jobs");
@@ -73,6 +79,7 @@ public final class DurableJobRunner {
         int lost = 0;
         for (DurableJob job : claimed) {
             long heldVersion = job.version();
+            Instant startedAt = time.now();
             try {
                 Progress progress = handler.run(job);
                 if (progress.finished()) {
@@ -93,6 +100,7 @@ public final class DurableJobRunner {
                     retrying++;
                 }
             }
+            metrics.durableJobDuration(job.jobType(), Duration.between(startedAt, time.now()));
             if (!jobs.update(job, heldVersion)) {
                 lost++;
             }

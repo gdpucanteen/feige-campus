@@ -34,7 +34,12 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
     public static final String ATTR_CUSTOM_ROLE = "v2.admin.custom-role-passed";
 
     /** 一条注册规则：方法为 null 表示不限方法（同键读写）；pattern 是 Ant 风格。 */
-    private record Rule(String method, String pattern, String permissionKey) {
+    private record Rule(String method, String pattern, String permissionKey, String altPermissionKey) {
+
+        /** 单键规则（绝大多数）：任一键之外的场景才用四参构造。 */
+        Rule(String method, String pattern, String permissionKey) {
+            this(method, pattern, permissionKey, null);
+        }
     }
 
     private static final List<Rule> RULES = List.of(
@@ -114,7 +119,9 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/funds/**", "finance.ledger"),
 
             // ---- 小程序运营（drafts/revisions 是装修面，发布面单列）
-            new Rule("GET", "/api/v2/admin/pages", "miniapp.pages"),
+            // 页面列表是发布与装修共用的读入口：只认 miniapp.pages 会把"只会装修"的自定义角色
+            // 挡在编辑器外（列表 403，编辑器打不开）——任一键即可读，写与详情仍走 miniapp.editor。
+            new Rule("GET", "/api/v2/admin/pages", "miniapp.pages", "miniapp.editor"),
             new Rule(null, "/api/v2/admin/pages/**", "miniapp.editor"),
             new Rule(null, "/api/v2/admin/announcements**", "miniapp.announcements"),
             new Rule(null, "/api/v2/admin/activities**", "miniapp.activities"),
@@ -190,11 +197,16 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
         }
         ActiveTenant actor = V2Requests.tenant(request);
         var effective = permissions.effectivePermissions(actor);
-        if (!effective.keys().contains(matched.permissionKey())) {
+        boolean permitted = effective.keys().contains(matched.permissionKey())
+                || (matched.altPermissionKey() != null && effective.keys().contains(matched.altPermissionKey()));
+        if (!permitted) {
             // 拒绝必留痕：合法用户点错是噪音，但"持管理会话反复撞无权接口"是账号被盗最直接的信号，
             // 没有这条 DENY 行，入侵排查只能靠访问日志倒推。
             // 审计记的是规范化后的路径——排查者要看到的是"他其实在撞哪条规则"，不是编码噪声。
-            deny(request, actor, scope.path(), "缺少权限: " + matched.permissionKey());
+            String required = matched.altPermissionKey() == null
+                    ? matched.permissionKey()
+                    : matched.permissionKey() + " 或 " + matched.altPermissionKey();
+            deny(request, actor, scope.path(), "缺少权限: " + required);
         }
         if ("CUSTOM".equals(effective.source())) {
             request.setAttribute(ATTR_CUSTOM_ROLE, Boolean.TRUE);
@@ -386,12 +398,17 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
 
     /** 供测试与启动期自检使用：规则表 + 键目录的可见性。 */
     static List<String> registeredRules() {
-        return RULES.stream().map(rule -> rule.method() + " " + rule.pattern() + " -> " + rule.permissionKey())
+        return RULES.stream()
+                .map(rule -> rule.method() + " " + rule.pattern() + " -> " + rule.permissionKey()
+                        + (rule.altPermissionKey() == null ? "" : " | " + rule.altPermissionKey()))
                 .toList();
     }
 
     static java.util.Set<String> registeredKeys() {
-        return RULES.stream().map(Rule::permissionKey).collect(java.util.stream.Collectors.toSet());
+        return RULES.stream()
+                .flatMap(rule -> java.util.stream.Stream.of(rule.permissionKey(), rule.altPermissionKey()))
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
     }
 
     /** 包级可见供守恒/覆盖测试复用同一套匹配语义（生产路径只经 {@link #preHandle}）。 */

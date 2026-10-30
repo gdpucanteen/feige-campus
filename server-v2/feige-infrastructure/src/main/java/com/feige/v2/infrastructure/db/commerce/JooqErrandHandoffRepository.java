@@ -160,6 +160,17 @@ public final class JooqErrandHandoffRepository implements ErrandHandoffRepositor
     }
 
     @Override
+    public java.util.List<HandoffRow> findIncoming(long tenantId, PublicId toRider) {
+        return dsl.select(COLUMNS)
+                .from(HANDOFFS)
+                .where(TENANT_ID.eq(tenantId)
+                        .and(TO_RIDER.eq(UuidBytes.toBytes(toRider.uuid())))
+                        .and(STATUS.eq(HandoffStatus.OFFERED.name())))
+                .orderBy(CREATED_AT.asc(), ID.asc())
+                .fetch(this::map);
+    }
+
+    @Override
     public CursorPage<HandoffRow> page(long tenantId, HandoffStatus status, String cursor, int limit) {
         Condition predicate = TENANT_ID.eq(tenantId);
         if (status != null) {

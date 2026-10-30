@@ -15,6 +15,7 @@ import com.feige.v2.infrastructure.db.DuplicateKeys;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.social.port.IdempotentCommandRepository;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -53,6 +54,11 @@ public final class JooqSocialIdempotentCommandRepository implements IdempotentCo
     private final AesGcmCipher cipher;
     private final com.feige.v2.kernel.time.TimeProvider time;
     private final java.time.Duration retention;
+    private V2Metrics metrics = V2Metrics.noop();
+
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
 
     public JooqSocialIdempotentCommandRepository(DSLContext dsl, AesGcmCipher cipher,
                                                  com.feige.v2.kernel.time.TimeProvider time,
@@ -99,7 +105,11 @@ public final class JooqSocialIdempotentCommandRepository implements IdempotentCo
             // 同键不同体：操作者或动作不一致，不能把它误判成重放。
             throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键已被不同请求占用（操作者/动作不一致）: " + key);
         }
-        return row.get(SNAPSHOT) == null ? State.IN_FLIGHT : State.REPLAY;
+        if (row.get(SNAPSHOT) == null) {
+            return State.IN_FLIGHT;
+        }
+        metrics.idempotentReplay("social");
+        return State.REPLAY;
     }
 
     @Override

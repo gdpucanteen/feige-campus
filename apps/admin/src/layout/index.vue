@@ -95,7 +95,7 @@
           >
             <button
               class="school-switcher__trigger"
-              :title="`当前校区：${currentSchoolLabel}`"
+              :title="t('admin.v2.layout.currentCampusTooltip', { label: currentSchoolLabel })"
             >
               <el-icon size="16"><Switch /></el-icon>
               <span class="school-switcher__label">{{ currentSchoolLabel }}</span>
@@ -105,7 +105,7 @@
                 <el-dropdown-item
                   v-if="schoolListLoading"
                   disabled
-                >校区列表加载中…</el-dropdown-item>
+                >{{ t('admin.v2.layout.campusListLoading') }}</el-dropdown-item>
                 <el-dropdown-item
                   v-for="campus in schoolCampuses"
                   :key="campus.tenantId"
@@ -113,7 +113,7 @@
                   :disabled="campus.status === 'DISABLED'"
                 >
                   <span :class="{ 'school-switcher__current': isCurrentCampus(campus) }">
-                    {{ campus.name }}（{{ campus.tenantId }}）{{ isCurrentCampus(campus) ? '（当前）' : '' }}
+                    {{ campus.name }}（{{ campus.tenantId }}）{{ isCurrentCampus(campus) ? t('admin.v2.layout.currentBadge') : '' }}
                   </span>
                 </el-dropdown-item>
               </el-dropdown-menu>
@@ -322,7 +322,7 @@ const schoolCampuses = ref<CampusRecord[]>([])
 const switchingSchool = ref(false)
 
 const currentSchoolLabel = computed(() =>
-  currentTenantName.value || (currentTenantId.value !== '' ? `校区 ${currentTenantId.value}` : '选择校区'))
+  currentTenantName.value || (currentTenantId.value !== '' ? t('admin.v2.layout.campusFallback', { id: currentTenantId.value }) : t('admin.v2.layout.selectCampus')))
 const schoolSwitcherVisible = computed(() => schoolSwitcherAvailable.value && currentTenantId.value !== '')
 
 function isCurrentCampus(campus: CampusRecord): boolean {
@@ -349,9 +349,9 @@ async function onSchoolSwitchCommand(command: string | number | object): Promise
   if (switchingSchool.value || targetTenantId === '' || targetTenantId === currentTenantId.value) return
   try {
     await ElMessageBox.confirm(
-      `切换到校区 ${targetTenantId}？切换后将重新签发登录态。`,
-      '切换校区',
-      { type: 'warning', confirmButtonText: '确认切换', cancelButtonText: '取消' },
+      t('admin.v2.layout.switchConfirm', { id: targetTenantId }),
+      t('admin.v2.layout.switchTitle'),
+      { type: 'warning', confirmButtonText: t('admin.v2.layout.switchConfirmBtn'), cancelButtonText: t('admin.v2.layout.cancel') },
     )
   } catch {
     return // 用户取消
@@ -373,9 +373,9 @@ async function onSchoolSwitchCommand(command: string | number | object): Promise
 
 const themeToggleTitle = computed(() => {
   const pref = appStore.themePreference
-  if (pref === 'dark') return '当前暗色 → 切亮色'
-  if (pref === 'light') return '当前亮色 → 切暗色'
-  return '当前跟随系统 → 切暗色'
+  if (pref === 'dark') return t('admin.v2.layout.themeToLight')
+  if (pref === 'light') return t('admin.v2.layout.themeToDark')
+  return t('admin.v2.layout.themeFollowToDark')
 })
 
 const handleCommand = (cmd: string) => {
@@ -394,7 +394,7 @@ const signOut = async () => {
     await logout({ scope: 'CURRENT_SESSION' })
     ElMessage.success(t('admin.loggedOut'))
   } catch (cause) {
-    ElMessage.warning(`撤销会话未完成，本地令牌已清除：${describeActionFailure(cause)}`)
+    ElMessage.warning(t('admin.v2.layout.logoutWarning', { reason: describeActionFailure(cause) }))
   } finally {
     v2Tokens.clear()
     // 权限键缓存同令牌一起清：残留会让下一个登录账号看到上一账号的菜单。

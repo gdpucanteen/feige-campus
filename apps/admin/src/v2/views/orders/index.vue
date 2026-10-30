@@ -16,8 +16,8 @@
           </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
           <el-button :disabled="list.busy.value || list.rows.value.length === 0" @click="onExportCsv">{{ t('admin.v2.orders.exportCsv') }}</el-button>
-          <el-button type="primary" :loading="excel.busy.value" @click="excel.start('ORDERS')">导出 Excel（全量）</el-button>
-          <el-button plain @click="openExportDrawer">导出记录</el-button>
+          <el-button type="primary" :loading="excel.busy.value" @click="excel.start('ORDERS')">{{ t('admin.v2.orders.exportExcelFull') }}</el-button>
+          <el-button plain @click="openExportDrawer">{{ t('admin.v2.orders.exportRecords') }}</el-button>
         </div>
       </template>
 
@@ -74,6 +74,13 @@
                 :disabled="list.busy.value || asRow(row).bizType !== 'SECONDHAND'"
                 @click="openConversation(asRow(row))"
               >{{ t('admin.v2.orders.viewConversation') }}</el-button>
+              <!-- 风险误判申诉（V4 6.4）：一单一申诉，已有 409；理由进审计，不改写风险等级 -->
+              <el-button
+                size="small"
+                plain
+                :disabled="list.busy.value || asRow(row).bizType !== 'ERRAND'"
+                @click="openAppeal(asRow(row))"
+              >{{ t('admin.v2.orders.fileRiskAppeal') }}</el-button>
               <el-button
                 v-for="action in actions"
                 :key="action"
@@ -92,27 +99,27 @@
       </template>
     </el-card>
 
-    <el-drawer v-model="exportDrawerVisible" title="导出记录" size="480px">
+    <el-drawer v-model="exportDrawerVisible" :title="t('admin.v2.orders.exportRecords')" size="480px">
       <el-table v-if="exportDrawerVisible" :data="excel.records.value" size="small">
-        <el-table-column label="资源" prop="resource" width="90" />
-        <el-table-column label="格式" width="70">
+        <el-table-column :label="t('admin.v2.exportDrawer.resource')" prop="resource" width="90" />
+        <el-table-column :label="t('admin.v2.exportDrawer.format')" width="70">
           <template #default="{ row }">{{ row.format }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column :label="t('admin.v2.exportDrawer.state')" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="row.state === 'SUCCEEDED' ? 'success' : row.state === 'FAILED' ? 'danger' : 'info'">
               {{ row.state }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="行数" prop="rowCount" width="70" />
-        <el-table-column label="操作" width="80">
+        <el-table-column :label="t('admin.v2.exportDrawer.rowCount')" prop="rowCount" width="70" />
+        <el-table-column :label="t('admin.v2.exportDrawer.action')" width="80">
           <template #default="{ row }">
-            <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">下载</el-button>
+            <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">{{ t('admin.v2.orders.download') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="excel.records.value.length === 0" description="暂无导出记录" :image-size="60" />
+      <el-empty v-if="excel.records.value.length === 0" :description="t('admin.v2.exportDrawer.empty')" :image-size="60" />
     </el-drawer>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
@@ -199,6 +206,20 @@
         <el-button :disabled="conversationLoading" @click="conversationVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 登记风险误判申诉（V4 6.4）：只记录申诉结论、不改写风险等级；一单一申诉 -->
+    <el-dialog v-model="appealVisible" :title="t('admin.v2.orders.fileRiskAppeal')" width="520px" append-to-body>
+      <p class="v2-orders__dialog-fact">{{ t('admin.v2.orders.riskAppealTarget', { orderId: appealRow?.orderId ?? '' }) }}</p>
+      <el-input v-model="appealReason" type="textarea" :rows="3" maxlength="500" show-word-limit
+                :placeholder="t('admin.v2.orders.riskAppealReasonPlaceholder')" />
+      <p v-if="appealError" class="v2-orders__phase--error">{{ appealError }}</p>
+      <template #footer>
+        <el-button :disabled="appealSubmitting" @click="appealVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="appealSubmitting" @click="submitAppeal">
+          {{ t('admin.v2.contentReview.confirmAction') }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -220,7 +241,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { actOnOrder, listAdminOrders, listOrderConversation, type AdminOrderConversationView } from '../../api/admin'
+import { actOnOrder, listAdminOrders, listOrderConversation, fileErrandRiskAppeal, type AdminOrderConversationView } from '../../api/admin'
 import { capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
 import {
   ORDER_BIZ_TYPE_DOMAIN,
@@ -591,6 +612,42 @@ function conversationSenderLabel(senderId: string | undefined): string {
   return t('admin.v2.orders.conversationSeller')
 }
 
+// ── 登记风险误判申诉（V4 6.4）：一单一申诉；只记录结论，不改写风险等级 ──
+const appealVisible = ref(false)
+const appealRow = ref<OrderRow | null>(null)
+const appealReason = ref('')
+const appealSubmitting = ref(false)
+const appealError = ref('')
+
+function openAppeal(row: OrderRow): void {
+  if (row.bizType !== 'ERRAND') return
+  appealRow.value = row
+  appealReason.value = ''
+  appealError.value = ''
+  appealVisible.value = true
+}
+
+async function submitAppeal(): Promise<void> {
+  const row = appealRow.value
+  if (!row || appealSubmitting.value) return
+  const reason = appealReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) {
+    appealError.value = t('admin.v2.orders.riskAppealReasonInvalid')
+    return
+  }
+  appealSubmitting.value = true
+  appealError.value = ''
+  try {
+    await fileErrandRiskAppeal(row.orderId, { reason })
+    appealVisible.value = false
+    ElMessage.success(t('admin.v2.orders.riskAppealSubmitted'))
+  } catch (cause) {
+    appealError.value = describeActionFailure(cause)
+  } finally {
+    appealSubmitting.value = false
+  }
+}
+
 defineExpose({
   list,
   bizTypeFilter,
@@ -626,6 +683,13 @@ defineExpose({
   openConversation,
   loadConversation,
   conversationSenderLabel,
+  appealVisible,
+  appealRow,
+  appealReason,
+  appealSubmitting,
+  appealError,
+  openAppeal,
+  submitAppeal,
 })
 
 onMounted(() => {

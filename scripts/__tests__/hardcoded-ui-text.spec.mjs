@@ -116,6 +116,47 @@ const gone = findRegressions({
 }, { perFile: { 'a.vue': { ui: 2, other: 1 } }, total: { ui: 2, other: 1 } }, ['c.vue'])
 if (!gone.some((g) => g.includes('已不在扫描范围'))) failures.push('棘轮失效：文件移出扫描范围未被抓到')
 
+// ── 嵌套 slot 不截断（2026-10-30 修：旧正则停在第一个嵌套 </template>）──
+const nested = `<template>
+  <div class="page">
+    <template #header>
+      <span>{{ title }}</span>
+    </template>
+    <el-table-column label="行数" />
+    <el-empty description="暂无导出记录" />
+  </div>
+</template>
+
+<script setup lang="ts">
+const message = '脚本层文案'
+</script>`
+const nestedScan = scanSource(nested, 'nested.vue')
+const nestedUi = nestedScan.ui.map((h) => h.text)
+if (!nestedUi.includes('行数')) failures.push('嵌套 slot 之后的模板属性文案必须被扫到（旧实现会截断）')
+if (!nestedUi.includes('暂无导出记录')) failures.push('嵌套 slot 之后的模板文本必须被扫到')
+if (!nestedUi.includes('脚本层文案')) failures.push('脚本块不受 template 嵌套影响')
+const rowHit = nestedScan.ui.find((h) => h.text === '行数')
+if (!rowHit || rowHit.line !== 6) failures.push(`嵌套块后的行号应仍为 6，实得 ${rowHit?.line}`)
+
+// ── 显式豁免（bug4-ignore）──────────────────────────────────
+const ignoredSource = `
+<template>
+  <div>
+    <span>正常文案</span>
+    <span>数据样例</span> <!-- bug4-ignore: JSON 载荷样例 -->
+    <span>无理由不豁免</span> <!-- bug4-ignore: -->
+  </div>
+</template>
+<script setup lang="ts">
+const payload = '{"name":"脚本样例"}'
+const kept = '没有豁免的文案'
+</script>`
+const ignoredScan = scanSource(ignoredSource, 'ignored.vue')
+const ignoredUi = ignoredScan.ui.map((h) => h.text)
+if (ignoredUi.includes('数据样例')) failures.push('带理由的 bug4-ignore 行必须被跳过')
+if (!ignoredUi.includes('无理由不豁免')) failures.push('bug4-ignore 缺理由时不得豁免（否则等于永久白名单）')
+if (!ignoredUi.includes('没有豁免的文案')) failures.push('豁免只作用于标了记的行，不得整文件生效')
+
 // ── 结果 ──────────────────────────────────────────────────
 console.log(`mixed.vue：ui=${ui.length} other=${other.length}`)
 if (ui.length !== 27) failures.push(`ui 计数应为 27，实得 ${ui.length}（增删 fixture 时同步改这里）`)

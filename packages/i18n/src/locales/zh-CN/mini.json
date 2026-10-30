@@ -133,8 +133,7 @@
       "deleteContent": "删除后不可恢复，确定删除这条内容吗？",
       "deleted": "已删除",
       "deleteFailed": "删除失败",
-      "loadFailed": "内容加载失败"
-    ,
+      "loadFailed": "内容加载失败",
       "reportDetailPlaceholder": "补充说明（可选，最多 500 字）",
       "reportCooldownHint": "举报已提交，平台核实中，无需重复提交"
     },
@@ -392,7 +391,10 @@
         "REVOKED": "认证已撤销"
       },
       "muteRemaining": "剩余时间：{remaining}",
-      "mutedForever": "永久禁言中"
+      "mutedForever": "永久禁言中",
+      "accountIdLabel": "账号 ID（中转交接用）",
+      "accountIdCopy": "复制",
+      "accountIdCopied": "账号 ID 已复制"
     },
     "errandOrder": {
       "riderOnboarding": "去入驻",
@@ -410,7 +412,23 @@
       "expectedDeliveryPrefix": "要求送达：",
       "emptyPublisher": "暂无我发布的跑腿订单",
       "emptyRider": "暂无我接的跑腿订单",
-      "riderGateBlocked": "骑手资格未通过，请先完成入驻或资质提交"
+      "riderGateBlocked": "骑手资格未通过，请先完成入驻或资质提交",
+      "handoffIncomingTitle": "待承接的中转交接",
+      "handoffIncomingLine": "订单 {order} · 来自骑手 {rider} 的转单",
+      "handoffConfirm": "确认承接",
+      "handoffAction": "中转交接",
+      "handoffOfferedTo": "已转给骑手 {rider}，等待对方确认",
+      "handoffWithdraw": "撤回交接",
+      "handoffTargetPlaceholder": "对方骑手账号 ID（36 位 UUID）",
+      "handoffOffer": "发起交接",
+      "handoffTargetInvalid": "请输入对方骑手完整的账号 ID",
+      "handoffOffered": "交接要约已发出，等待对方确认",
+      "handoffOfferFailed": "发起交接失败，请稍后重试",
+      "handoffWithdrawn": "交接已撤回",
+      "handoffWithdrawFailed": "撤回交接失败，请稍后重试",
+      "handoffConfirmed": "已承接该订单",
+      "handoffConfirmFailed": "承接失败，请稍后重试",
+      "handoffLoadFailed": "交接状态加载失败"
     },
     "riderOnboarding": {
       "sectionQualification": "骑手资格",
@@ -509,8 +527,7 @@
       "onSaleTab": "在售",
       "offSaleTab": "已下架",
       "catalogLoadFailed": "目录加载失败，已用默认选项",
-      "deletedEmptyHint": "已下架商品可在此重新上架或删除"
-    ,
+      "deletedEmptyHint": "已下架商品可在此重新上架或删除",
       "reportNotWired": "商品举报通道即将开通"
     },
     "errandPublish": {
@@ -675,7 +692,23 @@
     },
     "campus": {
       "requiresVerification": "需学生认证",
-      "staleNotice": "新版本加载失败，当前展示最近一次有效版本"
+      "staleNotice": "新版本加载失败，当前展示最近一次有效版本",
+      "signup": "报名",
+      "cancelSignup": "取消报名",
+      "signupStateSignedUp": "已报名",
+      "signupStateWaitlisted": "候补中",
+      "signupStateCheckedIn": "已签到",
+      "signupStateCancelled": "已取消",
+      "unlimitedSlots": "不限名额",
+      "signupSucceeded": "报名成功",
+      "waitlistSucceeded": "名额已满，已加入候补",
+      "cancelSignupSucceeded": "已取消报名",
+      "signupFailed": "报名失败，请稍后重试",
+      "cancelSignupFailed": "取消报名失败，请稍后重试",
+      "coursesTab": "课程",
+      "credit": "学分 {credit}",
+      "emptyCourses": "暂无课程",
+      "emptyCoursesCopy": "课程由教务导入后在这里展示，可查看评分与评课"
     },
     "dmList": {
       "title": "消息",
@@ -715,7 +748,11 @@
     "membership": {
       "noMembershipTitle": "当前无生效会员",
       "noMembershipMeta": "会员提供更高在线商品额度与权益，到期不静默删除商品。",
-      "expiryPreviewTitle": "到期影响预览"
+      "expiryPreviewTitle": "到期影响预览",
+      "creditTitle": "二手信用分",
+      "creditValue": "{score} 分",
+      "creditInsufficient": "暂无足够交易数据",
+      "creditUpdated": "更新于 {time}"
     },
     "follows": {
       "followed": "已关注"
@@ -2186,8 +2223,7 @@
       "title": "收益看板（完结单结算口径）",
       "today": "今日：{count} 单 · ¥{yuan}",
       "week": "近 7 天：{count} 单 · ¥{yuan}",
-      "month": "近 30 天：{count} 单 · ¥{yuan}"
-    ,
+      "month": "近 30 天：{count} 单 · ¥{yuan}",
       "pageTitle": "骑手收益",
       "availableBalance": "可提现余额",
       "cumulative": "累计收入",
@@ -2267,6 +2303,28 @@
       },
       "reviewNoteLabel": "驳回原因",
       "paidAt": "打款于 {time}"
+    },
+    "course": {
+      "noAverage": "暂无评分",
+      "average": "平均 {average} 分",
+      "ratingCount": "{count} 条评价",
+      "credit": "学分 {credit}",
+      "submitTitle": "写评课",
+      "commentPlaceholder": "说说这门课（可选，最多 1000 字）",
+      "submit": "提交评课",
+      "ratedHint": "你已评过这门课；改分请先删除自己的评价",
+      "ratingsTitle": "评课",
+      "maskedComment": "（该评价正文不可见）",
+      "noComment": "（无文字评价）",
+      "delete": "删除",
+      "deleteConfirm": "确定删除自己的这条评课？",
+      "submitSucceeded": "评课已提交",
+      "submitFailed": "提交失败，请稍后重试",
+      "deleteSucceeded": "评课已删除",
+      "deleteFailed": "删除失败，请稍后重试",
+      "emptyRatings": "还没有评课",
+      "needScore": "请先选择评分",
+      "loadFailed": "课程加载失败"
     }
   }
 }

@@ -214,6 +214,39 @@ class WechatSessionLoginTest {
     }
 
     @Test
+    @DisplayName("口令锁定不拦微信免密：本人仍可直登，成功证明按统一口径清零失败预算")
+    void passwordLockDoesNotBlockWechatLoginAndIsCleared() {
+        IdentityHarness harness = IdentityHarness.withLock(3, java.time.Duration.ofMinutes(15));
+        harness.seedSchool(1L);
+        var account = harness.register("13800008808", 1L);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            harness.loginWithWrongPassword("13800008808");
+        }
+        assertThat(harness.loginStateStore.findByAccount(account.accountId()).orElseThrow()
+                .isLockedAt(harness.clock.now())).as("三次错口令后必须已锁定（前置事实）").isTrue();
+        // 口令链此刻确实被锁：正确口令也只拿到锁定回执
+        assertThatThrownBy(() -> harness.login("13800008808"))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("锁定");
+
+        FakeBindings bindings = new FakeBindings();
+        harness.services.identity().setWechatLoginChannel(
+                new FakeGateway(Map.of("phone-code-locked", "13800008808")), bindings, 1L);
+        var session = harness.services.identity().wechatSession(
+                new IdentityApplicationService.WechatSessionCommand(
+                        "code-locked", "phone-code-locked", "device-wechat-11", "fp-wechat-11"),
+                harness.trace("wechat"));
+
+        assertThat(session.state()).as("免密证明独立于口令，不得被口令锁连坐").isEqualTo("LOGIN");
+        assertThat(session.login().accountId()).isEqualTo(account.accountId());
+        assertThat(harness.loginStateStore.findByAccount(account.accountId()).orElseThrow()
+                .isLockedAt(harness.clock.now()))
+                .as("成功证明与口令/改密/MFA 同口径清零，否则'已解锁'只是时钟到期").isFalse();
+        assertThat(harness.login("13800008808").accountId())
+                .as("清零后口令链必须真正恢复（预算已重置，而不是锁窗到期）").isEqualTo(account.accountId());
+    }
+
+    @Test
     @DisplayName("新客携 +86 形态建号：登录名落 11 位裸号，与 H5 手输口径一致")
     void newWechatUserIdentifierIsNormalizedToElevenDigits() {
         IdentityHarness harness = IdentityHarness.create();

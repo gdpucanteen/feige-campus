@@ -751,6 +751,26 @@ public final class ContentApplicationService {
         return outlets.detail(viewer, contentId, AccessPurpose.ADMIN_REVIEW, REVIEW_VIEW_JUSTIFICATION);
     }
 
+    /**
+     * 治理视角读取原始内容（含真实 authorId）：仅供"揭示匿名作者"的审计动作使用。
+     *
+     * <p>闸与 {@link #moderate} 相同（版主/管理员 MODERATE 权限 + 治理租户范围），但不消费
+     * 幂等键——本方法没有状态变更，PII 读取的追责由调用方落一条操作审计。
+     */
+    public GovernanceContent governanceContent(ViewerAccess viewer, PublicId contentId) {
+        Content content = load(contentId);
+        requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.MODERATE),
+                "该操作需要版主/管理员权限");
+        if (!viewer.reviewScopeAllowed(content.tenantId())) {
+            throw ErrorCode.TENANT_MISMATCH.of("目标内容不在当前治理范围内");
+        }
+        return new GovernanceContent(content.id(), content.authorId(), content.tenantId());
+    }
+
+    /** 治理视角的最小事实面：审核台揭示作者只需要内容/作者/租户三格，不外泄整条聚合。 */
+    public record GovernanceContent(PublicId contentId, PublicId authorId, long tenantId) {
+    }
+
     public ContentOperationResult moderate(CommandContext ctx, PublicId contentId, Moderation moderation,
                                            String reason) {
         return unitOfWork.inTransaction(() -> moderateInTx(ctx, contentId, moderation, reason));
@@ -980,7 +1000,11 @@ public final class ContentApplicationService {
      */
     public PolicyChange handleAccessPolicyChange(long tenantId, long previousVersion, long newVersion,
                                                  String cursor, int limit) {
-        return unitOfWork.inTransaction(() -> handleAccessPolicyChangeInTx(tenantId, previousVersion, newVersion, cursor, limit));
+        PolicyChange change = unitOfWork.inTransaction(
+                () -> handleAccessPolicyChangeInTx(tenantId, previousVersion, newVersion, cursor, limit));
+        // 提交后再失效：事务内失效会让并发读者把尚未提交的旧快照重新写回缓存。
+        access.invalidatePolicy(tenantId);
+        return change;
     }
 
     private PolicyChange handleAccessPolicyChangeInTx(long tenantId, long previousVersion, long newVersion,

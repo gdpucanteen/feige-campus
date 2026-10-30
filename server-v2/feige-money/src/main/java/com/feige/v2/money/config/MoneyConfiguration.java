@@ -111,6 +111,7 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
         ReconciliationApplicationService reconciliations = new ReconciliationApplicationService(ports.orders(),
                 ports.refunds(), ports.settlements(), ports.wallets(), ledger, ports.cases(), ports.channelBooks(),
                 ports.events(), ports.audit(), unitOfWork, ports.time(), ids);
+        reconciliations.setMetrics(metrics);
         StatementApplicationService statements = new StatementApplicationService(ports.gateway(),
                 ports.statements(), ports.orders(), ports.jobs(), ports.audit(), policy, unitOfWork, ports.time(),
                 ids);

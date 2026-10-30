@@ -19,6 +19,7 @@ const mockAdminApi = {
   listAdminContents: vi.fn(),
   moderateContent: vi.fn(),
   getAdminContent: vi.fn(),
+  revealContentAuthorIdentity: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -467,6 +468,47 @@ describe('内容审核与处置页（V2）', () => {
       path: '/v2/users',
       query: { userId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1' },
     })
+    wrapper.unmount()
+  })
+
+  it('查看真实身份走治理端点：渲染真实昵称/掩码学号/审计号；失败只提示不渲染', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.getAdminContent.mockResolvedValue({
+      id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      kind: 'POST',
+      moderationState: 'UNDER_REVIEW',
+      title: '完整标题',
+      body: '完整正文内容',
+      media: [],
+      createdAt: '2026-09-18T02:30:00Z',
+      author: { handle: '匿名用户', masked: true },
+    })
+    await wrapper.vm.openBody(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+
+    mockAdminApi.revealContentAuthorIdentity.mockResolvedValue({
+      contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      authorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+      displayName: '王小明',
+      studentNumberMasked: '2023****1234',
+      auditLogId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00aa',
+      revealedAt: '2026-10-30T00:00:00Z',
+    })
+    await wrapper.vm.revealRealIdentity()
+    await flushPromises()
+
+    expect(mockAdminApi.revealContentAuthorIdentity)
+      .toHaveBeenCalledWith('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001')
+    expect(wrapper.vm.realIdentity.displayName).toBe('王小明')
+    expect(wrapper.text()).toContain('王小明')
+    expect(wrapper.text()).toContain('2023****1234')
+    expect(wrapper.text()).toContain('0197aaaa-7bbb-7ccc-8ddd-eeeeffff00aa')
+
+    // 失败：服务端原话上屏，面板不出现伪造身份
+    mockAdminApi.revealContentAuthorIdentity.mockRejectedValue(failure('ACCESS_DENIED', '不在治理范围内'))
+    await wrapper.vm.revealRealIdentity()
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('不在治理范围内'))
     wrapper.unmount()
   })
 

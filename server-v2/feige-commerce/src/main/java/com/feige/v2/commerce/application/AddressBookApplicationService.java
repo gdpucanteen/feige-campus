@@ -42,6 +42,12 @@ public class AddressBookApplicationService {
     private final AddressBookRepository addresses;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
+    private com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = java.util.Objects.requireNonNull(metrics, "metrics");
+    }
 
     public AddressBookApplicationService(AddressBookRepository addresses, TimeProvider time, UnitOfWork unitOfWork) {
         this.addresses = Objects.requireNonNull(addresses, "addresses");
@@ -68,6 +74,9 @@ public class AddressBookApplicationService {
         Objects.requireNonNull(command, "command");
         return unitOfWork.inTransaction(() -> {
             long existing = addresses.countActive(actor.tenantId(), actor.actorId());
+            if (existing >= MAX_ENTRIES) {
+                metrics.quotaExceeded("address_book");
+            }
             Invariant.check(existing < MAX_ENTRIES, ErrorCode.QUOTA_EXCEEDED,
                     "地址簿最多保存 " + MAX_ENTRIES + " 条地址，请先删除不用的地址");
             boolean makeDefault = Boolean.TRUE.equals(command.isDefault()) || existing == 0;

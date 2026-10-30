@@ -73,6 +73,45 @@ public interface V2Metrics {
     /** 搜索请求次数（scope：content）。 */
     void search(String scope);
 
+    /** 账本分录写入（sourceType/direction 来自分录本身，不猜）。 */
+    void ledgerEntry(String sourceType, String direction);
+
+    /** 余额非负守卫拒绝次数（kind：账户类型）。 */
+    void ledgerBalanceNegative(String kind);
+
+    /** 对账差异检出（kind：差异类型）。 */
+    void reconciliationDifference(String kind);
+
+    /** 幂等重放命中（scope：money/commerce/content/social/identity）。 */
+    void idempotentReplay(String scope);
+
+    /** 业务配额拒绝（kind：业务配额种类）。 */
+    void quotaExceeded(String kind);
+
+    /** durable_job 单次执行耗时（与 job_run_history.duration_ms 同口径）。 */
+    void durableJobDuration(String jobType, Duration duration);
+
+    /** outbox 单条事件的投递尝试次数分布（含首次成功与重试后成功）。 */
+    void outboxAttempt(String queueName, int attempts);
+
+    /** 访问策略快照缓存结果（outcome：hit / miss）。 */
+    void accessPolicyCache(String outcome);
+
+    /** 外部调用耗时与结果（outcome：success / error / circuit_open）。 */
+    void externalCall(String provider, String outcome, Duration duration);
+
+    /** 外部依赖熔断器开合（provider：wechat）。 */
+    void externalCallCircuitOpen(String provider, boolean open);
+
+    /** AI 用量计费结果（outcome：CHARGED / REFUNDED）。 */
+    void aiUsageCharged(String outcome);
+
+    /** 实时投递退队（reason：no_session / session_gone / queue_full）。 */
+    void wsDeliveryDropped(String reason);
+
+    /** 跨实例中转结果（outcome：success / failure / delivered）。 */
+    void wsRelayCrossInstance(String outcome);
+
     static V2Metrics noop() {
         return new V2Metrics() {
             @Override public void contentRead(String surface) { }
@@ -100,6 +139,19 @@ public interface V2Metrics {
             @Override public void notificationSend(String type, String result) { }
             @Override public void followAction(String action, String result) { }
             @Override public void search(String scope) { }
+            @Override public void ledgerEntry(String sourceType, String direction) { }
+            @Override public void ledgerBalanceNegative(String kind) { }
+            @Override public void reconciliationDifference(String kind) { }
+            @Override public void idempotentReplay(String scope) { }
+            @Override public void quotaExceeded(String kind) { }
+            @Override public void durableJobDuration(String jobType, Duration duration) { }
+            @Override public void outboxAttempt(String queueName, int attempts) { }
+            @Override public void accessPolicyCache(String outcome) { }
+            @Override public void externalCall(String provider, String outcome, Duration duration) { }
+            @Override public void externalCallCircuitOpen(String provider, boolean open) { }
+            @Override public void aiUsageCharged(String outcome) { }
+            @Override public void wsDeliveryDropped(String reason) { }
+            @Override public void wsRelayCrossInstance(String outcome) { }
         };
     }
 }

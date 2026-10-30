@@ -37,6 +37,7 @@ import com.feige.v2.infrastructure.mediascan.UnconfiguredVirusScanAdapter;
 import com.feige.v2.infrastructure.search.UnavailableSearchAdapter;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.infrastructure.storage.UnconfiguredBlobStorageAdapter;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.application.SettlementApplicationService;
@@ -58,6 +59,7 @@ import com.feige.v2.platform.media.MediaModerationApplicationService;
 import com.feige.v2.platform.media.MediaPolicy;
 import com.feige.v2.platform.moderation.ModerationApplicationService;
 import com.feige.v2.platform.notification.NotificationApplicationService;
+import org.springframework.beans.factory.ObjectProvider;
 import com.feige.v2.platform.notification.NotificationDelivery;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.operation.AdminQueryService;
@@ -607,9 +609,12 @@ public class V2PlatformConfiguration {
                                                     DurableJobRepository jobs,
                                                     ContentAccessGateway access,
                                                     TimeProvider time,
-                                                    com.feige.v2.platform.port.MediaIdempotencyLog mediaIdempotency) {
-        return new MediaApplicationService(media, storage, virusScanner, moderationQueue, jobs, access,
-                MediaPolicy.defaults(), time, mediaIdempotency);
+                                                    com.feige.v2.platform.port.MediaIdempotencyLog mediaIdempotency,
+                                                    ObjectProvider<V2Metrics> metrics) {
+        MediaApplicationService service = new MediaApplicationService(media, storage, virusScanner, moderationQueue,
+                jobs, access, MediaPolicy.defaults(), time, mediaIdempotency);
+        service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return service;
     }
 
     /**
@@ -828,9 +833,12 @@ public class V2PlatformConfiguration {
                                               SearchApplicationService search,
                                               ContentAccessGateway access,
                                               com.feige.v2.platform.port.DomainEventPublisher events,
-                                              TimeProvider time) {
-        return new AiApplicationService(store, gateway, settlement, search, access, events, time,
-                AiChargePolicy.defaults());
+                                              TimeProvider time,
+                                              ObjectProvider<V2Metrics> metrics) {
+        AiApplicationService service = new AiApplicationService(store, gateway, settlement, search, access, events,
+                time, AiChargePolicy.defaults());
+        service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return service;
     }
 
     @Bean
@@ -866,8 +874,11 @@ public class V2PlatformConfiguration {
     DurableJobRunner durableJobRunner(DurableJobRepository jobs,
                                        TimeProvider time,
                                        @Value("${feige.v2.events.jobs.lease:60s}") Duration lease,
-                                       @Value("${feige.v2.events.jobs.backoff:30s}") Duration backoff) {
-        return new DurableJobRunner(jobs, time, lease, backoff);
+                                       @Value("${feige.v2.events.jobs.backoff:30s}") Duration backoff,
+                                       ObjectProvider<V2Metrics> metrics) {
+        DurableJobRunner runner = new DurableJobRunner(jobs, time, lease, backoff);
+        runner.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return runner;
     }
 
     /**

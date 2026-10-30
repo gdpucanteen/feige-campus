@@ -3,11 +3,11 @@
     <el-card>
       <template #header>
         <div class="v2-rider-earnings__bar">
-          <span class="v2-rider-earnings__title">骑手收益查看</span>
+          <span class="v2-rider-earnings__title">{{ t('admin.v2.riderEarnings.title') }}</span>
           <el-select
             v-model="selectedRiderId"
             class="v2-rider-earnings__rider"
-            placeholder="选择骑手"
+            :placeholder="t('admin.v2.riderEarnings.selectRider')"
             clearable
           >
             <el-option
@@ -27,51 +27,51 @@
         </template>
       </el-skeleton>
 
-      <el-empty v-else-if="!earnings" description="选择骑手查看收益汇总与提现记录" />
+      <el-empty v-else-if="!earnings" :description="t('admin.v2.riderEarnings.emptyHint')" />
 
       <template v-else>
         <!-- 收入汇总卡片：累计收入/累计单量来自 lifetime 桶（与骑手本人看板同口径），
              可提现余额无钱包读模型时整格缺省——显示「未开通」，不是 0 -->
         <div class="v2-rider-earnings__summary">
           <div class="v2-rider-earnings__stat">
-            <div class="v2-rider-earnings__stat-label">累计收入（已结算）</div>
+            <div class="v2-rider-earnings__stat-label">{{ t('admin.v2.riderEarnings.lifetimeIncome') }}</div>
             <div class="v2-rider-earnings__stat-value">
               {{ formatMoneyMinor(earnings.lifetime.incomeMinor, earnings.currency) }}
             </div>
           </div>
           <div class="v2-rider-earnings__stat">
-            <div class="v2-rider-earnings__stat-label">累计完成单量</div>
-            <div class="v2-rider-earnings__stat-value">{{ earnings.lifetime.completedCount }} 单</div>
+            <div class="v2-rider-earnings__stat-label">{{ t('admin.v2.riderEarnings.completedCount') }}</div>
+            <div class="v2-rider-earnings__stat-value">{{ earnings.lifetime.completedCount }} {{ t('admin.v2.riderEarnings.orderUnit') }}</div>
           </div>
           <div class="v2-rider-earnings__stat">
-            <div class="v2-rider-earnings__stat-label">可提现余额</div>
+            <div class="v2-rider-earnings__stat-label">{{ t('admin.v2.riderEarnings.walletAvailable') }}</div>
             <div class="v2-rider-earnings__stat-value">
               {{ earnings.walletAvailableMinor == null
-                ? '未开通'
+                ? t('admin.v2.riderEarnings.walletUnavailable')
                 : formatMoneyMinor(earnings.walletAvailableMinor, earnings.currency) }}
             </div>
           </div>
         </div>
 
-        <h4 class="v2-rider-earnings__section">逐单配送明细</h4>
-        <el-empty description="逐单明细（日期 / 跑腿单号 / 配送费 / 状态）在骑手档案时间线查看：骑手列表 → 跑腿档案（GET /admin/users/{id}/errand-profile）" />
+        <h4 class="v2-rider-earnings__section">{{ t('admin.v2.riderEarnings.detailTitle') }}</h4>
+        <el-empty :description="t('admin.v2.riderEarnings.detailHint')" />
 
-        <h4 class="v2-rider-earnings__section">最近提现记录（最近 20 条）</h4>
+        <h4 class="v2-rider-earnings__section">{{ t('admin.v2.riderEarnings.recentWithdrawals') }}</h4>
         <el-table v-if="earnings.withdrawals.length" :data="earnings.withdrawals" size="small">
-          <el-table-column prop="withdrawalId" label="提现单号" min-width="260" show-overflow-tooltip />
-          <el-table-column label="金额" width="140">
+          <el-table-column prop="withdrawalId" :label="t('admin.v2.riderEarnings.colWithdrawalId')" min-width="260" show-overflow-tooltip />
+          <el-table-column :label="t('admin.v2.riderEarnings.colAmount')" width="140">
             <template #default="{ row }">{{ formatMoneyMinor(row.amountMinor, row.currency) }}</template>
           </el-table-column>
-          <el-table-column prop="state" label="状态" width="110" />
-          <el-table-column label="申请时间" width="200">
+          <el-table-column prop="state" :label="t('admin.v2.riderEarnings.colState')" width="110" />
+          <el-table-column :label="t('admin.v2.riderEarnings.colRequestedAt')" width="200">
             <template #default="{ row }">{{ formatRfc3339(row.requestedAt) }}</template>
           </el-table-column>
-          <el-table-column label="完成时间" width="200">
+          <el-table-column :label="t('admin.v2.riderEarnings.colSettledAt')" width="200">
             <template #default="{ row }">{{ row.settledAt ? formatRfc3339(row.settledAt) : '—' }}</template>
           </el-table-column>
-          <el-table-column prop="failureReason" label="失败/驳回理由" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="failureReason" :label="t('admin.v2.riderEarnings.colFailureReason')" min-width="180" show-overflow-tooltip />
         </el-table>
-        <el-empty v-else description="该骑手暂无提现记录" />
+        <el-empty v-else :description="t('admin.v2.riderEarnings.emptyWithdrawals')" />
       </template>
     </el-card>
   </div>
@@ -90,10 +90,13 @@
  */
 import { onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { getAdminRiderEarnings, listAdminRiders } from '../../api/admin'
 import type { components } from '@api-schema'
 import { formatMoneyMinor, formatRfc3339 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
+
+const { t } = useI18n()
 
 type Schemas = components['schemas']
 type RiderRow = Schemas['AdminRiderRow']

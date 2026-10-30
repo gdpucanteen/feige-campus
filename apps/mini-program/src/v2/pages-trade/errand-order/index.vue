@@ -51,6 +51,20 @@
       <!-- ═══════════════════════════════════════════════════════════
            业务芯（硬编码 / business core）：订单列表 —— 保持不动
            ═══════════════════════════════════════════════════════════ -->
+      <!-- 交接收件箱：别人要转给我的单（承接确认前我不在订单参与方之列，这是唯一发现入口）。
+           放在卡片列表之外：骑手自己一单都没有时也必须能看到它。 -->
+      <view v-if="!showGate && incomingHandoffs.length > 0" class="v2-errand__card v2-errand__handoff-inbox">
+        <text class="v2-errand__section">{{ t('mini.errandOrder.handoffIncomingTitle') }}</text>
+        <view v-for="handoff in incomingHandoffs" :key="handoff.id" class="v2-errand__handoff-inbox-row">
+          <text class="v2-errand__meta">{{ t('mini.errandOrder.handoffIncomingLine', {
+            order: shortId(handoff.orderId), rider: shortId(handoff.fromRider),
+          }) }}</text>
+          <button class="v2-errand__primary" :disabled="handoffBusyId !== ''" @tap="confirmIncomingHandoff(handoff)">
+            {{ handoffBusyId === handoff.id ? t('mini.common.processing') : t('mini.errandOrder.handoffConfirm') }}
+          </button>
+        </view>
+      </view>
+
       <!-- 骑手 tab 资格闸门：先查资格，未入驻/未通过不给看可接订单，如实给出去入驻入口 -->
       <view v-if="showGate" class="v2-errand__card v2-errand__gate">
         <text class="v2-errand__section">{{ riderGate === 'not-onboarded' ? t('mini.errandOrder.riderNotOnboarded') : t('mini.errandOrder.riderGateDenied') }}</text>
@@ -167,6 +181,32 @@
               :disabled="pendingOrderId !== '' || (proofIdsByOrder[item.id] ?? []).length === 0"
               @tap="handleDeliver(item)"
             >{{ pendingOrderId === item.id ? t('mini.common.processing') : t('mini.tpl.confirm-delivery') }}</button>
+          </view>
+
+          <!-- 骑手：中转交接（ACCEPTED/PICKED_UP）。承接人必须填对方骑手账号 ID（对方可在个人页复制）；
+               要约发出去后由对方在"交接收件箱"确认，发起方在确认前可撤回。 -->
+          <view v-if="roleFor() === 'RIDER' && (item.state === 'ACCEPTED' || item.state === 'PICKED_UP')" class="v2-errand__actions">
+            <button class="v2-errand__ghost" :disabled="handoffBusyId !== ''" @tap="toggleHandoffPanel(item)">
+              {{ t('mini.errandOrder.handoffAction') }}
+            </button>
+            <view v-if="handoffPanelOrderId === item.id" class="v2-errand__handoff">
+              <text v-if="handoffLoadingOrderId === item.id" class="v2-errand__meta">{{ t('mini.common.loading') }}</text>
+              <template v-else-if="handoffByOrder[item.id]?.status === 'OFFERED'">
+                <text class="v2-errand__meta">{{ t('mini.errandOrder.handoffOfferedTo', {
+                  rider: shortId(handoffByOrder[item.id]?.toRider ?? ''),
+                }) }}</text>
+                <button class="v2-errand__ghost" :disabled="handoffBusyId !== ''" @tap="withdrawHandoff(item)">
+                  {{ handoffBusyId === item.id ? t('mini.common.processing') : t('mini.errandOrder.handoffWithdraw') }}
+                </button>
+              </template>
+              <template v-else>
+                <input v-model="handoffTargets[item.id]" class="v2-errand__input"
+                       :placeholder="t('mini.errandOrder.handoffTargetPlaceholder')" />
+                <button class="v2-errand__primary" :disabled="handoffBusyId !== ''" @tap="offerHandoff(item)">
+                  {{ handoffBusyId === item.id ? t('mini.common.processing') : t('mini.errandOrder.handoffOffer') }}
+                </button>
+              </template>
+            </view>
           </view>
 
           <!-- 骑手：待确认 → 提交四位收货码完成（码值只在服务端裁决，无任何本地绕过入口） -->
@@ -304,8 +344,11 @@ import type { components } from '@api-schema'
 import {
   TRADE_PATHS,
   acceptErrandOrder,
+  cancelErrandHandoff,
   cancelErrandOrder,
+  confirmErrandHandoff,
   deliverErrandOrder,
+  getErrandHandoff,
   getErrandOrder,
   getErrandOrderContact,
   getErrandOrderEvidence,
@@ -313,7 +356,9 @@ import {
   getErrandReceiptCode,
   getMyRiderEligibility,
   listErrandOrders,
+  listIncomingErrandHandoffs,
   listOpenErrandOrders,
+  offerErrandHandoff,
   openErrandDispute,
   payErrandOrder,
   pickupErrandOrder,
@@ -329,6 +374,7 @@ import type {
   ErrandContactParty,
   ErrandContactView,
   ErrandEvidenceItem,
+  ErrandHandoff,
   ErrandOrder,
   RiderEligibility,
 } from '../../services/api/trade'
@@ -476,6 +522,96 @@ const disputeForms = reactive<Record<string, { category: string; description: st
 function disputeFormOf(orderId: string): { category: string; description: string } {
   if (!disputeForms[orderId]) disputeForms[orderId] = { category: '', description: '' }
   return disputeForms[orderId]
+}
+
+// ---------- 中转交接（6.1）：交接收件箱 + 订单卡内的发起/撤回 ----------
+const incomingHandoffs = ref<ErrandHandoff[]>([])
+const handoffBusyId = ref('')
+const handoffPanelOrderId = ref('')
+const handoffLoadingOrderId = ref('')
+const handoffByOrder = reactive<Record<string, ErrandHandoff | null>>({})
+const handoffTargets = reactive<Record<string, string>>({})
+
+function shortId(value: string): string {
+  return value.slice(0, 8)
+}
+
+/** 拉"给我的交接要约"：失败静默保留旧值，不影响订单主流程。 */
+async function loadIncomingHandoffs(): Promise<void> {
+  try {
+    incomingHandoffs.value = await listIncomingErrandHandoffs({ skipCache: true })
+  } catch {
+    // 静默：收件箱是旁路，不阻塞列表
+  }
+}
+
+async function toggleHandoffPanel(target: ErrandOrder): Promise<void> {
+  if (handoffPanelOrderId.value === target.id) {
+    handoffPanelOrderId.value = ''
+    return
+  }
+  handoffPanelOrderId.value = target.id
+  if (target.id in handoffByOrder) return
+  handoffLoadingOrderId.value = target.id
+  try {
+    handoffByOrder[target.id] = await getErrandHandoff(target.id, { skipCache: true })
+  } catch (cause) {
+    if (cause instanceof V2ApiError && cause.httpStatus === 404) {
+      handoffByOrder[target.id] = null
+    } else {
+      Taro.showToast({ title: errorTextOf(cause, t('mini.errandOrder.handoffLoadFailed')), icon: 'none' })
+    }
+  } finally {
+    handoffLoadingOrderId.value = ''
+  }
+}
+
+async function offerHandoff(target: ErrandOrder): Promise<void> {
+  if (handoffBusyId.value !== '') return
+  const toRider = (handoffTargets[target.id] ?? '').trim()
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(toRider)) {
+    Taro.showToast({ title: t('mini.errandOrder.handoffTargetInvalid'), icon: 'none' })
+    return
+  }
+  handoffBusyId.value = target.id
+  try {
+    handoffByOrder[target.id] = await offerErrandHandoff(target.id, toRider)
+    handoffTargets[target.id] = ''
+    Taro.showToast({ title: t('mini.errandOrder.handoffOffered'), icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.errandOrder.handoffOfferFailed')), icon: 'none' })
+  } finally {
+    handoffBusyId.value = ''
+  }
+}
+
+async function withdrawHandoff(target: ErrandOrder): Promise<void> {
+  if (handoffBusyId.value !== '') return
+  handoffBusyId.value = target.id
+  try {
+    handoffByOrder[target.id] = await cancelErrandHandoff(target.id)
+    Taro.showToast({ title: t('mini.errandOrder.handoffWithdrawn'), icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.errandOrder.handoffWithdrawFailed')), icon: 'none' })
+  } finally {
+    handoffBusyId.value = ''
+  }
+}
+
+/** 承接人确认：成功后该订单换到我名下，从收件箱移除并静默刷新当前列表。 */
+async function confirmIncomingHandoff(handoff: ErrandHandoff): Promise<void> {
+  if (handoffBusyId.value !== '') return
+  handoffBusyId.value = handoff.id
+  try {
+    await confirmErrandHandoff(handoff.orderId)
+    incomingHandoffs.value = incomingHandoffs.value.filter((row) => row.id !== handoff.id)
+    Taro.showToast({ title: t('mini.errandOrder.handoffConfirmed'), icon: 'none' })
+    await silentRefreshCurrent()
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.errandOrder.handoffConfirmFailed')), icon: 'none' })
+  } finally {
+    handoffBusyId.value = ''
+  }
 }
 
 /**
@@ -1681,6 +1817,7 @@ useDidHide(() => {
 let booted = false
 useDidShow(() => {
   if (booted && state.value !== 'loading') void silentRefreshCurrent()
+  void loadIncomingHandoffs()
   booted = true
   syncHeartbeatsWithVisibleOrders()
 })
@@ -1723,6 +1860,16 @@ defineExpose({
   moreError,
   receiptFormOf,
   disputeFormOf,
+  incomingHandoffs,
+  handoffBusyId,
+  handoffPanelOrderId,
+  handoffByOrder,
+  handoffTargets,
+  loadIncomingHandoffs,
+  toggleHandoffPanel,
+  offerHandoff,
+  withdrawHandoff,
+  confirmIncomingHandoff,
   proofIdsByOrder,
   proofPreviewsByOrder,
   pendingOrderId,
@@ -1787,6 +1934,7 @@ defineExpose({
 onMounted(() => {
   startMinuteTick()
   void load()
+  void loadIncomingHandoffs()
 })
 </script>
 
