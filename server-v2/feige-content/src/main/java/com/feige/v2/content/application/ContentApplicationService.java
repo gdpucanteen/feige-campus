@@ -1162,7 +1162,8 @@ public final class ContentApplicationService {
         // 认证学校取命令上下文（服务端签发）；作者事后掉认证不会改写这里。
         Long verificationSchool = ctx.verification().verified() ? ctx.verificationSchoolId() : null;
         // 别名一律预生成：作者之后在编辑里开启匿名时无需重新签发身份，也保证缓存 key 稳定。
-        PublicId pseudonym = authors.pseudonymFor(ctx.actorId(), ctx.tenantId());
+        // 别名掺入帖级作用域（G6 防跨帖关联，V138）：同一用户跨帖 authorId 不同。
+        PublicId pseudonym = authors.pseudonymForScope(ctx.actorId(), ctx.tenantId(), contentId);
         return new ContentVisibilitySnapshot(contentId, ctx.tenantId(), ctx.actorId(), ctx.verification(),
                 verificationSchool, anonymous, pseudonym, visibility, policy.policyVersion());
     }
