@@ -65,6 +65,7 @@ class V2SecondhandOrderControllerTest {
     private com.feige.v2.money.application.PaymentApplicationService payments;
     private com.feige.v2.money.application.WalletApplicationService wallets;
     private com.feige.v2.money.application.LedgerApplicationService ledger;
+    private CommercePolicy commercePolicy;
     private MockMvc mvc;
 
     @BeforeEach
@@ -74,7 +75,7 @@ class V2SecondhandOrderControllerTest {
         payments = mock(com.feige.v2.money.application.PaymentApplicationService.class);
         wallets = mock(com.feige.v2.money.application.WalletApplicationService.class);
         ledger = mock(com.feige.v2.money.application.LedgerApplicationService.class);
-        CommercePolicy commercePolicy = new CommercePolicy(
+        commercePolicy = new CommercePolicy(
                 Duration.ofMinutes(30), Duration.ofHours(2), Duration.ofHours(4),
                 Duration.ofHours(4), Duration.ofDays(10), Duration.ofDays(7),
                 Duration.ofHours(2), Duration.ofHours(2),
@@ -124,6 +125,31 @@ class V2SecondhandOrderControllerTest {
                 .isEqualTo("明天能发吗");
         assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
         assertThat(key.getValue().value()).isEqualTo(V2CommerceEndpointHarness.IDEMPOTENCY_KEY);
+    }
+
+    @Test
+    @DisplayName("订单视图：有费用快照时下发货款/服务费/佣金/实付/净额明细")
+    void returnsFeeBreakdownWhenSnapshotExists() throws Exception {
+        when(listings.detail(any(), any())).thenReturn(V2CommerceEndpointHarness.onSaleListing(
+                V2CommerceEndpointHarness.COUNTERPARTY, V2CommerceEndpointHarness.PRICE));
+        when(trades.placeOrder(any(), any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+        var breakdown = new com.feige.v2.commerce.domain.policy.SecondhandFeeBreakdown(
+                Money.ofCnyMinor(12_800), Money.ZERO_CNY, Money.ofCnyMinor(640),
+                Money.ofCnyMinor(12_800), Money.ofCnyMinor(12_160), Money.ofCnyMinor(640));
+        when(trades.feeSnapshot(org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn(java.util.Optional.of(
+                com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot.of(
+                        V2CommerceEndpointHarness.TENANT_A, V2CommerceEndpointHarness.ORDER, breakdown,
+                        V2CommerceEndpointHarness.T0)));
+
+        mvc.perform(post("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(createJson()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.feeBreakdown.itemAmountMinor").value(12_800))
+                .andExpect(jsonPath("$.feeBreakdown.sellerCommissionMinor").value(640))
+                .andExpect(jsonPath("$.feeBreakdown.sellerNetMinor").value(12_160));
     }
 
     @Test
@@ -476,6 +502,83 @@ class V2SecondhandOrderControllerTest {
     }
 
     // ------------------------------------------------------------------ 退款
+
+    @Test
+    @DisplayName("POST /{id}/refund/approve：卖家同意退款走同一审批出口，工单/金额不由客户端自报")
+    void sellerCanApprovePendingRefund() throws Exception {
+        when(trades.approveSellerRefund(any(), any(), any(), any())).thenReturn(null);
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.secondhandOrder(
+                TradeOrderState.CANCELLED, PaymentState.REFUND_REQUESTED, TradeEscrowState.HELD,
+                V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.COUNTERPARTY,
+                Money.ZERO_CNY, List.of()));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund/approve", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"reason\":\"同意退款\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("REFUND_REQUESTED"));
+        verify(trades).approveSellerRefund(any(), eq(V2CommerceEndpointHarness.ORDER), eq("同意退款"), any());
+    }
+
+    @Test
+    @DisplayName("POST /{id}/refund/reject：卖家拒绝走拒绝出口，理由去掉首尾空白后交给服务端")
+    void sellerCanRejectPendingRefund() throws Exception {
+        when(trades.rejectSellerRefund(any(), any(), any(), any())).thenReturn(null);
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund/reject", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"reason\":\"  已按描述发出，不退  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("PAID"));
+        verify(trades).rejectSellerRefund(any(), eq(V2CommerceEndpointHarness.ORDER),
+                eq("已按描述发出，不退"), any());
+    }
+
+    @Test
+    @DisplayName("POST /{id}/refund/reject：理由空白 ⇒ 400，拒绝原因不能缺席")
+    void rejectRefundRequiresReason() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund/reject", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"reason\":\"  \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(trades);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/refund/withdraw：买家撤销走撤销出口，返回回到待发货的订单")
+    void buyerCanWithdrawPendingRefund() throws Exception {
+        when(trades.withdrawRefund(any(), any(), any())).thenReturn(null);
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund/withdraw", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("PAID"));
+        verify(trades).withdrawRefund(any(), eq(V2CommerceEndpointHarness.ORDER), any());
+    }
+
+    @Test
+    @DisplayName("退款命令已投出：拒绝/撤销都 409，客户端看到服务端原文而不是伪成功")
+    void rejectAndWithdrawSurfaceConflictWhenCommandInFlight() throws Exception {
+        when(trades.rejectSellerRefund(any(), any(), any(), any())).thenThrow(
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("退款命令已投出（工单 x），拒绝或撤销改变不了已发出的资金动作"));
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund/reject", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"reason\":\"不同意退款\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TRADE_STATE_TRANSITION_DENIED"));
+    }
 
     @Test
     @DisplayName("POST /{id}/refund：工单号由服务端现造，客户端无法用换号重放刷出第二条退款命令")
@@ -1071,6 +1174,78 @@ class V2SecondhandOrderControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verify(trades, never()).cancel(any(), any());
+    }
+
+    @Test
+    @DisplayName("GET /{id}/timeline：当事人可见脱敏轨迹；reason/approvalRef/operatorId/traceId 一概不下发")
+    void timelineIsPartyVisibleAndRedacted() throws Exception {
+        com.feige.v2.commerce.domain.support.StateMove move =
+                new com.feige.v2.commerce.domain.support.StateMove("secondhand_order",
+                        V2CommerceEndpointHarness.ORDER, V2CommerceEndpointHarness.TENANT_A,
+                        "secondhand.ship", "PAID", "SHIPPED", "PAID", "PAID",
+                        "NOT_SHIPPED", "SHIPPED", "HELD", "HELD", "NOT_SETTLED", "NOT_SETTLED",
+                        V2CommerceEndpointHarness.COUNTERPARTY,
+                        com.feige.v2.contracts.tenant.ActorRole.STUDENT, "卖家发货", "APPROVAL-1",
+                        java.time.Instant.parse("2026-10-31T02:00:00Z"), 2L, "trace-secret");
+        when(trades.orderTimeline(any(), eq(V2CommerceEndpointHarness.ORDER))).thenReturn(List.of(move));
+
+        mvc.perform(get("/api/v2/secondhand/orders/{id}/timeline", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].action").value("secondhand.ship"))
+                .andExpect(jsonPath("$.items[0].orderStateTo").value("SHIPPED"))
+                .andExpect(jsonPath("$.items[0].operatorRole").value("STUDENT"))
+                .andExpect(jsonPath("$.items[0].toVersion").value(2))
+                .andExpect(jsonPath("$.items[0].reason").doesNotExist())
+                .andExpect(jsonPath("$.items[0].approvalRef").doesNotExist())
+                .andExpect(jsonPath("$.items[0].operatorId").doesNotExist())
+                .andExpect(jsonPath("$.items[0].traceId").doesNotExist());
+
+        when(trades.orderTimeline(any(), eq(V2CommerceEndpointHarness.ORDER)))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("订单不存在或不属于当前学校"));
+        mvc.perform(get("/api/v2/secondhand/orders/{id}/timeline", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("POST /orders 携带已接受还价：成交价取还价金额，并在下单事务内消费报价")
+    void createOrderWithAcceptedOffer() throws Exception {
+        PublicId offerId = PublicId.random();
+        var offerService = mock(com.feige.v2.commerce.application.SecondhandOfferApplicationService.class);
+        java.time.Instant t0 = java.time.Instant.parse("2026-10-31T02:00:00Z");
+        var accepted = new com.feige.v2.commerce.domain.trade.SecondhandOffer(offerId,
+                V2CommerceEndpointHarness.TENANT_A, V2CommerceEndpointHarness.LISTING,
+                V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.COUNTERPARTY,
+                Money.ofCnyMinor(10_000), "成交吧",
+                com.feige.v2.commerce.domain.trade.SecondhandOffer.State.ACCEPTED, t0, t0,
+                t0.plusSeconds(7200), t0, null, 2L);
+        when(offerService.find(any(), eq(offerId))).thenReturn(accepted);
+        when(listings.detail(any(), any())).thenReturn(V2CommerceEndpointHarness.onSaleListing(
+                V2CommerceEndpointHarness.COUNTERPARTY, V2CommerceEndpointHarness.PRICE));
+        when(trades.placeOrder(any(), any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        MockMvc withOffer = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors(),
+                        payments, wallets, ledger,
+                        com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L),
+                        commercePolicy, offerService, com.feige.v2.kernel.tx.UnitOfWork.passthrough()),
+                V2CommerceEndpointHarness.tenants());
+
+        withOffer.perform(post("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"listingId\":\"" + V2CommerceEndpointHarness.LISTING.value()
+                                + "\",\"amountMinor\":10000,\"currency\":\"CNY\",\"offerId\":\""
+                                + offerId.value() + "\"}"))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<PlaceSecondhandOrder> command = ArgumentCaptor.forClass(PlaceSecondhandOrder.class);
+        verify(trades).placeOrder(command.capture(), any(), any());
+        assertThat(command.getValue().price()).as("成交价必须取已接受还价，而不是商品当前价")
+                .isEqualTo(Money.ofCnyMinor(10_000));
+        verify(offerService).consumeForOrder(eq(accepted), eq(V2CommerceEndpointHarness.ORDER));
     }
 }
 

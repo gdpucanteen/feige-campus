@@ -103,6 +103,7 @@ import { computed, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { getExpiryPreview, getMembership, getMyRating, getMySecondhandCreditScore, purchaseMembership } from '../../services/api/trade'
+import { runPaymentFlow } from '../../payments/payment-flow'
 import type { SecondhandCreditScore, SecondhandExpiryPreview, SecondhandMembershipView, UserRatingSummary } from '../../services/api/trade'
 import { errorTextOf, describePageError, type PageErrorKind } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
@@ -174,23 +175,55 @@ function formatDate(value: string | undefined): string {
 
 async function purchase(): Promise<void> {
   if (purchasing.value || !selectedPlan.value) return
+  const plan = purchasablePlans.value.find((item) => item.planCode === selectedPlan.value)
+  if (!plan) return
+  // 确认框期间就要占住 purchasing：否则用户连点两次会弹两次确认、建两笔支付意图。
   purchasing.value = true
+  const confirmed = await Taro.showModal({
+    title: t('mini.tpl.buy-now-2'),
+    content: t('mini.membership.purchaseConfirm', {
+      plan: PLAN_LABELS[plan.planCode] ?? plan.planCode,
+      price: formatYuan(plan.priceAmountMinor),
+      days: plan.durationDays,
+    }),
+  })
+  if (!confirmed.confirm) {
+    purchasing.value = false
+    return
+  }
   purchaseNotice.value = ''
   errorLines.value = []
   try {
-    const intent = await purchaseMembership({ planCode: selectedPlan.value as 'MONTHLY' | 'QUARTERLY' | 'SEMESTER' | 'YEARLY' })
-    const cashier = cashierParamsOf(intent.gatewayParams)
-    // H5 没有可用的收银台：不伪造调起，如实提示意图已创建，生效以渠道回调为准
-    if (cashier && !isH5) {
-      try {
-        await Taro.requestPayment(cashier)
-        purchaseNotice.value = t('mini.tpl.payment-invoked-membership-activates-after-payme')
-      } catch (payCause) {
-        purchaseNotice.value = t('mini.tpl.payment-incomplete-p1-payment-intent-created-no-', { p1: (payCause instanceof Error && payCause.message ? payCause.message : t('mini.tpl.cancelled-by-user-or-payment-channel-failure')), p2: (intent.id) })
-      }
+    let created: Awaited<ReturnType<typeof purchaseMembership>> | null = null
+    const flow = await runPaymentFlow({
+      bizKey: `membership:${selectedPlan.value}`,
+      h5: isH5,
+      createIntent: async () => {
+        created = await purchaseMembership({ planCode: selectedPlan.value as 'MONTHLY' | 'QUARTERLY' | 'SEMESTER' | 'YEARLY' })
+        return {
+          paymentId: created.id,
+          status: created.status,
+          channel: created.channel,
+          gatewayParams: created.gatewayParams,
+        }
+      },
+    })
+    const intent = flow.order ?? created
+    if (flow.outcome === 'paid') {
+      purchaseNotice.value = t('mini.tpl.payment-invoked-membership-activates-after-payme')
+    } else if (flow.outcome === 'cancelled') {
+      purchaseNotice.value = t('mini.tpl.payment-incomplete-p1-payment-intent-created-no-', {
+        p1: flow.reason && flow.reason !== 'cancelled'
+          ? flow.reason
+          : t('mini.tpl.cancelled-by-user-or-payment-channel-failure'),
+        p2: intent?.id ?? flow.paymentId,
+      })
     } else {
       // 支付意图已建：状态以服务端为准（通常 PAYING），页面不假装已开通
-      purchaseNotice.value = t('mini.tpl.payment-intent-created-no-p1-status-p2-membershi', { p1: (intent.id), p2: (intent.status ?? 'PAYING') })
+      purchaseNotice.value = t('mini.tpl.payment-intent-created-no-p1-status-p2-membershi', {
+        p1: intent?.id ?? flow.paymentId,
+        p2: intent?.status ?? 'PAYING',
+      })
     }
     await load()
   } catch (cause) {
@@ -204,19 +237,6 @@ async function purchase(): Promise<void> {
   } finally {
     purchasing.value = false
   }
-}
-
-/**
- * 收银台参数装配（与二手订单/钱包充值同口径）：微信五要素齐备才调起，缺项不伪造。
- */
-function cashierParamsOf(params: Record<string, string> | undefined): {
-  timeStamp: string; nonceStr: string; package: string
-  signType: 'MD5' | 'HMAC-SHA256' | 'RSA'; paySign: string
-} | null {
-  if (!params?.timeStamp || !params.nonceStr || !params.package || !params.paySign) return null
-  const signType = params.signType
-  if (signType !== 'MD5' && signType !== 'HMAC-SHA256' && signType !== 'RSA') return null
-  return { timeStamp: params.timeStamp, nonceStr: params.nonceStr, package: params.package, signType, paySign: params.paySign }
 }
 
 void load()

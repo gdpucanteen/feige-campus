@@ -24,6 +24,7 @@ const { taro, trade } = vi.hoisted(() => ({
   trade: {
     createErrandOrder: vi.fn(),
     getErrandQuote: vi.fn(),
+    getErrandCampus: vi.fn(),
   },
 }))
 
@@ -75,6 +76,11 @@ async function fillForm(wrapper: VueWrapper<unknown>, feeYuan = '12.5'): Promise
 describe('发布跑腿单页', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // 校区事实由服务端下发（M2-2）：默认返回本校校区名，用于页面展示
+    trade.getErrandCampus.mockResolvedValue({
+      campusId: '01900000-0000-7000-8000-000000000001',
+      name: '飞哥大学',
+    })
   })
 
   afterEach(() => {
@@ -161,7 +167,9 @@ describe('发布跑腿单页', () => {
 
     expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
     const body = trade.createErrandOrder.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(body.campusId).toBe('01900000-0000-7000-8000-000000000001')
+    // M2-2：校区不再由客户端自报，服务端按租户解析（页面只展示名称）
+    expect(body.campusId).toBeUndefined()
+    expect(wrapper.text()).toContain('飞哥大学')
     expect(body.pickUpPoint).toBe('一号宿舍楼驿站')
     expect(body.deliverToPoint).toBe('图书馆自习区')
     // 物品事实（V74）：类型随 chip 选择进请求，描述/价值声明换算随单

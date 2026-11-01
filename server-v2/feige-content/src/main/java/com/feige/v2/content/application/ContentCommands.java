@@ -128,7 +128,13 @@ public final class ContentCommands {
 
     /** 审核结论命令：审核人、原因、证据类型缺一不可。 */
     public record Review(PublicId reviewerId, String reason, boolean approved,
-                         com.feige.v2.content.domain.ReviewRecord.EvidenceType evidenceType) {
+                         com.feige.v2.content.domain.ReviewRecord.EvidenceType evidenceType,
+                         boolean notifyAuthor) {
+
+        public Review(PublicId reviewerId, String reason, boolean approved,
+                      com.feige.v2.content.domain.ReviewRecord.EvidenceType evidenceType) {
+            this(reviewerId, reason, approved, evidenceType, true);
+        }
 
         public Review {
             Objects.requireNonNull(reviewerId, "reviewerId");

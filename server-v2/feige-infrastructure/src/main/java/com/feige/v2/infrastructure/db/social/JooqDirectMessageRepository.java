@@ -67,6 +67,8 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     /** V113：转发来源消息 ID（转发 = 新文本消息，仅作展示/审计回链）。 */
     private static final Field<byte[]> FORWARDED_FROM_MESSAGE_ID =
             field(name("direct_message", "forwarded_from_message_id"), byte[].class);
+    private static final Field<byte[]> REPLY_TO_MESSAGE_ID =
+            field(name("direct_message", "reply_to_message_id"), byte[].class);
     /** V113：正文小写归一化副本（会话内 LIKE 搜索用；与 body_ciphertext 同事务落库）。 */
     private static final Field<String> BODY_SEARCH =
             field(name("direct_message", "body_search"), String.class);
@@ -101,7 +103,8 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
             .plus(when(RECALLED_AT.isNotNull(), inline(1L)).otherwise(inline(0L)));
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, CONVERSATION_ID, SENDER_ID, BODY_CIPHERTEXT,
-            BODY_SEARCH, QUOTED_CONTENT_ID, FORWARDED_FROM_MESSAGE_ID, CLIENT_MESSAGE_ID, DELIVERED_AT, READ_AT,
+            BODY_SEARCH, QUOTED_CONTENT_ID, FORWARDED_FROM_MESSAGE_ID, REPLY_TO_MESSAGE_ID, CLIENT_MESSAGE_ID,
+            DELIVERED_AT, READ_AT,
             RECALLED_AT, DESTROYED_AT, CREATED_AT, PARTICIPANT_A, PARTICIPANT_B};
 
     private final DSLContext dsl;
@@ -125,6 +128,7 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
                     .set(BODY_SEARCH, searchableBody(message.persistedBodyForStorage()))
                     .set(QUOTED_CONTENT_ID, bytes(message.quotedContentId()))
                     .set(FORWARDED_FROM_MESSAGE_ID, bytes(message.forwardedFromMessageId()))
+                    .set(REPLY_TO_MESSAGE_ID, bytes(message.replyToMessageId()))
                     .set(CLIENT_MESSAGE_ID, requireScope(message.scopedIdempotencyKey()))
                     .set(DELIVERED_AT, utc(message.deliveredAt()))
                     .set(READ_AT, utc(message.readAt()))
@@ -427,6 +431,8 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
         // V113：转发来源消息 ID（普通消息为 null；销毁时一并清空，与 quoted_content_id 同口径）
         byte[] forwardedRaw = row.get(FORWARDED_FROM_MESSAGE_ID);
         PublicId forwardedFrom = destroyed || forwardedRaw == null ? null : id(forwardedRaw);
+        byte[] replyToRaw = row.get(REPLY_TO_MESSAGE_ID);
+        PublicId replyTo = destroyed || replyToRaw == null ? null : id(replyToRaw);
         return DirectMessage.restore(messageId,
                 requireColumn(id(row.get(CONVERSATION_ID)), "conversation_id", "私信", messageId),
                 id(sender),
@@ -434,6 +440,7 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
                 requireColumn(row.get(TENANT_ID), "tenant_id", "私信", messageId),
                 destroyed ? null : id(row.get(QUOTED_CONTENT_ID)),
                 forwardedFrom,
+                replyTo,
                 destroyed ? DirectMessage.DESTROYED_PLACEHOLDER
                         : cipher.decryptToText(requireColumn(row.get(BODY_CIPHERTEXT), "body_ciphertext", "private message", messageId),
                                 bodyAad(messageId)),

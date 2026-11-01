@@ -76,6 +76,9 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class V2SocialConfiguration {
 
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(V2SocialConfiguration.class);
+
     // ---------------------------------------------------------------- 八个事实仓储
 
     @Bean
@@ -458,14 +461,43 @@ public class V2SocialConfiguration {
     CommentApplicationService socialCommentApplicationService(SocialConfiguration.SocialServices services,
                                                               ObjectProvider<V2Metrics> metrics,
                                                               ObjectProvider<com.feige.v2.social.port.SensitiveWordScanPort> sensitiveWords,
-                                                              com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
+                                                              com.feige.v2.kernel.growth.GrowthEventPort growthEventPort,
+                                                              com.feige.v2.platform.operation.ForumSettingsService forumSettings,
+                                                              @Value("${feige.v2.security.anon.persona-secret:}")
+                                                              String personaSecret) {
         CommentApplicationService service = services.comments();
         service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
         // 评论机审（2026-10-24 防注水）：与私信共用同一只 JooqSensitiveWordRepository Bean；
         // 未装配（词表能力缺失）时跳过扫描，与内容/私信链降级语义一致。
         service.setSensitiveWordScanPort(sensitiveWords.getIfAvailable());
         service.setGrowthEventPort(growthEventPort);
+        // 评论匿名 persona（V138，D9）：与内容侧同一配置键同源，派生全走 kernel 静态口径。
+        wireAnonymousPersonaSecret(service, personaSecret);
+        // 匿名发布租户开关（V138）：与匿名发帖同一键 content.anonymousPostingEnabled，每次现读热生效。
+        service.setAnonymousPostingEnabled(() -> com.feige.v2.platform.operation.ForumSettingRegistry.intValue(
+                forumSettings.current().values(),
+                com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_ANONYMOUS_POSTING_ENABLED));
         return service;
+    }
+
+    /**
+     * 评论匿名 persona 派生密钥装配（V138，fail-closed；与 {@code V2ContentConfiguration} 同口径）：
+     * 未配置（空）→ 注入空字节供给器，匿名评论在写路径显式 {@code CAPABILITY_NOT_CONFIGURED} 拒绝，
+     * 非匿名评论不受影响；已配置但弱于 32 字节 → 启动即失败。密钥只进内存供给器，不打日志。
+     */
+    private static void wireAnonymousPersonaSecret(CommentApplicationService service, String personaSecret) {
+        if (personaSecret == null || personaSecret.isBlank()) {
+            log.warn("feige.v2.security.anon.persona-secret 未配置：匿名评论将一律显式拒绝（fail-closed），"
+                    + "非匿名评论与既有行为不受影响。启用匿名发帖/评论请注入 ANON_PERSONA_SECRET（≥32 字节）。");
+            service.setAnonymousPersonaSecretSupplier(() -> new byte[0]);
+            return;
+        }
+        byte[] key = personaSecret.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (key.length < 32) {
+            throw new IllegalStateException("V2 启动配置不合规：feige.v2.security.anon.persona-secret "
+                    + "至少 32 字节，实际 " + key.length);
+        }
+        service.setAnonymousPersonaSecretSupplier(() -> key);
     }
 
     @Bean

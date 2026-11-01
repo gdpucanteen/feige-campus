@@ -102,6 +102,14 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
         return SocialValues.pseudonymOf(actorId, schoolId);
     }
 
+    /** 帖内作用域别名（G6）：生产实现真正掺入 scopeId，跨帖不可关联。 */
+    @Override
+    public PublicId pseudonymForScope(PublicId actorId, long schoolId, PublicId scopeId) {
+        Objects.requireNonNull(actorId, "actorId");
+        Objects.requireNonNull(scopeId, "scopeId");
+        return SocialValues.pseudonymOf(actorId, schoolId, scopeId);
+    }
+
     private static final java.util.Set<String> ACTIVE_STATUSES = java.util.Set.of("ACTIVE");
 
     @Override

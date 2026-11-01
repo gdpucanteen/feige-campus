@@ -66,6 +66,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/verifications/{id}/revoke': ['post'],
   '/api/v2/admin/schools/{id}/access-policy': ['get', 'put'],
   '/api/v2/contents': ['post', 'get'],
+  // 2026-10-31 作者中心：我的帖子（含审核中/驳回）+ 驳回后重新提交
+  '/api/v2/contents/mine': ['get'],
+  '/api/v2/contents/{id}/submit': ['post'],
   '/api/v2/contents/{id}': ['get', 'patch', 'delete'],
   '/api/v2/contents/{id}/repost': ['post'],
   // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（一人一票可改，V57 事实表）
@@ -113,8 +116,14 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/dm/messages/{id}/read': ['put'],
   '/api/v2/dm/messages/forward': ['post'],
   '/api/v2/notifications': ['get'],
+  // 2026-10-31 平台通知收件箱（交易/审核/运营事实，与社交通知读模型分源）
+  '/api/v2/notifications/platform': ['get'],
+  '/api/v2/notifications/platform/read-all': ['put'],
+  '/api/v2/notifications/platform/{id}/read': ['put'],
   '/api/v2/notifications/{id}/read': ['put'],
   '/api/v2/notifications/read-all': ['put'],
+  // 2026-10-31 M2-2 订阅模板配置：用户可读的微信模板（管理端配置下发，未配置的 kind 不出现）
+  '/api/v2/notification-subscriptions': ['get'],
   '/api/v2/notification-preferences': ['get', 'put'],
   '/api/v2/profile-privacy': ['get', 'put'],
   // 2026-09-28 WIP 批次：C 端校园只读面 + 反馈提交（后端 V2CampusController / V2FeedbackController 已实现）
@@ -131,7 +140,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/agreements/{docKey}': ['get'],
   // V78 公开校区列表：注册页选校/就近检测，匿名可调（PUBLIC_OPERATIONS 成员）。
   '/api/v2/campuses': ['get'],
-  '/api/v2/feedback': ['post'],
+  // 2026-10-31 M2 残余 账号封禁申诉：公开写路径（封禁账号无法登录）
+  '/api/v2/account-appeals': ['post'],
+  '/api/v2/feedback': ['get', 'post'],
   // V120 客户端错误上报（登录态，202 静默）
   '/api/v2/client/errors': ['post'],
   // 课程与课程评价：课程是教务导入的只读面（学生端唯一的 courseId 来源）；
@@ -140,6 +151,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/courses/{courseId}': ['get'],
   '/api/v2/courses/{courseId}/ratings': ['get', 'post'],
   '/api/v2/ratings/{ratingId}': ['delete'],
+  // 2026-10-31 举报结果页（M2）：本人举报状态与裁决理由
+  '/api/v2/reports/mine': ['get'],
   '/api/v2/secondhand/listings': ['post', 'get'],
   '/api/v2/secondhand/listings/{id}': ['get', 'patch', 'delete'],
   // 2026-10-25 P2-4：REMOVED 不再是终态——卖家可重新上架；已下架商品可软删（同批次用户并行改动）
@@ -170,12 +183,26 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/secondhand/orders/{id}/ship': ['post'],
   '/api/v2/secondhand/orders/{id}/confirm': ['post'],
   '/api/v2/secondhand/orders/{id}/refund': ['post'],
+  // 2026-10-31 M2-1：卖家同意退款（工单/金额由服务端聚合事实给出）
+  '/api/v2/secondhand/orders/{id}/refund/approve': ['post'],
+  // 2026-10-31 M2-1：卖家拒绝（理由必填）/买家撤销，均把订单送回待发货
+  '/api/v2/secondhand/orders/{id}/refund/reject': ['post'],
+  '/api/v2/secondhand/orders/{id}/refund/withdraw': ['post'],
   '/api/v2/secondhand/orders/{id}/complete': ['post'],
   '/api/v2/secondhand/orders/{id}/arbitration': ['post'],
   // 2026-10-12 仲裁举证（§22 立案后的独立用例）：当事人双方提交证据，幂等**命令型**（新增证据行）
   '/api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence': ['post'],
   // 2026-09-29 批次：买家支付意图入口（渠道未装配 503 fail-closed）
   '/api/v2/secondhand/orders/{id}/pay': ['post'],
+  // 2026-10-31 M3 切片：订单状态轨迹（当事人可见，脱敏；有界清单不翻页）
+  '/api/v2/secondhand/orders/{id}/timeline': ['get'],
+  // V131 二手议价：买家还价/双方查询/卖家接受拒绝/买家撤销
+  '/api/v2/secondhand/listings/{id}/offers': ['post'],
+  '/api/v2/secondhand/offers/mine': ['get'],
+  '/api/v2/secondhand/offers/received': ['get'],
+  '/api/v2/secondhand/offers/{id}/accept': ['post'],
+  '/api/v2/secondhand/offers/{id}/reject': ['post'],
+  '/api/v2/secondhand/offers/{id}/cancel': ['post'],
   '/api/v2/secondhand/orders/{id}/rating': ['get', 'post'],
   // 2026-09-29 二手批次（同分支先行改动）：我的发布列表、卖家自助下架、买家取消未支付订单
   '/api/v2/secondhand/listings/mine': ['get'],
@@ -199,6 +226,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/secondhand/users/lookup': ['get'],
   // 2026-10-05 跑腿发单：+post（发布跑腿单，ErrandOrderCreateRequest）
   '/api/v2/errand/quote': ['get'],
+  // 2026-10-31 M2-2 本校跑腿校区事实（campusId 由租户派生，客户端不自报）
+  '/api/v2/errand/campus': ['get'],
   '/api/v2/errand/orders': ['get', 'post'],
   // 2026-10-28 跑腿任务关键词检索（全局搜索跑腿域；游标分页）
   '/api/v2/errand/orders/search': ['get'],
@@ -251,6 +280,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/payments/{id}/refund': ['post'],
   '/api/v2/refunds/{id}': ['get'],
   '/api/v2/withdrawals': ['get', 'post'],
+  // 2026-10-31 自助提现能力探测：渠道未配置时前端前置禁用入口（不再让用户填完表单才 503）
+  '/api/v2/withdrawals/capability': ['get'],
   '/api/v2/withdrawals/{id}': ['get'],
   '/api/v2/callbacks/wechat/pay': ['post'],
   '/api/v2/callbacks/tianque/pay': ['post'],
@@ -265,6 +296,19 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/me/points': ['get'],
   '/api/v2/me/points/log': ['get'],
   '/api/v2/me/sign-in': ['post'],
+  // V133 邀请码：我的码/生成复用/兑换
+  '/api/v2/invites/me': ['get'],
+  '/api/v2/invites/me/code': ['post'],
+  '/api/v2/invites/redeem': ['post'],
+  // V137 被邀请人任务进度：推广者只读视图（invite 页进度区块消费）
+  '/api/v2/invites/me/invitees': ['get'],
+  // V134 每日任务：今日进度 / 领取奖励
+  '/api/v2/tasks/today': ['get'],
+  '/api/v2/tasks/{code}/claim': ['post'],
+  // V135 积分兑换商城：目录 + 余额、我的兑换记录、扣分兑换（幂等键必带）
+  '/api/v2/rewards': ['get'],
+  '/api/v2/rewards/mine': ['get'],
+  '/api/v2/rewards/{code}/redeem': ['post'],
   '/api/v2/me/rating': ['get'],
   '/api/v2/users/{id}/rating': ['get'],
   '/api/v2/media/{id}/complete': ['post'],
@@ -294,6 +338,19 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/users': ['get', 'post'],
   '/api/v2/admin/users/{id}/growth': ['get'],
   '/api/v2/admin/orders': ['get', 'post'],
+  // 2026-10-31 M2 残余 订单工作台详情（五轴 + 费用快照 + trade_order_move 时间线）
+  '/api/v2/admin/orders/{id}': ['get'],
+  // V129 审批中心：申请列表/发起、详情、复核（强操作的二次确认单，单次使用）
+  '/api/v2/admin/approvals': ['get', 'post'],
+  '/api/v2/admin/approvals/summary': ['get'],
+  '/api/v2/admin/approvals/{id}': ['get'],
+  '/api/v2/admin/approvals/{id}/decisions': ['post'],
+  // V135 积分商城管理端：目录读写 + 兑换记录 + 核销 / 撤销
+  '/api/v2/admin/rewards': ['get', 'post'],
+  '/api/v2/admin/rewards/{id}': ['patch'],
+  '/api/v2/admin/rewards/redemptions': ['get'],
+  '/api/v2/admin/rewards/fulfillments': ['post'],
+  '/api/v2/admin/rewards/redemptions/{id}/cancel': ['post'],
   // 2026-10-15 客诉/仲裁只读沟通记录（查看即审计，reason 必填）
   '/api/v2/admin/orders/{id}/conversation': ['get'],
   // 2026-09-29 跑腿 V4 第二批：管理端救援/争议台（队列、详情、收货码重置、敏感联系方式查看）
@@ -335,6 +392,10 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/errand/zones/{id}': ['put'],
   '/api/v2/admin/boards': ['get', 'post'],
   '/api/v2/admin/announcements': ['get', 'post'],
+  // 2026-10-31 M2 打磨 公告详情/编辑（草稿或已撤回；发布内容先撤回再改）
+  '/api/v2/admin/announcements/{id}': ['get', 'put'],
+  // 2026-10-31 M2 打磨 公告撤回（已发布 -> WITHDRAWN，读者列表立即消失）
+  '/api/v2/admin/announcements/{id}/withdraw': ['post'],
   '/api/v2/admin/pages': ['get', 'post'],
   // 2026-09-29 批次：页面草稿 REST（新建 / 追加修订 / 读 head，修订号与发布版本同线）
   '/api/v2/admin/pages/drafts': ['post'],
@@ -364,6 +425,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/forum/settings': ['get', 'put'],
   '/api/v2/forum-settings/client': ['get'],
   '/api/v2/admin/feedback': ['get', 'post'],
+  // 2026-10-31 反馈详情（M2）：列表不解密正文，处置前按 id 取一次
+  '/api/v2/admin/feedback/{feedbackId}': ['get'],
   // V109 协议文档管理：有界清单 + 详情/改写/发布/下线（写操作均声明 Idempotency-Key）
   '/api/v2/admin/agreements': ['get'],
   '/api/v2/admin/agreements/{docKey}': ['get', 'put'],
@@ -372,6 +435,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // V109 底部导航配置：管理端读写 + 小程序端读
   '/api/v2/admin/nav-config': ['get', 'put'],
   '/api/v2/nav-config': ['get'],
+  // V137 平台客服联系方式：管理端读写 + 帮助页「微信客服」入口读（匿名可达，PUBLIC_OPERATIONS 成员）
+  '/api/v2/admin/contact-config': ['get', 'put'],
+  '/api/v2/contact-support': ['get'],
   // V111 通知渠道配置：管理端列表 + 按 kind 更新
   '/api/v2/admin/notification-channels': ['get'],
   '/api/v2/admin/notification-channels/{kind}': ['put'],
@@ -500,7 +566,11 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-10-18 V94 活动报名：+2 列表读取（GET /activities/signups/mine、GET /admin/activities/{id}/signups），62 → 64。
 // 2026-10-24 治理三连：+2（评论治理列表、私信会话列表——均 x-list 游标信封），64 → 66。
 // 2026-10-29 资金补偿工单：+1 游标列表（GET /admin/funds/compensation-cases，x-list），74 → 75。
-const EXPECTED_LIST_OPERATIONS = 75
+// 2026-10-31 作者中心我的帖子 + 平台通知收件箱：+2 游标列表（GET /contents/mine、GET /notifications/platform），75 → 77。
+// 2026-10-31 V129 审批中心：+1 游标列表（GET /admin/approvals），77 → 78。
+// 2026-10-31 V131 二手议价：+2 游标列表（我的还价 / 收到的还价），78 → 80。
+// 2026-10-31 V135 积分商城：+2 游标列表（我的兑换记录 / 管理端兑换队列），80 → 82。
+const EXPECTED_LIST_OPERATIONS = 82
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /**
@@ -522,6 +592,12 @@ const UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS = {
   signUpForActivity: 'One signup row per tenant+activity+account (transactional unique key): replay returns 200 with the existing row, 201 only on first insert; no request key consumed.',
   cancelMyActivitySignup: 'Domain state guard rejects duplicate cancels with 409 (already cancelled or already checked in — never silently succeeds); no request key consumed.',
   adminCheckInActivitySignup: 'Repeat scans are idempotent in the domain (already CHECKED_IN returns current facts with 200); waitlisted or cancelled arrivals conflict with 409; no request key consumed.',
+  // V133 邀请码族：建码由"同校一人一张 ACTIVE 码"生成列唯一键裁决（并发输家回读赢家），
+  // 兑换由 uk_invite_invitee 终身一次 + 同码重放返回首次结果裁决；端点不消费请求键。
+  ensureMyInviteCode: 'One ACTIVE code per tenant+inviter enforced by a generated-column unique key; concurrent calls return the winner code; no request key consumed.',
+  redeemInviteCode: 'Lifetime one redemption per invitee enforced by uk_invite_invitee; replay of the same code returns the first result, a different code conflicts with 409; no request key consumed.',
+  // V134 每日任务领取：uk_task_claim(account, task, claim_date) 兜底一天一次，重放返回首次奖励值。
+  claimGrowthTaskReward: 'One claim per account+task+campus day enforced by uk_task_claim; replay returns the first reward without awarding again; no request key consumed.',
 } as const
 /**
  * 切换窗口的两条只读判据（封闭豁免清单，下面三处都做了**双向**断言，不许悄悄扩表或留过期豁免）。
@@ -540,7 +616,10 @@ const CUTOVER_PROBE_OPERATIONS = ['healthReady', 'healthMigrations']
  *  listPublicCampuses（V78）：注册页拿到令牌前就要选校区、小程序登录前要做就近检测，
  *  响应只有校区 ID/名称/坐标，没有任何账号或业务数据；服务端缺省公开集见 V2GatewayProperties。 */
 const PUBLIC_OPERATIONS = ['getPublishedAgreement', 'authRegister', 'authLogin', 'authWechatSession', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback',
-    'listPublicCampuses',
+    'listPublicCampuses', 'submitAccountAppeal',
+    // V137 平台客服联系方式：帮助页「微信客服」入口的引导性读口，匿名可达
+    // （响应只有二维码媒体 UUID 与公告两项，没有任何账号或业务数据）。
+    'getContactSupport',
     // V71 登录前置三件套：图形验证码签发、找回密码的挑战与确认都在「拿到令牌之前」使用，
     // 响应只有验证码图片/PNG 与题目键，不回显账号是否存在（枚举防线见 V2GatewayProperties 的匿名档位）。
     'authGetCaptcha', 'authPasswordResetChallenge', 'authPasswordResetConfirm',
@@ -575,6 +654,9 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   'components/schemas/ErrandEvidenceListResponse',
   'components/schemas/ErrandConfigBoard',
   'components/schemas/ErrandRiskAppealListResponse',
+  // 2026-10-31 二手订单状态轨迹：一单的 trade_order_move 事实有界（maxItems 200），
+  // 当事人一次拉全、按发生顺序渲染，不翻页。
+  'components/schemas/SecondhandOrderTimelineResponse',
   // 2026-10-30 交接收件箱：只含"给我的、仍 OFFERED"的交接，单账号同时可接要约以个位数计
   // （发起方同一订单同时只能有一条 OPEN，且交接是短时动作），maxItems 100，一次拉全不翻页。
   'components/schemas/ErrandIncomingHandoffList',
@@ -605,6 +687,8 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   'components/schemas/AgreementListResponse',
   // V109 底部导航配置体：槽位硬上限 5（maxItems 5），是配置对象不是数据列表。
   'components/schemas/NavConfigPayload',
+  // 2026-10-31 M2-2 订阅模板配置：kind 词表由通知渠道配置封死（maxItems 32），一次拉全、不翻页。
+  'components/schemas/NotificationSubscribeConfigResponse',
   // V109 底部导航客户端下发体：同上——配置下发（含短时效图标 URL 换发口径），槽位硬上限 5。
   'components/schemas/NavConfigClient',
   // V109 底部导航管理端视图：同一配置对象的管理端形态（含 audit 元数据），槽位硬上限 5。
@@ -902,7 +986,25 @@ describe('V2 路由表', () => {
     // 397 → 403。
     // 2026-10-30 审核台揭示匿名作者：+1 GET /admin/contents/{id}/author-identity，403 → 404。
     // 2026-10-30 交接收件箱：+1 GET /errand/handoffs/incoming（承接人发现入口），404 → 405。
-    expect(TABLE_OPERATIONS.length).toBe(405)
+    // 2026-10-31 本批闭环：+7（作者中心 GET mine / POST submit、平台通知 GET platform / PUT 单条 /
+    //   PUT 全部、提现能力 GET capability、反馈历史 GET /feedback），405 → 412。
+    // 2026-10-31 M2-1 退款协商再 +2（卖家拒绝 POST、买家撤销 POST）：413 → 415。
+    // 2026-10-31 M2-2 校园/订阅配置 +2（GET /errand/campus、GET /notification-subscriptions）：415 → 417。
+    // 2026-10-31 M2 残余 举报结果页 +1（GET /reports/mine）：417 → 418。
+    // 2026-10-31 M2 残余 反馈详情 +1（GET /admin/feedback/{id}）：418 → 419。
+    // 2026-10-31 M2 残余 账号申诉 +1（POST /account-appeals）：419 → 420。
+    // 2026-10-31 M2 残余 订单详情 +1（GET /admin/orders/{id}）：420 → 421。
+    // 2026-10-31 M2 打磨 公告撤回 +1（POST /admin/announcements/{id}/withdraw）：421 → 422。
+    // 2026-10-31 公告详情/编辑 +2（GET/PUT /admin/announcements/{id}）：422 → 424。
+    // 2026-10-31 V129 审批中心 +4（GET/POST /admin/approvals、GET 详情、POST 复核）：424 → 428。
+    // 2026-10-31 M3 订单状态轨迹 +1（GET /secondhand/orders/{id}/timeline）：428 → 429。
+    // 2026-10-31 审批侧栏角标 +1（GET /admin/approvals/summary）：429 → 430。
+    // 2026-10-31 V131 二手议价 +6（还价/我的/收到/接受/拒绝/撤销）：430 → 436。
+    // 2026-10-31 V133 邀请码 +3、V134 每日任务 +2：436 → 441。
+    // 2026-10-31 V135 积分商城 +9（C 端目录/我的兑换/兑换三口 + 管理端目录读写、兑换列表、核销、撤销）：441 → 450。
+    // 2026-11-01 V137 平台客服联系方式 +3（admin GET/PUT contact-config + client GET contact-support）：450 → 453。
+    // 2026-11-01 V137 被邀请人任务进度 +1（GET /invites/me/invitees，推广者只读视图）：453 → 454。
+    expect(TABLE_OPERATIONS.length).toBe(454)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1069,7 +1171,15 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-28 商品举报 POST /secondhand/listings/{id}/reports（ReportCreateRequest）+1，150 → 151。
     // V126 运营推送 POST /admin/push-tasks（AdminPushTaskCreateRequest）+1，151 → 152。
     // 2026-10-29 资金补偿工单 +3 带请求体写（裁决/红冲/退款释放），152 → 155。
-    expect(requestBodies.length).toBe(155)
+    // 2026-10-31 卖家同意退款（可选 reason 体），155 → 156。
+    // 2026-10-31 M2-1 卖家拒绝退款（必填 reason 体），156 → 157。
+    // 2026-10-31 V129 审批中心 +2 带请求体写（AdminApprovalCreateRequest、AdminApprovalDecisionRequest）：
+    //   实读 159 → 161（上一行注释的 157 是历史漂移，以本行实读数为准）。
+    // 2026-10-31 V131 议价还价 +1（SecondhandOfferCreateRequest）：161 → 162。
+    // 2026-10-31 V133 邀请码兑换 +1（InviteRedeemRequest）：162 → 163。
+    // 2026-10-31 V135 积分商城管理端 +4（建目录/改目录/核销/撤销请求体；C 端兑换是无请求体的幂等动作）：163 → 167。
+    // 2026-11-01 V137 平台客服联系方式 +1（PUT /admin/contact-config，AdminContactConfigUpdateRequest）：167 → 168。
+    expect(requestBodies.length).toBe(168)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -1251,7 +1361,18 @@ describe('写操作幂等键', () => {
     // 2026-10-28 会话参与方偏好四写口（pin/unpin/mute/unmute）+1 商品举报 POST，共 +5，208 → 213。
     // V126 运营推送 POST /admin/push-tasks（强制 Idempotency-Key）+1，213 → 214。
     // 2026-10-29 资金补偿工单 +4 写（裁决/红冲/退款重试/释放，全部强制 Idempotency-Key），214 → 218。
-    expect(TABLE_WRITE_COUNT).toBe(218)
+    // 2026-10-31 内容重新提交 +1、平台通知单条/全部已读 +2（均强制 Idempotency-Key），218 → 221。
+    // 2026-10-31 M2-1 卖家同意 +1（221→222），卖家拒绝 +1、买家撤销 +1（222→224）。
+    // 2026-10-31 M2 残余 账号申诉 +1（公开写）：224 → 225。
+    // 2026-10-31 M2 打磨 公告撤回 +1：225 → 226。
+    // 2026-10-31 公告编辑 +1（PUT）：226 → 227。
+    // 2026-10-31 V129 审批中心 +2 写（申请 POST、复核 POST，均强制 Idempotency-Key）：227 → 229。
+    // 2026-10-31 V131 二手议价 +4 写（还价/接受/拒绝/撤销）：229 → 233。
+    // 2026-10-31 V133 邀请码 +2 写（生成复用/兑换）：233 → 235。
+    // 2026-10-31 V134 每日任务 +1 写（领取）：235 → 236。
+    // 2026-10-31 V135 积分商城 +5 写（兑换 / 建目录 / 改目录 PATCH / 核销 / 撤销，均强制 Idempotency-Key）：236 → 241。
+    // 2026-11-01 V137 平台客服联系方式 +1 写（PUT /admin/contact-config，强制 Idempotency-Key）：241 → 242。
+    expect(TABLE_WRITE_COUNT).toBe(242)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1270,7 +1391,7 @@ describe('写操作幂等键', () => {
     const derived = writes.filter((view) => typeof view.operation['x-idempotency-source'] === 'string')
     expect(derived.map((view) => view.operationId).sort()).toEqual([...DERIVED_IDEMPOTENCY_OPERATIONS].sort())
     expect(Object.keys(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS)).toEqual(
-        ['rateSecondhandOrder', 'errandRateOrder', 'errandUrgeOrder', 'signUpForActivity', 'cancelMyActivitySignup', 'adminCheckInActivitySignup'])
+        ['rateSecondhandOrder', 'errandRateOrder', 'errandUrgeOrder', 'signUpForActivity', 'cancelMyActivitySignup', 'adminCheckInActivitySignup', 'ensureMyInviteCode', 'redeemInviteCode', 'claimGrowthTaskReward'])
     expect(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS.rateSecondhandOrder.trim().length).toBeGreaterThan(30)
     for (const view of writes) {
       if (Object.hasOwn(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS, view.operationId)) continue
@@ -1495,7 +1616,16 @@ describe('客户端版本与安全面', () => {
     // 166 → 169。
     // 2026-10-29 资金补偿工单 +6 管理端操作，169 → 175。
     // 2026-10-30 审核台揭示匿名作者 +1 管理端操作，175 → 176。
-    expect(TABLE_ADMIN_COUNT).toBe(176)
+    // 2026-10-31 反馈详情 GET /admin/feedback/{id} +1 管理端操作，176 → 177。
+    // 2026-10-31 订单详情 GET /admin/orders/{id} +1 管理端操作，177 → 178。
+    // 2026-10-31 公告撤回 POST /admin/announcements/{id}/withdraw +1，178 → 179。
+    // 2026-10-31 公告详情/编辑 +2 管理端操作，179 → 181。
+    // 2026-10-31 V129 审批中心 +4 管理端操作（申请列表/发起、详情、复核），181 → 185。
+    // 2026-10-31 审批侧栏角标 +1（GET /admin/approvals/summary），185 → 186。
+    // 2026-10-31 审批侧栏角标 +1（GET /admin/approvals/summary），185 → 186。
+    // 2026-10-31 V135 积分商城管理端 +6（目录 GET/POST、目录 PATCH、兑换列表、核销、撤销），186 → 192。
+    // 2026-11-01 V137 平台客服联系方式 +2 管理端操作（GET/PUT /admin/contact-config），192 → 194。
+    expect(TABLE_ADMIN_COUNT).toBe(194)
   })
 })
 
@@ -1579,7 +1709,9 @@ describe('事件契约与 EventKind 对齐', () => {
     // 2026-09-29 跑腿 V4：+6 autoCompleted / autoCompletionBlocked / disputeOpened /
     // receiptCodeLocked / evidenceRejected / locationStale
     // 2026-10-17 补登（S3 骑手审批通知）：+2 errand.riderApproved / errand.riderDenied，34 → 36。
-    expect(fromJava.length).toBe(36)
+    // 2026-10-31 内容审核结论通知：+1 content.reviewed，36 → 37。
+    // 2026-11-01 管理动作通知：+1 content.moderated，37 → 38。
+    expect(fromJava.length).toBe(38)
     expect(fromYaml.length).toBe(fromJava.length)
     const index = new Map(fromYaml.map((item) => [`${item.eventType}@${item.eventVersion}`, item]))
     for (const java of fromJava) {

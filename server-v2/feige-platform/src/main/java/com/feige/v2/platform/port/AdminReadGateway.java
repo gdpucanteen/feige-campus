@@ -151,14 +151,28 @@ public interface AdminReadGateway {
     }
 
     /**
-     * 七个待办队列的存量计数（V69 + 2026-10-30 救援任务）。
+     * 八个待办队列的存量计数（V69 + 2026-10-30 救援任务 + V129 审批中心）。
      * {@code overdueContentCount} 是 UNDER_REVIEW 且 review_due_at 已过的子集——
      * "待审核"与"已超时"是包含关系，页面分别渲染，不在这里合并。
      */
     record QueuesOverview(long pendingContentCount, long overdueContentCount, long pendingReportCount,
                           long pendingVerificationCount, long pendingSecondhandReviewCount,
-                          long openFeedbackCount, long openRescueTaskCount) {
+                          long openFeedbackCount, long openRescueTaskCount, long pendingApprovalCount) {
     }
+
+    /**
+     * 二手交易转化漏斗（M3）：窗口内四步各自发生的独立事实数。
+     *
+     * <p>四个数不是同一批商品的逐步留存（发布不会等于下单），页面只展示步骤间转化率；
+     * 软删商品仍计入发布——发布是已发生事实，不因后来下架而消失。
+     */
+    record FunnelStats(long listingCreatedCount, long orderCreatedCount, long orderPaidCount,
+                       long orderCompletedCount, long errandOrderCreatedCount, long errandOrderAcceptedCount,
+                       long errandOrderDeliveredCount, long errandOrderCompletedCount) {
+    }
+
+    /** 转化漏斗：时间窗与 {@link #overviewMetrics} 同一口径（UTC [from,to)）。 */
+    FunnelStats funnel(TenantScoped scope, Instant from, Instant to);
 
     /** 统计：按租户分组返回，绝不允许返回未收窄的总量。 */
     List<AdminStatRow> stats(TenantScoped scope, String subjectType, Instant from, Instant to);

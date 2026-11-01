@@ -76,6 +76,8 @@
         <view v-for="item in visibleOrders" :key="item.id" class="v2-errand__card">
           <text class="v2-errand__state" :class="stateTagClass(item.state)">{{ STATE_LABELS[item.state] ?? item.state }}</text>
           <text class="v2-errand__meta">{{ t('mini.errandOrder.labelService') }}{{ SERVICE_LABELS[item.serviceType ?? ''] ?? t('mini.tpl.errand') }} · {{ t('mini.errandOrder.labelReward') }}{{ formatMoney(item.rewardAmountMinor, item.currency) }}</text>
+          <!-- 骑手净额（对接单/履约中的骑手）：悬赏减平台佣金后的预计到手，契约 riderEarningAmountMinor -->
+          <text v-if="roleFor() === 'RIDER' && item.riderEarningAmountMinor != null" class="v2-errand__meta">{{ t('mini.errandOrder.labelRiderNet') }}{{ formatMoney(item.riderEarningAmountMinor, item.currency) }}</text>
           <text v-if="item.pickupLocation" class="v2-errand__meta">{{ t('mini.errandOrder.labelPickup') }}{{ squareAddress(item.pickupLocation) }}</text>
           <text v-if="item.dropoffLocation" class="v2-errand__meta">{{ t('mini.errandOrder.labelDropoff') }}{{ squareAddress(item.dropoffLocation) }}</text>
           <!-- 物品/时限事实（V74）：物品类型必发，描述/价值声明未填缺席；要求送达时间 = 发单时冻结的 serviceWindowEnd -->
@@ -101,9 +103,17 @@
             <template v-else-if="evidenceGroupsOf(item).length > 0">
               <view v-for="group in evidenceGroupsOf(item)" :key="group.stage" class="v2-errand__evidence-group">
                 <text class="v2-errand__meta">{{ group.label }}</text>
-                <text v-for="entry in group.items" :key="entry.evidenceId" class="v2-errand__meta">{{ evidenceItemText(entry) }}</text>
+                <view v-for="entry in group.items" :key="entry.evidenceId" class="v2-errand__evidence-row">
+                  <image
+                    v-if="entry.url"
+                    :src="entry.url"
+                    mode="aspectFill"
+                    class="v2-errand__evidence-thumb"
+                    @tap="previewEvidence(entry.url)"
+                  />
+                  <text class="v2-errand__meta">{{ evidenceItemText(entry) }}</text>
+                </view>
               </view>
-              <text class="v2-errand__meta">{{ t('mini.tpl.photo-details-are-not-available-online-contact-s') }}</text>
             </template>
             <text v-else class="v2-errand__meta">{{ t('mini.tpl.no-valid-evidence-yet-contact-support-to-verify') }}</text>
           </view>
@@ -336,7 +346,7 @@ import { requestSubscribe } from '../../shared/subscribe'
  *  - 角色与动作可操作性全部来自服务端返回的订单状态（state），客户端不做本地裁决。
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import Taro, { useDidHide, useDidShow, useUnload, useShareAppMessage } from '@tarojs/taro'
+import Taro, { useDidHide, useDidShow, usePullDownRefresh, useUnload, useShareAppMessage } from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
@@ -378,6 +388,7 @@ import type {
   ErrandOrder,
   RiderEligibility,
 } from '../../services/api/trade'
+import { runPaymentFlow } from '../../payments/payment-flow'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
@@ -999,7 +1010,7 @@ function evidenceGroupsOf(target: ErrandOrder): EvidenceGroup[] {
 }
 
 /** 单条证据文案：ACCEPTED 显"已合格"+时间；REJECTED 带服务端拒绝原因；其余状态词直出。
- *  照片本体查看端点未上线，mediaId 只作为凭证编号展示，不渲染任何假图。 */
+ *  照片由服务端签发短 TTL 签名 URL；URL 缺席时只展示 mediaId 凭证编号，不渲染假图。 */
 function evidenceItemText(entry: ErrandEvidenceItem): string {
   const media = t('mini.tpl.proof-p1', { p1: (entry.mediaId) })
   if (entry.status === 'ACCEPTED') {
@@ -1010,6 +1021,11 @@ function evidenceItemText(entry: ErrandEvidenceItem): string {
     return t('mini.tpl.rejected-p1-p2', { p1: (entry.rejectReason ?? t('mini.tpl.no-reason-provided')), p2: (media) })
   }
   return `${EVIDENCE_STATUS_LABELS[entry.status] ?? entry.status} · ${media}`
+}
+
+function previewEvidence(url: string | undefined): void {
+  if (!url) return
+  void Taro.previewImage({ urls: [url], current: url })
 }
 
 // ---------- 发布者查看当前收货码（GET /receipt-code）+ 重签（POST /receipt-code/regenerate） ----------
@@ -1354,6 +1370,12 @@ function describeRiderIneligible(cause: V2ApiError): string | undefined {
  */
 async function handleAccept(target: ErrandOrder): Promise<void> {
   if (pendingOrderId.value) return
+  // 接单后就要开始履约并占用骑手在线接单名额，先确认再请求定位。
+  const confirmed = await Taro.showModal({
+    title: t('mini.tpl.accept-order'),
+    content: t('mini.errandOrder.acceptConfirm'),
+  })
+  if (!confirmed.confirm) return
   pendingOrderId.value = target.id
   let fix: { latitude?: number; longitude?: number; accuracy?: number }
   try {
@@ -1440,18 +1462,24 @@ function handleDeliver(target: ErrandOrder): Promise<void> {
     setCardFeedback(target.id, false, t('mini.tpl.upload-delivery-proof-first'))
     return Promise.resolve()
   }
-  return runAction(
-    target,
-    async () => {
-      const updated = await deliverErrandOrder({ orderId: target.id, mediaIds: proofMediaIds })
-      // 送达后清掉本地暂存，防止把旧凭证重复提交给下一单
-      clearProofsOf(target.id)
-      return updated
-    },
-    t('mini.tpl.delivery-registered'),
-    t('mini.tpl.failed-to-register-delivery-try-again-later'),
-    { ERRAND_EVIDENCE_POLICY_VIOLATED: t('mini.tpl.upload-delivery-proof-first') },
-  ).then(() => undefined)
+  return Taro.showModal({
+    title: t('mini.tpl.confirm-delivery'),
+    content: t('mini.errandOrder.deliverConfirm'),
+  }).then((confirmed) => {
+    if (!confirmed.confirm) return
+    return runAction(
+      target,
+      async () => {
+        const updated = await deliverErrandOrder({ orderId: target.id, mediaIds: proofMediaIds })
+        // 送达后清掉本地暂存，防止把旧凭证重复提交给下一单
+        clearProofsOf(target.id)
+        return updated
+      },
+      t('mini.tpl.delivery-registered'),
+      t('mini.tpl.failed-to-register-delivery-try-again-later'),
+      { ERRAND_EVIDENCE_POLICY_VIOLATED: t('mini.tpl.upload-delivery-proof-first') },
+    ).then(() => undefined)
+  })
 }
 
 function clearProofsOf(orderId: string): void {
@@ -1529,39 +1557,39 @@ async function handleCancel(target: ErrandOrder): Promise<void> {
  * 去支付（POST /{id}/pay）：建支付意图后如实回显结果；渠道未装配 503 时提示
  * "托管支付接入后开放"，绝不伪装支付成功。成功（真实渠道场景）后刷新订单状态。
  */
-/** 微信收银台五要素齐备才调起；缺项不伪造调起（与二手/钱包/会员同口径）。 */
-function cashierParamsOf(params: Record<string, string> | undefined): {
-  timeStamp: string; nonceStr: string; package: string
-  signType: 'MD5' | 'HMAC-SHA256' | 'RSA'; paySign: string
-} | null {
-  if (!params?.timeStamp || !params.nonceStr || !params.package || !params.paySign) return null
-  const signType = params.signType
-  if (signType !== 'MD5' && signType !== 'HMAC-SHA256' && signType !== 'RSA') return null
-  return { timeStamp: params.timeStamp, nonceStr: params.nonceStr, package: params.package, signType, paySign: params.paySign }
-}
 
 async function handlePay(target: ErrandOrder): Promise<void> {
   if (pendingOrderId.value) return
   pendingOrderId.value = target.id
   try {
-    const intent = await payErrandOrder(target.id)
-    const cashier = cashierParamsOf(intent.gatewayParams)
-    // weapp 走真实收银台；H5 没有可用的 requestPayment，保持“意图已创建”的诚实提示。
-    if (cashier && process.env.TARO_ENV !== 'h5') {
-      try {
-        await Taro.requestPayment(cashier)
-        const refreshed = await getErrandOrder(target.id)
-        replaceOrder(refreshed)
-        setCardFeedback(target.id, true, t('mini.tpl.payment-invoked-check-the-server-order-status-fo'))
-      } catch (payCause) {
-        setCardFeedback(target.id, false,
-          t('mini.secondhandOrder.payIncomplete', { reason: payCause instanceof Error && payCause.message ? payCause.message : t('mini.tpl.cancelled-by-user-or-payment-channel-failure') }))
-      }
-      return
+    const flow = await runPaymentFlow({
+      bizKey: `errand:${target.id}`,
+      h5: process.env.TARO_ENV === 'h5',
+      createIntent: async () => {
+        const intent = await payErrandOrder(target.id)
+        return {
+          paymentId: intent.id,
+          status: intent.status,
+          channel: intent.channel,
+          gatewayParams: intent.gatewayParams,
+        }
+      },
+    })
+    if (flow.outcome === 'paid') {
+      const refreshed = await getErrandOrder(target.id)
+      replaceOrder(refreshed)
+      setCardFeedback(target.id, true, t('mini.tpl.payment-invoked-check-the-server-order-status-fo'))
+    } else if (flow.outcome === 'cancelled') {
+      setCardFeedback(target.id, false, t('mini.secondhandOrder.payIncomplete', {
+        reason: flow.reason && flow.reason !== 'cancelled'
+          ? flow.reason
+          : t('mini.tpl.cancelled-by-user-or-payment-channel-failure'),
+      }))
+    } else {
+      const refreshed = await getErrandOrder(target.id)
+      replaceOrder(refreshed)
+      setCardFeedback(target.id, true, t('mini.tpl.payment-order-created-complete-the-payment'))
     }
-    setCardFeedback(target.id, true, t('mini.tpl.payment-order-created-complete-the-payment'))
-    const refreshed = await getErrandOrder(target.id)
-    replaceOrder(refreshed)
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 503) {
       setCardFeedback(target.id, false, t('mini.tpl.escrow-payment-channel-not-available-yet'))
@@ -1804,9 +1832,33 @@ async function silentRefreshCurrent(): Promise<void> {
   }
 }
 
+// ---------- 详情轮询 ----------
+
+/** 详情页每 20 秒静默回读一次订单（骑手接单/送达/换码/超时不依赖用户手动刷新）。 */
+const DETAIL_POLL_MS = 20_000
+let detailPollTimer: ReturnType<typeof setInterval> | null = null
+let detailPolling = false
+
+function startDetailPolling(): void {
+  if (detailPollTimer !== null || !orderIdParam.value) return
+  detailPollTimer = setInterval(() => {
+    if (view.value !== 'detail' || detailPolling) return
+    detailPolling = true
+    void silentRefreshCurrent().finally(() => { detailPolling = false })
+  }, DETAIL_POLL_MS)
+}
+
+function stopDetailPolling(): void {
+  if (detailPollTimer !== null) {
+    clearInterval(detailPollTimer)
+    detailPollTimer = null
+  }
+}
+
 // ---------- 生命周期清理 ----------
 
 useDidHide(() => {
+  stopDetailPolling()
   // 页面隐藏立即停上报，后台不再采集定位
   stopAllHeartbeats()
 })
@@ -1820,11 +1872,27 @@ useDidShow(() => {
   void loadIncomingHandoffs()
   booted = true
   syncHeartbeatsWithVisibleOrders()
+  startDetailPolling()
+})
+
+// 下拉刷新：用户主动拉取当前 tab/详情的最新事实；与 useDidShow 共用静默刷新，
+// 不翻整页 loading，结束后必须 stopPullDownRefresh（否则转圈常驻）。
+usePullDownRefresh(async () => {
+  try {
+    await silentRefreshCurrent()
+  } finally {
+    void Taro.stopPullDownRefresh()
+  }
 })
 
 useUnload(() => {
+  stopDetailPolling()
   stopAllHeartbeats()
   stopMinuteTick()
+})
+
+onUnmounted(() => {
+  stopDetailPolling()
 })
 
 onUnmounted(() => {
@@ -1909,6 +1977,8 @@ defineExpose({
   startLocationHeartbeat,
   stopLocationHeartbeat,
   stopAllHeartbeats,
+  startDetailPolling,
+  stopDetailPolling,
   roleFor,
   load,
   loadExisting,
@@ -2039,6 +2109,8 @@ onMounted(() => {
     display: flex; flex-direction: column; gap: 4rpx;
     padding-left: 18rpx; border-left: 4rpx solid var(--feige-border);
   }
+  &__evidence-row { display: flex; gap: 12rpx; align-items: center; }
+  &__evidence-thumb { width: 112rpx; height: 112rpx; border-radius: var(--feige-radius-md); flex-shrink: 0; }
   &__proofs { display: flex; flex-direction: column; gap: 8rpx; align-items: flex-end; }
   &__proof { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
   &__option-btn {
@@ -2089,7 +2161,7 @@ onMounted(() => {
   /* 双向评价（P0-1）：星级与词表标签的轻量点选样式 */
   &__rating-row { display: flex; flex-wrap: wrap; gap: 10rpx; margin: 6rpx 0; }
   &__rating-star {
-    font-size: 40rpx; line-height: 1.2; color: var(--feige-border, #ccc); cursor: pointer;
+    font-size: 40rpx; line-height: 1.2; color: var(--feige-border, #ccc); cursor: pointer; /* a11y:fixed: 评分星星图标固定 */
     &--on { color: var(--feige-gold); }
   }
   &__rating-tag {

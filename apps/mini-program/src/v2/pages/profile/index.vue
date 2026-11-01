@@ -128,9 +128,21 @@
 
       <!-- 功能入口：单色线性图标（与全站图标语言一致，Threads 式极简）；每个入口指向的消费端页面由对应功能提供；入口存在而页面缺失视为缺陷 -->
       <view class="feige-cells">
+        <!-- 管理员订单处置（2026-11-01）：二手/跑腿订单的移动端基本强操作，仅管理角色可见 -->
+        <view v-if="isAdminUser" class="feige-cell" @tap="go('/v2/pages-trade/admin-orders/index')">
+          <view class="feige-i feige-i-shield-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.adminOrders.title') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/notifications/index')">
           <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">{{ t('mini.profile.notifications') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <!-- 作者中心：审核中/未通过/驳回原因/重新提交，发帖闭环的消费端 -->
+        <view class="feige-cell" @tap="go('/v2/pages/my-posts/index')">
+          <view class="feige-i feige-i-receipt-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.myPosts.title') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <!-- 微信订阅消息管理（一次性授权重新触发）：与站内通知设置互补，不与"法律与账号"卡片冲突 -->
@@ -201,6 +213,27 @@
           <text class="feige-cell__label">{{ t('mini.profile.addressBook') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
+        <view class="feige-cell" @tap="go('/v2/pages-trade/offers/index')">
+          <view class="feige-i feige-i-tag-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.profile.myOffers') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <!-- 邀请同学（V133）：我的邀请码与兑换入口 -->
+        <view class="feige-cell" @tap="go('/v2/pages-trade/invite/index')">
+          <view class="feige-i feige-i-share-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.profile.invite') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <view class="feige-cell" @tap="go('/v2/pages/help/index')">
+          <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.profile.help') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <view class="feige-cell" @tap="go('/v2/pages/reports/index')">
+          <view class="feige-i feige-i-shield-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.profile.myReports') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
         <view class="feige-cell" @tap="go('/v2/pages/feedback/index')">
           <view class="feige-i feige-i-comment-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">{{ t('mini.profile.feedback') }}</text>
@@ -222,16 +255,6 @@
           <view class="feige-i feige-i-shield-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">{{ t('mini.profile.accountSecurity') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- 管理模式开关：仅内容管理员（MODERATOR/SCHOOL_ADMIN/PLATFORM_ADMIN）可见；
-             角色以服务端 me() 下发为准，普通用户整行不渲染 -->
-        <view v-if="isAdminUser" class="feige-cell v2-profile__admin-cell" @tap="toggleAdminMode">
-          <view class="feige-i feige-i-shield-indigo v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.adminMode') }}</text>
-          <!-- 手写开关（全站无 Taro <switch> 用例；手写 pill 与 Threads 拍平风一致） -->
-          <view class="v2-profile__admin-toggle" :class="{ 'v2-profile__admin-toggle--on': adminModeEnabled }">
-            <view class="v2-profile__admin-toggle-knob" />
-          </view>
         </view>
       </view>
       <!-- /② 业务芯（交易宫格 + 最近订单 + 功能菜单列表 结束） -->
@@ -290,7 +313,7 @@ import { copyTextWithToast } from '../../shared/clipboard'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
 import { errorTextOf, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
-import { adminModeEnabled, isAdminRole, resetAdminMode, setAdminModeEnabled } from '../shared/admin-mode'
+import { adminModeEnabled, isAdminRole, setAdminRole } from '../shared/admin-mode'
 import { accountRestriction, alertAccountRestrictionOnEnter, applyRestrictionFromProfile, formatMuteRemaining } from '../shared/account-restriction'
 // R-15 第二刀：登录态只读消费 session store（不写 storage、不改变数据获取逻辑）。
 import { useSessionStore } from '../../stores/session'
@@ -347,13 +370,8 @@ const verificationLabel = computed(() => {
 
 const verificationTone = computed(() => (verificationLabel.value === t('mini.profile.verification.VERIFIED') ? 'ok' : 'warn'))
 
-// ---------- 管理模式（仅内容管理员可见开关；角色以服务端 me() 下发为准） ----------
+// ---------- 管理视角（身份驱动）：管理员打开即管，无需手动开关（2026-11-01 PM 审查改造） ----------
 const isAdminUser = computed(() => isAdminRole(user.value?.role))
-
-/** 点按整行切换管理模式：与本地存储同步（setAdminModeEnabled 内部写存储）。 */
-function toggleAdminMode(): void {
-  setAdminModeEnabled(!adminModeEnabled.value)
-}
 
 // ---------- 账号受限状态（被禁言本人视角；me() 回填后由共享 store 驱动） ----------
 const restriction = accountRestriction
@@ -452,8 +470,8 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     const profile = await me()
     user.value = profile
     applyRestrictionFromProfile(profile)
-    // 角色不再是管理员（换号/角色被回收）时强制复位管理模式：本地开关只是阅读偏好，不构成权限
-    if (!isAdminRole(user.value.role)) resetAdminMode()
+    // 管理视角由服务端角色直接驱动：管理员打开即管，普通用户/角色被回收自动关闭（2026-11-01 改造）
+    setAdminRole(user.value.role)
     // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）。
     // R-15 第二刀：只读消费 session store 的登录态——me() 成功即已登录场景下行为不变，
     // 未登录（如测试桩/异常）不弹“受限”提示（受限弹窗只对已登录用户有意义）。
@@ -522,7 +540,6 @@ defineExpose({
   goSecurity,
   go,
   isAdminUser,
-  toggleAdminMode,
   muteStatusText,
   adminModeEnabled,
 })
@@ -685,18 +702,7 @@ useDidShow(() => {
     font-weight: 700;
   }
   &__admin-banner-icon { width: 30rpx; height: 30rpx; }
-  &__admin-cell { }
-  /* 手写开关 pill：关=灰底灰钮，开=琥珀底（与黄条同色系）白钮右移 */
-  &__admin-toggle {
-    margin-left: auto; width: 84rpx; height: 48rpx; border-radius: 999rpx;
-    background: var(--feige-border); padding: 4rpx; transition: background 160ms ease;
-    &--on { background: var(--feige-warning); }
-  }
-  &__admin-toggle-knob {
-    width: 40rpx; height: 40rpx; border-radius: 50%; background: #fff;
-    box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, 0.18); transition: transform 160ms ease;
-  }
-  &__admin-toggle--on &__admin-toggle-knob { transform: translateX(36rpx); }
+  /* 管理模式开关已废除（2026-11-01 身份驱动改造）：开关 pill 样式一并移除 */
   /* 账号受限状态卡：禁言=琥珀底（与管理黄条同色系但更重），拉黑=红底 */
   &__restrict-card {
     display: flex;

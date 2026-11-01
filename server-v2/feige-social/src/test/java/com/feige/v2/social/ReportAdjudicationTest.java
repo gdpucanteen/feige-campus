@@ -67,6 +67,33 @@ class ReportAdjudicationTest {
     }
 
     @Test
+    @DisplayName("举报人结果列表：只出本人举报；裁决后带理由；他人列表看不到这条")
+    void myReportsScopesToReporterAndExposesDecisionReason() {
+        var reporter = world.ctx(SocialFixtures.OTHER_SCHOOL_READER, ActorRole.STUDENT,
+                SocialFixtures.SCHOOL_A, VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_B, "myrep0001");
+        var before = world.reportService.myReports(reporter, null, 10);
+        assertThat(before.items()).extracting(ReportApplicationService.MyReportView::reportId)
+                .as("第三条举报由 OTHER_SCHOOL_READER 提交，结果页必须能看到")
+                .contains(reportId);
+        var otherReporter = world.ctx(SocialFixtures.CONTENT_OWNER, ActorRole.STUDENT,
+                SocialFixtures.SCHOOL_A, VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_A, "myrep0002");
+        assertThat(world.reportService.myReports(otherReporter, null, 10).items())
+                .extracting(ReportApplicationService.MyReportView::reportId)
+                .as("举报人只能看到自己的举报")
+                .doesNotContain(reportId);
+
+        world.reportService.decide(adminOf(SocialFixtures.SCHOOL_A, "myrep0003"), reportId,
+                Report.Status.REJECTED, "复核不构成违规");
+        var after = world.reportService.myReports(reporter, null, 10);
+        ReportApplicationService.MyReportView row = after.items().stream()
+                .filter(item -> item.reportId().equals(reportId))
+                .findFirst().orElseThrow();
+        assertThat(row.status()).isEqualTo(Report.Status.REJECTED);
+        assertThat(row.decidedAt()).isNotNull();
+        assertThat(row.decisionReason()).as("驳回理由必须回到举报人眼前").isEqualTo("复核不构成违规");
+    }
+
+    @Test
     @DisplayName("举报队列只出待裁决两态：折叠举报在列，裁决后离场；非管理员不可见")
     void queueListsPendingAndFoldedOnly() {
         var admin = adminOf(SocialFixtures.SCHOOL_A, "queue00001");

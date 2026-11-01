@@ -17,6 +17,7 @@ import com.feige.v2.content.application.ContentListItem;
 import com.feige.v2.content.application.OutletProjection;
 import com.feige.v2.content.domain.ContentOutlet;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.pagination.CursorPage;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -133,5 +134,88 @@ class AnonymousContentMaskingTest {
         assertThat(view.body().text()).isEqualTo(AccessDecision.MASKED_EXCERPT);
         assertThat(view.author().exposedAuthorId()).isNull();
         assertThat(view.comments()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("V138 写路径：端口未注入 → persona 分配零感知跳过（存量链路不破坏）")
+    void personaPortAbsentIsZeroPerception() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        ContentFixtures.RecordingPersonaPort probe = new ContentFixtures.RecordingPersonaPort();
+
+        world.publishUnderReview(ANON_AUTHOR, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, true,
+                ContentVisibilitySnapshot.Visibility.PUBLIC, ContentFixtures.SECRET_BODY);
+
+        // 未注入端口/密钥供给器：发布照常成功，只是没有 persona 可分配（纯内容单测切片口径）。
+        assertThat(probe.assignCalls.get()).isZero();
+        assertThat(probe.assigned).isEmpty();
+    }
+
+    @Test
+    @DisplayName("V138 写路径：匿名发布 assign 帖主 persona；同 (帖, 人) 恒定，跨帖重随机；非匿名不触碰")
+    void anonymousPublishAssignsStableOwnerPersona() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        ContentFixtures.RecordingPersonaPort personas = new ContentFixtures.RecordingPersonaPort();
+        byte[] secret = "0123456789abcdef0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        world.service.setAnonymousPersonaPort(personas);
+        world.service.setAnonymousPersonaSecretSupplier(() -> secret);
+
+        PublicId first = world.publishUnderReview(ANON_AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, true, ContentVisibilitySnapshot.Visibility.PUBLIC, ContentFixtures.SECRET_BODY);
+        // 同作者第二帖：fixtures 的便捷发布对同作者复用同一幂等键（会触发重放早退），
+        // 这里手工换幂等键再发一帖——种子掺 contentId，跨帖必须重随机（防跨帖关联，G6/D1）。
+        ContentFixtures.CommandFixture secondWriter = new ContentFixtures.CommandFixture(ANON_AUTHOR,
+                ActorRole.STUDENT, ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, "publish-second-post");
+        PublicId second = world.service.publish(secondWriter.context(),
+                new ContentCommands.Publish(com.feige.v2.content.domain.ContentType.POST,
+                        PublicId.parse(ContentFixtures.BOARD_ID), null, List.of(), ContentFixtures.SECRET_BODY, List.of(),
+                        ContentVisibilitySnapshot.Visibility.PUBLIC, true, null, null)).contentId();
+        // 非匿名发布完全不触碰 persona 链路。
+        world.publishUnderReview(READER, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, false,
+                ContentVisibilitySnapshot.Visibility.PUBLIC, ContentFixtures.SECRET_BODY);
+
+        assertThat(personas.assignCalls.get()).isEqualTo(2);
+        // 帖主 persona 与 kernel 派生口径逐位一致：attempt 0（帖主冲突集恒空）。
+        byte[] expectedSeed = com.feige.v2.kernel.anon.AnonymousPersonaGenerator.deriveSeed(
+                secret, first.value(), ANON_AUTHOR.value());
+        com.feige.v2.kernel.anon.AnonymousPersona expectedFirst =
+                com.feige.v2.kernel.anon.AnonymousPersonaGenerator.derive(expectedSeed, 0);
+        com.feige.v2.kernel.anon.AnonymousPersona expectedSecond =
+                com.feige.v2.kernel.anon.AnonymousPersonaGenerator.derive(
+                        com.feige.v2.kernel.anon.AnonymousPersonaGenerator.deriveSeed(
+                                secret, second.value(), ANON_AUTHOR.value()), 0);
+        assertThat(personas.assigned.get(first.value())).isEqualTo(expectedFirst);
+        assertThat(personas.assigned.get(second.value())).isEqualTo(expectedSecond);
+        // 同 (帖, 人) 重派生恒同（读侧随时可复现同一身份）。
+        assertThat(com.feige.v2.kernel.anon.AnonymousPersonaGenerator.derive(
+                com.feige.v2.kernel.anon.AnonymousPersonaGenerator.deriveSeed(
+                        secret, first.value(), ANON_AUTHOR.value()), 0)).isEqualTo(expectedFirst);
+        // 跨帖重随机：同作者两帖 persona 不同。
+        assertThat(personas.assigned.get(first.value()))
+                .isNotEqualTo(personas.assigned.get(second.value()));
+    }
+
+    @Test
+    @DisplayName("V138 fail-closed：端口已装配但派生密钥为空 → 匿名发布显式 503，非匿名照常")
+    void emptyPersonaSecretRejectsAnonymousPublishOnly() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        ContentFixtures.RecordingPersonaPort personas = new ContentFixtures.RecordingPersonaPort();
+        world.service.setAnonymousPersonaPort(personas);
+        world.service.setAnonymousPersonaSecretSupplier(() -> new byte[0]);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> world.publishUnderReview(ANON_AUTHOR,
+                        VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, true,
+                        ContentVisibilitySnapshot.Visibility.PUBLIC, ContentFixtures.SECRET_BODY))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("persona 派生密钥缺失");
+        assertThat(personas.assignCalls.get()).isZero();
+
+        // 非匿名发布不受 fail-closed 影响。
+        world.publishUnderReview(ANON_AUTHOR, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, false,
+                ContentVisibilitySnapshot.Visibility.PUBLIC, ContentFixtures.SECRET_BODY);
+        assertThat(personas.assignCalls.get()).isZero();
     }
 }

@@ -2,6 +2,7 @@ package com.feige.v2.platform.port;
 
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
 
@@ -41,6 +42,40 @@ public interface NotificationPreferenceGateway {
     Optional<String> pushToken(PublicId accountId);
 
     Optional<String> phoneNumberForSms(PublicId accountId);
+
+    /**
+     * 把设置页的 5 个总开关折叠进有效退订集合。
+     *
+     * <p>{@code muted_kinds} 是细粒度退订（论坛 B9），5 个布尔列是设置页的总开关；
+     * 二者必须合并后再交给投递判定，否则设置页会变成"只写库、不生效"的假控件。
+     * 评论开关同时覆盖 {@code COMMENT} 与 {@code REPLY}；公告开关对应运营推送使用的
+     * {@code SYSTEM_ANNOUNCEMENT}。
+     */
+    static Set<String> withUserSwitches(Set<String> mutedKinds,
+                                        boolean commentEnabled,
+                                        boolean likeEnabled,
+                                        boolean messageEnabled,
+                                        boolean followEnabled,
+                                        boolean announcementEnabled) {
+        Set<String> kinds = new LinkedHashSet<>(mutedKinds == null ? Set.of() : mutedKinds);
+        if (!commentEnabled) {
+            kinds.add("COMMENT");
+            kinds.add("REPLY");
+        }
+        if (!likeEnabled) {
+            kinds.add("LIKE");
+        }
+        if (!messageEnabled) {
+            kinds.add("DIRECT_MESSAGE");
+        }
+        if (!followEnabled) {
+            kinds.add("FOLLOW");
+        }
+        if (!announcementEnabled) {
+            kinds.add("SYSTEM_ANNOUNCEMENT");
+        }
+        return Set.copyOf(kinds);
+    }
 
     /**
      * @param kinds        已退订的通知类型（{@code notification.kind}）

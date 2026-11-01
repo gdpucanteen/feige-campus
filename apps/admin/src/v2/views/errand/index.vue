@@ -218,6 +218,7 @@
           <strong>{{ evidenceStageText(group.stage) }}</strong>
           <div v-for="item in group.items" :key="item.evidenceId" class="v2-errand__evidence-item">
             <el-tag :type="evidenceStatusTag(item.status)">{{ evidenceStatusText(item.status) }}</el-tag>
+            <a v-if="item.url" :href="item.url" target="_blank" rel="noopener" class="v2-errand__evidence-link">{{ t('admin.v2.errand.viewEvidence') }}</a>
             <span v-if="item.rejectReason" class="v2-errand__reject">{{ t('admin.v2.errand.rejectReasonPrefix', { reason: item.rejectReason }) }}</span>
             <span>mediaId {{ item.mediaId }}</span>
             <span>{{ t('admin.v2.errand.uploadedBy', { id: item.uploadedBy ?? '—' }) }}</span>

@@ -16,11 +16,15 @@ type Row = Schemas['Announcement']
 const mockAdminApi = {
   listAnnouncements: vi.fn(),
   createAnnouncement: vi.fn(),
+  withdrawAnnouncement: vi.fn(),
+  getAnnouncementDetail: vi.fn(),
+  updateAnnouncement: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
-vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+const mockElMessageBox = { confirm: vi.fn() }
+vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: mockElMessageBox }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
 
@@ -54,9 +58,56 @@ beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listAnnouncements.mockResolvedValue(pageBody([row()]))
   mockAdminApi.createAnnouncement.mockResolvedValue(row())
+  mockAdminApi.withdrawAnnouncement.mockResolvedValue(row({ state: 'WITHDRAWN' }))
+  mockAdminApi.getAnnouncementDetail.mockResolvedValue(row({ body: '原正文' }))
+  mockAdminApi.updateAnnouncement.mockResolvedValue(row({ title: '新标题', body: '新正文' }))
 })
 
 describe('公告管理页（V2）', () => {
+  it('编辑草稿：按 id 取正文回填，保存只提交 title/body 并刷新', async () => {
+    mockAdminApi.listAnnouncements.mockResolvedValue(pageBody([row({ state: 'DRAFT' })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      list: { rows: { value: Row[] } }
+      form: { title: string; body: string; offlineAt: string; publishImmediately: boolean }
+      dialogMode: string
+      openEdit: (row: Row) => Promise<void>
+      confirm: () => Promise<void>
+    }
+    await vm.openEdit(vm.list.rows.value[0])
+    await flushPromises()
+    expect(mockAdminApi.getAnnouncementDetail).toHaveBeenCalledWith(ID)
+    expect(vm.dialogMode).toBe('edit')
+    expect(vm.form.body).toBe('原正文')
+
+    vm.form.title = '新标题'
+    vm.form.body = '新正文'
+    await vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.updateAnnouncement).toHaveBeenCalledWith(ID, { title: '新标题', body: '新正文' })
+    expect(mockAdminApi.createAnnouncement).not.toHaveBeenCalled()
+    expect(mockElMessage.success).toHaveBeenCalled()
+    expect(mockAdminApi.listAnnouncements).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+
+  it('撤回已发布公告：取消不发请求；确认后调用撤回并刷新列表', async () => {
+    const wrapper = await mountPage()
+    mockElMessageBox.confirm.mockRejectedValueOnce(new Error('cancel'))
+    await wrapper.vm.withdraw(wrapper.vm.list.rows.value[0])
+    expect(mockAdminApi.withdrawAnnouncement).not.toHaveBeenCalled()
+
+    mockElMessageBox.confirm.mockResolvedValueOnce('confirm')
+    await wrapper.vm.withdraw(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+    expect(mockAdminApi.withdrawAnnouncement).toHaveBeenCalledWith(ID)
+    expect(mockElMessage.success).toHaveBeenCalled()
+    expect(mockAdminApi.listAnnouncements).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+
   it('首屏带契约 state 参数；服务端已参与查询，页面不再声明本地筛选', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAnnouncements).toHaveBeenCalledWith({ state: undefined, limit: 20 })

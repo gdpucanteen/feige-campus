@@ -2,6 +2,7 @@ package com.feige.v2.web.rest.admin;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -26,11 +27,16 @@ import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
+import java.util.List;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.port.SettlementCommandPort.Outcome;
 import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.schedule.ScheduleApplicationService;
+import com.feige.v2.platform.operation.ApprovalApplicationService;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.domain.Conversation;
 import com.feige.v2.social.port.DirectMessageAdminReadPort;
@@ -55,6 +61,7 @@ class V2AdminOrderControllerTest {
     private DirectMessageAdminReadPort directMessageAdminRead;
     private V2AdminEndpointHarness.RecordingAudit audit;
     private V2AdminEndpointHarness.RecordingDenials denials;
+    private ApprovalApplicationService approvals;
     private MockMvc mvc;
 
     @BeforeEach
@@ -66,10 +73,16 @@ class V2AdminOrderControllerTest {
         directMessageAdminRead = mock(DirectMessageAdminReadPort.class);
         audit = new V2AdminEndpointHarness.RecordingAudit();
         denials = new V2AdminEndpointHarness.RecordingDenials();
+        // 审批校验本身由 ApprovalApplicationServiceTest / JooqApprovalRepositoryTest 钉住；
+        // 本类只关心"控制器把 action/target/amount 三格交给审批层，并在它放行后执行领域动作"。
+        approvals = mock(ApprovalApplicationService.class);
+        doAnswer(invocation -> ((java.util.function.Supplier<?>) invocation.getArgument(3)).get())
+                .when(approvals).execute(any(), any(), any(), any());
         mvc = V2AdminEndpointHarness.mvc(
                 new V2AdminOrderController(trades, errands, schedule, directMessages, directMessageAdminRead,
                         V2AdminEndpointHarness.adminAudit(audit),
-                        denials, com.feige.v2.kernel.time.TimeProvider.fixed(V2AdminEndpointHarness.T0)),
+                        denials, approvals,
+                        com.feige.v2.kernel.time.TimeProvider.fixed(V2AdminEndpointHarness.T0)),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -494,6 +507,37 @@ class V2AdminOrderControllerTest {
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(trades, directMessages);
         org.assertj.core.api.Assertions.assertThat(audit.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("GET /orders/{id}：五轴状态/金额/时间线逐项下发；无费用快照时 fee 缺席不补算")
+    void readsOrderDetail() throws Exception {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        SecondhandOrder order = SecondhandOrder.open(new SecondhandOrder.NewOrder(ORDER_ID,
+                V2AdminEndpointHarness.TENANT_A, "NO-DETAIL-1", PublicId.random(), seller, buyer,
+                "九成新机械键盘", Money.ofCnyMinor(10_000L), V2AdminEndpointHarness.T0, null, null));
+        when(trades.findForActor(any(), eq(ORDER_ID))).thenReturn(order);
+        StateMove move = new StateMove("secondhand_order", ORDER_ID, V2AdminEndpointHarness.TENANT_A,
+                "secondhand.place", "CREATED", "CREATED", "UNPAID", "UNPAID", "NOT_SHIPPED", "NOT_SHIPPED",
+                "NONE", "NONE", "NOT_SETTLED", "NOT_SETTLED", seller, ActorRole.STUDENT, "买家下单",
+                null, V2AdminEndpointHarness.T0, 1L, "trace-detail-1");
+        when(trades.orderTimeline(any(), eq(ORDER_ID))).thenReturn(List.of(move));
+        when(trades.feeSnapshot(org.mockito.ArgumentMatchers.anyLong(), eq(ORDER_ID)))
+                .thenReturn(Optional.empty());
+
+        mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(ORDER_ID.value()))
+                .andExpect(jsonPath("$.orderNo").value("NO-DETAIL-1"))
+                .andExpect(jsonPath("$.orderState").value("CREATED"))
+                .andExpect(jsonPath("$.paymentState").value("UNPAID"))
+                .andExpect(jsonPath("$.priceMinor").value(10_000))
+                .andExpect(jsonPath("$.timeline[0].action").value("secondhand.place"))
+                .andExpect(jsonPath("$.timeline[0].orderStateFrom").value("CREATED"))
+                .andExpect(jsonPath("$.timeline[0].operatorRole").value("STUDENT"))
+                .andExpect(jsonPath("$.fee").doesNotExist());
     }
 
     private static SecondhandOrder secondhandOrder(PublicId buyerId, PublicId sellerId) {

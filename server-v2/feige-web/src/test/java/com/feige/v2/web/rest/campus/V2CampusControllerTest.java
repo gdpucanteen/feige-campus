@@ -10,6 +10,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -33,6 +34,8 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.Activity;
 import com.feige.v2.platform.operation.ActivityApplicationService;
+import com.feige.v2.platform.operation.ActivitySignup;
+import com.feige.v2.platform.operation.ActivitySignupApplicationService;
 import com.feige.v2.platform.operation.Announcement;
 import com.feige.v2.platform.operation.Board;
 import com.feige.v2.platform.operation.BoardApplicationService;
@@ -80,6 +83,7 @@ class V2CampusControllerTest {
     private com.feige.v2.platform.operation.ActivitySignupApplicationService signups;
     private BoardApplicationService boards;
     private CampusAdminService campuses;
+    private ActivityTicketPaymentSupport tickets;
     private MockMvc mvc;
 
     @BeforeEach
@@ -106,6 +110,7 @@ class V2CampusControllerTest {
                         ACCOUNT, TENANT, com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, null,
                         com.feige.v2.contracts.access.SchoolAccessPolicyMode.OFF, 7L, null));
         campuses = mock(CampusAdminService.class);
+        tickets = mock(ActivityTicketPaymentSupport.class);
 
         JsonMapper viewMapper = JsonMapper.builder()
                 .addModule(new V2ValueJsonModule())
@@ -115,7 +120,8 @@ class V2CampusControllerTest {
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
         mvc = MockMvcBuilders.standaloneSetup(
-                        new V2CampusController(operations, activities, signups, boards, profiles, campuses))
+                        new V2CampusController(operations, activities, signups, boards, profiles, campuses,
+                                tickets, com.feige.v2.kernel.tx.UnitOfWork.passthrough()))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
@@ -299,6 +305,72 @@ class V2CampusControllerTest {
         verify(activities, times(1)).byId(any(), any());
     }
 
+    // ------------------------------------------------------------------ 活动报名（V94 / V132）
+
+    @Test
+    @DisplayName("免费活动报名：201 回执，无 payment 字段")
+    void freeSignupHasNoPayment() throws Exception {
+        Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", null, 50, 0,
+                Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        ActivitySignup row = ActivitySignup.waitlisted(PublicId.random(), TENANT, open.id(), ACCOUNT, T0);
+        when(signups.signup(STUDENT_TENANT, open.id())).thenReturn(
+                new ActivitySignupApplicationService.SignupReceipt(row, open, true));
+
+        mvc.perform(post("/api/v2/activities/{id}/signups", open.id().value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.signup.state").value("WAITLISTED"))
+                .andExpect(jsonPath("$.payment").doesNotExist());
+        verifyNoInteractions(tickets);
+    }
+
+    @Test
+    @DisplayName("付费活动报名：201 回执带 PENDING_PAYMENT 与支付意图（收银台参数随单下发）")
+    void paidSignupCarriesPaymentIntent() throws Exception {
+        Activity paid = Activity.create(PublicId.random(), TENANT, "付费音乐会", null, 50, 0,
+                Money.ofCnyMinor(2000L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        ActivitySignup row = ActivitySignup.pendingPayment(PublicId.random(), TENANT, paid.id(), ACCOUNT,
+                T0.plusSeconds(1800), T0);
+        when(signups.signup(STUDENT_TENANT, paid.id())).thenReturn(
+                new ActivitySignupApplicationService.SignupReceipt(row, paid, true));
+        when(tickets.ensureIntent(eq(STUDENT_TENANT), any(), any(), any())).thenReturn(
+                new com.feige.v2.web.rest.money.V2PaymentController.PaymentView("pay-1", "ACTIVITY",
+                        row.id().value(), 2000L, 0L, "CNY", "WECHAT", "PAYING",
+                        java.util.Map.of("timeStamp", "1"), "101", null, T0.plusSeconds(1800), T0, T0));
+
+        mvc.perform(post("/api/v2/activities/{id}/signups", paid.id().value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.signup.state").value("PENDING_PAYMENT"))
+                .andExpect(jsonPath("$.payment.id").value("pay-1"))
+                .andExpect(jsonPath("$.payment.bizType").value("ACTIVITY"))
+                .andExpect(jsonPath("$.payment.gatewayParams.timeStamp").value("1"));
+    }
+
+    @Test
+    @DisplayName("取消已支付报名：回执带原路退款单；退款受理与取消走同一事务")
+    void cancelPaidSignupReturnsRefund() throws Exception {
+        Activity paid = Activity.create(PublicId.random(), TENANT, "付费音乐会", null, 50, 0,
+                Money.ofCnyMinor(2000L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        PublicId paymentId = PublicId.random();
+        ActivitySignup cancelled = new ActivitySignup(PublicId.random(), TENANT, paid.id(), ACCOUNT,
+                ActivitySignup.CANCELLED, paymentId, null, T0.plusSeconds(1800), null, T0, T0, 3L);
+        when(signups.cancel(STUDENT_TENANT, paid.id())).thenReturn(
+                new ActivitySignupApplicationService.CancelReceipt(cancelled, java.util.Optional.empty(), paid,
+                        java.util.Optional.of(new ActivitySignupApplicationService.RefundInstruction(
+                                paymentId, ACCOUNT))));
+        when(tickets.refund(eq(STUDENT_TENANT), any(), any())).thenReturn(
+                new com.feige.v2.web.rest.money.V2PaymentController.RefundView("r-1", paymentId.value(), 2000L,
+                        "CNY", "REQUESTED", null, T0, T0));
+
+        mvc.perform(delete("/api/v2/activities/{id}/signups/me", paid.id().value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.signup.state").value("CANCELLED"))
+                .andExpect(jsonPath("$.refund.id").value("r-1"))
+                .andExpect(jsonPath("$.refund.status").value("REQUESTED"));
+    }
+
     // ------------------------------------------------------------------ 板块
 
     @Test
@@ -349,6 +421,31 @@ class V2CampusControllerTest {
         ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
         verify(operations).submitFeedback(actor.capture(), eq("BUG"), eq("页面白屏"), any());
         assertThat(actor.getValue().tenantId()).as("工单归属取自签名态").isEqualTo(TENANT);
+        assertThat(actor.getValue().actorId()).isEqualTo(ACCOUNT);
+    }
+
+    @Test
+    @DisplayName("GET /feedback：只查签名账号，列表回显 reply/repliedAt（用户能看到管理员回复）")
+    void feedbackListReturnsMyReplies() throws Exception {
+        FeedbackTicket ticket = new FeedbackTicket(PublicId.random(), TENANT, ACCOUNT, "BUG", "页面白屏",
+                null, "已修复，请更新版本", T0.plusSeconds(3600), FeedbackTicket.CLOSED,
+                PublicId.random(), T0, T0.plusSeconds(3600), 2L);
+        when(operations.listMyFeedback(any(), isNull(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(ticket), null, false));
+
+        mvc.perform(get("/api/v2/feedback")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(ticket.id().value()))
+                .andExpect(jsonPath("$.items[0].category").value("BUG"))
+                .andExpect(jsonPath("$.items[0].content").value("页面白屏"))
+                .andExpect(jsonPath("$.items[0].state").value("CLOSED"))
+                .andExpect(jsonPath("$.items[0].reply").value("已修复，请更新版本"))
+                .andExpect(jsonPath("$.hasMore").value(false));
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(operations).listMyFeedback(actor.capture(), isNull(), eq(20));
+        assertThat(actor.getValue().tenantId()).as("归属只取签名态").isEqualTo(TENANT);
         assertThat(actor.getValue().actorId()).isEqualTo(ACCOUNT);
     }
 

@@ -442,4 +442,53 @@ class ContentLifecycleTest {
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.ACCOUNT_DISABLED);
     }
+
+    @Test
+    @DisplayName("审核结论发 content.reviewed：载荷结论/原因/修订齐全，且不携带作者 ID")
+    void reviewEmitsDecisionEventWithoutAuthorIdentity() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishUnderReview(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        world.events.published.clear();
+
+        world.approve(contentId);
+
+        com.feige.v2.contracts.event.DomainEventEnvelope<?> event = world.events.published.stream()
+                .filter(item -> EventKind.CONTENT_REVIEWED.eventType().equals(item.eventType()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("审核通过未发 content.reviewed 事件"));
+        assertThat(event.aggregateId()).isEqualTo(contentId.value());
+        assertThat(event.payload()).isInstanceOf(
+                com.feige.v2.content.application.ContentApplicationService.ReviewDecisionPayload.class);
+        var payload = (com.feige.v2.content.application.ContentApplicationService.ReviewDecisionPayload) event.payload();
+        assertThat(payload.approved()).isTrue();
+        assertThat(payload.reason()).isEqualTo("机审通过转人工确认");
+        assertThat(payload.reviewerId()).isEqualTo(ContentFixtures.ADMIN_ID);
+        assertThat(payload.contentId()).isEqualTo(contentId.value());
+        assertThat(payload.revision()).isPositive();
+        // 匿名/实名的真实作者都不能进事件总线：消费端按 contentId 回查收件人
+        assertThat(event.payload().toString()).doesNotContain(AUTHOR.value());
+    }
+
+    @Test
+    @DisplayName("审核通知开关：notifyAuthor=false 只落审核流水，不发 content.reviewed")
+    void reviewWithNotifyAuthorFalseSuppressesEvent() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishUnderReview(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        world.events.published.clear();
+
+        ContentFixtures.CommandFixture reviewer = new ContentFixtures.CommandFixture(
+                PublicId.parse(ContentFixtures.ADMIN_ID), ActorRole.SCHOOL_ADMIN,
+                ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "reviewkey01");
+        world.service.review(reviewer.context(), contentId, new ContentCommands.Review(
+                PublicId.parse(ContentFixtures.ADMIN_ID), "仅记录不通知", true,
+                com.feige.v2.content.domain.ReviewRecord.EvidenceType.ADMIN_CONFIRMED, false));
+
+        assertThat(world.events.eventTypes()).doesNotContain(EventKind.CONTENT_REVIEWED.eventType());
+    }
 }

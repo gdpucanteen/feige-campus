@@ -148,6 +148,16 @@ final class SocialValues {
                 Instant.ofEpochMilli(actorId.createdAtMillis()));
     }
 
+    /**
+     * 帖内作用域别名（G6 防跨帖关联，V138）：掺入作用域（contentId），同一用户跨帖得到
+     * 不同别名，接口层比对 authorId 无法跨帖锁定同一匿名者。与 2 参口径同族同形状，
+     * 存量 2 参调用（交易域）不受影响。
+     */
+    static PublicId pseudonymOf(PublicId actorId, long schoolId, PublicId scopeId) {
+        return syntheticId("social-pseudonym:" + actorId.value() + ":" + schoolId + ":" + scopeId.value(),
+                Instant.ofEpochMilli(actorId.createdAtMillis()));
+    }
+
     private static byte[] sha256(String value) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));

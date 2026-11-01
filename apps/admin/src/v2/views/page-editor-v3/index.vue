@@ -1156,6 +1156,7 @@
                   :model-value="actionEdit.paramsText"
                   @change="(value: string) => onActionParamsInput(value)"
                 />
+                <p class="pe3__hint">{{ pe('pageActions.paramsHint') }}</p>
               </div>
               <p v-if="actionEdit.paramsError" class="pe3__field-error" data-test="action-params-error">{{ actionEdit.paramsError }}</p>
               <div class="pe3__action-actions">
@@ -3765,14 +3766,15 @@ function openH5Preview(): void {
   window.setTimeout(postPreviewState, 800)
 }
 
-async function persistDraft(): Promise<{ pageId: string; revision: number; version: number | null }> {
+async function persistDraft(options: { requireValid?: boolean } = {}): Promise<{ pageId: string; revision: number; version: number | null }> {
   if (!page.value || saving.value) throw new Error('page is not ready')
   if (!selectedPageRoute.value) {
     ElMessage.error(pe('messages.pageKeyNotRegisteredShort'))
     throw new Error('page route is not registered')
   }
   const reportNow = report.value
-  if (reportNow.errors.length > 0) {
+  // 草稿是工作中间态：允许带校验错误保存；发布/预览才要求 schema 完整。
+  if (options.requireValid && reportNow.errors.length > 0) {
     ElMessage.error(pe('messages.validationBlocked', { n: reportNow.errors.length }))
     throw new Error('schema validation failed')
   }
@@ -3842,16 +3844,20 @@ async function saveDraft(): Promise<void> {
 
 async function saveAndPublish(): Promise<void> {
   if (!page.value || saving.value) return
+  const draft = await persistDraft({ requireValid: true }).catch(() => null)
+  if (draft === null) {
+    // persistDraft 已展示具体错误（校验/409/保存失败）；保留本地修改供修复或重试。
+    return
+  }
+  // 契约把 PageReleaseRequest.expectedVersion 列为必填（模板头乐观锁），而此刻草稿已 append 成功。
+  // 回执没带 version 时**不能**拿 revision 顶替（另一条计数线，服务端 CAS 必失败 ⇒ 谎报并发冲突）；
+  // 也不能谎报"保存失败"骗管理员重存——草稿线是 append-only，重存会白白多出一条修订。
+  // 如实告知：草稿已保存，但这次不发布。
+  if (draft.version === null) {
+    ElMessage.warning(pe('messages.draftSaved', { revision: draft.revision }))
+    return
+  }
   try {
-    const draft = await persistDraft()
-    // 契约把 PageReleaseRequest.expectedVersion 列为必填（模板头乐观锁），而此刻草稿已 append 成功。
-    // 回执没带 version 时**不能**拿 revision 顶替（另一条计数线，服务端 CAS 必失败 ⇒ 谎报并发冲突）；
-    // 也不能谎报"保存失败"骗管理员重存——草稿线是 append-only，重存会白白多出一条修订。
-    // 如实告知：草稿已保存，但这次不发布。
-    if (draft.version === null) {
-      ElMessage.warning(pe('messages.draftSaved', { revision: draft.revision }))
-      return
-    }
     const receipt = await releasePage({
       pageId: draft.pageId,
       action: 'PUBLISH',
@@ -3859,8 +3865,11 @@ async function saveAndPublish(): Promise<void> {
       expectedVersion: draft.version,
     })
     ElMessage.success(pe('messages.publishAccepted', { revision: receipt.revision, state: receipt.state }))
-  } catch {
-    // 草稿可能已经保存成功；发布失败时保留草稿，避免用户误以为内容丢失。
+  } catch (error) {
+    // 草稿已保存，发布调用失败必须让运营看见；不能吞掉后让人以为点漏了。
+    ElMessage.error(pe('messages.publishFailed', {
+      reason: error instanceof Error && error.message ? error.message : 'unknown',
+    }))
   }
 }
 async function loadExistingDraft(pageId: string): Promise<void> {

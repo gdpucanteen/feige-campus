@@ -211,12 +211,31 @@ public final class JooqAuthorQueryAdapter implements AuthorQueryPort {
     @Override
     public PublicId pseudonymFor(PublicId authorId, long schoolId) {
         Objects.requireNonNull(authorId, "authorId");
-        String hex = pseudonymIndex.index("pseudonym:" + authorId.value() + ":" + schoolId);
+        return derivedPseudonym("pseudonym:" + authorId.value() + ":" + schoolId);
+    }
+
+    /**
+     * 帖内作用域稳定别名（执行文档 G6/D1）：与 {@link #pseudonymFor} 完全同一 HMAC 口径，
+     * 只是在输入串追加 scopeId（=contentId）——同一用户跨帖别名不同，匿名身份无法跨帖关联。
+     * 存量行已固化 pseudonym 不受影响；此后新帖写入线程作用域别名。
+     */
+    @Override
+    public PublicId pseudonymForScope(PublicId authorId, long schoolId, PublicId scopeId) {
+        Objects.requireNonNull(authorId, "authorId");
+        Objects.requireNonNull(scopeId, "scopeId");
+        return derivedPseudonym("pseudonym:" + authorId.value() + ":" + schoolId + ":" + scopeId.value());
+    }
+
+    /**
+     * HMAC hex → 16 字节 → 强制成合法 UUIDv7 形状：版本位 0111、RFC4122 变体位 10——
+     * 派生值的熵与时间戳无关，但 PublicId 的不变式（版本 7 + variant）必须满足才能进入契约与缓存 key。
+     * 2 参与线程作用域两个口径共用本段强制，形状逻辑只此一份。
+     */
+    private PublicId derivedPseudonym(String hmacInput) {
+        String hex = pseudonymIndex.index(hmacInput);
         ByteBuffer buffer = ByteBuffer.wrap(HexFormat.of().parseHex(hex));
         long msb = buffer.getLong();
         long lsb = buffer.getLong();
-        // 强制成合法 UUIDv7 形状：版本位 0111、RFC4122 变体位 10——派生值的熵与时间戳无关，
-        // 但 PublicId 的不变式（版本 7 + variant）必须满足才能进入契约与缓存 key。
         msb = (msb & 0xFFFF_FFFF_FFFF_0FFFL) | 0x0000_0000_0000_7000L;
         lsb = (lsb & 0x3FFF_FFFF_FFFF_FFFFL) | 0x8000_0000_0000_0000L;
         return new PublicId(new UUID(msb, lsb));

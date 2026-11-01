@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { buildShareLink, originForShareLink } from './share-link'
+import { buildInviteLink, buildShareLink, originForShareLink } from './share-link'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -33,5 +33,34 @@ describe('H5 分享链接构造（D-FA-051 / X-16）', () => {
 
     expect(originForShareLink()).toBe('')
     expect(buildShareLink('/v2/pages/content-detail/index?id=c-1')).toBeNull()
+  })
+})
+
+describe('邀请落地链接（V137）：auth 页挂 invite 参数，登录/注册后自动兑换', () => {
+  it('H5 环境：location.origin 拼 auth 页路由与 encode 后的 invite 参数', () => {
+    vi.stubGlobal('location', { origin: 'https://h5.feige.example' })
+
+    expect(buildInviteLink('ABCD2345'))
+      .toBe('https://h5.feige.example#/v2/pages/auth/index?invite=ABCD2345')
+  })
+
+  it('weapp 已注入 TARO_APP_H5_ORIGIN：同样能构造（海报按钮在 weapp 可亮）', () => {
+    vi.stubGlobal('location', undefined)
+    process.env.TARO_APP_H5_ORIGIN = 'https://h5.feige-campus.com'
+
+    expect(buildInviteLink('ABCD2345'))
+      .toBe('https://h5.feige-campus.com#/v2/pages/auth/index?invite=ABCD2345')
+  })
+
+  it('weapp 未注入 TARO_APP_H5_ORIGIN：返回 null（海报按钮 fail-closed 隐藏）', () => {
+    vi.stubGlobal('location', undefined)
+
+    expect(buildInviteLink('ABCD2345')).toBeNull()
+  })
+
+  it('空邀请码：直接返回 null，不构造无参链接', () => {
+    vi.stubGlobal('location', { origin: 'https://h5.feige.example' })
+
+    expect(buildInviteLink('')).toBeNull()
   })
 })

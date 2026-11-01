@@ -192,7 +192,8 @@ public class V2ErrandOrderController {
         ErrandFulfillmentConfigService.FeeBounds feeBounds = fulfillmentConfigs
                 .publishedFeeBounds(actor.tenantId())
                 .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略，暂不能发单"));
-        ErrandOrder placed = errands.placeOrder(new PlaceErrandOrder(actor.tenantId(), body.campusId(),
+        ErrandOrder placed = errands.placeOrder(new PlaceErrandOrder(actor.tenantId(),
+                requireCampusId(actor, body.campusId()),
                 body.requiredRiderTier() == null ? 1 : body.requiredRiderTier(),
                 body.distanceMeters() == null ? 0 : body.distanceMeters(),
                 body.serviceWindowStart(), body.serviceWindowEnd(),
@@ -201,6 +202,22 @@ public class V2ErrandOrderController {
                 Money.ofMinor(body.feeAmountMinor(), body.currency()), policy, TraceIdFilter.of(request),
                 feeBounds.minFeeMinor(), feeBounds.maxFeeMinor()), actor, key);
         return viewOf(placed);
+    }
+
+    /**
+     * 校区标识只认服务端事实（M2-2）：省略 = 使用本校学校级校区；显式提交时必须是同一个标识。
+     *
+     * <p>此前客户端硬编码一个常量 UUID，后台按真实校区配置的区域永远匹配不上。让客户端
+     * "自报一个 UUID"不是兼容性，而是把区域闸的钥匙交给了调用方：换一个 UUID 就能绕过
+     * 已经配置的服务区限制。多校区实体落地后，本方法改为"从本校校区目录校验"。
+     */
+    private static PublicId requireCampusId(ActiveTenant actor, PublicId requested) {
+        PublicId schoolCampus = com.feige.v2.kernel.id.SchoolCampusId.of(actor.tenantId());
+        if (requested == null || requested.equals(schoolCampus)) {
+            return schoolCampus;
+        }
+        throw ErrorCode.VALIDATION_FAILED.of("campusId 不是本校校区标识；请省略该字段由服务端解析"
+                + "（GET /api/v2/errand/campus 可读取当前值）");
     }
 
     /** 物品类型词表闸：契约外取值 400（词表是公开词表，直接点名不合法值）。 */
@@ -409,7 +426,7 @@ public class V2ErrandOrderController {
      * 起送价 ¥2 由服务端强制）；物品类型必填（受控词表），价值声明选填——只是丢损参考，平台不提供保价。
      * serviceWindowEnd 即"要求送达时间"（下单时冻结的绝对时限）。
      */
-    public record ErrandOrderCreateRequest(@NotNull PublicId campusId,
+    public record ErrandOrderCreateRequest(PublicId campusId,
                                            @Min(1) Integer requiredRiderTier,
                                            @Min(0) Integer distanceMeters,
                                            @NotNull Instant serviceWindowStart,

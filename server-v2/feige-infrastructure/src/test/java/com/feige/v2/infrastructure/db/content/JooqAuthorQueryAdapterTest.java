@@ -101,6 +101,33 @@ class JooqAuthorQueryAdapterTest {
     }
 
     @Test
+    @DisplayName("帖内作用域别名（G6/D1）：同三参恒定；同 (用户, 学校) 跨 scope 结果不同；2 参口径行为不变")
+    void scopedPseudonymVariesOnlyByScope() {
+        PublicId authorId = PublicId.random();
+        PublicId scopeA = PublicId.random();
+        PublicId scopeB = PublicId.random();
+
+        PublicId aOnce = adapter.pseudonymForScope(authorId, 7L, scopeA);
+        PublicId aAgain = adapter.pseudonymForScope(authorId, 7L, scopeA);
+        PublicId aOtherScope = adapter.pseudonymForScope(authorId, 7L, scopeB);
+        PublicId aOtherSchool = adapter.pseudonymForScope(authorId, 8L, scopeA);
+        PublicId twoArg = adapter.pseudonymFor(authorId, 7L);
+
+        // 同三参恒定：帖内重复派生（评论/读侧兜底复现）必须得到同一身份。
+        assertThat(aOnce).isEqualTo(aAgain);
+        // 跨帖（scope）不同 + 跨校不同：匿名 authorId 无法跨帖关联，这是 G6 的关闭判据。
+        assertThat(aOnce).isNotEqualTo(aOtherScope);
+        assertThat(aOnce).isNotEqualTo(aOtherSchool);
+        // 2 参口径行为不变（零涟漪）：未切到作用域调用的存量链路派生值不受本方法影响，
+        // 且与 3 参口径派生域互异——混用两种口径不会撞出同一个别名。
+        assertThat(twoArg).isEqualTo(adapter.pseudonymFor(authorId, 7L));
+        assertThat(aOnce).isNotEqualTo(twoArg);
+        // scoped 结果同样满足 PublicId 的 UUIDv7 形状不变式。
+        assertThat(aOnce.uuid().version()).isEqualTo(7);
+        assertThat(aOnce).doesNotHaveToString(authorId.toString());
+    }
+
+    @Test
     @DisplayName("connected：互相关注（双向且未撤销）才为真；单向为假")
     void connectedRequiresMutualFollow() {
         PublicId left = PublicId.random();

@@ -21,6 +21,7 @@
 | [operations/V2-RELEASE-SMOKE-V77-V80.md](./operations/V2-RELEASE-SMOKE-V77-V80.md) | **V77–V80 迁移发布冒烟清单**（staging 一次性人工/脚本冒烟） | 每次 staging 迁移到新 head 后按步执行；不符即停并回填结果 |
 | [operations/V2-LOWCODE-REBUILD-PLAN.md](./operations/V2-LOWCODE-REBUILD-PLAN.md) | **全页面低代码改造方案**：28 个硬编码页面的改造范围、里程碑与验收口径 | 规划类；随改造进度更新里程碑，不把计划状态当已交付 |
 | [论坛工程执行文档-2026-10-13.md](./论坛工程执行文档-2026-10-13.md) | **论坛专项执行文档**：论坛分阶段计划与整改台账（与跑腿工程执行文档同系列） | 每完成一项整改回填状态并附证据路径 |
+| [匿名功能PM审查与工程执行文档-2026-11-01.md](./匿名功能PM审查与工程执行文档-2026-11-01.md) | **匿名发帖/评论专项**：现状盘点（匿名骨架已落地）、PM 审查决策（D1–D15）、QQ 式随机昵称+预设头像 persona 方案、治理联动（揭示→禁言/拉黑真实账号）与 P0–P5 分阶段执行计划 | 每完成一阶段回填 §7 状态并附证据路径；词池/头像 key 变更须同步 §3.2/§3.3 与契约枚举 |
 | [operations/V2-EXTERNAL-BLOCKERS.md](./operations/V2-EXTERNAL-BLOCKERS.md) | **V2 外部阻断项人工执行手册**（R-01/R-02/R-03/R-04/R-05/R-09/R-13）：需真实外部凭据或人工介入才能关闭的阻断项与处置步骤 | 每关闭一项回填状态与证据路径；新增外部依赖阻断时登记 |
 | [operations/ERRAND-V4-RELEASE-BASELINE.md](./operations/ERRAND-V4-RELEASE-BASELINE.md) | **跑腿履约 V4 发布基线**（Task 0.2，2026-09-29 冻结）：默认值与依赖约束、角色权限矩阵、手机号/定位/证据生命周期、验收用例与阻断清单 | 签字未完成前只能标"开发完成"，不得宣布生产就绪；配置或权限矩阵变化须回填并重新冻结 |
 | [operations/ERRAND-V4-RESCUE-RUNBOOK.md](./operations/ERRAND-V4-RESCUE-RUNBOOK.md) | **跑腿 V4 救援 Runbook**：后台人工处置手册（入口：管理后台「跑腿工作台」`/v2/errand`） | 处置入口或状态机变化时同步 |
@@ -205,3 +206,5 @@
 | 2026-10-18 | 索引补两份执行文档（跑腿工程执行文档 2026-10-13、全模块 PM 深度审查与行业对标执行总册 2026-10-14）；同步 CI 触发分支/最小权限、`assert-surefire-ran` skip 上限收紧为 0、OBSERVABILITY §7 现读数字、EXECUTION-STATUS 历史快照标注 |
 | 2026-10-20 | 历史报告治理：9 份原根目录审计报告迁入 `audit-findings/` 并加首行历史标注，§4 建立完整索引并指向当前权威 audit-report；§1 补 4 份现行 operations 文档；修正 §4 失效的 `scripts/jacoco-*.cjs` 引用；同步手册快照时效与行号引用纠偏 |
 | 2026-10-24 | **索引收编**：92 份未登记文档全部入索引（§1 补跑腿 V4 四件套/论坛执行文档/外部阻断手册/主执行文档，新增 §1.1 架构治理 16 份，§2 补证据政策，§3 补 26 条历史快照与证据档案行，新增 §3.1 低代码平台系列 17 份，§6 列明 superpowers 与 research 明细）；新增 `scripts/v2/check-docs-index.mjs` 门禁（docs/ 下每份 `.md` 必须被本索引登记，防索引漂移）；`server-v2/AUDIT-REVIEW-2026-10-15.md` 按 2026-10-20 惯例迁入 `audit-findings/` 并加首行标注 |
+| 2026-11-01 | 新增《匿名功能PM审查与工程执行文档-2026-11-01.md》登记入 §1：匿名 persona（随机昵称+预设卡通头像）方案、跨帖防关联、治理联动与分阶段执行计划 |
+| 2026-11-01 | **匿名功能 V138/V139 落地**：kernel persona 三件套（随机昵称+16 头像）、`pseudonymForScope` 防跨帖关联、契约新增 anonymousName/anonymousAvatar/ownedByViewer、评论/通知/读侧全链 persona、admin 揭示面板一键禁言/拉黑、租户开关 `content.anonymousPostingEnabled`、指标 anonymous 标签；全量证据见该执行文档 §7 |

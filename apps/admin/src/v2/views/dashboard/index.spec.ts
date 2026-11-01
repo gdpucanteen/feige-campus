@@ -51,7 +51,7 @@ function overviewPayload() {
     },
     queues: {
       pendingContentCount: 3, overdueContentCount: 1, pendingReportCount: 0,
-      pendingVerificationCount: 2, pendingSecondhandReviewCount: 1, openFeedbackCount: 4,
+      pendingVerificationCount: 2, pendingSecondhandReviewCount: 1, openFeedbackCount: 4, pendingApprovalCount: 5,
     },
     series: [
       { date: '2026-10-08', newContentCount: 2, newVerificationCount: 1, newSessionCount: 9, orderCount: 1, gmvAmountMinor: 5_00 },
@@ -97,6 +97,7 @@ describe('数据看板（V79 改版）', () => {
     expect(vm.QUEUE_CARDS.map((card) => card.key)).toEqual([
       'pendingContentCount', 'overdueContentCount', 'pendingReportCount',
       'pendingVerificationCount', 'pendingSecondhandReviewCount', 'openFeedbackCount',
+      'pendingApprovalCount',
     ])
     expect(w.text()).toContain('内容待审核')
     expect(w.text()).toContain('已超 SLA')

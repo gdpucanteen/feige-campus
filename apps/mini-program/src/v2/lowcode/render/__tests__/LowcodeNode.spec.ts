@@ -662,6 +662,19 @@ describe('LowcodeNode 组件族真实挂载（分发器补充分派）', () => {
     expect(plain.text()).toContain('无布局声明')
   })
 
+  it('data-list 整行点击：把被点行数据随 tap 动作上抛（item 参数绑定的运行时来源）', async () => {
+    const wrapper = mountNode({
+      id: 'dl-row', componentType: 'data-list', componentVersion: '1.0.0',
+      props: { items: [{ id: 'listing-1', title: '台灯' }, { id: 'listing-2', title: '教材' }] },
+      events: [{ event: 'tap', actionId: 'go-detail' }],
+    })
+    const rows = wrapper.findAll('.lowcode-data-list__item')
+    expect(rows).toHaveLength(2)
+    await rows[1].trigger('tap')
+    const actions = (wrapper.emitted('action') ?? []).map((args) => args[0]) as Array<{ actionId: string; item?: Record<string, unknown> }>
+    expect(actions[0]).toMatchObject({ actionId: 'go-detail', item: { id: 'listing-2', title: '教材' } })
+  })
+
   it('data-card：title/name 回落与默认文案，description/status 元信息', () => {
     const full = mountNode({
       id: 'dc1', componentType: 'data-card', componentVersion: '1.0.0',

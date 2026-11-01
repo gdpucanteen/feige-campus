@@ -73,6 +73,120 @@ class ActivitySignupTest {
                 java.util.Set.of());
     }
 
+    @Test
+    @DisplayName("付费活动报名即锁座：PENDING_PAYMENT 占座、不支持候补，支付确认后转 SIGNED_UP")
+    void paidActivitySignupLocksSeatUntilPayment() {
+        PublicId activityId = givenPaidActivity(1, 2000L);
+        ActiveTenant buyer = student();
+
+        ActivitySignupApplicationService.SignupReceipt receipt = service.signup(buyer, activityId);
+        assertThat(receipt.signup().state()).isEqualTo(ActivitySignup.PENDING_PAYMENT);
+        assertThat(receipt.signup().occupiesSeat()).as("付费报名在收银台弹出前就占住座位").isTrue();
+        assertThat(receipt.signup().holdExpiresAt())
+                .isEqualTo(T0.plus(ActivitySignupApplicationService.PAYMENT_HOLD_TTL));
+        assertThat(activities.rows.get(activityId).signedUpCount()).isEqualTo(1);
+
+        assertThatThrownBy(() -> service.signup(student(), activityId))
+                .as("付费活动满员不支持候补，不能在未付款时排队占位")
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .hasMessageContaining("名额已满");
+
+        PublicId paymentId = V2PlatformTestFakes.id();
+        ActivitySignup attached = service.attachPayment(buyer, receipt.signup().id(), paymentId,
+                T0.plusSeconds(1800));
+        assertThat(attached.paymentOrderId()).isEqualTo(paymentId);
+        assertThat(attached.holdExpiresAt()).isEqualTo(T0.plusSeconds(1800));
+
+        ActivitySignupApplicationService.PaymentConsumption consumed = service.consumePaymentSucceeded(
+                new ActivitySignupApplicationService.PaymentSucceededNotice(SCHOOL, receipt.signup().id(),
+                        paymentId, Money.ofMinor(2000, "CNY"), T0.plusSeconds(60), "trace-1"));
+        assertThat(consumed.refundRequired()).isFalse();
+        assertThat(consumed.signup().state()).isEqualTo(ActivitySignup.SIGNED_UP);
+        assertThat(consumed.signup().paidAt()).isEqualTo(T0.plusSeconds(60));
+
+        ActivitySignupApplicationService.PaymentConsumption replay = service.consumePaymentSucceeded(
+                new ActivitySignupApplicationService.PaymentSucceededNotice(SCHOOL, receipt.signup().id(),
+                        paymentId, Money.ofMinor(2000, "CNY"), T0.plusSeconds(60), "trace-1"));
+        assertThat(replay.refundRequired()).isFalse();
+        assertThat(replay.signup().version()).as("重复投递不重复推进版本").isEqualTo(consumed.signup().version());
+    }
+
+    @Test
+    @DisplayName("锁座超时：清扫器置 EXPIRED 并释放座位，重新报名复用同一行")
+    void expiredHoldReleasesSeatAndAllowsReSignup() {
+        PublicId activityId = givenPaidActivity(1, 2000L);
+        ActiveTenant buyer = student();
+        ActivitySignup row = service.signup(buyer, activityId).signup();
+        // 把锁座截止改到过去（等价于 30 分钟后清扫器看到的形态）
+        signups.rows.put(row.id(), new ActivitySignup(row.id(), row.tenantId(), row.activityId(),
+                row.accountId(), ActivitySignup.PENDING_PAYMENT, row.paymentOrderId(), row.paidAt(),
+                T0.minusSeconds(1), row.checkedInAt(), row.createdAt(), row.updatedAt(), row.version()));
+
+        assertThat(service.expirePendingPayments(50)).isEqualTo(1);
+        assertThat(signups.rows.get(row.id()).state()).isEqualTo(ActivitySignup.EXPIRED);
+        assertThat(activities.rows.get(activityId).signedUpCount()).isZero();
+
+        ActivitySignupApplicationService.SignupReceipt again = service.signup(buyer, activityId);
+        assertThat(again.signup().id()).isEqualTo(row.id());
+        assertThat(again.signup().state()).isEqualTo(ActivitySignup.PENDING_PAYMENT);
+        assertThat(again.signup().paymentOrderId()).as("旧支付回链必须清空").isNull();
+        assertThat(activities.rows.get(activityId).signedUpCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("已支付报名取消：座位释放并返回原路退款指令；同一笔支付重放不再产生新指令")
+    void cancelPaidSignupReturnsRefundInstruction() {
+        PublicId activityId = givenPaidActivity(2, 2000L);
+        ActiveTenant buyer = student();
+        signupAndPay(buyer, activityId, 2000L);
+
+        ActivitySignupApplicationService.CancelReceipt receipt = service.cancel(buyer, activityId);
+
+        assertThat(receipt.cancelled().state()).isEqualTo(ActivitySignup.CANCELLED);
+        assertThat(receipt.refund()).isPresent();
+        assertThat(receipt.refund().orElseThrow().paymentOrderId()).isNotNull();
+        // 退款指令不携带金额（金额由交付层从支付单实付额取，见 RefundInstruction 注释）
+        assertThat(receipt.refund().orElseThrow().requestedBy()).isEqualTo(buyer.actorId());
+        assertThat(activities.rows.get(activityId).signedUpCount()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("支付晚到：报名已取消/失效时确认不改状态，返回退款指令（钱不能停在平台）")
+    void latePaymentAfterCancelRequiresRefund() {
+        PublicId activityId = givenPaidActivity(2, 2000L);
+        ActiveTenant buyer = student();
+        PublicId paymentId = V2PlatformTestFakes.id();
+        ActivitySignup row = service.signup(buyer, activityId).signup();
+        service.attachPayment(buyer, row.id(), paymentId, T0.plusSeconds(1800));
+        service.cancel(buyer, activityId);
+
+        ActivitySignupApplicationService.PaymentConsumption late = service.consumePaymentSucceeded(
+                new ActivitySignupApplicationService.PaymentSucceededNotice(SCHOOL, row.id(), paymentId,
+                        Money.ofMinor(2000, "CNY"), T0.plusSeconds(90), "trace-late"));
+
+        assertThat(late.refundRequired()).isTrue();
+        assertThat(late.signup().state()).as("取消是用户意图，不能被一笔晚到的支付悄悄复活").isEqualTo(ActivitySignup.CANCELLED);
+        assertThat(late.payerAccountId()).isEqualTo(buyer.actorId());
+        assertThat(late.paidAmount()).isEqualTo(Money.ofMinor(2000, "CNY"));
+    }
+
+    @Test
+    @DisplayName("支付金额与票价不一致：409 事实冲突，不确认报名")
+    void amountMismatchIsConflict() {
+        PublicId activityId = givenPaidActivity(2, 2000L);
+        ActiveTenant buyer = student();
+        PublicId paymentId = V2PlatformTestFakes.id();
+        ActivitySignup row = service.signup(buyer, activityId).signup();
+
+        assertThatThrownBy(() -> service.consumePaymentSucceeded(
+                new ActivitySignupApplicationService.PaymentSucceededNotice(SCHOOL, row.id(), paymentId,
+                        Money.ofMinor(1999, "CNY"), T0.plusSeconds(60), "trace-bad")))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .satisfies(ex -> assertThat(((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
+                        .isEqualTo(ErrorCode.CONFLICT));
+        assertThat(signups.rows.get(row.id()).state()).isEqualTo(ActivitySignup.PENDING_PAYMENT);
+    }
+
     // ------------------------------------------------------------------ 名额
 
     @Test
@@ -354,6 +468,23 @@ class ActivitySignupTest {
         return givenActivity(SCHOOL, capacity, closesAt);
     }
 
+    private PublicId givenPaidActivity(int capacity, long feeMinor) {
+        PublicId id = V2PlatformTestFakes.id();
+        activities.rows.put(id, new Activity(id, SCHOOL, "付费音乐会", null, Activity.KIND_SIGNUP, capacity, 0, 0,
+                Money.ofMinor(feeMinor, "CNY"), T0.plusSeconds(7200), T0.plusSeconds(86_400),
+                T0.plusSeconds(86_400), Activity.STATE_OPEN, 1L));
+        return id;
+    }
+
+    private ActivitySignup signupAndPay(ActiveTenant buyer, PublicId activityId, long amountMinor) {
+        ActivitySignup row = service.signup(buyer, activityId).signup();
+        PublicId paymentId = V2PlatformTestFakes.id();
+        service.attachPayment(buyer, row.id(), paymentId, T0.plusSeconds(1800));
+        return service.consumePaymentSucceeded(new ActivitySignupApplicationService.PaymentSucceededNotice(
+                SCHOOL, row.id(), paymentId, Money.ofMinor(amountMinor, "CNY"), T0.plusSeconds(60),
+                "trace-pay")).signup();
+    }
+
     private PublicId givenActivity(long tenantId, int capacity, Instant closesAt) {
         return insertActivity(tenantId, capacity, closesAt, Activity.STATE_OPEN);
     }
@@ -514,6 +645,15 @@ class ActivitySignupTest {
                     .filter(row -> row.activityId().equals(activityId))
                     .filter(row -> ActivitySignup.WAITLISTED.equals(row.state()))
                     .findFirst();
+        }
+
+        @Override
+        public synchronized List<ActivitySignup> findExpiredHolds(Instant now, int limit) {
+            return rows.values().stream()
+                    .filter(row -> ActivitySignup.PENDING_PAYMENT.equals(row.state()))
+                    .filter(row -> row.holdExpiresAt() != null && !row.holdExpiresAt().isAfter(now))
+                    .limit(limit)
+                    .toList();
         }
 
         @Override

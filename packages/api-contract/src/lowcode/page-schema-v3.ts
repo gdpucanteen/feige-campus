@@ -141,6 +141,7 @@ const ACTION_CONFIG_FIELDS: readonly string[] = [
   'title', 'content', 'text', 'phoneNumber', 'eventKey', 'nativeActionKey', 'fieldMapping',
 ]
 const PARAM_VALUE_FIELDS: readonly string[] = ['type', 'value']
+const PARAM_VALUE_TYPES: readonly string[] = ['literal', 'item', 'route']
 const BINDING_FIELDS: readonly string[] = ['sourceId', 'targetNodeId', 'fieldMapping']
 const MAPPING_FIELDS: readonly string[] = ['from', 'to']
 const COMPATIBILITY_FIELDS: readonly string[] = ['minSupportedVersion', 'supportedTargets', 'maxNodes', 'maxSchemaBytes']
@@ -166,7 +167,7 @@ export const ACTION_RULES: Record<string, ActionRule> = {
   'call-phone': { required: ['phoneNumber'], allowed: ['phoneNumber'] },
   share: { required: [], allowed: ['title'] },
   'track-event': { required: ['eventKey'], allowed: ['eventKey', 'params'] },
-  'native-business-action': { required: ['nativeActionKey'], allowed: ['nativeActionKey'] },
+  'native-business-action': { required: ['nativeActionKey'], allowed: ['nativeActionKey', 'params'] },
   'form-submit': { required: ['nativeActionKey', 'fieldMapping'], allowed: ['nativeActionKey', 'fieldMapping'] },
 }
 
@@ -477,11 +478,15 @@ function checkParams(
       continue
     }
     rejectUnknownFields(spec, PARAM_VALUE_FIELDS, paramPath, issues)
-    if (spec.type !== 'literal') {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.type`, 'v3.0 仅支持 literal 参数', 'validationMsgs.paramLiteralOnly')
+    if (typeof spec.type !== 'string' || !PARAM_VALUE_TYPES.includes(spec.type)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.type`, '参数类型只允许 literal/item/route', 'validationMsgs.paramTypeUnsupported')
     }
     if (typeof spec.value !== 'string' || spec.value.length > 256) {
       ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.value`, '参数值必须是不超过 256 字符的字符串', 'validationMsgs.paramValueLength')
+    } else if ((spec.type === 'item' || spec.type === 'route') && !FIELD_PATH_RE.test(spec.value)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.value`, '绑定参数的 value 必须是受限字段路径/参数键', 'validationMsgs.paramBindingShape')
+    } else if ((spec.type === 'item' || spec.type === 'route') && FORBIDDEN_PARAM_NAMES.includes(spec.value)) {
+      ok = fail(issues, 'FORBIDDEN_PARAM_FIELD', `${paramPath}.value`, `参数 "${spec.value}" 属于租户上下文字段，页面参数不得触碰`, 'validationMsgs.paramForbiddenTenant', { name: spec.value })
     }
   }
   return ok

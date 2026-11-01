@@ -112,7 +112,14 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
 
             // ---- 交易与订单
             new Rule(null, "/api/v2/admin/orders**", "trade.orders"),
+            // 审批中心（V129）：申请/复核的就是订单强操作（退款/放款/仲裁），与订单治理同权；
+            // 单列路径是为了让"能看订单"与"能替别人担保"仍可被自定义角色分开授予。
+            new Rule(null, "/api/v2/admin/approvals**", "trade.orders"),
             new Rule(null, "/api/v2/admin/ratings**", "trade.ratings"),
+            // ---- 积分商城（V135）：柜台核销/撤销与目录配置是两拨人，具体路径必须排在通配之前
+            new Rule(null, "/api/v2/admin/rewards/redemptions**", "growth.redemptions"),
+            new Rule("POST", "/api/v2/admin/rewards/fulfillments", "growth.redemptions"),
+            new Rule(null, "/api/v2/admin/rewards**", "growth.rewards"),
             // 提现队列与裁决（V77）：资金面单列，财务运营/校级/平台按目录授权
             new Rule(null, "/api/v2/admin/withdrawals**", "finance.withdrawals"),
             // 资金流水（本校全账本分录，只读）：与提现同组不同权，按租户读当前校区账
@@ -159,6 +166,10 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
 
             // ---- 客服 / AI / 监控 / 设置
             new Rule(null, "/api/v2/admin/feedback**", "feedback.manage"),
+            // 平台客服联系方式（V137）：换/清微信客服二维码、改公告——C 端引导面全平台可见，
+            // 单列一枚键（contact.manage，见 AdminPermissionCatalog.GROUP_SERVICE），
+            // 不搭 feedback.manage 的车（处理工单的人不一定管对外引导面）。
+            new Rule(null, "/api/v2/admin/contact-config**", "contact.manage"),
             new Rule(null, "/api/v2/admin/audit-logs**", "monitor.audit"),
             // V120 客户端错误上报查看/处置：监控域，与操作审计同键
             new Rule(null, "/api/v2/admin/client-errors**", "monitor.audit"),

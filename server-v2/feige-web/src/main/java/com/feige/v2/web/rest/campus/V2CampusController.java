@@ -12,6 +12,7 @@ import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.platform.operation.Activity;
 import com.feige.v2.platform.operation.ActivityApplicationService;
 import com.feige.v2.platform.operation.ActivitySignup;
@@ -23,6 +24,8 @@ import com.feige.v2.platform.operation.FeedbackTicket;
 import com.feige.v2.platform.operation.OperationApplicationService;
 import com.feige.v2.web.rest.admin.AdminStateVocabulary;
 import com.feige.v2.web.rest.V2Wire;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.rest.money.V2PaymentController;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -71,19 +74,25 @@ public class V2CampusController {
     private final BoardApplicationService boards;
     private final StudentVerificationApplicationService profiles;
     private final com.feige.v2.identity.application.CampusAdminService campuses;
+    private final ActivityTicketPaymentSupport tickets;
+    private final UnitOfWork unitOfWork;
 
     public V2CampusController(OperationApplicationService operations,
                               ActivityApplicationService activities,
                               ActivitySignupApplicationService signups,
                               BoardApplicationService boards,
                               StudentVerificationApplicationService profiles,
-                              com.feige.v2.identity.application.CampusAdminService campuses) {
+                              com.feige.v2.identity.application.CampusAdminService campuses,
+                              ActivityTicketPaymentSupport tickets,
+                              UnitOfWork unitOfWork) {
         this.operations = Objects.requireNonNull(operations, "operations");
         this.activities = Objects.requireNonNull(activities, "activities");
         this.signups = Objects.requireNonNull(signups, "signups");
         this.boards = Objects.requireNonNull(boards, "boards");
         this.profiles = Objects.requireNonNull(profiles, "profiles");
         this.campuses = Objects.requireNonNull(campuses, "campuses");
+        this.tickets = Objects.requireNonNull(tickets, "tickets");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     // ------------------------------------------------------------------ 公开校区
@@ -214,11 +223,22 @@ public class V2CampusController {
     public ResponseEntity<ActivitySignupReceiptView> signUp(@PathVariable String activityId,
                                                             HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        ActivitySignupApplicationService.SignupReceipt receipt =
-                signups.signup(actor, requireActivityId(activityId));
-        ActivitySignupReceiptView body = new ActivitySignupReceiptView(signupView(receipt.signup()),
-                activityView(receipt.activity()));
-        return ResponseEntity.status(receipt.created() ? HttpStatus.CREATED : HttpStatus.OK).body(body);
+        String traceId = TraceIdFilter.of(request);
+        record SignupOutcome(ActivitySignupReceiptView body, boolean created) {
+        }
+        SignupOutcome outcome = unitOfWork.inTransaction(() -> {
+            ActivitySignupApplicationService.SignupReceipt receipt =
+                    signups.signup(actor, requireActivityId(activityId));
+            // 付费活动：报名即锁座，支付意图与报名回链必须在同一事务里成立；
+            // 建单失败会让整个报名（含占用的座位）一起回滚，不留下「锁着座却没有收银台」的死单。
+            // 免费活动不触碰资金面：付款能力未装配也不能影响免费报名。
+            V2PaymentController.PaymentView payment = receipt.activity().fee().isPositive()
+                    ? tickets.ensureIntent(actor, receipt.activity(), receipt.signup(), traceId) : null;
+            return new SignupOutcome(new ActivitySignupReceiptView(signupView(receipt.signup()),
+                    activityView(receipt.activity()), payment), receipt.created());
+        });
+        return ResponseEntity.status(outcome.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(outcome.body());
     }
 
     /** 我在该活动的报名事实（契约 {@code GET /api/v2/activities/{activityId}/signups/me}）：未报名 404。 */
@@ -237,11 +257,24 @@ public class V2CampusController {
     @DeleteMapping("/activities/{activityId}/signups/me")
     public ActivitySignupCancelView cancelSignUp(@PathVariable String activityId, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        ActivitySignupApplicationService.CancelReceipt receipt =
-                signups.cancel(actor, requireActivityId(activityId));
+        String traceId = TraceIdFilter.of(request);
+        record CancelOutcome(ActivitySignupApplicationService.CancelReceipt receipt,
+                             V2PaymentController.RefundView refund) {
+        }
+        CancelOutcome outcome = unitOfWork.inTransaction(() -> {
+            ActivitySignupApplicationService.CancelReceipt receipt =
+                    signups.cancel(actor, requireActivityId(activityId));
+            // 已支付报名：撤销报名与登记原路退款必须同提交；退款受理失败则取消一起回滚，
+            // 不能出现「座位已经没了、钱还留在平台」的半程状态。
+            V2PaymentController.RefundView refund = receipt.refund()
+                    .map(instruction -> tickets.refund(actor, instruction, traceId))
+                    .orElse(null);
+            return new CancelOutcome(receipt, refund);
+        });
+        ActivitySignupApplicationService.CancelReceipt receipt = outcome.receipt();
         return new ActivitySignupCancelView(signupView(receipt.cancelled()),
                 receipt.promoted().map(V2CampusController::signupView).orElse(null),
-                activityView(receipt.activity()));
+                activityView(receipt.activity()), outcome.refund());
     }
 
     /** 我的报名列表（契约 {@code GET /api/v2/activities/signups/mine}）。 */
@@ -258,25 +291,29 @@ public class V2CampusController {
     /**
      * 契约 {@code ActivitySignupItem}。{@code checkedInAt} 只在 CHECKED_IN 有值，
      * null 由 NON_NULL 序列化省掉——不按"1970-01-01"冒充"还没签到"。
+     * {@code paymentOrderId}/{@code paidAt} 只对付费出票有值（V132）。
      */
     public record ActivitySignupView(String id, String activityId, String accountId, String state,
-                                     Instant checkedInAt, Instant createdAt, Instant updatedAt) {
+                                     String paymentOrderId, Instant paidAt, Instant checkedInAt,
+                                     Instant createdAt, Instant updatedAt) {
     }
 
     public record ActivitySignupPage(List<ActivitySignupView> items, String nextCursor, boolean hasMore) {
     }
 
-    public record ActivitySignupReceiptView(ActivitySignupView signup, UserActivityView activity) {
+    public record ActivitySignupReceiptView(ActivitySignupView signup, UserActivityView activity,
+                                            V2PaymentController.PaymentView payment) {
     }
 
     public record ActivitySignupCancelView(ActivitySignupView signup, ActivitySignupView promoted,
-                                           UserActivityView activity) {
+                                           UserActivityView activity, V2PaymentController.RefundView refund) {
     }
 
     private static ActivitySignupView signupView(ActivitySignup signup) {
         return new ActivitySignupView(signup.id().value(), signup.activityId().value(),
                 signup.accountId().value(),
                 AdminStateVocabulary.requireEmitted("ActivitySignupItem.state", signup.state(), signup.id()),
+                signup.paymentOrderId() == null ? null : signup.paymentOrderId().value(), signup.paidAt(),
                 signup.checkedInAt(), signup.createdAt(), signup.updatedAt());
     }
 
@@ -331,6 +368,40 @@ public class V2CampusController {
     // ------------------------------------------------------------------ 反馈
 
     /**
+     * 我的反馈列表（契约 {@code GET /api/v2/feedback}）：归属只取签名账号。
+     *
+     * <p>列表视图由服务层 {@code redacted()} 抹掉联系方式，但保留 reply/repliedAt——
+     * 管理员回复是用户可见的事实；没有这个读端点，V36 落库的 reply 永远到不了用户眼前。
+     */
+    @GetMapping("/feedback")
+    public FeedbackListView listMyFeedback(@RequestParam(required = false) String cursor,
+                                           @RequestParam(defaultValue = "20") int limit,
+                                           HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        CursorPage<FeedbackTicket> page = operations.listMyFeedback(actor, cursorOf(cursor), limit);
+        return new FeedbackListView(page.items().stream().map(V2CampusController::feedbackView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    private static FeedbackView feedbackView(FeedbackTicket ticket) {
+        return new FeedbackView(ticket.id().value(),
+                AdminStateVocabulary.requireEmitted("Feedback.category", ticket.kind(), ticket.id()),
+                ticket.detail(),
+                AdminStateVocabulary.requireEmitted("Feedback.state", ticket.state(), ticket.id()),
+                ticket.reply(), ticket.createdAt(), ticket.repliedAt());
+    }
+
+    private static PublicId cursorOf(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
+    }
+
+    /**
      * 提交反馈工单（契约 {@code POST /api/v2/feedback}，201）。
      *
      * <p>缺 {@code Idempotency-Key} 直接 400；同键重放返回首次那条工单（唯一键
@@ -375,6 +446,15 @@ public class V2CampusController {
 
     /** 契约 {@code Feedback} 的提交回执子集：刚提交的工单没有 reply/repliedAt 可回。 */
     public record FeedbackReceiptView(String id, String state, Instant createdAt) {
+    }
+
+    /** 契约 {@code Feedback} 的用户侧列表投影：不含租户/提交者/联系方式，保留回复事实。 */
+    public record FeedbackView(String id, String category, String content, String state, String reply,
+                               Instant createdAt, Instant repliedAt) {
+    }
+
+    /** 契约 {@code FeedbackListResponse}。 */
+    public record FeedbackListView(List<FeedbackView> items, String nextCursor, boolean hasMore) {
     }
 
     // ------------------------------------------------------------------ 私有

@@ -2,7 +2,7 @@ import { t } from '../../i18n'
 /**
  * 低代码动作执行器（阶段四，工程手册 §6.1）。
  *
- * - 只执行 Schema 动作白名单内的 8 类动作；平台能力全部注入（weapp/H5 适配器由宿主提供）；
+ * - 只执行 Schema 动作白名单内的 9 类动作；平台能力全部注入（weapp/H5 适配器由宿主提供）；
  * - 站内导航只走登记路由；导航参数键双保险（Schema 层 + 此处运行时）过滤；
  * - 登录闸门：未登录跳登录页并回跳"当前页"（回跳目标取自运行时真实路径，
  *   结构上杜绝开放重定向）；登录后继续链若指向外链，运行时二次拒绝；
@@ -10,6 +10,11 @@ import { t } from '../../i18n'
  */
 import type { components } from '@api-schema'
 import { findPageRoute, isAllowedExternalUrl, LOWCODE_PAGE_ROUTES } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
+import {
+  findLowcodeNativeAction,
+  LOWCODE_NATIVE_ACTIONS,
+  type LowcodeNativeActionRegistration,
+} from '../../../../../../packages/api-contract/src/lowcode/native-actions'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 
@@ -30,24 +35,18 @@ export interface ActionPlatform {
   getFormValues(): Record<string, string>
 }
 
-export interface NativeActionRegistration {
-  key: string
-  path: string
-  requiresAuth: boolean
-  allowedParams: readonly string[]
+/** 动作参数绑定的运行时上下文：item=数据列表被点击的行，routeContext=当前页面路由参数。 */
+export interface ActionContext {
+  item?: Record<string, unknown>
+  routeContext?: Record<string, string>
 }
 
-/** 原生业务动作注册表：key 只能映射到页面纳管清单批次 C 已登记的原生页。 */
-export const NATIVE_BUSINESS_ACTIONS: readonly NativeActionRegistration[] = [
-  { key: 'auth:login:start', path: '/v2/pages/auth/index', requiresAuth: false, allowedParams: [] },
-  { key: 'content:post:create', path: '/v2/pages/publish/index', requiresAuth: true, allowedParams: [] },
-  { key: 'trade:secondhand:order-create', path: '/v2/pages-trade/secondhand-order/index', requiresAuth: true, allowedParams: ['listingId', 'mode'] },
-  { key: 'trade:secondhand:contact-dm', path: '/v2/pages/chat/index', requiresAuth: true, allowedParams: ['targetUserId'] },
-  { key: 'trade:errand:order-create', path: '/v2/pages-trade/errand-publish/index', requiresAuth: true, allowedParams: ['pickupPoint', 'deliverToPoint', 'itemType', 'itemDescription', 'itemValueYuanText', 'tipYuanText'] },
-]
+export type NativeActionRegistration = LowcodeNativeActionRegistration
+/** 原生业务动作注册表：key 只能映射到页面纳管清单批次 C 已登记的原生页（共享契约登记）。 */
+export const NATIVE_BUSINESS_ACTIONS: readonly NativeActionRegistration[] = LOWCODE_NATIVE_ACTIONS
 
 export function findNativeAction(key: string): NativeActionRegistration | null {
-  return NATIVE_BUSINESS_ACTIONS.find((a) => a.key === key) ?? null
+  return findLowcodeNativeAction(key)
 }
 
 export interface ActionResult {
@@ -58,6 +57,21 @@ export interface ActionResult {
 
 const FORBIDDEN_NAV_PARAM_KEYS: readonly string[] = ['tenantId', 'schoolId', 'school_id', 'targetSchoolId']
 const MAX_LOGIN_CHAIN_DEPTH = 4
+const MAX_RESOLVED_PARAM_LENGTH = 256
+
+/** 行字段读取：只走自有属性、只接受标量；对象/数组/空串一律视为不可用。 */
+function readItemField(item: Record<string, unknown>, fieldPath: string): string | null {
+  let cursor: unknown = item
+  for (const segment of fieldPath.split('.')) {
+    if (cursor === null || typeof cursor !== 'object' || Array.isArray(cursor)) return null
+    if (!Object.prototype.hasOwnProperty.call(cursor, segment)) return null
+    cursor = (cursor as Record<string, unknown>)[segment]
+  }
+  if (typeof cursor === 'string') return cursor.length > 0 && cursor.length <= MAX_RESOLVED_PARAM_LENGTH ? cursor : null
+  if (typeof cursor === 'number' && Number.isFinite(cursor)) return String(cursor)
+  if (typeof cursor === 'boolean') return String(cursor)
+  return null
+}
 
 /**
  * 动作行直接取契约行 `LowcodeAction`：`schema.actions` 本来就是 `LowcodeAction[]`，
@@ -79,11 +93,53 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
     return actions.find((a) => a.id === actionId) ?? null
   }
 
+  /**
+   * 参数解析：literal 原样；item 从被点击的列表行取字段；route 从当前页面路由上下文取键。
+   * 绑定值只接受字符串/数字/布尔标量，长度与 schema 同口径（≤256 字符）；
+   * 取不到值时显式失败（不做空串兜底）——否则用户会被带到一个缺少身份参数的详情页。
+   */
+  function resolveParams(
+    specs: ActionView['config']['params'],
+    context: ActionContext,
+  ): { params: Record<string, string>; error?: { code: string; message: string } } {
+    const params: Record<string, string> = {}
+    for (const [key, spec] of Object.entries(specs ?? {})) {
+      if (spec.type === 'literal') {
+        params[key] = String(spec.value ?? '')
+        continue
+      }
+      if (spec.type === 'item') {
+        if (FORBIDDEN_NAV_PARAM_KEYS.includes(spec.value)) {
+          return { params: {}, error: { code: 'NAV_PARAM_NOT_ALLOWED', message: `动作参数 ${key} 不能取租户上下文字段 ${spec.value}` } }
+        }
+        const value = context.item ? readItemField(context.item, spec.value) : null
+        if (value === null) {
+          return { params: {}, error: { code: 'ITEM_PARAM_MISSING', message: `动作参数 ${key} 需要列表行数据（字段 ${spec.value}）` } }
+        }
+        params[key] = value
+        continue
+      }
+      if (spec.type === 'route') {
+        if (FORBIDDEN_NAV_PARAM_KEYS.includes(spec.value)) {
+          return { params: {}, error: { code: 'NAV_PARAM_NOT_ALLOWED', message: `动作参数 ${key} 不能取租户上下文字段 ${spec.value}` } }
+        }
+        const value = context.routeContext?.[spec.value]
+        if (typeof value !== 'string' || value === '' || value.length > MAX_RESOLVED_PARAM_LENGTH) {
+          return { params: {}, error: { code: 'ROUTE_PARAM_MISSING', message: `动作参数 ${key} 需要页面路由参数 ${spec.value}` } }
+        }
+        params[key] = value
+        continue
+      }
+      return { params: {}, error: { code: 'ACTION_CONFIG_INVALID', message: `参数 ${key} 的类型 ${String(spec.type)} 不受支持` } }
+    }
+    return { params }
+  }
+
   function buildQuery(
-    params: ActionView['config']['params'],
+    params: Record<string, string>,
     allowedParams: readonly string[] | undefined,
   ): { query: string; error?: string } {
-    const keys = Object.keys(params ?? {})
+    const keys = Object.keys(params)
     for (const key of keys) {
       if (FORBIDDEN_NAV_PARAM_KEYS.includes(key)) {
         return { query: '', error: `导航参数 ${key} 属于租户上下文，已拒绝` }
@@ -93,7 +149,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
       }
     }
     const search = keys
-      .map((key) => `${encodeURIComponent(key)}=${encodeURIComponent(String(params?.[key]?.value ?? ''))}`)
+      .map((key) => `${encodeURIComponent(key)}=${encodeURIComponent(params[key])}`)
       .join('&')
     return { query: search === '' ? '' : '?' + search }
   }
@@ -104,14 +160,16 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
     return false
   }
 
-  function runNavigate(action: ActionView): ActionResult {
+  function runNavigate(action: ActionView, context: ActionContext): ActionResult {
     const config = action.config
+    const resolved = resolveParams(config.params, context)
+    if (resolved.error !== undefined) return reject(resolved.error.code, resolved.error.message)
     if (config.target === 'internal-page') {
       const registration = findPageRoute(String(config.pageKey))
       if (!registration) {
         return reject('PAGE_KEY_NOT_REGISTERED', `页面 ${String(config.pageKey)} 未登记，无法跳转`)
       }
-      const { query, error } = buildQuery(config.params, registration.allowedParams)
+      const { query, error } = buildQuery(resolved.params, registration.allowedParams)
       if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
       if (!requireAuthOrLogin(registration.requiresAuth === true)) return { ok: true, code: 'LOGIN_REQUIRED' }
       const basePath = registration.miniProgram ?? registration.h5 ?? ''
@@ -132,7 +190,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
       if (!registration) {
         return reject('ROUTE_NOT_REGISTERED', `路由 ${route} 未登记，无法跳转`)
       }
-      const { query, error } = buildQuery(config.params, registration.allowedParams)
+      const { query, error } = buildQuery(resolved.params, registration.allowedParams)
       if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
       if (!requireAuthOrLogin(registration.requiresAuth === true)) return { ok: true, code: 'LOGIN_REQUIRED' }
       platform.navigateTo(route + query)
@@ -149,14 +207,14 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
     return reject('ACTION_CONFIG_INVALID', '导航目标不合法')
   }
 
-  function runById(actionId: string, depth: number): ActionResult {
+  function runById(actionId: string, depth: number, context: ActionContext): ActionResult {
     const action = findAction(actionId)
     if (!action) return reject('ACTION_NOT_FOUND', `动作 ${actionId} 不存在`)
     if (depth > MAX_LOGIN_CHAIN_DEPTH) return reject('LOGIN_CHAIN_TOO_DEEP', '登录后继续链过深')
 
     switch (action.actionType) {
       case 'navigate':
-        return runNavigate(action)
+        return runNavigate(action, context)
       case 'login-gate': {
         const continueId = String(action.config.continueActionId ?? '')
         const next = findAction(continueId)
@@ -168,7 +226,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
           platform.navigateToLogin(platform.currentPath())
           return { ok: true, code: 'LOGIN_REQUIRED' }
         }
-        return runById(continueId, depth + 1)
+        return runById(continueId, depth + 1, context)
       }
       case 'open-modal':
         void platform.showModal(String(action.config.title ?? ''), String(action.config.content ?? ''))
@@ -188,11 +246,9 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         platform.sharePage(String(action.config.title ?? ''))
         return { ok: true }
       case 'track-event': {
-        const literalParams: Record<string, string> = {}
-        for (const [key, spec] of Object.entries(action.config.params ?? {})) {
-          literalParams[key] = String(spec?.value ?? '')
-        }
-        platform.track(String(action.config.eventKey ?? ''), literalParams)
+        const resolved = resolveParams(action.config.params, context)
+        if (resolved.error !== undefined) return reject(resolved.error.code, resolved.error.message)
+        platform.track(String(action.config.eventKey ?? ''), resolved.params)
         return { ok: true }
       }
       case 'native-business-action': {
@@ -201,7 +257,9 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         if (!registration) {
           return reject('NATIVE_ACTION_NOT_REGISTERED', `原生动作 ${key} 未注册`)
         }
-        const { query, error } = buildQuery(action.config.params, registration.allowedParams)
+        const resolved = resolveParams(action.config.params, context)
+        if (resolved.error !== undefined) return reject(resolved.error.code, resolved.error.message)
+        const { query, error } = buildQuery(resolved.params, registration.allowedParams)
         if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
         if (!requireAuthOrLogin(registration.requiresAuth)) return { ok: true, code: 'LOGIN_REQUIRED' }
         platform.navigateTo(registration.path + query)
@@ -228,7 +286,9 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
             params[paramKey] = { type: 'literal', value }
           }
         }
-        const { query, error } = buildQuery(params, registration.allowedParams)
+        const resolved = resolveParams(params, context)
+        if (resolved.error !== undefined) return reject(resolved.error.code, resolved.error.message)
+        const { query, error } = buildQuery(resolved.params, registration.allowedParams)
         if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
         if (!requireAuthOrLogin(registration.requiresAuth)) return { ok: true, code: 'LOGIN_REQUIRED' }
         platform.navigateTo(registration.path + query)
@@ -240,9 +300,10 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
   }
 
   return {
-    /** 执行页面 Schema 中登记的动作（事件系统只允许传 actionId，不允许传动作体）。 */
-    run(actionId: string): ActionResult {
-      return runById(actionId, 0)
+    /** 执行页面 Schema 中登记的动作（事件系统只允许传 actionId，不允许传动作体）；
+     *  列表现场点击可携带该行数据，供 item 类型参数解析。 */
+    run(actionId: string, context: ActionContext = {}): ActionResult {
+      return runById(actionId, 0, context)
     },
   }
 }

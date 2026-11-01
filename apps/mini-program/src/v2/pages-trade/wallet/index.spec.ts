@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
+import { resetPaymentFlowCache } from '../../payments/payment-flow'
 import type { VueWrapper } from '@vue/test-utils'
 
 const { taro, moneyApi } = vi.hoisted(() => ({
@@ -20,6 +21,8 @@ const { taro, moneyApi } = vi.hoisted(() => ({
   moneyApi: {
     getWallet: vi.fn(),
     topUp: vi.fn(),
+    getPayment: vi.fn(),
+    getWithdrawalCapability: vi.fn(),
     ledgerPager: vi.fn(),
   },
 }))
@@ -74,8 +77,10 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetPaymentFlowCache()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   moneyApi.getWallet.mockResolvedValue(wallet())
+  moneyApi.getWithdrawalCapability.mockResolvedValue({ enabled: true })
   moneyApi.ledgerPager.mockReturnValue(makePager([{ items: [ledgerEntry('le-1')], hasMore: false }]))
 })
 
@@ -128,7 +133,7 @@ describe('v2 钱包页', () => {
   it('元转分按字符串分段取整数位：小数一位也必须精确成 1250，而不是先过一遍浮点', async () => {
     moneyApi.topUp.mockResolvedValue({
       paymentId: 'pay-1', amountMinor: 1250, currency: 'CNY',
-      state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z',
     })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { topupYuan: string; submitTopUp: () => Promise<void> }
@@ -145,7 +150,7 @@ describe('v2 钱包页', () => {
   it('超过两位小数一律拒收：不发请求，并把原因显示出来（此前会被浮点编成一个悄悄不同的金额）', async () => {
     moneyApi.topUp.mockResolvedValue({
       paymentId: 'pay-1', amountMinor: 100, currency: 'CNY',
-      state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z',
     })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
@@ -163,17 +168,26 @@ describe('v2 钱包页', () => {
     wrapper.unmount()
   })
 
-  it('充值成功：提示创建回执并刷新余额与账单', async () => {
+  it('首响无收银台参数：轮询到 AUTHORIZED 后调起 requestPayment，并刷新余额与账单', async () => {
     moneyApi.topUp.mockResolvedValue({
       paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY',
-      state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z',
+    })
+    moneyApi.getPayment.mockResolvedValue({
+      id: 'pay-1', bizType: 'WALLET_TOP_UP', bizId: 'w-1', amountMinor: 1000, currency: 'CNY',
+      channel: 'WECHAT', status: 'PAYING', createdAt: '2026-10-07T08:00:00Z',
+      gatewayParams: {
+        timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc',
+      },
     })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { topupYuan: string; submitTopUp: () => Promise<void>; topupHint: string }
     vm.topupYuan = '10'
     await vm.submitTopUp()
     await flushPromises()
-    expect(vm.topupHint).toContain('已创建充值单')
+    expect(moneyApi.getPayment).toHaveBeenCalledWith('pay-1', { skipCache: true })
+    expect(taro.requestPayment).toHaveBeenCalled()
+    expect(vm.topupHint).toContain('充值成功')
     // 刷新：getWallet/ledgerPager 各至少 2 次（首载 + 充值后刷新）
     expect(moneyApi.getWallet.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(moneyApi.ledgerPager.mock.calls.length).toBeGreaterThanOrEqual(2)
@@ -415,7 +429,7 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
     vm.topupYuan = '10'
     const first = vm.submitTopUp()
     const second = vm.submitTopUp()
-    resolveTopUp({ paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z' })
+    resolveTopUp({ paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z' })
     await Promise.all([first, second])
     await flushPromises()
     expect(moneyApi.topUp).toHaveBeenCalledTimes(1)
@@ -439,7 +453,7 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
 
   it('weapp 收银台：五要素齐备 → 调起 requestPayment，成功提示并清空输入', async () => {
     moneyApi.topUp.mockResolvedValue({
-      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z',
       gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc' },
     })
     const wrapper = await mountPageWithEnv('weapp')
@@ -458,7 +472,7 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
 
   it('weapp 收银台：requestPayment 被拒（用户取消）→ 支付未完成提示，不假装成功', async () => {
     moneyApi.topUp.mockResolvedValue({
-      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z',
       gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc' },
     })
     vi.mocked(taro.requestPayment).mockRejectedValueOnce(new Error('requestPayment:fail cancel'))
@@ -474,7 +488,7 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
 
   it('weapp 收银台：非 Error 拒绝 → 归因为"用户取消或渠道失败"', async () => {
     moneyApi.topUp.mockResolvedValue({
-      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z',
       gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc' },
     })
     vi.mocked(taro.requestPayment).mockRejectedValueOnce('cancelled')
@@ -489,7 +503,7 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
 
   it('收银台参数缺项 / signType 非法：不调起支付，回落"已创建充值单"', async () => {
     moneyApi.topUp.mockResolvedValue({
-      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z',
       gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'RSA2', paySign: 'sign-abc' },
     })
     const wrapper = await mountPageWithEnv('weapp')
@@ -504,7 +518,7 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
 
   it('H5 口径：有 gatewayParams 也不伪造调起，只提示完成支付', async () => {
     moneyApi.topUp.mockResolvedValue({
-      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z',
       gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc' },
     })
     const wrapper = await mountPageWithEnv('h5')
@@ -519,20 +533,21 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
 
   it('模板事件面：输入框填金额 → 点充值按钮走完整提交流', async () => {
     moneyApi.topUp.mockResolvedValue({
-      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      paymentId: 'pay-11', amountMinor: 1100, currency: 'CNY', state: 'PAYING', expiresAt: '2026-10-07T08:00:00Z',
+      gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc' },
     })
     const wrapper = await mountPage()
     const input = wrapper.find('input.v2-wallet__topup-input')
     const el = input.element as HTMLInputElement
-    el.value = '10'
+    el.value = '11'
     await input.trigger('input')
     await wrapper.find('button.v2-wallet__topup-btn').trigger('tap')
     await flushPromises()
     expect(moneyApi.topUp).toHaveBeenCalledWith(
-      { amountMinor: 1000, currency: 'CNY', channel: 'WECHAT' },
+      { amountMinor: 1100, currency: 'CNY', channel: 'WECHAT' },
       expect.anything(),
     )
-    expect(wrapper.find('.v2-wallet__topup-hint').text()).toContain('已创建充值单')
+    expect(wrapper.find('.v2-wallet__topup-hint').text()).toContain('充值')
     wrapper.unmount()
   })
 })
@@ -545,6 +560,18 @@ describe('v2 钱包页 · 提现入口与账单筛选（2026-10-28）', () => {
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/wallet-withdraw/index' })
     vm.goWithdrawals()
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/withdrawals/index' })
+    wrapper.unmount()
+  })
+
+  it('提现能力未接通：入口禁用，点击不导航并展示原因', async () => {
+    moneyApi.getWithdrawalCapability.mockResolvedValue({
+      enabled: false, reason: 'SELF_WITHDRAWAL_PAYOUT_NOT_CONFIGURED',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { goWithdraw: () => void }
+    vm.goWithdraw()
+    expect(taro.navigateTo).not.toHaveBeenCalledWith({ url: '/v2/pages-trade/wallet-withdraw/index' })
+    expect(wrapper.text()).toContain('自助提现出款渠道未接通')
     wrapper.unmount()
   })
 

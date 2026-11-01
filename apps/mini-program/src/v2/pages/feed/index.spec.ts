@@ -749,6 +749,54 @@ describe('v2 首页瀑布流', () => {
     wrapper.unmount()
   })
 
+  it('匿名帖展示（§3.4）：persona 昵称 + 「匿名」角标 + 卡通头像，绝不落真实 handle；ownedByViewer 本人帖出「删除」', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      {
+        items: [
+          content('c-anon', {
+            author: { authorId: 'alias-1', handle: '真实姓名', anonymous: true, anonymousName: '秋天的木', anonymousAvatar: 'fox' },
+          }),
+          content('c-mine', { ownedByViewer: true, author: { authorId: 'alias-2', handle: '秋天的柚', anonymous: true } }),
+        ],
+        hasMore: false,
+      },
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string }>
+      isOwnPost: (item: { id: string; ownedByViewer?: boolean; author?: { authorId?: string; anonymous?: boolean } }) => boolean
+    }
+    // persona 名与角标上屏；真实 handle 不出现（含匿名快照误带 handle 的兜底）
+    expect(wrapper.text()).toContain('秋天的木')
+    expect(wrapper.text()).not.toContain('真实姓名')
+    expect(wrapper.find('.v2-feed__anon-tag').exists()).toBe(true)
+    // persona 头像：契约 key → 本地卡通 png（头像列出现 <image>），而非字母头像
+    expect(wrapper.find('.v2-feed__post-avatar-col .v2-feed__avatar-img').exists()).toBe(true)
+    // ownedByViewer 在场优先：本人匿名帖判为本人（别名 authorId 不参与比较）；undefined 回退旧口径
+    expect(vm.isOwnPost(vm.items[1])).toBe(true)
+    expect(vm.isOwnPost({ id: 'c-other', author: { authorId: 'alias-2', anonymous: true } })).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('转发引用块（§3.6 匿名帖被转发）：实名保留「@handle」形，匿名出 persona 名不加 @', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      {
+        items: [
+          content('c-repost-real', { kind: 'REPOST', author: { authorId: 'u-9', handle: '转发人' } }),
+          content('c-repost-anon', { kind: 'REPOST', author: { authorId: 'alias-3', handle: '真实姓名', anonymous: true, anonymousName: '秋天的木' } }),
+        ],
+        hasMore: false,
+      },
+    ]))
+    const wrapper = await mountPage()
+    const labels = wrapper.findAll('.v2-feed__repost-quote-label').map((node) => node.text())
+    expect(labels[0]).toContain('@转发人')
+    expect(labels[1]).toContain('秋天的木')
+    expect(labels[1]).not.toContain('@')
+    expect(wrapper.text()).not.toContain('真实姓名')
+    wrapper.unmount()
+  })
+
   it('评论图标点击 → 进内容详情页', async () => {
     contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
     const wrapper = await mountPage()

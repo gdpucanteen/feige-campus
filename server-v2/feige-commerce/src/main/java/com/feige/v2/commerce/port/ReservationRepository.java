@@ -26,8 +26,14 @@ public interface ReservationRepository {
      */
     void ensureStock(PublicId listingId, long tenantId, int available);
 
-    /** 归还预约（取消、超时、订单关闭）。 */
+    /** 归还预约（取消、超时、订单关闭）。只作用于 ACTIVE 行。 */
     boolean release(PublicId listingId, PublicId orderId, String reason);
+
+    /**
+     * 退款终态归还已消费的库存（付款成功后预约已被 {@link #consume} 置为 CONSUMED）。
+     * 只作用于 CONSUMED 行：ACTIVE 走 {@link #release}，两条 CAS 互斥，重复调用不会重复加库存。
+     */
+    boolean restoreConsumed(PublicId listingId, PublicId orderId, String reason);
 
     /** 预约转实占（付款成功后调用）；返回 false 表示预约已失效，订单必须走退款。 */
     boolean consume(PublicId listingId, PublicId orderId);

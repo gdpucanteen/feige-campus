@@ -1,4 +1,5 @@
 import Taro from '@tarojs/taro'
+import { listNotificationSubscriptions } from '../services/api/content'
 
 /**
  * 微信小程序订阅消息授权工具（V111 渠道配置的客户端侧配套）。
@@ -7,10 +8,8 @@ import Taro from '@tarojs/taro'
  * 可在管理端配置）。本模块把 `Taro.requestSubscribeMessage` 包成一个"绝不阻塞主流程"的
  * 触发点：关键业务动作成功后静默调起一次授权窗口，用户接受/拒绝/失败都不影响已经成功的业务。
  *
- * 模板 ID 来源：后端渠道配置端点 `GET /api/v2/admin/notification-channels` 是管理员接口，
- * 小程序用户端没有可读的配置读取端点。这里先用本地常量占位——值为空串表示"该渠道未配置模板"，
- * 触发时静默跳过、不弹窗。等后端补一个用户可读的公开配置端点（返回各 kind 的 subscribeTemplateId）
- * 后，把 SUBSCRIBE_TEMPLATE_IDS 的取值换成运行时拉取即可，调用点不变。
+ * 模板 ID 来源（M2-2）：`GET /api/v2/notification-subscriptions` 下发"订阅渠道已启用且模板非空"
+ * 的 kind；此前这里是一张空串占位表，管理端填了模板也不会生效。未配置时静默跳过、不弹窗。
  *
  * 微信订阅消息是"一次性授权"：每 accept 一次只能下发一条。所以我们在关键动作成功后触发，
  * 而不是常驻弹窗；订阅管理页提供"重新授权"入口。
@@ -26,15 +25,8 @@ import Taro from '@tarojs/taro'
 export type SubscribeKind = 'SOCIAL_COMMENT' | 'TRADE_ORDER' | 'ERRAND_ACCEPTED' | 'SOCIAL_INTERACTION'
 
 /**
- * 本地模板 ID 占位表。空串 = 该渠道未配置，requestSubscribe 静默跳过不弹窗。
- * TODO(backend): 等用户可读的渠道配置端点上线后改为运行时拉取，不要硬编码真实模板 ID。
+ * 已移除本地模板 ID 占位表：模板 ID 一律由服务端渠道配置下发（见 subscribeTemplateIds）。
  */
-const SUBSCRIBE_TEMPLATE_IDS: Readonly<Record<SubscribeKind, string>> = {
-  SOCIAL_COMMENT: '',
-  TRADE_ORDER: '',
-  ERRAND_ACCEPTED: '',
-  SOCIAL_INTERACTION: '',
-}
 
 export interface SubscribeRequestResult {
   /** 用户点"允许"的类型（模板 ID 已配置且 accept）。 */
@@ -44,6 +36,43 @@ export interface SubscribeRequestResult {
 }
 
 const EMPTY_RESULT: SubscribeRequestResult = { accepted: [], rejected: [] }
+
+/**
+ * 运行时模板 ID 表：来自 `GET /api/v2/notification-subscriptions`（管理端配置的
+ * notification_channel_config 中"订阅渠道已启用且模板非空"的 kind）。
+ *
+ * 一次会话只拉一次；失败不缓存（下次关键动作再试），且绝不影响已经成功的业务动作。
+ * 模板 ID 是微信分配的公开标识；appsecret 与用户数据不在该端点。
+ */
+let templateCache: Record<string, string> | null = null
+let templateInflight: Promise<Record<string, string>> | null = null
+
+export async function subscribeTemplateIds(): Promise<Record<string, string>> {
+  if (templateCache !== null) return templateCache
+  if (templateInflight) return templateInflight
+  // 订阅授权是业务动作后的增益步骤：模块被部分替身（测试/渐进装配）时按"未配置"处理，
+  // 绝不让一个缺失的导出变成未处理拒绝，更不阻断已经成功的发帖/下单。
+  let request: Promise<{ items?: Array<{ kind: string; subscribeTemplateId: string }> }>
+  try {
+    request = listNotificationSubscriptions()
+  } catch {
+    request = Promise.resolve({ items: [] })
+  }
+  templateInflight = request
+    .then((response) => {
+      const table: Record<string, string> = {}
+      for (const item of response.items ?? []) {
+        if (item.kind && item.subscribeTemplateId) table[item.kind] = item.subscribeTemplateId
+      }
+      templateCache = table
+      return table
+    })
+    .catch(() => ({}))
+    .finally(() => {
+      templateInflight = null
+    })
+  return templateInflight
+}
 
 /**
  * 请求一次订阅消息授权。
@@ -59,11 +88,12 @@ const EMPTY_RESULT: SubscribeRequestResult = { accepted: [], rejected: [] }
 export async function requestSubscribe(kinds: readonly SubscribeKind[]): Promise<SubscribeRequestResult> {
   if (!kinds || kinds.length === 0) return EMPTY_RESULT
 
+  const templateIds = await subscribeTemplateIds()
   // 只对"已配置模板 ID"的类型真正弹窗；未配置的归到 rejected（事实：本次没拿到授权）。
   const configured: Array<{ kind: SubscribeKind; templateId: string }> = []
   const rejected: SubscribeKind[] = []
   for (const kind of kinds) {
-    const templateId = SUBSCRIBE_TEMPLATE_IDS[kind]
+    const templateId = templateIds[kind]
     if (templateId) configured.push({ kind, templateId })
     else rejected.push(kind)
   }

@@ -1404,10 +1404,24 @@ public final class CommerceFakes {
         @Override
         public synchronized boolean release(PublicId listingId, PublicId orderId, String reason) {
             Map<PublicId, Reservation> perOrder = held.get(listingId);
-            Reservation reservation = perOrder == null ? null : perOrder.remove(orderId);
-            if (reservation == null) {
+            Reservation reservation = perOrder == null ? null : perOrder.get(orderId);
+            // 与 jOOQ 侧同语义：只有 ACTIVE 行可释放；已消费（付款后）的预约走 restoreConsumed。
+            if (reservation == null || reservation.consumed()) {
                 return false;
             }
+            perOrder.remove(orderId);
+            available.merge(listingId, reservation.quantity(), Integer::sum);
+            return true;
+        }
+
+        @Override
+        public synchronized boolean restoreConsumed(PublicId listingId, PublicId orderId, String reason) {
+            Map<PublicId, Reservation> perOrder = held.get(listingId);
+            Reservation reservation = perOrder == null ? null : perOrder.get(orderId);
+            if (reservation == null || !reservation.consumed()) {
+                return false;
+            }
+            perOrder.remove(orderId);
             available.merge(listingId, reservation.quantity(), Integer::sum);
             return true;
         }

@@ -58,7 +58,7 @@ public final class GrowthApplicationService {
         GrowthRepository.PointsView row = growth.findPoints(accountId);
         GrowthLevel level = GrowthLevel.of(row.totalPoints());
         return new PointsView(row.totalPoints(), level.name(), level.label(),
-                level.pointsToNext(row.totalPoints()), row.updatedAt());
+                level.pointsToNext(row.totalPoints()), level.progressPercent(row.totalPoints()), row.updatedAt());
     }
 
     /** 我的积分流水（游标分页）。 */
@@ -105,6 +105,69 @@ public final class GrowthApplicationService {
         return new SignInView(today, streak, points, level.label());
     }
 
+    // ------------------------------------------------------------------ 每日任务（V134）
+
+    /** 校园自然日（Asia/Shanghai）：任务与签到共用同一个"今天"口径。 */
+    public LocalDate currentCampusDate() {
+        return LocalDate.now(CAMPUS_ZONE);
+    }
+
+    /** 某自然日内指定积分动作的发生次数（任务进度）：按 UTC 区间数流水行。 */
+    public long countActionsOn(PublicId accountId, List<PointReason> reasons, LocalDate day) {
+        java.util.Objects.requireNonNull(day, "day");
+        if (reasons == null || reasons.isEmpty()) {
+            return 0L;
+        }
+        java.time.Instant from = day.atStartOfDay(CAMPUS_ZONE).toInstant();
+        java.time.Instant to = day.plusDays(1).atStartOfDay(CAMPUS_ZONE).toInstant();
+        return growth.countPointsLog(accountId, reasons.stream().map(Enum::name).toList(), from, to);
+    }
+
+    /** 任务奖励积分：分值由任务定义给出，reason 固定 TASK_REWARD（不再计入任何任务进度）。 */
+    public void awardTaskPoints(PublicId accountId, int points) {
+        if (points <= 0) {
+            return;
+        }
+        growth.applyPointsDelta(accountId, points, PointReason.TASK_REWARD.name(), "task");
+    }
+
+    // ------------------------------------------------------------------ 邀请阶梯奖励（V136）
+
+    /**
+     * 阶梯达成额外积分：分值由档位定义给出，reason 固定 {@code INVITE_TIER_BONUS}。
+     *
+     * <p>调用方是 {@code InviteApplicationService}，一行达成事实（{@code invite_tier_award}）
+     * 与本笔流水同事务；"这一档发过没有"由唯一键裁决，所以这里不做判重、只负责记账口径。
+     * 与任务奖励同理：这条 reason 不计入任何每日任务的进度。
+     */
+    public void awardInviteTierPoints(PublicId accountId, int points) {
+        if (points <= 0) {
+            return;
+        }
+        growth.applyPointsDelta(accountId, points, PointReason.INVITE_TIER_BONUS.name(), "invite_tier");
+    }
+
+    // ------------------------------------------------------------------ 积分兑换（V135）
+
+    /**
+     * 兑换花费：余额足够才扣（裁决在 SQL 条件 UPDATE 上），扣不到返回 false 且不写流水。
+     * reason 固定 {@code REDEEM}，分值为负、由目录行的 costPoints 给出。
+     */
+    public boolean spendPointsForReward(PublicId accountId, int costPoints) {
+        if (costPoints <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("兑换所需积分必须为正: " + costPoints);
+        }
+        return growth.deductPointsIfSufficient(accountId, costPoints, PointReason.REDEEM.name(), "reward");
+    }
+
+    /** 撤销兑换时把积分还回（reason 固定 REDEEM_REFUND，正值）。 */
+    public void refundPointsForReward(PublicId accountId, int costPoints) {
+        if (costPoints <= 0) {
+            return;
+        }
+        growth.applyPointsDelta(accountId, costPoints, PointReason.REDEEM_REFUND.name(), "reward");
+    }
+
     // ------------------------------------------------------------------ 业务接线（被内容/订单服务调用）
 
     /**
@@ -139,7 +202,7 @@ public final class GrowthApplicationService {
 
     /** 我的积分视图。 */
     public record PointsView(long totalPoints, String level, String levelLabel, long pointsToNext,
-                             LocalDateTime updatedAt) {
+                             int levelProgressPercent, LocalDateTime updatedAt) {
     }
 
     /** 积分流水行。 */
@@ -179,6 +242,18 @@ public final class GrowthApplicationService {
         ERRAND_COMPLETE(10),
         SECONDHAND_DEAL(10),
         SIGN_IN(3),
+        /** 邀请人奖励（V133）：每成功邀请一位同校同学。 */
+        INVITE_INVITER(30),
+        /** 被邀请人奖励（V133）：首次使用邀请码。 */
+        INVITE_INVITEE(10),
+        /** 邀请阶梯达成额外积分（V136）：分值由 {@code InviteTier} 给出，本枚举 delta 不参与计算。 */
+        INVITE_TIER_BONUS(0),
+        /** 每日任务奖励（V134）：分值由任务定义给出，本枚举 delta 不参与计算。 */
+        TASK_REWARD(0),
+        /** 积分兑换花费（V135）：负向流水，分值由目录行的 costPoints 给出，本枚举 delta 不参与计算。 */
+        REDEEM(0),
+        /** 撤销兑换退回（V135）：正向流水，分值取原兑换的 costPoints。 */
+        REDEEM_REFUND(0),
         ADMIN_ADJUST(0);
 
         private final int delta;

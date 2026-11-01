@@ -66,14 +66,19 @@ public class V2EventBusinessHandlerConfiguration {
      * 支付成功 → 交易域消费（feige.v2.money.queue 的 payment.succeeded）。
      * 在此注册之前该事件只有生产者没有消费者——渠道扣款成功后订单永远停在待支付。
      * V41 起第三消费面：{@code bizType=VIP} 的回执激活二手会员权益。
+     * V132 起第四消费面：{@code bizType=ACTIVITY} 的回执确认活动锁座；锁座已失效时同事务登记原路退款。
      */
     @Bean
     public TradePaymentEventHandler tradePaymentEventHandler(PaymentQueryPort payments,
                                                              TradeApplicationService trades,
                                                              ErrandApplicationService errands,
-                                                             com.feige.v2.commerce.application.SecondhandMembershipApplicationService membership) {
+                                                             com.feige.v2.commerce.application.SecondhandMembershipApplicationService membership,
+                                                             com.feige.v2.platform.operation.ActivitySignupApplicationService activities,
+                                                             com.feige.v2.money.application.RefundApplicationService refunds,
+                                                             com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         return new TradePaymentEventHandler(payments, trades::consumePaymentSucceeded,
-                errands::consumePaymentSucceeded, membership::consumePaymentSucceeded);
+                errands::consumePaymentSucceeded, membership::consumePaymentSucceeded,
+                activities::consumePaymentSucceeded, refunds, unitOfWork);
     }
 
     /** secondhand.completed → 二手信用分计分（与通知处理器串联消费，见登记表）。 */
@@ -102,6 +107,25 @@ public class V2EventBusinessHandlerConfiguration {
         return new com.feige.v2.bootstrap.event.AccessPolicyChangeHandler(contents);
     }
 
+    /** content.reviewed → 审核结论通知作者本人（事件不带作者 ID，按 contentId 回查）。 */
+    @Bean
+    public com.feige.v2.bootstrap.event.ContentReviewNotificationHandler contentReviewNotificationHandler(
+            com.feige.v2.content.port.ContentRepository contents,
+            NotificationApplicationService notifications) {
+        return new com.feige.v2.bootstrap.event.ContentReviewNotificationHandler(contents, notifications);
+    }
+
+    /**
+     * content.moderated → 管理动作通知作者本人（2026-11-01 PM 审查补链）：
+     * 置顶/加精/折叠/隐藏/恢复此前只有审计行，作者无任何主动触达。
+     */
+    @Bean
+    public com.feige.v2.bootstrap.event.ContentModerationNotificationHandler contentModerationNotificationHandler(
+            com.feige.v2.content.port.ContentRepository contents,
+            NotificationApplicationService notifications) {
+        return new com.feige.v2.bootstrap.event.ContentModerationNotificationHandler(contents, notifications);
+    }
+
     /** 业务处理器登记表（全仓唯一一份）：队列 × 事件类型 → 处理器，一行一条，没有的不登记。 */
     @Bean
     public InboxEventDispatcher.Registry businessEventConsumerRegistry(SocialNotificationEventHandler social,
@@ -110,11 +134,19 @@ public class V2EventBusinessHandlerConfiguration {
                                                                 com.feige.v2.bootstrap.event.SecondhandCreditEventHandler secondhandCredit,
                                                                 SearchIndexMirrorHandler searchIndex,
                                                                 StatsCounterEventHandler stats,
-                                                                com.feige.v2.bootstrap.event.AccessPolicyChangeHandler accessPolicy) {
+                                                                com.feige.v2.bootstrap.event.AccessPolicyChangeHandler accessPolicy,
+                                                                com.feige.v2.bootstrap.event.ContentReviewNotificationHandler contentReview,
+                                                                com.feige.v2.bootstrap.event.ContentModerationNotificationHandler contentModeration) {
         InboxEventDispatcher.Registry registry = new InboxEventDispatcher.Registry();
         // ---- feige.v2.notify.queue：社交动作 → 站内通知 ----
         registry.register(EventKind.NOTIFICATION_ISSUED.queueName(), EventKind.NOTIFICATION_ISSUED.eventType(),
                 social::handleNotificationIssued);
+        // ---- feige.v2.notify.queue：内容审核结论 → 作者本人（此前只有作者中心状态，没有触达）
+        registry.register(EventKind.CONTENT_REVIEWED.queueName(), EventKind.CONTENT_REVIEWED.eventType(),
+                contentReview::onContentReviewed);
+        // ---- feige.v2.notify.queue：管理动作（置顶/加精/折叠/隐藏/恢复）→ 作者本人
+        registry.register(EventKind.CONTENT_MODERATED.queueName(), EventKind.CONTENT_MODERATED.eventType(),
+                contentModeration::onContentModerated);
         // ---- feige.v2.money.queue：渠道扣款成功 → 交易域推进到已付款 ----
         registry.register(EventKind.PAYMENT_SUCCEEDED.queueName(), EventKind.PAYMENT_SUCCEEDED.eventType(),
                 payment::onPaymentSucceeded);

@@ -42,7 +42,12 @@ class AdminStateContractVocabularyTest {
             "feedback", "AdminFeedbackState",
             "order", "AdminOrderState",
             "secondhand_listing", "AdminSecondhandListingState",
-            "riders", "AdminRiderState");
+            "riders", "AdminRiderState",
+            // V129 审批中心：state 筛选与行 schema 共用 AdminApprovalState
+            "approval", "AdminApprovalState",
+            // V135 积分商城：目录上下架与兑换状态机，筛选侧与响应行同一枚枚举
+            "reward", "AdminRewardState",
+            "rewardRedemption", "AdminRewardRedemptionState");
 
     /** 管理端行视图 schema → 它的 state 该指向哪枚枚举（筛选侧与响应侧不许两套词汇）。 */
     private static final Map<String, String> ENUM_FOR_RECORD = ordered(
@@ -53,7 +58,10 @@ class AdminStateContractVocabularyTest {
             "Rating", "AdminRatingState",
             "Feedback", "AdminFeedbackState",
             "AdminOrderRecord", "AdminOrderState",
-            "Board", "AdminBoardState");
+            "Board", "AdminBoardState",
+            // V135 积分商城：目录行与兑换行的状态格各自指向本行的枚举（筛选与响应不许两套词汇）
+            "AdminRewardEntry", "AdminRewardState",
+            "AdminRewardRedemptionEntry", "AdminRewardRedemptionState");
 
     /**
      * 审计日志那条不参与 subject 登记表对账：它的 {@code state} 是门禁结论，由 Spring 直接绑

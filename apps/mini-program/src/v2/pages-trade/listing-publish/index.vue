@@ -910,7 +910,7 @@ defineExpose({
   &__media-thumb { width: 100%; height: 100%; display: block; }
   &__media-thumb--placeholder {
     display: flex; align-items: center; justify-content: center;
-    font-size: 20rpx; color: var(--feige-text-tertiary);
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
   }
   &__media-cover {
     position: absolute; left: 0; top: 0;
@@ -936,7 +936,7 @@ defineExpose({
     width: 40rpx; height: 40rpx; border-radius: 50%;
     background: rgba(0, 0, 0, 0.55);
     display: flex; align-items: center; justify-content: center;
-    text { color: #ffffff; font-size: 30rpx; line-height: 1; margin-top: -4rpx; }
+    text { color: #ffffff; font-size: 30rpx; line-height: 1; margin-top: -4rpx; } /* a11y:fixed: 删除按钮图标固定 */
   }
   &__media-add {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6rpx;

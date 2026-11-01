@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.notification.NotificationFact;
 
 /**
@@ -40,4 +41,30 @@ public interface NotificationFactGateway {
      * （交易/社交）的 eventId 不撞前缀。
      */
     int countAdminPushesSince(PublicId recipientId, Instant since);
+
+    /**
+     * 平台通知收件箱（交易/跑腿/审核/运营）。与社交通知读取路径分离：
+     * 社交行按动作词表有独立的渲染/脱敏链路，这里只取「非社交动作、非 SOCIAL*」的平台事实，
+     * 返回标题/正文/route 已落库的行。无实现时显式拒绝，绝不静默返回空页。
+     */
+    default CursorPage<NotificationFact> pageInbox(PublicId recipientId, long tenantId, boolean unreadOnly,
+                                                   String cursor, int limit) {
+        throw new UnsupportedOperationException("pageInbox is not implemented by " + getClass().getSimpleName());
+    }
+
+    /** 平台通知未读数；与 {@link #pageInbox} 同一行集合口径。 */
+    default long unreadInboxCount(PublicId recipientId, long tenantId) {
+        throw new UnsupportedOperationException("unreadInboxCount is not implemented by " + getClass().getSimpleName());
+    }
+
+    /** 置读单条平台事实；不存在/不属于该收件人时返回 empty（调用方按 404 收口）。 */
+    default Optional<NotificationFact> markInboxRead(PublicId notificationId, PublicId recipientId,
+                                                     long tenantId, Instant readAt) {
+        throw new UnsupportedOperationException("markInboxRead is not implemented by " + getClass().getSimpleName());
+    }
+
+    /** 全部平台通知置读，返回实际生效行数。 */
+    default int markAllInboxRead(PublicId recipientId, long tenantId, Instant readAt) {
+        throw new UnsupportedOperationException("markAllInboxRead is not implemented by " + getClass().getSimpleName());
+    }
 }

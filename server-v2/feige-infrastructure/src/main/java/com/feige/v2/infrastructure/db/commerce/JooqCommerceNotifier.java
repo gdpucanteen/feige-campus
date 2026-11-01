@@ -23,8 +23,8 @@ import org.jooq.Table;
  * <p>列映射：{@code dedupe_key = <templateKey>:<relatedOrderId>}，配合
  * {@code uk_notification_dedupe (recipient_id, dedupe_key)}，同一订单同一模板的重放只会留下一条；
  * {@code target_type='order'}、{@code target_id=relatedOrderId} 使触达能回链到订单。
- * 参数含 orderNo 等用户可见值，按 PII 口径 AES-GCM 加密后入 body（AAD 绑定通知 ID），
- * 与 schema_catalog 对 notification 的 pii 登记一致。
+ * 标题与正文按 {@link #COPY} 渲染后 AES-GCM 加密落库（AAD 分别为 {@code notification:<id>:title|body}，
+ * 与平台收件箱网关同一方案）；未知模板键退回"kind 作标题 + 参数 JSON 作正文"，不伪装成已渲染文案。
  *
  * <p>唯一键冲突 = 重复通知被抑制（尽力而为旁路的重放语义）；其余错误原样上抛——
  * "尽力而为"指的是通知不得阻塞状态迁移（调用方事务编排问题），不是把真 bug 静默吞掉。
@@ -38,6 +38,8 @@ public final class JooqCommerceNotifier implements NotificationPort {
     private static final Field<byte[]> RECIPIENT_ID = field(name("notification", "recipient_id"), byte[].class);
     private static final Field<String> DEDUPE_KEY = field(name("notification", "dedupe_key"), String.class);
     private static final Field<String> KIND = field(name("notification", "kind"), String.class);
+    private static final Field<byte[]> TITLE_CIPHERTEXT =
+            field(name("notification", "title_ciphertext"), byte[].class);
     private static final Field<byte[]> BODY_CIPHERTEXT =
             field(name("notification", "body_ciphertext"), byte[].class);
     private static final Field<Integer> MASKED = field(name("notification", "masked"), Integer.class);
@@ -49,6 +51,49 @@ public final class JooqCommerceNotifier implements NotificationPort {
     private static final int KIND_WIDTH = 32;
     private static final int DEDUPE_WIDTH = 160;
     private static final String TARGET_TYPE_ORDER = "order";
+
+    /**
+     * 模板键 → 展示文案（标题 / 正文模板）。
+     *
+     * <p>平台投递 worker 尚未落地时，收件箱直接读 title/body 两列；此前只写参数 JSON、不写 title，
+     * 收件箱会把原始模板键（如 {@code secondhand.refund.rejected}）当成标题展示。
+     * 文案收在适配器一处：交易域只声明"发生了什么"，同一事件无论由哪条路径触发，
+     * 用户看到的都是同一句话。未知模板键保留原行为（kind 作标题、参数 JSON 作正文）。
+     */
+    private static final java.util.Map<String, String[]> COPY = java.util.Map.ofEntries(
+            java.util.Map.entry("secondhand.order.created", new String[]{"新订单待发货", "订单 {orderNo} 已创建，请尽快发货"}),
+            java.util.Map.entry("secondhand.order.paid", new String[]{"买家已付款", "订单 {orderNo} 已付款，请尽快发货"}),
+            java.util.Map.entry("secondhand.order.shipped", new String[]{"订单已发货", "订单 {orderNo} 已发货，请及时确认收货"}),
+            java.util.Map.entry("secondhand.order.completed", new String[]{"交易已完成", "订单 {orderNo} 已完成"}),
+            java.util.Map.entry("secondhand.order.closed", new String[]{"订单已关闭", "订单 {orderNo} 已关闭"}),
+            java.util.Map.entry("secondhand.price.dropped", new String[]{"商品已降价", "订单 {orderNo} 的商品已降价"}),
+            java.util.Map.entry("secondhand.refund.requested",
+                    new String[]{"买家申请退款", "订单 {orderNo} 有新的退款申请，请尽快处理"}),
+            java.util.Map.entry("secondhand.refund.approved",
+                    new String[]{"退款已通过", "订单 {orderNo} 的退款已通过，等待资金到账"}),
+            java.util.Map.entry("secondhand.refund.rejected",
+                    new String[]{"退款申请被拒绝", "订单 {orderNo} 的退款申请被拒绝"}),
+            java.util.Map.entry("secondhand.refund.withdrawn",
+                    new String[]{"买家撤销退款", "订单 {orderNo} 的退款申请已由买家撤销"}),
+            java.util.Map.entry("secondhand.refund.final", new String[]{"退款已完成", "订单 {orderNo} 的退款已到账"}),
+            java.util.Map.entry("secondhand.escrow.released", new String[]{"货款已结算", "订单 {orderNo} 的货款已放款"}),
+            java.util.Map.entry("secondhand.escrow.failed", new String[]{"结算失败", "订单 {orderNo} 的放款失败，将自动重试"}),
+            java.util.Map.entry("secondhand.arbitration.filed", new String[]{"新的仲裁申请", "订单 {orderNo} 已发起仲裁"}),
+            java.util.Map.entry("secondhand.arbitration.ruled", new String[]{"仲裁已裁决", "订单 {orderNo} 的仲裁已有裁决"}),
+            java.util.Map.entry("secondhand.arbitration.executed", new String[]{"仲裁已执行", "订单 {orderNo} 的仲裁裁决已执行"}),
+            java.util.Map.entry("errand.order.paid", new String[]{"跑腿订单已付款", "订单 {orderNo} 已付款，等待接单"}),
+            java.util.Map.entry("errand.order.accepted", new String[]{"跑腿订单已被接单", "订单 {orderNo} 已被骑手接单"}),
+            java.util.Map.entry("errand.order.picked", new String[]{"骑手已取货", "订单 {orderNo} 骑手已取货"}),
+            java.util.Map.entry("errand.order.delivered", new String[]{"订单已送达", "订单 {orderNo} 已送达，请确认"}),
+            java.util.Map.entry("errand.order.released", new String[]{"跑腿货款已结算", "订单 {orderNo} 的货款已结算"}),
+            java.util.Map.entry("errand.order.expired", new String[]{"订单已过期", "订单 {orderNo} 超时未接单，已关闭"}),
+            java.util.Map.entry("errand.refund.final", new String[]{"退款已完成", "订单 {orderNo} 已退款"}),
+            java.util.Map.entry("errand.rider.defaulted", new String[]{"骑手违约", "订单 {orderNo} 的骑手未按时履约"}),
+            java.util.Map.entry("errand.settlement.done", new String[]{"跑腿结算完成", "订单 {orderNo} 已完成结算"}),
+            java.util.Map.entry("errand.dispute.opened", new String[]{"争议已开启", "订单 {orderNo} 已开启争议"}),
+            java.util.Map.entry("errand.auto-completed", new String[]{"订单已自动完成", "订单 {orderNo} 已到期自动完成"}),
+            java.util.Map.entry("errand.auto-completion.blocked",
+                    new String[]{"自动完成被阻断", "订单 {orderNo} 自动完成被阻断，请查看详情"}));
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -69,6 +114,11 @@ public final class JooqCommerceNotifier implements NotificationPort {
             throw ErrorCode.VALIDATION_FAILED.of("通知去重键超过 " + DEDUPE_WIDTH + " 字符列宽: " + dedupeKey);
         }
         String noticeId = PublicId.random().value();
+        String[] copy = COPY.get(notice.templateKey());
+        String title = copy == null ? notice.templateKey() : render(copy[0], notice.params());
+        String body = copy == null
+                ? new String(Json.params(notice.params()), java.nio.charset.StandardCharsets.UTF_8)
+                : render(copy[1], notice.params());
         try {
             dsl.insertInto(NOTIFICATIONS)
                     .set(ID, UuidBytes.toBytes(noticeId))
@@ -76,7 +126,8 @@ public final class JooqCommerceNotifier implements NotificationPort {
                     .set(RECIPIENT_ID, UuidBytes.toBytes(notice.recipientId().uuid()))
                     .set(DEDUPE_KEY, dedupeKey)
                     .set(KIND, notice.templateKey())
-                    .set(BODY_CIPHERTEXT, cipher.encrypt(Json.params(notice.params()), aad(noticeId)))
+                    .set(TITLE_CIPHERTEXT, cipher.encrypt(title, aad(noticeId, "title")))
+                    .set(BODY_CIPHERTEXT, cipher.encrypt(body, aad(noticeId, "body")))
                     .set(MASKED, 0)
                     .set(TARGET_TYPE, TARGET_TYPE_ORDER)
                     .set(TARGET_ID, UuidBytes.toBytes(notice.relatedOrderId().uuid()))
@@ -90,8 +141,18 @@ public final class JooqCommerceNotifier implements NotificationPort {
         }
     }
 
-    static String aad(String noticeId) {
-        return "notification:" + noticeId + ":params";
+    /** 与平台收件箱网关同一 AAD 方案：{@code notification:<id>:title|body}，读侧才能解密。 */
+    static String aad(String noticeId, String column) {
+        return "notification:" + noticeId + ":" + column;
+    }
+
+    /** 占位符替换：{key} 形式，未知占位原样保留（不吞文本）。 */
+    static String render(String template, java.util.Map<String, String> params) {
+        String rendered = template;
+        for (java.util.Map.Entry<String, String> entry : params.entrySet()) {
+            rendered = rendered.replace("{" + entry.getKey() + "}", entry.getValue());
+        }
+        return rendered;
     }
 
     /** 参数表的 JSON 序列化（排序键保证同参数同字节，便于排查与测试断言）。 */

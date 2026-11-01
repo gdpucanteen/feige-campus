@@ -31,8 +31,24 @@ public interface GrowthRepository {
      */
     void applyPointsDelta(PublicId accountId, long delta, String reason, String refType);
 
+    /**
+     * 花费积分（V135 兑换）：只在账号汇总行余额足够时扣。
+     *
+     * <p>裁决是单条条件 UPDATE（{@code WHERE total_points >= cost}）：并发两次兑换都读到
+     * 同一个余额就会扣成负数。扣不到（余额不足或还没有汇总行）返回 {@code false} 且
+     * <b>不写流水</b>，调用方据此拒绝业务，不产生"扣了分却没兑到东西"的中间态。
+     */
+    boolean deductPointsIfSufficient(PublicId accountId, long cost, String reason, String refType);
+
     /** 积分流水游标分页：按 created_at DESC、id DESC；cursor 为上一页最后一行的 id。 */
     PointsLogPage listPointsLog(PublicId accountId, UUID cursor, int limit);
+
+    /**
+     * 数某账号在 [fromInclusive, toExclusive) 内、指定 reason 集合的流水行数（V134 任务进度）。
+     * 只数事实，不读汇总行；区间是 UTC 时刻，自然日换算由应用层负责。
+     */
+    long countPointsLog(PublicId accountId, java.util.List<String> reasons,
+                        java.time.Instant fromInclusive, java.time.Instant toExclusive);
 
     /** 最近一次签到行（含日期与连续天数）；从未签到返回 empty。 */
     Optional<SignInRow> latestSignIn(PublicId accountId);

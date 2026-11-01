@@ -12,6 +12,19 @@ type Schemas = components['schemas']
 export type AuditStateFilter = NonNullable<
   NonNullable<operations['adminListAuditLogs']['parameters']['query']>['state']>
 export type AuditLog = Schemas['AuditLog']
+export type AdminApproval = Schemas['AdminApproval']
+export type AdminApprovalState = Schemas['AdminApprovalState']
+export type AdminApprovalCreateRequest = Schemas['AdminApprovalCreateRequest']
+export type AdminApprovalDecisionRequest = Schemas['AdminApprovalDecisionRequest']
+export type AdminApprovalSummary = Schemas['AdminApprovalSummary']
+export type AdminRewardEntry = Schemas['AdminRewardEntry']
+export type AdminRewardState = Schemas['AdminRewardState']
+export type AdminRewardCreateRequest = Schemas['AdminRewardCreateRequest']
+export type AdminRewardUpdateRequest = Schemas['AdminRewardUpdateRequest']
+export type AdminRewardFulfillRequest = Schemas['AdminRewardFulfillRequest']
+export type AdminRewardCancelRequest = Schemas['AdminRewardCancelRequest']
+export type AdminRewardRedemptionEntry = Schemas['AdminRewardRedemptionEntry']
+export type AdminRewardRedemptionState = Schemas['AdminRewardRedemptionState']
 export type AdminStatsOverview = Schemas['AdminStatsOverview']
 export type AdminContentRecord = Schemas['AdminContentRecord']
 export type StudentVerification = Schemas['StudentVerification']
@@ -40,12 +53,28 @@ export const ADMIN_PATHS = {
   forumSettings: '/api/v2/admin/forum/settings',
   // V107 底部导航配置：全局底栏（items≤5 + 全局样式）管控页读写（乐观锁 + 理由）
   navConfig: '/api/v2/admin/nav-config',
+  // V137 平台客服联系方式：微信客服二维码（媒体对象）+ 客服公告，GLOBAL 单行读写
+  contactConfig: '/api/v2/admin/contact-config',
   users: '/api/v2/admin/users',
   orders: '/api/v2/admin/orders',
+  orderDetail: (id: string) => `/api/v2/admin/orders/${id}`,
+  // V129 审批中心：订单强操作的二次确认单（申请→复核→执行，单次使用）
+  approvals: '/api/v2/admin/approvals',
+  approval: (id: string) => `/api/v2/admin/approvals/${id}`,
+  approvalDecisions: (id: string) => `/api/v2/admin/approvals/${id}/decisions`,
+  approvalSummary: '/api/v2/admin/approvals/summary',
+  // V135 积分商城：目录读写 + 兑换队列 + 到店核销 + 撤销退分
+  rewards: '/api/v2/admin/rewards',
+  reward: (id: string) => `/api/v2/admin/rewards/${id}`,
+  rewardRedemptions: '/api/v2/admin/rewards/redemptions',
+  rewardRedemptionCancel: (id: string) => `/api/v2/admin/rewards/redemptions/${id}/cancel`,
+  rewardFulfillments: '/api/v2/admin/rewards/fulfillments',
   // 2026-10-15 订单沟通记录（V86）：买卖双方私信会话只读，查看即审计
   orderConversation: (orderId: string) => `/api/v2/admin/orders/${orderId}/conversation`,
   boards: '/api/v2/admin/boards',
   announcements: '/api/v2/admin/announcements',
+  announcementWithdraw: (id: string) => `/api/v2/admin/announcements/${id}/withdraw`,
+  announcementDetail: (id: string) => `/api/v2/admin/announcements/${id}`,
   pages: '/api/v2/admin/pages',
   pageDrafts: '/api/v2/admin/pages/drafts',
   pageDraft: (pageId: string) => `/api/v2/admin/pages/${pageId}/drafts`,
@@ -64,6 +93,7 @@ export const ADMIN_PATHS = {
   courses: '/api/v2/admin/courses',
   ratings: '/api/v2/admin/ratings',
   feedback: '/api/v2/admin/feedback',
+  feedbackDetail: (id: string) => `/api/v2/admin/feedback/${id}`,
   auditLogs: '/api/v2/admin/audit-logs',
   exports: '/api/v2/admin/exports',
   statsOverview: '/api/v2/admin/stats/overview',
@@ -307,12 +337,33 @@ export function updateNavConfig(body: Schemas['AdminNavConfigUpdateRequest'],
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
+// V137 平台客服联系方式：微信客服二维码（媒体对象）+ 客服公告，GLOBAL 单行（乐观锁 + 理由进审计）
+export type AdminContactConfig = Schemas['AdminContactConfig']
+export type AdminContactConfigUpdateRequest = Schemas['AdminContactConfigUpdateRequest']
+
+/** 平台客服联系方式读取（V137）：未配置时服务端两字段缺席 + version 0。 */
+export function getContactConfig(options?: RequestOptions): Promise<AdminContactConfig> {
+  return apiClient.get<AdminContactConfig>(ADMIN_PATHS.contactConfig, undefined, { skipCache: true, ...options })
+}
+
+/** 平台客服联系方式保存：expectedVersion 乐观锁 + 理由必填（理由随动作落 operation_audit）。 */
+export function updateContactConfig(body: AdminContactConfigUpdateRequest,
+                                    options?: RequestOptions): Promise<AdminContactConfig> {
+  return apiClient.put<AdminContactConfig>(ADMIN_PATHS.contactConfig, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
 export function listAdminUsers(query: ListQuery<'adminListUsers'> = {}): Promise<CursorPage<Schemas['AdminUserRecord']>> {
   return apiClient.page<Schemas['AdminUserRecord']>(ADMIN_PATHS.users, query as QueryParams)
 }
 
 export function listAdminOrders(query: ListQuery<'adminListOrders'> = {}): Promise<CursorPage<Schemas['AdminOrderRecord']>> {
   return apiClient.page<Schemas['AdminOrderRecord']>(ADMIN_PATHS.orders, query as QueryParams)
+}
+
+/** 订单工作台详情（GET /admin/orders/{id}）：五轴 + 费用快照 + trade_order_move 时间线。 */
+export function getAdminOrderDetail(orderId: string, options?: RequestOptions): Promise<Schemas['AdminOrderDetail']> {
+  return apiClient.get<Schemas['AdminOrderDetail']>(ADMIN_PATHS.orderDetail(orderId), undefined, options)
 }
 
 export type AdminOrderConversationView = Schemas['AdminOrderConversationView']
@@ -325,6 +376,78 @@ export function listOrderConversation(orderId: string, reason: string,
                                       options?: RequestOptions): Promise<AdminOrderConversationView> {
   return apiClient.get<AdminOrderConversationView>(ADMIN_PATHS.orderConversation(orderId),
     { reason } as QueryParams, options)
+}
+
+// ------------------------------------------------------------------ V129 审批中心
+
+export function listApprovals(query: ListQuery<'adminListApprovals'> = {}): Promise<CursorPage<AdminApproval>> {
+  return apiClient.page<AdminApproval>(ADMIN_PATHS.approvals, query as QueryParams)
+}
+
+/** 发起强操作审批申请：只登记"打算做什么"，不执行订单动作；金额与币种必须成对出现。 */
+export function createApproval(body: Schemas['AdminApprovalCreateRequest'],
+                               options?: RequestOptions): Promise<AdminApproval> {
+  return apiClient.post<AdminApproval>(ADMIN_PATHS.approvals, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function getApproval(id: string, options?: RequestOptions): Promise<AdminApproval> {
+  return apiClient.get<AdminApproval>(ADMIN_PATHS.approval(id), undefined, options)
+}
+
+/** 侧栏角标：只回未过期的待复核存量，与概况卡片同一口径。 */
+export function getApprovalSummary(options?: RequestOptions): Promise<AdminApprovalSummary> {
+  return apiClient.get<AdminApprovalSummary>(ADMIN_PATHS.approvalSummary, undefined, options)
+}
+
+/** 复核审批单：申请人不得复核自己的单；驳回必须写意见。 */
+export function decideApproval(id: string, body: Schemas['AdminApprovalDecisionRequest'],
+                               options?: RequestOptions): Promise<AdminApproval> {
+  return apiClient.post<AdminApproval>(ADMIN_PATHS.approvalDecisions(id), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+// ------------------------------------------------------------------ V135 积分商城
+
+/** 目录（GET /admin/rewards）：本校全量（含下架行），一次拉全、不翻页。 */
+export function listRewards(state?: AdminRewardState, options?: RequestOptions):
+    Promise<{ rewards: AdminRewardEntry[] }> {
+  return apiClient.get<{ rewards: AdminRewardEntry[] }>(ADMIN_PATHS.rewards,
+    state ? { state } as QueryParams : undefined, options)
+}
+
+/** 新建奖励：code 校内唯一，重复提交 409（改配置走 updateReward）。 */
+export function createReward(body: AdminRewardCreateRequest, options?: RequestOptions):
+    Promise<AdminRewardEntry> {
+  return apiClient.post<AdminRewardEntry>(ADMIN_PATHS.rewards, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 改写奖励（缺席=不改）：库存不能低于已兑数量；改不限量用 stockUnlimited。 */
+export function updateReward(id: string, body: AdminRewardUpdateRequest, options?: RequestOptions):
+    Promise<AdminRewardEntry> {
+  return apiClient.patch<AdminRewardEntry>(ADMIN_PATHS.reward(id), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 兑换记录队列（游标分页，新单在前）。 */
+export function listRewardRedemptions(query: ListQuery<'adminListRewardRedemptions'> = {}):
+    Promise<CursorPage<AdminRewardRedemptionEntry>> {
+  return apiClient.page<AdminRewardRedemptionEntry>(ADMIN_PATHS.rewardRedemptions, query as QueryParams)
+}
+
+/** 按到店报出的核销码发货（REDEEMED → FULFILLED）；理由随审计落库。 */
+export function fulfillReward(body: AdminRewardFulfillRequest, options?: RequestOptions):
+    Promise<AdminRewardRedemptionEntry> {
+  return apiClient.post<AdminRewardRedemptionEntry>(ADMIN_PATHS.rewardFulfillments, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 撤销兑换：同事务还库存并退积分；已核销的单服务端拒绝。 */
+export function cancelRewardRedemption(id: string, body: AdminRewardCancelRequest, options?: RequestOptions):
+    Promise<AdminRewardRedemptionEntry> {
+  return apiClient.post<AdminRewardRedemptionEntry>(ADMIN_PATHS.rewardRedemptionCancel(id), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
 // ---------- 跑腿工作台（V4 第二批：/api/v2/admin/errand/**） ----------
@@ -901,6 +1024,22 @@ export function createAnnouncement(body: Schemas['AnnouncementCreateRequest'], o
   return apiClient.post<Schemas['Announcement']>(ADMIN_PATHS.announcements, body, options)
 }
 
+/** 撤回已发布公告（POST /admin/announcements/{id}/withdraw）：读者列表立即不再返回。 */
+export function withdrawAnnouncement(id: string, options?: RequestOptions): Promise<Schemas['Announcement']> {
+  return apiClient.post<Schemas['Announcement']>(ADMIN_PATHS.announcementWithdraw(id), undefined, options)
+}
+
+/** 公告详情（GET /admin/announcements/{id}）：列表不解密正文，编辑弹窗按 id 取一次。 */
+export function getAnnouncementDetail(id: string, options?: RequestOptions): Promise<Schemas['Announcement']> {
+  return apiClient.get<Schemas['Announcement']>(ADMIN_PATHS.announcementDetail(id), undefined, options)
+}
+
+/** 编辑草稿/已撤回公告（PUT /admin/announcements/{id}）：标题与正文整体替换。 */
+export function updateAnnouncement(id: string, body: Schemas['AnnouncementUpdateRequest'],
+                                   options?: RequestOptions): Promise<Schemas['Announcement']> {
+  return apiClient.put<Schemas['Announcement']>(ADMIN_PATHS.announcementDetail(id), body, options)
+}
+
 /**
  * 发布/回滚是异步受理：契约 202 返回的是**发布单**（PageReleaseReceipt），
  * 不是模板行。把返回类型写成 PageTemplate 会让页面读到 undefined 的 revision/state。
@@ -923,6 +1062,11 @@ export function moderateRating(body: Schemas['RatingModerationRequest'], options
 
 export function replyFeedback(body: Schemas['FeedbackReplyRequest'], options?: RequestOptions): Promise<Schemas['Feedback']> {
   return apiClient.post<Schemas['Feedback']>(ADMIN_PATHS.feedback, body, options)
+}
+
+/** 反馈工单详情（GET /admin/feedback/{id}）：正文与已有回复按需解密，联系方式已抹除。 */
+export function getFeedbackDetail(feedbackId: string, options?: RequestOptions): Promise<Schemas['Feedback']> {
+  return apiClient.get<Schemas['Feedback']>(ADMIN_PATHS.feedbackDetail(feedbackId), undefined, options)
 }
 
 export function createExport(body: Schemas['ExportCreateRequest'], options?: RequestOptions): Promise<Schemas['ExportJob']> {
@@ -1392,6 +1536,11 @@ export function resolveErrandRiskAppeal(appealId: string, body: ErrandRiskAppeal
                                        options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
   return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiskAppealResolve(appealId), body,
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 本校跑腿校区（GET /errand/campus）：campusId 由租户派生，区域配置默认使用它。 */
+export function getErrandCampus(options?: RequestOptions): Promise<{ campusId: string; name?: string }> {
+  return apiClient.get<{ campusId: string; name?: string }>('/api/v2/errand/campus', undefined, options)
 }
 
 /** 校园取送区域列表（GET /admin/errand/zones）：campusId 缺省 = 当前租户全部校区，keyset 游标。 */

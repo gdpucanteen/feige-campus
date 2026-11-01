@@ -114,7 +114,7 @@ class V2AdminErrandControllerTest {
         TimeProvider fixedTime = TimeProvider.fixed(V2AdminEndpointHarness.T0);
         mvc = V2AdminEndpointHarness.mvcAll(V2AdminEndpointHarness.tenants(),
                 new V2AdminErrandOrderController(errands, evidence, locations, contacts, receiptCodes,
-                        adminAudit, fixedTime),
+                        adminAudit, fixedTime, mediaLibrary),
                 new V2AdminErrandRiderController(errands, adminAudit, fixedTime, wallets, authors, riders,
                         mediaLibrary),
                 new V2AdminErrandConfigController(configs, adminAudit),

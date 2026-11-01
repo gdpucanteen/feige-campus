@@ -27,7 +27,7 @@
     </view>
     <!-- 提现/记录入口：区别于充值 CTA 的次级操作；提现申请当前 fail-closed 503 -->
     <view class="v2-wallet__actions">
-      <view class="v2-wallet__action feige-press" @tap="goWithdraw">
+      <view class="v2-wallet__action feige-press" :class="{ 'v2-wallet__action--disabled': withdrawState !== 'enabled' }" @tap="goWithdraw">
         <view class="feige-i feige-i-wallet-gray v2-wallet__action-icon" />
         <text class="v2-wallet__action-label">{{ t('mini.wallet.withdrawCta') }}</text>
       </view>
@@ -36,6 +36,7 @@
         <text class="v2-wallet__action-label">{{ t('mini.wallet.recordsCta') }}</text>
       </view>
     </view>
+    <text v-if="withdrawState === 'disabled'" class="v2-wallet__action-note">{{ withdrawNotice }}</text>
 
     <!-- ═══════════════════════════════════════════════════════════
          顶部壳 end
@@ -121,7 +122,8 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
-import { getWallet, ledgerPager, topUp, type LedgerEntry, type WalletAccount } from '../../services/api/money'
+import { getWallet, getWithdrawalCapability, ledgerPager, topUp, type LedgerEntry, type WalletAccount } from '../../services/api/money'
+import { runPaymentFlow } from '../../payments/payment-flow'
 import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import { useMiniI18n } from '../../i18n'
@@ -136,6 +138,8 @@ const wallet = ref<WalletAccount | null>(null)
 const walletLoading = ref(true)
 const walletError = ref('')
 const topupYuan = ref('')
+const withdrawState = ref<'loading' | 'enabled' | 'disabled'>('loading')
+const withdrawNotice = ref('')
 const topupBusy = ref(false)
 const topupHint = ref('')
 const topupHintError = ref(false)
@@ -232,7 +236,25 @@ function onRangeChange(value: '' | '7d' | '30d'): void {
   rangeFilter.value = value
 }
 
+async function loadWithdrawCapability(): Promise<void> {
+  try {
+    const capability = await getWithdrawalCapability({ skipCache: true })
+    if (capability.enabled) {
+      withdrawState.value = 'enabled'
+      withdrawNotice.value = ''
+    } else {
+      withdrawState.value = 'disabled'
+      withdrawNotice.value = t('mini.withdraw.error.channelNotOpen')
+    }
+  } catch {
+    // 能力探测失败也按未开通处理：宁可前置禁用，不让用户填完才 503。
+    withdrawState.value = 'disabled'
+    withdrawNotice.value = t('mini.withdraw.error.channelNotOpen')
+  }
+}
+
 function goWithdraw(): void {
+  if (withdrawState.value !== 'enabled') return
   Taro.navigateTo({ url: '/v2/pages-trade/wallet-withdraw/index' }).catch(() => undefined)
 }
 
@@ -272,25 +294,32 @@ async function submitTopUp(): Promise<void> {
   }
   topupBusy.value = true; topupHint.value = ''; topupHintError.value = false
   try {
-    const result = await topUp({
-      amountMinor,
-      currency: 'CNY',
-      channel: 'WECHAT',
-    }, { skipRetry: true })
-    const cashier = cashierParamsOf(result.gatewayParams)
-    // H5 没有可用的收银台：不伪造调起，如实提示意图已创建，余额以服务端回调为准
-    if (cashier && !isH5) {
-      try {
-        await Taro.requestPayment(cashier)
-        topupHint.value = t('mini.wallet.hint.topupSuccess', { amount: formatMoney(result.amountMinor, result.currency) })
-        topupYuan.value = ''
-      } catch (payCause) {
-        const reason = payCause instanceof Error && payCause.message ? payCause.message : t('mini.wallet.hint.payCancelled')
-        topupHint.value = t('mini.wallet.hint.payUnfinished', { reason })
-        topupHintError.value = true
-      }
+    const flow = await runPaymentFlow({
+      // 同一金额复用同一张支付单：重复点击不再新建意图，避免钱包侧多张并存的支付单。
+      bizKey: `wallet-top-up:${amountMinor}`,
+      h5: isH5,
+      createIntent: async () => {
+        const result = await topUp({
+          amountMinor,
+          currency: 'CNY',
+          channel: 'WECHAT',
+        }, { skipRetry: true })
+        return { paymentId: result.paymentId, status: result.state, gatewayParams: result.gatewayParams }
+      },
+    })
+    if (flow.outcome === 'paid') {
+      topupHint.value = t('mini.wallet.hint.topupSuccess', { amount: formatMoney(amountMinor, 'CNY') })
+      topupYuan.value = ''
+    } else if (flow.outcome === 'cancelled') {
+      topupHint.value = t('mini.wallet.hint.payUnfinished', {
+        reason: flow.reason && flow.reason !== 'cancelled' ? flow.reason : t('mini.wallet.hint.payCancelled'),
+      })
+      topupHintError.value = true
+    } else if (flow.outcome === 'pending') {
+      // 已轮询到超时仍没有收银台结果：绝不说“充值成功”，只说“已发起、以服务端为准”。
+      topupHint.value = t('mini.tpl.payment-invoked-check-the-server-order-status-fo')
     } else {
-      topupHint.value = t('mini.wallet.hint.topupCreated', { amount: formatMoney(result.amountMinor, result.currency) })
+      topupHint.value = t('mini.wallet.hint.topupCreated', { amount: formatMoney(amountMinor, 'CNY') })
       topupYuan.value = ''
     }
     await Promise.all([loadWallet(), loadLedger()])
@@ -305,20 +334,6 @@ async function submitTopUp(): Promise<void> {
   }
 }
 
-/**
- * 收银台参数装配：契约 gatewayParams 是字符串键值对；微信五要素齐备才调起，
- * 缺任何一项都不伪造调起（与二手订单支付同口径）。
- */
-function cashierParamsOf(params: Record<string, string> | undefined): {
-  timeStamp: string; nonceStr: string; package: string
-  signType: 'MD5' | 'HMAC-SHA256' | 'RSA'; paySign: string
-} | null {
-  if (!params?.timeStamp || !params.nonceStr || !params.package || !params.paySign) return null
-  const signType = params.signType
-  if (signType !== 'MD5' && signType !== 'HMAC-SHA256' && signType !== 'RSA') return null
-  return { timeStamp: params.timeStamp, nonceStr: params.nonceStr, package: params.package, signType, paySign: params.paySign }
-}
-
 function goBack(): void {
   Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/profile/index' }))
 }
@@ -328,6 +343,7 @@ useReachBottom(() => { void loadMore() })
 onMounted(() => {
   void loadWallet()
   void loadLedger()
+  void loadWithdrawCapability()
 })
 </script>
 
@@ -401,6 +417,8 @@ onMounted(() => {
 }
 .v2-wallet__action-icon { width: 32rpx; height: 32rpx; }
 .v2-wallet__action-label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+.v2-wallet__action--disabled { opacity: 0.45; }
+.v2-wallet__action-note { display: block; margin-top: 12rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 
 /* 账单分类标签：横向滚动胶囊 */
 .v2-wallet__filters { margin-top: 18rpx; white-space: nowrap; }

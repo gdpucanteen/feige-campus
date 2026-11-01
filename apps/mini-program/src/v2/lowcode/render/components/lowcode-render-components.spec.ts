@@ -155,6 +155,19 @@ describe('低代码渲染组件 · 业务展示族', () => {
     empty.unmount()
   })
 
+  it('LowcodeDataList：点击行上抛该行原始数据（只有 clickable 时整行可点）', async () => {
+    const items = [{ id: 'listing-1', title: '台灯' }, { id: 'listing-2', title: '教材' }]
+    const wrapper = mount(LowcodeDataList, { global, props: { items } })
+    expect(wrapper.findAll('.lowcode-data-list__item--tappable')).toHaveLength(0)
+    await wrapper.findAll('.lowcode-data-list__item')[0].trigger('tap')
+    expect(wrapper.emitted('item-tap')).toBeUndefined()
+
+    const clickable = mount(LowcodeDataList, { global, props: { items, clickable: true } })
+    expect(clickable.findAll('.lowcode-data-list__item--tappable')).toHaveLength(2)
+    await clickable.findAll('.lowcode-data-list__item')[1].trigger('tap')
+    expect(clickable.emitted('item-tap')?.[0]).toEqual([items[1]])
+  })
+
   it('LowcodeDataList：契约价格字段 priceAmountMinor 渲染为 ¥x.xx，conditionLevel 走 i18n 成色文案，样式 props 全量注入', () => {
     const wrapper = mount(LowcodeDataList, {
       global,

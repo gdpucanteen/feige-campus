@@ -1,0 +1,504 @@
+<template>
+  <div class="v2-approvals">
+    <el-card>
+      <template #header>
+        <div class="v2-approvals__bar">
+          <span class="v2-approvals__title">{{ t('admin.v2.approvals.title') }}</span>
+          <el-select v-model="stateFilter" class="v2-approvals__select" clearable
+                     :placeholder="t('admin.v2.approvals.allStates')" data-testid="approval-state-filter">
+            <el-option v-for="value in APPROVAL_STATE_DOMAIN" :key="value" :value="value"
+                       :label="approvalStateText(value)" />
+          </el-select>
+          <el-select v-model="actionFilter" class="v2-approvals__select" clearable
+                     :placeholder="t('admin.v2.approvals.allActions')" data-testid="approval-action-filter">
+            <el-option v-for="value in APPROVAL_ACTION_DOMAIN" :key="value" :value="value" :label="approvalActionText(value)" />
+          </el-select>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button type="primary" @click="openCreate">{{ t('admin.v2.approvals.create') }}</el-button>
+        </div>
+      </template>
+
+      <p class="v2-approvals__note">{{ t('admin.v2.approvals.note') }}</p>
+
+      <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-approvals__phase">
+        {{ t('admin.v2.common.loading') }}
+      </div>
+      <div v-else-if="list.phase.value === 'error' && list.loaded.value.length === 0"
+           class="v2-approvals__phase v2-approvals__phase--error">
+        <p>{{ list.errorText.value }}</p>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.approvals.empty')" />
+
+      <template v-else>
+        <el-table v-loading="list.phase.value === 'loading'" :data="list.rows.value" class="v2-approvals__table">
+          <el-table-column :label="t('admin.v2.approvals.colAction')" min-width="190">
+            <template #default="{ row }">{{ approvalActionText(asRow(row).action) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.approvals.colTarget')" min-width="210">
+            <template #default="{ row }">
+              <div>{{ targetTypeText(asRow(row).targetType) }}</div>
+              <code class="v2-approvals__code">…{{ tail(asRow(row).targetId) }}</code>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.approvals.colAmount')" width="130" align="right">
+            <template #default="{ row }">
+              {{ asRow(row).amountMinor == null ? '—' : formatMoneyMinor(asRow(row).amountMinor ?? 0, asRow(row).currency) }}
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.approvals.colState')" width="120">
+            <template #default="{ row }">
+              <el-tag :type="stateTag(asRow(row).state)">{{ approvalStateText(asRow(row).state) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.approvals.colVotes')" width="90" align="center">
+            <template #default="{ row }">{{ asRow(row).approvedCount }} / {{ asRow(row).requiredApprovals }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.approvals.colRequester')" width="130">
+            <template #default="{ row }">{{ shortId(asRow(row).requestedBy) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.approvals.colRequestedAt')" width="170">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).requestedAt) || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.approvals.colExpiresAt')" width="170">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).expiresAt) || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colActions')" width="270" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" plain :disabled="list.busy.value"
+                         @click="openDetail(asRow(row))">{{ t('admin.v2.approvals.detail') }}</el-button>
+              <template v-if="isPending(asRow(row))">
+                <el-button size="small" type="success" :disabled="list.busy.value"
+                           @click="openDecision(asRow(row), 'APPROVE')">
+                  {{ t('admin.v2.approvals.actionApprove') }}
+                </el-button>
+                <el-button size="small" type="danger" plain :disabled="list.busy.value"
+                           @click="openDecision(asRow(row), 'REJECT')">
+                  {{ t('admin.v2.approvals.actionReject') }}
+                </el-button>
+              </template>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div v-if="list.hasMore.value" class="v2-approvals__more">
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">
+            {{ t('admin.v2.common.loadMore') }}
+          </el-button>
+        </div>
+      </template>
+    </el-card>
+
+    <el-dialog v-model="createVisible" :title="t('admin.v2.approvals.createTitle')" width="560px">
+      <el-form label-width="110px">
+        <el-form-item :label="t('admin.v2.approvals.formAction')">
+          <el-select v-model="createForm.action" class="v2-approvals__wide" data-testid="approval-create-action">
+            <el-option v-for="value in APPROVAL_ACTION_DOMAIN" :key="value" :value="value" :label="approvalActionText(value)" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.approvals.formTargetType')">
+          <el-select v-model="createForm.targetType" class="v2-approvals__wide" data-testid="approval-create-target-type">
+            <el-option value="SECONDHAND_ORDER" :label="t('admin.v2.approvals.targetSecondhand')" />
+            <el-option value="ERRAND_ORDER" :label="t('admin.v2.approvals.targetErrand')" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.approvals.formTargetId')">
+          <el-input v-model="createForm.targetId" data-testid="approval-create-target-id"
+                    :placeholder="t('admin.v2.approvals.formTargetIdPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.approvals.formAmount')">
+          <el-input v-model="createForm.amountMinor" data-testid="approval-create-amount"
+                    :disabled="!amountRelevant"
+                    :placeholder="t('admin.v2.approvals.formAmountPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.approvals.formReason')">
+          <el-input v-model="createForm.reason" type="textarea" :rows="3" maxlength="500" show-word-limit
+                    data-testid="approval-create-reason"
+                    :placeholder="t('admin.v2.approvals.formReasonPlaceholder')" />
+        </el-form-item>
+      </el-form>
+      <p class="v2-approvals__dialog-note">{{ t('admin.v2.approvals.tierNote') }}</p>
+      <p v-if="createError" class="v2-approvals__phase--error">{{ createError }}</p>
+      <template #footer>
+        <el-button :disabled="createSubmitting" @click="createVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="createSubmitting" :disabled="!createValid"
+                   @click="submitCreate">{{ t('admin.v2.approvals.submitCreate') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="decisionVisible" :title="decisionTitle" width="520px">
+      <p class="v2-approvals__dialog-fact">
+        {{ decisionRow ? approvalActionText(decisionRow.action) : '—' }} · {{ targetTypeText(decisionRow?.targetType) }} · …{{ tail(decisionRow?.targetId) }} ·
+        {{ decisionRow?.amountMinor == null ? '—' : formatMoneyMinor(decisionRow.amountMinor ?? 0, decisionRow.currency ?? 'CNY') }}
+      </p>
+      <el-input v-model="decisionComment" type="textarea" :rows="3" maxlength="500" show-word-limit
+                data-testid="approval-decision-comment"
+                :placeholder="t('admin.v2.approvals.commentPlaceholder')" />
+      <p v-if="decisionError" class="v2-approvals__phase--error">{{ decisionError }}</p>
+      <template #footer>
+        <el-button :disabled="decisionSubmitting" @click="decisionVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button :type="decisionKind === 'APPROVE' ? 'success' : 'danger'" :loading="decisionSubmitting"
+                   :disabled="!decisionValid" @click="submitDecision">
+          {{ decisionKind === 'APPROVE' ? t('admin.v2.approvals.actionApprove') : t('admin.v2.approvals.actionReject') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer v-model="detailVisible" :title="t('admin.v2.approvals.detailTitle')" size="560px">
+      <template v-if="detail">
+        <el-descriptions :column="1" border size="small">
+          <el-descriptions-item :label="t('admin.v2.approvals.colAction')">{{ approvalActionText(detail.action) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.approvals.colState')">{{ approvalStateText(detail.state) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.approvals.colTarget')">
+            {{ targetTypeText(detail.targetType) }} · {{ detail.targetId }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.approvals.colAmount')">
+            {{ detail.amountMinor == null ? '—' : formatMoneyMinor(detail.amountMinor, detail.currency ?? 'CNY') }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.approvals.colVotes')">
+            {{ detail.approvedCount }} / {{ detail.requiredApprovals }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.approvals.colRequester')">
+            {{ shortId(detail.requestedBy) }} · {{ detail.requestedRole }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.approvals.reason')">{{ detail.reason }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.approvals.colRequestedAt')">
+            {{ formatRfc3339(detail.requestedAt) || '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.approvals.colExpiresAt')">
+            {{ formatRfc3339(detail.expiresAt) || '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detail.executedAt" :label="t('admin.v2.approvals.executedAt')">
+            {{ formatRfc3339(detail.executedAt) }} · {{ shortId(detail.executedBy) }}
+          </el-descriptions-item>
+        </el-descriptions>
+        <h4 class="v2-approvals__detail-title">{{ t('admin.v2.approvals.decisions') }}</h4>
+        <el-empty v-if="detail.decisions.length === 0" :description="t('admin.v2.approvals.noDecisions')" />
+        <el-table v-else :data="detail.decisions" size="small">
+          <el-table-column prop="actorRole" :label="t('admin.v2.approvals.colReviewer')" width="140" />
+          <el-table-column :label="t('admin.v2.approvals.colDecision')" width="100">
+            <template #default="{ row }">
+              <el-tag :type="row.decision === 'APPROVE' ? 'success' : 'danger'">{{ row.decision }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="comment" :label="t('admin.v2.approvals.comment')" min-width="160" />
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" width="160">
+            <template #default="{ row }">{{ formatRfc3339(row.decidedAt) || '—' }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
+import {
+  createApproval, decideApproval, getApproval, listApprovals,
+  type AdminApproval, type AdminApprovalCreateRequest, type AdminApprovalState,
+} from '../../api/admin'
+import { APPROVAL_ACTION_DOMAIN, APPROVAL_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '../shared/format'
+import { describeActionFailure } from '../shared/errors'
+import { useCursorList } from '../shared/useCursorList'
+
+const { t } = useI18n()
+
+const stateFilter = ref<AdminApprovalState | ''>('')
+const actionFilter = ref<AdminApprovalCreateRequest['action'] | ''>('')
+
+const list = useCursorList<AdminApproval, {
+  state?: AdminApprovalState
+  action?: AdminApprovalCreateRequest['action']
+}>({
+  fetchPage: (query) => listApprovals(query),
+  filter: () => ({
+    ...(stateFilter.value ? { state: stateFilter.value } : {}),
+    ...(actionFilter.value ? { action: actionFilter.value } : {}),
+  }),
+})
+
+onMounted(() => {
+  void list.reload()
+})
+
+function asRow(row: unknown): AdminApproval {
+  return row as AdminApproval
+}
+
+function tail(value: string | null | undefined): string {
+  return value ? value.slice(-8) : '—'
+}
+
+function shortId(value: string | null | undefined): string {
+  return value ? value.slice(0, 8) : '—'
+}
+
+function approvalStateText(value: string | undefined): string {
+  switch (value) {
+    case 'PENDING':
+      return t('admin.v2.approvals.statePending')
+    case 'APPROVED':
+      return t('admin.v2.approvals.stateApproved')
+    case 'REJECTED':
+      return t('admin.v2.approvals.stateRejected')
+    case 'EXECUTED':
+      return t('admin.v2.approvals.stateExecuted')
+    case 'EXPIRED':
+      return t('admin.v2.approvals.stateExpired')
+    default:
+      return value ?? '—'
+  }
+}
+
+/** 动作码的中文标签（与订单页的 ACTION_LABEL 同词表）；筛选与申请下拉共用。 */
+/** 审批目标的出参是真实表名；页面按业务语言显示，原始表名仍保留在详情里。 */
+function targetTypeText(value: string | undefined): string {
+  switch (value) {
+    case 'secondhand_order':
+      return t('admin.v2.approvals.targetSecondhand')
+    case 'errand_order':
+      return t('admin.v2.approvals.targetErrand')
+    default:
+      return value ?? '—'
+  }
+}
+
+function approvalActionText(value: string): string {
+  switch (value) {
+    case 'FORCE_REFUND':
+      return t('admin.v2.approvals.actionForceRefund')
+    case 'ESCROW_RELEASE':
+      return t('admin.v2.approvals.actionRelease')
+    case 'ORDER_FORCE_COMPLETE':
+      return t('admin.v2.approvals.actionForceComplete')
+    case 'ORDER_FORCE_CANCEL':
+      return t('admin.v2.approvals.actionForceCancel')
+    case 'ORDER_CLOSE':
+      return t('admin.v2.approvals.actionClose')
+    case 'ARBITRATION_RULE':
+      return t('admin.v2.approvals.actionArbitrate')
+    case 'ARBITRATION_EXECUTE':
+      return t('admin.v2.approvals.actionEnforce')
+    default:
+      return value
+  }
+}
+
+function stateTag(value: string | undefined): 'success' | 'danger' | 'warning' | 'info' {
+  switch (value) {
+    case 'APPROVED':
+      return 'success'
+    case 'REJECTED':
+      return 'danger'
+    case 'PENDING':
+      return 'warning'
+    default:
+      return 'info'
+  }
+}
+
+function isPending(row: AdminApproval): boolean {
+  return row.state === 'PENDING'
+}
+
+// ------------------------------------------------------------------ 申请
+
+const createVisible = ref(false)
+const createSubmitting = ref(false)
+const createError = ref('')
+const createForm = reactive<{
+  action: AdminApprovalCreateRequest['action']
+  targetType: AdminApprovalCreateRequest['targetType']
+  targetId: string
+  amountMinor: string
+  reason: string
+}>({
+  action: 'FORCE_REFUND',
+  targetType: 'SECONDHAND_ORDER',
+  targetId: '',
+  amountMinor: '',
+  reason: '',
+})
+
+/**
+ * 审批金额与动作的对应关系必须与订单页一致，否则建出来的单永远对不上执行请求：
+ * 强制退款恒带金额（必填）；仲裁裁决只有退款类结论带金额（可选，按裁决结论决定）；
+ * 其余动作不产生资金，带金额会被服务端按"金额不一致"拒绝。
+ */
+const amountRelevant = computed(() => createForm.action === 'FORCE_REFUND'
+  || createForm.action === 'ARBITRATION_RULE')
+
+/**
+ * 切到不涉及资金的动作时清空金额：金额输入框在那两个动作之外是禁用的，
+ * 若保留上一个动作输入的数字，createValid 会一直判非法，而管理员已经没有可编辑的入口。
+ */
+watch(() => createForm.action, (action) => {
+  if (action !== 'FORCE_REFUND' && action !== 'ARBITRATION_RULE') {
+    createForm.amountMinor = ''
+  }
+})
+
+const createValid = computed(() => {
+  if (!createForm.targetId.trim() || createForm.reason.trim().length < 2) return false
+  const amount = createForm.amountMinor.trim()
+  if (createForm.action === 'FORCE_REFUND' && amount === '') return false
+  if (!amountRelevant.value && amount !== '') return false
+  if (amount === '') return true
+  // 上限 15 位：超过 2^53 的整数在 JS 里已无法精确表示，转成 Number 会静默改额。
+  return /^\d{1,15}$/.test(amount) && Number(amount) > 0
+})
+
+function openCreate(): void {
+  createError.value = ''
+  createForm.action = 'FORCE_REFUND'
+  createForm.targetType = 'SECONDHAND_ORDER'
+  createForm.targetId = ''
+  createForm.amountMinor = ''
+  createForm.reason = ''
+  createVisible.value = true
+}
+
+async function submitCreate(): Promise<void> {
+  if (!createValid.value || createSubmitting.value) return
+  createSubmitting.value = true
+  createError.value = ''
+  try {
+    await createApproval({
+      action: createForm.action,
+      targetType: createForm.targetType,
+      targetId: createForm.targetId.trim(),
+      ...(createForm.amountMinor.trim() === ''
+        ? {}
+        : { amountMinor: Number(createForm.amountMinor.trim()), currency: 'CNY' }),
+      reason: createForm.reason.trim(),
+    })
+    createVisible.value = false
+    ElMessage.success(t('admin.v2.approvals.created'))
+    await list.reload()
+  } catch (cause) {
+    createError.value = describeActionFailure(cause)
+  } finally {
+    createSubmitting.value = false
+  }
+}
+
+// ------------------------------------------------------------------ 复核
+
+const decisionVisible = ref(false)
+const decisionSubmitting = ref(false)
+const decisionError = ref('')
+const decisionKind = ref<'APPROVE' | 'REJECT'>('APPROVE')
+const decisionRow = ref<AdminApproval | null>(null)
+const decisionComment = ref('')
+
+const decisionTitle = computed(() => decisionKind.value === 'APPROVE'
+  ? t('admin.v2.approvals.approveTitle')
+  : t('admin.v2.approvals.rejectTitle'))
+
+const decisionValid = computed(() => decisionKind.value === 'APPROVE'
+  ? true
+  : decisionComment.value.trim().length >= 2)
+
+function openDecision(row: AdminApproval, kind: 'APPROVE' | 'REJECT'): void {
+  decisionRow.value = row
+  decisionKind.value = kind
+  decisionComment.value = ''
+  decisionError.value = ''
+  decisionVisible.value = true
+}
+
+async function submitDecision(): Promise<void> {
+  if (!decisionRow.value || !decisionValid.value || decisionSubmitting.value) return
+  decisionSubmitting.value = true
+  decisionError.value = ''
+  try {
+    await decideApproval(decisionRow.value.id, {
+      decision: decisionKind.value,
+      ...(decisionComment.value.trim() === '' ? {} : { comment: decisionComment.value.trim() }),
+    })
+    decisionVisible.value = false
+    ElMessage.success(t('admin.v2.approvals.decided'))
+    await list.reload()
+  } catch (cause) {
+    decisionError.value = describeActionFailure(cause)
+  } finally {
+    decisionSubmitting.value = false
+  }
+}
+
+// ------------------------------------------------------------------ 详情
+
+const detailVisible = ref(false)
+const detail = ref<AdminApproval | null>(null)
+/** 请求代次：连续点两行详情时，慢回的第一份不能覆盖第二份。 */
+let detailGeneration = 0
+
+async function openDetail(row: AdminApproval): Promise<void> {
+  const generation = ++detailGeneration
+  detail.value = null
+  detailVisible.value = true
+  try {
+    const loaded = await getApproval(row.id)
+    if (generation !== detailGeneration) return
+    detail.value = loaded
+  } catch (cause) {
+    if (generation !== detailGeneration) return
+    detailVisible.value = false
+    ElMessage.error(describeActionFailure(cause))
+  }
+}
+</script>
+
+<style scoped>
+.v2-approvals__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.v2-approvals__title {
+  font-weight: 600;
+  margin-right: 8px;
+}
+.v2-approvals__select {
+  width: 180px;
+}
+.v2-approvals__note {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+.v2-approvals__phase {
+  padding: 32px 0;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+}
+.v2-approvals__phase--error {
+  color: var(--el-color-danger);
+}
+.v2-approvals__more {
+  margin-top: 12px;
+  text-align: center;
+}
+.v2-approvals__code {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.v2-approvals__wide {
+  width: 100%;
+}
+.v2-approvals__dialog-fact {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.v2-approvals__dialog-note {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.v2-approvals__detail-title {
+  margin: 16px 0 8px;
+}
+</style>

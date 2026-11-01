@@ -3,11 +3,14 @@ package com.feige.v2.social.application;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.kernel.anon.AnonymousPersona;
+import com.feige.v2.kernel.anon.AnonymousPersonaGenerator;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -81,6 +84,34 @@ public final class CommentApplicationService {
         this.sensitiveWords = sensitiveWords;
     }
 
+    /**
+     * 可选（评论匿名 persona，V138 执行文档 §4.3/§4.5）：只注入密钥字节供给器，派生全走
+     * {@link AnonymousPersonaGenerator} 静态口径——与内容侧 {@code ContentApplicationService}
+     * 同一约定（kernel 生成器是纯静态工具，装配层无法也无需持有生成器实例）。
+     *
+     * <p>未装配（null，纯社交单测切片）：匿名评论按既有 pseudonym-only 行为继续，
+     * anon_alias/anon_avatar_key 列保持 NULL（读侧由仓储按 pseudonymId 派生兜底）；
+     * 已装配但密钥为空 → 匿名评论显式 {@code CAPABILITY_NOT_CONFIGURED} 拒绝（fail-closed），
+     * 绝不发出无 persona 的匿名评论。非匿名评论完全不触碰本链路（零开销）。
+     */
+    private volatile java.util.function.Supplier<byte[]> personaSecrets;
+
+    /** 匿名 persona 派生密钥供给器：装配期由 bootstrap 注入（与内容侧同一配置键同源）。 */
+    public void setAnonymousPersonaSecretSupplier(java.util.function.Supplier<byte[]> personaSecrets) {
+        this.personaSecrets = personaSecrets;
+    }
+
+    /**
+     * 可选（匿名发布租户开关，V138）：每次现读 forum_setting {@code content.anonymousPostingEnabled}——
+     * 0=拒绝匿名评论/回复（与匿名发帖同一开关，写路径落库前如实拒绝）。未注入（纯社交单测切片）
+     * 时不检查；默认 1=行为不变。与发帖开关不同源注入：评论链不依赖 content 模块的设置对象。
+     */
+    private volatile java.util.function.IntSupplier anonymousPostingEnabled;
+
+    public void setAnonymousPostingEnabled(java.util.function.IntSupplier anonymousPostingEnabled) {
+        this.anonymousPostingEnabled = anonymousPostingEnabled;
+    }
+
     public CommentApplicationService(CommentRepository comments, ContentAccessQueryPort contentAccess,
                                      SocialActorQueryPort actors, IdempotentCommandRepository idempotency,
                                      NotificationApplicationService notifications, CommentMediaPort commentMedia,
@@ -107,12 +138,25 @@ public final class CommentApplicationService {
      * @param replyAuthors 楼中楼回复者预览（契约 {@code Comment.replyAuthors}，≤3 位可见回复作者，
      *                     与评论作者同一套匿名别名/脱敏口径）。只在一级评论列表（{@link #thread}）
      *                     填充：客户端折叠态头像堆叠无需先展开楼层；其余路径为 {@code null}（序列化缺席）。
+     * @param authorPersona 匿名评论的 persona（G4 读侧统一，V138）：昵称 + 预设头像 key；
+     *                      非匿名或 persona 不可得（能力未装配切片）为 {@code null}（序列化缺席）
      */
     public record CommentView(PublicId commentId, PublicId contentId, PublicId parentId, PublicId rootId,
                               String body, PublicId exposedAuthorId, String authorHandle, boolean maskedAuthor,
                               CommentStatus status, boolean denied, ErrorCode denial, int replyCount,
                               List<PublicId> mediaIds, List<ReplyAuthor> replyAuthors,
-                              java.time.Instant createdAt) {
+                              java.time.Instant createdAt, AnonymousPersona authorPersona,
+                              Boolean ownedByViewer) {
+
+        /** 历史口径便捷构造（无 persona/本人位）：供 web 出口与既有测试逐步迁移。 */
+        public CommentView(PublicId commentId, PublicId contentId, PublicId parentId, PublicId rootId,
+                           String body, PublicId exposedAuthorId, String authorHandle, boolean maskedAuthor,
+                           CommentStatus status, boolean denied, ErrorCode denial, int replyCount,
+                           List<PublicId> mediaIds, List<ReplyAuthor> replyAuthors,
+                           java.time.Instant createdAt) {
+            this(commentId, contentId, parentId, rootId, body, exposedAuthorId, authorHandle, maskedAuthor, status,
+                    denied, denial, replyCount, mediaIds, replyAuthors, createdAt, null, null);
+        }
 
         public CommentView {
             if (!denied && body == null) {
@@ -142,8 +186,15 @@ public final class CommentApplicationService {
     /**
      * 楼中楼回复者预览项（契约 {@code AuthorSnapshotPublic} 的领域侧形状，不含认证状态——
      * 读取路径不披露认证位，与 {@code CommentView} 作者口径一致）。
+     *
+     * @param persona 匿名回复者的 persona（G4 读侧统一，V138）；非匿名或不可得为 {@code null}
      */
-    public record ReplyAuthor(PublicId authorId, String handle, boolean masked) {
+    public record ReplyAuthor(PublicId authorId, String handle, boolean masked, AnonymousPersona persona) {
+
+        /** 历史口径便捷构造（无 persona）：供既有调用与测试逐步迁移。 */
+        public ReplyAuthor(PublicId authorId, String handle, boolean masked) {
+            this(authorId, handle, masked, null);
+        }
     }
 
     // ------------------------------------------------------------------ 发表
@@ -198,6 +249,11 @@ public final class CommentApplicationService {
         if (settings.get().commentingEnabled() != 1) {
             throw ErrorCode.CONFLICT.of("评论功能当前关闭，请稍后再试");
         }
+        // 匿名发布租户开关（V138）：仅匿名时检查；0=如实拒绝，与匿名发帖同一键同口径。
+        java.util.function.IntSupplier anonGate = this.anonymousPostingEnabled;
+        if (anonymous && anonGate != null && anonGate.getAsInt() != 1) {
+            throw ErrorCode.CONFLICT.of("匿名发布当前关闭，请关闭匿名后再评论");
+        }
         return unitOfWork.inTransaction(
                 () -> writeInTx(ctx, contentId, parentCommentId, body, anonymous, mediaIds, verb));
     }
@@ -214,7 +270,7 @@ public final class CommentApplicationService {
         } catch (RuntimeException ex) {
             // 与 contentPublish 同口径：事务内任何校验/权限/持久化异常都算一次失败；重放早退在 tracked
             // 方法内提前 return，不经过这里也不计新成功。
-            metrics.commentCreate("failure");
+            metrics.commentCreate("failure", anonymous);
             throw ex;
         }
     }
@@ -254,7 +310,7 @@ public final class CommentApplicationService {
         }
         // 防注水三闸（2026-10-24，全部在幂等占有之前、重放之后——重放必须无条件放行）：
         requireCadence(ctx, verb);
-        requireMachineReview(ctx, body);
+        requireMachineReview(ctx, body, anonymous);
         idempotency.requireProceed(idempotency.start(scope, ctx.actorId(), action));
         // 配图闸（没有材料就不要惊动媒体子系统）：校验通过才允许引用进聚合；
         // 对象存储未装配且携带配图 → 拒绝式实现抛错（如实失败，不静默丢图）。
@@ -262,12 +318,16 @@ public final class CommentApplicationService {
         if (safeMediaIds != null) {
             commentMedia.requireAttachableImages(ctx.tenantId(), ctx.actorId(), safeMediaIds);
         }
-        PublicId pseudonym = anonymous ? actors.pseudonymFor(ctx.actorId(), ctx.tenantId()) : null;
+        // 别名掺入帖级作用域（G6 防跨帖关联，V138）：同一用户跨帖 authorId 不同。
+        PublicId pseudonym = anonymous ? actors.pseudonymForScope(ctx.actorId(), ctx.tenantId(), contentId) : null;
+        // 匿名 persona 解析（V138 §4.3，见 resolveAnonymousPersona）：非匿名返回 null（零开销）。
+        AnonymousPersona persona = resolveAnonymousPersona(ctx, contentId, anonymous);
         VerificationStatus frozen = ctx.verification();
         Comment comment;
         if (parentCommentId == null) {
             comment = Comment.post(PublicId.random(), contentId, ctx.tenantId(), ctx.actorId(), anonymous,
-                    pseudonym, frozen, body, time.now(), safeMediaIds);
+                    pseudonym, frozen, body, time.now(), safeMediaIds,
+                    persona == null ? null : persona.alias(), persona == null ? null : persona.avatarKey());
             comments.insert(comment);
         } else {
             Comment parent = load(parentCommentId);
@@ -280,18 +340,76 @@ public final class CommentApplicationService {
                 throw ErrorCode.CONFLICT.of("被回复的评论当前不可回复: " + parent.status());
             }
             comment = Comment.reply(parent, PublicId.random(), ctx.actorId(), anonymous, pseudonym, frozen, body,
-                    time.now(), safeMediaIds);
+                    time.now(), safeMediaIds,
+                    persona == null ? null : persona.alias(), persona == null ? null : persona.avatarKey());
             comments.insert(comment);
             // 刻意不回写父评论（论坛 P1-13）：reply_count 在读侧按 root_id 子查询推导
             // （JooqCommentRepository.REPLY_COUNT），父行没有任何需要持久化的状态；
             // 此前对父行的 CAS 更新让热评下的并发回复互相挤掉（后提交者整个事务回滚 409）。
         }
         idempotency.complete(scope, comment.id().value());
-        notifyAuthors(ctx, contentId, comment);
-        metrics.commentCreate("success");
+        notifyAuthors(ctx, contentId, comment, persona);
+        metrics.commentCreate("success", anonymous);
         // 成长体系：评论/回复成功 +2。重放在 replayOf 早退，不会重复加分。
         growth.awardPoints(ctx.actorId(), "COMMENT", "comment:" + comment.id().value());
-        return view(comment, decision, author);
+        return view(comment, decision, author, null, ctx.actorId());
+    }
+
+    /**
+     * 匿名评论的 persona 解析（V138 执行文档 §4.3，D1 同帖恒定 / D10 存量兜底）。
+     *
+     * <ol>
+     *   <li><b>楼主评论自己的匿名帖</b>：复用帖主 persona——楼中楼同名 + 既有「作者」标，身份自洽；</li>
+     *   <li><b>本人在本帖已有匿名评论</b>（含已删/折叠行）：复用——"删光重评仍是同一个秋天的木"；
+     *       复用判定走 {@code findAuthorPersonaInThread}（直读列，存量 NULL 列不派生 legacy）；</li>
+     *   <li><b>新身份</b>：冲突集 = 帖主 persona ∪ 本帖全部匿名行 persona，{@code attempt} 跳占，
+     *       attempt 耗尽落 kernel 兜底昵称——同 (帖, 人) 恒定，仍由种子确定性派生。</li>
+     * </ol>
+     *
+     * <p>fail-closed 分层（与内容侧 {@code assignOwnerPersonaInTx} 同口径）：密钥供给器未装配
+     * （纯社交单测切片）返回 null——匿名评论按既有 pseudonym-only 行为落库，persona 列 NULL；
+     * 已装配但密钥为空 → 显式 {@code CAPABILITY_NOT_CONFIGURED}，绝不发出无 persona 的匿名评论。
+     * 非匿名评论完全不触碰本方法（fact/冲突集查询只在匿名分支发出，零额外开销）。
+     */
+    private AnonymousPersona resolveAnonymousPersona(SocialCommandContext ctx, PublicId contentId,
+                                                     boolean anonymous) {
+        if (!anonymous) {
+            return null;
+        }
+        java.util.function.Supplier<byte[]> secrets = this.personaSecrets;
+        if (secrets == null) {
+            return null;
+        }
+        // persona 解析在幂等占有之后、落库之前；contentId 存在性已在本方法开头校验过
+        // （tenantOf 404），fact 再次落空属并发删除窗口，按同一 404 口径拒绝。
+        ContentAccessQueryPort.ContentPersonaFact fact = contentAccess.personaFactOf(contentId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论内容不存在或已删除"));
+        // 1) 楼主匿名帖：帖主 persona 已由发布链固化（发布失败即无此行），缺席按新身份继续。
+        if (fact.contentAnonymous() && fact.authorId().equals(ctx.actorId())) {
+            return fact.contentPersona().orElse(null);
+        }
+        // 2) 本人已在本帖有匿名评论（含已删/折叠行）：复用。
+        Optional<AnonymousPersona> mine = comments.findAuthorPersonaInThread(contentId, ctx.actorId());
+        if (mine.isPresent()) {
+            return mine.get();
+        }
+        // 3) 新身份：占用冲突集（帖主 alias + 本帖全部匿名行 alias），attempt 只平移昵称索引。
+        java.util.Set<AnonymousPersona> occupied = new java.util.HashSet<>(comments.findThreadPersonas(contentId));
+        fact.contentPersona().ifPresent(occupied::add);
+        java.util.Set<String> occupiedAliases = new java.util.HashSet<>();
+        occupied.forEach(candidate -> occupiedAliases.add(candidate.alias()));
+        byte[] secret = secrets.get();
+        if (secret == null || secret.length == 0) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("匿名评论能力未配置（persona 派生密钥缺失）");
+        }
+        byte[] seed = AnonymousPersonaGenerator.deriveSeed(secret, contentId.value(), ctx.actorId().value());
+        for (int attempt = 0; attempt < AnonymousPersonaGenerator.MAX_ATTEMPTS; attempt++) {
+            AnonymousPersona candidate = AnonymousPersonaGenerator.derive(seed, attempt);
+            if (!occupiedAliases.contains(candidate.alias())) {
+                return candidate;
+            }
+        }
+        return AnonymousPersonaGenerator.deriveFallback(seed);
     }
 
     // ------------------------------------------------------------------ 防注水（2026-10-24）
@@ -339,7 +457,7 @@ public final class CommentApplicationService {
      * （与内容链/私信链同语义）。微信 msg_sec_check 对评论暂不接入——它需要作者 openid
      * 的逐次 RTT，评论高频路径不上；本地词表 + 举报折叠已覆盖主治理面。
      */
-    private void requireMachineReview(SocialCommandContext ctx, String body) {
+    private void requireMachineReview(SocialCommandContext ctx, String body, boolean anonymous) {
         if (body == null || body.isBlank() || settings.get().commentMachineReviewEnabled() != 1) {
             return;
         }
@@ -348,7 +466,7 @@ public final class CommentApplicationService {
             return;
         }
         if (words.firstHit(ctx.tenantId(), body).isPresent()) {
-            metrics.commentCreate("machine_rejected");
+            metrics.commentCreate("machine_rejected", anonymous);
             throw new V2Exception(ErrorCode.COMMENT_REJECTED, "评论内容未通过安全审核，请修改后再发表");
         }
     }
@@ -413,7 +531,8 @@ public final class CommentApplicationService {
         List<CommentView> views = new ArrayList<>(topLevel.size());
         for (Comment comment : topLevel) {
             views.add(view(comment, decision, null,
-                    replyAuthorsPreview(repliesByRoot.getOrDefault(comment.id(), List.of()), decision)));
+                    replyAuthorsPreview(repliesByRoot.getOrDefault(comment.id(), List.of()), decision),
+                    viewer.actorId()));
         }
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
@@ -435,7 +554,7 @@ public final class CommentApplicationService {
                 settings.get().clamp(limit, settings.get().replyPageSize()));
         List<CommentView> views = new ArrayList<>(page.items().size());
         for (Comment comment : page.items()) {
-            views.add(view(comment, decision, null));
+            views.add(view(comment, decision, null, null, viewer.actorId()));
         }
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
@@ -453,7 +572,7 @@ public final class CommentApplicationService {
     public CommentView single(ViewerAccess viewer, PublicId commentId) {
         Comment comment = load(commentId);
         AccessDecision decision = contentAccess.decideRead(viewer, comment.contentId());
-        return view(comment, decision, null);
+        return view(comment, decision, null, null, viewer.actorId());
     }
 
     // ------------------------------------------------------------------ 治理
@@ -563,39 +682,63 @@ public final class CommentApplicationService {
      * (recipient, actor, action, target)，当内容作者恰是父评论作者时，同键的第二条
      * 会被 (recipient_id, dedupe_key) 唯一键静默吞掉（论坛 P1-6）。
      */
-    private void notifyAuthors(SocialCommandContext ctx, PublicId contentId, Comment comment) {
+    private void notifyAuthors(SocialCommandContext ctx, PublicId contentId, Comment comment,
+                               AnonymousPersona persona) {
+        // D9（V139）：匿名评论的通知标题带 persona 昵称（"秋天的木 评论了你…"），与评论区口径一致；
+        // exposedActorId 照旧是稳定别名（去重键、收件人脱敏口径都不变）。
+        String actorAlias = persona == null ? null : persona.alias();
         contentAccess.ownerForNotification(contentId).ifPresent(owner -> notifications.issue(new NotificationApplicationService.Issuance(
                 owner, ctx.actorId(), Notification.NotificationAction.COMMENT,
                 Notification.NotificationTargetType.COMMENT,
                 comment.id(), contentId, ctx.tenantId(),
-                comment.id().value(), comment.exposedAuthorId())));
+                comment.id().value(), comment.exposedAuthorId(), null, actorAlias)));
         if (comment.parentId() != null) {
             // 被回复者单独通知：与"内容作者收到评论通知"是两条事实，幂等键里的 targetId 不同，不会互相吞掉。
             comments.findById(comment.parentId()).ifPresent(parent -> notifications.issue(
                     new NotificationApplicationService.Issuance(parent.authorId(), ctx.actorId(),
                             Notification.NotificationAction.REPLY, Notification.NotificationTargetType.COMMENT,
                             comment.id(), contentId, ctx.tenantId(), comment.id().value() + ":reply",
-                            comment.exposedAuthorId())));
+                            comment.exposedAuthorId(), null, actorAlias)));
         }
     }
 
     private CommentView view(Comment comment, AccessDecision decision, AuthorSnapshot snapshot) {
-        return view(comment, decision, snapshot, null);
+        return view(comment, decision, snapshot, null, null);
     }
 
     private CommentView view(Comment comment, AccessDecision decision, AuthorSnapshot snapshot,
                              List<ReplyAuthor> replyAuthors) {
+        return view(comment, decision, snapshot, replyAuthors, null);
+    }
+
+    private CommentView view(Comment comment, AccessDecision decision, AuthorSnapshot snapshot,
+                             List<ReplyAuthor> replyAuthors, PublicId viewerActor) {
         if (!decision.allowed()) {
             return new CommentView(comment.id(), comment.contentId(), comment.parentId(), comment.rootId(),
                     AccessDecision.MASKED_EXCERPT, null, null, true, comment.status(), true,
-                    decision.errorCodeOrDefault(), comment.replyCount(), null, null, comment.createdAt());
+                    decision.errorCodeOrDefault(), comment.replyCount(), null, null, comment.createdAt(),
+                    null, null);
         }
         boolean masked = comment.anonymous() || decision.maskAuthor();
         PublicId exposed = exposedAuthorOf(comment, masked);
         String handle = handleOf(comment, masked, snapshot);
+        boolean owned = viewerActor != null && viewerActor.equals(comment.authorId());
         return new CommentView(comment.id(), comment.contentId(), comment.parentId(), comment.rootId(),
                 comment.visibleBody(decision), exposed, handle, masked, comment.status(), false, null,
-                comment.replyCount(), comment.mediaIds(), replyAuthors, comment.createdAt());
+                comment.replyCount(), comment.mediaIds(), replyAuthors, comment.createdAt(),
+                personaOf(comment), owned ? Boolean.TRUE : null);
+    }
+
+    /**
+     * 匿名评论的 persona 视图事实（G4 读侧统一，V138）：聚合列直出——仓储映射层已做存量
+     * legacy 兜底，匿名行的昵称/头像在映射后恒可得（能力未装配切片除外，null 交由展示层回落）。
+     * 非匿名评论恒 null——persona 绝不出现在实名作者身上。
+     */
+    private static AnonymousPersona personaOf(Comment comment) {
+        if (!comment.anonymous() || comment.anonAlias() == null) {
+            return null;
+        }
+        return new AnonymousPersona(comment.anonAlias(), comment.anonAvatarKey());
     }
 
     /**
@@ -615,7 +758,8 @@ public final class CommentApplicationService {
                 continue;
             }
             boolean masked = reply.anonymous() || decision.maskAuthor();
-            authors.add(new ReplyAuthor(exposedAuthorOf(reply, masked), handleOf(reply, masked, null), masked));
+            authors.add(new ReplyAuthor(exposedAuthorOf(reply, masked), handleOf(reply, masked, null), masked,
+                    personaOf(reply)));
             if (authors.size() == REPLY_PREVIEW_LIMIT) {
                 break;
             }
@@ -628,9 +772,16 @@ public final class CommentApplicationService {
         return masked ? comment.exposedAuthorId() : comment.authorId();
     }
 
-    /** 对外展示名：脱敏固定"认证用户"；发言路径用快照，读取路径用别名前缀（既有口径）。 */
+    /**
+     * 对外展示名（G4 读侧统一，V138）：匿名评论 → persona 昵称（聚合 anonAlias 直出，存量行
+     * 在仓储映射层已派生兜底；能力未装配切片无昵称时回落历史口径）；策略脱敏且非匿名 →
+     * 固定"认证用户"；发言路径用快照，读取路径用别名前缀。
+     */
     private static String handleOf(Comment comment, boolean masked, AuthorSnapshot snapshot) {
         if (masked) {
+            if (comment.anonymous() && comment.anonAlias() != null) {
+                return comment.anonAlias();
+            }
             return "认证用户";
         }
         return snapshot != null ? snapshot.handle() : comment.exposedAuthorId().value().substring(0, 8);
@@ -649,7 +800,7 @@ public final class CommentApplicationService {
                         throw new V2Exception(ErrorCode.IDEMPOTENT_KEY_REUSED, "幂等键被复用于其他评论");
                     }
                     AccessDecision decision = contentAccess.decideRead(ctx.viewerAccess(), comment.contentId());
-                    return view(comment, decision, null);
+                    return view(comment, decision, null, null, ctx.actorId());
                 })
                 .orElse(null);
     }

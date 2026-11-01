@@ -287,4 +287,61 @@ class JooqAdminReadGatewayTest {
                 .contains(com.feige.v2.content.domain.ContentStatus.UNDER_REVIEW.name(),
                         LocalDateTime.ofInstant(now, ZoneOffset.UTC));
     }
+
+    @Test
+    @DisplayName("queueOverview：审批待办只数未过期的 PENDING（APPROVED 待执行、过期单都不计入）")
+    void queueOverviewCountsPendingApprovals() {
+        java.time.Instant now = java.time.Instant.parse("2026-10-11T06:00:00Z");
+        gateway.queueOverview(TenantScoped.self(7L, requesterId), now);
+
+        RecordingDatabase.Executed approvals = db.executed().stream()
+                .filter(statement -> statement.normalised().contains("`operation_approval`"))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("queueOverview 没有查询 operation_approval"));
+        assertThat(approvals.normalised()).contains("select count(*)");
+        assertThat(approvals.wherePart()).contains("`state` =");
+        assertThat(approvals.wherePart()).contains("`tenant_id` in");
+        assertThat(approvals.wherePart()).as("过期单必须从卡片里排除，否则会出现「卡片有、点进去没有」")
+                .contains("`expires_at` >");
+        assertThat(approvals.bindings()).contains("PENDING", 7L,
+                LocalDateTime.ofInstant(now, ZoneOffset.UTC));
+    }
+
+    @Test
+    @DisplayName("funnel：二手四步 + 跑腿四步各一条窗口计数，支付/接单/送达/完成带 IS NOT NULL")
+    void funnelCountsFourIndependentFactsInWindow() {
+        java.time.Instant from = java.time.Instant.parse("2026-10-01T00:00:00Z");
+        java.time.Instant to = java.time.Instant.parse("2026-10-08T00:00:00Z");
+
+        gateway.funnel(TenantScoped.self(7L, requesterId), from, to);
+
+        List<RecordingDatabase.Executed> statements = db.executed().stream()
+                .filter(statement -> statement.normalised().contains("select count(*)"))
+                .toList();
+        assertThat(statements).as("二手四步 + 跑腿四步各一条计数，不多不少").hasSize(8);
+        assertThat(statements).allSatisfy(statement -> {
+            assertThat(statement.wherePart()).contains("`tenant_id` in");
+            assertThat(statement.wherePart()).contains(">=");
+            assertThat(statement.wherePart()).contains("<");
+        });
+        RecordingDatabase.Executed paid = statements.stream()
+                .filter(statement -> statement.wherePart().contains("`paid_at`"))
+                .findFirst().orElseThrow();
+        assertThat(paid.wherePart()).contains("`paid_at` is not null");
+        assertThat(statements.stream().filter(statement -> statement.wherePart().contains("`accepted_at`"))
+                .findFirst().orElseThrow().wherePart()).contains("`accepted_at` is not null");
+        assertThat(statements.stream().filter(statement -> statement.wherePart().contains("`delivered_at`"))
+                .findFirst().orElseThrow().wherePart()).contains("`delivered_at` is not null");
+        RecordingDatabase.Executed completed = statements.stream()
+                .filter(statement -> statement.wherePart().contains("`completed_at`")
+                        && statement.normalised().contains("`secondhand_order`"))
+                .findFirst().orElseThrow();
+        assertThat(completed.wherePart()).contains("`completed_at` is not null");
+        assertThat(statements.stream().filter(statement -> statement.normalised()
+                .contains("`secondhand_listing`")).count()).isEqualTo(1);
+        assertThat(statements.stream().filter(statement -> statement.normalised()
+                .contains("`secondhand_order`")).count()).isEqualTo(3);
+        assertThat(statements.stream().filter(statement -> statement.normalised()
+                .contains("`errand_order`")).count()).isEqualTo(4);
+    }
 }

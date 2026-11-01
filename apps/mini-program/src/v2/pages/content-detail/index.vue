@@ -48,16 +48,22 @@
         <!-- 主帖：Threads 式排版——作者行置顶（头像+粗昵称+灰时间+关注胶囊），正文白底黑字大号 -->
         <view class="v2-detail__author-row">
           <view class="v2-detail__author" @tap="openAuthorProfile">
-            <view class="feige-avatar feige-avatar--md" :class="{ 'v2-detail__avatar--img': authorAvatarUrl }">
-              <image v-if="authorAvatarUrl" class="v2-detail__avatar-img" :src="authorAvatarUrl" mode="aspectFill" />
-              <template v-else>{{ authorInitial }}</template>
+            <view class="feige-avatar feige-avatar--md" :class="{ 'v2-detail__avatar--img': mainAuthorDisplay.avatarSrc }">
+              <image v-if="mainAuthorDisplay.avatarSrc" class="v2-detail__avatar-img" :src="mainAuthorDisplay.avatarSrc" mode="aspectFill" />
+              <template v-else>{{ mainAuthorDisplay.initial }}</template>
             </view>
             <view class="v2-detail__author-main">
               <view class="v2-detail__author-id">
-                <text class="v2-detail__author-handle">{{ authorDisplayName }}</text>
-                <view v-if="content?.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-detail__author-verified" />
+                <text class="v2-detail__author-handle">{{ mainAuthorDisplay.name }}</text>
+                <!-- 匿名 + 认证标（§3.6）：匿名时认证状态不展示（masked 行为保留） -->
+                <view v-if="content?.author?.verification === 'VERIFIED' && !mainAuthorDisplay.isAnonymous" class="feige-i feige-i-verified-blue v2-detail__author-verified" />
+                <!-- 匿名角标（§3.4 详情页主帖作者行同 feed 口径）：persona 名已是化名，角标给明示 -->
+                <text v-if="mainAuthorDisplay.isAnonymous" class="v2-detail__anon-tag">{{ t('mini.anon.badge') }}</text>
               </view>
               <text class="v2-detail__author-sub">{{ relativeCreatedAt }}</text>
+              <!-- 本人匿名帖辅助行（§3.4/§3.6 本人视角）：作者必须随时能看到读者看到的化名，
+                   否则日后翻自己的帖子/追评时会认不出"这是哪条"。化名取读者视角统一出口。 -->
+              <text v-if="selfAnonDisplayedVisible" class="v2-detail__anon-displayed">{{ t('mini.anon.displayed-as', { name: anonDisplayedAsName }) }}</text>
             </view>
           </view>
           <template v-if="showAuthorActions">
@@ -148,10 +154,13 @@
             @tap="openDetail(item.id)"
           >
             <view class="v2-detail__thread-avatar-col">
-              <view class="feige-avatar feige-avatar--sm v2-detail__thread-avatar">{{ (item.author?.handle || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase() }}</view>
+              <view class="feige-avatar feige-avatar--sm v2-detail__thread-avatar" :class="{ 'v2-detail__avatar--img': threadDisplayOf(item).avatarSrc }">
+                <image v-if="threadDisplayOf(item).avatarSrc" class="v2-detail__avatar-img" :src="threadDisplayOf(item).avatarSrc" mode="aspectFill" />
+                <template v-else>{{ threadDisplayOf(item).initial }}</template>
+              </view>
             </view>
             <view class="v2-detail__thread-main">
-              <text class="v2-detail__thread-author">{{ item.author?.handle || t('mini.common.campusClassmate') }}</text>
+              <text class="v2-detail__thread-author">{{ threadDisplayOf(item).name }}</text>
               <text class="v2-detail__thread-body">{{ item.excerpt || item.title || '' }}</text>
             </view>
           </view>
@@ -347,7 +356,11 @@
                   v-for="mini in miniStackOf(comment)"
                   :key="mini.key"
                   class="feige-avatar v2-detail__replies-mini"
-                >{{ mini.initial }}</view>
+                  :class="{ 'v2-detail__avatar--img': mini.src }"
+                >
+                  <image v-if="mini.src" class="v2-detail__avatar-img" :src="mini.src" mode="aspectFill" />
+                  <template v-else>{{ mini.initial }}</template>
+                </view>
                 <text>{{ t('mini.tpl.show-replies') }}</text>
               </view>
             </view>
@@ -373,7 +386,7 @@
                   :class="{ 'v2-detail__reply-body--clamped': isCommentCollapsed(reply) }"
                   @tap="toggleCommentCollapse(reply)"
                 >
-                  <text v-if="reply.replyToAuthor?.handle && reply.parentId !== comment.id" class="v2-detail__reply-mention">{{ t('mini.tpl.reply-to') }}{{ reply.replyToAuthor.handle }}：</text>{{ reply.body }}
+                  <text v-if="reply.replyToAuthor && reply.parentId !== comment.id" class="v2-detail__reply-mention">{{ t('mini.tpl.reply-to') }}{{ replyMentionOf(reply) }}：</text>{{ reply.body }}
                 </text>
                 <text
                   v-if="isCommentLong(reply)"
@@ -521,7 +534,8 @@
         <view class="v2-detail__anon-row feige-press" @tap="composerAnonymous = !composerAnonymous">
           <view class="v2-detail__anon-main">
             <text class="v2-detail__anon-label">{{ t('mini.tpl.comment-anonymously') }}</text>
-            <text class="v2-detail__anon-hint">{{ t('mini.tpl.nickname-and-avatar-hidden-from-classmates') }}</text>
+            <!-- hint（§3.4）：「随机昵称与头像，本帖内保持一致」——persona 是本帖稳定的化名，不是每条随机换 -->
+            <text class="v2-detail__anon-hint">{{ t('mini.anon.comment-hint') }}</text>
           </view>
           <view class="v2-detail__checkbox" :class="{ 'v2-detail__checkbox--on': composerAnonymous }">
             <view v-if="composerAnonymous" class="v2-detail__checkbox-check" />
@@ -755,6 +769,15 @@ import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
+// 匿名展示统一口径（§3.4/§4.6）：persona 名/卡通头像/可互动守卫全走共享 helper，
+// 删除本页 2026-10-14 的本地推断层（anonymousAvatar 旧实现把枚举 key 当 URL 用，是臆造）。
+import {
+  authorDisplay,
+  canInteractWithAuthor,
+  isAnonymousAuthor as sharedIsAnonymousAuthor,
+  type AuthorDisplayLabels,
+  type AuthorSnapshotPublic,
+} from '../../shared/anonymous-display'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
@@ -765,7 +788,7 @@ import { REACTIONS, type ReactionKind } from '../shared/reactions'
 import { REPORT_REASONS, reportReasonLabel as reasonText } from '../shared/report-reasons'
 import { isReportInCooldown, markReportSubmitted } from '../shared/report-guard'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
-import { adminModeEnabled, isAdminRole, resetAdminMode } from '../shared/admin-mode'
+import { adminModeEnabled, setAdminRole } from '../shared/admin-mode'
 import { alertAccountRestrictionOnEnter, assertWriteAllowed } from '../shared/account-restriction'
 import { requestSubscribe } from '../../shared/subscribe'
 import {
@@ -829,49 +852,58 @@ const createdAtText = computed(() => formatDateTime(content.value?.createdAt))
 const relativeCreatedAt = computed(() => relativeTimeOf(content.value?.createdAt))
 
 /**
- * 匿名身份展示层（2026-10-14 改版）：随机网名/预设头像都由后端词库生成后随作者快照下发，
- * 前端绝不自行拼接网名或随机头像。匿名作者外观与正常用户一致（昵称+头像，无"匿"角标），
- * 仅靠 authorId 是别名这一事实保持"不可点主页"。
+ * 匿名身份展示层（2026-11-01 匿名改版）：判定/命名/头像映射全部收口到
+ * {@link ../shared/anonymous-display}（单一口径源），本页只保留"取词 + 适配"的薄壳。
+ * 旧实现（2026-10-14）的臆造点在此删除：它把契约枚举 key（如 "fox"）当图片 URL 直接
+ * 塞给 <image>，且匿名回落链里混入了真实 handle；契约如今真正下发 anonymousName/
+ * anonymousAvatar，统一走 helper 的"persona 优先、绝不回落 handle、key→本地 png"口径。
  */
-type AuthorLike = {
-  handle?: string
-  anonymous?: boolean
-  masked?: boolean
-  anonymousName?: string
-  anonymousAvatar?: string
-  authorId?: string
-  verification?: string
-  avatarUrl?: string
-} | null | undefined
-
-/** 匿名或脱敏作者：authorId 是别名，不提供主页/关注/私信入口（与 authorInteractable 同口径）。 */
-function isAnonymousAuthor(author?: AuthorLike): boolean {
-  return Boolean(author && (author.anonymous || author.masked))
+function anonLabels(): AuthorDisplayLabels {
+  return {
+    anonymousFallbackName: t('mini.tpl.anonymous-classmate'),
+    unknownName: t('mini.common.campusClassmate'),
+    anonymousFallbackInitial: t('mini.tpl.avatar-fallback-anonymous'),
+    initialFallback: t('mini.tpl.avatar-fallback'),
+  }
+}
+/** 主帖/评论/楼中楼/串文链/回复 @ 名的统一出口。 */
+function displayOf(author?: AuthorSnapshotPublic | null) {
+  return authorDisplay(author ?? null, anonLabels())
+}
+function threadDisplayOf(item: Content) { return displayOf(item.author) }
+/** 匿名或脱敏作者：authorId 是别名，不提供主页/关注/私信入口（共享 helper 同口径）。 */
+function isAnonymousAuthor(author?: AuthorSnapshotPublic | null): boolean {
+  return sharedIsAnonymousAuthor(author)
+}
+/** 展示名：匿名 → persona（缺失回落"匿名同学"，绝不回落 handle）；实名 → handle。 */
+function displayNameOf(author?: AuthorSnapshotPublic | null): string {
+  return displayOf(author).name
+}
+/** 头像图片：匿名 → 契约 key 映射的本地卡通 png；实名 → avatarUrl；都无 → undefined（回落字母）。 */
+function avatarUrlOf(author?: AuthorSnapshotPublic | null): string | undefined {
+  return displayOf(author).avatarSrc ?? undefined
+}
+/** 首字母兜底：匿名无图用"匿"，实名用 handle 首字（模板仅在无图分支渲染它）。 */
+function avatarInitialOf(author?: AuthorSnapshotPublic | null): string {
+  return displayOf(author).initial
 }
 
-/** 展示名：匿名作者优先用后端随机网名（anonymousName），缺失回落 handle，再回落占位文案。 */
-function displayNameOf(author?: AuthorLike): string {
-  if (!author) return t('mini.tpl.anonymous-classmate')
-  if (author.anonymous || author.masked) return author.anonymousName || author.handle || t('mini.tpl.anonymous-classmate')
-  return author.handle || t('mini.common.campusClassmate')
-}
-
-/** 头像图片：匿名作者用后端预设头像（anonymousAvatar）；无图/正常用户回落首字母头像。 */
-function avatarUrlOf(author?: AuthorLike): string | undefined {
-  if (!author) return undefined
-  if (author.anonymous || author.masked) return author.anonymousAvatar || undefined
-  return undefined
-}
-
-/** 首字母兜底：匿名作者无预设头像时用"匿"占位，正常用户用 handle 首字。 */
-function avatarInitialOf(author?: AuthorLike): string {
-  if (!author || author.anonymous || author.masked) return t('mini.tpl.avatar-fallback-anonymous')
-  return (author.handle || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase()
-}
-
-const authorInitial = computed(() => avatarInitialOf(content.value?.author))
-const authorDisplayName = computed(() => displayNameOf(content.value?.author))
-const authorAvatarUrl = computed(() => avatarUrlOf(content.value?.author))
+/**
+ * 主帖作者行统一出口。本人匿名帖特殊一步（§3.6 本人视角"真实昵称 + 角标 + 对外展示为"）：
+ * 服务端按查看者口径对本人下发真实 handle 时（ownedByViewer=true），把展示名换回真实
+ * 昵称——读者视角仍是 persona，不受影响；服务端只下发 persona 时自然退化回 persona。
+ */
+const mainAuthorDisplay = computed(() => {
+  const display = displayOf(content.value?.author)
+  if (display.isAnonymous && isSelfContent.value && content.value?.author?.handle) {
+    const handle = content.value.author.handle
+    return { ...display, name: handle, initial: handle.slice(0, 1).toUpperCase() }
+  }
+  return display
+})
+const selfAnonDisplayedVisible = computed(() => mainAuthorDisplay.value.isAnonymous && isSelfContent.value)
+/** 「对外展示为」里的化名：恒取读者视角（即便本人行显示的是真实昵称）。 */
+const anonDisplayedAsName = computed(() => displayOf(content.value?.author).name)
 
 /** 底部回复条占位（Threads 实测"回复{作者名}..."口径）：作者可展示时带名，否则通用文案。 */
 const replyBarPlaceholder = computed(() => {
@@ -880,13 +912,17 @@ const replyBarPlaceholder = computed(() => {
   return handle ? t('mini.tpl.reply-to-p1', { p1: (handle) }) : t('mini.tpl.add-a-reply')
 })
 
-/** 匿名/脱敏作者的 authorId 是稳定别名而非真实用户 ID：不提供主页/关注/私信入口。 */
-const authorInteractable = computed(() => {
-  const author = content.value?.author
-  return Boolean(author && !author.anonymous && !author.masked && author.authorId)
-})
+/** 匿名/脱敏作者的 authorId 是稳定别名而非真实用户 ID：不提供主页/关注/私信入口（共享 helper 同口径）。 */
+const authorInteractable = computed(() => canInteractWithAuthor(content.value?.author))
 
+/**
+ * 本人内容判定。2026-11-01 匿名改版：契约 Content 已下发 {@code ownedByViewer}
+ * （匿名帖对本人仍可识别，用于编辑/删除/角标）——在场优先采信；旧服务端不下发
+ * （undefined）时保持旧口径回退：authorId 相等且非匿名。
+ */
 const isSelfContent = computed(() => {
+  const owned = content.value?.ownedByViewer
+  if (owned !== undefined) return owned === true
   const author = content.value?.author
   return Boolean(author && !author.anonymous && selfUserId.value && author.authorId === selfUserId.value)
 })
@@ -899,8 +935,8 @@ async function loadSelf(): Promise<void> {
     selfUserId.value = user.userId
     selfNickname.value = user.nickname || ''
     applyRestrictionFromProfile(user)
-    // 角色不再是管理员时本地管理模式强制复位（与 profile/feed 同口径）
-    if (!isAdminRole(user.role)) resetAdminMode()
+    // 管理视角由服务端角色直接驱动：管理员打开即管，普通用户/角色被回收自动关闭（2026-11-01 改造）
+    setAdminRole(user.role)
     // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）
     alertAccountRestrictionOnEnter()
   } catch {
@@ -1687,10 +1723,16 @@ function openReplyToReply(floor: Comment, reply: Comment): void {
   const floorComment = comments.value.find((item) => item.id === parentId)
   if (!floorComment) return
   beginReply(floorComment)
-  const mention = reply.replyToAuthor?.handle || reply.author?.handle || t('mini.tpl.anonymous-2')
+  // 被 @ 人走统一口径（§3.4「回复 {persona}：」）：匿名者出 persona，绝不落真实 handle
+  const mention = replyMentionOf(reply)
   replyTarget.value = { ...replyTarget.value!, handle: mention, placeholder: t('mini.tpl.reply-to-p1-2', { p1: (mention) }) }
   replySheetVisible.value = true
   composerDraft.value = ''
+}
+
+/** 楼中楼「回复 {名字}：」前缀的被 @ 人名：replyToAuthor 快照优先，缺失兜被回复者本人，匿名者出 persona。 */
+function replyMentionOf(reply: Comment): string {
+  return displayOf(reply.replyToAuthor ?? reply.author).name
 }
 
 function focusComposer(): void {
@@ -2227,20 +2269,21 @@ useShareAppMessage?.(() => ({
 }))
 
 /**
- * 本人评论判定：脱敏/匿名作者的 authorId 是别名，永不相等；已删评论不再提供删除入口。
- * 已知限制（2026-10-15）：匿名评论的 authorId 是稳定别名，契约 Comment.author（AuthorSnapshotPublic）
- * 未下发 ownedByViewer/isMine 标记——本人匿名评论无法识别，长按菜单只能给"举报"、不给"删除"。
- * 待契约补"归属于当前查看者"标记后再放行匿名本人评论的删除入口。
+ * 本人评论判定：已删评论不再提供删除入口。2026-11-01 匿名改版解除 2026-10-15 的已知
+ * 限制——契约 Comment 已下发 {@code ownedByViewer}（匿名评论对本人仍可识别），在场优先
+ * 采信，本人匿名评论从此出「删除」入口；旧服务端不下发时保持旧口径回退（authorId 相等
+ * 且非脱敏，匿名别名永不相等）。
  */
 function isSelfComment(comment: Comment): boolean {
+  if (comment.state === 'DELETED') return false
+  if (comment.ownedByViewer !== undefined) return comment.ownedByViewer === true
   return Boolean(selfUserId.value && comment.author && !comment.author.masked
-    && comment.state !== 'DELETED' && comment.author.authorId === selfUserId.value)
+    && comment.author.authorId === selfUserId.value)
 }
 
-/** 评论者可跳主页（Threads：点头像/昵称进对方主页）；匿名/脱敏作者是别名不可跳。 */
+/** 评论者可跳主页（Threads：点头像/昵称进对方主页）；匿名/脱敏作者是别名不可跳——共享 helper 同口径。 */
 function commentAuthorInteractable(comment: Comment): boolean {
-  const author = comment.author
-  return Boolean(author && !author.anonymous && !author.masked && author.authorId)
+  return canInteractWithAuthor(comment.author)
 }
 
 function openCommenter(comment: Comment): void {
@@ -2250,18 +2293,17 @@ function openCommenter(comment: Comment): void {
 
 /**
  * 折叠态迷你头像堆叠数据源（契约 B1.5 起 thread 随行下发 replyAuthors 预览）：
- * 服务端预览优先（展开前即可见，匿名回复为"认证用户"），本地已展开缓存兜底，两者都无则空。
+ * 服务端预览优先（展开前即可见），本地已展开缓存兜底，两者都无则空。
+ * 匿名回复者（§3.4）出对应卡通头像缩略（src 在场时模板渲染 image），无图回落"匿"。
  */
-function miniStackOf(comment: Comment): Array<{ key: string; initial: string }> {
-  const fromPreview = (comment.replyAuthors ?? []).map((author) => ({
-    key: `p-${author.authorId}`,
-    initial: (author.handle ?? t('mini.tpl.avatar-fallback-anonymous')).slice(0, 1).toUpperCase(),
-  }))
+function miniStackOf(comment: Comment): Array<{ key: string; initial: string; src: string | null }> {
+  const entryOf = (author: AuthorSnapshotPublic | null | undefined, key: string) => {
+    const display = displayOf(author)
+    return { key, initial: display.avatarSrc ? '' : display.initial, src: display.avatarSrc }
+  }
+  const fromPreview = (comment.replyAuthors ?? []).map((author) => entryOf(author, `p-${author.authorId}`))
   if (fromPreview.length > 0) return fromPreview.slice(0, 3)
-  return (repliesByComment.value[comment.id] ?? []).slice(0, 3).map((reply) => ({
-    key: `c-${reply.id}`,
-    initial: (reply.author?.handle ?? t('mini.tpl.avatar-fallback-anonymous')).slice(0, 1).toUpperCase(),
-  }))
+  return (repliesByComment.value[comment.id] ?? []).slice(0, 3).map((reply) => entryOf(reply.author, `c-${reply.id}`))
 }
 
 // ---------- 评论长按菜单（Threads 口径：举报收在这里，行内只留点赞/回复/本人删除） ----------
@@ -2400,11 +2442,11 @@ async function onAdminPostPick(key: string): Promise<void> {
   if (key === 'admin-feature') { await runAdminAction(adminFeatureContent(item.id, true), t('mini.tpl.featured')); return }
   if (key === 'admin-mute') {
     muteSheetTargetAuthorId.value = item.author?.authorId ?? ''
-    muteSheetTargetLabel.value = authorDisplayName.value
+    muteSheetTargetLabel.value = mainAuthorDisplay.value.name
     muteSheetVisible.value = true
     return
   }
-  if (key === 'admin-ban') { await confirmBanAuthor(item.author?.authorId, authorDisplayName.value); return }
+  if (key === 'admin-ban') { await confirmBanAuthor(item.author?.authorId, mainAuthorDisplay.value.name); return }
   if (key === 'admin-view-user') { openAuthorProfile() }
 }
 
@@ -2600,6 +2642,18 @@ onMounted(() => {
 .v2-detail__author-main { display: flex; flex-direction: column; gap: 4rpx; min-width: 0; }
 .v2-detail__author-handle { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; white-space: nowrap; }
 .v2-detail__author-sub { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); white-space: nowrap; }
+/* 匿名角标（§3.4）：灰色 pill，与 feed 的 v2-feed__anon-tag、状态标签同形同色 */
+.v2-detail__anon-tag {
+  padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  white-space: nowrap; flex-shrink: 0;
+}
+/* 本人匿名帖辅助行「对外展示为：{persona}」：比时间次一档的灰字，只在作者自己面前出现 */
+.v2-detail__anon-displayed {
+  font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* Threads 式小胶囊按钮：反色实心（关注）/ 描边（私信） */
 /* H5 注意：taro-button-core 自带微信兼容的块级默认宽 + shadow 内建 min-width，
@@ -2701,7 +2755,7 @@ onMounted(() => {
 /* 串文项：Threads 式串联行（无卡片底）——头像列下挂竖线连到下一环，正文行右侧展开 */
 .v2-detail__thread-item { display: flex; align-items: stretch; gap: 16rpx; }
 .v2-detail__thread-avatar-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
-.v2-detail__thread-avatar { width: 56rpx; height: 56rpx; font-size: 21rpx; }
+.v2-detail__thread-avatar { width: 56rpx; height: 56rpx; font-size: 21rpx; } /* a11y:fixed: 头像首字母随容器固定 */
 .v2-detail__thread-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; padding: 4rpx 0 12rpx; }
 .v2-detail__thread-author { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
 .v2-detail__thread-body {
@@ -2829,7 +2883,7 @@ onMounted(() => {
 }
 /* Threads "显示回复"：主文字色（非灰），无破折号装饰；展开过一次后带迷你头像堆叠（本地缓存渐进增强） */
 .v2-detail__replies-toggle { display: inline-flex; align-items: center; gap: 12rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; }
-.v2-detail__replies-mini { width: 32rpx; height: 32rpx; font-size: 16rpx; box-shadow: 0 0 0 3rpx var(--feige-bg); }
+.v2-detail__replies-mini { width: 32rpx; height: 32rpx; font-size: 16rpx; box-shadow: 0 0 0 3rpx var(--feige-bg); } /* a11y:fixed: 迷你头像首字母随容器固定 */
 .v2-detail__replies-mini + .v2-detail__replies-mini { margin-left: -12rpx; }
 /* 回复行（threads.com 实测 36px 头像 + 行间发丝线） */
 .v2-detail__reply { display: flex; align-items: flex-start; gap: 14rpx; padding: 20rpx 0; }
@@ -2879,7 +2933,7 @@ onMounted(() => {
   background: var(--feige-surface-muted);
   display: flex; align-items: center; gap: 16rpx; padding: 0 24rpx;
 }
-.v2-detail__replybar-avatar { width: 52rpx; height: 52rpx; font-size: 22rpx; flex-shrink: 0; }
+.v2-detail__replybar-avatar { width: 52rpx; height: 52rpx; font-size: 22rpx; flex-shrink: 0; } /* a11y:fixed: 输入栏头像首字母随容器固定 */
 .v2-detail__replybar-hint { color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 胶囊尾部配图快捷钮（threads.com 回复胶囊右侧图片钮同位）：点按开回复弹层 */
 .v2-detail__replybar-quick { width: 36rpx; height: 36rpx; flex-shrink: 0; }
@@ -2979,7 +3033,7 @@ onMounted(() => {
   width: 40rpx; height: 40rpx; border-radius: 50%;
   background: var(--feige-text); color: var(--feige-bg);
   display: flex; align-items: center; justify-content: center;
-  line-height: 1; font-size: 28rpx; font-weight: 700;
+  line-height: 1; font-size: 28rpx; font-weight: 700; /* a11y:fixed: 发送按钮图标固定 */
 }
 .v2-detail__sheet-media-add {
   width: 152rpx; height: 152rpx; border-radius: 16rpx;

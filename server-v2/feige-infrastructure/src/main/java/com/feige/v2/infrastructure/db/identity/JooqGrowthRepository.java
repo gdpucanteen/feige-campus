@@ -115,6 +115,37 @@ public final class JooqGrowthRepository implements GrowthRepository {
     }
 
     @Override
+    public boolean deductPointsIfSufficient(PublicId accountId, long cost, String reason, String refType) {
+        if (cost <= 0) {
+            throw new IllegalArgumentException("花费积分必须为正: " + cost);
+        }
+        byte[] accountBytes = UuidBytes.toBytes(accountId.uuid());
+        LocalDateTime ts = now();
+        return unitOfWork.inTransaction(() -> {
+            // 余额裁决落在这条条件 UPDATE 上：并发两次兑换不会把汇总行扣成负数。
+            int deducted = dsl.update(USER_POINTS)
+                    .set(POINTS_TOTAL, POINTS_TOTAL.minus(cost))
+                    .set(POINTS_UPDATED_AT, ts)
+                    .where(POINTS_ACCOUNT_ID.eq(accountBytes))
+                    .and(POINTS_TOTAL.ge(cost))
+                    .execute();
+            if (deducted != 1) {
+                // 余额不足或从未有过汇总行：不写流水，调用方据此拒绝，不留下半截事实。
+                return false;
+            }
+            dsl.insertInto(USER_POINTS_LOG)
+                    .set(LOG_ID, UuidBytes.toBytes(PublicId.random().uuid()))
+                    .set(LOG_ACCOUNT_ID, accountBytes)
+                    .set(LOG_DELTA, (int) -cost)
+                    .set(LOG_REASON, reason)
+                    .set(LOG_REF_TYPE, refType)
+                    .set(LOG_CREATED_AT, ts)
+                    .execute();
+            return true;
+        });
+    }
+
+    @Override
     public PointsLogPage listPointsLog(PublicId accountId, UUID cursor, int limit) {
         byte[] accountBytes = UuidBytes.toBytes(accountId.uuid());
         List<org.jooq.Condition> conditions = new ArrayList<>();
@@ -147,6 +178,22 @@ public final class JooqGrowthRepository implements GrowthRepository {
             nextCursor = result.get(result.size() - 1).id();
         }
         return new PointsLogPage(result, nextCursor, hasMore);
+    }
+
+    @Override
+    public long countPointsLog(PublicId accountId, List<String> reasons,
+                               java.time.Instant fromInclusive, java.time.Instant toExclusive) {
+        if (reasons == null || reasons.isEmpty()) {
+            return 0L;
+        }
+        Long total = dsl.select(org.jooq.impl.DSL.count())
+                .from(USER_POINTS_LOG)
+                .where(LOG_ACCOUNT_ID.eq(UuidBytes.toBytes(accountId.uuid())))
+                .and(LOG_REASON.in(reasons))
+                .and(LOG_CREATED_AT.ge(LocalDateTime.ofInstant(fromInclusive, ZoneOffset.UTC)))
+                .and(LOG_CREATED_AT.lt(LocalDateTime.ofInstant(toExclusive, ZoneOffset.UTC)))
+                .fetchOne(0, Long.class);
+        return total == null ? 0L : total;
     }
 
     @Override

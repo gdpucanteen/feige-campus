@@ -22,7 +22,10 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.operation.AdminAuditService;
+import com.feige.v2.platform.port.BlobStorageGateway;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
@@ -62,6 +65,7 @@ public class V2AdminErrandOrderController {
     private final ErrandReceiptCodeService receiptCodes;
     private final AdminAuditService adminAudit;
     private final TimeProvider time;
+    private final MediaApplicationService media;
 
     public V2AdminErrandOrderController(ErrandApplicationService errands,
                                         ErrandEvidenceService evidence,
@@ -69,7 +73,8 @@ public class V2AdminErrandOrderController {
                                         ErrandContactService contacts,
                                         ErrandReceiptCodeService receiptCodes,
                                         AdminAuditService adminAudit,
-                                        TimeProvider time) {
+                                        TimeProvider time,
+                                        MediaApplicationService media) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.locations = Objects.requireNonNull(locations, "locations");
@@ -77,6 +82,7 @@ public class V2AdminErrandOrderController {
         this.receiptCodes = Objects.requireNonNull(receiptCodes, "receiptCodes");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
         this.time = Objects.requireNonNull(time, "time");
+        this.media = Objects.requireNonNull(media, "media");
     }
 
     // ------------------------------------------------------------------ 列表与详情
@@ -128,7 +134,7 @@ public class V2AdminErrandOrderController {
         ErrandOrder order = errands.orderForAdmin(tenantId, orderId);
 
         List<AdminEvidenceItem> evidenceItems = evidence.allEvidence(tenantId, orderId).stream()
-                .map(V2AdminErrandOrderController::evidenceItemOf)
+                .map(item -> evidenceItemOf(item, admin))
                 .toList();
         // 待确认期异议与售后争议是两条独立明细行（UNIQUE order_id+kind），取存在的那个；无行按镜像 NONE。
         AdminDisputeDetail detail = errands.adminDispute(tenantId, orderId).orElse(null);
@@ -247,7 +253,7 @@ public class V2AdminErrandOrderController {
     /** 契约 {@code AdminErrandEvidenceItem}：管理员可见全量（含拒绝原因与上传人）。 */
     public record AdminEvidenceItem(UUID evidenceId, String stage, UUID mediaId, String status,
                                     String rejectReason, UUID uploadedBy, Instant capturedAt,
-                                    Instant createdAt) {
+                                    Instant createdAt, String url, Instant urlExpiresAt) {
     }
 
     /** 契约 {@code AdminErrandDispute}：{@code kind/status} 恒在，其余随事实存在。 */
@@ -313,10 +319,19 @@ public class V2AdminErrandOrderController {
         return order.completion() == null ? null : order.completion().method().name();
     }
 
-    private static AdminEvidenceItem evidenceItemOf(ErrandEvidence item) {
+    private AdminEvidenceItem evidenceItemOf(ErrandEvidence item, ActiveTenant admin) {
+        BlobStorageGateway.SignedUrl signed = null;
+        try {
+            // 管理员可看全量证据（含待审/拒绝）：用审计预览语义签发，已删除仍拒绝。
+            MediaApplicationService.AuditPreview preview = media.issueAdminAuditUrl(admin, item.mediaId());
+            signed = preview == null ? null : preview.signed();
+        } catch (V2Exception ignored) {
+            // 单张媒体不可用：省略 URL，保留状态与拒绝原因，不拖垮整单详情。
+        }
         return new AdminEvidenceItem(item.id().uuid(), item.stage().name(), item.mediaId().uuid(),
                 item.status().name(), item.rejectReason(), item.uploadedBy().uuid(), item.capturedAt(),
-                item.createdAt());
+                item.createdAt(), signed == null ? null : signed.url(),
+                signed == null ? null : signed.expiresAt());
     }
 
     /** 无争议明细行时按订单镜像下发 {@code NONE} 空事实，保持 {@code status} 恒在。 */

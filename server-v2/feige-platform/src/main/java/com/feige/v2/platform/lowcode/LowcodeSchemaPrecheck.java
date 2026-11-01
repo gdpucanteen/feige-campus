@@ -67,14 +67,43 @@ public final class LowcodeSchemaPrecheck {
     private static final Set<String> LENGTH_FIELDS = Set.of("value", "unit");
     private static final Set<String> EVENT_FIELDS = Set.of("event", "actionId");
     private static final Set<String> ACTION_FIELDS = Set.of("id", "actionType", "config");
-    private static final Set<String> ACTION_CONFIG_FIELDS = Set.of("target", "pageKey", "route", "externalUrl", "params", "continueActionId", "title", "content", "text", "phoneNumber", "eventKey", "nativeActionKey");
+    private static final Set<String> ACTION_CONFIG_FIELDS = Set.of("target", "pageKey", "route", "externalUrl", "params", "continueActionId", "title", "content", "text", "phoneNumber", "eventKey", "nativeActionKey", "fieldMapping");
     private static final Set<String> PARAM_FIELDS = Set.of("type", "value");
+    private static final Set<String> PARAM_TYPES = Set.of("literal", "item", "route");
     private static final Set<String> BINDING_FIELDS = Set.of("sourceId", "targetNodeId", "fieldMapping");
     private static final Set<String> MAPPING_FIELDS = Set.of("from", "to");
     private static final Set<String> COMPATIBILITY_FIELDS = Set.of("minSupportedVersion", "supportedTargets", "maxNodes", "maxSchemaBytes");
     private static final Set<String> FALLBACK_FIELDS = Set.of("mode", "message");
     private static final Set<String> RELEASE_META_FIELDS = Set.of("createdBy", "createdAt");
-    private static final Set<String> ACTION_TYPES = Set.of("navigate", "login-gate", "open-modal", "copy-text", "call-phone", "share", "track-event", "native-business-action");
+    private static final Set<String> ACTION_TYPES = Set.of("navigate", "login-gate", "open-modal", "copy-text", "call-phone", "share", "track-event", "native-business-action", "form-submit");
+
+    /**
+     * 每种动作允许的 config 键（与 TS ACTION_RULES 同口径）。
+     * 不按类型收窄就会让 navigate 携带 fieldMapping 之类的错配穿过发布预检、到运行时才被拒。
+     */
+    private static final Map<String, Set<String>> ACTION_CONFIG_KEYS = Map.of(
+            "navigate", Set.of("target", "pageKey", "route", "externalUrl", "params"),
+            "login-gate", Set.of("continueActionId"),
+            "open-modal", Set.of("title", "content"),
+            "copy-text", Set.of("text"),
+            "call-phone", Set.of("phoneNumber"),
+            "share", Set.of("title"),
+            "track-event", Set.of("eventKey", "params"),
+            "native-business-action", Set.of("nativeActionKey", "params"),
+            "form-submit", Set.of("nativeActionKey", "fieldMapping"));
+
+    /**
+     * 原生业务动作注册表（与 packages/api-contract/src/lowcode/native-actions.ts 逐条同步）。
+     * key 必须已登记；params/fieldMapping 的键必须在目标原生页参数白名单内。
+     */
+    private static final Map<String, Set<String>> NATIVE_ACTIONS = Map.of(
+            "auth:login:start", Set.of(),
+            "content:post:create", Set.of(),
+            "trade:secondhand:order-create", Set.of("listingId", "mode"),
+            "trade:secondhand:contact-dm", Set.of("targetUserId"),
+            "trade:errand:order-create", Set.of("pickupPoint", "deliverToPoint", "itemType", "itemDescription", "itemValueYuanText", "tipYuanText"),
+            "activity:signup:open", Set.of("activityId"));
+
         /** 可携带子节点的组件（与 packages/api-contract lowcode component-registry supportsChildren 逐字同步）。 */
     private static final java.util.Set<String> CHILD_BEARING_TYPES =
             java.util.Set.of("container", "stack", "row", "grid", "card");
@@ -105,7 +134,12 @@ public final class LowcodeSchemaPrecheck {
             Set.copyOf(new java.util.HashSet<>(TRANSACTION_ENTRY_IDENTITY_SOURCES.values()));
 
 private static final Set<String> COMPONENT_TYPES = Set.of(
-            "container", "text", "rich-text", "image", "icon", "divider", "spacer", "badge", "button", "stack", "row", "grid", "card", "tabs", "collapse", "swiper-banner", "data-list", "data-card", "empty-state", "loading-state", "error-state", "load-more", "activity-entry", "activity-countdown", "signup-entry", "product-info", "product-gallery", "product-purchase-entry", "login-gate", "native-order-status");
+            "container", "text", "rich-text", "image", "icon", "divider", "spacer", "badge", "button", "stack", "row", "grid", "card", "tabs", "collapse", "swiper-banner", "data-list", "data-card", "empty-state", "loading-state", "error-state", "load-more", "activity-entry", "activity-countdown", "signup-entry", "product-info", "product-gallery", "product-purchase-entry", "login-gate", "native-order-status",
+            // 2026-10-31：与 packages/api-contract component-registry 对齐（此前 30 类 vs 注册表 46 类，
+            // 编辑器能配、发布必被拒）。新增组件均为注册表已实现项，不是放宽到任意类型。
+            "form-input", "form-button", "address-picker", "page-header", "page-footer", "quick-entry-grid",
+            "operation-slot", "notice-bar", "banner-carousel", "post-card", "order-card", "user-card",
+            "topic-chip", "stats-row", "price-tag", "status-pill");
     private static final Set<String> FORBIDDEN_PARAM_KEYS = Set.of("tenantId", "schoolId", "school_id", "targetSchoolId");
 
     private record PageRoute(String h5, String miniProgram, Set<String> allowedParams) { }
@@ -115,10 +149,34 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             Map.entry("activity-detail", new PageRoute("/activity", "/v2/pages/lowcode/index", Set.of("activityId", "from"))),
             Map.entry("product-detail", new PageRoute("/product", "/v2/pages/lowcode/index", Set.of("listingId", "from"))),
             Map.entry("auth", new PageRoute("/auth", "/v2/pages/auth/index", Set.of())),
-            Map.entry("campus", new PageRoute("/campus", "/v2/pages-trade/campus/index", Set.of())),
+            Map.entry("campus", new PageRoute("/campus", "/v2/pages-trade/campus/index", Set.of("activityId"))),
             Map.entry("publish", new PageRoute("/publish", "/v2/pages/publish/index", Set.of())),
             Map.entry("chat", new PageRoute(null, "/v2/pages/chat/index", Set.of("targetUserId"))),
-            Map.entry("secondhand-order", new PageRoute("/trade/secondhand", "/v2/pages-trade/secondhand-order/index", Set.of("listingId", "mode"))));
+            Map.entry("secondhand-order", new PageRoute("/trade/secondhand", "/v2/pages-trade/secondhand-order/index", Set.of("listingId", "mode"))),
+            // 2026-10-31：补齐 LOWCODE_PAGE_ROUTES 的其余登记页；模板 pageKey 不再被服务端错杀。
+            // 与 packages/api-contract/src/lowcode/route-registry.ts 逐条对齐。
+            Map.entry("secondhand-list", new PageRoute("/secondhand", "/v2/pages/lowcode/index", Set.of("keyword", "category", "page"))),
+            Map.entry("forum-home", new PageRoute("/forum", "/v2/pages/lowcode/index", Set.of())),
+            Map.entry("errand-publish", new PageRoute("/errand", "/v2/pages/lowcode/index", Set.of())),
+            Map.entry("feed", new PageRoute("/feed", "/v2/pages/feed/index", Set.of())),
+            Map.entry("profile", new PageRoute("/profile", "/v2/pages/lowcode/index", Set.of())),
+            Map.entry("activity-list", new PageRoute("/list", "/v2/pages/lowcode/index", Set.of("page"))),
+            Map.entry("article", new PageRoute("/article", "/v2/pages/lowcode/index", Set.of("articleId"))),
+            Map.entry("listing-publish", new PageRoute("/trade/publish", "/v2/pages-trade/listing-publish/index", Set.of())),
+            Map.entry("wallet", new PageRoute("/wallet", "/v2/pages-trade/wallet/index", Set.of())),
+            Map.entry("address-book", new PageRoute("/address-book", "/v2/pages-trade/address-book/index", Set.of("mode"))),
+            Map.entry("favorites", new PageRoute("/favorites", "/v2/pages-trade/favorites/index", Set.of())),
+            Map.entry("membership", new PageRoute("/membership", "/v2/pages-trade/membership/index", Set.of())),
+            Map.entry("notifications", new PageRoute("/notifications", "/v2/pages-trade/notifications/index", Set.of())),
+            Map.entry("search", new PageRoute("/search", "/v2/pages-trade/search/index", Set.of("scope"))),
+            Map.entry("security", new PageRoute("/security", "/v2/pages-trade/security/index", Set.of())),
+            Map.entry("settings", new PageRoute("/settings", "/v2/pages/settings/index", Set.of())),
+            Map.entry("topics", new PageRoute("/topics", "/v2/pages/topics/index", Set.of())),
+            Map.entry("topic-feed", new PageRoute("/topic", "/v2/pages/topic-feed/index", Set.of("topicId", "page"))),
+            Map.entry("content-detail", new PageRoute("/content", "/v2/pages/content-detail/index", Set.of("articleId"))),
+            Map.entry("user-profile", new PageRoute("/user", "/v2/pages/user-profile/index", Set.of("userId", "from"))),
+            Map.entry("errand-order", new PageRoute("/errand/orders", "/v2/pages-trade/errand-order/index", Set.of("orderNo"))),
+            Map.entry("feedback", new PageRoute("/feedback", "/v2/pages/feedback/index", Set.of())));
 
     private static final Map<String, Set<String>> DATA_FIELDS = Map.of(
             "ds-activity-list", Set.of("items", "id", "tenantId", "title", "description", "state", "capacity", "ticketAmountMinor", "currency", "startsAt", "endsAt"),
@@ -445,6 +503,14 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             JsonNode config = action.get("config");
             if (config == null || !config.isObject()) { issues.add(path + ".config 必须是对象"); continue; }
             rejectUnknown(config, ACTION_CONFIG_FIELDS, path + ".config", issues);
+            Set<String> allowedConfig = ACTION_CONFIG_KEYS.get(type);
+            if (allowedConfig != null) {
+                config.properties().forEach(entry -> {
+                    if (!allowedConfig.contains(entry.getKey())) {
+                        issues.add(path + ".config." + entry.getKey() + " 不被动作类型 " + type + " 允许");
+                    }
+                });
+            }
             checkAction(type, config, path, issues);
         }
         return byId;
@@ -461,17 +527,35 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
                     checkParams(config.get("params"), route == null ? Set.of() : route.allowedParams(), path, issues);
                 } else if ("h5-route".equals(target) || "mini-program-route".equals(target)) {
                     String raw = text(config, "route");
-                    boolean known = PAGE_ROUTES.values().stream().anyMatch(r -> raw != null && (raw.equals(r.h5()) || raw.equals(r.miniProgram())));
-                    if (!known) issues.add(path + ".config.route 未注册");
-                    checkParams(config.get("params"), Set.of(), path, issues);
+                    Set<String> allowed = PAGE_ROUTES.values().stream()
+                            .filter(r -> raw != null && (raw.equals(r.h5()) || raw.equals(r.miniProgram())))
+                            .map(PageRoute::allowedParams)
+                            .findFirst()
+                            .orElse(null);
+                    if (allowed == null) issues.add(path + ".config.route 未注册");
+                    checkParams(config.get("params"), allowed == null ? Set.of() : allowed, path, issues);
                 } else if ("external-link".equals(target)) {
                     String url = text(config, "externalUrl");
                     if (!allowedExternalUrl(url)) issues.add(path + ".config.externalUrl 不在 HTTPS 白名单");
+                    checkParams(config.get("params"), null, path, issues);
                 } else issues.add(path + ".config.target 非法");
             }
             case "login-gate" -> { if (!validId(config.get("continueActionId"))) issues.add(path + ".config.continueActionId 非法"); }
-            case "track-event" -> { if (!textPresent(config, "eventKey")) issues.add(path + ".config.eventKey 必填"); }
-            case "native-business-action" -> { if (!textPresent(config, "nativeActionKey")) issues.add(path + ".config.nativeActionKey 必填"); }
+            case "track-event" -> {
+                if (!textPresent(config, "eventKey")) issues.add(path + ".config.eventKey 必填");
+                checkParams(config.get("params"), null, path, issues);
+            }
+            case "native-business-action" -> {
+                String key = text(config, "nativeActionKey");
+                if (!textPresent(config, "nativeActionKey")) {
+                    issues.add(path + ".config.nativeActionKey 必填");
+                } else {
+                    Set<String> allowed = NATIVE_ACTIONS.get(key);
+                    if (allowed == null) issues.add(path + ".config.nativeActionKey 未在原生动作注册表登记");
+                    else checkParams(config.get("params"), allowed, path, issues);
+                }
+            }
+            case "form-submit" -> checkFormSubmit(config, path, issues);
             case "call-phone" -> { if (!textPresent(config, "phoneNumber")) issues.add(path + ".config.phoneNumber 必填"); }
             case "copy-text" -> { if (!textPresent(config, "text")) issues.add(path + ".config.text 必填"); }
             case "open-modal" -> { if (!textPresent(config, "title") && !textPresent(config, "content")) issues.add(path + ".config.title/content 至少一个必填"); }
@@ -479,14 +563,74 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         }
     }
 
+    /**
+     * form-submit：nativeActionKey 必须登记；fieldMapping 的键必须是目标原生页接受的参数，
+     * 值是非空表单字段 key。租户上下文字段永不允许映射。
+     */
+    private static void checkFormSubmit(JsonNode config, String path, List<String> issues) {
+        String key = text(config, "nativeActionKey");
+        if (!textPresent(config, "nativeActionKey")) {
+            issues.add(path + ".config.nativeActionKey 必填");
+            return;
+        }
+        Set<String> allowed = NATIVE_ACTIONS.get(key);
+        if (allowed == null) {
+            issues.add(path + ".config.nativeActionKey 未在原生动作注册表登记");
+            return;
+        }
+        JsonNode mapping = config.get("fieldMapping");
+        if (mapping == null || !mapping.isObject() || mapping.size() > MAX_FIELD_MAPPINGS) {
+            issues.add(path + ".config.fieldMapping 必须是不超过 " + MAX_FIELD_MAPPINGS + " 项的 {参数名: 表单字段 key} 对象");
+            return;
+        }
+        mapping.properties().forEach(entry -> {
+            if (FORBIDDEN_PARAM_KEYS.contains(entry.getKey())) {
+                issues.add(path + ".config.fieldMapping." + entry.getKey() + " 属于租户上下文，禁止映射");
+            } else if (!allowed.contains(entry.getKey())) {
+                issues.add(path + ".config.fieldMapping." + entry.getKey() + " 不在原生动作参数白名单");
+            }
+            JsonNode fieldKey = entry.getValue();
+            if (fieldKey == null || !fieldKey.isTextual() || fieldKey.asText().isBlank() || fieldKey.asText().length() > 64) {
+                issues.add(path + ".config.fieldMapping." + entry.getKey() + " 必须是非空且不超过 64 字符的表单字段 key");
+            }
+        });
+    }
+
+    /**
+     * 参数校验：literal 原样；item 取列表行字段；route 取页面路由参数。
+     * allowed 为 null 表示该动作类型没有目标页参数白名单（track-event），只做结构校验；
+     * 非 null 时每个键都必须命中白名单。
+     */
     private static void checkParams(JsonNode params, Set<String> allowed, String path, List<String> issues) {
         if (params == null) return;
         if (!params.isObject() || params.size() > 16) { issues.add(path + ".config.params 非法"); return; }
         for (Map.Entry<String, JsonNode> entry : params.properties()) {
-            if (FORBIDDEN_PARAM_KEYS.contains(entry.getKey()) || !allowed.contains(entry.getKey())) issues.add(path + ".config.params." + entry.getKey() + " 不在白名单");
+            String paramPath = path + ".config.params." + entry.getKey();
+            if (FORBIDDEN_PARAM_KEYS.contains(entry.getKey())) {
+                issues.add(paramPath + " 属于租户上下文");
+            } else if (allowed != null && !allowed.contains(entry.getKey())) {
+                issues.add(paramPath + " 不在白名单");
+            }
             JsonNode spec = entry.getValue();
-            if (spec == null || !spec.isObject() || !"literal".equals(text(spec, "type")) || !spec.has("value")) issues.add(path + ".config.params." + entry.getKey() + " 必须是 literal");
-            else rejectUnknown(spec, PARAM_FIELDS, path + ".config.params." + entry.getKey(), issues);
+            if (spec == null || !spec.isObject() || !spec.has("value")) {
+                issues.add(paramPath + " 必须是 {type, value}");
+                continue;
+            }
+            rejectUnknown(spec, PARAM_FIELDS, paramPath, issues);
+            String type = text(spec, "type");
+            if (type == null || !PARAM_TYPES.contains(type)) {
+                issues.add(paramPath + ".type 只允许 literal/item/route");
+            }
+            JsonNode value = spec.get("value");
+            if (!value.isTextual() || value.asText().length() > 256) {
+                issues.add(paramPath + ".value 必须是不超过 256 字符的字符串");
+            } else if (("item".equals(type) || "route".equals(type)) && !FIELD.matcher(value.asText()).matches()) {
+                issues.add(paramPath + ".value 必须是受限字段路径/参数键");
+            } else if ("item".equals(type) || "route".equals(type)) {
+                if (FORBIDDEN_PARAM_KEYS.contains(value.asText())) {
+                    issues.add(paramPath + ".value 不能取租户上下文字段");
+                }
+            }
         }
     }
 

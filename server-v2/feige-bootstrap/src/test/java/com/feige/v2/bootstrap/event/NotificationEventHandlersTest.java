@@ -528,24 +528,32 @@ class NotificationEventHandlersTest {
     }
 
     @Test
-    @DisplayName("登记表只登记确有处理器支撑的 14 个 (队列, 事件类型)")
+    @DisplayName("登记表只登记确有处理器支撑的 15 个 (队列, 事件类型)")
     void registryRegistersExactlyTheImplementedPairs() {
         StatsCounterEventHandler stats = new StatsCounterEventHandler(
                 new EventConsumerTestSupport.FakeStatsCounters());
         TradePaymentEventHandler payment = new TradePaymentEventHandler(new TradePaymentEventHandlerTest.FakePaymentQuery(),
-                notice -> null, notice -> null, notice -> null);
+                notice -> null, notice -> null, notice -> null, notice -> null,
+                org.mockito.Mockito.mock(com.feige.v2.money.application.RefundApplicationService.class),
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
         com.feige.v2.bootstrap.event.SecondhandCreditEventHandler credit =
                 new com.feige.v2.bootstrap.event.SecondhandCreditEventHandler(
                         org.mockito.Mockito.mock(com.feige.v2.commerce.application.SecondhandCreditApplicationService.class));
         com.feige.v2.bootstrap.event.AccessPolicyChangeHandler accessPolicy =
                 new com.feige.v2.bootstrap.event.AccessPolicyChangeHandler(
                         org.mockito.Mockito.mock(com.feige.v2.content.application.ContentApplicationService.class));
+        ContentReviewNotificationHandler contentReview = new ContentReviewNotificationHandler(
+                org.mockito.Mockito.mock(com.feige.v2.content.port.ContentRepository.class), service);
+        com.feige.v2.bootstrap.event.ContentModerationNotificationHandler contentModeration =
+                new com.feige.v2.bootstrap.event.ContentModerationNotificationHandler(
+                        org.mockito.Mockito.mock(com.feige.v2.content.port.ContentRepository.class), service);
         InboxEventDispatcher.Registry registry = new com.feige.v2.bootstrap.config.V2EventBusinessHandlerConfiguration()
                 .businessEventConsumerRegistry(social, trade, payment, credit, new SearchIndexMirrorHandler(
                         new EventConsumerTestSupport.FakeMirror(), new EventConsumerTestSupport.FakeSearchPort(),
-                        "alias"), stats, accessPolicy);
+                        "alias"), stats, accessPolicy, contentReview, contentModeration);
 
-        assertThat(registry.registeredEventTypes("feige.v2.notify.queue")).containsExactly("notification.issued");
+        assertThat(registry.registeredEventTypes("feige.v2.notify.queue"))
+                .containsExactly("notification.issued", "content.reviewed", "content.moderated");
         assertThat(registry.registeredEventTypes("feige.v2.money.queue")).containsExactly("payment.succeeded");
         assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
                 "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted",

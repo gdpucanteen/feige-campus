@@ -68,6 +68,9 @@
       <el-form label-width="110px">
         <el-form-item :label="t('admin.v2.errandZones.colCampusId')" required>
           <el-input v-model="createCampusId" :placeholder="t('admin.v2.errandZones.campusIdPlaceholder')" />
+          <div v-if="schoolCampusName" class="v2-zones__minute">
+            {{ t('admin.v2.errandZones.schoolCampusHint', { name: schoolCampusName }) }}
+          </div>
         </el-form-item>
         <el-form-item :label="t('admin.v2.errandZones.colZoneName')" required>
           <el-input v-model="createName" maxlength="64" show-word-limit :placeholder="t('admin.v2.errandZones.namePlaceholder')" />
@@ -140,6 +143,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   createErrandZone,
+  getErrandCampus,
   listErrandZones,
   updateErrandZone,
   type ErrandZoneRow,
@@ -234,8 +238,26 @@ const createClose = ref(1320)
 const createServiceable = ref(true)
 const creating = ref(false)
 
+/**
+ * 本校学校级校区（M2-2）：campusId 由服务端按租户派生，页面不再让管理员手抄 UUID。
+ * 拉取失败保持空值，管理员仍可手动填写（不编造校区标识）。
+ */
+const schoolCampusId = ref('')
+const schoolCampusName = ref('')
+
+async function loadSchoolCampus(): Promise<void> {
+  try {
+    const campus = await getErrandCampus()
+    schoolCampusId.value = campus.campusId
+    schoolCampusName.value = campus.name ?? ''
+  } catch {
+    schoolCampusId.value = ''
+    schoolCampusName.value = ''
+  }
+}
+
 function openCreateDialog(): void {
-  createCampusId.value = ''
+  createCampusId.value = schoolCampusId.value
   createName.value = ''
   createOpen.value = 480
   createClose.value = 1320
@@ -277,7 +299,7 @@ const submitting = ref(false)
 
 function openEditDialog(row: ZoneRow): void {
   editRow.value = row
-  editCampusId.value = row.campusId
+  editCampusId.value = row.campusId || schoolCampusId.value
   editName.value = row.name
   editOpen.value = row.openMinute
   editClose.value = row.closeMinute
@@ -320,6 +342,7 @@ async function submitEdit(): Promise<void> {
 
 onMounted(() => {
   void list.reload()
+  void loadSchoolCampus()
 })
 
 defineExpose({

@@ -65,6 +65,30 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminModerationController#actOnUser → IdentityApplicationService.BanCommand',
   },
   {
+    key: 'GET /api/v2/admin/contents#anonymousAvatar',
+    kind: 'field',
+    notice: '治理列表行不带匿名 persona 头像（行 author 快照走真实身份口径；persona 在内容审核详情/揭示面板并排展示）',
+    evidence: 'V2AdminReadController#authorSnapshot → 真实 account 行；persona 见 ContentOutletService 投影与揭示面板',
+  },
+  {
+    key: 'GET /api/v2/admin/secondhand/listings#anonymousAvatar',
+    kind: 'field',
+    notice: '治理列表行不带匿名 persona 头像（同 /admin/contents 行口径）',
+    evidence: 'V2AdminSecondhandReviewController#queue → JooqAdminReadGateway#fetch（动态字段袋）',
+  },
+  {
+    key: 'POST /api/v2/admin/secondhand/listings/{id}/review#anonymousAvatar',
+    kind: 'field',
+    notice: '治理写回执不带匿名 persona 头像（同列表行口径）',
+    evidence: 'V2AdminSecondhandReviewController#review 回执投影',
+  },
+  {
+    key: 'POST /api/v2/admin/secondhand/listings/{id}/takedown#anonymousAvatar',
+    kind: 'field',
+    notice: '治理写回执不带匿名 persona 头像（同列表行口径）',
+    evidence: 'V2AdminSecondhandReviewController#takedown 回执投影',
+  },
+  {
     key: 'POST /api/v2/admin/users#DISABLE@SELF',
     kind: 'action',
     notice: '服务端拒绝对自己的账号执行封禁/解封（403），本页对本人那一行不放按钮',
@@ -73,8 +97,8 @@ const GAPS: CapabilityGap[] = [
   {
     key: 'POST /api/v2/admin/contents#notifyAuthor',
     kind: 'field',
-    notice: 'notifyAuthor 服务端收下但不参与裁决（内容处置不据此发通知），一律按契约缺省 true 发送',
-    evidence: 'V2AdminModerationController#ContentModerationRequest（全仓无读取方）',
+    notice: 'notifyAuthor 由服务端裁决：false 时只落审核流水、不发审核结果通知；本页不提供关闭开关，恒按契约缺省 true 发送',
+    evidence: 'V2AdminModerationController#moderateContent → Review.notifyAuthor → ContentApplicationService.reviewInTx',
   },
   // feedback#reply 整条摘除（2026-10-12 全维度审查）：V36 已给 feedback_ticket 补
   // reply / replied_at / idempotency_key 三格，replyFeedback 把 body.reply() 传进

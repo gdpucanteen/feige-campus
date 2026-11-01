@@ -10,10 +10,12 @@
  *  - POST /api/v2/feedback → 201 Feedback；FeedbackCreateRequest 只有 category（必填枚举）+
  *    subject（maxLength 64，但服务端对非空值 400 响亮拒绝）+ body（minLength 1 / maxLength 4000），
  *    调用方必须自己决定不发 subject，服务端不会静默吞。
+ *  - GET /api/v2/feedback → FeedbackListResponse（我的反馈；归属只取签名账号，
+ *    列表保留管理员回复 reply/repliedAt，不回传联系方式）。
  * 三个列表的租户一律取自 access token，不接受也不允许 schoolId 请求参数（client 兜底拒绝）。
  * 列表一律走 `pager/page` 游标封装；写操作由 client 自动携带并复用 Idempotency-Key。
  */
-import { apiClient, type CursorPage, type CursorPager, type RequestOptions } from './client'
+import { apiClient, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -44,6 +46,8 @@ export const CAMPUS_PATHS = {
   courseRating: (ratingId: string) => `/api/v2/ratings/${ratingId}`,
   feedback: '/api/v2/feedback',
   campuses: '/api/v2/campuses',
+  // M2 账号封禁申诉（公开写：封禁账号无法登录，申诉须在拿令牌之前提交）
+  accountAppeals: '/api/v2/account-appeals',
   // V109 公开协议/政策文档（免登录，只回 PUBLISHED；DRAFT/OFFLINE/未登记 docKey 一律 404）
   agreement: (docKey: string) => `/api/v2/agreements/${docKey}`,
 } as const
@@ -187,4 +191,29 @@ export function listBoards(query: { cursor?: string; limit?: number } = {}): Pro
  */
 export function submitFeedback(body: FeedbackCreateRequest, options?: RequestOptions): Promise<Feedback> {
   return apiClient.post<Feedback>(CAMPUS_PATHS.feedback, body, options)
+}
+
+/** 账号封禁申诉回执（M2）：只回工单号/状态/时间，不透露账号是否存在。 */
+export type AccountAppealReceipt = Schemas['AccountAppealReceipt']
+
+/**
+ * 提交账号封禁申诉（POST /account-appeals，公开）：登录页在拿到令牌之前调用。
+ * 客户端匿名发送、不静默重试（失败如实提示）；幂等键由 client 为本次写操作生成并复用。
+ */
+export function submitAccountAppeal(body: Schemas['AccountAppealRequest'],
+                                    options?: RequestOptions): Promise<AccountAppealReceipt> {
+  return apiClient.post<AccountAppealReceipt>(CAMPUS_PATHS.accountAppeals, body,
+      { anonymous: true, skipRetry: true, ...options })
+}
+
+/**
+ * 我的反馈工单（GET /api/v2/feedback）：归属只取签名账号，列表保留管理员回复
+ * （reply/repliedAt），不回传联系方式。游标按 id 升序，与后端 listMine 一致。
+ */
+export function feedbackPager(query: { cursor?: string; limit?: number } = {}): CursorPager<Feedback> {
+  return apiClient.pager<Feedback>(CAMPUS_PATHS.feedback, query as QueryParams)
+}
+
+export function listFeedback(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Feedback>> {
+  return apiClient.page<Feedback>(CAMPUS_PATHS.feedback, query as QueryParams)
 }

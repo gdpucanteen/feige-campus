@@ -29,12 +29,24 @@ public interface CommentThreadQueryPort {
      * @param authorId       真实作者 ID，仅在服务端使用；匿名评论必须同时给出 pseudonymId
      * @param anonymous      作者是否匿名发布该评论
      * @param pseudonymId    匿名时的稳定别名 ID
+     * @param anonAlias      匿名展示昵称（V138）：列 NULL 的存量行由适配器按 pseudonymId 派生兜底
+     *                       （D10），匿名行恒非 null；非匿名恒 null
+     * @param anonAvatarKey  匿名预设头像 key（16 枚举）：与 {@code anonAlias} 同空同非空
      * @param reportedHidden 是否已被举报联动折叠
      */
     record RawComment(PublicId commentId, PublicId contentId, PublicId authorId, String authorHandle,
                       boolean anonymous, PublicId pseudonymId, PublicId parentId, String body,
                       int replyCount, Instant createdAt, boolean reportedHidden,
-                      VerificationStatus authorVerification) {
+                      VerificationStatus authorVerification, String anonAlias, String anonAvatarKey) {
+
+        /** 历史口径便捷构造（无 persona 列）：供既有测试夹具逐步迁移。 */
+        public RawComment(PublicId commentId, PublicId contentId, PublicId authorId, String authorHandle,
+                          boolean anonymous, PublicId pseudonymId, PublicId parentId, String body,
+                          int replyCount, Instant createdAt, boolean reportedHidden,
+                          VerificationStatus authorVerification) {
+            this(commentId, contentId, authorId, authorHandle, anonymous, pseudonymId, parentId, body,
+                    replyCount, createdAt, reportedHidden, authorVerification, null, null);
+        }
 
         public RawComment {
             if (authorId == null) {

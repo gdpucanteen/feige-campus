@@ -69,11 +69,22 @@ function statsBody(overrides: Partial<Schemas['AdminStatsOverview']> = {}): Sche
       pendingReportCount: 4,
       pendingVerificationCount: 5,
       pendingSecondhandReviewCount: 6,
+      pendingApprovalCount: 8,
       openFeedbackCount: 7,
     },
+    funnel: {
+      listingCreatedCount: 100,
+      orderCreatedCount: 40,
+      orderPaidCount: 20,
+      orderCompletedCount: 10,
+      errandOrderCreatedCount: 80,
+      errandOrderAcceptedCount: 60,
+      errandOrderDeliveredCount: 45,
+      errandOrderCompletedCount: 40,
+    },
     series: [
-      { date: '2026-10-07', newContentCount: 3, newVerificationCount: 1, newSessionCount: 40, orderCount: 8, gmvAmountMinor: 15000 },
-      { date: '2026-10-06', newContentCount: 0, newVerificationCount: 0, newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0 },
+      { date: '2026-10-07', newContentCount: 3, newVerificationCount: 1, newSessionCount: 40, newUserCount: 5, orderCount: 8, gmvAmountMinor: 15000 },
+      { date: '2026-10-06', newContentCount: 0, newVerificationCount: 0, newSessionCount: 0, newUserCount: 0, orderCount: 0, gmvAmountMinor: 0 },
     ],
     ...overrides,
   }
@@ -201,17 +212,65 @@ describe('运营概况页（V2）', () => {
     wrapper.unmount()
   })
 
+  it('指标字典：九项口径齐全，当前登录账号明确标为快照（不随窗口变化）', async () => {
+    const wrapper = await mountPage()
+    const dict = wrapper.vm.metricDictionary as Array<{ key: string; definition: string; source: string; window: string }>
+    expect(dict.map((item) => item.key)).toEqual([
+      'activeUsers', 'newContent', 'publishedContent', 'newVerifications',
+      'orders', 'gmv', 'refund', 'newUser', 'newSession',
+    ])
+    expect(dict[0].window).toBe('快照')
+    expect(dict[0].definition).toContain('不是窗口内活跃')
+    expect(dict.find((item) => item.key === 'newUser')?.definition).toContain('新注册')
+    expect(wrapper.vm.metricDictVisible).toBe(false)
+    wrapper.vm.metricDictVisible = true
+    await flushPromises()
+    expect(wrapper.text()).toContain('指标字典')
+    wrapper.unmount()
+  })
+
   it('待办存量六格对齐 queues 契约字段：内容待审核最显眼，已超SLA>0 标红', async () => {
     const wrapper = await mountPage()
     const cards = wrapper.vm.queueCountCards
     expect(cards.map((c: { key: string }) => c.key)).toEqual([
       'pendingContentCount', 'overdueContentCount', 'pendingReportCount',
       'pendingVerificationCount', 'pendingSecondhandReviewCount', 'openFeedbackCount',
+      'pendingApprovalCount',
     ])
-    expect(cards.map((c: { count: number }) => c.count)).toEqual([12, 3, 4, 5, 6, 7])
+    expect(cards.map((c: { count: number }) => c.count)).toEqual([12, 3, 4, 5, 6, 7, 8])
     expect(cards[0].prominent).toBe(true)
     expect(cards[1].danger).toBe(true)
     expect(cards[2].danger).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('转化漏斗：四步计数与相邻转化率；首步为 0 时比率为 —、宽度全 0 且不崩', async () => {
+    const wrapper = await mountPage()
+    const steps = wrapper.vm.funnelSteps
+    expect(steps.map((step: { count: number }) => step.count)).toEqual([100, 40, 20, 10])
+    expect(steps[1].rate).toBe('40.0%')
+    expect(steps[3].rate).toBe('50.0%')
+    expect(steps[0].width).toBe(100)
+    expect(wrapper.text()).toContain('二手转化漏斗')
+    wrapper.unmount()
+
+    mockAdminApi.statsOverview.mockResolvedValue(statsBody({
+      funnel: { listingCreatedCount: 0, orderCreatedCount: 0, orderPaidCount: 0, orderCompletedCount: 0 },
+    }))
+    const zero = await mountPage()
+    expect(zero.vm.funnelSteps.every((step: { width: number }) => step.width === 0)).toBe(true)
+    expect(zero.vm.funnelSteps[1].rate).toBe('—')
+    expect(zero.text()).toContain('二手转化漏斗')
+    zero.unmount()
+  })
+
+  it('跑腿履约漏斗：下单→接单→送达→完成四步与相邻转化率', async () => {
+    const wrapper = await mountPage()
+    const steps = wrapper.vm.errandFunnelSteps
+    expect(steps.map((step: { count: number }) => step.count)).toEqual([80, 60, 45, 40])
+    expect(steps[1].rate).toBe('75.0%')
+    expect(steps[3].rate).toBe('88.9%')
+    expect(wrapper.text()).toContain('跑腿履约漏斗')
     wrapper.unmount()
   })
 
@@ -276,10 +335,15 @@ describe('运营概况页（V2）', () => {
     const zeroed = rows.find((r: { date: string }) => r.date === '2026-10-08')
     expect(zeroed).toBeDefined()
     expect(zeroed.newContentCount).toBe(0)
+    expect(zeroed.newUserCount).toBe(0)
     expect(zeroed.gmvText).toBe('¥0.00')
     const hit = rows.find((r: { date: string }) => r.date === '2026-10-07')
     expect(hit.newContentCount).toBe(3)
+    expect(hit.newUserCount).toBe(5)
     expect(hit.gmvText).toBe('¥150.00')
+    // 今日新增用户必须取 newUserCount（5），不能拿 newSessionCount（40）冒充
+    const newUsersCard = wrapper.vm.todayCards.find((c: { key: string }) => c.key === 'newUsers')
+    expect(newUsersCard.value).toBe('5')
     wrapper.unmount()
   })
 

@@ -196,7 +196,7 @@ describe('useLowcodePage', () => {
     const nodes = page.regions.value.flatMap((r) => r.nodes)
     const signup = nodes.find((n) => n.node.id === 'activity-signup')!
     expect(signup.node.componentType).toBe('signup-entry')
-    expect((signup.node.events ?? [])[0]).toEqual({ event: 'tap', actionId: 'track-signup' })
+    expect((signup.node.events ?? [])[0]).toEqual({ event: 'tap', actionId: 'signup-activity' })
     const countdown = nodes.find((n) => n.node.id === 'activity-countdown')!
     expect(countdown.node.componentType).toBe('activity-countdown')
     expect((countdown.node.props as Record<string, unknown>).endsAt).toBe('2026-10-01T18:00:00+08:00')
@@ -292,17 +292,18 @@ describe('useLowcodePage', () => {
     expect(page.regions.value.length).toBeGreaterThan(0)
   })
 
-  it('动作分发：schema 中的 track-event 动作经执行器送达平台', async () => {
+  it('动作分发：报名入口经执行器把路由上下文 activityId 带到原生校园页', async () => {
     const platform = fakePlatform()
     const page = useLowcodePage('activity-detail', buildDeps({
       platform,
       runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'activity-detail-v1', 'rel_act_1') },
+      routeContext: { activityId: 'act-2026-freshman' },
     }))
     await page.refresh()
 
-    const result = page.runAction('track-signup')
+    const result = page.runAction('signup-activity')
     expect(result?.ok).toBe(true)
-    expect(platform.track).toHaveBeenCalledWith('activity.signup.tap', {})
+    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages-trade/campus/index?activityId=act-2026-freshman')
   })
 
   it('渲染问题上报进入 renderIssues', async () => {

@@ -1,7 +1,7 @@
 /**
  * V2 意见反馈页用例：分类枚举选项渲染、必填校验（未选分类/空正文不发请求）、
- * 提交成功展示受理回执（id/state/时间，如实告知进度不可查询）、"再提一条"重置、
- * 服务端/网络错误如实展示、提交中防重复点击、字数计数与上限。
+ * 提交成功展示受理回执（id/state/时间）、"再提一条"重置、
+ * 我的反馈列表回显管理员回复、服务端/网络错误如实展示、提交中防重复点击、字数计数与上限。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -17,9 +17,11 @@ const { taro, campusApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    useRouter: vi.fn(() => ({ params: {} })),
   },
   campusApi: {
     submitFeedback: vi.fn(),
+    listFeedback: vi.fn(),
   },
 }))
 
@@ -48,6 +50,7 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
+  campusApi.listFeedback.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
 })
 
 describe('v2 意见反馈', () => {
@@ -96,8 +99,27 @@ describe('v2 意见反馈', () => {
     expect(wrapper.text()).toContain('fb-1')
     expect(wrapper.text()).toContain('已受理')
     expect(wrapper.text()).toContain(formatDateTime('2026-09-28T08:00:00Z'))
-    expect(wrapper.text()).toContain('暂不支持在小程序内查询处理进度')
+    expect(wrapper.text()).toContain('可以在下方')
     expect(vm.stateLabel('CLOSED')).toBe('已结单')
+    wrapper.unmount()
+  })
+
+  it('我的反馈：渲染管理员回复与状态（GET /api/v2/feedback）', async () => {
+    campusApi.listFeedback.mockResolvedValueOnce({
+      items: [{
+        id: 'fb-2', category: 'BUG', content: '页面白屏', state: 'CLOSED',
+        reply: '已修复，请更新到最新版本', createdAt: '2026-09-28T08:00:00Z',
+        repliedAt: '2026-09-29T08:00:00Z',
+      }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    expect(campusApi.listFeedback).toHaveBeenCalledWith({ limit: 20 })
+    expect(wrapper.text()).toContain('我的反馈')
+    expect(wrapper.text()).toContain('页面白屏')
+    expect(wrapper.text()).toContain('已修复，请更新到最新版本')
+    expect(wrapper.text()).toContain('客服回复')
     wrapper.unmount()
   })
 
@@ -138,6 +160,21 @@ describe('v2 意见反馈', () => {
     await vm.submit()
     expect(vm.submitError).toBe('反馈提交失败')
     wrapper.unmount()
+  })
+
+  it('帮助中心深链预填：合法 category 与 body 进表单；非法 category 被忽略', async () => {
+    taro.useRouter.mockReturnValue({ params: { category: 'PAYMENT', body: '关于「退款多久能到账？」' } })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { category: string | null; body: string }
+    expect(vm.category).toBe('PAYMENT')
+    expect(vm.body).toContain('退款多久能到账')
+    wrapper.unmount()
+
+    taro.useRouter.mockReturnValue({ params: { category: 'NOT_A_CATEGORY', body: 'x' } })
+    const second = await mountPage()
+    const secondVm = second.vm as unknown as { category: string | null }
+    expect(secondVm.category).toBeNull()
+    second.unmount()
   })
 
   it('提交中防重复：第一次提交未返回前再次 submit 不发第二个请求', async () => {

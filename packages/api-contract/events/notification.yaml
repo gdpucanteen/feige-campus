@@ -153,3 +153,55 @@ events:
         version: { type: integer, format: int64, minimum: 1 }
         offlineAt: { type: ['string', 'null'], format: date-time }
         publishedAt: { type: string, format: date-time }
+  content.reviewed:
+    eventType: content.reviewed
+    eventVersion: 1
+    aggregateType: content
+    producer: content
+    category: NOTIFY
+    priority: NORMAL
+    consumedBy: [notification-store]
+    description: 人工审核结论送达作者本人；事件载荷不带真实用户 ID，消费端按 contentId 回查作者。
+    payload:
+      type: object
+      required: [contentId, approved, revision, decidedAt]
+      additionalProperties: false
+      properties:
+        contentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        reviewerId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        approved: { type: boolean }
+        reason:
+          type: ['string', 'null']
+          maxLength: 500
+        revision: { type: integer, format: int64, minimum: 1 }
+        decidedAt: { type: string, format: date-time }
+  content.moderated:
+    eventType: content.moderated
+    eventVersion: 1
+    aggregateType: content
+    producer: content
+    category: NOTIFY
+    priority: NORMAL
+    consumedBy: [notification-store]
+    description: 管理动作（置顶/加精/折叠/隐藏/恢复）触达作者本人；事件载荷不带真实作者 ID，消费端按 contentId 回查。取消类动作（UNPIN/UNFEATURED/EXPAND）不产生本事件。
+    payload:
+      type: object
+      required: [contentId, moderation, revision, occurredAt]
+      additionalProperties: false
+      properties:
+        contentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        moderation: { type: string, enum: [PIN, FEATURED, COLLAPSE, HIDE, UNHIDE] }
+        reason:
+          type: ['string', 'null']
+          maxLength: 500
+        moderatorId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        revision: { type: integer, format: int64, minimum: 1 }
+        occurredAt: { type: string, format: date-time }

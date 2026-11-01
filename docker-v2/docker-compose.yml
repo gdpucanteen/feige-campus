@@ -475,6 +475,9 @@ services:
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?必须配置 JWT_REFRESH_SECRET}
       PHONE_HMAC_SECRET: ${PHONE_HMAC_SECRET:?必须配置 PHONE_HMAC_SECRET}
       SCHOOL_ENCRYPT_AES_KEY: ${SCHOOL_ENCRYPT_AES_KEY:?必须配置 SCHOOL_ENCRYPT_AES_KEY}
+      # 匿名 persona 派生密钥（V138）：留空 = 匿名发帖/评论显式拒绝（fail-closed，CAPABILITY_NOT_CONFIGURED），
+      # 非匿名发布不受影响；启用匿名功能需注入 ≥32 字节随机值。
+      ANON_PERSONA_SECRET: ${ANON_PERSONA_SECRET:-}
       # ---- 支付渠道与回调 ----
       # 键名权威 = application.yml 的 feige.v2.payment.wechat.*（V2MoneyConfiguration.V2WechatPayProperties）。
       # @ConfigurationProperties 默认忽略未知键 ⇒ 写错一个名字不报错，只静默拿到 null/false。

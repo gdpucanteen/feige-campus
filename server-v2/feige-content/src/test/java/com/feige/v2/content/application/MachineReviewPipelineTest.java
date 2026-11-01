@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility;
 import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.content.ContentFixtures;
 import com.feige.v2.content.domain.Content;
@@ -115,6 +116,8 @@ class MachineReviewPipelineTest {
         assertThat(record.review().reviewerId())
                 .isEqualTo(ContentApplicationService.MACHINE_REVIEW_SYSTEM_ACTOR);
         assertThat(record.reviewDueAt()).as("出审核态后人工 SLA 到期时刻被清空").isNull();
+        // 机审自动发布同样要触达作者（不是只有人工审核才发结论通知）
+        assertThat(world.events.eventTypes()).contains(EventKind.CONTENT_REVIEWED.eventType());
     }
 
     @Test
@@ -211,6 +214,8 @@ class MachineReviewPipelineTest {
         assertThat(applied.get().status()).isEqualTo(ContentStatus.PUBLISHED);
         assertThat(world.contents.findRecordById(contentId).orElseThrow().machineDecision())
                 .isEqualTo(MachineDecision.PASS);
+        // "已发布"结论只在真正公开的时点发一次，不在过审持有时提前发
+        assertThat(world.events.eventTypes()).contains(EventKind.CONTENT_REVIEWED.eventType());
     }
 
     @Test

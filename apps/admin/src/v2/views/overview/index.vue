@@ -107,7 +107,12 @@
 
     <!-- 核心指标：与数据看板同一服务端事实（GET /admin/stats/overview），换的是呈现 -->
     <section class="v2-overview__section">
-      <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.kpiTitleWindow', { window: windowLabel }) }}</h3>
+      <div class="v2-overview__section-head">
+        <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.kpiTitleWindow', { window: windowLabel }) }}</h3>
+        <el-button link type="primary" size="small" @click="metricDictVisible = true">
+          {{ t('admin.v2.overview.metricDictOpen') }}
+        </el-button>
+      </div>
       <div
         v-if="statsPhase === 'loading'"
         class="v2-overview__phase"
@@ -186,6 +191,15 @@
             :label="t('admin.v2.overview.colNewSession')"
             min-width="80"
           />
+          <el-table-column
+            prop="newUserCount"
+            :label="t('admin.v2.overview.colNewUser')"
+            min-width="80"
+          >
+            <template #default="{ row }">
+              {{ row.newUserCount === undefined ? t('admin.v2.common.notIssued') : row.newUserCount }}
+            </template>
+          </el-table-column>
           <el-table-column
             prop="orderCount"
             :label="t('admin.v2.overview.colOrders')"
@@ -310,6 +324,50 @@
       </p>
     </section>
 
+    <!-- M3 转化漏斗：四步是窗口内独立事实（不是 cohort），只展示步骤间转化率 -->
+    <section v-if="funnelSteps.length > 0" class="v2-overview__section">
+      <div class="v2-overview__section-head">
+        <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.funnelTitle') }}</h3>
+        <span class="v2-overview__note">{{ t('admin.v2.overview.funnelNote') }}</span>
+      </div>
+      <div class="v2-overview__funnel">
+        <div v-for="(step, index) in funnelSteps" :key="step.key" class="v2-overview__funnel-step">
+          <div class="v2-overview__funnel-head">
+            <span class="v2-overview__funnel-label">{{ step.label }}</span>
+            <strong class="v2-overview__funnel-count">{{ step.count }}</strong>
+          </div>
+          <div class="v2-overview__funnel-bar">
+            <span :style="{ width: `${step.width}%` }" />
+          </div>
+          <span v-if="index > 0" class="v2-overview__funnel-rate">
+            {{ t('admin.v2.overview.funnelRate', { rate: step.rate }) }}
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- M3 跑腿履约漏斗：与二手漏斗同一窗口口径，步骤间比率不冒充留存 -->
+    <section v-if="errandFunnelSteps.length > 0" class="v2-overview__section">
+      <div class="v2-overview__section-head">
+        <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.funnelErrandTitle') }}</h3>
+        <span class="v2-overview__note">{{ t('admin.v2.overview.funnelErrandNote') }}</span>
+      </div>
+      <div class="v2-overview__funnel">
+        <div v-for="(step, index) in errandFunnelSteps" :key="step.key" class="v2-overview__funnel-step">
+          <div class="v2-overview__funnel-head">
+            <span class="v2-overview__funnel-label">{{ step.label }}</span>
+            <strong class="v2-overview__funnel-count">{{ step.count }}</strong>
+          </div>
+          <div class="v2-overview__funnel-bar">
+            <span :style="{ width: `${step.width}%` }" />
+          </div>
+          <span v-if="index > 0" class="v2-overview__funnel-rate">
+            {{ t('admin.v2.overview.funnelRate', { rate: step.rate }) }}
+          </span>
+        </div>
+      </div>
+    </section>
+
     <!-- 待办与队列：列表契约只有游标分页、没有总数，所以展示的是"各队列最新条目"而不是编一个数字 -->
     <section class="v2-overview__section">
       <div class="v2-overview__section-head">
@@ -427,6 +485,17 @@
         </button>
       </div>
     </section>
+
+    <!-- 指标字典（M2-4）：每个 KPI 的定义/数据源/窗口口径集中说明，管理员据此判断能不能横向比较 -->
+    <el-drawer v-model="metricDictVisible" :title="t('admin.v2.overview.metricDictTitle')" size="620px">
+      <p class="v2-overview__note">{{ t('admin.v2.overview.metricDictIntro') }}</p>
+      <el-table :data="metricDictionary" size="small" border>
+        <el-table-column prop="label" :label="t('admin.v2.overview.metricDictColMetric')" width="120" />
+        <el-table-column prop="definition" :label="t('admin.v2.overview.metricDictColDefinition')" min-width="220" />
+        <el-table-column prop="source" :label="t('admin.v2.overview.metricDictColSource')" width="140" />
+        <el-table-column prop="window" :label="t('admin.v2.overview.metricDictColWindow')" width="110" />
+      </el-table>
+    </el-drawer>
   </div>
 </template>
 
@@ -578,6 +647,78 @@ const kpiCards = computed(() => {
   ]
 })
 
+/**
+ * 指标字典（M2-4）：与 JooqAdminReadGateway 的实现逐项对齐——定义、数据源、窗口。
+ * "当前登录账号"是快照口径（device_session.status=ACTIVE 的去重 account_id），不随窗口变化；
+ * 把它写成窗口指标会让管理员把"在登"误读成"窗口内活跃"，因此字典明确标注 SNAPSHOT。
+ */
+const metricDictVisible = ref(false)
+const metricDictionary = computed(() => [
+  {
+    key: 'activeUsers',
+    label: t('admin.v2.overview.kpiActiveUsers'),
+    definition: t('admin.v2.overview.metricDictActive'),
+    source: 'device_session',
+    window: t('admin.v2.overview.metricDictWindowSnapshot'),
+  },
+  {
+    key: 'newContent',
+    label: t('admin.v2.overview.kpiNewContent'),
+    definition: t('admin.v2.overview.metricDictNewContent'),
+    source: 'content.created_at',
+    window: t('admin.v2.overview.metricDictWindowRange'),
+  },
+  {
+    key: 'publishedContent',
+    label: t('admin.v2.overview.kpiPublishedContent'),
+    definition: t('admin.v2.overview.metricDictPublishedContent'),
+    source: 'content.state',
+    window: t('admin.v2.overview.metricDictWindowAll'),
+  },
+  {
+    key: 'newVerifications',
+    label: t('admin.v2.overview.kpiNewVerifications'),
+    definition: t('admin.v2.overview.metricDictNewVerification'),
+    source: 'student_verification.applied_at',
+    window: t('admin.v2.overview.metricDictWindowRange'),
+  },
+  {
+    key: 'orders',
+    label: t('admin.v2.overview.kpiOrders'),
+    definition: t('admin.v2.overview.metricDictOrders'),
+    source: 'secondhand_order / errand_order',
+    window: t('admin.v2.overview.metricDictWindowRange'),
+  },
+  {
+    key: 'gmv',
+    label: t('admin.v2.overview.kpiGmv'),
+    definition: t('admin.v2.overview.metricDictGmv'),
+    source: 'order.amount_minor',
+    window: t('admin.v2.overview.metricDictWindowRange'),
+  },
+  {
+    key: 'refund',
+    label: t('admin.v2.overview.kpiRefund'),
+    definition: t('admin.v2.overview.metricDictRefund'),
+    source: 'refund_order.state=SUCCEEDED',
+    window: t('admin.v2.overview.metricDictWindowRange'),
+  },
+  {
+    key: 'newUser',
+    label: t('admin.v2.overview.colNewUser'),
+    definition: t('admin.v2.overview.metricDictNewUser'),
+    source: 'account.created_at',
+    window: t('admin.v2.overview.metricDictWindowRange'),
+  },
+  {
+    key: 'newSession',
+    label: t('admin.v2.overview.colNewSession'),
+    definition: t('admin.v2.overview.metricDictNewSession'),
+    source: 'device_session.issued_at',
+    window: t('admin.v2.overview.metricDictWindowRange'),
+  },
+])
+
 function countText(value: number | undefined, absent: string): string {
   return value === undefined ? absent : String(value)
 }
@@ -719,6 +860,7 @@ const QUEUE_COUNT_DEFS: readonly {
   { key: 'pendingVerificationCount', label: t('admin.v2.overview.queuePendingVerification'), path: '/v2/verifications' },
   { key: 'pendingSecondhandReviewCount', label: t('admin.v2.overview.queueSecondhandReview'), path: '/v2/secondhand-review' },
   { key: 'openFeedbackCount', label: t('admin.v2.overview.queueOpenFeedback'), path: '/v2/feedback' },
+  { key: 'pendingApprovalCount', label: t('admin.v2.overview.queuePendingApproval'), path: '/v2/approvals' },
 ]
 
 const queueCountCards = computed<QueueCountCard[]>(() => {
@@ -735,6 +877,64 @@ const queueCountCards = computed<QueueCountCard[]>(() => {
   }))
 })
 
+interface FunnelStep {
+  key: string
+  label: string
+  count: number
+  width: number
+  rate: string
+}
+
+/**
+ * 二手转化漏斗：四步是窗口内独立事实，比率只表达"相邻两步的数量比"，
+ * 不是同一批商品的 cohort 留存（发布数本来就不等于下单数）。
+ * 宽度以第一步为 100%；第一步为 0 时全部 0 宽，数字仍然可见。
+ */
+function buildFunnelSteps<T extends Record<string, number>>(
+  source: T,
+  defs: ReadonlyArray<{ key: keyof T; label: string }>,
+): FunnelStep[] {
+  const base = Math.max(Number(source[defs[0].key]), 1)
+  return defs.map((def, index) => {
+    const count = Number(source[def.key] ?? 0)
+    const previous = index === 0 ? null : Number(source[defs[index - 1].key] ?? 0)
+    const rate = previous === null
+      ? ''
+      : previous === 0
+        ? '—'
+        : `${((count / previous) * 100).toFixed(1)}%`
+    return {
+      key: String(def.key),
+      label: def.label,
+      count,
+      width: Math.min(100, Math.round((count / base) * 100)),
+      rate,
+    }
+  })
+}
+
+const funnelSteps = computed<FunnelStep[]>(() => {
+  const funnel = overview.value?.funnel
+  if (!funnel) return []
+  return buildFunnelSteps(funnel, [
+    { key: 'listingCreatedCount', label: t('admin.v2.overview.funnelListing') },
+    { key: 'orderCreatedCount', label: t('admin.v2.overview.funnelOrder') },
+    { key: 'orderPaidCount', label: t('admin.v2.overview.funnelPaid') },
+    { key: 'orderCompletedCount', label: t('admin.v2.overview.funnelCompleted') },
+  ])
+})
+
+const errandFunnelSteps = computed<FunnelStep[]>(() => {
+  const funnel = overview.value?.funnel
+  if (!funnel) return []
+  return buildFunnelSteps(funnel, [
+    { key: 'errandOrderCreatedCount', label: t('admin.v2.overview.funnelErrandCreated') },
+    { key: 'errandOrderAcceptedCount', label: t('admin.v2.overview.funnelErrandAccepted') },
+    { key: 'errandOrderDeliveredCount', label: t('admin.v2.overview.funnelErrandDelivered') },
+    { key: 'errandOrderCompletedCount', label: t('admin.v2.overview.funnelErrandCompleted') },
+  ])
+})
+
 // ── 按天明细：series 按 UTC 自然日，窗口内没事实的日期由前端补 0 ──
 
 interface SeriesRow {
@@ -742,6 +942,7 @@ interface SeriesRow {
   newContentCount: number
   newVerificationCount: number
   newSessionCount: number
+  newUserCount: number | undefined
   orderCount: number
   gmvText: string
 }
@@ -766,6 +967,8 @@ const seriesRows = computed<SeriesRow[]>(() => {
     newContentCount: point.newContentCount,
     newVerificationCount: point.newVerificationCount,
     newSessionCount: point.newSessionCount,
+    // 旧服务端不下发这一格：保留 undefined（页面显示"未下发"），不拿会话数冒充新增用户
+    newUserCount: point.newUserCount,
     orderCount: point.orderCount,
     gmvText: formatMoneyMinor(point.gmvAmountMinor, currency),
   })
@@ -779,7 +982,8 @@ const seriesRows = computed<SeriesRow[]>(() => {
   return source.slice().reverse().map((day) => {
     const point = byDate.get(day)
     return toRow(point ?? {
-      date: day, newContentCount: 0, newVerificationCount: 0, newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0,
+      date: day, newContentCount: 0, newVerificationCount: 0, newSessionCount: 0, newUserCount: 0,
+      orderCount: 0, gmvAmountMinor: 0,
       // 补零日的币种与 totals 同源（缺格时按空串出，金额 0 无币种可声称，展示层仍走 totals）
       currency: currency ?? '',
     })
@@ -807,7 +1011,7 @@ const trendPoints = computed<AdminDailySeriesPoint[]>(() => {
     const key = new Date(Date.UTC(y, m - 1, d - i)).toISOString().slice(0, 10)
     filled.push(byDate.get(key) ?? {
       date: key, newContentCount: 0, newVerificationCount: 0,
-      newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0, currency,
+      newSessionCount: 0, newUserCount: 0, orderCount: 0, gmvAmountMinor: 0, currency,
     })
   }
   return filled
@@ -838,7 +1042,7 @@ const todayCards = computed<TodayCard[]>(() => {
   const prev = yesterdayPoint.value
   const stock = overview.value?.queues
   const curOrders = cur?.orderCount
-  const curSessions = cur?.newSessionCount
+  const curUsers = cur?.newUserCount
   const curGmv = cur?.gmvAmountMinor
   return [
     {
@@ -851,9 +1055,9 @@ const todayCards = computed<TodayCard[]>(() => {
     {
       key: 'newUsers',
       label: t('admin.v2.overview.todayNewUsers'),
-      value: curSessions === undefined ? t('admin.v2.common.notIssued') : String(curSessions),
-      absent: curSessions === undefined,
-      dod: dod(curSessions, prev?.newSessionCount),
+      value: curUsers === undefined ? t('admin.v2.common.notIssued') : String(curUsers),
+      absent: curUsers === undefined,
+      dod: dod(curUsers, prev?.newUserCount),
     },
     {
       key: 'gmv',
@@ -1183,6 +1387,7 @@ defineExpose({
   preset, customRange, statsWindow, windowLabel, queueCountCards, seriesRows,
   queues, reloadStats, reloadQueues, reloadAll, reviewPushStatus,
   todayCards, alertRows, trendPoints, todayDate, orderLine, userBars,
+  kpiCards, metricDictionary, metricDictVisible,
   QUEUE_LIMIT, REPORT_SAMPLE_LIMIT, SHORTCUTS,
 })
 
@@ -1421,6 +1626,45 @@ onBeforeUnmount(() => {
 .v2-overview__queue-count-value--absent {
   color: var(--feige-text-secondary);
   font-weight: 500;
+}
+
+/* M3 转化漏斗：步骤条 + 相邻步骤比率 */
+.v2-overview__funnel {
+  display: grid;
+  gap: 12px;
+}
+.v2-overview__funnel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.v2-overview__funnel-label {
+  font-size: 13px;
+  color: var(--feige-text-secondary);
+}
+.v2-overview__funnel-count {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.v2-overview__funnel-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  overflow: hidden;
+}
+.v2-overview__funnel-bar span {
+  display: block;
+  height: 100%;
+  background: var(--feige-primary);
+  border-radius: 4px;
+  transition: width 0.3s ease;
+}
+.v2-overview__funnel-rate {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--feige-text-secondary);
 }
 
 /* 内容待审核：首页第一眼要看到待审核是多少 */

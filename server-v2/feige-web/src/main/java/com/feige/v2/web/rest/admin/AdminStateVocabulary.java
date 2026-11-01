@@ -16,12 +16,15 @@ import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.domain.AccountStatus;
+import com.feige.v2.identity.domain.GrowthReward;
+import com.feige.v2.identity.domain.RewardRedemption;
 import com.feige.v2.identity.domain.VerificationType;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.platform.media.MediaObject;
 import com.feige.v2.platform.operation.Activity;
 import com.feige.v2.platform.operation.ActivitySignup;
 import com.feige.v2.platform.operation.Announcement;
+import com.feige.v2.platform.operation.ApprovalRequest;
 import com.feige.v2.platform.operation.FeedbackTicket;
 import com.feige.v2.platform.operation.PageModel;
 import com.feige.v2.platform.rating.CourseRating;
@@ -119,6 +122,35 @@ public final class AdminStateVocabulary {
     public static final List<String> RATING = List.of(CourseRating.PUBLISHED, CourseRating.HIDDEN,
             CourseRating.DELETED);
 
+    /** 出处：{@link ApprovalRequest.State}（V129 审批单状态机：申请→复核→执行，读取时惰性过期）。 */
+    public static final List<String> APPROVAL_STATE = names(ApprovalRequest.State.values());
+
+    /**
+     * 出处：审批动作目录（V129，{@code AdminAuditService.SensitiveAction} 中 requiresApproval=true 的订单族），
+     * 与契约 {@code AdminApprovalAction} 逐字同序。申请入口按同一目录收型，故库里不可能出现域外值；
+     * 域外值仍当场 500，防止未来有人直接把别的动作码写进审批行。
+     */
+    public static final List<String> APPROVAL_ACTION = List.of("FORCE_REFUND", "ESCROW_RELEASE",
+            "ORDER_FORCE_COMPLETE", "ORDER_FORCE_CANCEL", "ORDER_CLOSE", "ARBITRATION_RULE",
+            "ARBITRATION_EXECUTE");
+
+    /**
+     * 出处：审批目标的出参表名（V129）。与 {@code operation_audit.target_type}、
+     * {@code trade_order_move.aggregate_type} 以及订单路由的 {@code bizType} 同一口径；
+     * 申请入参的 {@code SECONDHAND_ORDER/ERRAND_ORDER} 在控制器折算成这里的真实表名。
+     */
+    public static final List<String> APPROVAL_TARGET_TYPE = List.of("secondhand_order", "errand_order");
+
+    /**
+     * 出处：{@link GrowthReward} 的上下架常量（V135 积分商城目录）。
+     * 顺序即管理端下拉顺序：在架在前（默认视图），下架是终态动作。
+     */
+    public static final List<String> REWARD_STATE = List.of(GrowthReward.ACTIVE, GrowthReward.CLOSED);
+
+    /** 出处：{@link RewardRedemption} 的状态机（V135）：待核销 → 已核销 / 已撤销。 */
+    public static final List<String> REWARD_REDEMPTION_STATE = List.of(RewardRedemption.REDEEMED,
+            RewardRedemption.FULFILLED, RewardRedemption.CANCELLED);
+
     /**
      * 出处：{@link Activity} 的公开状态常量（V94 起活动有了领域类与写入用例，值域改挂领域枚举——
      * 这正是 V7 当时留下的"一旦活动开始落库，这一条必须改成引用领域枚举"那句注解要求的事）。
@@ -128,9 +160,10 @@ public final class AdminStateVocabulary {
     public static final List<String> ACTIVITY = List.of(Activity.STATE_DRAFT, Activity.STATE_OPEN,
             Activity.STATE_FULL, Activity.STATE_CLOSED, Activity.STATE_CANCELLED, Activity.STATE_SETTLED);
 
-    /** 出处：{@link ActivitySignup} 的公开状态常量（V94）。CHECKED_IN 是终态，WAITLISTED 未占座。 */
+    /** 出处：{@link ActivitySignup} 的公开状态常量（V94；V132 补待支付/已失效）。 */
     public static final List<String> ACTIVITY_SIGNUP = List.of(ActivitySignup.SIGNED_UP,
-            ActivitySignup.WAITLISTED, ActivitySignup.CANCELLED, ActivitySignup.CHECKED_IN);
+            ActivitySignup.WAITLISTED, ActivitySignup.CANCELLED, ActivitySignup.CHECKED_IN,
+            ActivitySignup.PENDING_PAYMENT, ActivitySignup.EXPIRED);
 
     /**
      * 订单是两台状态机共用一列（{@code secondhand_order.order_state} ⋃ {@code errand_order.order_state}），
@@ -202,18 +235,23 @@ public final class AdminStateVocabulary {
     public static final List<String> COMMENT_STATE = names(CommentStatus.values());
 
     /** subjectType → 该 subject 的 state 取值域；没登记的 subject 不允许接受 state 参数。 */
-    private static final Map<String, List<String>> BY_SUBJECT = Map.of(
-            "content", CONTENT,
-            "announcement", ANNOUNCEMENT,
-            "page", PAGE,
-            "activity", ACTIVITY,
-            "rating", RATING,
-            "feedback", FEEDBACK,
-            "order", ORDER_STATE,
+    private static final Map<String, List<String>> BY_SUBJECT = Map.ofEntries(
+            Map.entry("content", CONTENT),
+            Map.entry("announcement", ANNOUNCEMENT),
+            Map.entry("page", PAGE),
+            Map.entry("activity", ACTIVITY),
+            Map.entry("rating", RATING),
+            Map.entry("feedback", FEEDBACK),
+            Map.entry("order", ORDER_STATE),
             // 二手商品审核队列（V43）：筛的是可筛选值域（无 DRAFT——草稿无入口，库里没有那一格）
-            "secondhand_listing", SECONDHAND_LISTING_FILTER,
+            Map.entry("secondhand_listing", SECONDHAND_LISTING_FILTER),
             // 骑手生命周期（契约 AdminRiderState = RiderProfile.State 逐字同序，无 NONE：列表只可能有档案行）
-            "riders", RIDER_STATE);
+            Map.entry("riders", RIDER_STATE),
+            // 审批单状态机（V129）：筛选侧与响应行共用 AdminApprovalState
+            Map.entry("approval", APPROVAL_STATE),
+            // 积分商城（V135）：目录上下架 + 兑换状态机，筛选侧与响应行共用同一枚枚举
+            Map.entry("reward", REWARD_STATE),
+            Map.entry("rewardRedemption", REWARD_REDEMPTION_STATE));
 
     private AdminStateVocabulary() {
     }
@@ -331,7 +369,8 @@ public final class AdminStateVocabulary {
      * 所以这五枚是"口径"而不是"事实"——登记在这里的效果是：域外的历史值不再发给页面（这一格可选，
      * 省略是契约允许的表达），而不是让一条自由文本把整个反馈队列打成 500。
      */
-    public static final List<String> FEEDBACK_CATEGORY = List.of("BUG", "SUGGESTION", "ABUSE", "PAYMENT", "OTHER");
+    public static final List<String> FEEDBACK_CATEGORY = List.of("BUG", "SUGGESTION", "ABUSE", "PAYMENT", "OTHER",
+            "APPEAL");
 
     /**
      * 出处：契约 {@code AuditLog.state} 四格。{@code FAILED} 今天写不出来（库里只有 APPLIED/DENIED
@@ -536,6 +575,13 @@ public final class AdminStateVocabulary {
             Map.entry("ActivitySignupItem.state", ACTIVITY_SIGNUP),
             Map.entry("Rating.state", RATING),
             Map.entry("Rating.targetType", RATING_TARGET_TYPE),
+            // V129 审批中心：状态机五格 + 动作码七格 + 目标真实表名两格（均必发）
+            Map.entry("AdminApproval.state", APPROVAL_STATE),
+            Map.entry("AdminApproval.action", APPROVAL_ACTION),
+            Map.entry("AdminApproval.targetType", APPROVAL_TARGET_TYPE),
+            // V135 积分商城：目录上下架格 + 兑换状态机三格（筛选侧与响应侧同一枚枚举）
+            Map.entry("AdminRewardEntry.state", REWARD_STATE),
+            Map.entry("AdminRewardRedemptionEntry.state", REWARD_REDEMPTION_STATE),
             Map.entry("AdminReport.status", REPORT_STATUS),
             Map.entry("AdminReport.targetType", REPORT_TARGET_TYPE),
             Map.entry("AdminReport.reason", REPORT_REASON),

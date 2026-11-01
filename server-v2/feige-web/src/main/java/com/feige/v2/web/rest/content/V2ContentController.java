@@ -21,6 +21,7 @@ import com.feige.v2.content.application.ContentPartyState;
 import com.feige.v2.content.application.ContentPollState;
 import com.feige.v2.content.application.OutletProjection;
 import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentRecord;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.ContentType;
@@ -150,6 +151,24 @@ public class V2ContentController {
     // ------------------------------------------------------------------ 详情
 
     /**
+     * 作者中心「我的帖子」（契约 {@code listMyContents}）：作者本人视角，含标题、正文摘要、
+     * 审核状态与驳回原因。归属只取签名账号；DELETED 软删终态不展示。
+     *
+     * <p>这是发布/驳回闭环的读出口：没有它，作者只能看到「发布成功」toast，却永远找不到
+     * 审核中/未通过的内容，更不知道驳回原因。
+     */
+    @GetMapping("/mine")
+    public MyContentPage listMyContents(@RequestParam(required = false) String cursor,
+                                        @RequestParam(defaultValue = "20") int limit,
+                                        HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        CursorPage<ContentRecord> page = contents.myContents(actor.tenantId(), actor.actorId(),
+                blankToNull(cursor), limit);
+        return new MyContentPage(page.items().stream().map(V2ContentController::myContentView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
      * 内容详情（契约 {@code GET /api/v2/contents/{id}}）。
      *
      * <p>命中访问策略时领域返回<b>占位视图</b>（{@code body.allowed()==false} + 占位文案 +
@@ -236,6 +255,17 @@ public class V2ContentController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteContent(@PathVariable String id, HttpServletRequest request) {
         contents.delete(commandContext(request), requireId(id));
+    }
+
+    /**
+     * 重新提交审核（契约 {@code submitMyContent}）：仅 DRAFT 可提交，状态机在领域内裁决。
+     * 成功后恒为 UNDER_REVIEW（审核不通过会回到 DRAFT，作者改完再走这里）。
+     */
+    @PostMapping("/{id}/submit")
+    public MyContentSubmitReceipt submitMyContent(@PathVariable String id, HttpServletRequest request) {
+        CommandContext ctx = commandContext(request);
+        ContentOperationResult result = contents.submitForReview(ctx, requireId(id));
+        return new MyContentSubmitReceipt(result.contentId().value(), "UNDER_REVIEW");
     }
 
     /**
@@ -335,12 +365,43 @@ public class V2ContentController {
      * {@code body}：契约对正文字段的口径就是"被策略拒绝时不下发正文，只下发 excerpt 占位"。
      * {@code title} 与正文同级脱敏——被拒时它同样不下发（契约里 title 是可选字段）。
      */
+    /** 作者中心单条投影：标题/摘要/驳回原因只对本人下发；DELETED 不投影。 */
+    private static MyContentView myContentView(ContentRecord record) {
+        var review = record.review();
+        String rejectReason = review != null && !review.approved() ? review.reason() : null;
+        return new MyContentView(record.id().value(), record.type().name(), record.status().name(),
+                record.title(), summaryOf(record.body()), rejectReason, record.createdAt(),
+                record.publishedAt(), record.revision(), record.status() == ContentStatus.DRAFT,
+                record.visibility().anonymous());
+    }
+
+    private static String summaryOf(String body) {
+        if (body == null) return "";
+        int max = 120;
+        if (body.codePointCount(0, body.length()) <= max) return body;
+        return body.substring(0, body.offsetByCodePoints(0, max)) + "…";
+    }
+
+    /** 契约 {@code MyContent}：作者中心列表项。 */
+    public record MyContentView(String id, String kind, String status, String title, String summary,
+                                String rejectReason, Instant createdAt, Instant publishedAt, long revision,
+                                boolean canResubmit, boolean anonymous) {
+    }
+
+    /** 契约 {@code MyContentListResponse}。 */
+    public record MyContentPage(List<MyContentView> items, String nextCursor, boolean hasMore) {
+    }
+
+    /** 契约 {@code MyContentSubmitReceipt}：提交成功后的状态（只可能是审核中）。 */
+    public record MyContentSubmitReceipt(String id, String state) {
+    }
+
     public record ContentView(String id, String kind, String state, String visibility, String boardId,
                               AuthorView author, String title, String body, String excerpt, List<String> mediaIds,
                               List<TopicView> topics, ContentPollView poll, ContentPartyView party,
                               String threadRootId,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
-                              Instant createdAt, Long hotScore) {
+                              Instant createdAt, Long hotScore, Boolean ownedByViewer) {
     }
 
     /** 契约 {@code TopicRef}：内容挂载话题的对外投影（话题系统 v1）。 */
@@ -397,7 +458,8 @@ public class V2ContentController {
      * {@code avatarUrl} / {@code anonymous} / {@code disabled} 不在 {@link AuthorPresentation} 里，
      * 一律省略——尤其不按"多半已认证"猜一个 {@code verification}。
      */
-    public record AuthorView(String authorId, String handle, boolean masked, String verification) {
+    public record AuthorView(String authorId, String handle, boolean masked, String verification,
+                             Boolean anonymous, String anonymousName, String anonymousAvatar) {
     }
 
     // ------------------------------------------------------------------ 映射（四条出口共用）
@@ -420,7 +482,8 @@ public class V2ContentController {
                 partyViewOf(detail.party(), true),
                 text(detail.threadRootId()),
                 text(detail.sourceContentId()), granted,
-                detail.policyVersion(), detail.revision(), detail.createdAt(), null);
+                detail.policyVersion(), detail.revision(), detail.createdAt(), null,
+                detail.ownedByViewer() ? Boolean.TRUE : null);
     }
 
     /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现；标题与 mediaIds 照常下发。 */
@@ -432,7 +495,7 @@ public class V2ContentController {
                 item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null,
                 partyViewOf(item.party(), false), null,
                 null, excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt(),
-                item.hotScore());
+                item.hotScore(), null);
     }
 
     /** 话题投影 → 契约形状：空列表省略字段（无话题内容不带空数组噪音）。 */
@@ -573,7 +636,10 @@ public class V2ContentController {
             return null;
         }
         return new AuthorView(author.exposedAuthorId().value(), author.handle(), author.masked(),
-                author.verification() == null ? null : author.verification().name());
+                author.verification() == null ? null : author.verification().name(),
+                author.anonymousAuthor() ? Boolean.TRUE : null,
+                author.persona() == null ? null : author.persona().alias(),
+                author.persona() == null ? null : author.persona().avatarKey());
     }
 
     private static List<String> mediaIdsOf(ContentDetailView detail) {

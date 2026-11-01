@@ -80,14 +80,23 @@ public final class NotificationApplicationService {
      */
     public record Issuance(PublicId recipientId, PublicId actorId, Notification.NotificationAction action,
                            Notification.NotificationTargetType targetType, PublicId targetId, PublicId contentId,
-                           long tenantId, String eventId, PublicId exposedActorId, String dedupeToken) {
+                           long tenantId, String eventId, PublicId exposedActorId, String dedupeToken,
+                           String actorAlias) {
 
         /** 历史口径（无消息维度）的便捷构造：dedupeToken=null，幂等键与既有事实完全同形。 */
         public Issuance(PublicId recipientId, PublicId actorId, Notification.NotificationAction action,
                         Notification.NotificationTargetType targetType, PublicId targetId, PublicId contentId,
                         long tenantId, String eventId, PublicId exposedActorId) {
             this(recipientId, actorId, action, targetType, targetId, contentId, tenantId, eventId, exposedActorId,
-                    null);
+                    null, null);
+        }
+
+        /** 带消息维度的历史口径便捷构造（DM 逐消息键）：actorAlias=null（昵称仅评论匿名链使用）。 */
+        public Issuance(PublicId recipientId, PublicId actorId, Notification.NotificationAction action,
+                        Notification.NotificationTargetType targetType, PublicId targetId, PublicId contentId,
+                        long tenantId, String eventId, PublicId exposedActorId, String dedupeToken) {
+            this(recipientId, actorId, action, targetType, targetId, contentId, tenantId, eventId, exposedActorId,
+                    dedupeToken, null);
         }
 
         public Issuance {
@@ -98,6 +107,9 @@ public final class NotificationApplicationService {
             Objects.requireNonNull(eventId, "eventId");
             if (action != Notification.NotificationAction.SYSTEM && actorId == null) {
                 throw ErrorCode.VALIDATION_FAILED.of("社交动作通知必须有操作者");
+            }
+            if (actorAlias != null && actorAlias.isBlank()) {
+                throw ErrorCode.VALIDATION_FAILED.of("通知操作者昵称不能为空白");
             }
         }
     }
@@ -163,7 +175,7 @@ public final class NotificationApplicationService {
         Notification candidate = Notification.of(PublicId.random(), issuance.eventId(), issuance.recipientId(),
                 issuance.actorId(), issuance.action(), issuance.targetType(), issuance.targetId(),
                 issuance.contentId(), issuance.tenantId(), issuance.exposedActorId(), time.now(),
-                issuance.dedupeToken());
+                issuance.dedupeToken(), issuance.actorAlias());
         return notifications.insertIfNew(candidate)
                 .map(inserted -> {
                     publishIssued(inserted);
@@ -349,8 +361,12 @@ public final class NotificationApplicationService {
      * 合一句会让标题与摘要重复展示同一段文本）。模板只使用动作词与公开别名。
      */
     private String templateOf(Notification notification) {
-        String actor = notification.exposedActorId() == null ? "系统" : "同学 "
-                + notification.exposedActorId().value().substring(0, 8);
+        // 匿名评论的标题昵称（D9，V139）：操作者确被脱敏且签发了 persona 昵称 → 用昵称
+        // （"秋天的木 评论了你发布的内容"，与评论区口径一致）；其余动作保持「同学 + 前 8 位」历史口径。
+        String actor = notification.exposedActorId() == null ? "系统"
+                : (notification.actorMasked() && notification.actorAlias() != null
+                        ? notification.actorAlias()
+                        : "同学 " + notification.exposedActorId().value().substring(0, 8));
         return switch (notification.action()) {
             case COMMENT -> actor + " 评论了你发布的内容";
             case REPLY -> actor + " 回复了你的评论";

@@ -1,11 +1,15 @@
 package com.feige.v2.infrastructure.db.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 
+import org.jooq.Field;
 import org.jooq.SQLDialect;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -141,6 +145,45 @@ class JooqStateMoveAuditTest {
         assertThat(bindings[SHIPPING_TO]).isEqualTo("SHIPPED");
         assertThat(bindings[TO_VERSION]).isEqualTo(3L);
         assertThat(bindings[TRACE_ID]).isEqualTo("trace-2");
+    }
+
+    @Test
+    @DisplayName("history：按租户+订单读时间线，moved_at/id 升序，整行映射回 StateMove（含缺轴 NULL）")
+    void historyReadsMovesInOrder() {
+        PublicId orderId = PublicId.random();
+        PublicId operator = PublicId.random();
+        Field<?>[] columns = {
+                field(name("aggregate_type"), String.class), field(name("aggregate_id"), byte[].class),
+                field(name("action"), String.class), field(name("order_state_from"), String.class),
+                field(name("order_state_to"), String.class), field(name("payment_state_from"), String.class),
+                field(name("payment_state_to"), String.class), field(name("shipping_state_from"), String.class),
+                field(name("shipping_state_to"), String.class), field(name("escrow_state_from"), String.class),
+                field(name("escrow_state_to"), String.class), field(name("settlement_state_from"), String.class),
+                field(name("settlement_state_to"), String.class), field(name("operator_id"), byte[].class),
+                field(name("operator_role"), String.class), field(name("reason"), String.class),
+                field(name("approval_ref"), String.class), field(name("moved_at"), LocalDateTime.class),
+                field(name("to_version"), Long.class), field(name("trace_id"), String.class)};
+        Object[] row = {"secondhand_order", UuidBytes.toBytes(orderId.uuid()), "secondhand.ship",
+                "PAID", "SHIPPED", "PAID", "PAID", "NOT_SHIPPED", "SHIPPED", "HELD", "HELD",
+                "NOT_SETTLED", "NOT_SETTLED", UuidBytes.toBytes(operator.uuid()), "STUDENT", "卖家发货",
+                null, LocalDateTime.ofInstant(T0, ZoneOffset.UTC), 3L, "trace-1"};
+        db.enqueueRows(columns, row);
+
+        List<StateMove> moves = audit.history(1001L, orderId);
+
+        assertThat(moves).hasSize(1);
+        StateMove move = moves.get(0);
+        assertThat(move.action()).isEqualTo("secondhand.ship");
+        assertThat(move.orderStateFrom()).isEqualTo("PAID");
+        assertThat(move.orderStateTo()).isEqualTo("SHIPPED");
+        assertThat(move.operatorId()).isEqualTo(operator);
+        assertThat(move.operatorRole()).isEqualTo(ActorRole.STUDENT);
+        assertThat(move.reason()).isEqualTo("卖家发货");
+        assertThat(move.toVersion()).isEqualTo(3L);
+        assertThat(move.traceId()).isEqualTo("trace-1");
+        String sql = db.last().normalised();
+        assertThat(sql).contains("`tenant_id` = ?").contains("`aggregate_id` = ?")
+                .contains("`moved_at`").contains("limit ?");
     }
 
     /** StateAxes 的最小测试实现（生产侧由 SecondhandOrder/ErrandOrder 实现）。 */

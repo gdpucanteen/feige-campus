@@ -51,10 +51,14 @@ cd server-v2
 mvn -B -ntp clean test
 mvn -B -ntp -Pintegration test
 mvn -B -ntp -Pci verify -DskipTests
+# 本地裸跑必须带 EVENTS_TRANSPORT=rabbit：缺省是 memory（投递即成功、无下家、重启即丢），
+# 事件驱动功能（通知/审核结论触达/积分）会全部静默失效且无报错（2026-11-01 实测）。
+# compose 拓扑由 docker-v2/.env 提供该变量，裸跑联调（连 compose 中间件）时按下例补齐。
+EVENTS_TRANSPORT=rabbit FEIGE_APP_PASSWORD=... REDIS_PASSWORD=... RABBITMQ_PASSWORD=... \
 mvn -B -ntp spring-boot:run -pl feige-bootstrap -am
 ```
 
-应用主类为 `com.feige.v2.bootstrap.FeigeV2Application`，开发 HTTP 端口默认 `8092`。集成测试需要可用 Docker daemon；构建返回 `BUILD SUCCESS` 仍须检查 Surefire 报告和 skipped 数。CI 中 `assert-surefire-ran.mjs` 的阈值是防止空跑的护栏，不会自动解除发布清单登记的跳过项。
+应用主类为 `com.feige.v2.bootstrap.FeigeV2Application`，开发 HTTP 端口默认 `8092`。集成测试需要可用 Docker daemon；构建返回 `BUILD SUCCESS` 仍须检查 Surefire 报告和 skipped 数。CI 中 `assert-surefire-ran.mjs` 的阈值是防止空跑的护栏，不会自动解除发布清单登记的跳过项。前端联调注意：`pnpm dev:admin` 经 turbo 会过滤 `V2_ADMIN_PROXY_TARGET` 等环境变量，需要覆盖代理目标时直接在 `apps/admin` 目录用 `pnpm dev` 启动（2026-11-01 实测）。
 
 ## V2 门禁
 

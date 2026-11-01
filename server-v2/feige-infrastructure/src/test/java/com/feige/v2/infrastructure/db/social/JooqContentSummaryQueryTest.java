@@ -99,6 +99,12 @@ class JooqContentSummaryQueryTest {
         public Optional<PublicId> ownerForNotification(PublicId contentId) {
             return Optional.empty();
         }
+
+        @Override
+        public Optional<com.feige.v2.social.port.ContentAccessQueryPort.ContentPersonaFact> personaFactOf(
+                PublicId contentId) {
+            return Optional.empty();
+        }
     }
 
     private void enqueueContent(boolean anonymous, byte[] body) {

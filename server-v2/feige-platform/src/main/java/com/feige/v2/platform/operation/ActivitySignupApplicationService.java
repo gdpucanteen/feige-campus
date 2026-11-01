@@ -1,12 +1,15 @@
 package com.feige.v2.platform.operation;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
@@ -38,6 +41,13 @@ public class ActivitySignupApplicationService {
     private static final int MAX_PAGE_SIZE = 100;
     private static final int PROMOTION_ATTEMPTS = 3;
 
+    /**
+     * 付费报名的锁座时长。与资金域 {@code MoneyPolicy} 的支付单有效期（缺省 30 分钟）对齐：
+     * 座位不能先于支付单释放，否则「支付单还活着、座位已被别人买走」会造出一笔必须退款的支付。
+     * 创建支付意图后，本值会被改写为支付单的真实 {@code expiresAt}。
+     */
+    public static final Duration PAYMENT_HOLD_TTL = Duration.ofMinutes(30);
+
     private final ActivityRepository activities;
     private final ActivitySignupRepository signups;
     private final OperationAuditGateway audit;
@@ -62,8 +72,34 @@ public class ActivitySignupApplicationService {
     public record SignupReceipt(ActivitySignup signup, Activity activity, boolean created) {
     }
 
-    /** 取消回执：{@code promoted} 非空表示这次取消把一位候补递补上了座。 */
-    public record CancelReceipt(ActivitySignup cancelled, Optional<ActivitySignup> promoted, Activity activity) {
+    /** 取消回执：{@code promoted} 非空表示这次取消把一位候补递补上了座；{@code refund} 非空=需原路退款。 */
+    public record CancelReceipt(ActivitySignup cancelled, Optional<ActivitySignup> promoted, Activity activity,
+                                Optional<RefundInstruction> refund) {
+    }
+
+    /**
+     * 已支付报名的退款指令：由交付层在**同一事务**内发起退款（先撤销权益、再承诺退钱）。
+     *
+     * <p>指令不携带金额：金额必须取自支付单本体的实付额（回调强校验 paidAmount == order.amount()），
+     * 不能由取消方声称——活动票价在支付后可被管理员调整，用"当前票价"当退款额，
+     * 调低=用户被少退，调高=退款受理按 REFUND_EXCEEDS_PAID 拒绝、整个取消事务回滚卡死用户。
+     */
+    public record RefundInstruction(PublicId paymentOrderId, PublicId requestedBy) {
+    }
+
+    /**
+     * 支付成功事件的通知事实。只携带已核验的支付上下文（金额/时刻），不信任事件负载里的业务声明。
+     */
+    public record PaymentSucceededNotice(long tenantId, PublicId signupId, PublicId paymentId, Money amount,
+                                         Instant paidAt, String traceId) {
+    }
+
+    /**
+     * 支付成功消费结论：{@code refundRequired = true} 表示这笔钱没有对应的有效锁座
+     * （报名已取消/已失效），必须原路退回；本次调用<b>不改写报名状态</b>。
+     */
+    public record PaymentConsumption(ActivitySignup signup, boolean refundRequired, PublicId payerAccountId,
+                                     Money paidAmount, String reason) {
     }
 
     // ------------------------------------------------------------------ 用户侧
@@ -83,8 +119,11 @@ public class ActivitySignupApplicationService {
             if (existing.isPresent() && existing.get().active()) {
                 // 报名是幂等的：目标状态就是"我报上了"。重复提交（弱网重试、手抖双击）
                 // 返回现状而不是 409——把重试判成冲突会让用户以为没报上，然后再点一次。
-                // 这里也是"取消后重新报名"与"重复提交"的分界线：CANCELLED 不算 active。
+                // 这里也是"取消后重新报名"与"重复提交"的分界线：CANCELLED/EXPIRED 不算 active。
                 return new SignupReceipt(existing.get(), activity, false);
+            }
+            if (activity.fee().isPositive()) {
+                return paidSignup(tenant, activity, existing, now);
             }
             ActivitySignup row = existing
                     .map(cancelled -> cancelled.revived(now))
@@ -106,6 +145,158 @@ public class ActivitySignupApplicationService {
         });
     }
 
+    /**
+     * 付费报名：先锁座、再交给交付层创建支付意图（同一外层事务）。
+     *
+     * <p>顺序是「占座 → 落 PENDING_PAYMENT 行」而不是免费路径的「落行 → 占座」：
+     * 付费报名没有候补，占不到座就必须整单拒绝；占用失败时没有任何行落库，
+     * 而占座成功后若落行失败（并发重复提交撞唯一键），外层事务回滚会把座位一并还回去。
+     */
+    private SignupReceipt paidSignup(ActiveTenant tenant, Activity activity, Optional<ActivitySignup> existing,
+                                     Instant now) {
+        require(signups.claimSeat(activity.id(), tenant.tenantId(), now), ErrorCode.CONFLICT,
+                "活动名额已满或不可报名（state=" + activity.state() + "）——付费活动不支持候补，请稍后再试");
+        Instant holdExpiresAt = now.plus(PAYMENT_HOLD_TTL);
+        ActivitySignup row = existing
+                .map(cancelled -> cancelled.reopenedForPayment(holdExpiresAt, now))
+                .orElseGet(() -> ActivitySignup.pendingPayment(PublicId.random(), tenant.tenantId(),
+                        activity.id(), tenant.actorId(), holdExpiresAt, now));
+        if (existing.isPresent()) {
+            require(signups.updateState(row, existing.get().version()), ErrorCode.CONFLICT,
+                    "报名状态已被并发修改，请重试（座位已由事务回滚释放）");
+        } else {
+            require(signups.insert(row), ErrorCode.CONFLICT, "已报名，请勿重复提交");
+        }
+        return new SignupReceipt(row, activities.findById(activity.id()).orElse(activity), true);
+    }
+
+    /**
+     * 绑定支付意图：把锁座截止改写成支付单的过期时刻。
+     *
+     * <p>幂等：同一张支付单重复绑定返回现状；换一张支付单则 409——一笔报名只能被一笔支付喂饱。
+     */
+    public ActivitySignup attachPayment(ActiveTenant tenant, PublicId signupId, PublicId paymentOrderId,
+                                        Instant holdExpiresAt) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(signupId, "signupId");
+        Objects.requireNonNull(paymentOrderId, "paymentOrderId");
+        Instant now = time.now();
+        return unitOfWork.inTransaction(() -> {
+            ActivitySignup row = signups.findById(signupId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("报名记录不存在: " + signupId));
+            tenant.requireSameTenant(row.tenantId());
+            require(row.accountId().equals(tenant.actorId()), ErrorCode.ACCESS_DENIED,
+                    "只能为自己的报名创建支付意图");
+            if (paymentOrderId.equals(row.paymentOrderId())) {
+                return row;
+            }
+            require(row.paymentOrderId() == null, ErrorCode.CONFLICT,
+                    "该报名已绑定支付单 " + row.paymentOrderId() + "，不能换单");
+            require(ActivitySignup.PENDING_PAYMENT.equals(row.state()), ErrorCode.CONFLICT,
+                    "当前报名状态为 " + row.state() + "，不能创建支付意图");
+            ActivitySignup attached = row.paymentAttached(paymentOrderId, holdExpiresAt, now);
+            require(signups.updateState(attached, row.version()), ErrorCode.CONFLICT,
+                    "报名状态已被并发修改，请重试");
+            return attached;
+        });
+    }
+
+    /**
+     * 支付成功事件消费（V132）：PENDING_PAYMENT → SIGNED_UP。
+     *
+     * <p>座位在报名时就已锁住，这里只确认交易事实，不再抢座。若报名已取消/已失效
+     * （用户在支付回调前取消、或锁座超时被清扫），<b>不改写报名状态</b>，返回
+     * {@code refundRequired=true} 由交付层在同一事务里发起原路退款——钱不能停在平台账上。
+     *
+     * <p>幂等：同一支付单重复投递返回已确认的现状；报名绑定了另一张支付单则 409（事实冲突）。
+     */
+    public PaymentConsumption consumePaymentSucceeded(PaymentSucceededNotice notice) {
+        Objects.requireNonNull(notice, "notice");
+        Instant now = time.now();
+        return unitOfWork.inTransaction(() -> {
+            ActivitySignup row = signups.findById(notice.signupId())
+                    .orElseThrow(() -> ErrorCode.VALIDATION_FAILED.of(
+                            "支付成功事件指向不存在的报名: " + notice.signupId()));
+            if (row.tenantId() != notice.tenantId()) {
+                throw ErrorCode.TENANT_MISMATCH.of("支付事件租户与报名不一致");
+            }
+            if (row.paidAt() != null && notice.paymentId().equals(row.paymentOrderId())) {
+                return new PaymentConsumption(row, false, row.accountId(), notice.amount(), "REPLAY");
+            }
+            if (!ActivitySignup.PENDING_PAYMENT.equals(row.state())) {
+                return new PaymentConsumption(row, true, row.accountId(), notice.amount(),
+                        "报名状态为 " + row.state() + "，支付无对应锁座，需原路退款");
+            }
+            if (row.paymentOrderId() != null && !row.paymentOrderId().equals(notice.paymentId())) {
+                throw ErrorCode.CONFLICT.of("报名 " + row.id().value() + " 已绑定支付单 "
+                        + row.paymentOrderId().value() + "，事件携带 " + notice.paymentId().value());
+            }
+            Activity activity = activities.findById(row.activityId())
+                    .orElseThrow(() -> ErrorCode.VALIDATION_FAILED.of(
+                            "报名 " + row.id().value() + " 指向不存在的活动"));
+            if (!activity.fee().equals(notice.amount())) {
+                throw ErrorCode.CONFLICT.of("支付金额 " + notice.amount() + " 与活动票价 "
+                        + activity.fee() + " 不一致");
+            }
+            ActivitySignup confirmed = row.confirmed(notice.paymentId(),
+                    notice.paidAt() == null ? now : notice.paidAt(), now);
+            if (!signups.updateState(confirmed, row.version())) {
+                ActivitySignup latest = signups.findById(row.id())
+                        .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("报名记录不存在: " + row.id()));
+                if (latest.paidAt() != null && notice.paymentId().equals(latest.paymentOrderId())) {
+                    return new PaymentConsumption(latest, false, latest.accountId(), notice.amount(), "REPLAY");
+                }
+                throw ErrorCode.CONFLICT.of("报名状态已被并发修改，请重试");
+            }
+            return new PaymentConsumption(confirmed, false, confirmed.accountId(), notice.amount(), "CONFIRMED");
+        });
+    }
+
+    /**
+     * 锁座超时清扫：PENDING_PAYMENT 且 {@code hold_expires_at <= now} → EXPIRED + 释放座位。
+     *
+     * <p>逐行事务：CAS 置状态、释放座位、给免费活动的候补递补必须在同一事务里完成；
+     * 任意一步失败只回滚这一行，下一轮再试。付费活动不存在候补队列（满员直接拒绝报名）。
+     *
+     * @return 本次真正收敛的行数
+     */
+    public int expirePendingPayments(int limit) {
+        int batch = Math.max(1, Math.min(limit, 500));
+        Instant now = time.now();
+        List<ActivitySignup> candidates = signups.findExpiredHolds(now, batch);
+        int expired = 0;
+        for (ActivitySignup candidate : candidates) {
+            Boolean changed = unitOfWork.inTransaction(() -> expireOne(candidate.id(), now));
+            if (Boolean.TRUE.equals(changed)) {
+                expired++;
+            }
+        }
+        return expired;
+    }
+
+    private boolean expireOne(PublicId signupId, Instant now) {
+        ActivitySignup current = signups.findById(signupId).orElse(null);
+        if (current == null || !ActivitySignup.PENDING_PAYMENT.equals(current.state())) {
+            return false;
+        }
+        if (current.holdExpiresAt() != null && current.holdExpiresAt().isAfter(now)) {
+            return false;
+        }
+        ActivitySignup expired = current.expiredHold(now);
+        if (!signups.updateState(expired, current.version())) {
+            return false;
+        }
+        if (current.occupiesSeat()) {
+            signups.releaseSeat(current.activityId(), current.tenantId());
+        }
+        Activity activity = activities.findById(current.activityId()).orElse(null);
+        if (activity != null && !activity.fee().isPositive()) {
+            promoteNext(activity, current.tenantId(), now);
+        }
+        return true;
+    }
+
+
     /** 取消报名；若释放了座位且有候补，按报名先后自动递补一位。 */
     public CancelReceipt cancel(ActiveTenant tenant, PublicId activityId) {
         Objects.requireNonNull(tenant, "tenant");
@@ -124,12 +315,18 @@ public class ActivitySignupApplicationService {
                 throw ErrorCode.CONFLICT.of("已签到的报名不能取消（已到场）");
             }
             boolean released = row.occupiesSeat() && signups.releaseSeat(activityId, tenant.tenantId());
+            // 退款指令不带金额：交付层按支付单实付额发起退款（票价支付后可调，"当前票价"不可作退款依据），
+            // 理由见 RefundInstruction 注释。
+            Optional<RefundInstruction> refund = row.paidAt() != null && row.paymentOrderId() != null
+                    ? Optional.of(new RefundInstruction(row.paymentOrderId(), row.accountId()))
+                    : Optional.empty();
             ActivitySignup cancelled = row.cancelled(now);
             require(signups.updateState(cancelled, row.version()), ErrorCode.CONFLICT,
                     "报名状态已被并发修改，请重试");
-            Optional<ActivitySignup> promoted = released ? promoteNext(activityId, tenant.tenantId(), now)
+            Optional<ActivitySignup> promoted = released ? promoteNext(activity, tenant.tenantId(), now)
                     : Optional.empty();
-            return new CancelReceipt(cancelled, promoted, activities.findById(activityId).orElse(activity));
+            return new CancelReceipt(cancelled, promoted, activities.findById(activityId).orElse(activity),
+                    refund);
         });
     }
 
@@ -140,16 +337,20 @@ public class ActivitySignupApplicationService {
      * 不能让"某位候补恰好同时取消"把用户的取消请求打回 409。座位已经释放，
      * 下一次取消/清扫还会再尝试——宁可晚一位递补，也不能让取消本身失败。
      */
-    private Optional<ActivitySignup> promoteNext(PublicId activityId, long tenantId, Instant now) {
+    private Optional<ActivitySignup> promoteNext(Activity activity, long tenantId, Instant now) {
+        // 付费活动不存在候补：满员时报名在入口就被拒绝，不能让一位未付款的候补坐进座位
+        if (activity.fee().isPositive()) {
+            return Optional.empty();
+        }
         for (int attempt = 0; attempt < PROMOTION_ATTEMPTS; attempt++) {
-            Optional<ActivitySignup> next = signups.nextWaitlisted(activityId);
+            Optional<ActivitySignup> next = signups.nextWaitlisted(activity.id());
             if (next.isEmpty()) {
                 return Optional.empty();
             }
             ActivitySignup candidate = next.get();
             // 座位刚由本事务释放，activity 行锁持有到提交，因此这里的占座不会被别人抢走；
             // 仍可能失败的唯一成因是"报名已截止"——那种情况下本来就不该递补
-            if (!signups.claimSeat(activityId, tenantId, now)) {
+            if (!signups.claimSeat(activity.id(), tenantId, now)) {
                 return Optional.empty();
             }
             ActivitySignup seated = candidate.promoted(now);
@@ -159,7 +360,7 @@ public class ActivitySignupApplicationService {
             // 该候补行被并发改过（多半是他自己同时取消了）：先把刚占的座还回去，再重读队首重试。
             // 不还座就直接重试会让 signed_up_count 随每次 CAS 失败永久 +1：活动越用越"满"、
             // 真实座位丢失；占座数越过容量后 Activity 构造期不变量直接抛错——读活动变成 500。
-            if (!signups.releaseSeat(activityId, tenantId)) {
+            if (!signups.releaseSeat(activity.id(), tenantId)) {
                 // 还座失败说明活动行已不可还（例如被并发关停）：宁可本轮不递补，也不留假占座。
                 return Optional.empty();
             }
@@ -215,6 +416,12 @@ public class ActivitySignupApplicationService {
             }
             if (ActivitySignup.CANCELLED.equals(row.state())) {
                 throw ErrorCode.CONFLICT.of("该报名已取消，不能签到");
+            }
+            if (ActivitySignup.PENDING_PAYMENT.equals(row.state())) {
+                throw ErrorCode.CONFLICT.of("该报名尚未支付，支付确认后才能签到");
+            }
+            if (ActivitySignup.EXPIRED.equals(row.state())) {
+                throw ErrorCode.CONFLICT.of("该报名锁座已失效（超时未支付），不能签到");
             }
             ActivitySignup checkedIn = row.checkedIn(now);
             require(signups.updateState(checkedIn, row.version()), ErrorCode.CONFLICT,

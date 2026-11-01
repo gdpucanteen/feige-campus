@@ -43,6 +43,7 @@
     <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view class="v2-epub__notice">
       <text class="v2-epub__hint">{{ t('mini.errandPublish.introHint') }}</text>
+      <text v-if="campusName" class="v2-epub__hint">{{ t('mini.errandPublish.currentCampus') }}{{ campusName }}</text>
     </view>
 
     <view class="v2-epub__panel">
@@ -139,7 +140,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
-import { createErrandOrder, getErrandQuote } from '../../services/api/trade'
+import { createErrandOrder, getErrandCampus, getErrandQuote } from '../../services/api/trade'
 import type { AddressBookEntry, ErrandOrder } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useFontScale } from '../../shared/theme'
@@ -212,10 +213,11 @@ const DISTANCE_OPTIONS = [
 ] as const
 
 /**
- * campusId 是领域必填的归属标识（UUIDv7），当前尚无校区实体/接口：
- * 用学校级固定标识占位（区域闸对未配置区域的校园放行），校区实体落地后换成真实来源/选择器。
+ * 校区不再由客户端硬编码（M2-2）：campusId 由服务端按租户派生并经
+ * `GET /api/v2/errand/campus` 下发，发单请求省略该字段。本页只读取校区名做展示，
+ * 拉取失败就不显示，不编造校区。
  */
-const CAMPUS_ID = '01900000-0000-7000-8000-000000000001'
+const campusName = ref('')
 
 const pickUpPoint = ref('')
 const deliverToPoint = ref('')
@@ -380,6 +382,14 @@ onMounted(() => {
   issuedAtMs.value = Date.now()
   restoreDraft()
   void refreshSuggestedFee()
+  // 校区名是展示事实：拉不到就不显示，发单本身仍由服务端解析 campusId。
+  void getErrandCampus()
+    .then((campus) => {
+      campusName.value = campus.name ?? ''
+    })
+    .catch(() => {
+      campusName.value = ''
+    })
 })
 
 // ---------- 时间与金额的展示口径 ----------
@@ -461,7 +471,6 @@ async function submit(): Promise<void> {
   let created = false
   try {
     const body = {
-      campusId: CAMPUS_ID,
       pickUpPoint: pickUpPoint.value.trim(),
       deliverToPoint: deliverToPoint.value.trim(),
       // validate() 已确保必选：非空断言与契约词表类型对齐

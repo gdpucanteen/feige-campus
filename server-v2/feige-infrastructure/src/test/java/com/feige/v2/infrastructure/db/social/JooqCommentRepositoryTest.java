@@ -42,6 +42,8 @@ class JooqCommentRepositoryTest {
     private static final Field<byte[]> BODY = field(name("body_ciphertext"), byte[].class);
     private static final Field<Boolean> ANONYMOUS = field(name("anonymous"), Boolean.class);
     private static final Field<byte[]> PSEUDONYM = field(name("author_pseudonym_id"), byte[].class);
+    private static final Field<String> ANON_ALIAS = field(name("anon_alias"), String.class);
+    private static final Field<String> ANON_AVATAR_KEY = field(name("anon_avatar_key"), String.class);
     private static final Field<String> VERIFICATION = field(name("author_verification"), String.class);
     private static final Field<String> STATE = field(name("state"), String.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
@@ -54,7 +56,7 @@ class JooqCommentRepositoryTest {
             field(name("author_verification_school_id"), Long.class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, CONTENT_ID, PARENT_ID, ROOT_ID, AUTHOR_ID, BODY, ANONYMOUS,
-            PSEUDONYM, VERIFICATION, STATE, CREATED_AT, DELETED_AT, VERSION, REPLY_COUNT};
+            PSEUDONYM, ANON_ALIAS, ANON_AVATAR_KEY, VERIFICATION, STATE, CREATED_AT, DELETED_AT, VERSION, REPLY_COUNT};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
@@ -90,8 +92,10 @@ class JooqCommentRepositoryTest {
         assertThat(bindings[10]).isEqualTo("PUBLISHED");
         assertThat(bindings[11]).isEqualTo(UTC_T0);
         assertThat(bindings[13]).isEqualTo(1L);
-        assertThat(bindings[14]).as("继承内容行的 policy_version").isEqualTo(9L);
-        assertThat(bindings[15]).as("继承内容行的认证学校").isEqualTo(7301L);
+        assertThat(bindings[14]).as("非匿名评论 persona 两列为 NULL").isNull();
+        assertThat(bindings[15]).as("非匿名评论 persona 两列为 NULL").isNull();
+        assertThat(bindings[16]).as("继承内容行的 policy_version").isEqualTo(9L);
+        assertThat(bindings[17]).as("继承内容行的认证学校").isEqualTo(7301L);
         assertThat((byte[]) bindings[6]).as("正文必须以密文落库")
                 .isNotEqualTo(comment.persistedBodyForStorage().getBytes(StandardCharsets.UTF_8));
     }
@@ -165,7 +169,7 @@ class JooqCommentRepositoryTest {
         byte[] body = CIPHER.encrypt("映射正文", JooqCommentRepository.bodyAad(commentId));
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(commentId.uuid()), 7301L,
                 UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
-                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, "VERIFIED", "HIDDEN",
+                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, null, null, "VERIFIED", "HIDDEN",
                 UTC_T0, null, 4L, 7});
 
         Comment restored = repository.findById(commentId).orElseThrow();
@@ -184,7 +188,7 @@ class JooqCommentRepositoryTest {
         byte[] body = CIPHER.encrypt("正文", JooqCommentRepository.bodyAad(commentId));
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(commentId.uuid()), 1L,
                 UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
-                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, "VERIFIED", "MYSTERY",
+                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, null, null, "VERIFIED", "MYSTERY",
                 UTC_T0, null, 1L, 0});
 
         assertThatExceptionOfType(V2Exception.class)
@@ -275,7 +279,7 @@ class JooqCommentRepositoryTest {
         byte[] body = CIPHER.encrypt("正文", JooqCommentRepository.bodyAad(commentId));
         return new Object[] {UuidBytes.toBytes(commentId.uuid()), 7301L,
                 UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
-                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, "VERIFIED", "PUBLISHED",
+                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, null, null, "VERIFIED", "PUBLISHED",
                 UTC_T0, null, 1L, replyCount};
     }
 

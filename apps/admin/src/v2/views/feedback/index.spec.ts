@@ -18,6 +18,7 @@ type FeedbackRow = Schemas['Feedback']
 const mockAdminApi = {
   listFeedback: vi.fn(),
   replyFeedback: vi.fn(),
+  getFeedbackDetail: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -56,9 +57,27 @@ beforeEach(() => {
   mockAdminApi.listFeedback.mockResolvedValue(pageBody([row()]))
   // 受理后落在行上的真状态是 HANDLING（feedback_ticket.state 没有 IN_PROGRESS 那一格）
   mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'HANDLING' }))
+  mockAdminApi.getFeedbackDetail.mockResolvedValue(row({ content: '支付页白屏', reply: '已修复，请更新到最新版本' }))
 })
 
 describe('反馈工单页（V2）', () => {
+  it('查看详情：按 id 取正文与已有回复；失败如实显示，不把空正文当事实', async () => {
+    const wrapper = await mountPage()
+    await wrapper.vm.openDetail(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+    expect(mockAdminApi.getFeedbackDetail).toHaveBeenCalledWith(ID)
+    expect(wrapper.vm.detailRow.content).toBe('支付页白屏')
+    expect(wrapper.vm.detailRow.reply).toBe('已修复，请更新到最新版本')
+    expect(wrapper.vm.detailError).toBe('')
+
+    mockAdminApi.getFeedbackDetail.mockRejectedValueOnce(new Error('boom'))
+    await wrapper.vm.openDetail(row())
+    await flushPromises()
+    expect(wrapper.vm.detailError).not.toBe('')
+    expect(wrapper.vm.detailRow).toBeNull()
+    wrapper.unmount()
+  })
+
   it('首屏带契约 state 参数；服务端已参与查询，页面不再声明本地筛选', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listFeedback).toHaveBeenCalledWith({ state: undefined, limit: 20 })

@@ -48,7 +48,11 @@ public enum TradeOrderState {
             case RESERVED -> target == PAID || target == SHIPPED || target == CANCELLED || target == CLOSED;
             case PAID -> target == SHIPPED || target == CANCELLED;
             case SHIPPED -> target == COMPLETED || target == CANCELLED;
-            case COMPLETED, CANCELLED, CLOSED -> false;
+            // 退款被卖家拒绝或买家主动撤销：CANCELLED 是"退款申请挂起"的暂态，申请被否定后
+            // 交易回到"已付款待发货"。除 SecondhandOrder#rejectRefund / #withdrawRefund 外，
+            // 没有任何迁移会从终态复活——取消/关闭入口仍以 terminal() 拒绝第二次终止。
+            case CANCELLED -> target == PAID;
+            case COMPLETED, CLOSED -> false;
         };
     }
 

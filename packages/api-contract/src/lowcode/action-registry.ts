@@ -3,7 +3,7 @@
  *
  * 权威约束在 page-schema-v3 的 ACTION_TYPES/ACTION_RULES：本文件描述"每种动作如何填表"，
  * 字段集合、必填集、白名单由 tests/action-registry.spec.ts 与校验器钉住同步，两侧不得分叉。
- * config.params 为进阶字段（literal 参数映射），统一走 JSON 编辑，不计入 fields。
+ * config.params 为进阶字段（literal/item/route 参数映射），统一走 JSON 编辑，不计入 fields。
  */
 import type { ActionRule } from './page-schema-v3'
 
@@ -114,7 +114,7 @@ export const LOWCODE_ACTION_TYPES: readonly LowcodeActionTypeManifest[] = [
       { key: 'nativeActionKey', label: '注册动作 key', type: 'string', required: true, description: '形如 trade:secondhand:order-create' },
     ],
     defaultConfig: { nativeActionKey: '' },
-    supportsParams: false,
+    supportsParams: true,
   },
   {
     actionType: 'form-submit',

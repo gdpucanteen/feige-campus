@@ -1150,7 +1150,12 @@ public final class V2PlatformTestFakes {
 
         @Override
         public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, Instant now) {
-            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0);
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public AdminReadGateway.FunnelStats funnel(TenantScoped scope, Instant from, Instant to) {
+            return new AdminReadGateway.FunnelStats(0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         @Override

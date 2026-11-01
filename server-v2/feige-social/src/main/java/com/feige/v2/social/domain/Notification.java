@@ -19,23 +19,29 @@ import com.feige.v2.kernel.id.PublicId;
  * <p>通知<b>不存正文</b>：{@code templateArgs} 只允许出现动作词与公开别名，
  * 正文在展示时按收件人权限重新解析（见 {@code NotificationApplicationService#renderBody}）。
  */
-public record Notification(
-        PublicId notificationId,
-        String eventId,
-        String scopedIdempotencyKey,
-        PublicId recipientId,
-        PublicId actorId,
-        NotificationAction action,
-        NotificationTargetType targetType,
-        PublicId targetId,
-        PublicId contentId,
-        long tenantId,
-        Instant createdAt,
-        Instant readAt,
-        PublicId exposedActorId,
-        boolean read,
-        /** 消息维度去重令牌（论坛 P1-3）：DM 传消息 ID；其余动作为 null（键与历史口径完全一致）。 */
-        String dedupeToken) {
+    public record Notification(
+            PublicId notificationId,
+            String eventId,
+            String scopedIdempotencyKey,
+            PublicId recipientId,
+            PublicId actorId,
+            NotificationAction action,
+            NotificationTargetType targetType,
+            PublicId targetId,
+            PublicId contentId,
+            long tenantId,
+            Instant createdAt,
+            Instant readAt,
+            PublicId exposedActorId,
+            boolean read,
+            /** 消息维度去重令牌（论坛 P1-3）：DM 传消息 ID；其余动作为 null（键与历史口径完全一致）。 */
+            String dedupeToken,
+            /**
+             * 匿名操作者展示昵称（D9，V139）：评论链对匿名评论传入 persona 昵称，标题渲染
+             * 「{昵称} 评论了你…」替代「同学 xxxxxxxx」；仅当操作者确被脱敏（exposedActorId
+             * ≠ actorId）且本字段非空时采用，其余动作恒 null（历史口径不变）。
+             */
+            String actorAlias) {
 
     public enum NotificationAction {
         COMMENT, REPLY, LIKE, COLLECT, REPOST, FOLLOW, REPORT, MENTION, DIRECT_MESSAGE, SYSTEM
@@ -98,14 +104,35 @@ public record Notification(
                                   NotificationAction action, NotificationTargetType targetType, PublicId targetId,
                                   PublicId contentId, long tenantId, PublicId exposedActorId, Instant createdAt,
                                   String dedupeToken) {
+        return of(notificationId, eventId, recipientId, actorId, action, targetType, targetId, contentId,
+                tenantId, exposedActorId, createdAt, dedupeToken, null);
+    }
+
+    /**
+     * 带匿名操作者昵称的工厂（D9，V139）：仅评论链对匿名评论传 {@code actorAlias}，
+     * 其余动作传 null（历史口径不变）。幂等键与昵称无关——同一事实换昵称不产生第二条通知。
+     */
+    public static Notification of(PublicId notificationId, String eventId, PublicId recipientId, PublicId actorId,
+                                  NotificationAction action, NotificationTargetType targetType, PublicId targetId,
+                                  PublicId contentId, long tenantId, PublicId exposedActorId, Instant createdAt,
+                                  String dedupeToken, String actorAlias) {
         return new Notification(notificationId, eventId, scopeOf(recipientId, actorId, action, targetId, dedupeToken),
                 recipientId, actorId, action, targetType, targetId, contentId, tenantId, createdAt, null,
-                exposedActorId, false, dedupeToken);
+                exposedActorId, false, dedupeToken, actorAlias);
+    }
+
+    /**
+     * 操作者是否以脱敏身份出场（exposedActorId ≠ 真实 actorId，即匿名操作）：
+     * 标题渲染只在脱敏且携带昵称时用 {@code actorAlias}。
+     */
+    public boolean actorMasked() {
+        return exposedActorId != null && !exposedActorId.equals(actorId);
     }
 
     public Notification markRead(Instant now) {
         return read ? this : new Notification(notificationId, eventId, scopedIdempotencyKey, recipientId, actorId,
-                action, targetType, targetId, contentId, tenantId, createdAt, now, exposedActorId, true, dedupeToken);
+                action, targetType, targetId, contentId, tenantId, createdAt, now, exposedActorId, true, dedupeToken,
+                actorAlias);
     }
 
     /** 涉及正文展示的动作：展示前必须按收件人重新过一次内容访问判定。 */

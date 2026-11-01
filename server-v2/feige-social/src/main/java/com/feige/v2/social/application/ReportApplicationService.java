@@ -168,6 +168,27 @@ public final class ReportApplicationService {
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
 
+    /**
+     * 举报人结果列表（M2 残余：举报结果页）：只返回本人提交的举报，含待处理/已折叠/成立/驳回
+     * 与人工裁决理由。租户与账号全部取自服务端上下文，不接受查询参数指定他人。
+     */
+    public CursorPage<MyReportView> myReports(SocialCommandContext ctx, String cursor, int limit) {
+        CursorPage<Report> page = reports.pageByReporter(ctx.tenantId(), ctx.actorId(), cursor,
+                settings.get().clamp(limit, QUEUE_PAGE_CEILING));
+        List<MyReportView> views = page.items().stream()
+                .map(report -> new MyReportView(report.reportId(), report.targetId(), report.targetType(),
+                        report.reason(), report.detail(), report.status(), report.createdAt(),
+                        report.decidedAt(), report.decisionReason()))
+                .toList();
+        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+    }
+
+    /** 举报人结果行：不暴露裁决人账号（举报人只需要结果与理由）。 */
+    public record MyReportView(PublicId reportId, PublicId targetId, ReactionTargetType targetType,
+                               Report.Reason reason, String detail, Report.Status status,
+                               java.time.Instant createdAt, java.time.Instant decidedAt, String decisionReason) {
+    }
+
     private Report decideInTx(SocialCommandContext ctx, PublicId reportId, Report.Status outcome, String reason) {
         Report report = reports.findById(reportId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("举报不存在"));

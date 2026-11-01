@@ -105,7 +105,7 @@ class V2AdminActivitySignupControllerTest {
     }
 
     private static ActivitySignup row(String state, Instant checkedInAt) {
-        return new ActivitySignup(SIGNUP, V2AdminEndpointHarness.TENANT_A, ACTIVITY, ACCOUNT, state, checkedInAt,
-                T0, T0, 1L);
+        return new ActivitySignup(SIGNUP, V2AdminEndpointHarness.TENANT_A, ACTIVITY, ACCOUNT, state, null, null,
+                null, checkedInAt, T0, T0, 1L);
     }
 }

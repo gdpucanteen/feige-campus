@@ -101,6 +101,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 |---|---|---|
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | 令牌签发 | ≥32 字节且需**足够熵**（V1 审计指出只校验长度；V2 要求生成用 `openssl rand -base64 48`） |
 | `PHONE_HMAC_SECRET` | 手机号 HMAC 索引 | 轮换必须双版本并存，否则 `phone_hmac_index` 全量失效（恢复演练会校验可定位性） |
+| `ANON_PERSONA_SECRET`（后端读 `feige.v2.security.anon.persona-secret`） | 匿名 persona 昵称/头像派生种子（HMAC-SHA256，V138） | ≥32 字节；**缺省（空）= fail-closed**：匿名发帖/评论在写路径显式 `CAPABILITY_NOT_CONFIGURED`(503) 拒绝，非匿名发布不受影响。配置但弱于 32 字节在启动期即失败（`V2ContentConfiguration#wireAnonymousPersonaSecret`）。轮换只影响"重派生"身份（存量读兜底/未固化行），已写入 `anon_alias/anon_avatar_key` 列的固化 persona 不随轮换变化 |
 | ~~`RSA_PRIVATE_KEY`~~ | — | **不存在这条控制**（2026-10-13 清理，登记 X-14）：V2 全仓没有任何消费方（唯一 RSA 用途是微信商户私钥 `WECHAT_MERCHANT_PRIVATE_KEY_PEM`）。V1 的"敏感字段传输解密"未迁入；真落地时随实现加回，别再填这个占位值 |
 | `SCHOOL_ENCRYPT_AES_KEY` | 学校配置等字段加密 | AES-256 |
 

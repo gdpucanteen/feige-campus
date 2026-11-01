@@ -11,13 +11,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+import { resetPaymentFlowCache } from '../../payments/payment-flow'
 
-const { taro, trade } = vi.hoisted(() => ({
+const { taro, trade, money } = vi.hoisted(() => ({
   taro: {
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
     navigateTo: vi.fn(),
     showToast: vi.fn(),
+    showModal: vi.fn(),
+    requestPayment: vi.fn(),
   },
   trade: {
     getMembership: vi.fn(),
@@ -26,10 +29,14 @@ const { taro, trade } = vi.hoisted(() => ({
     getExpiryPreview: vi.fn(),
     purchaseMembership: vi.fn(),
   },
+  money: {
+    getPayment: vi.fn(),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/trade', () => trade)
+vi.mock('../../services/api/money', () => money)
 
 function plan(planCode: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return { planCode, enabled: true, priceAmountMinor: 3900, currency: 'CNY', bonusQuota: 10, durationDays: 30, ...overrides }
@@ -88,6 +95,8 @@ function happyPaths(): void {
 }
 
 beforeEach(() => {
+  resetPaymentFlowCache()
+  taro.showModal.mockResolvedValue({ confirm: true })
   happyPaths()
 })
 
@@ -289,7 +298,7 @@ describe('购买：只创建支付意图，成功不等于已开通', () => {
   it('下单带上选中的 planCode，文案给单号与状态并重新拉取会员视图', async () => {
     trade.purchaseMembership.mockResolvedValue({
       id: 'pay-9', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 9900, currency: 'CNY',
-      channel: 'WECHAT_PAY', status: 'AUTHORIZED', createdAt: '2026-10-11T00:00:00Z',
+      channel: 'WALLET', status: 'AUTHORIZED', createdAt: '2026-10-11T00:00:00Z',
     })
     const wrapper = await mountPage()
 
@@ -304,10 +313,32 @@ describe('购买：只创建支付意图，成功不等于已开通', () => {
     expect(trade.getMembership).toHaveBeenCalledTimes(2)
   })
 
+  it('首响无收银台参数：轮询到 AUTHORIZED 后调起 requestPayment', async () => {
+    trade.purchaseMembership.mockResolvedValue({
+      id: 'pay-10', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 3900, currency: 'CNY',
+      channel: 'WECHAT', status: 'PAYING', createdAt: '2026-10-11T00:00:00Z',
+    })
+    money.getPayment.mockResolvedValue({
+      id: 'pay-10', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 3900, currency: 'CNY',
+      channel: 'WECHAT', status: 'PAYING', createdAt: '2026-10-11T00:00:00Z',
+      gatewayParams: { timeStamp: '1758000000', nonceStr: 'n', package: 'prepay_id=p', signType: 'RSA', paySign: 's' },
+    })
+    taro.requestPayment.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-mv__primary').trigger('tap')
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    await flushPromises()
+    expect(money.getPayment).toHaveBeenCalledWith('pay-10', { skipCache: true })
+    expect(taro.requestPayment).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('支付已调起完成')
+    wrapper.unmount()
+  })
+
   it('响应没有 status 时按 PAYING 口径写，不编一个"成功"状态', async () => {
     trade.purchaseMembership.mockResolvedValue({
       id: 'pay-8', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 3900, currency: 'CNY',
-      channel: 'WECHAT_PAY', createdAt: '2026-10-11T00:00:00Z',
+      channel: 'WALLET', createdAt: '2026-10-11T00:00:00Z',
     })
     const wrapper = await mountPage()
 
@@ -334,7 +365,7 @@ describe('购买：只创建支付意图，成功不等于已开通', () => {
 
     release({
       id: 'pay-7', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 3900, currency: 'CNY',
-      channel: 'WECHAT_PAY', status: 'PAYING', createdAt: '2026-10-11T00:00:00Z',
+      channel: 'WALLET', status: 'PAYING', createdAt: '2026-10-11T00:00:00Z',
     })
     await flushPromises()
 
@@ -352,12 +383,13 @@ describe('购买：只创建支付意图，成功不等于已开通', () => {
 
     const first = vm.purchase()
     const second = vm.purchase()
+    await flushPromises()
 
     expect(trade.purchaseMembership).toHaveBeenCalledTimes(1)
 
     release({
       id: 'pay-6', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 3900, currency: 'CNY',
-      channel: 'WECHAT_PAY', status: 'PAYING', createdAt: '2026-10-11T00:00:00Z',
+      channel: 'WALLET', status: 'PAYING', createdAt: '2026-10-11T00:00:00Z',
     })
     await Promise.all([first, second])
 

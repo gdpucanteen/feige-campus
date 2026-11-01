@@ -27,6 +27,24 @@
         </view>
       </view>
 
+      <!-- 每日任务入口（V134）：进度与领取在独立页，避免把签到卡挤变形 -->
+      <view class="feige-card v2-growth__card v2-growth__tasks-entry" @tap="openTasks">
+        <view class="v2-growth__tasks-row">
+          <text class="v2-growth__sub-title">{{ t('mini.growth.tasksTitle') }}</text>
+          <text class="v2-growth__tasks-link">{{ t('mini.growth.tasksCta') }}</text>
+        </view>
+        <text class="v2-growth__tasks-hint">{{ t('mini.growth.tasksHint') }}</text>
+      </view>
+
+      <!-- 积分商城入口（V135）：目录与核销凭证都在独立页，签到卡不背这个复杂度 -->
+      <view class="feige-card v2-growth__card v2-growth__tasks-entry" @tap="openRewards">
+        <view class="v2-growth__tasks-row">
+          <text class="v2-growth__sub-title">{{ t('mini.growth.rewardsTitle') }}</text>
+          <text class="v2-growth__tasks-link">{{ t('mini.growth.rewardsCta') }}</text>
+        </view>
+        <text class="v2-growth__tasks-hint">{{ t('mini.growth.rewardsHint') }}</text>
+      </view>
+
       <!-- 签到 + 好评率双列 -->
       <view class="v2-growth__duo">
         <view class="feige-card v2-growth__card">
@@ -101,11 +119,11 @@ const signing = ref(false)
 const signedToday = ref(false)
 const signedStreak = ref(0)
 
-const progressPercent = computed(() => {
-  if (!points.value || points.value.pointsToNext <= 0) return 100
-  // 粗粒度进度：仅用于展示，阈值表在服务端。
-  return 35
-})
+/**
+ * 等级进度：服务端按等级门槛算好 0~100 的百分比（满级 100），页面不再硬编码假进度。
+ * 旧响应缺该格时退回 0 而不是画一个看起来有进展的假条。
+ */
+const progressPercent = computed(() => points.value?.levelProgressPercent ?? 0)
 
 /** 有评价（totalCount>0）才展示百分比；无评价一律"暂无评价"，不把 0% 当事实。 */
 const hasRating = computed(() => (rating.value?.totalCount ?? 0) > 0)
@@ -129,6 +147,13 @@ const REASON_LABELS: Record<string, string> = {
   ERRAND_COMPLETE: 'mini.growth.reason.ERRAND_COMPLETE',
   SECONDHAND_DEAL: 'mini.growth.reason.SECONDHAND_DEAL',
   SIGN_IN: 'mini.growth.reason.SIGN_IN',
+  INVITE_INVITER: 'mini.growth.reason.INVITE_INVITER',
+  INVITE_INVITEE: 'mini.growth.reason.INVITE_INVITEE',
+  // V134/V136 的额外分：分值由任务与档位定义给出，reason 是这两条流水的唯一口径
+  TASK_REWARD: 'mini.growth.reason.TASK_REWARD',
+  INVITE_TIER_BONUS: 'mini.growth.reason.INVITE_TIER_BONUS',
+  REDEEM: 'mini.growth.reason.REDEEM',
+  REDEEM_REFUND: 'mini.growth.reason.REDEEM_REFUND',
   ADMIN_ADJUST: 'mini.growth.reason.ADMIN_ADJUST',
 }
 
@@ -139,6 +164,14 @@ function reasonLabel(reason: string): string {
 function formatTime(iso?: string): string {
   if (!iso) return ''
   return iso.slice(0, 10)
+}
+
+function openTasks(): void {
+  void Taro.navigateTo({ url: '/v2/pages/tasks/index' })
+}
+
+function openRewards(): void {
+  void Taro.navigateTo({ url: '/v2/pages/rewards/index' })
 }
 
 async function loadLog(reset = true): Promise<void> {
@@ -217,6 +250,10 @@ load()
   &__progress-fill { height: 100%; background: var(--feige-cta); }
   &__progress-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__duo { display: flex; gap: 20rpx; }
+  &__tasks-entry { gap: 8rpx; }
+  &__tasks-row { display: flex; align-items: baseline; justify-content: space-between; }
+  &__tasks-link { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+  &__tasks-hint { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
   &__duo > * { flex: 1; }
   &__sub-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__streak { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }

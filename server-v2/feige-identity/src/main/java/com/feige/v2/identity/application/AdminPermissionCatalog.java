@@ -147,7 +147,18 @@ public final class AdminPermissionCatalog {
             new Option("media.review", "媒体审核台（待审队列与决策）")));
 
     public static final Group GROUP_SERVICE = new Group("service", "客服与反馈", List.of(
-            new Option("feedback.manage", "反馈工单")));
+            new Option("feedback.manage", "反馈工单"),
+            // 平台客服联系方式（V137）：微信客服二维码（媒体对象）+ 客服公告，GLOBAL 单行——
+            // 改一条影响全部学校的 C 端引导面，单列一枚键，不搭 feedback.manage 的车。
+            new Option("contact.manage", "平台客服联系方式（微信客服二维码/公告）")));
+
+    /**
+     * 增长与积分（V135 起）：积分商城目录与兑换核销分两枚键——
+     * 能配"多少分换什么"的人不一定是在柜台发货的人，核销/撤销单独可指派给门店同学。
+     */
+    public static final Group GROUP_GROWTH = new Group("growth", "增长与积分", List.of(
+            new Option("growth.rewards", "积分商城目录（新建/改价/上下架）"),
+            new Option("growth.redemptions", "积分兑换核销与撤销")));
 
     public static final Group GROUP_AI = new Group("ai", "AI 能力", List.of(
             new Option("ai.use", "AI 助手")));
@@ -161,7 +172,7 @@ public final class AdminPermissionCatalog {
     /** 固定目录（顺序稳定）。 */
     private static final List<Group> CATALOG = List.of(
             GROUP_OVERVIEW, GROUP_FORUM, GROUP_ERRAND, GROUP_SECONDHAND, GROUP_TRADE,
-            GROUP_USERS, GROUP_MINIAPP, GROUP_MEDIA, GROUP_SERVICE, GROUP_AI, GROUP_MONITOR,
+            GROUP_USERS, GROUP_MINIAPP, GROUP_MEDIA, GROUP_SERVICE, GROUP_GROWTH, GROUP_AI, GROUP_MONITOR,
             GROUP_SECURITY, GROUP_SETTINGS);
 
     /** 全部权限键 → 目录项（判"键在不在目录里"的唯一依据）。 */

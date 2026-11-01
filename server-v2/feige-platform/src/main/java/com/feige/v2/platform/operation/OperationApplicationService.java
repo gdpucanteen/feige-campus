@@ -97,6 +97,27 @@ public final class OperationApplicationService {
         return published;
     }
 
+    /** 管理端公告详情：正文按需解密（列表不携带正文），供编辑弹窗回填。 */
+    public Announcement announcementOf(ActiveTenant tenant, PublicId id) {
+        requireAdmin(tenant, "查看公告详情");
+        return loadAnnouncement(tenant, id);
+    }
+
+    /** 编辑草稿/已撤回公告；已发布/已过期必须撤回后再编辑（领域状态机守卫）。 */
+    public Announcement updateAnnouncement(ActiveTenant tenant, PublicId id, String title, String body) {
+        requireAdmin(tenant, "编辑公告");
+        require(title != null && !title.isBlank(), ErrorCode.VALIDATION_FAILED, "公告标题缺失");
+        require(body != null && !body.isBlank(), ErrorCode.VALIDATION_FAILED, "公告正文缺失");
+        Announcement current = loadAnnouncement(tenant, id);
+        Announcement edited = current.edited(title.trim(), body.trim());
+        if (!announcements.update(edited, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("公告并发变更，请重读");
+        }
+        audit(AdminAuditService.SensitiveAction.ANNOUNCEMENT_EDIT, "announcement", tenant, edited.id(),
+                current.state(), edited.state(), null);
+        return edited;
+    }
+
     public Announcement withdrawAnnouncement(ActiveTenant tenant, PublicId id) {
         requireAdmin(tenant, "撤回公告");
         Announcement current = loadAnnouncement(tenant, id);
@@ -247,6 +268,18 @@ public final class OperationApplicationService {
         requireAdmin(tenant, "查看反馈队列");
         requirePaging(limit);
         CursorPage<FeedbackTicket> page = feedback.listByState(tenant.tenantId(), state, cursor, limit);
+        return new CursorPage<>(page.items().stream().map(FeedbackTicket::redacted).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 用户侧「我的反馈」：归属只取签名账号，租户参数不参与查询；列表视图抹掉联系方式，
+     * 但保留 reply/repliedAt——这是管理员回复要回显给用户的事实。
+     */
+    public CursorPage<FeedbackTicket> listMyFeedback(ActiveTenant tenant, PublicId cursor, int limit) {
+        Objects.requireNonNull(tenant, "tenant");
+        requirePaging(limit);
+        CursorPage<FeedbackTicket> page = feedback.listMine(tenant.actorId(), cursor, limit);
         return new CursorPage<>(page.items().stream().map(FeedbackTicket::redacted).toList(),
                 page.nextCursor(), page.hasMore());
     }

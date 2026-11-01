@@ -71,6 +71,8 @@ public final class ForumSettingRegistry {
     public static final String CONTENT_POSTING_ENABLED = "content.postingEnabled";
     /** 评论开关：0=关闭评论/回复发表（区别于机审/冷却）。 */
     public static final String SOCIAL_COMMENTING_ENABLED = "social.commentingEnabled";
+    /** 匿名发布开关（匿名功能 V138）：0=拒绝匿名发帖/匿名评论（写路径在落库前如实拒绝；存量匿名内容展示不受影响）。 */
+    public static final String CONTENT_ANONYMOUS_POSTING_ENABLED = "content.anonymousPostingEnabled";
     /** 私信/IM 总开关：0=关闭会话发起与消息发送。 */
     public static final String SOCIAL_DM_ENABLED = "social.dmEnabled";
     /** 签到/积分开关：0=关闭每日签到（growth.signIn 命令路径如实拒绝）。 */
@@ -131,6 +133,8 @@ public final class ForumSettingRegistry {
                     "发帖开关（1=允许发布，默认；0=关闭发帖，发布/转发如实拒绝）"),
             new Entry(SOCIAL_COMMENTING_ENABLED, "int", 1, 0, 1, false,
                     "评论开关（1=允许评论/回复，默认；0=关闭评论，区别于机审与冷却）"),
+            new Entry(CONTENT_ANONYMOUS_POSTING_ENABLED, "int", 1, 0, 1, false,
+                    "匿名发布开关（1=允许匿名发帖/匿名评论，默认；0=拒绝新匿名写入，存量展示不受影响）"),
             new Entry(SOCIAL_DM_ENABLED, "int", 1, 0, 1, false,
                     "私信/IM 开关（1=允许发起会话与发送消息，默认；0=关闭私信）"),
             new Entry(REWARD_CHECKIN_ENABLED, "int", 1, 0, 1, false,

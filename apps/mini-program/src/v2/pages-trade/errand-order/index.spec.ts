@@ -10,8 +10,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+import { resetPaymentFlowCache } from '../../payments/payment-flow'
 
-const { taro, trade, mediaApi } = vi.hoisted(() => ({
+const { taro, trade, mediaApi, money } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -25,10 +26,13 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     getLocation: vi.fn(),
     setClipboardData: vi.fn(),
     makePhoneCall: vi.fn(),
+    requestPayment: vi.fn(),
     useDidShow: vi.fn(),
     useDidHide: vi.fn(),
     useUnload: vi.fn(),
     useShareAppMessage: vi.fn(),
+    usePullDownRefresh: vi.fn(),
+    stopPullDownRefresh: vi.fn(),
   },
   trade: {
     TRADE_PATHS: {
@@ -61,11 +65,16 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
   mediaApi: {
     uploadMediaFile: vi.fn(),
   },
+  money: {
+    getPayment: vi.fn(),
+  },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: taro.useDidShow, useDidHide: taro.useDidHide, useUnload: taro.useUnload, useShareAppMessage: taro.useShareAppMessage }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: taro.useDidShow, useDidHide: taro.useDidHide, useUnload: taro.useUnload, useShareAppMessage: taro.useShareAppMessage, usePullDownRefresh: taro.usePullDownRefresh }))
 vi.mock('../../services/api/trade', () => trade)
+vi.mock('../../services/api/money', () => money)
 vi.mock('../../services/api/media', () => mediaApi)
+beforeEach(() => { resetPaymentFlowCache() })
 
 function apiError(code: string, message: string, httpStatus = 409, details: Record<string, unknown> = {}): V2ApiError {
   return new V2ApiError({
@@ -487,6 +496,40 @@ describe('v2 跑腿订单页 · 骑手接单（V4 定位同意）', () => {
     return { wrapper, vm }
   }
 
+  it('详情轮询：20 秒静默回读一次订单，停止后不再请求', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'eo-detail' } } })
+    trade.getErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-detail', state: 'ACCEPTED' }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      startDetailPolling: () => void
+      stopDetailPolling: () => void
+    }
+    const before = trade.getErrandOrder.mock.calls.length
+    vi.useFakeTimers()
+    vm.startDetailPolling()
+    await vi.advanceTimersByTimeAsync(20_000)
+    await flushPromises()
+    expect(trade.getErrandOrder.mock.calls.length).toBeGreaterThan(before)
+    vm.stopDetailPolling()
+    const afterStop = trade.getErrandOrder.mock.calls.length
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(trade.getErrandOrder.mock.calls.length).toBe(afterStop)
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+
+  it('接单前二次确认：取消弹窗既不请求定位也不发接单请求', async () => {
+    taro.showModal.mockResolvedValue({ confirm: false })
+    const { wrapper, vm } = await mountRiderWithPaidOrder()
+    await vm.handleAccept(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(taro.getLocation).not.toHaveBeenCalled()
+    expect(trade.acceptErrandOrder).not.toHaveBeenCalled()
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+
   it('定位授权被拒 → 不发接单请求，卡片显示失败文案', async () => {
     taro.getLocation.mockRejectedValue(new Error('getLocation:fail auth deny'))
     const { wrapper, vm } = await mountRiderWithPaidOrder()
@@ -622,6 +665,21 @@ describe('v2 跑腿订单页 · 接单广场', () => {
 
     vm.goRiderOnboarding()
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/rider-onboarding/index' })
+    wrapper.unmount()
+  })
+
+  it('广场/接单卡显示骑手预计到手（服务端 riderEarningAmountMinor），不只看悬赏毛额', async () => {
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.listOpenErrandOrders.mockResolvedValue(page([
+      errandOrder({ id: 'eo-net', rewardAmountMinor: 500, riderEarningAmountMinor: 485 }),
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await vm.switchTab('OPEN')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('预计到手')
+    expect(wrapper.text()).toContain('4.85')
     wrapper.unmount()
   })
 
@@ -1190,7 +1248,7 @@ describe('v2 跑腿订单页 · 履约证据墙（V4 二批 /evidence）', () =>
 
   it('按 stage 分组渲染（取货/送达）：ACCEPTED 显"已合格"+时间，REJECTED 显拒绝原因', async () => {
     const { wrapper, vm } = await mountWallWith([
-      evidenceItem({ evidenceId: 'ev-p1', stage: 'PICKUP', mediaId: 'md-p1', status: 'ACCEPTED' }),
+      evidenceItem({ evidenceId: 'ev-p1', stage: 'PICKUP', mediaId: 'md-p1', status: 'ACCEPTED', url: 'https://evidence.example/ev-p1.jpg' }),
       evidenceItem({ evidenceId: 'ev-d1', stage: 'DELIVERY', mediaId: 'md-d1', status: 'ACCEPTED', capturedAt: '2026-09-19T09:00:00Z' }),
       evidenceItem({ evidenceId: 'ev-d2', stage: 'DELIVERY', mediaId: 'md-d2', status: 'REJECTED', rejectReason: '照片模糊，无法辨认包裹', capturedAt: undefined }),
     ])
@@ -1210,9 +1268,11 @@ describe('v2 跑腿订单页 · 履约证据墙（V4 二批 /evidence）', () =>
     expect(text).toContain('送达证据')
     expect(text).toContain('已合格')
     expect(text).toContain('已驳回：照片模糊，无法辨认包裹')
-    // mediaId 只作为凭证编号展示；照片本体端点未上线，不伪造图片
+    // 签名 URL 到场才渲染照片；无 URL 的条目仍只展示凭证编号，不伪造图片
     expect(text).toContain('凭证 md-d1')
-    expect(text).toContain('照片明细暂不支持在线查看')
+    const thumbs = wrapper.findAll('.v2-errand__evidence-thumb')
+    expect(thumbs).toHaveLength(1)
+    expect(thumbs[0]!.attributes('src')).toBe('https://evidence.example/ev-p1.jpg')
     wrapper.unmount()
   })
 
@@ -1456,11 +1516,27 @@ describe('v2 跑腿订单页 · 发布者去支付（UNPAID 支付意图）', ()
 
   it('发起支付成功：payErrandOrder 调用后刷新订单并给正向反馈', async () => {
     const { wrapper, vm } = await mountWithUnpaid()
-    trade.payErrandOrder.mockResolvedValue({ id: 'po-1', status: 'PAYING' })
+    trade.payErrandOrder.mockResolvedValue({ id: 'po-1', status: 'PAYING', channel: 'WALLET' })
     trade.getErrandOrder.mockResolvedValue({ ...unpaidOrder(), state: 'UNPAID' })
     await vm.handlePay(vm.publisherOrders[0] ?? {})
     expect(trade.payErrandOrder).toHaveBeenCalledWith('eo-pay-1')
     expect(vm.actionOk).toBe(true)
+    expect(trade.getErrandOrder).toHaveBeenCalledWith('eo-pay-1')
+    wrapper.unmount()
+  })
+
+  it('首响无收银台参数：轮询到 AUTHORIZED 后调起 requestPayment', async () => {
+    const { wrapper, vm } = await mountWithUnpaid()
+    trade.payErrandOrder.mockResolvedValue({ id: 'po-1', status: 'PAYING', channel: 'WECHAT' })
+    money.getPayment.mockResolvedValue({
+      id: 'po-1', status: 'PAYING', channel: 'WECHAT',
+      gatewayParams: { timeStamp: '1758000000', nonceStr: 'n', package: 'prepay_id=p', signType: 'RSA', paySign: 's' },
+    })
+    taro.requestPayment.mockResolvedValue(undefined)
+    trade.getErrandOrder.mockResolvedValue({ ...unpaidOrder(), state: 'UNPAID' })
+    await vm.handlePay(vm.publisherOrders[0] ?? {})
+    expect(money.getPayment).toHaveBeenCalledWith('po-1', { skipCache: true })
+    expect(taro.requestPayment).toHaveBeenCalled()
     expect(trade.getErrandOrder).toHaveBeenCalledWith('eo-pay-1')
     wrapper.unmount()
   })

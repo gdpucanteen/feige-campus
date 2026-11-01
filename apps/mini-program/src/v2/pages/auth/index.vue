@@ -230,6 +230,11 @@
           @tap="handleRegister"
         >{{ registering ? t('mini.tpl.signing-up') : t('mini.tpl.register') }}</button>
         <text v-if="errorText" class="v2-auth__error">{{ errorText }}</text>
+        <text
+          v-if="loginErrorCode === 'ACCOUNT_DISABLED'"
+          class="v2-auth__campus-retry feige-press"
+          @tap="goAppeal"
+        >{{ t('mini.auth.appealEntry') }}</text>
         <text v-if="registerFeedback" :class="registerOk ? 'v2-auth__ok' : 'v2-auth__error'">{{ registerFeedback }}</text>
       </view>
     </view>
@@ -322,6 +327,8 @@ import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { wechatSession, getCaptcha, type AuthCaptchaIssue } from '../../services/api/identity'
 import { listPublicCampuses, type CampusPublicItem } from '../../services/api/campus'
+// 邀请自动绑定（V137）：登录/注册成功后兑换深链带来的邀请码（先到先得）。
+import { redeemInviteCode } from '../../services/api/growth'
 import { V2ApiError, apiClient, createTaroTokenStore, type AuthTokens } from '../../services/api/client'
 // R-15 第三刀：登录成功/登出后同步 session store（token 仍只写既有 storage 封装）。
 import { useSessionStore } from '../../stores/session'
@@ -356,6 +363,70 @@ const tokenStore = createTaroTokenStore()
 const sessionStore = useSessionStore()
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
+/** 上次失败的错误码：仅用于 ACCOUNT_DISABLED 时亮出公开申诉入口，不做别的分支。 */
+const loginErrorCode = ref('')
+
+function noteLoginError(cause: unknown): void {
+  loginErrorCode.value = cause instanceof V2ApiError ? cause.code : ''
+}
+
+// ── 邀请自动绑定（V137，先到先得）──────────────────────────────────────────────
+// 深链（H5 海报二维码 → /#/v2/pages/auth/index?invite=CODE）与 weapp 分享卡片
+// （path = /v2/pages/auth/index?invite=CODE）两条链路都在本页落地。
+// 时序：onMounted 读路由参数 invite → 落 storage（v2_pending_invite_code）→
+// 登录/注册成功后取出兑换 → 用后即删（无论成败）。
+// 注册成功本身不发令牌（register 只建档），兑换顺延到随后的登录成功——键一直在，
+// 不会丢；兑换失败（含 409 已被邀请过/码无效）一律静默清除，绝不阻断登录流。
+const PENDING_INVITE_KEY = 'v2_pending_invite_code'
+
+/** 路由参数里的邀请码：8 位宽松校验（大小写/ILO 混淆交给服务端归一），空/畸形不落库。 */
+function pendingInviteCodeFromRoute(): string {
+  const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
+  const raw = typeof params?.invite === 'string' ? params.invite.trim() : ''
+  return /^[0-9A-Za-z]{8}$/.test(raw) ? raw.toUpperCase() : ''
+}
+
+function stashPendingInviteCode(): void {
+  const inviteCode = pendingInviteCodeFromRoute()
+  if (!inviteCode) return
+  try {
+    Taro.setStorageSync(PENDING_INVITE_KEY, inviteCode)
+  } catch {
+    // 存储不可用：自动绑定失效但不影响登录，不伪装成"已绑定"
+  }
+}
+
+/** 取出并立即删除（用后即删）：不管后续兑换成败，键都不复用、不残留给下一个账号。 */
+function takePendingInviteCode(): string {
+  let inviteCode = ''
+  try {
+    const raw = Taro.getStorageSync(PENDING_INVITE_KEY)
+    if (typeof raw === 'string') inviteCode = raw.trim()
+    Taro.removeStorageSync(PENDING_INVITE_KEY)
+  } catch {
+    return ''
+  }
+  return inviteCode
+}
+
+/** 兑换暂存邀请码：成功 toast 恭喜（奖励分文案复用 invite.redeemRewards）；409/其余错误全静默。 */
+async function redeemPendingInvite(): Promise<void> {
+  const inviteCode = takePendingInviteCode()
+  if (!inviteCode) return
+  try {
+    const result = await redeemInviteCode(inviteCode, { skipRetry: true })
+    await Taro.showToast({ title: t('mini.invite.redeemRewards', { points: result.inviteeRewardPoints }), icon: 'none' })
+  } catch {
+    // 已被邀请过（uk_invite_invitee 先到先得）/码无效/网络失败：静默清除，登录流照常继续
+  }
+}
+
+/** 账号封禁无法登录：带上刚才输入的标识跳到公开申诉页（页面不需要令牌）。 */
+function goAppeal(): void {
+  const identifierText = identifier.value.trim()
+  const query = identifierText ? `?identifier=${encodeURIComponent(identifierText)}` : ''
+  void Taro.navigateTo({ url: `/v2/pages/appeal/index${query}` })
+}
 const errorKind = ref<PageErrorKind>('error')
 const currentUser = ref<CurrentUser | null>(null)
 const verification = ref<StudentVerification | null>(null)
@@ -741,14 +812,28 @@ async function handleReissueUploadUrl(): Promise<void> {
  * 预签名 PUT，仅 host 参与签名（UNSIGNED-PAYLOAD），Content-Type 头不必签名，裸 PUT 字节即可。
  */
 async function chooseAndUploadMaterial(): Promise<void> {
-  const uploadUrl = pendingUploadUrl.value
-  if (!uploadUrl || materialState.value === 'uploading') return
+  // H5 走同源代理（POST /verifications/{id}/evidence-bytes），只需要认证单 ID；
+  // weapp 才需要预签名 PUT 槽位。此前 H5 也被 pendingUploadUrl 前置闸拦住——
+  // 服务端只在提交/重签响应里下发 uploadUrl，GET /verifications/me 永不回传，
+  // 用户离开页面再回来就被锁死在"重新获取上传链接"上，看不到选图/拍照入口。
+  if (feigeH5Runtime) {
+    if (!verification.value?.id || materialState.value === 'uploading') return
+  } else if (!pendingUploadUrl.value || materialState.value === 'uploading') {
+    return
+  }
   materialError.value = ''
 
+  // weapp 预签名 PUT 槽位（H5 分支不用它，走同源代理）
+  const uploadUrl = pendingUploadUrl.value
+
   let filePath: string
+  let originalFile: Blob | undefined
   try {
     const chosen = await Taro.chooseMedia({ count: 1, mediaType: ['image'] })
     filePath = chosen.tempFiles?.[0]?.tempFilePath ?? ''
+    // H5 的 chooseMedia 带回 originalFileObj（File/Blob）：优先走 file.arrayBuffer()
+    // 最可靠路径，不依赖 blob: URL fetch 兜底（H5 无 getFileSystemManager）。
+    originalFile = chosen.tempFiles?.[0]?.originalFileObj as Blob | undefined
   } catch {
     return // 用户取消选图：不是失败，保持当前状态
   }
@@ -756,7 +841,7 @@ async function chooseAndUploadMaterial(): Promise<void> {
 
   materialState.value = 'uploading'
   try {
-    const bytes = await readFileBytes(filePath)
+    const bytes = await readFileBytes(filePath, originalFile)
     const mimeType = guessMimeType(filePath)
     if (feigeH5Runtime) {
       // H5：直传对象存储预签名地址被页面 CSP 拦，改由服务端同源代写同一 evidenceRef
@@ -833,6 +918,13 @@ async function loadSession(): Promise<void> {
     } catch {
       verification.value = null
     }
+    // PENDING 且内存里没有一次性上传槽：自动重签一个，让"选图上传"按钮直接可用。
+    // 之前要用户手动点"重新获取上传链接"——uploadUrl 是页面内存态，离开页面就没了，
+    // 回来后不自动重签会让用户面对一个没有选图入口的死卡片（2026-11-01 用户实测）。
+    // 503（对象存储未装配）等失败静默：卡片回落到"重新获取"按钮 + 如实错误，不伪装成功。
+    if (verification.value?.status === 'PENDING' && verification.value.id && !activeSlot.value?.uploadUrl) {
+      void handleReissueUploadUrl()
+    }
     state.value = 'success'
   } catch (cause) {
     const info = describePageError(cause)
@@ -865,6 +957,7 @@ async function handleLogin(): Promise<void> {
   if (!canLogin.value || state.value === 'submitting') return
   state.value = 'submitting'
   errorText.value = ''
+  loginErrorCode.value = ''
   try {
     const tokens: AuthTokens = await login({
       identifier: identifier.value.trim(),
@@ -876,8 +969,11 @@ async function handleLogin(): Promise<void> {
     sessionStore.syncFromStorage()
     suppressAutoLogin = false
     await loadSession()
+    // 邀请自动绑定（V137）：登录成功即兑换深链带来的邀请码（409 静默，不阻断跳转）
+    await redeemPendingInvite()
     redirectAfterLogin()
   } catch (cause) {
+    noteLoginError(cause)
     errorText.value = errorTextOf(cause, t('mini.tpl.sign-in-failed-check-your-account-and-password'))
     state.value = 'empty'
     // 验证码一次性：本次尝试已作废，重拉一张再试。
@@ -898,6 +994,9 @@ async function silentWechatLogin(): Promise<void> {
     tokenStore.saveTokens(tokens)
     sessionStore.syncFromStorage()
     await loadSession()
+    // 邀请自动绑定（V137）：静默登录也算登录成功——weapp 用户点分享卡片进来、
+    // 老客直接被签回时，深链邀请码在这里兑换（新客走 NEED_PHONE → onWechatPhone 那条）
+    await redeemPendingInvite()
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.code === 'AUTH_WECHAT_NEED_PHONE') {
       wechatNeedPhone.value = true
@@ -905,6 +1004,7 @@ async function silentWechatLogin(): Promise<void> {
     }
     // weapp 端没有账密兜底：渠道故障（未配 appid 的 503、网络失败）静默吞掉只会留下一张
     // 按不动的面板，所以按 errorText 如实呈现；面板保持在 empty，用户仍可点授权按钮重试。
+    noteLoginError(cause)
     errorText.value = errorTextOf(cause, t('mini.tpl.wechat-login-is-temporarily-unavailable-try-agai'))
   }
 }
@@ -922,8 +1022,11 @@ async function onWechatPhone(e: { detail?: { code?: string } }): Promise<void> {
     sessionStore.syncFromStorage()
     suppressAutoLogin = false
     await loadSession()
+    // 邀请自动绑定（V137）：微信手机号授权登录成功同样兑换（weapp 分享卡片链路）
+    await redeemPendingInvite()
     redirectAfterLogin()
   } catch (cause) {
+    noteLoginError(cause)
     errorText.value = errorTextOf(cause, t('mini.tpl.wechat-phone-authorization-failed-sign-in-with-a'))
     state.value = 'empty'
   } finally {
@@ -984,6 +1087,8 @@ async function handleLogout(): Promise<void> {
 defineExpose({
   state,
   errorText,
+  loginErrorCode,
+  goAppeal,
   currentUser,
   wechatNeedPhone,
   silentWechatLogin,
@@ -1041,10 +1146,17 @@ defineExpose({
   handleVerify,
   chooseAndUploadMaterial,
   handleLogout,
+  // 邀请自动绑定（V137）：供测试与页面栈外观察
+  stashPendingInviteCode,
+  takePendingInviteCode,
+  redeemPendingInvite,
   IDENTITY_PATHS,
 })
 
 onMounted(() => {
+  // 邀请自动绑定（V137）：进页先把路由参数 invite 落 storage——哪怕用户此刻已登录/
+  // 后续注册再登录，键都在，登录/注册成功路径会取出兑换。
+  stashPendingInviteCode()
   // R-15 收尾：登录态只读自 session store（与既有 token 封装同源），不再由页面直读 token。
   sessionStore.syncFromStorage()
   if (sessionStore.authenticated) {

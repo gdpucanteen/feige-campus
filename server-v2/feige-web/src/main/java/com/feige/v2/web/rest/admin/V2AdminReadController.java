@@ -606,11 +606,12 @@ public class V2AdminReadController {
                 metrics.getOrDefault("onlineRiderCount", 0L),
                 metrics.getOrDefault("openClientErrorCount", 0L), "CNY");
         AdminReadGateway.QueuesOverview queues = adminQueries.queuesWithinTenant(actor, resolvedTo);
+        AdminReadGateway.FunnelStats funnel = adminQueries.funnelWithinTenant(actor, resolvedFrom, resolvedTo);
         List<SeriesPoint> series = dailySeriesView(
                 adminQueries.dailySeriesWithinTenant(actor, resolvedFrom, resolvedTo), totals.currency());
         return new StatsOverviewView(resolvedTo, V2Wire.tenant(actor.tenantId()),
                 AdminStateVocabulary.requireEmitted("AdminStatsOverview.scope", "CURRENT_TENANT"),
-                effectiveRangeDays, resolvedFrom, totals, toQueueView(queues), series,
+                effectiveRangeDays, resolvedFrom, totals, toQueueView(queues), toFunnelView(funnel), series,
                 List.of(new TenantStat(V2Wire.tenant(actor.tenantId()), null, totals)), false);
     }
 
@@ -672,6 +673,7 @@ public class V2AdminReadController {
                     values.getOrDefault("newContentCount", 0L),
                     values.getOrDefault("newVerificationCount", 0L),
                     values.getOrDefault("newSessionCount", 0L),
+                    values.getOrDefault("newUserCount", 0L),
                     values.getOrDefault("orderCount", 0L),
                     values.getOrDefault("gmvAmountMinor", 0L), currency,
                     values.getOrDefault("newCommentCount", 0L),
@@ -687,7 +689,14 @@ public class V2AdminReadController {
         return new QueuesView(queues.pendingContentCount(), queues.overdueContentCount(),
                 queues.pendingReportCount(), queues.pendingVerificationCount(),
                 queues.pendingSecondhandReviewCount(), queues.openFeedbackCount(),
-                queues.openRescueTaskCount());
+                queues.openRescueTaskCount(), queues.pendingApprovalCount());
+    }
+
+    private static FunnelView toFunnelView(AdminReadGateway.FunnelStats funnel) {
+        return new FunnelView(funnel.listingCreatedCount(), funnel.orderCreatedCount(),
+                funnel.orderPaidCount(), funnel.orderCompletedCount(), funnel.errandOrderCreatedCount(),
+                funnel.errandOrderAcceptedCount(), funnel.errandOrderDeliveredCount(),
+                funnel.errandOrderCompletedCount());
     }
 
     /**
@@ -695,22 +704,29 @@ public class V2AdminReadController {
      * totals/tenants/truncated 保持既有口径不变。
      */
     public record StatsOverviewView(Instant generatedAt, String tenantId, String scope, int rangeDays,
-                                    Instant from, StatMetrics totals, QueuesView queues,
+                                    Instant from, StatMetrics totals, QueuesView queues, FunnelView funnel,
                                     List<SeriesPoint> series, List<TenantStat> tenants, boolean truncated) {
     }
 
+    /** 转化漏斗（M3）：窗口内各步独立事实数；转化率由页面按相邻两步计算。 */
+    public record FunnelView(long listingCreatedCount, long orderCreatedCount, long orderPaidCount,
+                             long orderCompletedCount, long errandOrderCreatedCount,
+                             long errandOrderAcceptedCount, long errandOrderDeliveredCount,
+                             long errandOrderCompletedCount) {
+    }
+
     /**
-     * 七个待办队列的存量计数（存量口径不看时间窗）。
+     * 八个待办队列的存量计数（存量口径不看时间窗）。
      * pendingContentCount 与 overdueContentCount 是包含关系（超时 ⊆ 待审核）。
      */
     public record QueuesView(long pendingContentCount, long overdueContentCount, long pendingReportCount,
                              long pendingVerificationCount, long pendingSecondhandReviewCount,
-                             long openFeedbackCount, long openRescueTaskCount) {
+                             long openFeedbackCount, long openRescueTaskCount, long pendingApprovalCount) {
     }
 
     /** 按天序列点（UTC 日界）；没发生事实的日期由前端补零。运营报表扩展格均为 0（无事实即 0，不下发 null）。 */
     public record SeriesPoint(String date, long newContentCount, long newVerificationCount,
-                              long newSessionCount, long orderCount, long gmvAmountMinor,
+                              long newSessionCount, long newUserCount, long orderCount, long gmvAmountMinor,
                               String currency,
                               long newCommentCount, long errandOrderCount, long errandGmvAmountMinor,
                               long secondhandOrderCount, long secondhandGmvAmountMinor) {

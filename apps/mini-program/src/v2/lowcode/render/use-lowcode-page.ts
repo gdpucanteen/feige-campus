@@ -246,8 +246,12 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
     }
   }
 
-  function runAction(actionId: string): ActionResult | null {
-    return runner?.run(actionId) ?? null
+  /**
+   * 动作执行：item 只来自数据列表行的现场点击（可信取数结果），routeContext 只来自
+   * 页面路由参数；两者都不接受宿主以外传入的任意对象，解析后仍走同一套参数白名单。
+   */
+  function runAction(actionId: string, item?: Record<string, unknown>): ActionResult | null {
+    return runner?.run(actionId, { item, routeContext: deps.routeContext }) ?? null
   }
 
   function reportRenderIssue(issue: { kind: string; message: string }): void {

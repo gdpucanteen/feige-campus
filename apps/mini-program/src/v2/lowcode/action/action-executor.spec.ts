@@ -159,6 +159,36 @@ describe('createActionRunner', () => {
     expect(findNativeAction('pay:wechat:hack')).toBeNull()
   })
 
+  it('item 参数：从被点击行取字段（标量），缺行/缺字段/对象值显式失败', () => {
+    const platform = fakePlatform()
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'row', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'product-detail', params: { listingId: { type: 'item', value: 'id' } } } },
+    ]), platform)
+    expect(runner.run('row', { item: { id: 'listing-0197' } }).ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages/lowcode/index?pageKey=product-detail&listingId=listing-0197')
+
+    vi.mocked(platform.navigateTo).mockClear()
+    expect(runner.run('row').code).toBe('ITEM_PARAM_MISSING')
+    expect(runner.run('row', { item: { title: '没有 id' } }).code).toBe('ITEM_PARAM_MISSING')
+    expect(runner.run('row', { item: { id: { nested: true } } }).code).toBe('ITEM_PARAM_MISSING')
+    expect(platform.navigateTo).not.toHaveBeenCalled()
+  })
+
+  it('route 参数：从页面路由上下文取键，缺键显式失败；租户字段仍被二次拒绝', () => {
+    const platform = fakePlatform()
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'signup', actionType: 'native-business-action', config: { nativeActionKey: 'activity:signup:open', params: { activityId: { type: 'route', value: 'activityId' } } } },
+      { id: 'sneaky', actionType: 'native-business-action', config: { nativeActionKey: 'activity:signup:open', params: { schoolId: { type: 'route', value: 'schoolId' } } } },
+    ]), platform)
+    expect(runner.run('signup', { routeContext: { activityId: 'act-0197' } }).ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages-trade/campus/index?activityId=act-0197')
+
+    vi.mocked(platform.navigateTo).mockClear()
+    expect(runner.run('signup').code).toBe('ROUTE_PARAM_MISSING')
+    expect(runner.run('sneaky', { routeContext: { schoolId: '42' } }).code).toBe('NAV_PARAM_NOT_ALLOWED')
+    expect(platform.navigateTo).not.toHaveBeenCalled()
+  })
+
   it('不存在的动作与白名单外动作类型都显式失败', () => {
     const platform = fakePlatform()
     const runner = createActionRunner(schemaWithActions([

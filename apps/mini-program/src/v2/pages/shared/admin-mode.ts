@@ -3,15 +3,17 @@ import { ref } from 'vue'
 import type { CurrentUser } from '../../services/api/identity'
 
 /**
- * 管理模式（小程序端管理员）的本地开关与角色判定。
+ * 管理视角（小程序端管理员）的角色驱动开关与角色判定。
  *
- * <p>模型：
+ * <p>模型（2026-11-01 PM 审查改造，开关 → 身份驱动）：
  * <ul>
  *   <li>角色判定只信服务端下发的 {@link CurrentUser.role}（ActorRole 枚举），客户端绝不自行推断；</li>
- *   <li>管理模式开关是**设备本地**偏好（Taro storage）：仅管理员角色可见可开，开启后
- *       feed / 详情页长按出管理菜单、个人中心显示黄色提示条；</li>
- *   <li>非管理员即使存储里残留 true（换号/角色被回收），页面侧仍以 {@link isAdminRole} 为
- *       第一闸门——开关只是"管理员本人的阅读模式"，不构成任何权限证明。</li>
+ *   <li>管理视角由**服务端角色直接驱动**：me() 回来后 setAdminRole(role) 是唯一写入路径——
+ *       管理员打开应用即处于管理视角（feed / 详情页长按出管理菜单、个人中心显示身份提示条），
+ *       无需任何手动开启动作；</li>
+ *   <li>非管理员即使存储里残留 true（换号/角色被回收），setAdminRole(false) 与页面侧
+ *       {@link isAdminRole} 第一闸门双重兜底——视角只是"管理员本人的阅读模式"，
+ *       不构成任何权限证明；管理动作的裁决永远在服务端。</li>
  * </ul>
  */
 
@@ -37,15 +39,27 @@ function readStored(): boolean {
   }
 }
 
-/** 管理模式开关（响应式）：模板直接消费；初值来自本地存储。 */
+/** 管理视角（响应式）：模板直接消费。写入者只有一个——setAdminRole 按服务端角色回填。 */
 export const adminModeEnabled = ref<boolean>(readStored())
 
-/** 当前是否开启管理模式（只读函数，供脚本侧取用 ref 值）。 */
+/** 当前是否处于管理视角（只读函数，供脚本侧取用 ref 值）。 */
 export function isAdminModeEnabled(): boolean {
   return adminModeEnabled.value
 }
 
-/** 切换/设置管理模式：同步写存储（失败仅退化为本次会话生效，不阻塞开关动作）。 */
+/**
+ * 按服务端下发的角色回填管理视角（2026-11-01 PM 审查改造：开关 → 身份驱动）。
+ *
+ * <p>此前管理员要先进"我的"页手动开管理模式，长按菜单才出管理动作——手机上管理
+ * 天然要"打开就能管"，不该多一步开关。现在唯一写入路径是 me() 回来后的 setAdminRole：
+ * 管理员角色 → 视角常开；普通用户/角色被回收 → 自动关闭。setAdminModeEnabled 仅保留
+ * 给测试与旧调用兼容，页面不再把开关暴露给用户。
+ */
+export function setAdminRole(role: CurrentUser['role'] | undefined | null): void {
+  setAdminModeEnabled(isAdminRole(role))
+}
+
+/** 同步写存储（失败仅退化为本次会话生效，不阻塞回填动作）。 */
 export function setAdminModeEnabled(on: boolean): void {
   adminModeEnabled.value = on
   try {

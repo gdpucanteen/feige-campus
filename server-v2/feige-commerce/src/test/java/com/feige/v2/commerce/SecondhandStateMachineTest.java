@@ -313,7 +313,7 @@ class SecondhandStateMachineTest {
                 SettlementState.SETTLED, t0, t0, t0, t0, t0, null, null, 1L,
                 List.of(new ArbitrationCase(caseId, buyerId, sellerId, "收货后才发现质量问题",
                         ArbitrationCase.State.FILED, null, null, t0, t0.plus(Duration.ofDays(7)),
-                        null, null, null, List.of(), 1L)), null, null, null, null, null, null, null);
+                        null, null, null, List.of(), 1L)), null, null, null, null, null, null, null, null, null);
         orders.put(settledWithCase);
 
         service.ruleArbitration(new RuleArbitration(TENANT, settledWithCase.orderId(), caseId,
@@ -423,7 +423,7 @@ class SecondhandStateMachineTest {
                 buyerId, "免费送", Money.ZERO_CNY, Money.ZERO_CNY, Money.ZERO_CNY, null, null,
                 TradeOrderState.RESERVED, PaymentState.UNPAID, TradeShippingState.NOT_SHIPPED,
                 TradeEscrowState.HELD, SettlementState.NOT_SETTLED, T0, null, null, null, null, null, null, 1L,
-                List.of(), null, null, null, null, null, null, null), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+                List.of(), null, null, null, null, null, null, null, null, null), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
     }
 
     @Test

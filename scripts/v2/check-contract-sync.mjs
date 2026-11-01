@@ -166,7 +166,9 @@ const CLIENT_UNRESOLVED_MAXIMUM = 10
 // shared/nav-config.ts 默认五槽表与解析器的 `path:` 属性——这些是**客户端导航路由**（/v2/pages/**），
 // 不是交给别人 fetch 的 API 路径（不进 apiClient、也无契约路由可对账），属该闸的登记盲区预算；
 // 命名/解析器重构把这些字面量消除后，由 STALE_ALLOWLIST 棘轮把上限再降回来。
-const CLIENT_DESCRIPTOR_MAXIMUM = 58
+// 2026-10-31：低代码原生动作注册表（5 条 `path:` 字面量）迁到
+// packages/api-contract/src/lowcode/native-actions.ts，app 侧描述符 58 → 53，棘轮同步收紧。
+const CLIENT_DESCRIPTOR_MAXIMUM = 53
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   // ---- CT-A1（V94）活动报名链路的 6 条路由：后端与契约已交付，前端页面接入排期在后 ----
@@ -784,6 +786,10 @@ const ADMIN_DOMAIN_PAIRS = [
   ['AdminRatingState', 'RATING_STATE_DOMAIN'],
   ['AdminOrderState', 'ORDER_STATE_DOMAIN'],
   ['AdminAuditFilterState', 'AUDIT_FILTER_STATE_DOMAIN'],
+  // V129 审批中心：审批单状态机（PENDING/APPROVED/REJECTED/EXECUTED/EXPIRED）下拉抄本
+  ['AdminApprovalState', 'APPROVAL_STATE_DOMAIN'],
+  // 审批动作目录（与 SensitiveAction 订单族同词表）：筛选侧与响应侧共用同一枚
+  ['AdminApprovalAction', 'APPROVAL_ACTION_DOMAIN'],
   // 认证状态不是 Admin* 前缀的那批：它与身份侧、审核队列共用同一枚枚举。
   // 值域链路对前缀无感——下拉里的值来自契约，那契约叫什么都得钉住（§70）。
   ['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN'],
@@ -816,6 +822,9 @@ const ADMIN_DOMAIN_PAIRS = [
   // V120 客户端错误上报：错误类型 / 处理状态两枚筛选值域抄本
   ['ClientErrorReportType', 'CLIENT_ERROR_TYPE_DOMAIN'],
   ['ClientErrorReportStatus', 'CLIENT_ERROR_STATUS_DOMAIN'],
+  // V135 积分商城：目录上下架与兑换状态机两枚筛选值域抄本
+  ['AdminRewardState', 'REWARD_STATE_DOMAIN'],
+  ['AdminRewardRedemptionState', 'REWARD_REDEMPTION_STATE_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -853,6 +862,11 @@ const ADMIN_PARAM_PAIRS = [
   ['/api/v2/admin/withdrawals', 'AdminWithdrawalRecord', 'AdminWithdrawalState'],
   // 资金补偿工单（2026-10-29）：state 筛选与行 schema 同一枚
   ['/api/v2/admin/funds/compensation-cases', 'AdminCompensationCase', 'CompensationCaseState'],
+  // V129 审批中心：state 筛选与行 schema 共用 AdminApprovalState
+  ['/api/v2/admin/approvals', 'AdminApproval', 'AdminApprovalState'],
+  // V135 积分商城：目录与兑换队列的 state 筛选各自与行 schema 同一枚枚举
+  ['/api/v2/admin/rewards', 'AdminRewardEntry', 'AdminRewardState'],
+  ['/api/v2/admin/rewards/redemptions', 'AdminRewardRedemptionEntry', 'AdminRewardRedemptionState'],
 ]
 
 /**
@@ -887,6 +901,8 @@ const ADMIN_ENUM_PARAM_PAIRS = [
   // V120 客户端错误上报：errorType/status 两枚筛选与行内同格共用同一枚 $ref。
   ['/api/v2/admin/client-errors', 'ClientErrorReport', 'errorType', 'ClientErrorReportType'],
   ['/api/v2/admin/client-errors', 'ClientErrorReport', 'status', 'ClientErrorReportStatus'],
+  // V129 审批中心：action 既是筛选参数也是响应行必发格，两侧必须 $ref 同一枚枚举。
+  ['/api/v2/admin/approvals', 'AdminApproval', 'action', 'AdminApprovalAction'],
 ]
 
 function resolveSchema(doc, refOrSchema, problems, where) {
@@ -3225,7 +3241,7 @@ function scanRequestBodyFields(doc, declared, shape) {
     const methodRe = /@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g
     for (const match of src.matchAll(methodRe)) {
       const tail = src.slice(match.index, match.index + 1600)
-      const body = tail.match(/@RequestBody\s+(?:\([^)]*\)\s*)?((?:@[\w.]+(?:\([^)]*\))?\s*)*)([A-Za-z0-9_]+)\s+(\w+)/)
+      const body = tail.match(/@RequestBody\s*(?:\([^)]*\)\s*)?((?:@[\w.]+(?:\([^)]*\))?\s*)*)([A-Za-z0-9_]+)\s+(\w+)/)
       if (!body) continue
       handlers.push({
         key: `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`,
@@ -4018,13 +4034,18 @@ function insertGapEntry(dir, entryLines, label) {
 }
 
 /**
- * H 段的夹具锚点：登记表末条 `Map.entry("ExportJob.state", EXPORT_JOB_STATE));`。
- * 从磁盘现取整行（含缩进）——抄死缩进的话，别人重排一次格式就把变异读成"命中 0 处 = 空操作"。
+ * H 段的夹具锚点：`EMITTED` 里**以 `));` 收口的那一条**（`Map.ofEntries(...)` 的闭合由它携带）。
+ *
+ * <p>不能抄死某个格名：登记表会随着管理端视图增长在末尾续行（V119 渠道保险柜、V120 错误上报、
+ * V126 运营推送都是这么加的），一旦原末条不再是末条，三枚自证样本会一起报"锚点挪位"——
+ * 那是量具失效，不是判据有牙。这里从磁盘现取整行（含缩进），按形状认末条，注册表再长也不用改。
  */
 function emittedTailLine(vocabSource) {
-  const m = /^[ \t]*Map\.entry\("ExportJob\.state", EXPORT_JOB_STATE\)\);$/m.exec(vocabSource)
-  if (!m) throw new Error('自证探针失效：夹具的出参登记表里找不到末条 ExportJob.state（锚点挪位了）')
-  return m[0]
+  const lines = vocabSource.split(/\r?\n/)
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (/^[ \t]*Map\.entry\("[^"]+", [A-Z0-9_]+\)\);$/.test(lines[index])) return lines[index]
+  }
+  throw new Error('自证探针失效：出参登记表里找不到以 `));` 收口的 Map.entry 末条（锚点形状变了）')
 }
 
 /** 往 EMITTED 的 Map.ofEntries 里插一条登记（插在末条之前，`))` 仍由末条带着闭合）。 */
@@ -4580,15 +4601,19 @@ const H_MUTATIONS = {
    * 同一枚格在一处接了闸、另一处裸发：第一刀只看"这一格有没有键"，那种分裂全绿（§74.7）。
    * 种一枚自带两处构造点的探针形状，而不是剪真控制器的某一处 —— 剪真处会把第一刀的"有没有调用点"
    * 一起剪掉，样本就得同时背上 EMIT_CELL_NO_CALLSITE 的举证责任。
+   *
+   * 形状里必须带 `bizType`：2026-10 新增的 DisputeQueueList / DisputeRuling 行同样含
+   * `orderId + state`，只靠这两格会让探针同时成为三张行的载体，判据先报 EMIT_SHAPE_AMBIGUOUS
+   * 而不是本样本要验的"一处接闸、一处裸发"。`bizType` 只有 AdminOrderRecord 有。
    */
   siteWithoutGate(dir) {
     return writeAdminFaceProbe(dir, 'PairRow',
-      ['record Vc160ProbePairRow(String orderId, String state) {',
-        '    static Vc160ProbePairRow gated(String id, String raw) {',
-        '        return new Vc160ProbePairRow(id, AdminStateVocabulary.requireEmitted("AdminOrderRecord.state", raw));',
+      ['record Vc160ProbePairRow(String orderId, String bizType, String state) {',
+        '    static Vc160ProbePairRow gated(String id, String bizType, String raw) {',
+        '        return new Vc160ProbePairRow(id, bizType, AdminStateVocabulary.requireEmitted("AdminOrderRecord.state", raw));',
         '    }',
-        '    static Vc160ProbePairRow bare(String id, String raw) {',
-        '        return new Vc160ProbePairRow(id, raw);',
+        '    static Vc160ProbePairRow bare(String id, String bizType, String raw) {',
+        '        return new Vc160ProbePairRow(id, bizType, raw);',
         '    }', '}'], '同一枚格一处接闸、另一处裸发')
   },
   /** 闸调用还在、却不再长在这一行的构造点上（换了构造目标）：值仍原样出去。 */

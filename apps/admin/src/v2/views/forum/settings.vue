@@ -54,10 +54,12 @@
 /**
  * V2 论坛设置中心（论坛执行计划 B5）。
  *
- * 服务端事实：values 键集 = 服务端注册表（13 键，整数语义）；expectedVersion 乐观锁 +
+ * 服务端事实：values 键集 = 服务端注册表（整数语义）；expectedVersion 乐观锁 +
  * 变更理由必填（落 forum_setting.reason 行内审计）；保存后重启生效（compose-once 如实提示）。
  * 键的分组/文案在前端维护一份展示元数据——键名与取值域的真源仍是服务端注册表，
- * 前端只负责把 13 个整数框摆好看。
+ * 前端只负责把这些整数框/开关摆好看。
+ * 匿名发布开关（匿名功能 D11）：content.anonymousPostingEnabled 为 0/1 语义、注册表默认 1；
+ * 服务端注册表键落地（WP-B4）之前 values 不含此键，本页按 defaultValue 展示，提交会被拒并原话上屏。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -68,7 +70,7 @@ import { describeActionFailure } from '../shared/errors'
 
 const { t } = useI18n()
 
-type KeyMeta = { key: string; label: string; min: number; max: number; hint: string; binary?: boolean }
+type KeyMeta = { key: string; label: string; min: number; max: number; hint: string; binary?: boolean; defaultValue?: number }
 
 /**
  * 防注水/机审（2026-10-24 新增四键）：摆在最前（运营最常调的治理旋钮）。
@@ -102,6 +104,11 @@ const CONTENT_KEYS: KeyMeta[] = [
   { key: 'content.searchExcerptCodePoints', label: 'admin.v2.forumSettings.excerpt', min: 16, max: 500, hint: '16~500' },
   { key: 'content.defaultShareTtlDays', label: 'admin.v2.forumSettings.shareTtl', min: 1, max: 90, hint: '1~90 d' },
   { key: 'content.commentPageSize', label: 'admin.v2.forumSettings.detailCommentPageSize', min: 1, max: 100, hint: '1~100' },
+  // 允许匿名发布（匿名功能 D11）：0/1 开关，注册表默认 1（开）——服务端键在 WP-B4 落地前，
+  // values 里不会有这一键：按 defaultValue=1 展示"开"，与注册表默认一致；此时关掉它提交会被
+  // 服务端按未登记键拒绝（400），错误原话上屏，不伪装成功。
+  { key: 'content.anonymousPostingEnabled', label: 'admin.v2.forumSettings.anonymousPosting', min: 0, max: 1,
+    hint: t('admin.v2.forumSettings.anonymousPostingHint'), binary: true, defaultValue: 1 },
 ]
 
 const ALL_KEYS = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].map((meta) => meta.key)
@@ -115,9 +122,15 @@ const draft = ref<Record<string, number>>({})
 const binaryDraft = ref<Record<string, boolean>>({})
 const reason = ref('')
 
+/** 服务端 values 缺键时的读数口径：按 meta.defaultValue（如匿名发布注册表默认开=1），没声明才折 0。 */
+function currentOf(key: string, source: AdminForumSettings['values'] | null): number {
+  const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
+  return Number(source?.[key] ?? meta?.defaultValue ?? 0)
+}
+
 const dirty = computed(() => ALL_KEYS.some((key) => {
   if (!values.value) return false
-  const current = Number(values.value?.[key] ?? 0)
+  const current = currentOf(key, values.value)
   const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
   const proposed = meta?.binary ? (binaryDraft.value[key] ? 1 : 0) : Number(draft.value[key])
   return proposed !== current
@@ -132,7 +145,7 @@ async function load(): Promise<void> {
     const next: Record<string, number> = {}
     const binaries: Record<string, boolean> = {}
     for (const key of ALL_KEYS) {
-      const value = Number(data.values?.[key] ?? 0)
+      const value = currentOf(key, data.values)
       next[key] = value
       const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
       if (meta?.binary) binaries[key] = value === 1
@@ -158,7 +171,7 @@ async function save(): Promise<void> {
   }
   const overrides: Record<string, number> = {}
   for (const meta of [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS]) {
-    const current = Number(values.value?.[meta.key] ?? 0)
+    const current = currentOf(meta.key, values.value)
     const proposed = meta.binary ? (binaryDraft.value[meta.key] ? 1 : 0) : Number(draft.value[meta.key])
     if (proposed !== current) overrides[meta.key] = proposed
   }
@@ -170,7 +183,7 @@ async function save(): Promise<void> {
     const next: Record<string, number> = {}
     const binaries: Record<string, boolean> = {}
     for (const meta of [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS]) {
-      const value = Number(saved.values?.[meta.key] ?? 0)
+      const value = currentOf(meta.key, saved.values)
       next[meta.key] = value
       if (meta.binary) binaries[meta.key] = value === 1
     }

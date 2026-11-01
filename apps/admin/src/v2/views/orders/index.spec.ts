@@ -19,6 +19,8 @@ const mockAdminApi = {
   actOnOrder: vi.fn(),
   listOrderConversation: vi.fn(),
   fileErrandRiskAppeal: vi.fn(),
+  getAdminOrderDetail: vi.fn(),
+  listApprovals: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -82,9 +84,56 @@ beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([row()]))
   mockAdminApi.actOnOrder.mockResolvedValue(receipt())
+  mockAdminApi.listApprovals.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
 })
 
 describe('订单管理页（V2）', () => {
+  it('订单详情：二手行按订单号取五轴+时间线；跑腿行不发请求；失败如实显示', async () => {
+    mockAdminApi.getAdminOrderDetail.mockResolvedValue({
+      id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      orderNo: 'NO-DETAIL-1',
+      listingTitle: '九成新键盘',
+      buyerId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+      sellerId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b2',
+      orderState: 'PAID',
+      paymentState: 'PAID',
+      shippingState: 'NOT_SHIPPED',
+      escrowState: 'HELD',
+      settlementState: 'NOT_SETTLED',
+      priceMinor: 5000,
+      paidMinor: 5000,
+      refundedMinor: 0,
+      currency: 'CNY',
+      version: 3,
+      createdAt: '2026-09-18T02:30:00Z',
+      timeline: [
+        {
+          action: 'secondhand.place', orderStateFrom: 'CREATED', orderStateTo: 'CREATED',
+          paymentStateFrom: 'UNPAID', paymentStateTo: 'UNPAID', settlementStateFrom: 'NOT_SETTLED',
+          settlementStateTo: 'NOT_SETTLED', operatorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+          operatorRole: 'STUDENT', reason: '买家下单', movedAt: '2026-09-18T02:30:00Z', toVersion: 1,
+        },
+      ],
+    })
+    const wrapper = await mountPage()
+    await wrapper.vm.openDetail(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+    expect(mockAdminApi.getAdminOrderDetail).toHaveBeenCalledWith('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001')
+    expect(wrapper.vm.detail.orderNo).toBe('NO-DETAIL-1')
+    expect(wrapper.vm.detail.timeline[0].action).toBe('secondhand.place')
+
+    await wrapper.vm.openDetail(row({ bizType: 'ERRAND' }))
+    expect(mockAdminApi.getAdminOrderDetail).toHaveBeenCalledTimes(1)
+
+    mockAdminApi.getAdminOrderDetail.mockRejectedValueOnce(new Error('boom'))
+    await wrapper.vm.openDetail(row())
+    await flushPromises()
+    expect(wrapper.vm.detailError).not.toBe('')
+    expect(wrapper.vm.detail).toBeNull()
+    wrapper.unmount()
+  })
+
+
   it('首屏只带契约查询参数；两枚下拉都已服务端化，不再有本地筛选口径', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAdminOrders).toHaveBeenCalledWith({ bizType: undefined, state: undefined, limit: 20 })
@@ -433,6 +482,51 @@ describe('订单管理页（V2）', () => {
     await wrapper.vm.submitAppeal()
     await flushPromises()
     expect(wrapper.vm.appealError).toContain('该订单已有申诉')
+    wrapper.unmount()
+  })
+
+  it('审批单候选（V129）：按本单+动作拉 APPROVED 单；金额不一致本地拦截，一致才发强操作', async () => {
+    mockAdminApi.listApprovals.mockResolvedValue({
+      items: [{
+        id: APPROVAL,
+        state: 'APPROVED',
+        action: 'FORCE_REFUND',
+        targetType: 'secondhand_order',
+        targetId: row().orderId,
+        amountMinor: 5000,
+        currency: 'CNY',
+        reason: '买家投诉商品破损',
+        requiredApprovals: 1,
+        approvedCount: 1,
+        requestedBy: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00c1',
+        requestedRole: 'SCHOOL_ADMIN',
+        requestedAt: '2026-09-20T02:00:00Z',
+        expiresAt: '2026-09-21T02:00:00Z',
+        decisions: [],
+      }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'FORCE_REFUND')
+    await flushPromises()
+    expect(mockAdminApi.listApprovals).toHaveBeenCalledWith(expect.objectContaining({
+      state: 'APPROVED', action: 'FORCE_REFUND', targetId: row().orderId,
+    }))
+
+    wrapper.vm.approvalId = APPROVAL
+    wrapper.vm.reason = '买家投诉商品破损，凭证号 2026-0920'
+    wrapper.vm.amountMinor = '6000'
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.actOnOrder).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalled()
+
+    wrapper.vm.amountMinor = '5000'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.actOnOrder).toHaveBeenCalledWith(expect.objectContaining({
+      approvalId: APPROVAL, amountMinor: 5000,
+    }))
     wrapper.unmount()
   })
 })

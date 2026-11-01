@@ -89,8 +89,9 @@ public final class MicrometerV2Metrics implements V2Metrics {
         registry.counter("feige_v2_secondhand_profile_access_total").increment();
     }
 
-    @Override public void contentPublish(String result) {
-        registry.counter("feige_v2_content_publish_total", "result", normalize(result)).increment();
+    @Override public void contentPublish(String result, boolean anonymous) {
+        registry.counter("feige_v2_content_publish_total", "result", normalize(result),
+                "anonymous", anonymous ? "true" : "false").increment();
     }
 
     @Override public void errandOrderCreate(String result) {
@@ -113,8 +114,9 @@ public final class MicrometerV2Metrics implements V2Metrics {
         registry.counter("feige_v2_content_review_total", "result", normalize(result)).increment();
     }
 
-    @Override public void commentCreate(String result) {
-        registry.counter("feige_v2_comment_create_total", "result", normalize(result)).increment();
+    @Override public void commentCreate(String result, boolean anonymous) {
+        registry.counter("feige_v2_comment_create_total", "result", normalize(result),
+                "anonymous", anonymous ? "true" : "false").increment();
     }
 
     @Override public void reaction(String kind, String result) {

@@ -104,6 +104,23 @@ public class V2CommerceConfiguration {
         return new JooqSecondhandListingRepository(dsl, cipher);
     }
 
+    /** 二手议价仓储（V131）：有效报价唯一性靠生成列 uk_offer_active。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandOfferRepository commerceSecondhandOfferRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandOfferRepository(dsl);
+    }
+
+    /** 二手议价用例（V131）：还价/接受/拒绝/撤销/查询。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandOfferApplicationService secondhandOfferApplicationService(
+            com.feige.v2.commerce.port.SecondhandOfferRepository offers,
+            SecondhandListingRepository listings,
+            SecondhandListingApplicationService listingService,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork, TimeProvider time) {
+        return new com.feige.v2.commerce.application.SecondhandOfferApplicationService(offers, listings,
+                listingService, unitOfWork, time);
+    }
+
     @Bean
     ErrandOrderRepository commerceErrandOrderRepository(DSLContext dsl) {
         return new JooqErrandOrderRepository(dsl);

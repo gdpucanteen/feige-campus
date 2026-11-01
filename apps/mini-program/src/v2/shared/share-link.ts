@@ -24,3 +24,14 @@ export function buildShareLink(path: string): string | null {
   const origin = originForShareLink()
   return origin ? `${origin}#${path}` : null
 }
+
+/**
+ * 邀请码 → 邀请落地链接（V137，海报二维码与深链共用）：auth 页挂 invite 参数，
+ * 登录/注册成功后由 auth 页自动兑换（先到先得，见 auth 页 v2_pending_invite_code）。
+ * 复用 buildShareLink 的 origin 口径与 null 降级语义：构造不出有效链接返回 null，
+ * 调用方必须显式降级（隐藏海报按钮 / 提示复制邀请码），不得产出指向占位域名的死链。
+ */
+export function buildInviteLink(code: string): string | null {
+  if (!code) return null
+  return buildShareLink(`/v2/pages/auth/index?invite=${encodeURIComponent(code)}`)
+}

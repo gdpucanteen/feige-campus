@@ -87,12 +87,13 @@ class RateLimitShippedRulesTest {
     }
 
     @Test
-    @DisplayName("规则精确命中本轮登记的端点：22 条，且前缀不串门")
+    @DisplayName("规则精确命中本轮登记的端点：23 条，且前缀不串门")
     void rulesAreExactEndpoints() throws IOException {
         List<String[]> rules = shipped();
         assertThat(rules).as("auth 族 5 条 + 私信 1 条 + 论坛域 7 条 + 2026-10-15 资金域 4 条"
                 + " + 2026-10-18 安全批次 3 条（课程评价/活动报名/媒体字节）"
-                + " + 2026-10-30 认证面 2 条（微信无感登陆/注册）").hasSize(22);
+                + " + 2026-10-30 认证面 2 条（微信无感登陆/注册）"
+                + " + 2026-10-31 账号申诉 1 条（封禁态公开申诉，同样按 auth-recovery 限额）").hasSize(23);
 
         assertThat(rules).extracting(rule -> rule[0])
                 .containsExactlyInAnyOrder(
@@ -117,7 +118,9 @@ class RateLimitShippedRulesTest {
                         "/api/v2/wallet/top-up",
                         "/api/v2/courses/{courseId}/ratings",
                         "/api/v2/activities/{activityId}/signups",
-                        "/api/v2/media/{id}/bytes");
+                        "/api/v2/media/{id}/bytes",
+                        // 2026-10-31 账号申诉（封禁态无法登录）：与 auth-recovery 同档，防按学号枚举
+                        "/api/v2/account-appeals");
 
         // 前缀不串门：精确路径规则只应命中自身。
         List<String[]> exact = rules.stream().filter(rule -> !rule[0].endsWith("/")).toList();

@@ -59,6 +59,19 @@ public record Announcement(
                 createdBy, version + 1, createdAt);
     }
 
+    /**
+     * 编辑草稿/已撤回公告的标题与正文：已发布内容不能悄悄改历史，必须先撤回。
+     * 版本 +1，发布时刻/策略版本保持原值（编辑不改变"曾经发布过"的事实）。
+     */
+    public Announcement edited(String newTitle, String newBody) {
+        if (!DRAFT.equals(state) && !WITHDRAWN.equals(state)) {
+            throw com.feige.v2.kernel.error.ErrorCode.CONTENT_STATE_TRANSITION_DENIED
+                    .of("公告状态 " + state + " 不可编辑，请先撤回");
+        }
+        return new Announcement(id, tenantId, newTitle, newBody, state, publishAt, expireAt, policyVersion,
+                createdBy, version + 1, createdAt);
+    }
+
     public Announcement withdrawn() {
         return new Announcement(id, tenantId, title, body, WITHDRAWN, publishAt, expireAt, policyVersion,
                 createdBy, version + 1, createdAt);

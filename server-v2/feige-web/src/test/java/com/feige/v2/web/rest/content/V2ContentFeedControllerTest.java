@@ -38,6 +38,7 @@ import com.feige.v2.kernel.pagination.CursorPage;
 
 import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.AUTHOR;
 import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.EXCERPT_TEXT;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.STUDENT;
 import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.PSEUDONYM;
 import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.TENANT_A;
 import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.item;
@@ -238,6 +239,8 @@ class V2ContentFeedControllerTest {
         assertThat(query.getValue().keyword()).isEqualTo("失物招领");
         assertThat(query.getValue().limit()).isEqualTo(10);
         assertThat(query.getValue().boardId()).isNull();
+        // 单域检索也要落 search_log（热搜词的唯一事实源），否则按 tab 搜永远上不了热搜
+        verify(aggregateSearch).recordSearch(eq(TENANT_A), eq(STUDENT.uuid()), eq("失物招领"));
     }
 
     @Test
@@ -247,6 +250,18 @@ class V2ContentFeedControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
+        verifyNoInteractions(outlets);
+    }
+
+    @Test
+    @DisplayName("GET /search/contents?q 超 64：仍按 SearchIndexPort 400，且失败检索不落 search_log")
+    void searchRejectsOversizedKeywordWithoutLogging() throws Exception {
+        mvc.perform(get("/api/v2/search/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .param("q", "字".repeat(65)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(aggregateSearch);
         verifyNoInteractions(outlets);
     }
 

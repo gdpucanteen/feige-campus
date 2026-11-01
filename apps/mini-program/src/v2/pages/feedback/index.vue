@@ -58,6 +58,33 @@
         {{ submitting ? t('mini.tpl.submitting') : t('mini.tpl.send-feedback') }}
       </button>
     </view>
+
+    <!-- 我的反馈：管理员回复必须回到用户眼前（GET /api/v2/feedback，只取签名账号） -->
+    <view class="v2-fb__history">
+      <text class="v2-fb__history-title">{{ t('mini.feedback.historyTitle') }}</text>
+      <view v-if="historyState === 'loading'" class="v2-fb__history-note">{{ t('mini.common.loading') }}</view>
+      <view v-else-if="historyState === 'error'" class="v2-fb__history-error">
+        <text>{{ historyError }}</text>
+        <button class="v2-fb__submit feige-press" @tap="loadHistory">{{ t('mini.feedback.historyRetry') }}</button>
+      </view>
+      <view v-else-if="history.length === 0" class="v2-fb__history-note">{{ t('mini.feedback.historyEmpty') }}</view>
+      <view v-else class="v2-fb__history-list">
+        <view v-for="item in history" :key="item.id" class="v2-fb__history-card">
+          <view class="v2-fb__history-head">
+            <text v-if="item.category" class="v2-fb__history-category">{{ categoryLabel(item.category) }}</text>
+            <text class="v2-fb__history-state">{{ stateLabel(item.state) }}</text>
+          </view>
+          <text class="v2-fb__history-content">{{ item.content }}</text>
+          <text class="v2-fb__history-time">{{ formatDateTime(item.createdAt) }}</text>
+          <view v-if="item.reply" class="v2-fb__history-reply">
+            <text class="v2-fb__history-reply-label">{{ t('mini.feedback.replyLabel') }}</text>
+            <text class="v2-fb__history-reply-text">{{ item.reply }}</text>
+            <text v-if="item.repliedAt" class="v2-fb__history-time">{{ formatDateTime(item.repliedAt) }}</text>
+          </view>
+          <text v-else class="v2-fb__history-note">{{ t('mini.feedback.noReply') }}</text>
+        </view>
+      </view>
+    </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
@@ -73,12 +100,13 @@ import { useFontScale } from '../../shared/theme'
  *    maxLength 4000）。subject 当前在工单表没有落点，服务端对非空值 400 响亮拒绝（不静默吞）——
  *    因此本表单不提供"主题"输入，提交体只带 category + body，不做注定失败的输入框。
  *  - 弱网双击由 client 自动复用 Idempotency-Key 去重；页面在提交中再禁用按钮防重复点击。
- *  - 用户侧只有提交端点，没有"我的反馈"查询端点（列表仅管理端），所以成功后只展示受理回执
- *    （id/state/createdAt），如实告知进度不可查询，不做假的"反馈列表"。
- *  - 本页无需首屏 GET，无加载状态机；分类/状态中文标签的枚举来源均已在常量处标注。
+ *  - 用户侧已有 GET /api/v2/feedback（我的反馈）：列表保留管理员回复（reply/repliedAt），
+ *    但不回传联系方式；本页首屏加载历史，失败不阻断提交表单。
+ *  - 提交成功后刷新历史列表；回执仍展示 id/state/createdAt，进度以下方列表为准。
  */
-import { computed, ref } from 'vue'
-import { submitFeedback, type Feedback, type FeedbackCategory } from '../../services/api/campus'
+import { computed, onMounted, ref } from 'vue'
+import Taro from '@tarojs/taro'
+import { listFeedback, submitFeedback, type Feedback, type FeedbackCategory } from '../../services/api/campus'
 import { errorTextOf, formatDateTime } from '../shared/page-utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -111,11 +139,53 @@ const submitting = ref(false)
 const submitError = ref('')
 const receipt = ref<Feedback | null>(null)
 
+const history = ref<Feedback[]>([])
+const historyState = ref<'loading' | 'ready' | 'error'>('loading')
+const historyError = ref('')
+
 const canSubmit = computed(() => category.value !== null && body.value.trim().length > 0)
 
 function stateLabel(state: Feedback['state']): string {
   return STATE_LABELS[state] ?? state
 }
+
+function categoryLabel(category: Feedback['category']): string {
+  return CATEGORY_OPTIONS.find((option) => option.value === category)?.label ?? category ?? ''
+}
+
+async function loadHistory(): Promise<void> {
+  historyState.value = 'loading'
+  historyError.value = ''
+  try {
+    const page = await listFeedback({ limit: 20 })
+    history.value = page.items
+    historyState.value = 'ready'
+  } catch (cause) {
+    historyError.value = errorTextOf(cause, t('mini.feedback.historyError'))
+    historyState.value = 'error'
+  }
+}
+
+/**
+ * 帮助中心/失败态的工单预填（M2-3）：category 必须是契约枚举，body 截到 4000 字。
+ * query 只是表单初值，提交仍走正常校验；非法分类直接忽略，不猜。
+ */
+function applyQueryPrefill(): void {
+  const params = Taro.useRouter().params ?? {}
+  const rawCategory = typeof params.category === 'string' ? params.category : ''
+  if (CATEGORY_OPTIONS.some((option) => option.value === rawCategory)) {
+    category.value = rawCategory as FeedbackCategory
+  }
+  const rawBody = typeof params.body === 'string' ? params.body : ''
+  if (rawBody) {
+    body.value = rawBody.slice(0, BODY_MAX)
+  }
+}
+
+onMounted(() => {
+  applyQueryPrefill()
+  void loadHistory()
+})
 
 async function submit(): Promise<void> {
   if (submitting.value || !canSubmit.value) return
@@ -127,6 +197,7 @@ async function submit(): Promise<void> {
       category: category.value as FeedbackCategory,
       body: body.value.trim(),
     })
+    void loadHistory()
   } catch (cause) {
     submitError.value = errorTextOf(cause, t('mini.tpl.failed-to-submit-feedback'))
   } finally {
@@ -147,10 +218,15 @@ defineExpose({
   submitting,
   submitError,
   receipt,
+  history,
+  historyState,
+  historyError,
   canSubmit,
   submit,
   resetForm,
+  loadHistory,
   stateLabel,
+  categoryLabel,
   BODY_MAX,
   CATEGORY_OPTIONS,
 })
@@ -222,5 +298,27 @@ defineExpose({
   &__receipt-label { width: 150rpx; flex-shrink: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__receipt-value { flex: 1; min-width: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
   &__receipt-note { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; text-align: center; }
+  &__history { margin-top: 56rpx; display: flex; flex-direction: column; gap: 16rpx; }
+  &__history-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__history-note { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
+  &__history-error { display: flex; flex-direction: column; gap: 12rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__history-list { display: flex; flex-direction: column; gap: 8rpx; }
+  &__history-card {
+    display: flex; flex-direction: column; gap: 8rpx;
+    padding: 20rpx 0; border-bottom: 1rpx solid var(--feige-hairline);
+    &:last-child { border-bottom: 0; }
+  }
+  &__history-head { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; }
+  &__history-category { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+  &__history-state { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__history-content { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+  &__history-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__history-reply {
+    display: flex; flex-direction: column; gap: 6rpx;
+    margin-top: 8rpx; padding: 16rpx;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-md);
+  }
+  &__history-reply-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+  &__history-reply-text { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
 }
 </style>

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Set;
 
 import com.feige.v2.kernel.error.ErrorCode;
@@ -104,6 +105,37 @@ class LowcodeSchemaPrecheckTest {
     }
 
     @Test
+    @DisplayName("注册表组件逐项过预检（30→46 对齐，不再错杀编辑器可配组件）")
+    void allRegistryComponentsPass() {
+        List<String> components = List.of("form-input", "form-button", "address-picker", "page-header",
+                "page-footer", "quick-entry-grid", "operation-slot", "notice-bar", "banner-carousel",
+                "post-card", "order-card", "user-card", "topic-chip", "stats-row", "price-tag", "status-pill");
+        for (String component : components) {
+            String schema = VALID_V3.replace("\"componentType\":\"text\"",
+                    "\"componentType\":\"" + component + "\"");
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(schema))
+                    .as("组件 %s 应被预检接受", component)
+                    .doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("注册表页面路由逐项过预检（模板 pageKey 不再被错杀）")
+    void allRegistryPageKeysPass() {
+        List<String> pageKeys = List.of("secondhand-list", "forum-home", "errand-publish", "feed",
+                "profile", "activity-list", "article", "listing-publish", "wallet", "address-book",
+                "favorites", "membership", "notifications", "search", "security", "settings", "topics",
+                "topic-feed", "content-detail", "user-profile", "errand-order", "feedback");
+        for (String pageKey : pageKeys) {
+            String schema = VALID_V3.replace("\"pageKey\":\"activity-detail\"",
+                    "\"pageKey\":\"" + pageKey + "\"");
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(schema))
+                    .as("pageKey %s 应被预检接受", pageKey)
+                    .doesNotThrowAnyException();
+        }
+    }
+
+    @Test
     @DisplayName("动作安全边界和登录链路必须通过服务端复核")
     void actionRedLines() {
         assertThat(codeOf(VALID_V3.replace("\"target\":\"internal-page\",\"pageKey\":\"activity-detail\"",
@@ -115,6 +147,71 @@ class LowcodeSchemaPrecheckTest {
         assertThat(codeOf(VALID_V3.replace("\"actions\":[{\"id\":\"go\",\"actionType\":\"navigate\",\"config\":{\"target\":\"internal-page\",\"pageKey\":\"activity-detail\"}}]",
                 "\"actions\":[{\"id\":\"gate\",\"actionType\":\"login-gate\",\"config\":{\"continueActionId\":\"gate\"}}]")))
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    private String withActions(String actions) {
+        return VALID_V3.replace(
+                "\"actions\":[{\"id\":\"go\",\"actionType\":\"navigate\",\"config\":{\"target\":\"internal-page\",\"pageKey\":\"activity-detail\"}}]",
+                "\"actions\":" + actions);
+    }
+
+    @Test
+    @DisplayName("form-submit：合法表单映射通过；未登记动作/白名单外参数/缺映射拒绝")
+    void formSubmitValidatedAgainstNativeRegistry() {
+        String errand = "[{\"id\":\"fs\",\"actionType\":\"form-submit\",\"config\":{\"nativeActionKey\":\"trade:errand:order-create\"," +
+                "\"fieldMapping\":{\"pickupPoint\":\"errandPickupPoint\",\"tipYuanText\":\"errandTipYuan\"}}}]";
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(withActions(errand)))
+                .doesNotThrowAnyException();
+
+        String unknownAction = errand.replace("trade:errand:order-create", "pay:hack");
+        assertThat(codeOf(withActions(unknownAction))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+
+        String forbiddenParam = errand.replace("\"pickupPoint\"", "\"schoolId\"");
+        assertThat(codeOf(withActions(forbiddenParam))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+
+        String missingMapping = "[{\"id\":\"fs\",\"actionType\":\"form-submit\",\"config\":{\"nativeActionKey\":\"trade:errand:order-create\"}}]";
+        assertThat(codeOf(withActions(missingMapping))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("原生动作：item/route 参数按目标页白名单放行；未登记 key 与白名单外参数拒绝")
+    void nativeActionParamsValidated() {
+        String signup = "[{\"id\":\"signup\",\"actionType\":\"native-business-action\",\"config\":{\"nativeActionKey\":\"activity:signup:open\"," +
+                "\"params\":{\"activityId\":{\"type\":\"route\",\"value\":\"activityId\"}}}}]";
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(withActions(signup)))
+                .doesNotThrowAnyException();
+
+        String rowBound = signup.replace("{\"type\":\"route\",\"value\":\"activityId\"}", "{\"type\":\"item\",\"value\":\"id\"}");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(withActions(rowBound)))
+                .doesNotThrowAnyException();
+
+        assertThat(codeOf(withActions(signup.replace("activity:signup:open", "activity:signup:hack"))))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(codeOf(withActions(signup.replace("\"activityId\":{\"type", "\"schoolId\":{\"type"))))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(codeOf(withActions(signup.replace("\"type\":\"route\"", "\"type\":\"script\""))))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(codeOf(withActions(signup.replace("\"value\":\"activityId\"", "\"value\":\"../../etc\""))))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("h5 路由参数按登记页白名单校验（活动详情允许 activityId，不再一刀切拒绝）")
+    void routeNavigationParamsUseRegisteredRouteWhitelist() {
+        String ok = "[{\"id\":\"r\",\"actionType\":\"navigate\",\"config\":{\"target\":\"h5-route\",\"route\":\"/activity\"," +
+                "\"params\":{\"activityId\":{\"type\":\"literal\",\"value\":\"0197aaaa-bbbb\"}}}}]";
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(withActions(ok)))
+                .doesNotThrowAnyException();
+        String bad = ok.replace("\"activityId\"", "\"callback\"");
+        assertThat(codeOf(withActions(bad))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("动作 config 按类型收窄：navigate 携带 fieldMapping 被拒（不再到运行时才失败）")
+    void perActionConfigKeysEnforced() {
+        String navigateWithMapping = "[{\"id\":\"go\",\"actionType\":\"navigate\",\"config\":{\"target\":\"internal-page\",\"pageKey\":\"activity-detail\"," +
+                "\"fieldMapping\":{\"activityId\":\"x\"}}}]";
+        assertThat(codeOf(withActions(navigateWithMapping))).isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 
     @Test

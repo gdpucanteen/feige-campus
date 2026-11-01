@@ -351,6 +351,63 @@ public class V2IdentityConfiguration {
         return growth;
     }
 
+    /**
+     * 邀请码（V133）：邀请是增长体系的入口动作，仓储与用例都落在 identity。
+     * 兑换与建码都包在 {@link UnitOfWork} 内；积分奖励与兑换行同事务。
+     */
+    @Bean
+    com.feige.v2.identity.port.InviteRepository inviteRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqInviteRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.identity.application.InviteApplicationService inviteApplicationService(
+            com.feige.v2.identity.port.InviteRepository inviteRepository,
+            com.feige.v2.identity.application.GrowthApplicationService growth,
+            AccountRepository accountRepository,
+            com.feige.v2.identity.application.GrowthTaskApplicationService growthTaskApplicationService,
+            UnitOfWork unitOfWork,
+            TimeProvider time) {
+        // V137 被邀请人进度视图：昵称掩码读账号聚合，任务进度直接复用每日任务用例（口径同源）。
+        return new com.feige.v2.identity.application.InviteApplicationService(inviteRepository, growth,
+                accountRepository, growthTaskApplicationService, unitOfWork, time);
+    }
+
+    /** 每日任务（V134）：进度取当日积分流水；领取行按自然日唯一，奖励与领取同事务。 */
+    @Bean
+    com.feige.v2.identity.port.GrowthTaskRepository growthTaskRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqGrowthTaskRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.identity.application.GrowthTaskApplicationService growthTaskApplicationService(
+            com.feige.v2.identity.port.GrowthTaskRepository growthTaskRepository,
+            com.feige.v2.identity.application.GrowthApplicationService growth,
+            UnitOfWork unitOfWork,
+            TimeProvider time) {
+        return new com.feige.v2.identity.application.GrowthTaskApplicationService(growthTaskRepository, growth,
+                unitOfWork, time);
+    }
+
+    /**
+     * 积分兑换商城（V135）：目录是校内配置、兑换是账号事实，两侧共用 identity 的增长体系。
+     * 扣分/占库存/落凭证包在同一 {@link UnitOfWork} 里，任一步失败整体回滚。
+     */
+    @Bean
+    com.feige.v2.identity.port.RewardRepository rewardRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqRewardRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.identity.application.RewardApplicationService rewardApplicationService(
+            com.feige.v2.identity.port.RewardRepository rewardRepository,
+            com.feige.v2.identity.application.GrowthApplicationService growth,
+            UnitOfWork unitOfWork,
+            TimeProvider time) {
+        return new com.feige.v2.identity.application.RewardApplicationService(rewardRepository, growth,
+                unitOfWork, time);
+    }
+
     /** 读 forum_setting 0/1 开关键并归一为 boolean（缺省/解析失败 = true=开，不阻断业务）。 */
     private static boolean intFlagOn(com.feige.v2.platform.operation.ForumSettingsService settings, String key) {
         Object value = settings.current().values().get(key);

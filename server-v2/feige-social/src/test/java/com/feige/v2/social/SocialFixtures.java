@@ -266,20 +266,34 @@ public final class SocialFixtures {
     public static final class FakeContentAccess implements ContentAccessQueryPort {
 
         private record Gate(long tenantId, PublicId owner, boolean authorVerified, SchoolAccessPolicyMode mode,
-                            boolean anonymousAuthor, boolean deleted) {
+                            boolean anonymousAuthor, boolean deleted,
+                            com.feige.v2.kernel.anon.AnonymousPersona persona) {
         }
 
         private final Map<String, Gate> gates = new ConcurrentHashMap<>();
 
         public void register(PublicId contentId, PublicId owner, long tenantId, boolean authorVerified,
                              SchoolAccessPolicyMode mode) {
-            gates.put(contentId.value(), new Gate(tenantId, owner, authorVerified, mode, false, false));
+            register(contentId, owner, tenantId, authorVerified, mode, null);
+        }
+
+        /** 注册匿名内容（V138 persona）：gate 记住帖主 persona，供 personaFactOf 撑起楼主复用分支。 */
+        public void register(PublicId contentId, PublicId owner, long tenantId, boolean authorVerified,
+                             SchoolAccessPolicyMode mode, com.feige.v2.kernel.anon.AnonymousPersona persona) {
+            gates.put(contentId.value(), new Gate(tenantId, owner, authorVerified, mode,
+                    persona != null, false, persona));
+        }
+
+        /** @return 帖主 persona（匿名内容注册时给出）；测试断言楼主评论复用分支用。 */
+        public com.feige.v2.kernel.anon.AnonymousPersona personaOf(PublicId contentId) {
+            Gate gate = gates.get(contentId.value());
+            return gate == null ? null : gate.persona();
         }
 
         public void markDeleted(PublicId contentId) {
             Gate gate = gates.get(contentId.value());
             gates.put(contentId.value(), new Gate(gate.tenantId(), gate.owner(), gate.authorVerified(), gate.mode(),
-                    gate.anonymousAuthor(), true));
+                    gate.anonymousAuthor(), true, gate.persona()));
         }
 
         public SchoolAccessPolicyMode modeOf(PublicId contentId) {
@@ -331,6 +345,17 @@ public final class SocialFixtures {
         @Override
         public Optional<PublicId> ownerForNotification(PublicId contentId) {
             return Optional.ofNullable(gates.get(contentId.value())).map(Gate::owner);
+        }
+
+        /** 楼主复用分支的事实源（V138 §4.3）：fake 直读 gate 上注册的 persona。 */
+        @Override
+        public java.util.Optional<ContentPersonaFact> personaFactOf(PublicId contentId) {
+            Gate gate = gates.get(contentId.value());
+            if (gate == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new ContentPersonaFact(gate.owner(), gate.anonymousAuthor(),
+                    Optional.ofNullable(gate.persona())));
         }
 
         @Override
@@ -457,6 +482,30 @@ public final class SocialFixtures {
         @Override
         public Optional<Comment> findById(PublicId commentId) {
             return Optional.ofNullable(rows.get(commentId.value()));
+        }
+
+        /** 与 jOOQ 同口径：含已删/折叠行（防"删评洗身份"）、直读列、NULL 列不派生 legacy。 */
+        @Override
+        public java.util.Optional<com.feige.v2.kernel.anon.AnonymousPersona> findAuthorPersonaInThread(
+                PublicId contentId, PublicId authorId) {
+            return rows.values().stream()
+                    .filter(c -> c.contentId().equals(contentId) && c.authorId().equals(authorId))
+                    .filter(Comment::anonymous)
+                    .filter(c -> c.anonAlias() != null)
+                    .min((left, right) -> left.createdAt().compareTo(right.createdAt()))
+                    .map(c -> new com.feige.v2.kernel.anon.AnonymousPersona(c.anonAlias(), c.anonAvatarKey()));
+        }
+
+        /** distinct (alias, avatarKey)；实现注记：同帖同作者恒同 persona（写链保证），去重靠取本人首行同法。 */
+        @Override
+        public java.util.Set<com.feige.v2.kernel.anon.AnonymousPersona> findThreadPersonas(PublicId contentId) {
+            java.util.Set<com.feige.v2.kernel.anon.AnonymousPersona> personas = new java.util.LinkedHashSet<>();
+            for (Comment c : rows.values()) {
+                if (c.contentId().equals(contentId) && c.anonymous() && c.anonAlias() != null) {
+                    personas.add(new com.feige.v2.kernel.anon.AnonymousPersona(c.anonAlias(), c.anonAvatarKey()));
+                }
+            }
+            return personas;
         }
 
         /** 与 jOOQ 同口径：NEWEST = id 降序；HOTTEST = (replyCount, id) 复合降序。 */
@@ -924,6 +973,24 @@ public final class SocialFixtures {
                                               String cursor, int limit) {
             List<Report> matched = rows.values().stream()
                     .filter(report -> report.tenantId() == tenantId && states.contains(report.status()))
+                    .sorted((left, right) -> PublicId.compare(right.reportId(), left.reportId()))
+                    .toList();
+            if (cursor != null && !cursor.isBlank()) {
+                PublicId exclusiveLower = PublicId.parse(cursor);
+                matched = matched.stream()
+                        .filter(report -> PublicId.compare(report.reportId(), exclusiveLower) < 0)
+                        .toList();
+            }
+            int bounded = Math.max(1, limit);
+            return CursorPage.of(matched.stream().limit(bounded + 1).toList(), null);
+        }
+
+        @Override
+        public CursorPage<Report> pageByReporter(long tenantId, PublicId reporterId,
+                                                 String cursor, int limit) {
+            List<Report> matched = rows.values().stream()
+                    .filter(report -> report.tenantId() == tenantId
+                            && report.reporterId().equals(reporterId))
                     .sorted((left, right) -> PublicId.compare(right.reportId(), left.reportId()))
                     .toList();
             if (cursor != null && !cursor.isBlank()) {

@@ -83,7 +83,9 @@ class JooqSecondhandOrderRepositoryTest {
             field(name("remark"), String.class),
             field(name("carrier_code"), String.class),
             field(name("tracking_no"), String.class),
-            field(name("ship_note"), String.class)};
+            field(name("ship_note"), String.class),
+            field(name("refund_rejected_at"), LocalDateTime.class),
+            field(name("refund_reject_reason"), String.class)};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -97,7 +99,7 @@ class JooqSecondhandOrderRepositoryTest {
     private final JooqSecondhandOrderRepository repository = new JooqSecondhandOrderRepository(db.dsl(), cipher);
 
     @Test
-    @DisplayName("insert 绑定全部聚合事实：34 个绑定值含五轴状态、在途退款工单、待审批退款额、交接留言与 version=1")
+    @DisplayName("insert 绑定全部聚合事实：36 个绑定值含五轴状态、在途退款工单、待审批退款额、交接留言与 version=1")
     void insertBindsEveryAggregateFact() {
         PublicId orderId = PublicId.random();
         SecondhandOrder order = newOrder(orderId);
@@ -108,9 +110,9 @@ class JooqSecondhandOrderRepositoryTest {
         assertThat(sql).startsWith("insert into `secondhand_order`");
         assertThat(sql).contains("`order_no`").contains("`item_title`").contains("`paid_minor`")
                 .contains("`escrow_state`").contains("`settlement_state`").contains("`remark`").contains("`ship_note`")
-                .contains("`pending_refund_amount_minor`");
+                .contains("`pending_refund_amount_minor`").contains("`refund_reject_reason`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(34);
+        assertThat(bindings).hasSize(36);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(orderId.uuid()));
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat(bindings[2]).isEqualTo("SH-1001-20260919-00000001");
@@ -132,8 +134,11 @@ class JooqSecondhandOrderRepositoryTest {
         assertThat(bindings[28]).isNull();
         assertThat(bindings[29]).isNull();
         assertThat(bindings[30]).as("V80 发货留言未发货为 NULL").isNull();
-        assertThat(bindings[31]).isEqualTo(UTC_T0);
-        assertThat(bindings[33]).isEqualTo(1L);
+        // V127 退款否决留痕：新开单从未发生否决，两列均为 NULL。
+        assertThat(bindings[31]).isNull();
+        assertThat(bindings[32]).isNull();
+        assertThat(bindings[33]).isEqualTo(UTC_T0);
+        assertThat(bindings[35]).isEqualTo(1L);
     }
 
     @Test
@@ -160,7 +165,7 @@ class JooqSecondhandOrderRepositoryTest {
                 order.paidAt(), order.shippedAt(), order.receivedAt(), order.completedAt(), order.cancelledAt(),
                 order.closedAt(), 2L, order.arbitrations(), order.pendingRefundTicket(),
                 order.pendingRefundAmount(), order.pickupAddress(), order.remark(), order.carrierCode(),
-                order.trackingNo(), order.shipNote())))
+                order.trackingNo(), order.shipNote(), order.refundRejectedAt(), order.refundRejectReason())))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("version 必须为 1");
     }
@@ -188,9 +193,9 @@ class JooqSecondhandOrderRepositoryTest {
                 .contains("`paid_minor` = ?").contains("`escrow_state` = ?");
         assertThat(cas.wherePart()).contains("`id` = ?").contains("`order_state` = ?").contains("`version` = ?");
         Object[] bindings = cas.bindings();
-        // CAS 语句的绑定：SET 25 个（V89 起待审批退款额随同落库；最后是 version=3），
+        // CAS 语句的绑定：SET 27 个（V89 待审批退款额 + V127 退款否决两列随同落库；最后是 version=3），
         // WHERE 3 个（id、期望态 RESERVED、期望版本 2）。
-        assertThat(bindings).hasSize(28);
+        assertThat(bindings).hasSize(30);
         assertThat(bindings[5]).isEqualTo("PAID");
         assertThat(bindings[9]).isEqualTo("NOT_SETTLED");
         assertThat(bindings[16]).as("已付款但无在途退款命令：绑 NULL，不能留上一次的工单").isNull();
@@ -198,10 +203,12 @@ class JooqSecondhandOrderRepositoryTest {
         assertThat(bindings[10]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC));
         assertThat(bindings[18]).isEqualTo("宿舍区 5 栋快递驿站");
         assertThat(bindings[19]).as("V80 下单留言在每次 CAS 原样回写").isEqualTo("周日下午在图书馆门口交易");
-        assertThat(bindings[24]).isEqualTo(3L);
-        assertThat((byte[]) bindings[25]).isEqualTo(UuidBytes.toBytes(orderId.uuid()));
-        assertThat(bindings[26]).isEqualTo("RESERVED");
-        assertThat(bindings[27]).isEqualTo(reserved.version());
+        assertThat(bindings[23]).as("V127 退款否决时刻：本单从未否决，绑 NULL").isNull();
+        assertThat(bindings[24]).as("V127 退款否决理由：本单从未否决，绑 NULL").isNull();
+        assertThat(bindings[26]).isEqualTo(3L);
+        assertThat((byte[]) bindings[27]).isEqualTo(UuidBytes.toBytes(orderId.uuid()));
+        assertThat(bindings[28]).isEqualTo("RESERVED");
+        assertThat(bindings[29]).isEqualTo(reserved.version());
         // 仲裁密文（第二条语句，onDuplicateKeyUpdate 前后的密文是同一份字节）必须能解回空列表。
         Object[] docBindings = db.executed().get(1).bindings();
         byte[] doc = (byte[]) docBindings[2];
@@ -392,7 +399,7 @@ class JooqSecondhandOrderRepositoryTest {
                 LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC),
                 null, null, null, null, null, null, null,
                 UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC), 3L, null,
-                null, null, null, null, null};
+                null, null, null, null, null, null, null};
     }
 
     private static Object[] awaitingPaymentRow(PublicId orderId) {
@@ -401,7 +408,7 @@ class JooqSecondhandOrderRepositoryTest {
                 UuidBytes.toBytes(PublicId.random().uuid()), "九成新机械键盘", 5000L, "CNY", 0L, 0L,
                 null, null, "RESERVED", "UNPAID", "NOT_SHIPPED", "NONE", "NOT_SETTLED",
                 null, null, null, null, null, null, null, null,
-                UTC_T0, UTC_T0, 1L, null, null, null, null, null, null};
+                UTC_T0, UTC_T0, 1L, null, null, null, null, null, null, null, null};
     }    @Test
     @DisplayName("findByIdInTenant：跨校只读 tenant_id 一列就收口，取行（含仲裁密文解密）那条语句根本不发出")
     void tenantScopedReadDoesNotDecryptForeignRow() {

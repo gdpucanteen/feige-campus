@@ -542,8 +542,50 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
         long openFeedback = count(table(name("feedback_ticket")), inScope.and(text("state").eq("OPEN")));
         // 救援任务存量（异常订单卡片的事实地基）：OPEN 即尚未处置，DONE/CANCELLED 是终态。
         long openRescueTasks = count(table(name("errand_sla_task")), inScope.and(text("status").eq("OPEN")));
+        // 审批待办（V129）：只数 PENDING 且未过期；APPROVED 是"待执行"而不是"待复核"。
+        // expires_at 必须进谓词：审批页的旧单要靠读路径惰性收敛，若卡片先数进来，
+        // 就会出现"卡片 3 条、点进去 0 条"（列表一读就 EXPIRED）——与二手审核队列同一条纪律。
+        long pendingApprovals = count(table(name("operation_approval")),
+                inScope.and(text("state").eq("PENDING"))
+                        .and(field(name("expires_at"), LocalDateTime.class)
+                                .gt(LocalDateTime.ofInstant(now, ZoneOffset.UTC))));
         return new QueuesOverview(pendingContent, overdueContent, pendingReports, pendingVerifications,
-                pendingSecondhandReviews, openFeedback, openRescueTasks);
+                pendingSecondhandReviews, openFeedback, openRescueTasks, pendingApprovals);
+    }
+
+    @Override
+    public FunnelStats funnel(TenantScoped scope, Instant from, Instant to) {
+        Condition inScope = inTenant(scope, "tenant_id");
+        Table<?> errand = table(name("errand_order"));
+        long listings = count(table(name("secondhand_listing")),
+                inScope.and(inWindow(field(name("created_at"), LocalDateTime.class), from, to)));
+        long orders = count(table(name("secondhand_order")),
+                inScope.and(inWindow(field(name("created_at"), LocalDateTime.class), from, to)));
+        long paid = count(table(name("secondhand_order")),
+                inScope.and(field(name("paid_at"), LocalDateTime.class).isNotNull())
+                        .and(inWindow(field(name("paid_at"), LocalDateTime.class), from, to)));
+        long completed = count(table(name("secondhand_order")),
+                inScope.and(field(name("completed_at"), LocalDateTime.class).isNotNull())
+                        .and(inWindow(field(name("completed_at"), LocalDateTime.class), from, to)));
+        long errandCreated = count(errand,
+                inScope.and(inWindow(field(name("created_at"), LocalDateTime.class), from, to)));
+        long errandAccepted = count(errand,
+                inScope.and(field(name("accepted_at"), LocalDateTime.class).isNotNull())
+                        .and(inWindow(field(name("accepted_at"), LocalDateTime.class), from, to)));
+        long errandDelivered = count(errand,
+                inScope.and(field(name("delivered_at"), LocalDateTime.class).isNotNull())
+                        .and(inWindow(field(name("delivered_at"), LocalDateTime.class), from, to)));
+        long errandCompleted = count(errand,
+                inScope.and(field(name("completed_at"), LocalDateTime.class).isNotNull())
+                        .and(inWindow(field(name("completed_at"), LocalDateTime.class), from, to)));
+        return new FunnelStats(listings, orders, paid, completed, errandCreated, errandAccepted,
+                errandDelivered, errandCompleted);
+    }
+
+    /** UTC [from,to)：与 totals/序列同一窗口口径，边界含头不含尾。 */
+    private static Condition inWindow(Field<LocalDateTime> column, Instant from, Instant to) {
+        return column.ge(LocalDateTime.ofInstant(from, ZoneOffset.UTC))
+                .and(column.lt(LocalDateTime.ofInstant(to, ZoneOffset.UTC)));
     }
 
     @Override
@@ -556,6 +598,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 "applied_at", from, to));
         rows.addAll(dailyCount(scope, "newSessionCount", table(name("device_session")),
                 "issued_at", from, to));
+        // 新增用户 ≠ 新增会话：account 的归属列是 home_school_id（不是 tenant_id），
+        // 用设备会话数冒充会放大/缩小真实拉新数（一个用户可建多条会话）。
+        rows.addAll(dailyCountOnColumn(scope, "newUserCount", table(name("account")),
+                "home_school_id", "created_at", from, to));
         rows.addAll(dailyCount(scope, "orderCount", ORDERS, "created_at", from, to));
         rows.addAll(dailySum(scope, "gmvAmountMinor", ORDERS, "created_at", from, to));
         // ---- 运营报表扩展（V2 reports）：评论数 + 跑腿/二手分项 ----
@@ -652,6 +698,22 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     private List<DailySeriesRow> dailyCount(TenantScoped scope, String metric, Table<?> target,
                                             String momentColumn, Instant from, Instant to) {
         return dailyCountWhere(scope, metric, target, momentColumn, DSL.trueCondition(), from, to);
+    }
+
+    /**
+     * 与 {@link #dailyCount} 同口径，但租户列由调用方指定：少数表（account）的归属列是
+     * home_school_id，硬套 tenant_id 会抛列不存在或统计错租户。
+     */
+    private List<DailySeriesRow> dailyCountOnColumn(TenantScoped scope, String metric, Table<?> target,
+                                                    String tenantColumn, String momentColumn,
+                                                    Instant from, Instant to) {
+        Field<LocalDateTime> moment = field(name(momentColumn), LocalDateTime.class);
+        Field<String> day = DSL.field("date_format({0}, '%Y-%m-%d')", String.class, moment);
+        return dsl.select(day, DSL.count())
+                .from(target)
+                .where(inTenant(scope, tenantColumn).and(window(momentColumn, from, to)))
+                .groupBy(day)
+                .fetch(row -> new DailySeriesRow(row.get(day), metric, ((Number) row.get(1)).longValue()));
     }
 
     /** dailyCount 带额外谓词（例如软删过滤）。 */

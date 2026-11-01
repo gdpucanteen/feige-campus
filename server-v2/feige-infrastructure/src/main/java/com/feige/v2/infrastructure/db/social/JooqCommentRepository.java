@@ -81,6 +81,10 @@ public final class JooqCommentRepository implements CommentRepository {
     private static final Field<Boolean> ANONYMOUS = field(name("content_comment", "anonymous"), Boolean.class);
     private static final Field<byte[]> PSEUDONYM_ID =
             field(name("content_comment", "author_pseudonym_id"), byte[].class);
+    /** 匿名 persona 两列（V138）：NULL = 未分配，读侧按 pseudonymId 派生兜底（D10），不回填。 */
+    private static final Field<String> ANON_ALIAS = field(name("content_comment", "anon_alias"), String.class);
+    private static final Field<String> ANON_AVATAR_KEY =
+            field(name("content_comment", "anon_avatar_key"), String.class);
     private static final Field<String> AUTHOR_VERIFICATION =
             field(name("content_comment", "author_verification"), String.class);
     private static final Field<String> STATE = field(name("content_comment", "state"), String.class);
@@ -117,8 +121,8 @@ public final class JooqCommentRepository implements CommentRepository {
     static final String STATE_DELETED = "DELETED";
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, CONTENT_ID, PARENT_ID, ROOT_ID, AUTHOR_ID,
-            BODY_CIPHERTEXT, ANONYMOUS, PSEUDONYM_ID, AUTHOR_VERIFICATION, STATE, CREATED_AT, DELETED_AT, VERSION,
-            REPLY_COUNT};
+            BODY_CIPHERTEXT, ANONYMOUS, PSEUDONYM_ID, ANON_ALIAS, ANON_AVATAR_KEY, AUTHOR_VERIFICATION, STATE,
+            CREATED_AT, DELETED_AT, VERSION, REPLY_COUNT};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -149,6 +153,9 @@ public final class JooqCommentRepository implements CommentRepository {
                     .set(CREATED_AT, utc(comment.createdAt()))
                     .set(DELETED_AT, utc(comment.deletedAt()))
                     .set(VERSION, comment.lockVersion())
+                    // 匿名 persona 两列（V138）：聚合不变式保证同空同非空；NULL = 未分配，不编造。
+                    .set(ANON_ALIAS, comment.anonAlias())
+                    .set(ANON_AVATAR_KEY, comment.anonAvatarKey())
                     // 两条无聚合字段的快照列：继承自内容行（V1 表注释"评论继承内容的访问快照"）。
                     .set(field(name("policy_version"), Long.class), snapshot.policyVersion)
                     .set(field(name("author_verification_school_id"), Long.class), snapshot.verificationSchoolId)
@@ -339,6 +346,52 @@ public final class JooqCommentRepository implements CommentRepository {
         return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
     }
 
+    @Override
+    public java.util.Optional<com.feige.v2.kernel.anon.AnonymousPersona> findAuthorPersonaInThread(
+            PublicId contentId, PublicId authorId) {
+        Objects.requireNonNull(contentId, "contentId");
+        Objects.requireNonNull(authorId, "authorId");
+        // 含已删/被折叠行（端口契约：删评不能洗掉本帖身份）；不按状态过滤、不过滤 deleted_at。
+        // 只读 anon_alias/anon_avatar_key 列（NULL 不派生 legacy——写路径冲突集只需要真实占用）。
+        Record row = dsl.select(ANON_ALIAS, ANON_AVATAR_KEY).from(COMMENT)
+                .where(CONTENT_ID.eq(bytes(contentId)))
+                .and(AUTHOR_ID.eq(bytes(authorId)))
+                .and(ANONYMOUS.isTrue())
+                .and(ANON_ALIAS.isNotNull())
+                .orderBy(CREATED_AT.asc(), ID.asc())
+                .limit(1)
+                .fetchOne();
+        return Optional.ofNullable(row).map(found -> personaOfRow(found.get(ANON_ALIAS), found.get(ANON_AVATAR_KEY)));
+    }
+
+    @Override
+    public java.util.Set<com.feige.v2.kernel.anon.AnonymousPersona> findThreadPersonas(PublicId contentId) {
+        Objects.requireNonNull(contentId, "contentId");
+        // distinct (anon_alias, anon_avatar_key)：含已删/被折叠行（防"删评洗身份"）。
+        // 残缺行（头像 key 未知）跳过——冲突集漏一个残缺身份的代价远小于发评论整链失败。
+        java.util.Set<com.feige.v2.kernel.anon.AnonymousPersona> personas = new java.util.HashSet<>();
+        for (Record row : dsl.selectDistinct(ANON_ALIAS, ANON_AVATAR_KEY).from(COMMENT)
+                .where(CONTENT_ID.eq(bytes(contentId)))
+                .and(ANONYMOUS.isTrue())
+                .and(ANON_ALIAS.isNotNull())
+                .fetch()) {
+            com.feige.v2.kernel.anon.AnonymousPersona persona =
+                    personaOfRow(row.get(ANON_ALIAS), row.get(ANON_AVATAR_KEY));
+            if (persona != null) {
+                personas.add(persona);
+            }
+        }
+        return personas;
+    }
+
+    /** 直读列构造 persona：残缺（昵称空/头像未知）返回 null，绝不抛错。 */
+    private static com.feige.v2.kernel.anon.AnonymousPersona personaOfRow(String alias, String avatarKey) {
+        if (!personaColumnsIntact(alias, avatarKey)) {
+            return null;
+        }
+        return new com.feige.v2.kernel.anon.AnonymousPersona(alias, avatarKey);
+    }
+
     private CursorPage<Comment> page(Condition condition, String cursor, int limit,
             org.jooq.OrderField<?>[] ordering, boolean heatKeyset) {
         int bounded = Math.max(1, limit);
@@ -402,12 +455,32 @@ public final class JooqCommentRepository implements CommentRepository {
 
     Comment map(Record row, List<PublicId> mediaIds) {
         PublicId commentId = requireColumn(id(row.get(ID)), "id", "评论", null);
+        boolean anonymous = Boolean.TRUE.equals(row.get(ANONYMOUS));
+        byte[] pseudonymBytes = row.get(PSEUDONYM_ID);
+        // persona 两列三段兜底（与 db.content 的 JooqAnonymousPersonaAdapter 同口径，D10）：
+        // 列固化且头像 key 可识别 → 直读；列 NULL/残缺但 pseudonymId 在 → 按存量别名确定性派生
+        // （读侧不落库、幂等，同一种子恒同一身份）；都缺 → 保持 null，聚合不变式显式拒绝。
+        String anonAlias = row.get(ANON_ALIAS);
+        String anonAvatarKey = row.get(ANON_AVATAR_KEY);
+        if (anonymous && !personaColumnsIntact(anonAlias, anonAvatarKey)) {
+            if (pseudonymBytes == null) {
+                anonAlias = null;
+                anonAvatarKey = null;
+            } else {
+                com.feige.v2.kernel.anon.AnonymousPersona legacy =
+                        com.feige.v2.kernel.anon.AnonymousPersonaGenerator.legacyDerive(pseudonymBytes);
+                anonAlias = legacy.alias();
+                anonAvatarKey = legacy.avatarKey();
+            }
+        }
         return Comment.restore(commentId,
                 requireColumn(id(row.get(CONTENT_ID)), "content_id", "评论", commentId),
                 requireColumn(row.get(TENANT_ID), "tenant_id", "评论", commentId),
                 requireColumn(id(row.get(AUTHOR_ID)), "author_id", "评论", commentId),
-                Boolean.TRUE.equals(row.get(ANONYMOUS)),
-                id(row.get(PSEUDONYM_ID)),
+                anonymous,
+                id(pseudonymBytes),
+                anonAlias,
+                anonAvatarKey,
                 requireColumn(verificationOf(row.get(AUTHOR_VERIFICATION)), "author_verification", "评论", commentId),
                 id(row.get(PARENT_ID)),
                 requireColumn(id(row.get(ROOT_ID)), "root_id", "评论", commentId),
@@ -420,6 +493,12 @@ public final class JooqCommentRepository implements CommentRepository {
                 row.get(REPLY_COUNT) == null ? 0 : row.get(REPLY_COUNT),
                 requireColumn(row.get(VERSION), "version", "评论", commentId),
                 mediaIds);
+    }
+
+    /** persona 两列是否完整可用：昵称非空且头像 key 在目录内（残缺按未分配处理，走 legacy 派生）。 */
+    private static boolean personaColumnsIntact(String alias, String avatarKey) {
+        return alias != null && !alias.isBlank()
+                && com.feige.v2.kernel.anon.AnonymousPersonaCatalog.isKnownAvatar(avatarKey);
     }
 
     private byte[] sealBody(Comment comment) {

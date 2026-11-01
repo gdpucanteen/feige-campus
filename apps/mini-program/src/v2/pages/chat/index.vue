@@ -100,6 +100,9 @@
                 :class="{ 'v2-chat__bubble--self': isSelf(row.message), 'v2-chat__bubble--recalled': row.message.recalled }"
                 @longpress="onMessageLongPress(row.message)"
               >
+                <view v-if="row.message.replyToMessageId" class="v2-chat__quote">
+                  <text class="v2-chat__quote-text">{{ quotedTextOf(row.message) }}</text>
+                </view>
                 <text>{{ row.message.recalled ? t('mini.chat.recalled') : row.message.body }}</text>
               </view>
               <view v-if="isSelf(row.message) && !row.message.recalled" class="v2-chat__meta">
@@ -147,6 +150,11 @@
         <view v-if="pendingOpener" class="v2-chat__request-banner">
           <text>{{ t('mini.chat.requestBanner', { remaining: requestRemaining }) }}</text>
         </view>
+        <view v-if="replyTarget" class="v2-chat__reply-bar">
+          <text class="v2-chat__reply-text">{{ t('mini.chat.replyingTo') }} {{ excerptOf(replyTarget) }}</text>
+          <view class="v2-chat__reply-cancel feige-press" :aria-label="t('mini.chat.cancelQuote')"
+                @tap="replyTarget = null">×</view>
+        </view>
         <view class="v2-chat__composer">
           <view class="feige-i feige-i-smile-gray v2-chat__emoji-toggle feige-press" @tap="emojiOpen = !emojiOpen" />
           <!-- maxlength 2000 与服务端领域口径一致（2026-10-24 P1-6）：本地先挡，不再打出"必被 400 拒"的长文 -->
@@ -192,7 +200,7 @@
       @close="reportSheetOpen = false"
     />
 
-    <!-- 消息操作菜单（V113：长按气泡 → 复制/转发/删除） -->
+    <!-- 消息操作菜单（V113：长按气泡 → 复制/转发/撤回） -->
     <feige-action-sheet
       :visible="messageSheetOpen"
       :actions="messageSheetActions"
@@ -502,6 +510,8 @@ const errorKind = ref<PageErrorKind>('error')
 const sendError = ref('')
 const messages = ref<LocalDmMessage[]>([])
 const draft = ref('')
+/** 引用回复目标（V130）：发送成功后清空；切换会话/发新消息不带旧引用。 */
+const replyTarget = ref<LocalDmMessage | null>(null)
 const emojiOpen = ref(false)
 const sendingId = ref('')
 const selfUserId = ref('')
@@ -1199,7 +1209,7 @@ async function locateMessage(messageId: string): Promise<void> {
   }
 }
 
-// ── 长按消息菜单（V113：复制 / 转发 / 删除）──
+// ── 长按消息菜单（V113：复制 / 转发 / 撤回）──
 const messageSheetOpen = ref(false)
 const forwardSheetOpen = ref(false)
 const activeMessage = ref<LocalDmMessage | null>(null)
@@ -1208,7 +1218,7 @@ const forwardTargets = ref<DmConversation[]>([])
 const messageSheetActions = computed(() => {
   const msg = activeMessage.value
   if (!msg) return []
-  const actions: Array<{ key: string; label: string; icon: string; danger?: boolean }> = []
+  const actions: Array<{ key: string; label: string; icon?: string; danger?: boolean }> = []
   // 复制：文本气泡都可复制（含自己发的和对方发的；撤回的无可复制内容）
   if (!msg.recalled && !msg.failed) {
     actions.push({ key: 'copy', label: t('mini.chat.actionCopy'), icon: 'feige-i-copy-gray' })
@@ -1217,9 +1227,13 @@ const messageSheetActions = computed(() => {
   if (!msg.recalled && !msg.failed) {
     actions.push({ key: 'forward', label: t('mini.chat.actionForward'), icon: 'feige-i-forward-gray' })
   }
-  // 删除（撤回）：只有自己发的未撤回消息可删
+  // 引用（V130）：未撤回、未失败的消息都能引用
+  if (!msg.recalled && !msg.failed) {
+    actions.push({ key: 'quote', label: t('mini.chat.quote') })
+  }
+  // 撤回：只有自己发的未撤回消息可撤回
   if (!msg.recalled && !msg.failed && isSelf(msg)) {
-    actions.push({ key: 'delete', label: t('mini.chat.actionDelete'), icon: 'feige-i-trash-gray', danger: true })
+    actions.push({ key: 'recall', label: t('mini.chat.actionRecall') })
   }
   return actions
 })
@@ -1235,7 +1249,8 @@ async function onMessageSheetSelect(key: string): Promise<void> {
   if (!msg) return
   if (key === 'copy') await copyMessage(msg)
   else if (key === 'forward') await openForwardPicker(msg)
-  else if (key === 'delete') await onRecall(msg)
+  else if (key === 'quote') replyTarget.value = msg
+  else if (key === 'recall') await onRecall(msg)
 }
 
 async function copyMessage(message: LocalDmMessage): Promise<void> {
@@ -1287,9 +1302,21 @@ async function onForwardTargetSelect(targetConversationId: string): Promise<void
   }
 }
 
+function excerptOf(message: LocalDmMessage): string {
+  return (message.body ?? '').slice(0, 30)
+}
+
+/** 被引用消息在同一会话已加载的消息里解析；不在当前分页时显示占位，不冒充原文。 */
+function quotedTextOf(message: LocalDmMessage): string {
+  const target = messages.value.find((item) => item.id === message.replyToMessageId)
+  return target ? excerptOf(target) : t('mini.chat.quotedMissing')
+}
+
 async function handleSend(): Promise<void> {
   const body = draft.value.trim()
   if (!body || !conversationId.value || state.value === 'submitting') return
+  // 引用回复走 REST：WS 帧当前不携带 replyToMessageId，走 WS 会静默丢掉引用。
+  const replyTo = replyTarget.value?.id ?? null
   // 陌生请求 3 条硬闸（服务端 DM_REQUEST_LIMIT 的客户端投影；UI 已锁，此守卫兜底竞态）
   if (pendingOpener.value && requestRemaining.value <= 0) {
     sendError.value = t('mini.chat.sendLimitReached')
@@ -1303,7 +1330,7 @@ async function handleSend(): Promise<void> {
   try {
     // 通道开着 → 走 WS chat.send（同一条连接）；确定性错误帧直接落文案，
     // 超时/通道失效回退 REST（同一 clientMessageId，服务端跨传输去重不会重发第二条）。
-    if (channelState.value === 'open') {
+    if (channelState.value === 'open' && replyTo === null) {
       const wsOutcome = await trySendViaSocket(sendingId.value, body)
       if (wsOutcome.outcome === 'acked') {
         await refreshLatest()
@@ -1322,10 +1349,12 @@ async function handleSend(): Promise<void> {
       clientMessageId: sendingId.value,
       kind: 'TEXT',
       body,
+      ...(replyTo === null ? {} : { replyToMessageId: replyTo }),
     }, { skipRetry: true, idempotencyKey: sendingId.value })
     messages.value = [...messages.value, sent]
     draft.value = ''
     sendingId.value = ''
+    replyTarget.value = null
     state.value = 'success'
   } catch (cause) {
     const accessDenied = cause instanceof V2ApiError && cause.code === 'ACCESS_DENIED'

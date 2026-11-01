@@ -8,6 +8,7 @@
  */
 import type { components } from '../../generated/typescript/schema'
 import type { LowcodeSchemaIssue } from './page-schema-v3'
+import { findLowcodeNativeAction } from './native-actions'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 
@@ -39,7 +40,7 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
     allowedParams: ['listingId', 'from'],
   },
   { pageKey: 'auth', h5: '/auth', miniProgram: '/v2/pages/auth/index', requiresAuth: false },
-  { pageKey: 'campus', h5: '/campus', miniProgram: '/v2/pages-trade/campus/index' },
+  { pageKey: 'campus', h5: '/campus', miniProgram: '/v2/pages-trade/campus/index', allowedParams: ['activityId'] },
   { pageKey: 'publish', h5: '/publish', miniProgram: '/v2/pages/publish/index', requiresAuth: true, allowedParams: [] },
   {
     pageKey: 'chat',
@@ -119,7 +120,26 @@ interface NavigateActionView {
     route?: string
     externalUrl?: string
     continueActionId?: string
+    nativeActionKey?: string
+    fieldMapping?: Record<string, string>
     params?: Record<string, { type: string; value: string }>
+  }
+}
+
+function checkParamKeys(
+  params: Record<string, unknown> | undefined,
+  allowedParams: readonly string[] | undefined,
+  path: string,
+  issues: LowcodeSchemaIssue[],
+): void {
+  for (const key of Object.keys(params ?? {})) {
+    if (FORBIDDEN_NAV_PARAM_KEYS.includes(key)) {
+      issues.push({ code: 'NAV_PARAM_FORBIDDEN', path: path + '.' + key, message: '导航参数 "' + key + '" 属于租户上下文，永不允许通过页面参数传递' })
+      continue
+    }
+    if (allowedParams !== undefined && !allowedParams.includes(key)) {
+      issues.push({ code: 'NAV_PARAM_NOT_ALLOWED', path: path + '.' + key, message: '目标页面不接受参数 "' + key + '"（白名单：' + (allowedParams.join(', ') || '无') + '）' })
+    }
   }
 }
 
@@ -129,14 +149,42 @@ function checkNavigateParams(
   registration: LowcodePageRouteRegistration | null,
   issues: LowcodeSchemaIssue[],
 ): void {
-  const params = action.config.params ?? {}
-  for (const key of Object.keys(params)) {
-    if (FORBIDDEN_NAV_PARAM_KEYS.includes(key)) {
-      issues.push({ code: 'NAV_PARAM_FORBIDDEN', path: path + '.config.params.' + key, message: '导航参数 "' + key + '" 属于租户上下文，永不允许通过页面参数传递' })
+  checkParamKeys(action.config.params as Record<string, unknown> | undefined, registration?.allowedParams, path + '.config.params', issues)
+}
+
+/**
+ * 原生动作目标校验：key 必须在注册表内，参数键必须在目标原生页的 allowedParams 内。
+ * 未登记的 key 或白名单外参数在发布前就拒绝——端侧运行时再拦一次是纵深，不是唯一闸门。
+ */
+function checkNativeAction(action: NavigateActionView, path: string, issues: LowcodeSchemaIssue[]): void {
+  const key = String(action.config.nativeActionKey ?? '')
+  const registration = findLowcodeNativeAction(key)
+  if (!registration) {
+    issues.push({ code: 'NATIVE_ACTION_NOT_REGISTERED', path: path + '.config.nativeActionKey', message: '原生动作 "' + key + '" 未在注册表登记' })
+    return
+  }
+  checkParamKeys(action.config.params as Record<string, unknown> | undefined, registration.allowedParams, path + '.config.params', issues)
+}
+
+function checkFormSubmit(action: NavigateActionView, path: string, issues: LowcodeSchemaIssue[]): void {
+  const key = String(action.config.nativeActionKey ?? '')
+  const registration = findLowcodeNativeAction(key)
+  if (!registration) {
+    issues.push({ code: 'NATIVE_ACTION_NOT_REGISTERED', path: path + '.config.nativeActionKey', message: 'form-submit 引用的原生动作 "' + key + '" 未在注册表登记' })
+    return
+  }
+  const mapping = action.config.fieldMapping
+  if (typeof mapping !== 'object' || mapping === null || Array.isArray(mapping)) {
+    issues.push({ code: 'ACTION_CONFIG_INVALID', path: path + '.config.fieldMapping', message: 'fieldMapping 必须是 { 参数名: 表单字段 key } 对象' })
+    return
+  }
+  for (const paramKey of Object.keys(mapping)) {
+    if (FORBIDDEN_NAV_PARAM_KEYS.includes(paramKey)) {
+      issues.push({ code: 'NAV_PARAM_FORBIDDEN', path: path + '.config.fieldMapping.' + paramKey, message: '表单映射参数 "' + paramKey + '" 属于租户上下文，永不允许传递' })
       continue
     }
-    if (registration?.allowedParams && !registration.allowedParams.includes(key)) {
-      issues.push({ code: 'NAV_PARAM_NOT_ALLOWED', path: path + '.config.params.' + key, message: '页面 ' + registration.pageKey + ' 不接受参数 "' + key + '"（白名单：' + (registration.allowedParams.join(', ') || '无') + '）' })
+    if (!registration.allowedParams.includes(paramKey)) {
+      issues.push({ code: 'NAV_PARAM_NOT_ALLOWED', path: path + '.config.fieldMapping.' + paramKey, message: '原生动作 ' + key + ' 不接受参数 "' + paramKey + '"（白名单：' + (registration.allowedParams.join(', ') || '无') + '）' })
     }
   }
 }
@@ -201,13 +249,17 @@ function checkLoginChains(actions: readonly NavigateActionView[], issues: Lowcod
   }
 }
 
-/** 发布前路由校验（§6.3）：动作导航、外链白名单、参数白名单、登录链安全。 */
+/** 发布前路由校验（§6.3）：动作导航、外链白名单、参数白名单、原生动作、登录链安全。 */
 export function validateSchemaRoutes(schema: LowcodePageSchemaV3): LowcodeSchemaIssue[] {
   const issues: LowcodeSchemaIssue[] = []
   const actions = (schema.actions ?? []) as unknown as readonly NavigateActionView[]
   for (const [index, action] of actions.entries()) {
     if (action.actionType === 'navigate') {
       checkNavigate(action, 'actions[' + index + ']', issues)
+    } else if (action.actionType === 'native-business-action') {
+      checkNativeAction(action, 'actions[' + index + ']', issues)
+    } else if (action.actionType === 'form-submit') {
+      checkFormSubmit(action, 'actions[' + index + ']', issues)
     }
   }
   checkLoginChains(actions, issues)

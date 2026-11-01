@@ -17,6 +17,7 @@ const mockAdminApi = {
   listErrandZones: vi.fn(),
   createErrandZone: vi.fn(),
   updateErrandZone: vi.fn(),
+  getErrandCampus: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -57,6 +58,8 @@ async function mountPage() {
 beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listErrandZones.mockResolvedValue(pageBody([zoneRow()]))
+  // M2-2：本校校区由服务端下发，新建区域默认回填该标识
+  mockAdminApi.getErrandCampus.mockResolvedValue({ campusId: CAMPUS_ID, name: '飞哥大学' })
 })
 
 describe('校园区域配置（V2）', () => {
@@ -129,6 +132,14 @@ describe('校园区域配置（V2）', () => {
     expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('已创建'))
     expect(mockAdminApi.listErrandZones).toHaveBeenCalledTimes(2)
     expect(wrapper.vm.createVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('新建对话框默认回填服务端下发的本校校区，不在页面上手抄 UUID', async () => {
+    const wrapper = await mountPage()
+    expect(mockAdminApi.getErrandCampus).toHaveBeenCalledTimes(1)
+    wrapper.vm.openCreateDialog()
+    expect(wrapper.vm.createCampusId).toBe(CAMPUS_ID)
     wrapper.unmount()
   })
 

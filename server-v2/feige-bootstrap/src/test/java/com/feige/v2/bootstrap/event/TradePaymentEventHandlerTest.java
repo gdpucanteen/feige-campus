@@ -38,6 +38,9 @@ class TradePaymentEventHandlerTest {
     private FakePaymentQuery payments;
     private List<TradeApplicationService.PaymentSucceededNotice> secondhandNotices;
     private List<ErrandApplicationService.PaymentSucceededNotice> errandNotices;
+    private List<com.feige.v2.platform.operation.ActivitySignupApplicationService.PaymentSucceededNotice>
+            activityNotices;
+    private com.feige.v2.money.application.RefundApplicationService refunds;
     private TradePaymentEventHandler handler;
 
     @BeforeEach
@@ -45,6 +48,8 @@ class TradePaymentEventHandlerTest {
         payments = new FakePaymentQuery();
         secondhandNotices = new ArrayList<>();
         errandNotices = new ArrayList<>();
+        activityNotices = new ArrayList<>();
+        refunds = org.mockito.Mockito.mock(com.feige.v2.money.application.RefundApplicationService.class);
         handler = new TradePaymentEventHandler(payments,
                 notice -> {
                     secondhandNotices.add(notice);
@@ -54,8 +59,17 @@ class TradePaymentEventHandlerTest {
                     errandNotices.add(notice);
                     return null;
                 },
-                notice -> null);
+                notice -> null,
+                notice -> {
+                    activityNotices.add(notice);
+                    return nextActivityConsumption;
+                },
+                refunds,
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
     }
+
+    private com.feige.v2.platform.operation.ActivitySignupApplicationService.PaymentConsumption
+            nextActivityConsumption;
 
     @Test
     @DisplayName("SECONDHAND：回查支付事实路由到二手消费，订单号/金额/租户/幂等键逐字段来自事实")
@@ -126,6 +140,54 @@ class TradePaymentEventHandlerTest {
 
         assertThat(thrown).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) thrown).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("ACTIVITY：回执确认锁座，不发起退款")
+    void routesActivityPaymentConfirmation() {
+        PublicId paymentOrderId = PublicId.random();
+        PublicId signupId = PublicId.random();
+        Money amount = Money.ofCnyMinor(2_000L);
+        payments.record(paymentOrderId, signupId, TENANT, amount, PaymentBizType.ACTIVITY);
+        PublicId payer = PublicId.random();
+        nextActivityConsumption = new com.feige.v2.platform.operation.ActivitySignupApplicationService
+                .PaymentConsumption(com.feige.v2.platform.operation.ActivitySignup.waitlisted(signupId, TENANT,
+                        PublicId.random(), payer, PAID_AT), false, payer, amount, "CONFIRMED");
+
+        String outcome = handler.onPaymentSucceeded(envelope(Map.of("paymentOrderId", paymentOrderId.value())));
+
+        assertThat(outcome).startsWith("payment.succeeded:consumed:ACTIVITY");
+        assertThat(activityNotices).hasSize(1);
+        assertThat(activityNotices.get(0).signupId()).isEqualTo(signupId);
+        assertThat(activityNotices.get(0).paymentId()).isEqualTo(paymentOrderId);
+        assertThat(activityNotices.get(0).amount()).isEqualTo(amount);
+        org.mockito.Mockito.verifyNoInteractions(refunds);
+    }
+
+    @Test
+    @DisplayName("ACTIVITY：锁座已失效时在同一事务里登记原路退款（固定幂等键）")
+    void refundsActivityPaymentWhenSeatGone() {
+        PublicId paymentOrderId = PublicId.random();
+        PublicId signupId = PublicId.random();
+        Money amount = Money.ofCnyMinor(2_000L);
+        payments.record(paymentOrderId, signupId, TENANT, amount, PaymentBizType.ACTIVITY);
+        PublicId payer = PublicId.random();
+        nextActivityConsumption = new com.feige.v2.platform.operation.ActivitySignupApplicationService
+                .PaymentConsumption(com.feige.v2.platform.operation.ActivitySignup.waitlisted(signupId, TENANT,
+                        PublicId.random(), payer, PAID_AT), true, payer, amount, "报名已取消");
+
+        handler.onPaymentSucceeded(envelope(Map.of("paymentOrderId", paymentOrderId.value())));
+
+        org.mockito.ArgumentCaptor<com.feige.v2.money.application.RefundApplicationService
+                .InitiateRefundCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(com.feige.v2.money.application.RefundApplicationService
+                        .InitiateRefundCommand.class);
+        org.mockito.Mockito.verify(refunds).initiateRefund(captor.capture());
+        assertThat(captor.getValue().paymentOrderId()).isEqualTo(paymentOrderId);
+        assertThat(captor.getValue().requestedBy()).isEqualTo(payer);
+        assertThat(captor.getValue().amount()).isEqualTo(amount);
+        assertThat(captor.getValue().idempotencyKey().value())
+                .isEqualTo("activity-auto-refund-" + paymentOrderId.value());
     }
 
     // ------------------------------------------------------------------ 夹具

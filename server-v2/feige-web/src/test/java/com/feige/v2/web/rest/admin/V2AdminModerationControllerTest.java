@@ -91,7 +91,9 @@ class V2AdminModerationControllerTest {
     private MockMvc buildMvc() {
         return V2AdminEndpointHarness.mvc(
                 new V2AdminModerationController(contents, identity, ratings, profiles, tenants,
-                        channels, preferences, V2AdminEndpointHarness.adminAudit(audit),
+                        channels, preferences,
+                        org.mockito.Mockito.mock(com.feige.v2.platform.notification.NotificationApplicationService.class),
+                        V2AdminEndpointHarness.adminAudit(audit),
                         mock(com.feige.v2.commerce.application.ErrandApplicationService.class),
                         mock(com.feige.v2.commerce.application.SecondhandListingApplicationService.class),
                         mock(com.feige.v2.social.application.CommentApplicationService.class)),
@@ -135,7 +137,7 @@ class V2AdminModerationControllerTest {
     @Test
     @DisplayName("GET /admin/contents/{id}：ADMIN_REVIEW 视角下发正文与脱敏署名（论坛 P1-9 盲审收口）")
     void getsContentDetailForReview() throws Exception {
-        var presentation = new com.feige.v2.content.application.AuthorPresentation(EXPOSED_AUTHOR, "作者甲", false,
+        var presentation = com.feige.v2.content.application.AuthorPresentation.of(EXPOSED_AUTHOR, "作者甲", false,
                 com.feige.v2.contracts.access.VerificationStatus.VERIFIED);
         var noMedia = java.util.Collections.<com.feige.v2.content.port.MediaAccessPort.SignedMedia>emptyList();
         var noTopics = java.util.Collections.<com.feige.v2.content.application.TopicRef>emptyList();
@@ -152,7 +154,8 @@ class V2AdminModerationControllerTest {
                         java.time.Instant.parse("2026-03-01T00:00:00Z"),
                         java.time.Instant.parse("2026-03-01T00:30:00Z"), null, noComments,
                         null, "cache-key", false,
-                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC, null, null, null));
+                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC, null, null, null,
+                        false, false));
 
         mvc.perform(get("/api/v2/admin/contents/{id}", CONTENT_ID.value())
                         .header("Authorization", "Bearer admin-token"))
@@ -214,7 +217,8 @@ class V2AdminModerationControllerTest {
                         java.time.Instant.parse("2026-03-01T00:00:00Z"),
                         java.time.Instant.parse("2026-03-01T00:30:00Z"), null, noComments,
                         null, "cache-key", false,
-                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC, null, null, null));
+                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC, null, null, null,
+                        false, false));
 
         mvc.perform(get("/api/v2/admin/contents/{id}", CONTENT_ID.value())
                         .header("Authorization", "Bearer admin-token"))

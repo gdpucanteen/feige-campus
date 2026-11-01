@@ -296,6 +296,7 @@
       :item-layout="dataListLayout"
       :show-divider="boolProp('showDivider')"
       :items="dataListItems"
+      :clickable="Boolean(buttonActionId)"
       :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
       :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
       :title-weight="nodeStyleWeight(numProp('titleWeight') ?? styleNumProp('fontWeight'))"
@@ -309,6 +310,7 @@
       :card-radius="numProp('cardRadius')"
       :card-padding="numProp('cardPadding')"
       :card-background="nodeStyleColor(strProp('cardBackground'))"
+      @item-tap="onItemTap"
     />
     <lowcode-data-card
       v-else-if="type === 'data-card'"
@@ -561,7 +563,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'action', payload: { nodeId: string; actionId: string; event: 'tap' | 'long-press' }): void
+  (e: 'action', payload: { nodeId: string; actionId: string; event: 'tap' | 'long-press'; item?: Record<string, unknown> }): void
   (e: 'render-issue', payload: { nodeId: string; kind: string; message: string }): void
   (e: 'shell-tap', payload: { nodeId: string; parentNodeId: string | null }): void
   (e: 'shell-dragstart', payload: { nodeId: string }): void
@@ -996,14 +998,16 @@ const stateDescriptionStyle = computed<InlineTextStyle>(() => layoutTitleStyle.v
 const loadMoreStyle = computed<InlineTextStyle>(() => layoutTitleStyle.value)
 
 
-function fire(actionId: string | undefined, event: 'tap' | 'long-press'): void {
+function fire(actionId: string | undefined, event: 'tap' | 'long-press', item?: Record<string, unknown>): void {
   if (!actionId) return
-  if (!view.value.manifest?.eventSchema.some((item) => item.event === event)) return
-  emit('action', { nodeId: nodeId.value, actionId, event })
+  if (!view.value.manifest?.eventSchema.some((entry) => entry.event === event)) return
+  emit('action', item === undefined ? { nodeId: nodeId.value, actionId, event } : { nodeId: nodeId.value, actionId, event, item })
 }
 function onRootTap(): void { fire(view.value.rootTapActionId, 'tap') }
 function onRootLongPress(): void { fire(view.value.rootLongPressActionId, 'long-press') }
 function onButtonPress(actionId: string): void { fire(actionId, 'tap') }
+/** 数据列表整行点击：把该行原始数据一并上抛，供动作的 item 参数解析。 */
+function onItemTap(item: Record<string, unknown>): void { fire(view.value.rootTapActionId, 'tap', item) }
 /** 页面壳族交互区（返回/右侧区/轮播/入口/运营位/公告条）点击：统一走 node 级 tap action。 */
 function onShellZoneTap(): void { fire(view.value.rootTapActionId, 'tap') }
 

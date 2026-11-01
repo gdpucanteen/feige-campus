@@ -111,6 +111,13 @@ public final class AdminQueryService {
                 from, to);
     }
 
+    /** 转化漏斗（M3）：窗口与总览同一闸；四步都是窗口内独立事实。 */
+    public AdminReadGateway.FunnelStats funnelWithinTenant(ActiveTenant tenant, Instant from, Instant to) {
+        Objects.requireNonNull(tenant, "tenant");
+        requireWindow(from, to);
+        return read.funnel(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()), from, to);
+    }
+
     /** 留存队列（运营报表扩展）：窗口上限 92 天（足够覆盖次日 + 第 7 日判定）。 */
     public List<AdminReadGateway.RetentionCohortRow> retentionCohortsWithinTenant(ActiveTenant tenant,
                                                                                   Instant from, Instant to) {

@@ -11,6 +11,7 @@ import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.CompletionResult;
 import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
+import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.application.SettlementSubmission;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
@@ -24,6 +25,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.operation.AdminAuditService;
+import com.feige.v2.platform.operation.ApprovalApplicationService;
 import com.feige.v2.platform.schedule.ScheduleApplicationService;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.ImportRow;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.ImportSummary;
@@ -79,6 +81,11 @@ public class V2AdminOrderController {
      * 与 {@link AdminPermissionInterceptor} 的权限拒绝同表同形（{@code operation_audit}）。
      */
     private final AuditTrailPort auditTrail;
+    /**
+     * 审批中心（V129）：强操作的 {@code approvalId} 必须指向本租户内已通过复核、
+     * 且动作/目标/金额三格与本请求一致的有效审批单；执行成功后同一事务内把单据消费掉。
+     */
+    private final ApprovalApplicationService approvals;
     private final TimeProvider time;
 
     public V2AdminOrderController(TradeApplicationService trades, ErrandApplicationService errands,
@@ -86,7 +93,8 @@ public class V2AdminOrderController {
                                   DirectMessageApplicationService directMessages,
                                   DirectMessageAdminReadPort directMessageAdminRead,
                                   AdminAuditService adminAudit,
-                                  AuditTrailPort auditTrail, TimeProvider time) {
+                                  AuditTrailPort auditTrail, ApprovalApplicationService approvals,
+                                  TimeProvider time) {
         this.trades = trades;
         this.errands = errands;
         this.schedule = schedule;
@@ -95,6 +103,7 @@ public class V2AdminOrderController {
                 "directMessageAdminRead");
         this.adminAudit = adminAudit;
         this.auditTrail = java.util.Objects.requireNonNull(auditTrail, "auditTrail");
+        this.approvals = java.util.Objects.requireNonNull(approvals, "approvals");
         this.time = java.util.Objects.requireNonNull(time, "time");
     }
 
@@ -115,11 +124,15 @@ public class V2AdminOrderController {
                                     HttpServletRequest request) {
         ActiveTenant operator = V2AdminRequests.moneyOperator(request);
         String traceId = TraceIdFilter.of(request);
+        String ip = V2AdminRequests.clientIp(request);
         try {
-            return switch (body.bizType()) {
-                case SECONDHAND -> secondhand(body, operator, traceId, V2AdminRequests.clientIp(request));
-                case ERRAND -> errand(body, operator, traceId, V2AdminRequests.clientIp(request));
-            };
+            if (body.action() == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("action 不能为空");
+            }
+            // 审批单消费与业务动作同一工作单元：动作失败回滚时审批单不会被烧掉，
+            // 并发执行只有一笔 CAS 成功（另一笔连同领域写一起回滚）。
+            return approvals.execute(operator, requireApproval(body), requirementOf(body),
+                    () -> dispatch(body, operator, traceId, ip));
         } catch (V2Exception rejected) {
             // 审计自身不得掩盖原始拒绝：写失败时保留 rejected 作为主异常（suppressed 挂在它上面）。
             try {
@@ -130,6 +143,31 @@ public class V2AdminOrderController {
             }
             throw rejected;
         }
+    }
+
+    private ActionReceipt dispatch(OrderActionRequest body, ActiveTenant operator, String traceId, String ip) {
+        return switch (body.bizType()) {
+            case SECONDHAND -> secondhand(body, operator, traceId, ip);
+            case ERRAND -> errand(body, operator, traceId, ip);
+        };
+    }
+
+    /**
+     * 本次强操作对审批单的三格要求：动作码（审计目录同源）、目标与真实金额。
+     * 非退款类裁决（继续履行/放款/驳回）不产生资金，审批单也不得带金额——否则一次裁决就会
+     * 顺带批出一笔合同里不存在的钱。
+     */
+    private static ApprovalApplicationService.ApprovalRequirement requirementOf(OrderActionRequest body) {
+        Long amountMinor = switch (body.action()) {
+            case FORCE_REFUND -> body.amountMinor();
+            case RULE_ARBITRATION -> body.ruling() != null && body.ruling().requiresRefund()
+                    ? body.amountMinor() : null;
+            default -> null;
+        };
+        String currency = amountMinor == null ? null
+                : (body.currency() == null || body.currency().isBlank() ? "CNY" : body.currency());
+        return new ApprovalApplicationService.ApprovalRequirement(auditActionOf(body), targetTypeOf(body),
+                body.orderId(), amountMinor, currency);
     }
 
     public record OrderActionRequest(@NotNull PublicId orderId, BizType bizType, OrderAction action,
@@ -274,6 +312,70 @@ public class V2AdminOrderController {
                 "secondhand_order", orderId, auditedReason, null, null,
                 "messages=" + messages.size(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return new AdminOrderConversationView(conversationId, order.buyerId(), order.sellerId(), messages);
+    }
+
+    /**
+     * 订单工作台详情（契约 {@code adminGetOrder}）：五轴状态 + 金额/费用快照 + 迁移时间线。
+     *
+     * <p>时间线直接来自 {@code trade_order_move}（append-only，与状态机 CAS 同事务写入），
+     * 不再让运营从聊天记录或日志里反推"为什么退款/谁放的款"。租户与当事人读权限沿用
+     * {@code findForActor}：校级管理员只能看本校订单，跨校 404。费用快照缺失的历史订单
+     * 省略整格，不按当前费率补算。
+     */
+    @GetMapping("/orders/{id}")
+    public AdminOrderDetailView orderDetail(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant operator = V2AdminRequests.moneyOperator(request);
+        PublicId orderId = requireId(id);
+        SecondhandOrder order = trades.findForActor(operator, orderId);
+        List<StateMoveView> timeline = trades.orderTimeline(operator, orderId).stream()
+                .map(V2AdminOrderController::moveView)
+                .toList();
+        FeeView fee = trades.feeSnapshot(order.tenantId(), orderId)
+                .map(snapshot -> new FeeView(snapshot.itemAmount().minor(),
+                        snapshot.buyerServiceFee().minor(), snapshot.sellerCommission().minor(),
+                        snapshot.buyerTotal().minor(), snapshot.sellerNet().minor(),
+                        snapshot.platformRevenue().minor(), snapshot.itemAmount().currency()))
+                .orElse(null);
+        return new AdminOrderDetailView(order.orderId(), order.orderNo(), order.itemTitle(),
+                order.buyerId(), order.sellerId(), order.orderState().name(), order.paymentState().name(),
+                order.shippingState().name(), order.escrowState().name(), order.settlementState().name(),
+                order.price().minor(), order.paidAmount().minor(), order.refundedAmount().minor(),
+                order.price().currency(), order.version(), order.createdAt(), order.paidAt(), order.shippedAt(),
+                order.receivedAt(), order.completedAt(), order.cancelledAt(), order.closedAt(), fee,
+                List.copyOf(timeline));
+    }
+
+    private static StateMoveView moveView(StateMove move) {
+        return new StateMoveView(move.action(), move.orderStateFrom(), move.orderStateTo(),
+                move.paymentStateFrom(), move.paymentStateTo(), move.shippingStateFrom(), move.shippingStateTo(),
+                move.escrowStateFrom(), move.escrowStateTo(), move.settlementStateFrom(),
+                move.settlementStateTo(), move.operatorId(), move.operatorRole().name(), move.reason(),
+                move.approvalRef(), move.at(), move.toVersion(), move.traceId());
+    }
+
+    /** 契约 {@code AdminOrderDetail}：状态以字符串下发（多轴词汇各自独立，不做跨域枚举合并）。 */
+    public record AdminOrderDetailView(PublicId id, String orderNo, String listingTitle, PublicId buyerId,
+                                       PublicId sellerId, String orderState, String paymentState,
+                                       String shippingState, String escrowState, String settlementState,
+                                       long priceMinor, long paidMinor, long refundedMinor, String currency,
+                                       long version, Instant createdAt, Instant paidAt, Instant shippedAt,
+                                       Instant receivedAt, Instant completedAt, Instant cancelledAt,
+                                       Instant closedAt, FeeView fee, List<StateMoveView> timeline) {
+    }
+
+    /** 契约 {@code AdminOrderFee}：下单时冻结的费用快照；历史无快照缺席。 */
+    public record FeeView(long itemAmountMinor, long buyerServiceFeeMinor, long sellerCommissionMinor,
+                          long buyerTotalMinor, long sellerNetMinor, long platformRevenueMinor,
+                          String currency) {
+    }
+
+    /** 契约 {@code AdminOrderMove}：一次迁移的五轴前后值与执行者/依据。 */
+    public record StateMoveView(String action, String orderStateFrom, String orderStateTo,
+                                String paymentStateFrom, String paymentStateTo, String shippingStateFrom,
+                                String shippingStateTo, String escrowStateFrom, String escrowStateTo,
+                                String settlementStateFrom, String settlementStateTo, PublicId operatorId,
+                                String operatorRole, String reason, String approvalRef, Instant movedAt,
+                                long toVersion, String traceId) {
     }
 
     /**

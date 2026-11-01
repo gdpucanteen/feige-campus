@@ -187,13 +187,13 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 | 指标 | 类型 | labels | 含义 |
 |---|---|---|---|
-| `feige_v2_content_publish_total` | Counter | `result`(success/failure) | 发帖尝试结果。发射点 `ContentApplicationService#publishInTx`：正常落库=success，事务内任何校验/持久化异常=failure；幂等重放早退不计新成功 |
+| `feige_v2_content_publish_total` | Counter | `result`(success/failure), `anonymous`(true/false) | 发帖尝试结果。发射点 `ContentApplicationService#publishInTx`：正常落库=success，事务内任何校验/持久化异常=failure；幂等重放早退不计新成功。`anonymous` 维度（V138）观测匿名发帖占比；匿名占比看板 PromQL：`sum(rate(feige_v2_content_publish_total{anonymous="true"}[1h])) / sum(rate(feige_v2_content_publish_total[1h]))` |
 | `feige_v2_errand_order_create_total` | Counter | `result`(success/failure) | 跑腿下单结果。发射点 `ErrandApplicationService#placeOrder`：事务提交=success，校验/幂等/持久化异常=failure |
 | `feige_v2_auth_login_total` | Counter | `method`(wechat/password), `result`(success/failure) | 登录结果。发射点 `IdentityApplicationService#login`（password：3 个失败终态 + 1 个成功返回）与 `#wechatIssueFor`/`#wechatSession`（wechat：成功签发 + 渠道未配置/需手机号/绑号冲突等业务拒绝） |
 | `feige_v2_rider_approval_total` | Counter | `result`(approved/denied) | 骑手认证审批结果。发射点 `RiderApplicationService#approve`（approved）与 `#deny`（denied）；重复审批/乐观锁冲突属于"未下结论"，不计入 |
 | `feige_v2_payment_callback_total` | Counter | `channel`(wechat), `result`(success/failure) | 支付回调业务处理结果。发射点 `PaymentCallbackApplicationService#handlePayNotification`：回调走完全部验签/归属/对账并返回=success，任一异常（验签失败、商户未登记、金额不符、未知订单）=failure。与既有的 `..._received_total`（到达量，验签前）和 `..._signature_failure_total`（验签安全失败）是同一回调的不同观测面 |
 | `feige_v2_content_review_total` | Counter | `result`(approved/rejected) | 内容人工审核结论。发射点 `ContentApplicationService#reviewInTx`：状态迁移落库后按审核员结论计数；权限/CAS 冲突等"未下结论"路径在更新前抛错，不计入（与 `rider_approval` 同口径） |
-| `feige_v2_comment_create_total` | Counter | `result`(success/failure) | 评论与楼中楼发表结果。发射点 `CommentApplicationService#writeInTx`：幂等占有后评论落库=success，事务内权限/媒体闸/持久化异常=failure；幂等重放早退不计新成功 |
+| `feige_v2_comment_create_total` | Counter | `result`(success/failure), `anonymous`(true/false) | 评论与楼中楼发表结果。发射点 `CommentApplicationService#writeInTx`：幂等占有后评论落库=success，事务内权限/媒体闸/持久化异常=failure；幂等重放早退不计新成功。`anonymous` 维度（V138）观测匿名评论占比，消费方与发帖侧同看板 |
 | `feige_v2_reaction_total` | Counter | `kind`(like/bookmark/other), `result`(success) | 表态成功次数。发射点 `ReactionApplicationService#reactInTx`：新事实插入与幂等重放都计 success；kind 只分 like/bookmark 两桶，其余档位（REPOST/AGREE/INSIGHTFUL 等）归 other。取消表态不计（写历史事实，无独立成功率面） |
 | `feige_v2_refund_request_total` | Counter | `result`(success/failure) | 二手退款申请结果。发射点 `TradeApplicationService#requestRefundInTx`：状态机迁移+审计+通知同事务提交=success，订单不存在/状态拒绝/乐观锁冲突=failure |
 | `feige_v2_notification_send_total` | Counter | `type`(动作名 COMMENT/REPLY/LIKE/FOLLOW/SYSTEM…), `result`(success) | 通知落库成功次数。发射点 `NotificationApplicationService#issue`：仅真正插入新通知行（CREATED）计数；自发动作跳过（SELF_SKIPPED）与幂等重放（REPLAY）不是新事实，不计 |

@@ -4,8 +4,10 @@
       v-for="(item, index) in items"
       :key="String(item.id ?? index)"
       class="lowcode-data-list__item"
-      :class="{ 'lowcode-data-list__item--card': itemLayout === 'card', 'lowcode-data-list__item--divider': showDivider && index < items.length - 1 }"
+      :class="{ 'lowcode-data-list__item--card': itemLayout === 'card', 'lowcode-data-list__item--divider': showDivider && index < items.length - 1, 'lowcode-data-list__item--tappable': clickable }"
       :style="cardItemStyle"
+      :aria-role="clickable ? 'button' : undefined"
+      @tap.stop="onRowTap(item)"
     >
       <text v-if="titleOf(item)" class="lowcode-data-list__title" :style="titleStyle">{{ titleOf(item) }}</text>
       <text v-if="descriptionOf(item)" class="lowcode-data-list__description" :style="descriptionStyle">{{ descriptionOf(item) }}</text>
@@ -43,9 +45,20 @@ const props = withDefaults(
     cardRadius?: number
     cardPadding?: number
     cardBackground?: string
+    /** 节点配置了 tap 动作时为 true：整行可点击，点击上抛该行原始数据（供 item 参数解析）。 */
+    clickable?: boolean
   }>(),
-  { itemLayout: 'plain', showDivider: false, items: () => [] },
+  { itemLayout: 'plain', showDivider: false, items: () => [], clickable: false },
 )
+
+const emit = defineEmits<{
+  (e: 'item-tap', item: Item): void
+}>()
+
+function onRowTap(item: Item): void {
+  if (!props.clickable) return
+  emit('item-tap', item)
+}
 
 const CONDITION_LABEL_KEYS: Record<string, string> = {
   NEW: 'mini.lowcode.conditionNew',
@@ -128,6 +141,7 @@ const emptyStyle = computed<CSSProperties>(() => ({
 .lowcode-data-list__item { display: flex; flex-direction: column; gap: 6rpx; padding: 12rpx 0; }
 .lowcode-data-list__item--card { padding: 24rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface); box-shadow: var(--feige-shadow-soft); }
 .lowcode-data-list__item--divider { border-bottom: 1rpx solid var(--feige-border); }
+.lowcode-data-list__item--tappable { cursor: pointer; }
 .lowcode-data-list__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .lowcode-data-list__description { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .lowcode-data-list__price { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger); }

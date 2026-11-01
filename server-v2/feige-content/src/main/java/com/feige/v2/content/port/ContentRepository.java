@@ -34,6 +34,17 @@ public interface ContentRepository {
     CursorPage<Content> list(ContentListQuery query);
 
     /**
+     * 作者中心读模型：与 {@link #list} 同一套候选/游标规则，但返回仍带标题、正文与审核结论的
+     * {@link ContentRecord}——内容聚合刻意不暴露正文，作者自己的「我的帖子」需要这些事实。
+     *
+     * <p>默认实现抛错而不是退化成 {@link #list}：后者没有正文，静默降级会得到一个
+     * 「只有状态的空列表」。真实实现必须显式覆写；测试替身按需覆写。
+     */
+    default CursorPage<ContentRecord> listRecords(ContentListQuery query) {
+        throw new UnsupportedOperationException("listRecords is not implemented by " + getClass().getSimpleName());
+    }
+
+    /**
      * 热门流候选（{@link ContentListQuery.Scope#HOT}）：与 {@link #list} 同口径收窄
      * （本租户 + 已发布），额外限近 14 天发布窗口，按实时互动热度分倒序、id 决胜分页。
      * 热度分表达式与 {@code JooqContentEngagementQuery} 同公式（浏览 + 3×生效表态 + 5×在楼回复），

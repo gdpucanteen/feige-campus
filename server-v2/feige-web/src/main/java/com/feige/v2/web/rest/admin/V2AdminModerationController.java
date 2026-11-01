@@ -90,6 +90,7 @@ public class V2AdminModerationController {
     private final TenantApplicationService tenants;
     private final AdminAuditService adminAudit;
     private final List<NotificationChannelGateway> notificationChannels;
+    private final com.feige.v2.platform.notification.NotificationApplicationService notifications;
     private final NotificationPreferenceGateway notificationPreferences;
     private final ErrandApplicationService errands;
     private final SecondhandListingApplicationService secondhandListings;
@@ -101,6 +102,7 @@ public class V2AdminModerationController {
                                        TenantApplicationService tenants,
                                        List<NotificationChannelGateway> notificationChannels,
                                        NotificationPreferenceGateway notificationPreferences,
+                                       com.feige.v2.platform.notification.NotificationApplicationService notifications,
                                        AdminAuditService adminAudit,
                                        ErrandApplicationService errands,
                                        SecondhandListingApplicationService secondhandListings,
@@ -112,6 +114,7 @@ public class V2AdminModerationController {
         this.tenants = tenants;
         this.notificationChannels = List.copyOf(notificationChannels);
         this.notificationPreferences = notificationPreferences;
+        this.notifications = java.util.Objects.requireNonNull(notifications, "notifications");
         this.adminAudit = adminAudit;
         this.errands = errands;
         this.secondhandListings = secondhandListings;
@@ -269,7 +272,9 @@ public class V2AdminModerationController {
         switch (body.action()) {
             case APPROVE, REJECT -> result = contents.review(ctx, body.contentId(),
                     new Review(actor.actorId(), body.reason(), body.action() == ContentAction.APPROVE,
-                            EvidenceType.ADMIN_CONFIRMED));
+                            EvidenceType.ADMIN_CONFIRMED,
+                            // 契约缺省 true；显式 false 时只落审核流水、不通知作者
+                            body.notifyAuthor() == null || body.notifyAuthor()));
             case TOP -> result = contents.moderate(ctx, body.contentId(), Moderation.PIN, body.reason());
             case UNTOP -> result = contents.moderate(ctx, body.contentId(), Moderation.UNPIN, body.reason());
             case FOLD -> result = contents.moderate(ctx, body.contentId(), Moderation.COLLAPSE, body.reason());
@@ -425,6 +430,11 @@ public class V2AdminModerationController {
                 account.accountId(), body.reason(), null, null,
                 "禁言至 " + account.mutedUntil() + (account.muteReason() == null ? "" : "；原因：" + account.muteReason()),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        notifyAccountAction(admin, account.accountId(), "ACCOUNT_MUTE", "ACCOUNT_RESTRICTION",
+                "账号已被禁言",
+                "您的账号已被禁言至 " + account.mutedUntil()
+                        + (account.muteReason() == null ? "" : "：" + account.muteReason()),
+                entry.id().value(), TraceIdFilter.of(request));
         return new ActionReceipt(account.accountId().value(), "MUTE",
                 AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", account.accountId()),
                 entry.id().value(), V2Wire.tenant(account.tenantId()),
@@ -442,6 +452,8 @@ public class V2AdminModerationController {
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_UNMUTE, "account",
                 account.accountId(), body.reason(), null, null, "已解禁",
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        notifyAccountAction(admin, account.accountId(), "ACCOUNT_UNMUTE", "ACCOUNT_RESTRICTION",
+                "禁言已解除", "您的账号禁言已解除，可以正常发言。", entry.id().value(), TraceIdFilter.of(request));
         return new ActionReceipt(account.accountId().value(), "UNMUTE",
                 AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", account.accountId()),
                 entry.id().value(), V2Wire.tenant(account.tenantId()), "已解禁", entry.occurredAt());
@@ -459,6 +471,11 @@ public class V2AdminModerationController {
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_BAN, "account",
                 account.accountId(), body.reason(), null, null, "status=" + account.status(),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        notifyAccountAction(admin, account.accountId(), "ACCOUNT_BAN", "ACCOUNT_RESTRICTION",
+                "账号已被拉黑",
+                "您的账号已被管理员拉黑" + (body.reason() == null || body.reason().isBlank()
+                        ? "" : "：" + body.reason()) + "，如有异议请联系客服申诉。",
+                entry.id().value(), TraceIdFilter.of(request));
         return new ActionReceipt(account.accountId().value(), "BAN",
                 AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", account.accountId()),
                 entry.id().value(), V2Wire.tenant(account.tenantId()), "已拉黑", entry.occurredAt());
@@ -475,6 +492,8 @@ public class V2AdminModerationController {
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_ENABLE, "account",
                 account.accountId(), body.reason(), null, null, "status=" + account.status(),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        notifyAccountAction(admin, account.accountId(), "ACCOUNT_UNBAN", "ACCOUNT_RESTRICTION",
+                "账号已解除拉黑", "您的账号已解除拉黑，欢迎回来。", entry.id().value(), TraceIdFilter.of(request));
         return new ActionReceipt(account.accountId().value(), "UNBAN",
                 AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", account.accountId()),
                 entry.id().value(), V2Wire.tenant(account.tenantId()), "已解除拉黑", entry.occurredAt());
@@ -675,6 +694,24 @@ public class V2AdminModerationController {
      *       成功 → 回执 message 只带脱敏的手机尾号。</li>
      * </ol>
      */
+    /**
+     * 身份处置（禁言/解禁/拉黑/解除拉黑）→ 当事人站内+WS+微信触达（2026-11-01 PM 审查补链）。
+     *
+     * <p>此前这四个动作只落审计行，被处置的账号毫无感知——禁言了还在发帖，被拉黑了才发现登不上。
+     * 走 {@code NotificationApplicationService}：站内事实必落（幂等键 = actor:action:target + 本条
+     * 审计行 ID 去重令牌，重复处置各自成事实），渠道失败被它按契约吞掉，不阻塞管理动作回执。
+     */
+    private void notifyAccountAction(ActiveTenant admin, PublicId accountId, String action, String kind,
+                                     String title, String body, String auditEntryId, String traceId) {
+        notifications.notifyRecipient(new com.feige.v2.platform.notification.NotificationApplicationService.NotificationCommand(
+                admin.tenantId(), accountId, admin.actorId(), action, kind, "account", accountId,
+                null, auditEntryId, title, body, "/v2/pages/settings/index", null, null,
+                java.util.Set.of(NotificationDelivery.Channel.WEBSOCKET,
+                        NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                        NotificationDelivery.Channel.WECHAT_OFFICIAL),
+                traceId, auditEntryId));
+    }
+
     private ActionReceipt resetCredentialReceipt(ActiveTenant admin, RequestContext ctx,
                                                  UserActionRequest body, HttpServletRequest request) {
         NotificationChannelGateway sms = requireWiredSmsChannel();

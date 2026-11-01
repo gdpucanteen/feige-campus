@@ -464,7 +464,7 @@ const derivedValues = computed<Record<(typeof DERIVED_CARDS)[number]['key'], str
   const backlog = q
     ? String([
         q.pendingContentCount, q.pendingReportCount, q.pendingVerificationCount,
-        q.pendingSecondhandReviewCount, q.openFeedbackCount,
+        q.pendingSecondhandReviewCount, q.openFeedbackCount, q.pendingApprovalCount,
       ].reduce((sum, v) => sum + (v ?? 0), 0))
     : '—'
   return { avgOrder, refundRate, backlog }
@@ -689,6 +689,7 @@ function renderQueueChart(): void {
     { name: t('admin.v2.dashboard.queuePendingVerification'), value: q.pendingVerificationCount ?? 0 },
     { name: t('admin.v2.dashboard.queueSecondhandReview'), value: q.pendingSecondhandReviewCount ?? 0 },
     { name: t('admin.v2.dashboard.queueOpenFeedback'), value: q.openFeedbackCount ?? 0 },
+    { name: t('admin.v2.dashboard.queuePendingApproval'), value: q.pendingApprovalCount ?? 0 },
   ].filter((d) => d.value > 0)
   if (data.length === 0) return
   queueChart ??= echarts.init(queueChartEl.value, undefined, { renderer: 'svg' })
@@ -803,10 +804,11 @@ function renderScreenQueueChart(): void {
     { name: t('admin.v2.dashboard.queuePendingVerification'), value: q.pendingVerificationCount ?? 0 },
     { name: t('admin.v2.dashboard.queueSecondhandReview'), value: q.pendingSecondhandReviewCount ?? 0 },
     { name: t('admin.v2.dashboard.queueOpenFeedback'), value: q.openFeedbackCount ?? 0 },
+    { name: t('admin.v2.dashboard.queuePendingApproval'), value: q.pendingApprovalCount ?? 0 },
   ].filter((d) => d.value > 0)
   if (data.length === 0) return
   screenQueueChart = ensureChart(el, screenQueueChart)
-  const palette = ['#22d3ee', '#f59e0b', '#a78bfa', '#34d399', '#f87171']
+  const palette = ['#22d3ee', '#f59e0b', '#a78bfa', '#34d399', '#f87171', '#60a5fa']
   const option: EChartsCoreOption = {
     backgroundColor: 'transparent',
     tooltip: { trigger: 'item', ...SCREEN_TOOLTIP },
@@ -915,6 +917,7 @@ const QUEUE_CARDS: ReadonlyArray<QueueCard> = [
   { key: 'pendingVerificationCount', label: t('admin.v2.dashboard.queuePendingVerification'), path: '/v2/verifications' },
   { key: 'pendingSecondhandReviewCount', label: t('admin.v2.dashboard.queueSecondhandReview'), path: '/v2/secondhand-review' },
   { key: 'openFeedbackCount', label: t('admin.v2.dashboard.queueOpenFeedback'), path: '/v2/feedback' },
+  { key: 'pendingApprovalCount', label: t('admin.v2.dashboard.queuePendingApproval'), path: '/v2/approvals' },
 ]
 
 function queueText(queue: QueueCard): string {

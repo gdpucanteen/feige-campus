@@ -58,6 +58,12 @@
             >
               <el-icon><component :is="iconOf(child.icon)" /></el-icon>
               <span>{{ menuLabel(child.i18nKey, child.title) }}</span>
+              <el-badge
+                v-if="!isCollapse && child.path === '/v2/approvals' && pendingApprovals > 0"
+                :value="pendingApprovals"
+                :max="99"
+                class="sider-menu__badge"
+              />
             </el-menu-item>
           </el-sub-menu>
         </el-menu>
@@ -199,7 +205,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, type Component } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -208,7 +214,7 @@ import {
   Van, List, ShoppingCart, Stamp, Money, Star, UserFilled, Medal,
   OfficeBuilding, Iphone, MagicStick, Upload, Notification, Calendar,
   Reading, Headset, Service, Cpu, TrendCharts, DataAnalysis, Tickets,
-  Lock, Key, Wallet, Avatar, School, Switch,
+  Lock, Key, Wallet, Avatar, School, Switch, Coin, Present,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAppStore } from '@/stores'
@@ -219,7 +225,7 @@ import { LanguageSwitcher } from '@feige/ui'
 import { changeLocale, type AppLocale } from '@feige/i18n'
 import { createSessionTokenStore, V2_SESSION_PATH } from '@/v2/api/session'
 import { logout, me, switchSchool } from '@/v2/api/auth'
-import { listCampuses, type CampusRecord } from '@/v2/api/admin'
+import { getApprovalSummary, listCampuses, type CampusRecord } from '@/v2/api/admin'
 import { describeActionFailure, describeFailure } from '@/v2/views/shared/errors'
 import { MENU_ROOT_ITEMS, MENU_GROUPS, groupKeyOf, type MenuLeaf, type MenuGroup } from './menu'
 import { usePermissions } from '@/v2/shared/permissions'
@@ -242,6 +248,19 @@ const visibleGroups = computed<readonly MenuGroup[]>(() =>
     .map(group => ({ ...group, children: group.children.filter(leaf => hasPermission(leaf.permission)) }))
     .filter(group => group.children.length > 0))
 
+/** 审批侧栏角标：只读未过期待复核存量；失败静默（角标是便利，不打扰页面）。 */
+const pendingApprovals = ref(0)
+let approvalBadgeTimer: ReturnType<typeof setInterval> | null = null
+
+async function refreshApprovalBadge(): Promise<void> {
+  if (!hasPermission('trade.orders')) return
+  try {
+    pendingApprovals.value = (await getApprovalSummary()).pendingCount
+  } catch {
+    // 权限/会话变化由 401 刷新链处理；角标失败不弹错
+  }
+}
+
 // 权限数据随布局挂载刷新；登出（令牌清理）后必须清掉，否则下一个账号看到上一个的菜单。
 void reloadPerms()
 watch(() => route.path, () => { void reloadPerms() })
@@ -262,7 +281,7 @@ const ICON_MAP: Record<string, Component> = {
   Setting, Van, List, ShoppingCart, Stamp, Money, Star, UserFilled, User,
   Medal, OfficeBuilding, Iphone, MagicStick, Upload, Notification, Calendar,
   Reading, Headset, Service, Cpu, TrendCharts, DataAnalysis, Tickets, Lock,
-  Key, Wallet, Avatar, School,
+  Key, Wallet, Avatar, School, Coin, Present,
 }
 
 function iconOf(name: string): Component {
@@ -421,6 +440,15 @@ onMounted(async () => {
   // 主题监听由 App.vue（根组件，只挂载一次）在 onMounted 中 initTheme 注册，
   // 生命周期属于整个应用；而会话页在 Layout 之外，登出会卸载 Layout，
   // 若在此销毁监听，再次登录后没有任何代码重新 initTheme，导致暗色跟随永久失效。
+  void refreshApprovalBadge()
+  approvalBadgeTimer = setInterval(() => { void refreshApprovalBadge() }, 60_000)
+})
+
+onUnmounted(() => {
+  if (approvalBadgeTimer !== null) {
+    clearInterval(approvalBadgeTimer)
+    approvalBadgeTimer = null
+  }
 })
 </script>
 
@@ -493,6 +521,10 @@ onMounted(async () => {
 /* 折叠态弹出子菜单 — 圆角毛玻璃 */
 :global(.el-menu--popup) {
   border-radius: var(--feige-radius-lg);
+}
+
+.sider-menu__badge {
+  margin-left: auto;
 }
 
 .sider-menu :deep(.el-menu-item) {

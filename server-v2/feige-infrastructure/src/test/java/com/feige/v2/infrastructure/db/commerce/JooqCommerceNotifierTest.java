@@ -33,7 +33,7 @@ class JooqCommerceNotifierTest {
     private final JooqCommerceNotifier notifier = new JooqCommerceNotifier(db.dsl(), cipher);
 
     @Test
-    @DisplayName("notify 写 notification 行：kind=模板键、dedupe=模板键:订单号、target 回链订单，参数密文 AAD 绑通知 ID")
+    @DisplayName("notify 写 notification 行：kind=模板键、dedupe=模板键:订单号、target 回链订单，标题/正文渲染后加密")
     void noticeRowBindsTemplateKeyAndEncryptedParams() {
         PublicId orderId = PublicId.random();
         NotificationPort.Notice notice = new NotificationPort.Notice(1001L, PublicId.random(),
@@ -44,17 +44,44 @@ class JooqCommerceNotifierTest {
         String sql = db.lastSql().toLowerCase(java.util.Locale.ROOT);
         assertThat(sql).startsWith("insert into `notification`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(10);
+        assertThat(bindings).hasSize(11);
         assertThat(bindings[3]).isEqualTo("secondhand.order.paid:" + orderId.value());
         assertThat(bindings[4]).isEqualTo("secondhand.order.paid");
-        assertThat(bindings[6]).isEqualTo(0);
-        assertThat(bindings[7]).isEqualTo("order");
-        assertThat((byte[]) bindings[8]).isEqualTo(UuidBytes.toBytes(orderId.uuid()));
         String noticeId = UuidBytes.toString((byte[]) bindings[0]);
-        byte[] body = (byte[]) bindings[5];
-        assertThat(new String(cipher.decrypt(body, JooqCommerceNotifier.aad(noticeId)),
-                StandardCharsets.UTF_8)).contains("\"orderNo\":\"SH-1001-20260919-00000001\"");
-        assertThat(bindings[9]).isEqualTo(java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC));
+        byte[] title = (byte[]) bindings[5];
+        assertThat(new String(cipher.decrypt(title, JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("买家已付款");
+        byte[] body = (byte[]) bindings[6];
+        assertThat(new String(cipher.decrypt(body, JooqCommerceNotifier.aad(noticeId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("订单 SH-1001-20260919-00000001 已付款，请尽快发货");
+        assertThat(bindings[7]).isEqualTo(0);
+        assertThat(bindings[8]).isEqualTo("order");
+        assertThat((byte[]) bindings[9]).isEqualTo(UuidBytes.toBytes(orderId.uuid()));
+        assertThat(bindings[10]).isEqualTo(java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC));
+    }
+
+    @Test
+    @DisplayName("退款否决/撤销两条新通知有可读文案；未知模板键不被伪装成已渲染文案")
+    void refundNegotiationCopiesExistAndUnknownKeysFallBack() {
+        PublicId orderId = PublicId.random();
+        notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(),
+                "secondhand.refund.rejected", orderId, Map.of("orderNo", "SH-9"), T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("退款申请被拒绝");
+        assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("订单 SH-9 的退款申请被拒绝");
+
+        notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(),
+                "secondhand.unknown.event", PublicId.random(), Map.of("orderNo", "SH-10"), T0));
+        Object[] fallback = db.lastBindings();
+        String fallbackId = UuidBytes.toString((byte[]) fallback[0]);
+        assertThat(new String(cipher.decrypt((byte[]) fallback[5], JooqCommerceNotifier.aad(fallbackId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("secondhand.unknown.event");
+        assertThat(new String(cipher.decrypt((byte[]) fallback[6], JooqCommerceNotifier.aad(fallbackId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("{\"orderNo\":\"SH-10\"}");
     }
 
     @Test

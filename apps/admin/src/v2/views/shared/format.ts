@@ -367,6 +367,8 @@ const FEEDBACK_CATEGORY_KEY: Record<string, string> = {
   ABUSE: 'admin.v2.domain.feedbackCategory.ABUSE',
   PAYMENT: 'admin.v2.domain.feedbackCategory.PAYMENT',
   OTHER: 'admin.v2.domain.feedbackCategory.OTHER',
+  // 账号封禁申诉（公开端点写入 APPEAL，管理端与普通反馈同队列处置）
+  APPEAL: 'admin.v2.domain.feedbackCategory.APPEAL',
 }
 
 export function feedbackCategoryText(category: string | undefined): string {
@@ -538,6 +540,22 @@ export const ORDER_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
   'CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED',
   'UNPAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION',
   'COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'DISPUTED', 'POST_COMPLETION_DISPUTE',
+]
+/** 审批单状态机（V129，契约 AdminApprovalState）：顺序即下拉显示顺序。 */
+export const APPROVAL_STATE_DOMAIN: readonly AdminSchemas['AdminApprovalState'][] = [
+  'PENDING', 'APPROVED', 'REJECTED', 'EXECUTED', 'EXPIRED',
+]
+/** 可审批的订单强操作（V129，契约 AdminApprovalAction）：与审计动作目录同词表。 */
+export const APPROVAL_ACTION_DOMAIN: readonly AdminSchemas['AdminApprovalAction'][] = [
+  'FORCE_REFUND', 'ESCROW_RELEASE', 'ORDER_FORCE_COMPLETE', 'ORDER_FORCE_CANCEL', 'ORDER_CLOSE',
+  'ARBITRATION_RULE', 'ARBITRATION_EXECUTE',
+]
+
+/** 积分奖励目录上下架（V135，契约 AdminRewardState）：在架在前，即下拉显示顺序。 */
+export const REWARD_STATE_DOMAIN: readonly AdminSchemas['AdminRewardState'][] = ['ACTIVE', 'CLOSED']
+/** 积分兑换状态机（V135，契约 AdminRewardRedemptionState）：待核销 → 已核销 / 已撤销。 */
+export const REWARD_REDEMPTION_STATE_DOMAIN: readonly AdminSchemas['AdminRewardRedemptionState'][] = [
+  'REDEEMED', 'FULFILLED', 'CANCELLED',
 ]
 
 /** SLA 任务类型（V4 第四批，契约 ErrandSlaTaskKind）。 */

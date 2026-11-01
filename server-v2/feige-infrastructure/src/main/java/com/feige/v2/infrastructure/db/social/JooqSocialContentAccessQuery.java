@@ -47,6 +47,9 @@ public final class JooqSocialContentAccessQuery implements ContentAccessQueryPor
     private static final Field<Boolean> ANONYMOUS = field(name("content", "anonymous"), Boolean.class);
     private static final Field<byte[]> PSEUDONYM_ID =
             field(name("content", "author_pseudonym_id"), byte[].class);
+    /** 帖主匿名 persona 两列（V138）：读存量列，NULL/残缺时按 pseudonymId 派生兜底（D10）。 */
+    private static final Field<String> ANON_ALIAS = field(name("content", "anon_alias"), String.class);
+    private static final Field<String> ANON_AVATAR_KEY = field(name("content", "anon_avatar_key"), String.class);
     private static final Field<String> AUTHOR_VERIFICATION =
             field(name("content", "author_verification"), String.class);
     private static final Field<Long> AUTHOR_VERIFICATION_SCHOOL_ID =
@@ -118,6 +121,37 @@ public final class JooqSocialContentAccessQuery implements ContentAccessQueryPor
                 .limit(1)
                 .fetchOne();
         return Optional.ofNullable(row).map(r -> id(row.get(AUTHOR_ID)));
+    }
+
+    @Override
+    public Optional<ContentPersonaFact> personaFactOf(PublicId contentId) {
+        Objects.requireNonNull(contentId, "contentId");
+        // 评论 persona 解析的事实源（V138 §4.3）：单行直读内容行，匿名评论写路径才调用（非匿名零开销）。
+        Record row = dsl.select(AUTHOR_ID, ANONYMOUS, ANON_ALIAS, ANON_AVATAR_KEY, PSEUDONYM_ID).from(CONTENT)
+                .where(ID.eq(com.feige.v2.infrastructure.db.UuidBytes.toBytes(contentId.uuid())))
+                .limit(1)
+                .fetchOne();
+        if (row == null) {
+            return Optional.empty();
+        }
+        PublicId authorId = requireColumn(id(row.get(AUTHOR_ID)), "author_id", "内容", contentId);
+        boolean anonymous = Boolean.TRUE.equals(row.get(ANONYMOUS));
+        byte[] pseudonymBytes = row.get(PSEUDONYM_ID);
+        // 与 db.content 的 JooqAnonymousPersonaAdapter 同口径三段兜底（D10）：固化列可用直读，
+        // 列 NULL/残缺但 pseudonymId 在 → 确定性派生；否则 absent（不编造、不抛错打断评论写链）。
+        Optional<com.feige.v2.kernel.anon.AnonymousPersona> persona = Optional.empty();
+        if (anonymous) {
+            String alias = row.get(ANON_ALIAS);
+            String avatarKey = row.get(ANON_AVATAR_KEY);
+            if (alias != null && !alias.isBlank()
+                    && com.feige.v2.kernel.anon.AnonymousPersonaCatalog.isKnownAvatar(avatarKey)) {
+                persona = Optional.of(new com.feige.v2.kernel.anon.AnonymousPersona(alias, avatarKey));
+            } else if (pseudonymBytes != null) {
+                persona = Optional.of(
+                        com.feige.v2.kernel.anon.AnonymousPersonaGenerator.legacyDerive(pseudonymBytes));
+            }
+        }
+        return Optional.of(new ContentPersonaFact(authorId, anonymous, persona));
     }
 
     // ------------------------------------------------------------------ 内部

@@ -94,7 +94,13 @@ class AdminExportJobWorkerTest {
 
         @Override
         public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, java.time.Instant now) {
-            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0);
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public AdminReadGateway.FunnelStats funnel(TenantScoped scope, java.time.Instant from,
+                                                   java.time.Instant to) {
+            return new AdminReadGateway.FunnelStats(0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         @Override
@@ -159,7 +165,12 @@ class AdminExportJobWorkerTest {
 
         @Override
         public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, Instant now) {
-            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0);
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public AdminReadGateway.FunnelStats funnel(TenantScoped scope, Instant from, Instant to) {
+            return new AdminReadGateway.FunnelStats(0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         @Override

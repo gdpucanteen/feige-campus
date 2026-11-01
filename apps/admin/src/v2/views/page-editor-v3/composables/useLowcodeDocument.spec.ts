@@ -471,7 +471,8 @@ describe('useLowcodeDocument · 事件与动作编排', () => {
     const shareHome = editor.pageActions.value.find((a) => String(a.id) === 'share-home')
     expect(shareHome?.actionType).toBe('share')
     expect((shareHome?.config as Record<string, unknown>).title).toBe('新分享标题')
-    expect(editor.pageActions.value).toHaveLength(7)
+    // campus-home 模板现有 5 个原动作 + 1 个列表行绑定动作（go-activity-item），再新建 2 个
+    expect(editor.pageActions.value).toHaveLength(8)
   })
 
   it('removeAction：被事件或 login-gate 续链引用时拒绝，无引用时可删', () => {

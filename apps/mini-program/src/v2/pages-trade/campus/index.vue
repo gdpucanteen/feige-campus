@@ -70,7 +70,13 @@
 
       <!-- 活动：字段按 schema UserActivity 有什么渲染什么（无 location/signedUpCount，那是管理端形状） -->
       <view v-else-if="activeTab === 'activities'" class="v2-campus__list">
-        <view v-for="item in activities" :key="item.id" class="v2-campus__card">
+        <view
+          v-for="item in activities"
+          :id="'activity-' + item.id"
+          :key="item.id"
+          class="v2-campus__card"
+          :class="{ 'v2-campus__card--highlight': item.id === deepLinkActivityId }"
+        >
           <view class="v2-campus__card-head">
             <text class="v2-campus__card-title">{{ item.title }}</text>
             <text class="v2-campus__badge">{{ activityStateLabel(item.state) }}</text>
@@ -83,13 +89,14 @@
               {{ item.capacity > 0 ? `${item.signedUpCount ?? 0}/${item.capacity}` : t('mini.campus.unlimitedSlots') }}
             </text>
           </view>
-          <!-- V94 报名：满员转候补同样是成功；已签到不可取消（服务端 409 兜底） -->
+          <!-- V94 报名：满员转候补同样是成功；已签到不可取消（服务端 409 兜底）。
+               V132 付费活动：报名即锁座并调起收银台，支付成功后才显示已报名。 -->
           <view class="v2-campus__signup">
             <text v-if="signupStateOf(item.id)" class="v2-campus__badge">{{ signupLabelOf(item.id) }}</text>
-            <button v-if="canSignUp(item)" class="feige-pill" :disabled="signupBusyId !== ''" @tap.stop="signUp(item)">
-              {{ signupBusyId === item.id ? t('mini.common.processing') : t('mini.campus.signup') }}
+            <button v-if="canSignUp(item) || canContinuePayment(item)" class="feige-pill" :disabled="signupBusyId !== ''" @tap.stop="signUp(item)">
+              {{ signupBusyId === item.id ? t('mini.common.processing') : signupCtaOf(item) }}
             </button>
-            <button v-else-if="canCancel(item)" class="feige-pill" :disabled="signupBusyId !== ''" @tap.stop="cancelSignup(item)">
+            <button v-if="canCancel(item)" class="feige-pill" :disabled="signupBusyId !== ''" @tap.stop="cancelSignup(item)">
               {{ signupBusyId === item.id ? t('mini.common.processing') : t('mini.campus.cancelSignup') }}
             </button>
           </view>
@@ -141,14 +148,15 @@ import { useFontScale } from '../../shared/theme'
  *  - GET /api/v2/boards 只出 ACTIVE 板块；契约注明 description 在 board 表没有列、响应当前不携带。
  * 三个 Tab 复用同一套五态加载状态机，切换即重建游标（旧响应按 generation 丢弃，不覆盖新列表）。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
-import Taro, { useReachBottom } from '@tarojs/taro'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import Taro, { useReachBottom, useRouter } from '@tarojs/taro'
 import {
   activitiesPager,
   announcementsPager,
   boardsPager,
   cancelMyActivitySignup,
   coursesPager,
+  getMyActivitySignup,
   listMyActivitySignups,
   signUpForActivity,
   type ActivitySignupItem,
@@ -157,6 +165,7 @@ import {
   type UserActivity,
   type UserAnnouncement,
 } from '../../services/api/campus'
+import { runPaymentFlow } from '../../payments/payment-flow'
 import type { CursorPager } from '../../services/api/client'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
@@ -181,16 +190,24 @@ const lowcode = useLowcodePage('campus-index', {
   platform: taroActionPlatform(),
 })
 const { status: lowcodeStatus, regions: lowcodeRegions, theme: lowcodeTheme } = lowcode
-/** 低代码是否接管整页：有区域即渲染；空区域 = 未配置/拉取失败，回退硬编码布局 */
-const lowcodeActive = computed(() => lowcodeRegions.value.length > 0)
+const router = useRouter()
+/**
+ * 活动详情页「立即报名」的原生动作会带 activityId 落到这里。
+ * 深链必须看见真实活动卡（低代码壳一旦接管整页就没有活动列表，故深链时强制走业务芯），
+ * 落地后切到活动 Tab 并滚到该卡，用户在原生页完成真实报名。
+ */
+const deepLinkActivityId = typeof router.params.activityId === 'string' ? router.params.activityId : ''
+/** 低代码是否接管整页：有区域即渲染；空区域 = 未配置/拉取失败，回退硬编码布局；深链时不接管 */
+const lowcodeActive = computed(() => lowcodeRegions.value.length > 0 && deepLinkActivityId === '')
 
 /** 对象存储 assetId → URL 解析：失败由组件按声明占位渲染，不打断页面 */
 function resolveAsset(assetId: string): string | Promise<string> {
   return resolveLowcodeAsset(assetId)
 }
 
-function onLowcodeAction(payload: { actionId: string }): void {
-  lowcode.runAction(payload.actionId)
+function onLowcodeAction(payload: { actionId: string; item?: Record<string, unknown> }): void {
+  if (payload.item === undefined) lowcode.runAction(payload.actionId)
+  else lowcode.runAction(payload.actionId, payload.item)
 }
 
 function onLowcodeRenderIssue(issue: { kind: string; message: string }): void {
@@ -238,7 +255,7 @@ const ACTIVITY_STATE_LABELS: Record<UserActivity['state'], string> = {
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
 const errorKind = ref<PageErrorKind>('error')
-const activeTab = ref<TabKey>('announcements')
+const activeTab = ref<TabKey>(deepLinkActivityId === '' ? 'announcements' : 'activities')
 const announcements = ref<UserAnnouncement[]>([])
 const activities = ref<UserActivity[]>([])
 const courses = ref<CourseBrowseItem[]>([])
@@ -270,19 +287,37 @@ function signupLabelOf(activityId: string): string {
   if (state === 'WAITLISTED') return t('mini.campus.signupStateWaitlisted')
   if (state === 'CHECKED_IN') return t('mini.campus.signupStateCheckedIn')
   if (state === 'CANCELLED') return t('mini.campus.signupStateCancelled')
+  if (state === 'PENDING_PAYMENT') return t('mini.campus.signupStatePendingPayment')
+  if (state === 'EXPIRED') return t('mini.campus.signupStateExpired')
   return ''
 }
 
-/** 可报名：活动仍在报名窗口（OPEN/FULL）且我没报或已取消；FULL 时服务端自动转候补。 */
-function canSignUp(item: UserActivity): boolean {
-  const state = signupStateOf(item.id)
-  return (item.state === 'OPEN' || item.state === 'FULL') && (state === '' || state === 'CANCELLED')
+/** 付费活动（票价 > 0）：报名即锁座，服务端下发支付意图，客户端调起收银台。 */
+function isPaidActivity(item: UserActivity): boolean {
+  return typeof item.ticketAmountMinor === 'number' && item.ticketAmountMinor > 0
 }
 
-/** 可取消：占座或候补；已签到不可取消（服务端 409）。 */
+/** 可报名：仍在报名窗口（OPEN/FULL）且没报过/已取消/锁座已失效；免费满员由服务端转候补。 */
+function canSignUp(item: UserActivity): boolean {
+  const state = signupStateOf(item.id)
+  return (item.state === 'OPEN' || item.state === 'FULL')
+    && (state === '' || state === 'CANCELLED' || state === 'EXPIRED')
+}
+
+/** 可继续支付：付费活动的锁座单还在有效期，重新调起同一张支付意图。 */
+function canContinuePayment(item: UserActivity): boolean {
+  return isPaidActivity(item) && signupStateOf(item.id) === 'PENDING_PAYMENT'
+    && (item.state === 'OPEN' || item.state === 'FULL')
+}
+
+function signupCtaOf(item: UserActivity): string {
+  return canContinuePayment(item) ? t('mini.campus.continuePayment') : t('mini.campus.signup')
+}
+
+/** 可取消：占座/候补/待支付；已签到不可取消（服务端 409）。 */
 function canCancel(item: UserActivity): boolean {
   const state = signupStateOf(item.id)
-  return state === 'SIGNED_UP' || state === 'WAITLISTED'
+  return state === 'SIGNED_UP' || state === 'WAITLISTED' || state === 'PENDING_PAYMENT'
 }
 
 function replaceActivity(next: UserActivity): void {
@@ -297,15 +332,69 @@ async function signUp(item: UserActivity): Promise<void> {
     const receipt = await signUpForActivity(item.id)
     mySignups[item.id] = receipt.signup
     replaceActivity(receipt.activity)
-    Taro.showToast({
-      title: receipt.signup.state === 'WAITLISTED'
-        ? t('mini.campus.waitlistSucceeded') : t('mini.campus.signupSucceeded'),
-      icon: 'none',
-    })
+    if (receipt.payment) {
+      const intent = receipt.payment
+      const result = await runPaymentFlow({
+        bizKey: `activity:${receipt.signup.id}`,
+        createIntent: async () => ({
+          paymentId: intent.id,
+          status: intent.status,
+          channel: intent.channel,
+          gatewayParams: intent.gatewayParams,
+        }),
+      })
+      await settlePayment(item, result.outcome)
+    } else {
+      Taro.showToast({
+        title: receipt.signup.state === 'WAITLISTED'
+          ? t('mini.campus.waitlistSucceeded') : t('mini.campus.signupSucceeded'),
+        icon: 'none',
+      })
+    }
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, t('mini.campus.signupFailed')), icon: 'none' })
   } finally {
     signupBusyId.value = ''
+  }
+}
+
+/**
+ * 收银台返回后的状态收敛：支付成功不等于报名已确认（回调 → 事件 → 报名 CAS 是异步的），
+ * 轮询「我的报名」直到离开 PENDING_PAYMENT；超时如实提示确认中，不把待确认说成已报名。
+ */
+async function settlePayment(item: UserActivity, outcome: string): Promise<void> {
+  if (outcome === 'cancelled') {
+    Taro.showToast({ title: t('mini.campus.paymentCancelled'), icon: 'none' })
+    return
+  }
+  const settled = await waitForSignup(item.id)
+  if (settled) {
+    mySignups[item.id] = settled
+    if (settled.state === 'SIGNED_UP') {
+      Taro.showToast({ title: t('mini.campus.ticketSignupSucceeded'), icon: 'none' })
+      return
+    }
+  }
+  Taro.showToast({
+    title: outcome === 'paid' ? t('mini.campus.paymentConfirming') : t('mini.campus.paymentPending'),
+    icon: 'none',
+  })
+}
+
+async function waitForSignup(activityId: string): Promise<ActivitySignupItem | null> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      const row = await getMyActivitySignup(activityId)
+      if (row.state !== 'PENDING_PAYMENT') return row
+    } catch {
+      // 轮询失败不打断：支付结果页已经给出，下一次刷新仍可收敛
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+  }
+  try {
+    return await getMyActivitySignup(activityId)
+  } catch {
+    return null
   }
 }
 
@@ -316,7 +405,11 @@ async function cancelSignup(item: UserActivity): Promise<void> {
     const receipt = await cancelMyActivitySignup(item.id)
     mySignups[item.id] = receipt.signup
     replaceActivity(receipt.activity)
-    Taro.showToast({ title: t('mini.campus.cancelSignupSucceeded'), icon: 'none' })
+    Taro.showToast({
+      title: receipt.refund
+        ? t('mini.campus.refundAccepted') : t('mini.campus.cancelSignupSucceeded'),
+      icon: 'none',
+    })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, t('mini.campus.cancelSignupFailed')), icon: 'none' })
   } finally {
@@ -452,16 +545,31 @@ defineExpose({
   mySignups,
   signupBusyId,
   signupStateOf,
+  isPaidActivity,
   signupLabelOf,
   canSignUp,
+  canContinuePayment,
+  signupCtaOf,
   canCancel,
   signUp,
+  settlePayment,
   cancelSignup,
   loadMySignups,
 })
 
+/** 深链定位：首屏活动列表里找到目标卡就滚过去；找不到如实提示，不伪造已定位。 */
+async function revealDeepLinkActivity(): Promise<void> {
+  if (deepLinkActivityId === '') return
+  await nextTick()
+  if (!activities.value.some((item) => item.id === deepLinkActivityId)) {
+    Taro.showToast({ title: t('mini.campus.deepLinkMiss'), icon: 'none' })
+    return
+  }
+  void Taro.pageScrollTo({ selector: `#activity-${deepLinkActivityId}`, duration: 250 }).catch(() => undefined)
+}
+
 onMounted(() => {
-  void load()
+  void load().then(revealDeepLinkActivity)
   void loadMySignups()
   // 低代码壳：启动即拉取页面配置；失败/未发布静默回退硬编码布局，不打断业务加载
   void lowcode.refresh()
@@ -509,6 +617,7 @@ onMounted(() => {
     padding: 26rpx 4rpx;
     display: flex; flex-direction: column; gap: 12rpx;
     &:last-child { border-bottom: 0; }
+    &--highlight { background: var(--feige-primary-soft); border-radius: var(--feige-radius-md); padding-left: 16rpx; padding-right: 16rpx; }
   }
   &__card-head { display: flex; align-items: center; gap: 12rpx; }
   &__card-title { flex: 1; min-width: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }

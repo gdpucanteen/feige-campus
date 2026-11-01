@@ -53,7 +53,8 @@ class V2ErrandHandoffEndpointTest {
         mvc = V2CommerceEndpointHarness.mvc(new V2ErrandFulfillmentController(
                 mock(ErrandApplicationService.class), mock(ErrandContactService.class),
                 mock(ErrandEvidenceService.class), mock(ErrandReceiptCodeService.class),
-                handoffs, mock(AuditTrailPort.class)), V2CommerceEndpointHarness.tenants());
+                handoffs, mock(AuditTrailPort.class),
+                mock(com.feige.v2.platform.media.MediaApplicationService.class)), V2CommerceEndpointHarness.tenants());
     }
 
     @Test

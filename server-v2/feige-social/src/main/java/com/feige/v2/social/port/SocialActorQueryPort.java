@@ -19,6 +19,15 @@ public interface SocialActorQueryPort {
     /** 匿名评论/发帖使用的稳定别名：按 (用户, 学校) 稳定，服务端生成，客户端不可自选。 */
     PublicId pseudonymFor(PublicId actorId, long schoolId);
 
+    /**
+     * 帖内作用域稳定别名（G6 防跨帖关联，V138）：按 (用户, 学校, 作用域=contentId) 稳定——
+     * 同一用户跨帖得到不同别名，任何人比对接口返回的 authorId 无法跨帖锁定同一匿名者。
+     * default 退化为 (用户, 学校) 别名，仅为存量测试替身兜底；生产实现必须真正掺入 scopeId。
+     */
+    default PublicId pseudonymForScope(PublicId actorId, long schoolId, PublicId scopeId) {
+        return pseudonymFor(actorId, schoolId);
+    }
+
     /** 被封禁/注销的账号不能继续产生社交事实。 */
     default boolean active(PublicId actorId) {
         return findActor(actorId).map(AuthorSnapshot::active).orElse(false);

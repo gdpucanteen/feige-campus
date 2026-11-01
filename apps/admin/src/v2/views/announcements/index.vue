@@ -55,6 +55,23 @@
           <el-table-column :label="t('admin.v2.announcements.colOfflineAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).offlineAt) || t('admin.v2.common.notSet') }}</template>
           </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colActions')" width="200" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                size="small"
+                plain
+                :disabled="list.busy.value || (asRow(row).state !== 'DRAFT' && asRow(row).state !== 'WITHDRAWN')"
+                @click="openEdit(asRow(row))"
+              >{{ t('admin.v2.announcements.edit') }}</el-button>
+              <el-button
+                size="small"
+                plain
+                type="warning"
+                :disabled="list.busy.value || asRow(row).state !== 'PUBLISHED'"
+                @click="withdraw(asRow(row))"
+              >{{ t('admin.v2.announcements.withdraw') }}</el-button>
+            </template>
+          </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-announcements__more">
@@ -63,7 +80,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="t('admin.v2.announcements.dialogTitle')" width="560px">
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
       <el-alert
         class="v2-announcements__alert"
         type="info"
@@ -83,10 +100,10 @@
         <el-form-item :label="t('admin.v2.announcements.labelBody')">
           <el-input v-model="form.body" type="textarea" :rows="4" maxlength="4000" />
         </el-form-item>
-        <el-form-item :label="t('admin.v2.announcements.labelOfflineAt')">
+        <el-form-item v-if="dialogMode === 'create'" :label="t('admin.v2.announcements.labelOfflineAt')">
           <el-input v-model="form.offlineAt" :placeholder="t('admin.v2.announcements.offlinePlaceholder')" />
         </el-form-item>
-        <el-form-item :label="t('admin.v2.announcements.labelPublishNow')">
+        <el-form-item v-if="dialogMode === 'create'" :label="t('admin.v2.announcements.labelPublishNow')">
           <el-switch v-model="form.publishImmediately" />
         </el-form-item>
       </el-form>
@@ -113,10 +130,10 @@
  *  - 契约的 `version` 只在响应侧下发（乐观锁留给后续的编辑用例），列表行原样呈现。
  *  - 列表不返回正文（Admin 侧只按标题巡检），因此这里显示"列表不下发正文"而不是空白。
  */
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
-import { createAnnouncement, listAnnouncements } from '../../api/admin'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { createAnnouncement, getAnnouncementDetail, listAnnouncements, updateAnnouncement, withdrawAnnouncement } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import { ANNOUNCEMENT_STATE_DOMAIN, formatRfc3339, isRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
@@ -149,11 +166,42 @@ function asRow(row: unknown): AnnouncementRow {
 }
 
 const dialogVisible = ref(false)
+const dialogMode = ref<'create' | 'edit'>('create')
+const editingId = ref('')
+const editLoading = ref(false)
 const form = ref({ title: '', body: '', offlineAt: '', publishImmediately: true })
 
+const dialogTitle = computed(() => dialogMode.value === 'edit'
+  ? t('admin.v2.announcements.editTitle')
+  : t('admin.v2.announcements.dialogTitle'))
+
 function openCreate(): void {
+  dialogMode.value = 'create'
+  editingId.value = ''
   form.value = { title: '', body: '', offlineAt: '', publishImmediately: true }
   dialogVisible.value = true
+}
+
+/**
+ * 编辑草稿/已撤回公告（M2 打磨）：列表不带正文，按 id 取详情回填。
+ * 已发布/已过期不提供入口（必须先撤回），服务端另有 409 兜底。
+ */
+async function openEdit(row: AnnouncementRow): Promise<void> {
+  if (row.state !== 'DRAFT' && row.state !== 'WITHDRAWN') return
+  dialogMode.value = 'edit'
+  editingId.value = row.id
+  form.value = { title: row.title, body: '', offlineAt: '', publishImmediately: false }
+  dialogVisible.value = true
+  editLoading.value = true
+  try {
+    const detail = await getAnnouncementDetail(row.id)
+    form.value = { ...form.value, title: detail.title, body: detail.body ?? '' }
+  } catch (cause) {
+    dialogVisible.value = false
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    editLoading.value = false
+  }
 }
 
 function prepare(): { ok: true; body: Schemas['AnnouncementCreateRequest'] } | { ok: false; warning: string } {
@@ -180,10 +228,25 @@ function prepare(): { ok: true; body: Schemas['AnnouncementCreateRequest'] } | {
 }
 
 async function confirm(): Promise<void> {
-  if (list.phase.value === 'submitting') return
+  if (list.phase.value === 'submitting' || editLoading.value) return
   const prepared = prepare()
   if (!prepared.ok) {
     ElMessage.warning(prepared.warning)
+    return
+  }
+  if (dialogMode.value === 'edit') {
+    if (editingId.value === '') return
+    const result = await list.runAction(() => updateAnnouncement(editingId.value, {
+      title: prepared.body.title,
+      body: prepared.body.body,
+    }))
+    if (!result.ok) {
+      ElMessage.error(describeActionFailure(result.cause))
+      return
+    }
+    dialogVisible.value = false
+    ElMessage.success(t('admin.v2.announcements.edited'))
+    await list.reload()
     return
   }
   const result = await list.runAction(() => createAnnouncement(prepared.body))
@@ -210,7 +273,35 @@ async function confirm(): Promise<void> {
   await list.reload()
 }
 
+/**
+ * 撤回已发布公告（M2 打磨）：先二次确认——撤回会立即从读者列表消失。
+ * 失败按服务端原文提示（409=状态已变，404=跨校/不存在），成功后重拉列表。
+ */
+async function withdraw(row: AnnouncementRow): Promise<void> {
+  if (list.busy.value) return
+  try {
+    await ElMessageBox.confirm(t('admin.v2.announcements.withdrawConfirm'), t('admin.v2.announcements.withdraw'), {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  const result = await list.runAction(() => withdrawAnnouncement(row.id))
+  if (!result.ok) {
+    ElMessage.error(describeActionFailure(result.cause))
+    return
+  }
+  ElMessage.success(t('admin.v2.announcements.withdrawn'))
+  await list.reload()
+}
+
 defineExpose({
+  withdraw,
+  openEdit,
+  dialogMode,
+  editingId,
+  editLoading,
+  dialogTitle,
   list,
   stateFilter,
   dialogVisible,

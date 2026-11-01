@@ -68,13 +68,37 @@ describe('v2 论坛设置中心', () => {
     mockAdminApi.getForumSettings.mockResolvedValue(settingsBody())
   })
 
-  it('读取：13 键进 draft，版本与视图就位', async () => {
+  it('读取：全量键进 draft，版本与视图就位', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PageVm
     expect(vm.version).toBe(ID_VERSION)
     expect(vm.values?.['social.reportFoldThreshold']).toBe(5)
     expect(vm.draft['social.reportFoldThreshold']).toBe(5)
     expect(vm.draft['content.commentPageSize']).toBe(20)
+    wrapper.unmount()
+  })
+
+  it('允许匿名发布（匿名功能 D11）：注册表未下发该键时按默认开（1）展示、不算脏；关掉它才进 overrides 提交', async () => {
+    const wrapper = await mountPage()
+    // settingsBody() 不含 content.anonymousPostingEnabled：服务端注册表（WP-B4）落地前的形状
+    const vm = wrapper.vm as unknown as PageVm & { binaryDraft: Record<string, boolean> }
+    expect(vm.binaryDraft['content.anonymousPostingEnabled']).toBe(true)
+
+    vm.reason = '关闭本校匿名发布'
+    vm.binaryDraft['content.anonymousPostingEnabled'] = false
+    mockAdminApi.updateForumSettings.mockResolvedValue({
+      ...settingsBody(),
+      values: { ...settingsBody().values, 'content.anonymousPostingEnabled': 0 },
+      version: ID_VERSION + 1,
+    })
+    await vm.save()
+    await flushPromises()
+    expect(mockAdminApi.updateForumSettings).toHaveBeenCalledWith({
+      expectedVersion: ID_VERSION,
+      reason: '关闭本校匿名发布',
+      overrides: { 'content.anonymousPostingEnabled': 0 },
+    })
+    expect(vm.binaryDraft['content.anonymousPostingEnabled']).toBe(false)
     wrapper.unmount()
   })
 

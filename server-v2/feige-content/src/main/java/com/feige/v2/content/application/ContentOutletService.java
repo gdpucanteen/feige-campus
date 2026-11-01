@@ -71,6 +71,13 @@ public final class ContentOutletService {
     private volatile com.feige.v2.content.port.PollVoteRepository pollVotes;
     // 可选（组局 v1 2026-10-14）：null = 详情/列表不带组局态（纯内容单测环境零感知）。
     private volatile com.feige.v2.content.port.PartyRepository partyRepository;
+    // 可选（匿名 persona，V138）：null = 匿名帖主展示名回落"认证用户"（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.AnonymousPersonaPort personas;
+
+    /** 匿名 persona 端口：装配期由 bootstrap 注入（与写侧同一实现实例，读侧单帖/批量两口径）。 */
+    public void setAnonymousPersonaPort(com.feige.v2.content.port.AnonymousPersonaPort personas) {
+        this.personas = personas;
+    }
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
@@ -281,7 +288,7 @@ public final class ContentOutletService {
             if (hit.isPresent() && hit.get().allowed()) {
                 var cachedVerification = hit.get().authorVerification() == null ? null
                         : com.feige.v2.contracts.access.VerificationStatus.valueOf(hit.get().authorVerification());
-                AuthorPresentation cachedAuthor = new AuthorPresentation(hit.get().exposedAuthorId(),
+                AuthorPresentation cachedAuthor = AuthorPresentation.of(hit.get().exposedAuthorId(),
                         hit.get().authorHandle(), hit.get().authorMasked(), cachedVerification);
                 OutletProjection body = new OutletProjection(ContentOutlet.DETAIL, true, null,
                         hit.get().projectedText(), cachedAuthor.exposedAuthorId(), cachedAuthor.handle(),
@@ -331,12 +338,15 @@ public final class ContentOutletService {
         java.util.Map<PublicId, ContentPartyState> partySummaries = resolvePartySummaries(query.tenantId(), visible);
         // R-56：作者句柄一次性批量取数——修复前本循环逐帖 realHandleOf → findAuthor（2 SQL/帖）。
         java.util.Map<PublicId, String> handlesById = resolveHandles(listAccess, visible);
+        // 匿名帖主 persona 一次批量取（V138）：页面内匿名帖共享一次 IN 查询，逐帖查询会退化成 N+1。
+        java.util.Map<PublicId, com.feige.v2.kernel.anon.AnonymousPersona> personaById =
+                resolveAnonymousPersonas(visible);
         List<ContentListItem> items = new ArrayList<>(visible.size());
         for (Content content : visible) {
             metrics.contentRead("feed");
             AccessDecision decision = listAccess.decisionOf(content.id());
-            AuthorPresentation author = access.presentation(content.visibility(), decision,
-                    resolveHandle(content, decision, handlesById));
+            AuthorPresentation author = presentationWithPersona(content.visibility(), decision,
+                    resolveHandle(content, decision, handlesById), personaById);
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.LIST, decision,
                             content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
@@ -454,6 +464,9 @@ public final class ContentOutletService {
         List<Content> recalled = contents.findByIds(ids);
         java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), recalled);
         java.util.Map<PublicId, ContentPartyState> partySummaries = resolvePartySummaries(query.tenantId(), recalled);
+        // 匿名帖主 persona 一次批量取（V138）：与 feed 同口径，页面内匿名帖共享一次 IN 查询。
+        java.util.Map<PublicId, com.feige.v2.kernel.anon.AnonymousPersona> personaById =
+                resolveAnonymousPersonas(recalled);
         List<ContentListItem> items = new ArrayList<>();
         for (Content content : recalled) {
             AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
@@ -463,8 +476,8 @@ public final class ContentOutletService {
                 continue;
             }
             metrics.contentRead("search");
-            AuthorPresentation author = access.presentation(content.visibility(), decision,
-                    realHandleOf(content, decision));
+            AuthorPresentation author = presentationWithPersona(content.visibility(), decision,
+                    realHandleOf(content, decision), personaById);
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.SEARCH_SUMMARY, decision,
                             content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
@@ -651,9 +664,16 @@ public final class ContentOutletService {
             return AuthorPresentation.undisclosed();
         }
         return raw.anonymous()
-                ? AuthorPresentation.of(raw.pseudonymId(), ContentAccessPolicy.MASKED_AUTHOR_HANDLE, true,
+                ? AuthorPresentation.ofPersona(raw.pseudonymId(), personaOf(raw.anonAlias(), raw.anonAvatarKey()),
                         raw.authorVerification())
                 : AuthorPresentation.of(raw.authorId(), raw.authorHandle(), false, raw.authorVerification());
+    }
+
+    /** raw 行 persona 列可缺（能力未装配切片写 NULL）：两列齐备才构造，缺席由 ofPersona 回落"认证用户"。 */
+    private static com.feige.v2.kernel.anon.AnonymousPersona personaOf(String alias, String avatarKey) {
+        return alias == null || avatarKey == null
+                ? null
+                : new com.feige.v2.kernel.anon.AnonymousPersona(alias, avatarKey);
     }
 
     /** 匿名/需脱敏时直接用快照别名，不查身份，避免把真实 handle 带进结果。 */
@@ -663,8 +683,13 @@ public final class ContentOutletService {
             return Optional.of(AuthorPresentation.undisclosed());
         }
         if (snapshot.anonymous() || decision.maskAuthor()) {
-            return Optional.of(AuthorPresentation.of(snapshot.exposedAuthorId(),
-                    ContentAccessPolicy.MASKED_AUTHOR_HANDLE, true, snapshot.authorVerification()));
+            // 匿名帖主 persona（V138）：端口可得时下发昵称+头像 key；不可得回落"认证用户"（切片零感知）。
+            com.feige.v2.kernel.anon.AnonymousPersona persona = null;
+            if (snapshot.anonymous() && personas != null) {
+                persona = personas.personaOfContent(content.id()).orElse(null);
+            }
+            return Optional.of(AuthorPresentation.ofPersona(snapshot.exposedAuthorId(), persona,
+                    snapshot.authorVerification()));
         }
         return Optional.empty();
     }
@@ -672,6 +697,34 @@ public final class ContentOutletService {
     private AuthorPresentation realAuthorPresentation(Content content) {
         return AuthorPresentation.of(content.visibility().authorId(), realHandleOf(content, AccessDecision.allow()),
                 false, content.visibility().authorVerification());
+    }
+
+    /**
+     * 列表作者呈现（V138）：匿名走 persona（缺席回落"认证用户"），非匿名沿用策略口径。
+     * persona 缺席时 {@code ofPersona} 的回落与 {@code ContentAccessPolicy.MASKED_AUTHOR_HANDLE} 同名，
+     * 口径仍单源。
+     */
+    private AuthorPresentation presentationWithPersona(ContentVisibilitySnapshot snapshot, AccessDecision decision,
+                                                       String handle,
+                                                       java.util.Map<PublicId, com.feige.v2.kernel.anon.AnonymousPersona> personaById) {
+        if (snapshot.anonymous()) {
+            return AuthorPresentation.ofPersona(snapshot.exposedAuthorId(),
+                    personaById.get(snapshot.contentId()), snapshot.authorVerification());
+        }
+        return access.presentation(snapshot, decision, handle);
+    }
+
+    /** 页面内匿名帖主 persona 一次批量取；端口未装配（纯内容单测切片）返回空映射（零感知）。 */
+    private java.util.Map<PublicId, com.feige.v2.kernel.anon.AnonymousPersona> resolveAnonymousPersonas(
+            List<Content> candidates) {
+        if (personas == null) {
+            return java.util.Map.of();
+        }
+        List<PublicId> anonymousIds = candidates.stream()
+                .filter(content -> content.visibility().anonymous())
+                .map(Content::id)
+                .toList();
+        return anonymousIds.isEmpty() ? java.util.Map.of() : personas.personasOfContents(anonymousIds);
     }
 
     private String realHandleOf(Content content, AccessDecision decision) {
@@ -729,7 +782,10 @@ public final class ContentOutletService {
                 content.pinned(), content.collapsed(),
                 content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
                 comments.views(), comments.nextCursor(), cacheKey, fromCache,
-                content.visibility().visibility(), poll, content.threadRootId(), party);
+                content.visibility().visibility(), poll, content.threadRootId(), party,
+                content.visibility().anonymous(),
+                viewer != null && !viewer.anonymous()
+                        && viewer.actorId().equals(content.visibility().authorId()));
     }
 
     private Content load(PublicId contentId) {

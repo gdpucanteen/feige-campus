@@ -46,7 +46,9 @@ public record ContentDetailView(
         ContentVisibilitySnapshot.Visibility visibility,
         ContentPollState poll,
         PublicId threadRootId,
-        ContentPartyState party) {
+        ContentPartyState party,
+        boolean anonymous,
+        boolean ownedByViewer) {
 
     public ContentDetailView {
         comments = comments == null ? List.of() : List.copyOf(comments);

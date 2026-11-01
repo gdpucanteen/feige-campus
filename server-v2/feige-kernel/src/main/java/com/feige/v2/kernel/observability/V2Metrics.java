@@ -37,8 +37,8 @@ public interface V2Metrics {
     /** 二手 360° 档案查看（查看即审计的观测面，与访问审计表同源）。 */
     void secondhandProfileAccessed();
 
-    /** 发帖结果（result：success / failure）。 */
-    void contentPublish(String result);
+    /** 发帖结果（result：success / failure；anonymous：是否匿名发布，观测匿名占比）。 */
+    void contentPublish(String result, boolean anonymous);
 
     /** 跑腿下单结果（result：success / failure）。 */
     void errandOrderCreate(String result);
@@ -55,8 +55,8 @@ public interface V2Metrics {
     /** 内容人工审核结论（result：approved / rejected）；未下结论（权限/CAS冲突）不计入。 */
     void contentReview(String result);
 
-    /** 评论/楼中楼发表结果（result：success / failure）；幂等重放早退不计新成功。 */
-    void commentCreate(String result);
+    /** 评论/楼中楼发表结果（result：success / failure；anonymous：是否匿名，观测匿名占比）；幂等重放早退不计新成功。 */
+    void commentCreate(String result, boolean anonymous);
 
     /** 表态成功次数（kind：like / bookmark / other；result：success）。 */
     void reaction(String kind, String result);
@@ -127,13 +127,13 @@ public interface V2Metrics {
             @Override public void secondhandQuotaGuardDelist(long count) { }
             @Override public void secondhandQuotaGuardFailure() { }
             @Override public void secondhandProfileAccessed() { }
-            @Override public void contentPublish(String result) { }
+            @Override public void contentPublish(String result, boolean anonymous) { }
             @Override public void errandOrderCreate(String result) { }
             @Override public void authLogin(String method, String result) { }
             @Override public void riderApproval(String result) { }
             @Override public void paymentCallbackResult(String channel, String result) { }
             @Override public void contentReview(String result) { }
-            @Override public void commentCreate(String result) { }
+            @Override public void commentCreate(String result, boolean anonymous) { }
             @Override public void reaction(String kind, String result) { }
             @Override public void refundRequest(String result) { }
             @Override public void notificationSend(String type, String result) { }

@@ -45,8 +45,8 @@ import org.jooq.Table;
  * 并发正确性仍由 {@code WHERE version = ?} 保证（先读只是探测，写才是裁决），
  * 0 行受影响即并发方先行，抛 OPTIMISTIC_LOCK_CONFLICT 让用例整体重试。
  *
- * <p>两个无落点字段：{@code duplicate}（重复举报不被存储，唯一键挡下后无行可存）
- * 与 {@code decisionReason}（列宽/语义不匹配，裁决理由由管理端用例落 operation_audit）。
+ * <p>无落点字段：{@code duplicate}（重复举报不被存储，唯一键挡下后无行可存）。
+ * {@code decisionReason} 自 V128 起有列（举报人结果页可读），随 insert/update 落库并回读。
  */
 public final class JooqReportRepository implements ReportRepository {
 
@@ -61,6 +61,9 @@ public final class JooqReportRepository implements ReportRepository {
     private static final Field<String> DETAIL = field(name("content_report", "detail"), String.class);
     private static final Field<String> STATE = field(name("content_report", "state"), String.class);
     private static final Field<byte[]> HANDLER_ID = field(name("content_report", "handler_id"), byte[].class);
+    /** V128：人工裁决理由（举报人可见）；PENDING/FOLDED 为 NULL。 */
+    private static final Field<String> DECISION_REASON =
+            field(name("content_report", "decision_reason"), String.class);
     private static final Field<LocalDateTime> HANDLED_AT =
             field(name("content_report", "handled_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT =
@@ -68,7 +71,7 @@ public final class JooqReportRepository implements ReportRepository {
     private static final Field<Long> VERSION = field(name("content_report", "version"), Long.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, REPORTER_ID, TARGET_TYPE, TARGET_ID, REASON_CODE,
-            DETAIL, STATE, HANDLER_ID, HANDLED_AT, CREATED_AT, VERSION};
+            DETAIL, STATE, HANDLER_ID, DECISION_REASON, HANDLED_AT, CREATED_AT, VERSION};
 
     static final String STATE_OPEN = "OPEN";
     static final String STATE_FOLDED = "FOLDED";
@@ -96,6 +99,7 @@ public final class JooqReportRepository implements ReportRepository {
                     .set(DETAIL, truncate(report.detail(), DETAIL_WIDTH))
                     .set(STATE, stateOf(report.status()))
                     .set(HANDLER_ID, bytes(report.decidedBy()))
+                    .set(DECISION_REASON, report.decisionReason())
                     .set(HANDLED_AT, utc(report.decidedAt()))
                     .set(CREATED_AT, utc(report.createdAt()))
                     .set(VERSION, 1L)
@@ -136,6 +140,7 @@ public final class JooqReportRepository implements ReportRepository {
         int affected = dsl.update(REPORT)
                 .set(STATE, stateOf(report.status()))
                 .set(HANDLER_ID, bytes(report.decidedBy()))
+                .set(DECISION_REASON, report.decisionReason())
                 .set(HANDLED_AT, utc(report.decidedAt()))
                 .set(VERSION, current + 1)
                 .where(ID.eq(bytes(report.reportId())))
@@ -199,6 +204,25 @@ public final class JooqReportRepository implements ReportRepository {
         return SocialValues.pageOf(fetched, bounded, report -> report.reportId().value());
     }
 
+    @Override
+    public com.feige.v2.kernel.pagination.CursorPage<Report> pageByReporter(long tenantId,
+                                                                            PublicId reporterId,
+                                                                            String cursor, int limit) {
+        Objects.requireNonNull(reporterId, "reporterId");
+        int bounded = Math.max(1, limit);
+        Condition condition = TENANT_ID.eq(tenantId).and(REPORTER_ID.eq(bytes(reporterId)));
+        if (cursor != null && !cursor.isBlank()) {
+            condition = condition.and(ID.lt(com.feige.v2.infrastructure.db.UuidBytes
+                    .toBytes(PublicId.parse(cursor).uuid())));
+        }
+        List<Report> fetched = dsl.select(COLUMNS).from(REPORT)
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(bounded + 1L)
+                .fetch(JooqReportRepository::map);
+        return SocialValues.pageOf(fetched, bounded, report -> report.reportId().value());
+    }
+
     private Optional<Report> fetchOne(Condition condition) {
         return dsl.select(COLUMNS).from(REPORT).where(condition).limit(1)
                 .fetch(JooqReportRepository::map).stream().findFirst();
@@ -219,8 +243,8 @@ public final class JooqReportRepository implements ReportRepository {
                 requireInstant(row.get(CREATED_AT), "created_at", "举报", reportId),
                 SocialValues.instant(row.get(HANDLED_AT)),
                 id(row.get(HANDLER_ID)),
-                // decisionReason 无列：裁决理由走 operation_audit，不回读。
-                null);
+                // V128：人工裁决理由随行回读，举报人结果页据此展示成立/驳回原因。
+                row.get(DECISION_REASON));
     }
 
     static String stateOf(Report.Status status) {

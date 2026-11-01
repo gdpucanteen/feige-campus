@@ -10,6 +10,8 @@ import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.notification.NotificationFact;
+import com.feige.v2.platform.notification.PlatformNotificationInboxService;
 import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService.NotificationView;
 import com.feige.v2.social.application.SocialCommandContext;
@@ -60,15 +62,18 @@ public class V2NotificationController {
     private final com.feige.v2.content.port.AuthorQueryPort authors;
     private final StudentVerificationApplicationService profiles;
     private final com.feige.v2.social.application.FollowApplicationService follows;
+    private final PlatformNotificationInboxService inbox;
 
     public V2NotificationController(NotificationApplicationService notifications,
                                     com.feige.v2.content.port.AuthorQueryPort authors,
                                     StudentVerificationApplicationService profiles,
-                                    com.feige.v2.social.application.FollowApplicationService follows) {
+                                    com.feige.v2.social.application.FollowApplicationService follows,
+                                    PlatformNotificationInboxService inbox) {
         this.notifications = notifications;
         this.authors = authors;
         this.profiles = profiles;
         this.follows = follows;
+        this.inbox = inbox;
     }
 
     @GetMapping
@@ -115,7 +120,8 @@ public class V2NotificationController {
             }
             openReactionByTarget.put(key, new Notification(open.id(), open.category(),
                     open.title(), List.copyOf(actorIds), open.targetType(), open.targetId(),
-                    open.contentId(), open.snippet(), open.mediaId(), open.read(), open.createdAt(), null));
+                    open.contentId(), open.snippet(), open.mediaId(), open.read(), open.createdAt(), null,
+                    open.route()));
         }
         flushOpenReaction(openReactionByTarget, merged);
         return List.copyOf(merged);
@@ -160,7 +166,8 @@ public class V2NotificationController {
      */
     public record Notification(String id, NotificationCategory category, String title, List<String> actorIds,
                                String targetType, String targetId, String contentId, String snippet,
-                               String mediaId, boolean read, Instant createdAt, List<NotificationActor> actors) {
+                               String mediaId, boolean read, Instant createdAt, List<NotificationActor> actors,
+                               String route) {
     }
 
     /** 契约 {@code NotificationActor}：公开展示别名（匿名内容为稳定别名），不含真实身份。 */
@@ -176,6 +183,60 @@ public class V2NotificationController {
     public record NotificationReadAllReceipt(long markedCount) {
     }
 
+    /**
+     * 平台通知收件箱（契约 {@code listPlatformNotifications}）：交易/跑腿/审核/运营。
+     *
+     * <p>社交通知仍走 {@code GET /notifications} 的策略渲染链；本端点只取平台事实，
+     * 返回已落库的标题/正文/route。分类是读取时派生，不新增存储列。
+     */
+    @GetMapping("/platform")
+    public NotificationListResponse listPlatform(@RequestParam(required = false) String cursor,
+                                                 @RequestParam(defaultValue = "20") int limit,
+                                                 @RequestParam(defaultValue = "false") boolean unreadOnly,
+                                                 @RequestParam(required = false) String category,
+                                                 HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        if (category != null && !category.isBlank() && !PlatformNotificationInboxService.isPlatformCategory(category)) {
+            throw ErrorCode.VALIDATION_FAILED.of("平台通知分类必须是 TRADE/SYSTEM/VERIFICATION/REMINDER");
+        }
+        CursorPage<NotificationFact> page = inbox.page(actor.actorId(), actor.tenantId(), category,
+                unreadOnly, cursor, limit);
+        return new NotificationListResponse(page.items().stream().map(V2NotificationController::toWire).toList(),
+                page.nextCursor(), page.hasMore(), inbox.unreadCount(actor.actorId(), actor.tenantId()));
+    }
+
+    /** 平台通知单条置读；只允许操作本人的行（404 不区分不存在/不属于本人）。 */
+    @PutMapping("/platform/{id}/read")
+    public Notification markPlatformRead(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request, "标记平台通知已读");
+        NotificationFact fact = inbox.markRead(parseId(id), actor.actorId(), actor.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("平台通知不存在"));
+        return toWire(fact);
+    }
+
+    /** 平台通知全部置读；返回实际生效行数（幂等重放为 0）。 */
+    @PutMapping("/platform/read-all")
+    public NotificationReadAllReceipt markAllPlatformRead(HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request, "标记平台通知全部已读");
+        return new NotificationReadAllReceipt(inbox.markAllRead(actor.actorId(), actor.tenantId()));
+    }
+
+    private static void requireIdempotencyKey(HttpServletRequest request, String action) {
+        if (V2Requests.idempotencyKey(request) == null) {
+            throw ErrorCode.VALIDATION_FAILED.of(action + "必须携带 Idempotency-Key 头");
+        }
+    }
+
+    private static Notification toWire(NotificationFact fact) {
+        return new Notification(fact.id().value(),
+                NotificationCategory.valueOf(PlatformNotificationInboxService.categoryOf(fact.kind())),
+                fact.title() == null ? fact.kind() : fact.title(), null,
+                fact.targetType(), fact.targetId() == null ? null : fact.targetId().value(), null,
+                fact.body(), null, fact.readAt() != null, fact.createdAt(), null, fact.route());
+    }
+
     // ------------------------------------------------------------------ 私有
 
     private static Notification toWire(NotificationView view) {
@@ -185,7 +246,7 @@ public class V2NotificationController {
                 view.targetId() == null ? null : view.targetId().value(),
                 view.contentId() == null ? null : view.contentId().value(),
                 view.snippet(), view.mediaId() == null ? null : view.mediaId().value(),
-                view.read(), view.createdAt(), null);
+                view.read(), view.createdAt(), null, null);
     }
 
     /**
@@ -252,7 +313,7 @@ public class V2NotificationController {
         }
         return new Notification(item.id(), item.category(), item.title(), item.actorIds(),
                 item.targetType(), item.targetId(), item.contentId(), item.snippet(), item.mediaId(),
-                item.read(), item.createdAt(), actors);
+                item.read(), item.createdAt(), actors, item.route());
     }
 
     /**

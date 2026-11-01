@@ -64,6 +64,13 @@ public record V2GatewayProperties(String minimumClientVersion,
             // V109 协议/政策公开读：注册页/登录弹窗在拿到令牌前就要展示用户协议与隐私政策。
             // 服务端只回 PUBLISHED 行，DRAFT/OFFLINE 一律 404（不向匿名调用者泄漏草稿存在）。
             "/api/v2/agreements/",
+            // M2 账号封禁申诉：封禁账号无法登录，申诉必须在拿到令牌之前提交。边界不是登录态，
+            // 而是 IP 限流（auth-recovery 5/min）+ 学校公开目录校验 + 内容加密 + 不查账号存在性。
+            "/api/v2/account-appeals",
+            // V137 平台客服联系方式：帮助页「微信客服」入口的引导性读口。响应只有二维码媒体
+            // UUID 与公告两项（未配置时为 null，端上隐藏入口）——没有任何账号或业务数据。
+            // 二维码本体经 POST /api/v2/media/download-urls 按需换签，本路径不泄露媒体字节。
+            "/api/v2/contact-support",
             "/api/v2/callbacks/", "/api/v2/health/", "/actuator/",
             "/api/v2/ws/chat");
 

@@ -206,6 +206,8 @@ function signupStateText(state: string): string {
   if (state === 'WAITLISTED') return t('admin.v2.activities.signupStateWaitlisted')
   if (state === 'CHECKED_IN') return t('admin.v2.activities.signupStateCheckedIn')
   if (state === 'CANCELLED') return t('admin.v2.activities.signupStateCancelled')
+  if (state === 'PENDING_PAYMENT') return t('admin.v2.activities.signupStatePendingPayment')
+  if (state === 'EXPIRED') return t('admin.v2.activities.signupStateExpired')
   return state
 }
 

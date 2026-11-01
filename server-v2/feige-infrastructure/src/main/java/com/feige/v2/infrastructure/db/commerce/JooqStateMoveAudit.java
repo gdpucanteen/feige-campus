@@ -72,6 +72,14 @@ public final class JooqStateMoveAudit implements AuditTrailPort {
     private static final int REASON_WIDTH = 512;
     private static final int APPROVAL_WIDTH = 128;
     private static final int TRACE_WIDTH = 64;
+    /** 管理端订单时间线一次最多回放 200 步：状态机本身的状态迁移远低于这个量级。 */
+    private static final int HISTORY_LIMIT = 200;
+
+    private static final Field<?>[] COLUMNS = {AGGREGATE_TYPE, AGGREGATE_ID, ACTION,
+            ORDER_STATE_FROM, ORDER_STATE_TO, PAYMENT_STATE_FROM, PAYMENT_STATE_TO,
+            SHIPPING_STATE_FROM, SHIPPING_STATE_TO, ESCROW_STATE_FROM, ESCROW_STATE_TO,
+            SETTLEMENT_STATE_FROM, SETTLEMENT_STATE_TO, OPERATOR_ID, OPERATOR_ROLE, REASON, APPROVAL_REF,
+            MOVED_AT, TO_VERSION, TRACE_ID};
 
     private final DSLContext dsl;
 
@@ -106,5 +114,37 @@ public final class JooqStateMoveAudit implements AuditTrailPort {
                 .set(TO_VERSION, move.toVersion())
                 .set(TRACE_ID, CommerceValues.truncate(move.traceId(), TRACE_WIDTH))
                 .execute();
+    }
+
+    @Override
+    public java.util.List<StateMove> history(long tenantId, PublicId aggregateId) {
+        Objects.requireNonNull(aggregateId, "aggregateId");
+        return dsl.select(COLUMNS).from(MOVES)
+                .where(TENANT_ID.eq(tenantId))
+                .and(AGGREGATE_ID.eq(UuidBytes.toBytes(aggregateId.uuid())))
+                .orderBy(MOVED_AT.asc(), ID.asc())
+                .limit(HISTORY_LIMIT)
+                .fetch(row -> new StateMove(
+                        row.get(AGGREGATE_TYPE),
+                        CommerceValues.id(row.get(AGGREGATE_ID)),
+                        tenantId,
+                        row.get(ACTION),
+                        row.get(ORDER_STATE_FROM),
+                        row.get(ORDER_STATE_TO),
+                        row.get(PAYMENT_STATE_FROM),
+                        row.get(PAYMENT_STATE_TO),
+                        row.get(SHIPPING_STATE_FROM),
+                        row.get(SHIPPING_STATE_TO),
+                        row.get(ESCROW_STATE_FROM),
+                        row.get(ESCROW_STATE_TO),
+                        row.get(SETTLEMENT_STATE_FROM),
+                        row.get(SETTLEMENT_STATE_TO),
+                        CommerceValues.id(row.get(OPERATOR_ID)),
+                        com.feige.v2.contracts.tenant.ActorRole.valueOf(row.get(OPERATOR_ROLE)),
+                        row.get(REASON),
+                        row.get(APPROVAL_REF),
+                        CommerceValues.instant(row.get(MOVED_AT)),
+                        row.get(TO_VERSION),
+                        row.get(TRACE_ID)));
     }
 }

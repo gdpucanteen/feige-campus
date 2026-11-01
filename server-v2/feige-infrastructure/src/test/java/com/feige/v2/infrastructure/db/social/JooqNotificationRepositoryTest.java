@@ -34,13 +34,14 @@ class JooqNotificationRepositoryTest {
     private static final Field<byte[]> ACTOR_ID = field(name("actor_id"), byte[].class);
     private static final Field<byte[]> CONTENT_ID = field(name("content_id"), byte[].class);
     private static final Field<byte[]> EXPOSED_ACTOR_ID = field(name("exposed_actor_id"), byte[].class);
+    private static final Field<String> ACTOR_ALIAS = field(name("actor_alias"), String.class);
     private static final Field<String> TARGET_TYPE = field(name("target_type"), String.class);
     private static final Field<byte[]> TARGET_ID = field(name("target_id"), byte[].class);
     private static final Field<LocalDateTime> READ_AT = field(name("read_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND, ACTOR_ID,
-            CONTENT_ID, EXPOSED_ACTOR_ID, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT};
+            CONTENT_ID, EXPOSED_ACTOR_ID, ACTOR_ALIAS, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
@@ -87,7 +88,7 @@ class JooqNotificationRepositoryTest {
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(notification.notificationId().uuid()), TENANT,
                 UuidBytes.toBytes(notification.recipientId().uuid()), notification.scopedIdempotencyKey(),
                 "evt-0001", "LIKE", UuidBytes.toBytes(notification.actorId().uuid()), null,
-                UuidBytes.toBytes(notification.exposedActorId().uuid()), "CONTENT",
+                UuidBytes.toBytes(notification.exposedActorId().uuid()), "秋天的木", "CONTENT",
                 UuidBytes.toBytes(notification.targetId().uuid()), null, UTC_T0});
 
         Notification restored = repository.findByScope(notification.scopedIdempotencyKey()).orElseThrow();

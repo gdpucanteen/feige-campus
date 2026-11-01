@@ -91,6 +91,28 @@ describe('v2 话题内容流', () => {
     wrapper.unmount()
   })
 
+  it('匿名帖同 feed 口径（§3.4/§4.6）：persona 昵称 + 「匿名」角标 + 卡通头像，不落真实 handle', async () => {
+    contentApi.topicContentsPager.mockReturnValue(makePager([
+      {
+        items: [
+          content('c-anon', {
+            author: { authorId: 'alias-1', handle: '真实姓名', anonymous: true, anonymousName: '秋天的木', anonymousAvatar: 'fox' },
+          }),
+          content('c-real'),
+        ],
+        hasMore: false,
+      },
+    ]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('秋天的木')
+    expect(wrapper.text()).not.toContain('真实姓名')
+    expect(wrapper.find('.v2-topic-feed__anon-tag').exists()).toBe(true)
+    // persona 卡通头像 + 实名帖仍是字母头像（一个 image、一个首字母）
+    expect(wrapper.find('.v2-topic-feed__card-head .v2-topic-feed__avatar-img').exists()).toBe(true)
+    expect(wrapper.text()).toContain('alice')
+    wrapper.unmount()
+  })
+
   it('路由参数：id 驱动请求，name 解码渲染到标题', async () => {
     contentApi.topicContentsPager.mockReturnValue(makePager([
       { items: [content('c-1', { excerpt: '话题内第一条' })], hasMore: false },

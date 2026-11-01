@@ -346,6 +346,12 @@ class NotificationOutboxIdentityIT {
             public Optional<PublicId> ownerForNotification(PublicId contentId) {
                 return Optional.of(CONTENT_OWNER);
             }
+
+            @Override
+            public Optional<com.feige.v2.social.port.ContentAccessQueryPort.ContentPersonaFact> personaFactOf(
+                    PublicId contentId) {
+                return Optional.empty();
+            }
         };
     }
 

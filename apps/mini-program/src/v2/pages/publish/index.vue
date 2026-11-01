@@ -292,7 +292,9 @@
         <view class="v2-publish__adv-row feige-press" @tap="form.anonymous = !form.anonymous">
           <view class="v2-publish__adv-main">
             <text class="v2-publish__adv-label">{{ t('mini.publish.anonymousLabel') }}</text>
-            <text class="v2-publish__adv-hint">{{ t('mini.publish.anonymousHint') }}</text>
+            <!-- hint 两条（§3.4）：①persona 规则（随机昵称头像、本帖内稳定）②责任边界（治理路径可实名追溯） -->
+            <text class="v2-publish__adv-hint">{{ t('mini.anon.publish-hint') }}</text>
+            <text class="v2-publish__adv-hint">{{ t('mini.anon.publish-hint-2') }}</text>
           </view>
           <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
             <view v-if="form.anonymous" class="v2-publish__checkbox-check" />
@@ -1220,9 +1222,12 @@ async function handlePublish(): Promise<void> {
     clearPendingDraftTimers()
     draftStore.clearDraft()
     // 2026-10-13 二轮：Threads"发完即走"——不再停留成功页等点"完成"，直接回 feed + toast。
-    // 定时发布如实提示"已定时"，即时发布提示"发布成功"。
+    // 2026-10-31：待审内容不能报"发布成功"——按服务端返回的真实状态说"已提交审核"，
+    // 否则用户以为已公开、在广场找不到又不知道去哪看（作者中心「我的帖子」可见审核中）。
     if (scheduledAt.value) {
       void Taro.showToast({ title: t('mini.tpl.scheduled-for-p1-auto-publishes-after-approval', { p1: (scheduledAtText.value) }), icon: 'none', duration: 2000 })
+    } else if (published.value?.state === 'PENDING_REVIEW') {
+      void Taro.showToast({ title: t('mini.common.submittedForReview'), icon: 'none', duration: 2000 })
     } else {
       void Taro.showToast({ title: t('mini.common.published'), icon: 'success', duration: 1500 })
       // 发布成功后静默请求"评论回复提醒"订阅授权（一次性，拒绝/失败不阻塞）
@@ -1715,7 +1720,7 @@ defineExpose({
   &__draft-banner-close {
     flex-shrink: 0;
     width: 40rpx; height: 40rpx; line-height: 40rpx; text-align: center;
-    font-size: 30rpx; color: var(--feige-text-tertiary);
+    font-size: 30rpx; color: var(--feige-text-tertiary); /* a11y:fixed: 清除按钮图标固定 */
   }
   /* 发布失败错误条（底栏上方）：保留编辑器，红条 + 就地重试 */
   &__error-bar {
@@ -1810,7 +1815,7 @@ defineExpose({
   /* 草稿还原项的占位：本地路径已失效、缩略图未取回时的兜底，不能让格子空成裂图 */
   &__media-thumb--placeholder {
     display: flex; align-items: center; justify-content: center;
-    font-size: 20rpx; color: var(--feige-text-tertiary);
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     background: var(--feige-surface-muted);
   }
   &__media-mask {
@@ -1830,7 +1835,7 @@ defineExpose({
     width: 40rpx; height: 40rpx; border-radius: 50%;
     background: rgba(0, 0, 0, 0.55);
     display: flex; align-items: center; justify-content: center;
-    text { color: #ffffff; font-size: 30rpx; line-height: 1; margin-top: -4rpx; }
+    text { color: #ffffff; font-size: 30rpx; line-height: 1; margin-top: -4rpx; } /* a11y:fixed: 删除按钮图标固定 */
   }
   &__option-btn {
     height: 80rpx; line-height: 80rpx; background: var(--feige-primary-soft); color: var(--feige-primary);

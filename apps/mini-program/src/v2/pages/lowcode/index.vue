@@ -165,8 +165,9 @@ function resolveAsset(assetId: string): string | Promise<string> {
   return resolveLowcodeAsset(assetId)
 }
 
-function onAction(payload: { actionId: string }): void {
-  page.runAction(payload.actionId)
+function onAction(payload: { actionId: string; item?: Record<string, unknown> }): void {
+  if (payload.item === undefined) page.runAction(payload.actionId)
+  else page.runAction(payload.actionId, payload.item)
 }
 
 function onRenderIssue(issue: { kind: string; message: string }): void {

@@ -53,8 +53,13 @@
           <el-table-column :label="t('admin.v2.feedback.colRepliedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).repliedAt) || t('admin.v2.feedback.notReplied') }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="240" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="300" fixed="right">
             <template #default="{ row }">
+              <el-button
+                size="small"
+                plain
+                @click="openDetail(asRow(row))"
+              >{{ t('admin.v2.feedback.view') }}</el-button>
               <el-button
                 size="small"
                 :disabled="list.busy.value || asRow(row).state !== 'OPEN'"
@@ -75,6 +80,31 @@
         </div>
       </template>
     </el-card>
+
+    <!-- 工单详情（M2）：列表不解密正文，处置前按 id 取一次；回复只读展示，写回复仍走处置弹窗 -->
+    <el-dialog v-model="detailVisible" :title="t('admin.v2.feedback.detailTitle')" width="560px">
+      <p v-if="detailLoading" class="v2-feedback__note">{{ t('admin.v2.common.loading') }}</p>
+      <p v-else-if="detailError" class="v2-feedback__phase--error">{{ detailError }}</p>
+      <template v-else-if="detailRow">
+        <p class="v2-feedback__dialog-fact">
+          {{ detailRow.id }} · {{ feedbackCategoryText(detailRow.category) }} ·
+          {{ feedbackStateText(detailRow.state) }} · {{ formatRfc3339(detailRow.createdAt) }}
+        </p>
+        <el-descriptions :column="1" border>
+          <el-descriptions-item :label="t('admin.v2.feedback.colContent')">
+            <span v-if="detailRow.content">{{ detailRow.content }}</span>
+            <span v-else class="v2-feedback__absent">{{ t('admin.v2.feedback.contentAbsent') }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.feedback.detailReply')">
+            <span v-if="detailRow.reply">{{ detailRow.reply }}</span>
+            <span v-else class="v2-feedback__absent">{{ t('admin.v2.feedback.notReplied') }}</span>
+          </el-descriptions-item>
+        </el-descriptions>
+      </template>
+      <template #footer>
+        <el-button @click="detailVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
       <p class="v2-feedback__dialog-fact">
@@ -114,7 +144,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { listFeedback, replyFeedback } from '../../api/admin'
+import { listFeedback, getFeedbackDetail, replyFeedback } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import {
   FEEDBACK_STATE_DOMAIN,
@@ -123,7 +153,7 @@ import {
   feedbackStateText,
   formatRfc3339,
 } from '../shared/format'
-import { describeActionFailure } from '../shared/errors'
+import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
 
@@ -166,6 +196,26 @@ const dialogVisible = ref(false)
 const activeRow = ref<FeedbackRow | null>(null)
 const activeState = ref<FeedbackState | null>(null)
 const reply = ref('')
+
+// 工单详情（M2）：管理列表只有 id/category/state，正文与已有回复按 id 单独取。
+const detailVisible = ref(false)
+const detailRow = ref<FeedbackRow | null>(null)
+const detailLoading = ref(false)
+const detailError = ref('')
+
+async function openDetail(row: FeedbackRow): Promise<void> {
+  detailVisible.value = true
+  detailRow.value = null
+  detailError.value = ''
+  detailLoading.value = true
+  try {
+    detailRow.value = await getFeedbackDetail(row.id)
+  } catch (cause) {
+    detailError.value = `${t('admin.v2.feedback.detailFailed')}：${describeLoadFailure(cause)}`
+  } finally {
+    detailLoading.value = false
+  }
+}
 
 const dialogTitle = computed(() => (activeState.value === 'IN_PROGRESS' ? t('admin.v2.feedback.acceptTicket') : t('admin.v2.feedback.closeTicket')))
 
@@ -220,6 +270,11 @@ defineExpose({
   shortId,
   openAction,
   confirm,
+  detailVisible,
+  detailRow,
+  detailLoading,
+  detailError,
+  openDetail,
 })
 
 onMounted(() => {

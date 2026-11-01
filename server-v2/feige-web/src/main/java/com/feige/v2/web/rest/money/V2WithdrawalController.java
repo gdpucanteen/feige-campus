@@ -89,6 +89,21 @@ public class V2WithdrawalController {
     }
 
     /**
+     * 自助提现能力（契约 {@code GET /api/v2/withdrawals/capability}）。
+     *
+     * <p>前端用它在进入页面时决定「提现入口是否可用」，而不是让用户填完金额、点确认后
+     * 才收到 503。出款轨道未装配时 {@link #requestWithdrawal} 仍然 fail-closed，二者同源：
+     * {@code enabled=false} 时申请端点必然拒绝。
+     */
+    @GetMapping("/capability")
+    public WithdrawalCapabilityView capability(HttpServletRequest request) {
+        V2Requests.tenant(request);
+        boolean enabled = wallets.payoutGatewayConfigured();
+        return new WithdrawalCapabilityView(enabled,
+                enabled ? null : "SELF_WITHDRAWAL_PAYOUT_NOT_CONFIGURED");
+    }
+
+    /**
      * 提现单详情（契约 {@code GET /api/v2/withdrawals/{id}}）。
      */
     @GetMapping("/{id}")
@@ -121,6 +136,10 @@ public class V2WithdrawalController {
 
     public enum WithdrawalStatus {
         REQUESTED, PAID, FAILED
+    }
+
+    /** 契约 {@code WithdrawalCapability}：enabled=false 时 reason 给出机器可读原因。 */
+    public record WithdrawalCapabilityView(boolean enabled, String reason) {
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）

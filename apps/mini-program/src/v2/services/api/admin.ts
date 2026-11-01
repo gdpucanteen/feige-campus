@@ -19,7 +19,8 @@
  * 后续若在菜单里加理由输入框，把对应函数的 body.reason 换成入参即可。
  * otpCode 为可选字段，小程序管理模式暂不带（服务端 MFA 门禁未要求时直接放行）。
  */
-import { apiClient, type RequestOptions } from './client'
+import { apiClient, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
+import type { components } from '@api-schema'
 
 /**
  * 服务端 reason 必填（≥2 字符）。小程序管理菜单没有理由输入框，统一用这条兜底理由落审计。
@@ -139,4 +140,61 @@ export const MUTE_DURATION_LABELS: Record<MuteDuration, string> = {
   '7D': '7天',
   '30D': '30天',
   PERMANENT: '永久',
+}
+
+// ==================== 订单管理（admin-orders 页专用） ====================
+//
+// 与内容/用户快捷处置（上面的固定理由兜底）不同，订单强操作**逐单收集理由与审批单**：
+// 服务端对每一条强动作都要求 reason（2~500，进 operation_audit）与 approvalId（已复核的
+// 审批单，四眼原则；缺位 409 ADMIN_ACTION_REQUIRES_APPROVAL），出处
+// server-v2 V2AdminOrderController#actOnOrder（OrderActionRequest 逐字对齐，PC 端
+// apps/admin/src/v2/views/orders/index.vue 同口径）。本模块不做任何理由/审批兜底——
+// 缺了就让页面拦下来，不替管理员编造审计事实。
+
+type Schemas = components['schemas']
+
+/** 订单队列行（契约 AdminOrderRecord，只读投影）。 */
+export type AdminOrderRecord = Schemas['AdminOrderRecord']
+/** 订单状态（契约 AdminOrderState：二手 7 值 ⋃ 跑腿 11 值，PAID/CANCELLED 去重）。 */
+export type AdminOrderState = Schemas['AdminOrderState']
+/** 订单强动作请求体（契约 AdminOrderActionRequest）。 */
+export type AdminOrderActionRequest = Schemas['AdminOrderActionRequest']
+/** 动作回执（契约 AdminActionReceipt：APPLIED/PENDING_APPROVAL/REJECTED/NO_OP）。 */
+export type AdminActionReceipt = Schemas['AdminActionReceipt']
+/** 审批单（契约 AdminApproval，V129 审批中心）。 */
+export type AdminApproval = Schemas['AdminApproval']
+/** 审批动作码（契约 AdminApprovalAction，与 operation_audit.action 同一词表）。 */
+export type AdminApprovalAction = Schemas['AdminApprovalAction']
+
+/**
+ * 订单队列（二手 + 跑腿统一视图）游标分页：GET /api/v2/admin/orders。
+ * bizType/state 都进 SQL（与 PC 端同一筛选口径）；路径与 PC 端 ADMIN_PATHS.orders 逐字一致。
+ */
+export function adminOrdersPager(
+  query: { cursor?: string; limit?: number; bizType?: 'SECONDHAND' | 'ERRAND'; state?: AdminOrderState } = {},
+): CursorPager<AdminOrderRecord> {
+  return apiClient.pager<AdminOrderRecord>('/api/v2/admin/orders', query as QueryParams)
+}
+
+/**
+ * 审批单队列：GET /api/v2/admin/approvals。
+ * 订单处置页只取「本单 + 当前动作 + APPROVED」的候选（服务端执行时还会逐格复核）。
+ */
+export function listAdminOrderApprovals(query: {
+  cursor?: string
+  limit?: number
+  state?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXECUTED' | 'EXPIRED'
+  action?: AdminApprovalAction
+  targetId?: string
+} = {}): Promise<CursorPage<AdminApproval>> {
+  return apiClient.page<AdminApproval>('/api/v2/admin/approvals', query as QueryParams)
+}
+
+/**
+ * 订单强操作：POST /api/v2/admin/orders（强制退款/放款/完成/取消/关单等同一入口）。
+ * skipRetry：4xx 是服务端对这条命令的裁决，重发同一份请求体不会改变结论（与 PC 端 actOnOrder 同口径）；
+ * 幂等键由 client 写管线自动生成。reason/approvalId 由调用方逐单收集，本模块不做固定理由兜底。
+ */
+export function adminActOnOrder(body: AdminOrderActionRequest, options?: RequestOptions): Promise<AdminActionReceipt> {
+  return apiClient.post<AdminActionReceipt>('/api/v2/admin/orders', body, { skipRetry: true, ...options })
 }

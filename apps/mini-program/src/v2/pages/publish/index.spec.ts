@@ -409,6 +409,27 @@ describe('v2 发帖页', () => {
     expect(vm.state).toBe('success')
     expect(vm.published?.id).toBe('ct-new')
     expect(taro.removeStorageSync).toHaveBeenCalledWith(DRAFT_KEY)
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '发布成功' }))
+    wrapper.unmount()
+  })
+
+  it('待审内容：toast 按真实状态说“已提交审核”，不报“发布成功”', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-review', kind: 'POST', state: 'PENDING_REVIEW',
+      visibility: 'PUBLIC', createdAt: '2026-10-31T08:00:00Z',
+    })
+
+    vm.form.body = '需要审核的帖子'
+    await vm.handlePublish()
+    await flushPromises()
+
+    expect(vm.state).toBe('success')
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: '已提交审核，通过后将在广场展示',
+    }))
+    expect(taro.showToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: '发布成功' }))
     wrapper.unmount()
   })
 

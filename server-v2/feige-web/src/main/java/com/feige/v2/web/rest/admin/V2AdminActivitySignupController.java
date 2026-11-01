@@ -71,7 +71,8 @@ public class V2AdminActivitySignupController {
 
     /** 契约 {@code ActivitySignupItem}；{@code checkedInAt} 为 null 时由 NON_NULL 序列化省掉。 */
     public record SignupView(String id, String activityId, String accountId, String state,
-                             Instant checkedInAt, Instant createdAt, Instant updatedAt) {
+                             String paymentOrderId, Instant paidAt, Instant checkedInAt,
+                             Instant createdAt, Instant updatedAt) {
     }
 
     public record SignupListResponse(List<SignupView> items, String nextCursor, boolean hasMore) {
@@ -80,6 +81,7 @@ public class V2AdminActivitySignupController {
     private static SignupView toView(ActivitySignup signup) {
         return new SignupView(signup.id().value(), signup.activityId().value(), signup.accountId().value(),
                 AdminStateVocabulary.requireEmitted("ActivitySignupItem.state", signup.state(), signup.id()),
+                signup.paymentOrderId() == null ? null : signup.paymentOrderId().value(), signup.paidAt(),
                 signup.checkedInAt(), signup.createdAt(), signup.updatedAt());
     }
 

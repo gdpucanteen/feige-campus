@@ -54,8 +54,10 @@ function close(): void {
   gap: 22rpx;
   padding: 28rpx 20rpx;
   border-radius: 16rpx;
-  /* 逐项滑入：面板入场后菜单项自下而上级联浮现（延迟由内联 animationDelay 控制） */
-  opacity: 0;
+  /* 逐项滑入：面板入场后菜单项自下而上级联浮现（延迟由内联 animationDelay 控制）。
+     注意基础态不能写 opacity:0——backwards 只覆盖"延迟期间"，动画播完会落回基础态，
+     基础态透明=整盘菜单播完即隐（2026-11-01 实测：菜单弹出后文字集体消失，条目仍可点）。
+     延迟期间的隐藏由 backwards 应用 from 态（opacity:0）保证，这里保持默认可见即可。 */
   animation: feige-action-in 240ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
   transition: background 120ms ease;
   &:active { background: var(--feige-surface-muted); }

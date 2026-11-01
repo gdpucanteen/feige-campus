@@ -2204,7 +2204,7 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
     const wrapper = await mountPage()
     await flushPromises()
     expect(wrapper.find('.v2-detail__admin-banner').exists()).toBe(true)
-    expect(wrapper.text()).toContain('管理模式已开启')
+    expect(wrapper.text()).toContain('管理员视角：长按帖子/评论可执行管理操作')
 
     const vm = wrapper.vm as unknown as {
       adminPostSheetVisible: boolean
@@ -2719,6 +2719,45 @@ describe('v2 内容详情页 · 评论/楼中楼 DOM 交互与折叠', () => {
     const navCalls = taro.navigateTo.mock.calls.length
     await wrapper.find('.v2-detail__comment-avatar-col').trigger('tap')
     expect(taro.navigateTo.mock.calls.length).toBe(navCalls)
+    wrapper.unmount()
+  })
+
+  it('匿名主帖（§3.4）：persona 名 + 「匿名」角标 + 卡通头像 + 不出关注/私信；无 handle 时不臆造 URL', async () => {
+    contentApi.getContent.mockResolvedValue(content({
+      author: { authorId: 'alias-1', handle: '真实姓名', anonymous: true, anonymousName: '秋天的木', anonymousAvatar: 'panda' },
+    }))
+    contentApi.listComments.mockResolvedValue(emptyComments())
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__author-handle').text()).toBe('秋天的木')
+    expect(wrapper.text()).not.toContain('真实姓名')
+    expect(wrapper.find('.v2-detail__anon-tag').exists()).toBe(true)
+    // persona 头像：契约 key → 本地 png（打包内 URL，不再是把枚举 key 当 URL 的臆造实现）
+    expect(wrapper.find('.v2-detail__author .v2-detail__avatar-img').attributes('src')).toContain('panda')
+    // 匿名作者不可互动：关注/私信入口不渲染
+    expect(wrapper.find('.v2-detail__follow-btn').exists()).toBe(false)
+    expect(wrapper.find('.v2-detail__dm-btn').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('本人匿名帖（§3.6 本人视角）：ownedByViewer 识别本人 → 真实昵称 + 「对外展示为」辅助行；评论 ownedByViewer 出「删除」', async () => {
+    contentApi.getContent.mockResolvedValue(content({
+      ownedByViewer: true,
+      author: { authorId: 'alias-1', handle: '真实姓名', anonymous: true, anonymousName: '秋天的木', anonymousAvatar: 'panda' },
+    }))
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-me', '我的匿名评论'), ownedByViewer: true, author: { authorId: 'alias-9', anonymous: true, anonymousName: '秋天的柚' } }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    // 本人视角：作者行显示真实昵称（服务端对本人下发 handle），化名只出现在辅助行
+    expect(wrapper.find('.v2-detail__author-handle').text()).toBe('真实姓名')
+    expect(wrapper.find('.v2-detail__anon-displayed').text()).toBe('对外展示为：秋天的木')
+    // 本人匿名评论（契约 ownedByViewer）：出「删除」入口，且「作者」标逻辑保留（此例非楼主）
+    const deleteLink = wrapper.findAll('.v2-detail__comment-delete').find((node) => node.text() === '删除')
+    expect(deleteLink).toBeDefined()
     wrapper.unmount()
   })
 

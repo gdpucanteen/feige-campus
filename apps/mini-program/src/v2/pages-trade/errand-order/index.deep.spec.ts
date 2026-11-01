@@ -30,6 +30,8 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     useDidHide: vi.fn(),
     useUnload: vi.fn(),
     useShareAppMessage: vi.fn(),
+    usePullDownRefresh: vi.fn(),
+    stopPullDownRefresh: vi.fn(),
   },
   trade: {
     TRADE_PATHS: {
@@ -61,7 +63,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: taro.useDidShow, useDidHide: taro.useDidHide, useUnload: taro.useUnload, useShareAppMessage: taro.useShareAppMessage }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: taro.useDidShow, useDidHide: taro.useDidHide, useUnload: taro.useUnload, useShareAppMessage: taro.useShareAppMessage, usePullDownRefresh: taro.usePullDownRefresh }))
 vi.mock('../../services/api/trade', () => trade)
 vi.mock('../../services/api/media', () => mediaApi)
 

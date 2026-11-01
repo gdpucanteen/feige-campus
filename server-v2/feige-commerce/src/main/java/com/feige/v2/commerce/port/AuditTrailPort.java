@@ -12,4 +12,14 @@ import com.feige.v2.commerce.domain.support.StateMove;
 public interface AuditTrailPort {
 
     void record(StateMove move);
+
+    /**
+     * 某订单的迁移历史（按发生时间升序，最近 200 条封顶）。
+     *
+     * <p>默认空列表是给测试替身/无历史的装配用的：读不到历史必须表现为"没有记录"，
+     * 不能因为端口新增一个读方法就让所有既有替身编译失败或伪造记录。
+     */
+    default java.util.List<StateMove> history(long tenantId, com.feige.v2.kernel.id.PublicId aggregateId) {
+        return java.util.List.of();
+    }
 }

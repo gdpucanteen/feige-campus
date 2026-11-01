@@ -601,6 +601,48 @@ class V2ErrandOrderControllerTest {
     }
 
     @Test
+    @DisplayName("POST /errand/orders：省略 campusId ⇒ 服务端填本校校区；外来 campusId ⇒ 400（不可自报绕过区域闸）")
+    void campusIdIsServerResolved() throws Exception {
+        when(fulfillmentConfigs.publishedPolicy(V2CommerceEndpointHarness.TENANT_A))
+                .thenReturn(Optional.of(disabledEvidencePolicy()));
+        when(fulfillmentConfigs.publishedFeeBounds(V2CommerceEndpointHarness.TENANT_A))
+                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.FeeBounds(200, 10_000_000L)));
+        when(errands.placeOrder(any(), any(), any())).thenReturn(
+                V2CommerceEndpointHarness.errandOrder(ErrandOrderState.UNPAID,
+                        V2CommerceEndpointHarness.STUDENT, null, null));
+
+        mvc.perform(post("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"pickUpPoint\":\"一号宿舍楼\",\"deliverToPoint\":\"图书馆\","
+                                + "\"itemType\":\"CATERING\","
+                                + "\"serviceWindowStart\":\"2026-03-01T00:00:00Z\","
+                                + "\"serviceWindowEnd\":\"2026-03-01T01:00:00Z\","
+                                + "\"feeAmountMinor\":1200,\"currency\":\"CNY\"}"))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<PlaceErrandOrder> command = ArgumentCaptor.forClass(PlaceErrandOrder.class);
+        verify(errands).placeOrder(command.capture(), any(), any());
+        assertThat(command.getValue().campusId())
+                .as("省略 campusId 时由服务端按租户派生，客户端不再硬编码常量")
+                .isEqualTo(CAMPUS);
+
+        mvc.perform(post("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"campusId\":\"" + PublicId.random() + "\",\"pickUpPoint\":\"一号宿舍楼\","
+                                + "\"deliverToPoint\":\"图书馆\",\"itemType\":\"CATERING\","
+                                + "\"serviceWindowStart\":\"2026-03-01T00:00:00Z\","
+                                + "\"serviceWindowEnd\":\"2026-03-01T01:00:00Z\","
+                                + "\"feeAmountMinor\":1200,\"currency\":\"CNY\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(errands, org.mockito.Mockito.times(1)).placeOrder(any(), any(), any());
+    }
+
+    @Test
     @DisplayName("POST /errand/orders：itemType 词表外 ⇒ 400，不进用例")
     void unknownItemTypeIsRejected() throws Exception {
         when(fulfillmentConfigs.publishedPolicy(V2CommerceEndpointHarness.TENANT_A))
@@ -641,7 +683,7 @@ class V2ErrandOrderControllerTest {
                         .content(createBody()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        // 0 元跑腿不在担保交易范围（领域口径，交付层 @Positive 先拦）；campusId 缺失同样 400
+        // 0 元跑腿不在担保交易范围（领域口径，交付层 @Positive 先拦）；缺 itemType 同样 400
         mvc.perform(post("/api/v2/errand/orders")
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
@@ -835,7 +877,9 @@ class V2ErrandOrderControllerTest {
                 + "\"feeAmountMinor\":1200,\"currency\":\"CNY\"}";
     }
 
-    private static final PublicId CAMPUS = PublicId.random();
+    /** 本校学校级校区（M2-2）：服务端由租户 ID 派生，测试常量必须与实现同源。 */
+    private static final PublicId CAMPUS =
+            com.feige.v2.kernel.id.SchoolCampusId.of(V2CommerceEndpointHarness.TENANT_A);
 
     /** 证据整体 DISABLED 的策略快照（交付层测试不关心证据门槛，只要构造过得了领域不变式）。 */
     private static ErrandFulfillmentPolicy disabledEvidencePolicy() {

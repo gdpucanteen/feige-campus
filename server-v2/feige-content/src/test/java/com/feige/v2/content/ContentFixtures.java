@@ -701,4 +701,46 @@ public final class ContentFixtures {
                     .count();
         }
     }
+
+    /**
+     * V138 匿名 persona 端口 fake：录制 assign 调用（与生产同语义：已固化不覆盖），
+     * 读取按 {@code stored} 回放。供写路径接线断言用；不注入本 fake 时发布链零感知。
+     */
+    public static final class RecordingPersonaPort
+            implements com.feige.v2.content.port.AnonymousPersonaPort {
+
+        /** assign 到达记录：contentId → persona（putIfAbsent，重复 assign 不覆盖）。 */
+        public final Map<String, com.feige.v2.kernel.anon.AnonymousPersona> assigned =
+                new ConcurrentHashMap<>();
+        /** assign 调用总次数（含重复调用）。 */
+        public final java.util.concurrent.atomic.AtomicInteger assignCalls =
+                new java.util.concurrent.atomic.AtomicInteger();
+        /** 读侧回放表：测试摆位用。 */
+        public final Map<String, com.feige.v2.kernel.anon.AnonymousPersona> stored =
+                new ConcurrentHashMap<>();
+
+        @Override
+        public Optional<com.feige.v2.kernel.anon.AnonymousPersona> personaOfContent(PublicId contentId) {
+            return Optional.ofNullable(stored.get(contentId.value()));
+        }
+
+        @Override
+        public Map<PublicId, com.feige.v2.kernel.anon.AnonymousPersona> personasOfContents(
+                List<PublicId> contentIds) {
+            Map<PublicId, com.feige.v2.kernel.anon.AnonymousPersona> result = new LinkedHashMap<>();
+            for (PublicId contentId : contentIds) {
+                com.feige.v2.kernel.anon.AnonymousPersona persona = stored.get(contentId.value());
+                if (persona != null) {
+                    result.put(contentId, persona);
+                }
+            }
+            return result;
+        }
+
+        @Override
+        public void assign(PublicId contentId, com.feige.v2.kernel.anon.AnonymousPersona persona) {
+            assignCalls.incrementAndGet();
+            assigned.putIfAbsent(contentId.value(), persona);
+        }
+    }
 }

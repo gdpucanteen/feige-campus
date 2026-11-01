@@ -279,6 +279,12 @@ class SocialCommentRollbackIT {
             public Optional<PublicId> ownerForNotification(PublicId contentId) {
                 return Optional.of(OWNER);
             }
+
+            @Override
+            public Optional<com.feige.v2.social.port.ContentAccessQueryPort.ContentPersonaFact> personaFactOf(
+                    PublicId contentId) {
+                return Optional.empty();
+            }
         };
     }
 
@@ -414,6 +420,17 @@ class SocialCommentRollbackIT {
         public java.util.Map<PublicId, java.util.List<Comment>> recentRepliesByRootIds(
                 java.util.Collection<PublicId> rootIds, int limit) {
             return delegate.recentRepliesByRootIds(rootIds, limit);
+        }
+
+        @Override
+        public java.util.Optional<com.feige.v2.kernel.anon.AnonymousPersona> findAuthorPersonaInThread(
+                PublicId contentId, PublicId authorId) {
+            return delegate.findAuthorPersonaInThread(contentId, authorId);
+        }
+
+        @Override
+        public java.util.Set<com.feige.v2.kernel.anon.AnonymousPersona> findThreadPersonas(PublicId contentId) {
+            return delegate.findThreadPersonas(contentId);
         }
     }
 }

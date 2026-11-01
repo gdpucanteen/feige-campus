@@ -41,6 +41,7 @@ import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -118,13 +119,19 @@ public class V2SecondhandOrderController {
     private final LedgerApplicationService ledger;
     private final com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport;
     private final com.feige.v2.commerce.config.CommercePolicy commercePolicy;
+    /** 议价用例（V131）：下单携带 offerId 时校验并消费报价；旧测试构造器为 null。 */
+    private final com.feige.v2.commerce.application.SecondhandOfferApplicationService offers;
+    private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings,
                                        com.feige.v2.content.port.AuthorQueryPort authors,
                                        PaymentApplicationService payments, WalletApplicationService wallets,
                                        LedgerApplicationService ledger,
                                        com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport,
-                                       com.feige.v2.commerce.config.CommercePolicy commercePolicy) {
+                                       com.feige.v2.commerce.config.CommercePolicy commercePolicy,
+                                       com.feige.v2.commerce.application.SecondhandOfferApplicationService offers,
+                                       com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         this.trades = Objects.requireNonNull(trades, "trades");
         this.listings = Objects.requireNonNull(listings, "listings");
         this.authors = Objects.requireNonNull(authors, "authors");
@@ -133,6 +140,19 @@ public class V2SecondhandOrderController {
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.channelSupport = Objects.requireNonNull(channelSupport, "channelSupport");
         this.commercePolicy = Objects.requireNonNull(commercePolicy, "commercePolicy");
+        this.offers = offers; // 旧测试构造器可为 null；携带 offerId 的请求在 create 里显式拒绝
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+    }
+
+    /** 旧测试构造器：不带议价；生产装配走 @Autowired 版本。 */
+    public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings,
+                                       com.feige.v2.content.port.AuthorQueryPort authors,
+                                       PaymentApplicationService payments, WalletApplicationService wallets,
+                                       LedgerApplicationService ledger,
+                                       com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport,
+                                       com.feige.v2.commerce.config.CommercePolicy commercePolicy) {
+        this(trades, listings, authors, payments, wallets, ledger, channelSupport, commercePolicy, null,
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
     }
 
     // ------------------------------------------------------------------ 下单
@@ -162,10 +182,32 @@ public class V2SecondhandOrderController {
         IdempotencyKey key = requireIdempotencyKey(request);
         SecondhandListing listing = listings.detail(actor, body.listingId());
         requirePurchasable(listing);
-        requireClientPriceMatchesListing(body, listing);
-        SecondhandOrder placed = trades.placeOrder(new PlaceSecondhandOrder(actor.tenantId(), listing.listingId(),
-                listing.sellerId(), actor.actorId(), listing.title(), listing.price(), SINGLE_UNIT,
-                TraceIdFilter.of(request), body.pickupAddress(), body.remark()), actor, key);
+        com.feige.v2.commerce.domain.trade.SecondhandOffer offer = null;
+        if (body.offerId() != null) {
+            if (offers == null) {
+                throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("议价下单未在当前环境装配");
+            }
+            offer = offers.find(actor, body.offerId());
+            if (!offer.listingId().equals(listing.listingId()) || !offer.buyerId().equals(actor.actorId())) {
+                throw ErrorCode.VALIDATION_FAILED.of("还价与本次下单的商品/买家不一致");
+            }
+            if (offer.state() != com.feige.v2.commerce.domain.trade.SecondhandOffer.State.ACCEPTED
+                    && offer.state() != com.feige.v2.commerce.domain.trade.SecondhandOffer.State.CONSUMED) {
+                throw ErrorCode.CONFLICT.of("还价当前状态为 " + offer.state() + "，不能用于下单");
+            }
+        }
+        Money price = offer == null ? listing.price() : offer.amount();
+        requireClientPriceMatches(body, price, offer != null);
+        PlaceSecondhandOrder command = new PlaceSecondhandOrder(actor.tenantId(), listing.listingId(),
+                listing.sellerId(), actor.actorId(), listing.title(), price, SINGLE_UNIT,
+                TraceIdFilter.of(request), body.pickupAddress(), body.remark());
+        final com.feige.v2.commerce.domain.trade.SecondhandOffer acceptedOffer = offer;
+        SecondhandOrder placed = acceptedOffer == null ? trades.placeOrder(command, actor, key)
+                : unitOfWork.inTransaction(() -> {
+                    SecondhandOrder order = trades.placeOrder(command, actor, key);
+                    offers.consumeForOrder(acceptedOffer, order.orderId());
+                    return order;
+                });
         return viewOf(placed);
     }
 
@@ -292,6 +334,52 @@ public class V2SecondhandOrderController {
         SecondhandOrder cancelled = trades.cancel(new CancelOrder(actor.tenantId(), orderId, null,
                 "买家取消未支付订单", TraceIdFilter.of(request)), actor);
         return viewOf(cancelled);
+    }
+
+    /**
+     * 卖家同意退款（契约 {@code POST /api/v2/secondhand/orders/{id}/refund/approve}）。
+     * 工单号与金额取订单聚合里的待审批事实，不接受客户端自称；审批后仍等待资金回执。
+     */
+    @PostMapping("/{id}/refund/approve")
+    public SecondhandOrderView approveSellerRefund(@PathVariable String id,
+                                                   @RequestBody(required = false) @Valid SellerRefundApproveRequest body,
+                                                   HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        PublicId orderId = requireId(id);
+        trades.approveSellerRefund(actor, orderId, body == null ? null : body.reason(),
+                TraceIdFilter.of(request));
+        return viewOf(trades.findForActor(actor, orderId));
+    }
+
+    /**
+     * 卖家拒绝退款申请（契约 {@code POST /api/v2/secondhand/orders/{id}/refund/reject}）。
+     *
+     * <p>拒绝不是"再开一条反向退款"：钱尚在担保户，订单回到"已付款待发货"，买家可改金额重提
+     * 或对拒绝发起仲裁。理由必填——买家页把它原样展示，作为后续仲裁的事实起点。
+     */
+    @PostMapping("/{id}/refund/reject")
+    public SecondhandOrderView rejectSellerRefund(@PathVariable String id,
+                                                  @RequestBody @Valid SellerRefundRejectRequest body,
+                                                  HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        PublicId orderId = requireId(id);
+        trades.rejectSellerRefund(actor, orderId, body.reason().trim(), TraceIdFilter.of(request));
+        return viewOf(trades.findForActor(actor, orderId));
+    }
+
+    /**
+     * 买家撤销退款申请（契约 {@code POST /api/v2/secondhand/orders/{id}/refund/withdraw}）。
+     * 与卖家拒绝同一条回到 PAID 的迁移；退款命令一旦投出（已同意待回执）就不可撤销。
+     */
+    @PostMapping("/{id}/refund/withdraw")
+    public SecondhandOrderView withdrawRefund(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        PublicId orderId = requireId(id);
+        trades.withdrawRefund(actor, orderId, TraceIdFilter.of(request));
+        return viewOf(trades.findForActor(actor, orderId));
     }
 
     /**
@@ -457,13 +545,48 @@ public class V2SecondhandOrderController {
                 payments.findForTenant(actor.tenantId(), created.paymentOrderId()));
     }
 
+    /**
+     * 订单状态轨迹（契约 {@code GET /api/v2/secondhand/orders/{id}/timeline}）：买卖双方可见的脱敏投影。
+     *
+     * <p>数据源是 {@code trade_order_move} 的 append-only 事实；租户与当事人校验沿用
+     * {@code TradeApplicationService#orderTimeline} 的 {@code findForActor}（非当事人 403、跨校 404）。
+     * 只下发动作/三轴前后值/执行者角色/时间/版本：{@code reason}、{@code approvalRef}、
+     * {@code operatorId}、{@code traceId} 一律不下发——其中可能含管理端处置备注与内部引用。
+     */
+    @GetMapping("/{id}/timeline")
+    public OrderTimelineResponse orderTimeline(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        List<com.feige.v2.commerce.domain.support.StateMove> moves =
+                trades.orderTimeline(actor, requireId(id));
+        return new OrderTimelineResponse(moves.stream()
+                .map(V2SecondhandOrderController::timelineEntry)
+                .toList());
+    }
+
+    private static OrderTimelineEntry timelineEntry(com.feige.v2.commerce.domain.support.StateMove move) {
+        return new OrderTimelineEntry(move.action(), move.orderStateFrom(), move.orderStateTo(),
+                move.paymentStateFrom(), move.paymentStateTo(), move.shippingStateFrom(),
+                move.shippingStateTo(), move.operatorRole().name(), move.at(), move.toVersion());
+    }
+
     // ------------------------------------------------------------------ 契约形状（请求）
+
+    /** 契约 {@code SecondhandOrderTimelineEntry}：当事人可见的脱敏状态迁移事实。 */
+    public record OrderTimelineEntry(String action, String orderStateFrom, String orderStateTo,
+                                     String paymentStateFrom, String paymentStateTo,
+                                     String shippingStateFrom, String shippingStateTo,
+                                     String operatorRole, java.time.Instant movedAt, long toVersion) {
+    }
+
+    /** 契约 {@code SecondhandOrderTimelineResponse}：一单的迁移事实有界，不设游标。 */
+    public record OrderTimelineResponse(List<OrderTimelineEntry> items) {
+    }
 
     /** 契约 {@code SecondhandOrderCreateRequest}；未声明字段由 {@code fail-on-unknown-properties} 拒成 400。 */
     public record SecondhandOrderCreateRequest(@NotNull PublicId listingId, @NotNull @PositiveOrZero Long amountMinor,
                                                @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency,
                                                @Size(max = 200) String pickupAddress,
-                                               @Size(max = 200) String remark) {
+                                               @Size(max = 200) String remark, PublicId offerId) {
     }
 
     /** 契约 {@code SecondhandShipRequest}。 */
@@ -477,6 +600,14 @@ public class V2SecondhandOrderController {
     }
 
     /** 契约 {@code SecondhandRefundRequest}。 */
+    /** 卖家同意退款的可选说明（不传/空白由服务端落默认理由）。 */
+    public record SellerRefundApproveRequest(@Size(max = 512) String reason) {
+    }
+
+    /** 卖家拒绝退款：理由必填，买家页原样展示（2~512 字，前后空白由服务端折叠）。 */
+    public record SellerRefundRejectRequest(@NotBlank @Size(min = 2, max = 512) String reason) {
+    }
+
     public record SecondhandRefundRequest(@NotNull @PositiveOrZero Long refundAmountMinor,
                                           @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency,
                                           @NotNull RefundReason reason, @Size(max = 1000) String detail) {
@@ -524,7 +655,9 @@ public class V2SecondhandOrderController {
                                       String remark, String shipNote,
                                       Long version, Instant createdAt, Instant paidAt, Instant shippedAt,
                                       Instant confirmedAt, Instant completedAt, String pickupAddress,
-                                      Instant autoConfirmDeadlineAt) {
+                                      Instant autoConfirmDeadlineAt, FeeBreakdownView feeBreakdown,
+                                      Instant refundDecisionDeadlineAt, Instant refundRejectedAt,
+                                      String refundRejectReason) {
 
         /** 契约 {@code SecondhandOrderState}。 */
         public enum State {
@@ -535,6 +668,12 @@ public class V2SecondhandOrderController {
         public enum ArbitrationState {
             NONE, OPEN, RESOLVED, REJECTED
         }
+    }
+
+    /** 契约 {@code SecondhandFeeBreakdown}：费用快照的真实分项（分）。 */
+    public record FeeBreakdownView(long itemAmountMinor, long buyerServiceFeeMinor, long sellerCommissionMinor,
+                                   long buyerTotalMinor, long sellerNetMinor, long platformRevenueMinor,
+                                   String currency) {
     }
 
     /**
@@ -577,7 +716,30 @@ public class V2SecondhandOrderController {
                 order.latestArbitrationCaseId(), order.carrierCode(), order.trackingNo(),
                 order.remark(), order.shipNote(), order.version(), order.createdAt(), order.paidAt(),
                 order.shippedAt(), order.receivedAt(), order.completedAt(), order.pickupAddress(),
-                autoConfirmDeadline);
+                autoConfirmDeadline, feeBreakdownOf(order), refundDecisionDeadlineOf(order),
+                order.refundRejectedAt(), order.refundRejectReason());
+    }
+
+    /**
+     * 退款协商倒计时：仅"退款在途"时有值，基准是申请时刻（取消轴）而非发货/完成轴。
+     * 与超时自动审批共用 {@code settlementRetryDelay} 一个窗口——客户看到的截止时刻
+     * 必须就是调度器据以自动通过的同一个时刻，不能各写一份。
+     */
+    private Instant refundDecisionDeadlineOf(SecondhandOrder order) {
+        if (order.paymentState() != PaymentState.REFUND_REQUESTED || order.cancelledAt() == null) {
+            return null;
+        }
+        return order.cancelledAt().plus(commercePolicy.settlementRetryDelay());
+    }
+
+    /** 费用快照 → 契约明细；历史无快照的订单省略整格，不用当前费率补算。 */
+    private FeeBreakdownView feeBreakdownOf(SecondhandOrder order) {
+        return trades.feeSnapshot(order.tenantId(), order.orderId())
+                .map(snapshot -> new FeeBreakdownView(snapshot.itemAmount().minor(),
+                        snapshot.buyerServiceFee().minor(), snapshot.sellerCommission().minor(),
+                        snapshot.buyerTotal().minor(), snapshot.sellerNet().minor(),
+                        snapshot.platformRevenue().minor(), snapshot.itemAmount().currency()))
+                .orElse(null);
     }
 
     /**
@@ -700,12 +862,13 @@ public class V2SecondhandOrderController {
      * 商品价的核对值"，不等即 409。只比分位不够——12800 日元与 12800 元在数值上相同，
      * 而订单金额与担保资金都只认 CNY。
      */
-    private static void requireClientPriceMatchesListing(SecondhandOrderCreateRequest body,
-                                                         SecondhandListing listing) {
+    private static void requireClientPriceMatches(SecondhandOrderCreateRequest body, Money price,
+                                                  boolean fromOffer) {
         Money quoted = Money.ofMinor(body.amountMinor(), body.currency());
-        if (!quoted.equals(listing.price())) {
-            throw ErrorCode.CONFLICT.of("客户端提交价 " + quoted + " 与商品价 " + listing.price()
-                    + " 不一致：成交金额只认服务端商品价，请按商品当前价格重新下单");
+        if (!quoted.equals(price)) {
+            throw ErrorCode.CONFLICT.of("客户端提交价 " + quoted + " 与"
+                    + (fromOffer ? "已接受还价 " : "商品价 ") + price
+                    + " 不一致：成交金额只认服务端读到的价格，请按当前价格重新下单");
         }
     }
 

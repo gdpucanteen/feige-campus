@@ -13,7 +13,9 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -21,8 +23,10 @@ import java.util.Optional;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.notification.NotificationFact;
 import com.feige.v2.platform.port.NotificationFactGateway;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
@@ -65,6 +69,16 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
     private static final Field<String> DELIVERED_CHANNELS =
             field(name("delivered_channels"), String.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
+
+    /**
+     * 平台收件箱行：排除社交流动作（它们走 {@code JooqNotificationRepository} 的渲染/脱敏链）
+     * 以及平台投递的 {@code SOCIAL*} 摘要行（避免与社交流重复）。
+     */
+    private static final List<String> SOCIAL_ACTION_KINDS = java.util.Arrays.stream(
+                    com.feige.v2.social.domain.Notification.NotificationAction.values())
+            .map(Enum::name)
+            .toList();
+    private static final Condition INBOX_ROW = KIND.notIn(SOCIAL_ACTION_KINDS).and(KIND.notLike("SOCIAL%"));
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND,
             TITLE, BODY, MASKED, TARGET_TYPE, TARGET_ID, ROUTE, READ_AT, DELIVERED_CHANNELS, CREATED_AT};
@@ -189,6 +203,95 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
         return count == null ? 0 : count;
     }
 
+    @Override
+    public CursorPage<NotificationFact> pageInbox(PublicId recipientId, long tenantId, boolean unreadOnly,
+                                                  String cursor, int limit) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        if (limit < 1 || limit > 100) {
+            throw ErrorCode.VALIDATION_FAILED.of("通知分页大小必须在 1~100，实际 " + limit);
+        }
+        List<Condition> conditions = new ArrayList<>();
+        conditions.add(RECIPIENT_ID.eq(bytes(recipientId)));
+        conditions.add(TENANT_ID.eq(tenantId));
+        conditions.add(INBOX_ROW);
+        if (unreadOnly) {
+            conditions.add(READ_AT.isNull());
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            if (!PublicId.isValid(cursor)) {
+                throw ErrorCode.VALIDATION_FAILED.of("通知游标不是合法的 UUIDv7 标识");
+            }
+            conditions.add(ID.lt(bytes(PublicId.parse(cursor))));
+        }
+        List<Record> rows = dsl.select(COLUMNS)
+                .from(NOTIFICATION)
+                .where(conditions)
+                .orderBy(ID.desc())
+                .limit(limit + 1L)
+                .fetch();
+        List<NotificationFact> fetched = rows.stream().map(this::map).toList();
+        boolean hasMore = fetched.size() > limit;
+        List<NotificationFact> page = hasMore ? fetched.subList(0, limit) : fetched;
+        String next = hasMore && !page.isEmpty() ? page.get(page.size() - 1).id().value() : null;
+        return new CursorPage<>(page, next, hasMore);
+    }
+
+    @Override
+    public long unreadInboxCount(PublicId recipientId, long tenantId) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        Integer count = dsl.selectCount()
+                .from(NOTIFICATION)
+                .where(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(INBOX_ROW)
+                .and(READ_AT.isNull())
+                .fetchOne(0, int.class);
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public Optional<NotificationFact> markInboxRead(PublicId notificationId, PublicId recipientId,
+                                                    long tenantId, Instant readAt) {
+        Objects.requireNonNull(notificationId, "notificationId");
+        Objects.requireNonNull(recipientId, "recipientId");
+        Objects.requireNonNull(readAt, "readAt");
+        dsl.update(NOTIFICATION)
+                .set(READ_AT, utc(readAt))
+                .where(ID.eq(bytes(notificationId)))
+                .and(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(INBOX_ROW)
+                .and(READ_AT.isNull())
+                .execute();
+        return findInboxById(notificationId, recipientId, tenantId);
+    }
+
+    @Override
+    public int markAllInboxRead(PublicId recipientId, long tenantId, Instant readAt) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        Objects.requireNonNull(readAt, "readAt");
+        return dsl.update(NOTIFICATION)
+                .set(READ_AT, utc(readAt))
+                .where(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(INBOX_ROW)
+                .and(READ_AT.isNull())
+                .execute();
+    }
+
+    private Optional<NotificationFact> findInboxById(PublicId notificationId, PublicId recipientId, long tenantId) {
+        return dsl.select(COLUMNS)
+                .from(NOTIFICATION)
+                .where(ID.eq(bytes(notificationId)))
+                .and(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(INBOX_ROW)
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
     private NotificationFact map(Record row) {
         PublicId notificationId = requireColumn(id(row.get(ID)), "id", "NotificationFact", null);
         byte[] title = row.get(TITLE);
@@ -201,9 +304,7 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
                 title == null ? null
                         : new String(cipher.decrypt(title, aad(notificationId, "title")),
                                 StandardCharsets.UTF_8),
-                body == null ? null
-                        : new String(cipher.decrypt(body, aad(notificationId, "body")),
-                                StandardCharsets.UTF_8),
+                bodyOf(body, notificationId),
                 row.get(ROUTE),
                 requireColumn(row.get(MASKED), "masked", "NotificationFact", notificationId),
                 row.get(TARGET_TYPE),
@@ -211,6 +312,29 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
                 row.get(EVENT_ID),
                 instant(row.get(READ_AT)),
                 requireInstant(row.get(CREATED_AT), "created_at", "NotificationFact", notificationId));
+    }
+
+    /**
+     * 正文解密：新行用 {@code :body}；历史 commerce 通知（JooqCommerceNotifier 在补标题/正文之前）
+     * 用 {@code :params} 写入参数 JSON。升级后旧通知仍必须能读——否则整个收件箱列表 500。
+     * 参数 JSON 不是用户文案，回 null（页面不展示 {@code {"orderNo":...}} 当摘要）；
+     * 两种 AAD 都解不开 = 真损坏，抛首次错误而不是静默吞。
+     */
+    private String bodyOf(byte[] body, PublicId notificationId) {
+        if (body == null) {
+            return null;
+        }
+        try {
+            return new String(cipher.decrypt(body, aad(notificationId, "body")), StandardCharsets.UTF_8);
+        } catch (RuntimeException bodyAadFailed) {
+            try {
+                String legacy = new String(cipher.decrypt(body, aad(notificationId, "params")),
+                        StandardCharsets.UTF_8);
+                return legacy.startsWith("{") ? null : legacy;
+            } catch (RuntimeException legacyAadFailed) {
+                throw bodyAadFailed;
+            }
+        }
     }
 
     private static String aad(PublicId id, String column) {

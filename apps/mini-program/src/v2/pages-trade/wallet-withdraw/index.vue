@@ -40,7 +40,6 @@
 
     <!-- 错误/提示 -->
     <text v-if="hint" class="v2-withdraw__hint" :class="{ 'v2-withdraw__hint--error': hintError }">{{ hint }}</text>
-
     <!-- CTA -->
     <button class="v2-withdraw__cta feige-press" :disabled="!canSubmit || submitting" @tap="onSubmit">
       {{ submitting ? t('mini.withdraw.submitting') : t('mini.withdraw.cta') }}
@@ -66,7 +65,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { createWithdrawal, getWallet, type WalletAccount } from '../../services/api/money'
+import { createWithdrawal, getWallet, getWithdrawalCapability, type WalletAccount } from '../../services/api/money'
 import { errorTextOf, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useMiniI18n } from '../../i18n'
 
@@ -77,6 +76,7 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const wallet = ref<WalletAccount | null>(null)
 const loadingBalance = ref(true)
+const capabilityState = ref<'loading' | 'enabled' | 'disabled'>('loading')
 const yuan = ref('')
 const submitting = ref(false)
 const hint = ref('')
@@ -87,12 +87,28 @@ const MINOR_MIN = 100 // minimum withdrawal: 1 yuan in minor units
 const amountMinor = computed(() => parseYuanToMinor(yuan.value))
 
 const canSubmit = computed(() => {
+  if (capabilityState.value !== 'enabled') return false
   if (!wallet.value || submitting.value) return false
   const minor = amountMinor.value
   if (minor === null) return false
   if (minor < MINOR_MIN) return false
   return minor <= wallet.value.availableAmountMinor
 })
+
+async function loadCapability(): Promise<void> {
+  try {
+    const capability = await getWithdrawalCapability({ skipCache: true })
+    capabilityState.value = capability.enabled ? 'enabled' : 'disabled'
+    if (!capability.enabled) {
+      hint.value = t('mini.withdraw.error.channelNotOpen')
+      hintError.value = true
+    }
+  } catch {
+    capabilityState.value = 'disabled'
+    hint.value = t('mini.withdraw.error.channelNotOpen')
+    hintError.value = true
+  }
+}
 
 async function loadWallet(): Promise<void> {
   loadingBalance.value = true
@@ -124,6 +140,11 @@ function validate(): string | null {
 
 async function onSubmit(): Promise<void> {
   if (submitting.value) return
+  if (capabilityState.value !== 'enabled') {
+    hint.value = t('mini.withdraw.error.channelNotOpen')
+    hintError.value = true
+    return
+  }
   const invalid = validate()
   if (invalid) {
     hint.value = invalid; hintError.value = true
@@ -172,7 +193,7 @@ function goRecords(): void {
   Taro.navigateTo({ url: '/v2/pages-trade/withdrawals/index' }).catch(() => undefined)
 }
 
-onMounted(() => { void loadWallet() })
+onMounted(() => { void loadWallet(); void loadCapability() })
 </script>
 
 <style lang="scss">

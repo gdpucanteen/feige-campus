@@ -103,6 +103,44 @@ public class V2AdminOperationController {
         return toView(result);
     }
 
+    /** 公告详情（契约 {@code adminGetAnnouncement}）：列表不解密正文，编辑弹窗按 id 取一次。 */
+    @GetMapping("/announcements/{id}")
+    public AnnouncementView announcementDetail(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        return toView(operations.announcementOf(admin, requireId(id)));
+    }
+
+    /**
+     * 编辑草稿/已撤回公告（契约 {@code adminUpdateAnnouncement}）：标题与正文整体替换。
+     * 已发布内容不可编辑（先撤回再改），避免读者看到的公告被悄悄改写。
+     */
+    @PutMapping("/announcements/{id}")
+    public AnnouncementView updateAnnouncement(@PathVariable String id,
+                                               @RequestBody @Valid AnnouncementUpdateRequest body,
+                                               HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotencyKey(request);
+        return toView(operations.updateAnnouncement(admin, requireId(id), body.title(), body.body()));
+    }
+
+    public record AnnouncementUpdateRequest(@NotBlank @Size(max = 120) String title,
+                                            @NotBlank String body) {
+    }
+
+    /**
+     * 撤回已发布公告（契约 {@code adminWithdrawAnnouncement}）：读者列表立即不再返回。
+     *
+     * <p>领域用例早已存在（含审计与状态机），但此前没有 REST 入口——管理员发错公告后
+     * 只能等过期或再发一条更正。撤回是显式写动作：必须带幂等键，只有 PUBLISHED 可撤回，
+     * DRAFT/WITHDRAWN 一律 409（不把"已撤回"重复撤回成新事实）。
+     */
+    @PostMapping("/announcements/{id}/withdraw")
+    public AnnouncementView withdrawAnnouncement(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotencyKey(request);
+        return toView(operations.withdrawAnnouncement(admin, requireId(id)));
+    }
+
     public record AnnouncementCreateRequest(@NotBlank @Size(max = 120) String title,
                                             @NotBlank String body,
                                             String audience,
@@ -434,6 +472,20 @@ public class V2AdminOperationController {
         return toView(ticket);
     }
 
+    /**
+     * 反馈工单详情（契约 {@code adminGetFeedback}）：管理列表只有 id/category/state，
+     * 不随页解密正文（N 行 × 解密成本 + PII 暴露面）。管理员在处置前按 id 取一次：
+     * 正文与已有回复走 {@link OperationApplicationService#feedbackOf}（联系方式已抹除），
+     * 租户归属由服务层 {@code requireSameTenant} 裁决，跨校 404。
+     */
+    @GetMapping("/feedback/{feedbackId}")
+    public FeedbackView feedbackDetail(@PathVariable String feedbackId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        FeedbackTicket ticket = operations.feedbackOf(admin, requireId(feedbackId))
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("反馈工单不存在: " + feedbackId));
+        return toView(ticket);
+    }
+
     public enum FeedbackState {
         IN_PROGRESS, RESOLVED, REJECTED
     }
@@ -442,8 +494,8 @@ public class V2AdminOperationController {
                                        FeedbackState state) {
     }
 
-    public record FeedbackView(String id, String tenantId, String submitterUserId, String category, String state,
-                               Instant createdAt, String reply, Instant repliedAt) {
+    public record FeedbackView(String id, String tenantId, String submitterUserId, String category, String content,
+                               String state, Instant createdAt, String reply, Instant repliedAt) {
     }
 
     // ------------------------------------------------------------------ 导出
@@ -744,8 +796,10 @@ public class V2AdminOperationController {
     private static FeedbackView toView(FeedbackTicket t) {
         // repliedAt 是 V36 落列的"最近一次回复时刻"：从未回复的工单没有这一格的事实
         // （non_null 序列化省略），不再拿结单时刻冒充回复时刻。
-        return new FeedbackView(t.id().value(), V2Wire.tenant(t.tenantId()), t.accountId().value(),
+        return new FeedbackView(t.id().value(), V2Wire.tenant(t.tenantId()),
+                t.accountId() == null ? null : t.accountId().value(),
                 AdminStateVocabulary.emitOrOmit("Feedback.category", t.kind()),
+                t.detail(),
                 AdminStateVocabulary.requireEmitted("Feedback.state", t.state(), t.id()),
                 t.createdAt(), t.reply(), t.repliedAt());
     }

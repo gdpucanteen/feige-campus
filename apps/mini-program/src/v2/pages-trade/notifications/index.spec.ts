@@ -22,8 +22,11 @@ const { taro, contentApi } = vi.hoisted(() => ({
   },
   contentApi: {
     listNotifications: vi.fn(),
+    listPlatformNotifications: vi.fn(),
     markNotificationRead: vi.fn(),
+    markPlatformNotificationRead: vi.fn(),
     markAllNotificationsRead: vi.fn(),
+    markAllPlatformNotificationsRead: vi.fn(),
     getMediaDownloadUrl: vi.fn(() => Promise.resolve({ url: 'https://media.example/short-live' })),
     setFollow: vi.fn(() => Promise.resolve({ targetUserId: 'a-1', following: true })),
   },
@@ -65,6 +68,9 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
+  contentApi.listPlatformNotifications.mockResolvedValue(page([]))
+  contentApi.markPlatformNotificationRead.mockResolvedValue(notification('p-1', { read: true }))
+  contentApi.markAllPlatformNotificationsRead.mockResolvedValue({ markedCount: 0 })
 })
 
 describe('v2 通知中心 · 头像堆叠（Threads 活动页同构）', () => {
@@ -239,14 +245,39 @@ describe('v2 通知中心', () => {
     wrapper.unmount()
   })
 
-  it('类目筛选胶囊：切换走服务端 category 参数重载', async () => {
-    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1')]))
+  it('类目筛选胶囊：交易类目走平台通知端点，不再请求社交流', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { switchCategory: (category: string) => void }
     contentApi.listNotifications.mockClear()
+    contentApi.listPlatformNotifications.mockClear()
     vm.switchCategory('TRADE')
     await flushPromises()
-    expect(contentApi.listNotifications).toHaveBeenCalledWith({ limit: 20, category: 'TRADE' })
+    expect(contentApi.listPlatformNotifications).toHaveBeenCalledWith({ limit: 20, category: 'TRADE' })
+    expect(contentApi.listNotifications).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('平台交易通知：渲染标题/摘要，点击走平台置读并用后端 route 跳转', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { switchCategory: (category: string) => void }
+    contentApi.listPlatformNotifications.mockResolvedValueOnce(page([
+      notification('p-1', {
+        category: 'TRADE',
+        title: '订单已发货',
+        snippet: '卖家已发货，点击查看',
+        route: '/v2/pages-trade/secondhand-order/index?tab=BUYER',
+        createdAt: '2026-09-28T09:00:00Z',
+      }),
+    ]))
+    vm.switchCategory('TRADE')
+    await flushPromises()
+    expect(wrapper.text()).toContain('订单已发货')
+    expect(wrapper.text()).toContain('卖家已发货，点击查看')
+
+    await wrapper.find('.v2-notify__item').trigger('tap')
+    await flushPromises()
+    expect(contentApi.markPlatformNotificationRead).toHaveBeenCalledWith('p-1')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/secondhand-order/index?tab=BUYER' })
     wrapper.unmount()
   })
 

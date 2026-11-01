@@ -49,6 +49,13 @@ public interface ActivitySignupRepository {
     /** 候补队列里最早的一位（按 id 升序 = 报名先后），用于取消后的自动递补。 */
     Optional<ActivitySignup> nextWaitlisted(PublicId activityId);
 
+    /**
+     * 锁座超时的待支付报名（V132）：{@code state = PENDING_PAYMENT AND hold_expires_at <= now}，
+     * 按 id 升序取一批。清扫器逐行「CAS 置 EXPIRED + 释放座位」，不在这里做批量改状态——
+     * 每个活动各减一个座位，必须逐行与报名行同一事务。
+     */
+    java.util.List<ActivitySignup> findExpiredHolds(java.time.Instant now, int limit);
+
     /** 我的报名（含已取消，让用户能看见自己取消过什么）。 */
     CursorPage<ActivitySignup> listMine(long tenantId, PublicId accountId, PublicId cursor, int limit);
 

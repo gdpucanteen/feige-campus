@@ -112,13 +112,23 @@ public final class DirectMessageApplicationService {
                               String body, boolean revoked, java.time.Instant createdAt,
                               java.time.Instant revokedAt, PublicId quotedContentId, String quotedText,
                               boolean quotedDenied, PublicId forwardedFromMessageId,
-                              String readStatus, java.time.Instant readAt) {
+                              String readStatus, java.time.Instant readAt, PublicId replyToMessageId) {
         public MessageView(PublicId messageId, PublicId conversationId, PublicId senderId, PublicId recipientId,
                            String body, boolean revoked, java.time.Instant createdAt,
                            java.time.Instant revokedAt, PublicId quotedContentId, String quotedText,
                            boolean quotedDenied) {
             this(messageId, conversationId, senderId, recipientId, body, revoked, createdAt, revokedAt,
-                    quotedContentId, quotedText, quotedDenied, null, revoked ? "READ" : "UNREAD", null);
+                    quotedContentId, quotedText, quotedDenied, null, revoked ? "READ" : "UNREAD", null, null);
+        }
+
+        /** 兼容 V113 及更早的 14 参构造（不引用消息）。 */
+        public MessageView(PublicId messageId, PublicId conversationId, PublicId senderId, PublicId recipientId,
+                           String body, boolean revoked, java.time.Instant createdAt,
+                           java.time.Instant revokedAt, PublicId quotedContentId, String quotedText,
+                           boolean quotedDenied, PublicId forwardedFromMessageId, String readStatus,
+                           java.time.Instant readAt) {
+            this(messageId, conversationId, senderId, recipientId, body, revoked, createdAt, revokedAt,
+                    quotedContentId, quotedText, quotedDenied, forwardedFromMessageId, readStatus, readAt, null);
         }
     }
 
@@ -429,13 +439,19 @@ public final class DirectMessageApplicationService {
 
     public SendReceipt send(SocialCommandContext ctx, PublicId recipientId, String body,
                             PublicId quotedContentId) {
+        return send(ctx, recipientId, body, quotedContentId, null);
+    }
+
+    /** 发送入口（V130）：{@code replyToMessageId} 非空时引用本会话某条消息。 */
+    public SendReceipt send(SocialCommandContext ctx, PublicId recipientId, String body,
+                            PublicId quotedContentId, PublicId replyToMessageId) {
         requireDmEnabled();
         // 发送整链（消息 + 会话位点 + 实时投递 + 事件 + 通知）一个工作单元。
-        return unitOfWork.inTransaction(() -> sendInTx(ctx, recipientId, body, quotedContentId));
+        return unitOfWork.inTransaction(() -> sendInTx(ctx, recipientId, body, quotedContentId, replyToMessageId));
     }
 
     private SendReceipt sendInTx(SocialCommandContext ctx, PublicId recipientId, String body,
-                                 PublicId quotedContentId) {
+                                 PublicId quotedContentId, PublicId replyToMessageId) {
         // 禁言守卫（V92）：被禁言账号不能发私信。在任何写之前拒绝——不开会话、不落消息。
         AuthorSnapshot sender = actors.findActor(ctx.actorId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("发送者不存在"));
@@ -481,9 +497,21 @@ public final class DirectMessageApplicationService {
                 && words.firstHit(conversation.tenantId(), body).isPresent()) {
             throw ErrorCode.DM_SENSITIVE_WORD_REJECTED.of("消息内容包含敏感词，发送已拦截，请修改后重试");
         }
+        if (replyToMessageId != null) {
+            DirectMessage target = messages.findById(replyToMessageId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("被引用的消息不存在"));
+            if (target.tenantId() != ctx.tenantId()
+                    || !target.conversationId().equals(conversation.id())) {
+                throw ErrorCode.VALIDATION_FAILED.of("只能引用本会话内的消息");
+            }
+            if (target.revoked() || DirectMessage.DESTROYED_PLACEHOLDER.equals(target.renderedBody())) {
+                throw ErrorCode.VALIDATION_FAILED.of("已撤回或已销毁的消息不能被引用");
+            }
+        }
         String scope = "dm:" + ctx.scopedKey("dm.send:" + conversation.id().value());
         DirectMessage candidate = DirectMessage.send(PublicId.random(), conversation.id(), ctx.actorId(),
-                recipientId, conversation.tenantId(), quotedContentId, body, scope, time.now());
+                recipientId, conversation.tenantId(), quotedContentId, null, replyToMessageId, body, scope,
+                time.now());
 
         DirectMessage stored = messages.insertIfNew(candidate).orElse(null);
         if (stored == null) {
@@ -533,6 +561,12 @@ public final class DirectMessageApplicationService {
      */
     public SentMessage sendIn(SocialCommandContext ctx, PublicId conversationId, String body,
                               PublicId quotedContentId) {
+        return sendIn(ctx, conversationId, body, quotedContentId, null);
+    }
+
+    /** 发送入口（V130）：在指定会话内引用一条消息。 */
+    public SentMessage sendIn(SocialCommandContext ctx, PublicId conversationId, String body,
+                              PublicId quotedContentId, PublicId replyToMessageId) {
         requireDmEnabled();
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
@@ -540,7 +574,8 @@ public final class DirectMessageApplicationService {
         // 与 markRead/revoke 同一口径（D-FA-020）：切校后的合法双校学生持新校令牌时，
         // 不能用旧校 conversationId 让 send() 按新租户重新 open 另一条会话（语义漂移/越租户写）。
         ctx.tenant().requireSameTenant(conversation.tenantId());
-        SendReceipt receipt = send(ctx, conversation.otherParticipant(ctx.actorId()), body, quotedContentId);
+        SendReceipt receipt = send(ctx, conversation.otherParticipant(ctx.actorId()), body, quotedContentId,
+                replyToMessageId);
         DirectMessage stored = load(receipt.messageId());
         return new SentMessage(receipt.conversationId(), toView(ctx.viewerAccess(), stored), receipt.replay());
     }
@@ -957,18 +992,20 @@ public final class DirectMessageApplicationService {
                 return new MessageView(message.id(), message.conversationId(), message.senderId(),
                         message.recipientId(), message.renderedBody(), message.revoked(), message.createdAt(),
                         message.revokedAt(), message.quotedContentId(), AccessDecision.MASKED_EXCERPT, true,
-                        message.forwardedFromMessageId(), readStatus(viewer, message), message.readAt());
+                        message.forwardedFromMessageId(), readStatus(viewer, message), message.readAt(),
+                        message.replyToMessageId());
             }
             ContentSummary summary = contentSummaries.summaryFor(viewer, message.quotedContentId());
             return new MessageView(message.id(), message.conversationId(), message.senderId(), message.recipientId(),
                     message.renderedBody(), message.revoked(), message.createdAt(), message.revokedAt(),
                     message.quotedContentId(), summary.gated() ? AccessDecision.MASKED_EXCERPT : summary.text(),
                     summary.gated(), message.forwardedFromMessageId(),
-                    readStatus(viewer, message), message.readAt());
+                    readStatus(viewer, message), message.readAt(), message.replyToMessageId());
         }
         return new MessageView(message.id(), message.conversationId(), message.senderId(), message.recipientId(),
                 message.renderedBody(), message.revoked(), message.createdAt(), message.revokedAt(), null, null,
-                false, message.forwardedFromMessageId(), readStatus(viewer, message), message.readAt());
+                false, message.forwardedFromMessageId(), readStatus(viewer, message), message.readAt(),
+                message.replyToMessageId());
     }
 
     /** 服务端组装收件人读取快照：角色按学生处理，管理员审核走独立治理入口。 */

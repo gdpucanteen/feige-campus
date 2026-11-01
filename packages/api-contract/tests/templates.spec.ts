@@ -54,7 +54,7 @@ describe('低代码模板集', () => {
     expect(t.schema.pageMeta.templateKey).toBe('campus-home-v1')
   })
 
-  it('activity-detail-v1 含倒计时/报名入口/登录后继续链路', () => {
+  it('activity-detail-v1 含倒计时/报名入口/登录后继续链路，报名走原生活动页', () => {
     const t = LOWCODE_TEMPLATES.find((x) => x.templateKey === 'activity-detail-v1')!
     const types = t.schema.regions.flatMap((r) => r.nodes.map((n) => n.componentType))
     expect(types).toContain('activity-countdown')
@@ -62,7 +62,15 @@ describe('低代码模板集', () => {
     expect(types).toContain('login-gate')
     const loginAction = t.schema.actions?.find((a) => a.id === 'login-continue')
     expect(loginAction?.actionType).toBe('login-gate')
-    expect(loginAction?.config.continueActionId).toBe('track-signup')
+    expect(loginAction?.config.continueActionId).toBe('signup-activity')
+    const signup = t.schema.actions?.find((a) => a.id === 'signup-activity')
+    expect(signup?.actionType).toBe('native-business-action')
+    expect((signup?.config as Record<string, unknown>)?.nativeActionKey).toBe('activity:signup:open')
+    expect((signup?.config as Record<string, unknown>)?.params).toEqual({ activityId: { type: 'route', value: 'activityId' } })
+    // 「立即报名」点击落在这个真实动作上，而不是只埋点
+    const entry = t.schema.regions.flatMap((r) => r.nodes)
+      .find((n) => n.componentType === 'signup-entry')
+    expect((entry?.events as readonly { event: string; actionId: string }[])[0]).toEqual({ event: 'tap', actionId: 'signup-activity' })
   })
 
   it('product-detail-v1 含原生购买入口，且价格/库存不进 Schema', () => {
@@ -126,6 +134,7 @@ describe('低代码模板集', () => {
       const goDetail = t.schema.actions?.find((a) => a.id === 'go-detail')
       expect(goDetail?.actionType).toBe('navigate')
       expect((goDetail?.config as Record<string, unknown>)?.pageKey).toBe('activity-detail')
+      expect((goDetail?.config as Record<string, unknown>)?.params).toEqual({ activityId: { type: 'item', value: 'id' } })
     })
 
     it('content-article-v1：正文富文本 + 推荐列表 + 返回首页/分享', () => {
@@ -197,6 +206,9 @@ describe('低代码模板集', () => {
       expect(binding?.targetNodeId).toBe('sh-items')
       const goDetail = t.schema.actions?.find((a) => a.id === 'go-detail')
       expect((goDetail?.config as Record<string, unknown>)?.pageKey).toBe('product-detail')
+      // 列表行的真实商品 ID 从行数据取，模板里不再有示例占位 ID
+      expect((goDetail?.config as Record<string, unknown>)?.params).toEqual({ listingId: { type: 'item', value: 'id' } })
+      expect(JSON.stringify(t.schema)).not.toContain('0197aaaa')
       const goPublish = t.schema.actions?.find((a) => a.id === 'go-publish-listing')
       expect((goPublish?.config as Record<string, unknown>)?.pageKey).toBe('listing-publish')
       // 二手卡片价格/成色/标题样式全部可配（编辑器 props 通道）

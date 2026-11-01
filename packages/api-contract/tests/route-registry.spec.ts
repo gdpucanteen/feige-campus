@@ -184,7 +184,36 @@ describe('恶意导航用例（§6.4）', () => {
     expect(codesOf([
       { id: 'a9', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'activity-detail', params: { activityId: { type: 'literal', value: '0197aaaa' } } } },
       { id: 'a10', actionType: 'navigate', config: { target: 'h5-route', route: '/campus' } },
+      { id: 'a11', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'campus', params: { activityId: { type: 'route', value: 'activityId' } } } },
     ])).toEqual([])
+  })
+
+  it('原生业务动作：item/route 参数按目标页白名单放行，未登记 key 与白名单外参数被拒', () => {
+    expect(codesOf([
+      { id: 'n1', actionType: 'native-business-action', config: { nativeActionKey: 'activity:signup:open', params: { activityId: { type: 'route', value: 'activityId' } } } },
+      { id: 'n2', actionType: 'native-business-action', config: { nativeActionKey: 'trade:secondhand:order-create', params: { listingId: { type: 'item', value: 'id' } } } },
+    ])).toEqual([])
+    expect(codesOf([
+      { id: 'n3', actionType: 'native-business-action', config: { nativeActionKey: 'activity:signup:hack' } },
+    ])).toContain('NATIVE_ACTION_NOT_REGISTERED')
+    expect(codesOf([
+      { id: 'n4', actionType: 'native-business-action', config: { nativeActionKey: 'activity:signup:open', params: { schoolId: { type: 'literal', value: '42' } } } },
+    ])).toContain('NAV_PARAM_FORBIDDEN')
+    expect(codesOf([
+      { id: 'n5', actionType: 'native-business-action', config: { nativeActionKey: 'activity:signup:open', params: { callback: { type: 'literal', value: 'x' } } } },
+    ])).toContain('NAV_PARAM_NOT_ALLOWED')
+  })
+
+  it('form-submit：映射键必须在原生动作参数白名单内，未登记动作被拒', () => {
+    expect(codesOf([
+      { id: 'f1', actionType: 'form-submit', config: { nativeActionKey: 'trade:errand:order-create', fieldMapping: { pickupPoint: 'errandPickupPoint' } } },
+    ])).toEqual([])
+    expect(codesOf([
+      { id: 'f2', actionType: 'form-submit', config: { nativeActionKey: 'trade:errand:order-create', fieldMapping: { callback: 'x' } } },
+    ])).toContain('NAV_PARAM_NOT_ALLOWED')
+    expect(codesOf([
+      { id: 'f3', actionType: 'form-submit', config: { nativeActionKey: 'pay:hack', fieldMapping: { pickupPoint: 'x' } } },
+    ])).toContain('NATIVE_ACTION_NOT_REGISTERED')
   })
 })
 

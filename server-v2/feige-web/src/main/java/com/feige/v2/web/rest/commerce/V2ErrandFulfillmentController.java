@@ -19,7 +19,10 @@ import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffRow;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.platform.port.BlobStorageGateway;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
@@ -63,19 +66,22 @@ public class V2ErrandFulfillmentController {
     private final ErrandReceiptCodeService receiptCodes;
     private final ErrandHandoffService handoffs;
     private final AuditTrailPort audit;
+    private final MediaApplicationService media;
 
     public V2ErrandFulfillmentController(ErrandApplicationService errands,
                                          ErrandContactService contacts,
                                          ErrandEvidenceService evidence,
                                          ErrandReceiptCodeService receiptCodes,
                                          ErrandHandoffService handoffs,
-                                         AuditTrailPort audit) {
+                                         AuditTrailPort audit,
+                                         MediaApplicationService media) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.contacts = Objects.requireNonNull(contacts, "contacts");
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.receiptCodes = Objects.requireNonNull(receiptCodes, "receiptCodes");
         this.handoffs = Objects.requireNonNull(handoffs, "handoffs");
         this.audit = Objects.requireNonNull(audit, "audit");
+        this.media = Objects.requireNonNull(media, "media");
     }
 
     // ------------------------------------------------------------------ 联系窗口
@@ -128,13 +134,29 @@ public class V2ErrandFulfillmentController {
         long tenantId = viewer.tenantId();
         PublicId orderId = requireId(id);
         // 参与方/管理员资格在这里一次判掉（非参与方 403、不存在的订单 404），再按角色取不同集合。
-        errands.findForParticipant(tenantId, orderId, viewer);
+        ErrandOrder order = errands.findForParticipant(tenantId, orderId, viewer);
+        // 证据属于 PII/争议事实：参与方每次读取留一行监督轴审计，事后能回答"谁在什么时候看过证据"。
+        // 管理员由管理端自身的审计/权限边界承担，不在这里伪装成订单参与方动作。
+        if (!viewer.role().administrative()) {
+            Supervision party = Supervision.byParty(viewer.actorId(), viewer.role(), "查看履约证据", Instant.now());
+            audit.record(StateMove.of("errand.evidence.view", order, order, party, TraceIdFilter.of(request)));
+        }
         List<ErrandEvidence> records = viewer.role().administrative()
                 ? evidence.allEvidence(tenantId, orderId)
                 : evidence.visibleEvidence(tenantId, orderId, viewer);
         return new ErrandEvidenceView(records.stream()
-                .map(item -> new ErrandEvidenceItem(item.id().uuid(), item.stage().name(), item.mediaId().uuid(),
-                        item.status().name(), item.rejectReason(), item.capturedAt(), item.createdAt()))
+                .map(item -> {
+                    BlobStorageGateway.SignedUrl signed = null;
+                    try {
+                        signed = media.issueEvidenceReadUrl(tenantId, item.mediaId());
+                    } catch (V2Exception ignored) {
+                        // 单张媒体已删除/被隔离：省略 URL，保留 mediaId 与状态，不让整页失败。
+                    }
+                    return new ErrandEvidenceItem(item.id().uuid(), item.stage().name(), item.mediaId().uuid(),
+                            item.status().name(), item.rejectReason(), item.capturedAt(), item.createdAt(),
+                            signed == null ? null : signed.url(),
+                            signed == null ? null : signed.expiresAt());
+                })
                 .toList(), Instant.now());
     }
 
@@ -237,7 +259,8 @@ public class V2ErrandFulfillmentController {
 
     /** 契约 {@code ErrandEvidenceItem}。标识用 UUID 字符串（{@code format: uuid}）。 */
     public record ErrandEvidenceItem(UUID evidenceId, String stage, UUID mediaId, String status,
-                                     String rejectReason, Instant capturedAt, Instant createdAt) {
+                                     String rejectReason, Instant capturedAt, Instant createdAt,
+                                     String url, Instant urlExpiresAt) {
     }
 
     /** 契约 {@code ErrandEvidenceView}。 */

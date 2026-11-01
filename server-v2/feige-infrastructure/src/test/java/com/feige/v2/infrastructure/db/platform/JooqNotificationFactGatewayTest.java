@@ -118,6 +118,27 @@ class JooqNotificationFactGatewayTest {
     }
 
     @Test
+    @DisplayName("历史 commerce 通知：body 用旧 :params AAD 仍可读；参数 JSON 不作为摘要展示")
+    void legacyParamsBodyIsTolerated() {
+        Object[] legacy = {BYTES.apply(notificationId.value()), 7L, BYTES.apply(recipientId.value()),
+                "legacy-key", "evt-legacy", "secondhand.order.paid",
+                null,
+                cipher.encrypt("{\"orderNo\":\"SH-1\"}",
+                        "notification:" + notificationId.value() + ":params"),
+                false, "order", BYTES.apply(targetId.value()), null, null, "WEBSOCKET",
+                LocalDateTime.ofInstant(T0, ZoneOffset.UTC)};
+        db.enqueueRows(ROW, legacy);
+
+        List<NotificationFact> facts = gateway.findBySourceEvent("evt-legacy");
+
+        assertThat(facts).hasSize(1);
+        assertThat(facts.get(0).title()).isNull();
+        assertThat(facts.get(0).body())
+                .as("旧参数 JSON 不是用户文案，不能把 {\"orderNo\":...} 当摘要")
+                .isNull();
+    }
+
+    @Test
     @DisplayName("findBySourceEvent：按 event_id 回查同事件扇出的全部事实行")
     void findBySourceEventPredicate() {
         db.enqueueRows(ROW, row(fact()));

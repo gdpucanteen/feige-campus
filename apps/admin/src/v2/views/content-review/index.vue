@@ -66,8 +66,16 @@
           </el-table-column>
           <el-table-column :label="t('admin.v2.contentReview.colAuthor')" min-width="150">
             <!-- 作者快照来自身份侧：handle 拿不到时显示账号 ID 前缀，不猜昵称。
-                 authorId 在手时渲染成跳用户档案的链接（V69 用户档案页入口），缺了就退回纯文本。 -->
+                 authorId 在手时渲染成跳用户档案的链接（V69 用户档案页入口），缺了就退回纯文本。
+                 匿名 persona（匿名功能 D 组）：匿名行先给卡通头像 + persona 昵称 + 「匿名」小标，
+                 治理视角仍并排保留下面那行真实 ID 链接/文本；非匿名行一字不改。 -->
             <template #default="{ row }">
+              <span v-if="isAnonAuthor(asRow(row).author)" class="v2-content-review__anon" data-test="anon-persona">
+                <img v-if="anonAvatarOf(asRow(row).author)" :src="anonAvatarOf(asRow(row).author) ?? undefined"
+                     class="v2-content-review__anon-avatar" alt="" />
+                <span class="v2-content-review__anon-name">{{ anonNameOr(asRow(row).author, t('admin.v2.contentReview.authorAnonymous')) }}</span>
+                <el-tag size="small" type="info">{{ t('admin.v2.contentReview.commentAnonymous') }}</el-tag>
+              </span>
               <el-link v-if="asRow(row).author" type="primary" :underline="false"
                        @click="goAuthor(asRow(row))">{{ authorText(asRow(row)) }}</el-link>
               <span v-else>{{ authorText(asRow(row)) }}</span>
@@ -195,9 +203,15 @@
         <!-- 详情作者也保持可跳：正文复核到处置之间的"去看这个人还发过什么"不该断链 -->
         <p class="v2-content-review__dialog-fact">
           {{ t('admin.v2.contentReview.bodyAuthorLabel') }}
+          <span v-if="isAnonAuthor(bodyRow?.author)" class="v2-content-review__anon" data-test="body-anon-persona">
+            <img v-if="anonAvatarOf(bodyRow?.author)" :src="anonAvatarOf(bodyRow?.author) ?? undefined"
+                 class="v2-content-review__anon-avatar" alt="" />
+            <span class="v2-content-review__anon-name">{{ anonNameOr(bodyRow?.author, t('admin.v2.contentReview.authorAnonymous')) }}</span>
+            <el-tag size="small" type="info">{{ t('admin.v2.contentReview.commentAnonymous') }}</el-tag>
+          </span>
           <el-link v-if="bodyRow?.author?.authorId" type="primary" :underline="false"
                    @click="goBodyAuthor(bodyRow)">{{ bodyRow.author.handle || bodyRow.author.authorId }}</el-link>
-          <span v-else>{{ t('admin.v2.contentReview.bodyAuthorMasked') }}</span>
+          <span v-else-if="!isAnonAuthor(bodyRow?.author)">{{ t('admin.v2.contentReview.bodyAuthorMasked') }}</span>
         </p>
         <!-- 匿名/脱敏内容：公开视图只见别名，管理员可一键揭示真实身份（治理视角）。
              每次揭示都记审计日志；真实昵称/学号由后端治理视角随详情下发，未下发时如实提示，不编造。 -->
@@ -205,18 +219,43 @@
           <el-button v-if="!realIdentity" size="small" plain type="warning"
                      :loading="realIdentityLoading"
                      :disabled="bodyLoading" @click="revealRealIdentity">{{ t('admin.v2.contentReview.revealRealIdentity') }}</el-button>
-          <div v-else class="v2-content-review__real-id">
-            <p class="v2-content-review__real-id-row">
-              <span class="v2-content-review__real-id-label">{{ t('admin.v2.contentReview.realNameLabel') }}</span>
-              <span>{{ realIdentity.displayName || t('admin.v2.contentReview.notProvided') }}</span>
-            </p>
-            <p class="v2-content-review__real-id-row">
-              <span class="v2-content-review__real-id-label">{{ t('admin.v2.contentReview.studentNoLabel') }}</span>
-              <span>{{ realIdentity.studentNumberMasked || t('admin.v2.contentReview.notProvided') }}</span>
-            </p>
+          <div v-else class="v2-content-review__real-id" data-test="reveal-panel">
+            <!-- persona 与真实身份并排（匿名功能 D7）：揭示前只见左列，揭示后两列并排——
+                 匿名只改"展示"不改"责任"，两列同屏就是这条不变量在治理台的样子。 -->
+            <div class="v2-content-review__identity-grid">
+              <div>
+                <p class="v2-content-review__identity-head">{{ t('admin.v2.contentReview.personaTitle') }}</p>
+                <p class="v2-content-review__real-id-row">
+                  <img v-if="anonAvatarOf(bodyRow?.author)" :src="anonAvatarOf(bodyRow?.author) ?? undefined"
+                       class="v2-content-review__anon-avatar v2-content-review__anon-avatar--lg" alt="" />
+                  <span class="v2-content-review__anon-name">{{ anonNameOr(bodyRow?.author, t('admin.v2.contentReview.notProvided')) }}</span>
+                </p>
+              </div>
+              <div>
+                <p class="v2-content-review__identity-head">{{ t('admin.v2.contentReview.realIdentityTitle') }}</p>
+                <p class="v2-content-review__real-id-row">
+                  <span class="v2-content-review__real-id-label">{{ t('admin.v2.contentReview.realNameLabel') }}</span>
+                  <span>{{ realIdentity.displayName || t('admin.v2.contentReview.notProvided') }}</span>
+                </p>
+                <p class="v2-content-review__real-id-row">
+                  <span class="v2-content-review__real-id-label">{{ t('admin.v2.contentReview.studentNoLabel') }}</span>
+                  <span>{{ realIdentity.studentNumberMasked || t('admin.v2.contentReview.notProvided') }}</span>
+                </p>
+              </div>
+            </div>
+            <!-- D7 一键处置：真实 authorId 在手（揭示回执带出）才给禁言/拉黑，提交走既有端点（MFA + 理由必填） -->
+            <div class="v2-content-review__sanction-bar">
+              <el-button size="small" type="warning" plain :disabled="sanctionSubmitting"
+                         data-test="sanction-mute" @click="openSanction('MUTE')">{{ t('admin.v2.users.actionMute') }}</el-button>
+              <el-button size="small" type="danger" plain :disabled="sanctionSubmitting"
+                         data-test="sanction-blacklist" @click="openSanction('BLACKLIST')">{{ t('admin.v2.users.actionBlacklist') }}</el-button>
+            </div>
+            <el-alert v-if="sanctionApplied" type="success" :closable="false" class="v2-content-review__alert"
+                      data-test="sanction-done" :title="sanctionReceiptText" />
             <p class="v2-content-review__dialog-note">
               {{ t('admin.v2.contentReview.auditedNote') }} · {{ realIdentity.auditLogId }}
             </p>
+            <p class="v2-content-review__dialog-note">{{ t('admin.v2.contentReview.revealAuditNote') }}</p>
           </div>
         </template>
         <p class="v2-content-review__body-text">{{ bodyRow?.body }}</p>
@@ -238,6 +277,13 @@
                  class="v2-content-review__comment" :class="{ 'v2-content-review__comment--reply': item.parentId }">
               <div class="v2-content-review__comment-meta">
                 <span class="v2-content-review__comment-author">
+                  <!-- 匿名评论行（匿名功能 D 组）：persona 头像/昵称契约键（AdminCommentRow 现只有
+                       anonymous 布尔）下发即亮出；治理视角恒保留真实 authorId，不让 persona 把它顶掉。 -->
+                  <template v-if="isAnonAuthor(item)">
+                    <img v-if="anonAvatarOf(item)" :src="anonAvatarOf(item) ?? undefined"
+                         class="v2-content-review__anon-avatar" alt="" />
+                    <span v-if="personaName(item) !== ''" class="v2-content-review__anon-name">{{ personaName(item) }}</span>
+                  </template>
                   {{ t('admin.v2.contentReview.commentAuthor', { id: item.authorId.slice(0, 8) }) }}
                   <el-tag v-if="item.anonymous" size="small" type="info">
                     {{ t('admin.v2.contentReview.commentAnonymous') }}
@@ -280,6 +326,33 @@
         <el-button type="primary" :disabled="list.busy.value" @click="confirmBatch">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 匿名揭示面板的一键处置（D7）：字段与校验同 users 页禁言/拉黑对话框（时长/理由 2~500/MFA otp 可选），
+         提交走既有 muteUser/blacklistUser（POST /mute、/ban），不在本页新造端点。 -->
+    <el-dialog v-model="sanctionVisible" :title="sanctionDialogTitle" width="520px">
+      <p class="v2-content-review__dialog-fact">
+        {{ t('admin.v2.contentReview.sanctionTarget', { name: realIdentity?.displayName || t('admin.v2.contentReview.notProvided'), id: (realIdentity?.authorId ?? '').slice(0, 8) }) }}
+      </p>
+      <el-form>
+        <el-form-item v-if="sanctionKind === 'MUTE'" :label="t('admin.v2.users.labelDuration')">
+          <el-input-number v-model="sanctionDurationMinutes" :min="5" :max="10080" :step="30" />
+          <span class="v2-content-review__dialog-note">{{ t('admin.v2.users.durationMinutesUnit') }}</span>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.orders.labelReason')">
+          <el-input v-model="sanctionReason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.users.reasonPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.users.labelOtp')">
+          <el-input v-model="sanctionOtpCode" maxlength="16" :placeholder="t('admin.v2.users.otpPlaceholder')" />
+        </el-form-item>
+        <p class="v2-content-review__dialog-note">{{ MFA_NOTICE }}</p>
+      </el-form>
+      <p class="v2-content-review__dialog-note">{{ t('admin.v2.contentReview.revealAuditNote') }}</p>
+      <template #footer>
+        <el-button :disabled="sanctionSubmitting" @click="sanctionVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="warning" :disabled="sanctionSubmitting" :loading="sanctionSubmitting"
+                   data-test="sanction-submit" @click="confirmSanction">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -296,7 +369,7 @@
  *    所以本页不再有本地谓词，也不再有"本地筛选"那句口径说明。
  *  - `pinned` / `collapsed` 是 V1/V12 的两个标志位列：折叠与置顶**不改变 state**，
  *    所以它们既要在行上显示出来，也要决定这一行给 FOLD 还是 UNFOLD、给 TOP 还是 UNTOP。
- *  - `notifyAuthor` 无落点 ⇒ 不暴露复选框（暴露即假）。
+ *  - `notifyAuthor` 已由服务端裁决（false 不发审核结果通知）；本页不暴露复选框，恒按契约缺省 true 发送。
  *  - 契约必填的 `reason` 与审计最小长度（2）在这里先把住。
  *  - 回执的 auditLogId 服务端现在会回填（W1 §27.3.3；真进程复现：APPROVE/TOP 都带审计行 ID），
  *    字段仍按可缺失处理 ⇒ 缺失时文案如实标注"未回填"。
@@ -306,9 +379,11 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getAdminContent, listAdminContents, listAdminContentComments, moderateContent, batchModerateContents,
-  revealContentAuthorIdentity } from '../../api/admin'
+  revealContentAuthorIdentity, muteUser, blacklistUser } from '../../api/admin'
 import type { AdminContentDetail, AdminCommentRow, AdminContentAuthorIdentity } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
+import { anonNameOr, anonymousAvatarSrc, isAnonAuthor } from '../shared/anonymous-display'
+import type { AnonAuthorLike } from '../shared/anonymous-display'
 import {
   CONTENT_STATE_DOMAIN,
   contentKindText,
@@ -648,11 +723,23 @@ let bodyRequestSeq = 0
 
 // ---------- 匿名内容真实身份揭示（治理视角） ----------
 // 公开视图只见随机网名/预设头像；管理员在审核台可揭示真实昵称+学号。每次揭示留审计日志。
+
+/** persona 头像 key → 本地资产；域外/缺席 key 回 null，由模板回退不带头像的展示。 */
+function anonAvatarOf(author: AnonAuthorLike | null | undefined): string | null {
+  return anonymousAvatarSrc(author?.anonymousAvatar)
+}
+
+/** persona 昵称，缺席返回空串（模板据此隐藏节点）；治理 ID 恒另有其位，不靠它兜底。 */
+function personaName(author: AnonAuthorLike | null | undefined): string {
+  return anonNameOr(author, '')
+}
+
 const realIdentity = ref<AdminContentAuthorIdentity | null>(null)
 const realIdentityLoading = ref(false)
 
-/** 仅当本条内容确实匿名/脱敏时才给"查看真实身份"入口，避免对正常用户挂一个无意义按钮。 */
-const isAnonymousBodyAuthor = computed(() => Boolean(bodyRow.value?.author?.masked))
+/** 仅当本条内容确实匿名/脱敏时才给"查看真实身份"入口，避免对正常用户挂一个无意义按钮。
+ *  masked（策略脱敏）、anonymous 布尔、persona 昵称三者任一在场即算（与列表/评论同口径）。 */
+const isAnonymousBodyAuthor = computed(() => isAnonAuthor(bodyRow.value?.author))
 
 /**
  * 管理员点击揭示真实身份：走治理视角端点（真实昵称 + 掩码学号），<b>每次读取都落一条
@@ -672,6 +759,99 @@ async function revealRealIdentity(): Promise<void> {
   }
 }
 
+// ---------- 揭示面板一键处置（匿名功能 D7）：禁言 / 拉黑 ----------
+// 字段与校验规则与 users 页禁言/拉黑对话框同款（时长 5~10080 分钟、理由 2~500、MFA otp 可选）；
+// 提交走既有 muteUser/blacklistUser（POST /api/v2/admin/users/{id}/mute、/ban，带幂等键），
+// 失败（403 AUTH_MFA_REQUIRED、理由过短被服务端拒等）按服务端原话透传，绝不伪装成功。
+
+type SanctionKind = 'MUTE' | 'BLACKLIST'
+
+const MFA_NOTICE = t('admin.v2.users.mfaGateIntro') + t('admin.v2.users.mfaGateBody')
+
+const sanctionVisible = ref(false)
+const sanctionKind = ref<SanctionKind>('MUTE')
+const sanctionDurationMinutes = ref(60)
+const sanctionReason = ref('')
+const sanctionOtpCode = ref('')
+const sanctionSubmitting = ref(false)
+/** 成功回执连同动作一起留在面板上（失败为 null）：处置是落了 operation_audit 的事实，要让后来者看见。 */
+const sanctionApplied = ref<{ kind: SanctionKind; receipt: Schemas['AdminActionReceipt'] } | null>(null)
+
+const SANCTION_LABEL: Record<SanctionKind, string> = {
+  MUTE: t('admin.v2.users.actionMute'),
+  BLACKLIST: t('admin.v2.users.actionBlacklist'),
+}
+
+const sanctionDialogTitle = computed(() => SANCTION_LABEL[sanctionKind.value] ?? '')
+
+const sanctionReceiptText = computed(() => {
+  const applied = sanctionApplied.value
+  if (!applied) return ''
+  return t('admin.v2.contentReview.sanctionApplied',
+    { action: SANCTION_LABEL[applied.kind], receipt: receiptText(applied.receipt) })
+})
+
+/** 真实 authorId 只来自揭示回执（作者快照对匿名内容给的是别名 ID，不能拿来处置）。 */
+function openSanction(kind: SanctionKind): void {
+  if (!realIdentity.value?.authorId || sanctionSubmitting.value) return
+  sanctionKind.value = kind
+  sanctionReason.value = ''
+  sanctionOtpCode.value = ''
+  sanctionDurationMinutes.value = 60
+  sanctionVisible.value = true
+}
+
+/**
+ * 处置成功后刷新面板：重读详情与评论（治理事实可能已变），但保留已揭示的真实身份——
+ * 再调一次揭示端点会多落一条 CONTENT_AUTHOR_REVEAL 审计，"刷新"不该付这个代价。
+ */
+async function refreshBodyDetail(): Promise<void> {
+  const contentId = bodyRow.value?.id
+  if (!contentId) return
+  const seq = ++bodyRequestSeq
+  try {
+    const detail = await getAdminContent(contentId, { skipCache: true })
+    if (seq !== bodyRequestSeq) return
+    bodyRow.value = detail
+    void loadComments(contentId)
+  } catch (cause) {
+    // 刷新失败不打断成功态（处置回执已在手），只如实提示重读失败
+    if (seq === bodyRequestSeq) ElMessage.warning(describeActionFailure(cause))
+  }
+}
+
+async function confirmSanction(): Promise<void> {
+  const target = realIdentity.value
+  if (!target?.authorId || sanctionSubmitting.value) return
+
+  const text = sanctionReason.value.trim()
+  if (text.length < 2) {
+    ElMessage.warning(t('admin.v2.users.reasonTooShort'))
+    return
+  }
+  if (text.length > 500) {
+    ElMessage.warning(t('admin.v2.users.reasonTooLong'))
+    return
+  }
+
+  const otpCodeValue = sanctionOtpCode.value.trim()
+  const body = { reason: text, ...(otpCodeValue !== '' ? { otpCode: otpCodeValue } : {}) }
+  sanctionSubmitting.value = true
+  try {
+    const receipt = sanctionKind.value === 'MUTE'
+      ? await muteUser(target.authorId, { durationMinutes: sanctionDurationMinutes.value, ...body })
+      : await blacklistUser(target.authorId, body)
+    sanctionApplied.value = { kind: sanctionKind.value, receipt }
+    sanctionVisible.value = false
+    ElMessage.success(receiptText(receipt))
+    await refreshBodyDetail()
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    sanctionSubmitting.value = false
+  }
+}
+
 async function openBody(row: { contentId: string }): Promise<void> {
   const seq = ++bodyRequestSeq
   bodyVisible.value = true
@@ -679,6 +859,7 @@ async function openBody(row: { contentId: string }): Promise<void> {
   bodyError.value = ''
   bodyRow.value = null
   realIdentity.value = null
+  sanctionApplied.value = null
   resetComments()
   try {
     const detail = await getAdminContent(row.contentId, { skipCache: true })
@@ -881,6 +1062,21 @@ defineExpose({
   realIdentityLoading,
   isAnonymousBodyAuthor,
   revealRealIdentity,
+  isAnonAuthor,
+  anonAvatarOf,
+  personaName,
+  sanctionVisible,
+  sanctionKind,
+  sanctionDurationMinutes,
+  sanctionReason,
+  sanctionOtpCode,
+  sanctionSubmitting,
+  sanctionApplied,
+  sanctionDialogTitle,
+  sanctionReceiptText,
+  openSanction,
+  confirmSanction,
+  refreshBodyDetail,
   actionsFor,
   flagText,
   buttonType,
@@ -1025,6 +1221,45 @@ onMounted(() => {
   display: inline-block;
   width: 80px;
   color: #909399;
+}
+/* 匿名 persona（卡通头像 + 昵称 + 「匿名」小标）行内排布：列表作者格/详情作者行/评论行共用 */
+.v2-content-review__anon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.v2-content-review__anon-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+}
+.v2-content-review__anon-avatar--lg {
+  width: 36px;
+  height: 36px;
+}
+.v2-content-review__anon-name {
+  font-weight: 500;
+  color: #303133;
+}
+/* 揭示面板：persona 与真实身份并排两列 */
+.v2-content-review__identity-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.v2-content-review__identity-head {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: #909399;
+}
+.v2-content-review__sanction-bar {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
 }
 .v2-content-review__batch-bar {
   display: flex;

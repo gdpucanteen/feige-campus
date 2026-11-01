@@ -202,7 +202,7 @@ class V2DirectMessageControllerTest {
     @Test
     @DisplayName("POST /dm/conversations/{id}/messages：201 + 卡片消息按 CARD 出线上，quotedContentId 下传")
     void sendsCardMessage() throws Exception {
-        when(messages.sendIn(any(), any(), any(), any()))
+        when(messages.sendIn(any(), any(), any(), any(), any()))
                 .thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION, message("看这条", false, true),
                         false));
 
@@ -217,7 +217,32 @@ class V2DirectMessageControllerTest {
                 .andExpect(jsonPath("$.id").value(V2MessagingEndpointHarness.MESSAGE.value()));
 
         verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("看这条"),
-                eq(V2MessagingEndpointHarness.CONTENT));
+                eq(V2MessagingEndpointHarness.CONTENT), eq(null));
+    }
+
+    @Test
+    @DisplayName("POST /dm/conversations/{id}/messages：replyToMessageId 下传，响应回链")
+    void sendsQuoteReply() throws Exception {
+        PublicId replyTo = PublicId.random();
+        com.feige.v2.social.application.DirectMessageApplicationService.MessageView view =
+                new com.feige.v2.social.application.DirectMessageApplicationService.MessageView(
+                        V2MessagingEndpointHarness.MESSAGE, V2MessagingEndpointHarness.CONVERSATION,
+                        V2MessagingEndpointHarness.PEER, V2MessagingEndpointHarness.STUDENT, "回复你", false,
+                        V2MessagingEndpointHarness.T1, null, null, null, false, null, "READ", null, replyTo);
+        when(messages.sendIn(any(), any(), any(), any(), any()))
+                .thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION, view, false));
+
+        mvc.perform(post("/api/v2/dm/conversations/" + V2MessagingEndpointHarness.CONVERSATION.value()
+                        + "/messages").header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", SEND_KEY).contentType("application/json")
+                        .content("{\"clientMessageId\":\"" + V2MessagingEndpointHarness.MESSAGE.value()
+                                + "\",\"kind\":\"TEXT\",\"body\":\"回复你\",\"replyToMessageId\":\""
+                                + replyTo.value() + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.replyToMessageId").value(replyTo.value()));
+
+        verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("回复你"), eq(null),
+                eq(replyTo));
     }
 
     @Test
@@ -230,8 +255,8 @@ class V2DirectMessageControllerTest {
                 .thenReturn(V2MessagingEndpointHarness.PEER);
         when(secondhandListings.detail(any(), eq(listingId)))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("listing unavailable"));
-        when(messages.sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("still available"), eq(null)))
-                .thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION,
+        when(messages.sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("still available"), eq(null),
+                eq(null))).thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION,
                         message("still available", false, false), false));
 
         mvc.perform(post("/api/v2/dm/conversations/" + V2MessagingEndpointHarness.CONVERSATION.value()
@@ -242,7 +267,8 @@ class V2DirectMessageControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.body").value("still available"));
 
-        verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("still available"), eq(null));
+        verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("still available"), eq(null),
+                eq(null));
     }
 
     @Test
@@ -275,7 +301,7 @@ class V2DirectMessageControllerTest {
     @Test
     @DisplayName("POST /dm/conversations/{id}/messages：域内参与者判定抛 403，交付面原样透出")
     void surfacesDomainDenial() throws Exception {
-        when(messages.sendIn(any(), any(), any(), any())).thenThrow(ErrorCode.ACCESS_DENIED.of("不是该会话参与者"));
+        when(messages.sendIn(any(), any(), any(), any(), any())).thenThrow(ErrorCode.ACCESS_DENIED.of("不是该会话参与者"));
 
         mvc.perform(post("/api/v2/dm/conversations/" + V2MessagingEndpointHarness.CONVERSATION.value()
                         + "/messages").header("Authorization", "Bearer student-token")

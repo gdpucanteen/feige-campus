@@ -67,7 +67,9 @@ class V2AdminReadControllerTest {
         adminAudit = mock(AdminAuditService.class);
         // V69 统计总览新增的两个聚合入口：默认按"空窗"打桩，单个用例可覆写
         lenient().when(adminQueries.queuesWithinTenant(any(), any()))
-                .thenReturn(new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0));
+                .thenReturn(new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0));
+        lenient().when(adminQueries.funnelWithinTenant(any(), any(), any()))
+                .thenReturn(new AdminReadGateway.FunnelStats(0, 0, 0, 0, 0, 0, 0, 0));
         lenient().when(adminQueries.dailySeriesWithinTenant(any(), any(), any()))
                 .thenReturn(List.of());
         mvc = V2AdminEndpointHarness.mvc(
@@ -349,7 +351,9 @@ class V2AdminReadControllerTest {
     void statsOverviewAcceptsExplicitWindowAndQueues() throws Exception {
         when(adminQueries.overviewWithinTenant(any(), any(), any())).thenReturn(List.of());
         when(adminQueries.queuesWithinTenant(any(), any()))
-                .thenReturn(new AdminReadGateway.QueuesOverview(3, 1, 2, 4, 5, 6, 7));
+                .thenReturn(new AdminReadGateway.QueuesOverview(3, 1, 2, 4, 5, 6, 7, 8));
+        when(adminQueries.funnelWithinTenant(any(), any(), any()))
+                .thenReturn(new AdminReadGateway.FunnelStats(10, 6, 4, 2, 9, 7, 5, 3));
         when(adminQueries.dailySeriesWithinTenant(any(), any(), any())).thenReturn(List.of(
                 new AdminReadGateway.DailySeriesRow("2026-10-08", "newContentCount", 7L)));
 
@@ -360,6 +364,15 @@ class V2AdminReadControllerTest {
                 .andExpect(jsonPath("$.queues.pendingContentCount").value(3))
                 .andExpect(jsonPath("$.queues.overdueContentCount").value(1))
                 .andExpect(jsonPath("$.queues.openRescueTaskCount").value(7))
+                .andExpect(jsonPath("$.queues.pendingApprovalCount").value(8))
+                .andExpect(jsonPath("$.funnel.listingCreatedCount").value(10))
+                .andExpect(jsonPath("$.funnel.orderCreatedCount").value(6))
+                .andExpect(jsonPath("$.funnel.orderPaidCount").value(4))
+                .andExpect(jsonPath("$.funnel.orderCompletedCount").value(2))
+                .andExpect(jsonPath("$.funnel.errandOrderCreatedCount").value(9))
+                .andExpect(jsonPath("$.funnel.errandOrderAcceptedCount").value(7))
+                .andExpect(jsonPath("$.funnel.errandOrderDeliveredCount").value(5))
+                .andExpect(jsonPath("$.funnel.errandOrderCompletedCount").value(3))
                 .andExpect(jsonPath("$.series[0].date").value("2026-10-08"))
                 .andExpect(jsonPath("$.series[0].newContentCount").value(7));
     }

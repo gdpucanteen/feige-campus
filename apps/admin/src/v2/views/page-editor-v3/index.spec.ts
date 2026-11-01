@@ -298,16 +298,36 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
-  it('存在校验错误时保存被阻断（失败可见，不发请求）', async () => {
+  it('存在校验错误时草稿仍可保存；发布才阻断（失败可见）', async () => {
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
     await wrapper.find('[data-component="badge"]').trigger('click')
     await wrapper.find('[data-test="save-draft"]').trigger('click')
     await flushPromises()
 
-    expect(mocks.createPageDraft).not.toHaveBeenCalled()
-    expect(mocks.appendPageDraft).not.toHaveBeenCalled()
+    // 草稿是工作中间态：带校验错误也应能保存，否则运营无法保存半成品。
+    expect(mocks.createPageDraft).toHaveBeenCalledTimes(1)
+    expect(mockElMessage.success).toHaveBeenCalled()
+
+    // 发布仍要求 schema 完整：错误可见，且不调用发布接口。
+    await wrapper.find('[data-test="save-publish"]').trigger('click')
+    await flushPromises()
     expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('校验错误'))
+    expect(mocks.releasePage).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('发布调用失败：错误可见，草稿保留（不再静默吞掉）', async () => {
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
+    mocks.releasePage.mockRejectedValue(new Error('release failed'))
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="save-publish"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.createPageDraft).toHaveBeenCalledTimes(1)
+    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('发布失败'))
     wrapper.unmount()
   })
 

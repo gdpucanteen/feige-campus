@@ -538,8 +538,70 @@ class AdminReadModelIT {
                 .allSatisfy(row -> assertThat(row.value()).isZero());
     }
 
-    // ------------------------------------------------------------------ 审计：真表往返
+    @Test
+    @DisplayName("按天序列：新增用户数来自 account.created_at（home_school_id），新增会话数另算")
+    void dailySeriesSeparatesNewUsersFromNewSessions() {
+        // 独立租户：容器共享，只有把 scope 收到自己租户上，"等于几"才有意义
+        long home = 7304L;
+        insertAccount("新用户甲", home);
+        insertAccount("新用户乙", home);
+        insertAccount("新用户丙", home);
+        insertAccount("他校用户", OTHER_TENANT);
+        PublicId repeat = PublicId.random();
+        insertSession(home, repeat, "ACTIVE", T0.minusSeconds(60));
+        insertSession(home, repeat, "ACTIVE", T0.minusSeconds(30));
 
+        Map<String, Long> metrics = new LinkedHashMap<>();
+        read.dailySeries(AdminReadGateway.TenantScoped.self(home, OPERATOR),
+                        T0.minusSeconds(3600), T0.plusSeconds(3600))
+                .forEach(row -> metrics.merge(row.metric(), row.value(), Long::sum));
+
+        assertThat(metrics.get("newUserCount"))
+                .as("本校 3 个账号；他校账号不计入（租户列是 home_school_id）").isEqualTo(3L);
+        assertThat(metrics.get("newSessionCount"))
+                .as("2 条设备会话不等于 2 个新增用户；两格各自统计").isEqualTo(2L);
+    }
+
+    @Test
+    @DisplayName("转化漏斗：窗口内下单/支付/完成按各自时刻计数；空窗口与别校为 0")
+    void funnelCountsIndependentFactsInWindow() {
+        PublicId paidOrder = insertSecondhandOrder(PublicId.random(), PublicId.random());
+        insertSecondhandOrder(PublicId.random(), PublicId.random());
+        jdbc.update("UPDATE secondhand_order SET paid_at = ?, completed_at = ? WHERE id = ?",
+                utc(T0.plusSeconds(60)), utc(T0.plusSeconds(120)), bytes(paidOrder));
+        PublicId errand = insertErrandOrder(PublicId.random(), PublicId.random());
+        jdbc.update("UPDATE errand_order SET accepted_at = ?, delivered_at = ?, completed_at = ? WHERE id = ?",
+                utc(T0.plusSeconds(30)), utc(T0.plusSeconds(90)), utc(T0.plusSeconds(150)), bytes(errand));
+
+        var funnel = read.funnel(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR),
+                T0.minusSeconds(3600), T0.plusSeconds(3600));
+        assertThat(funnel.orderCreatedCount()).isGreaterThanOrEqualTo(2);
+        assertThat(funnel.orderPaidCount()).isGreaterThanOrEqualTo(1);
+        assertThat(funnel.orderCompletedCount()).isGreaterThanOrEqualTo(1);
+        assertThat(funnel.listingCreatedCount()).isGreaterThanOrEqualTo(0);
+        assertThat(funnel.errandOrderCreatedCount()).isGreaterThanOrEqualTo(1);
+        assertThat(funnel.errandOrderAcceptedCount()).isGreaterThanOrEqualTo(1);
+        assertThat(funnel.errandOrderDeliveredCount()).isGreaterThanOrEqualTo(1);
+        assertThat(funnel.errandOrderCompletedCount()).isGreaterThanOrEqualTo(1);
+
+        var empty = read.funnel(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR),
+                T0.plusSeconds(7200), T0.plusSeconds(10800));
+        assertThat(empty.orderCreatedCount()).isZero();
+        assertThat(empty.orderPaidCount()).isZero();
+        assertThat(empty.orderCompletedCount()).isZero();
+        assertThat(empty.errandOrderCreatedCount()).isZero();
+        assertThat(empty.errandOrderAcceptedCount()).isZero();
+        assertThat(empty.errandOrderDeliveredCount()).isZero();
+        assertThat(empty.errandOrderCompletedCount()).isZero();
+
+        var otherTenant = read.funnel(AdminReadGateway.TenantScoped.self(7399L, OPERATOR),
+                T0.minusSeconds(3600), T0.plusSeconds(3600));
+        assertThat(otherTenant.orderCreatedCount()).isZero();
+        assertThat(otherTenant.orderPaidCount()).isZero();
+        assertThat(otherTenant.errandOrderCreatedCount()).isZero();
+    }
+
+    // ------------------------------------------------------------------ 审计：真表往返
     @Test
     @DisplayName("审计行落库后原样读回：摘要真的以密文存储，IP 只留 /24 前缀，target_id 是 UUID 字符串")
     void auditEntryRoundTripsThroughTheRealTable() {

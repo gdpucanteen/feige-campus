@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.port.NotificationPreferenceGateway.Preference;
+import com.feige.v2.platform.port.NotificationPreferenceGateway.UserNotificationSettings;
 import org.jooq.Field;
 import org.jooq.SQLDialect;
 import org.junit.jupiter.api.BeforeEach;
@@ -127,6 +128,40 @@ class JooqNotificationPreferenceGatewayTest {
         assertThat(preference.inQuietHours(java.time.Instant.parse("2026-09-19T15:00:00Z")))
                 .as("UTC 15:00 = 上海 23:00，落在窗口内")
                 .isTrue();
+    }
+
+    @Test
+    @DisplayName("of：5 个总开关折叠进退订集合（评论关=COMMENT+REPLY，公告关=SYSTEM_ANNOUNCEMENT）")
+    void userSwitchesFoldIntoEffectiveMutedKinds() {
+        Object[] row = preferenceRow();
+        row[3] = Boolean.FALSE; // comment_enabled
+        row[4] = Boolean.FALSE; // like_enabled
+        row[5] = Boolean.FALSE; // message_enabled
+        row[6] = Boolean.FALSE; // follow_enabled
+        row[7] = Boolean.FALSE; // announcement_enabled
+        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, TENANT_ID, MUTED_KINDS,
+                COMMENT_ENABLED, LIKE_ENABLED, MESSAGE_ENABLED, FOLLOW_ENABLED, ANNOUNCEMENT_ENABLED,
+                QUIET_START, QUIET_END, QUIET_ZONE, SMS_DISABLED, PUSH_DISABLED, PUSH_TOKEN}, row);
+
+        Preference preference = gateway.of(accountId);
+
+        assertThat(preference.muted("COMMENT")).isTrue();
+        assertThat(preference.muted("REPLY")).isTrue();
+        assertThat(preference.muted("LIKE")).isTrue();
+        assertThat(preference.muted("DIRECT_MESSAGE")).isTrue();
+        assertThat(preference.muted("FOLLOW")).isTrue();
+        assertThat(preference.muted("SYSTEM_ANNOUNCEMENT")).isTrue();
+        assertThat(preference.muted("COLLECT")).isFalse();
+    }
+
+    @Test
+    @DisplayName("upsertUserSettings：免打扰写入校园市场时区，避免 UTC 偏移 8 小时")
+    void userSettingsWriteQuietZone() {
+        gateway.upsertUserSettings(accountId, new UserNotificationSettings(
+                true, true, true, true, true, LocalTime.of(22, 0), LocalTime.of(7, 0)));
+
+        assertThat(db.last().normalised()).contains("quiet_zone");
+        assertThat(db.last().bindings()).contains("Asia/Shanghai");
     }
 
     @Test

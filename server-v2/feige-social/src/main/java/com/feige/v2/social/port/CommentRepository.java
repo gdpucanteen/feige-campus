@@ -71,4 +71,26 @@ public interface CommentRepository {
      * 同样可见（治理不重演读者视角）。实现方必须带 tenant 谓词，游标按 id 倒序。
      */
     CursorPage<Comment> adminPageOfContent(long tenantId, PublicId contentId, String cursor, int limit);
+
+    // ------------------------------------------------------------------ 评论匿名 persona（V138，2026-11-01）
+
+    /**
+     * 该作者在本帖任意匿名评论行上的 persona（V138）：作者再次匿名评论同一内容时复用——
+     * "同 (帖, 人) 恒定"的读侧真源。<b>含已删/被折叠行</b>：删评不能洗掉本帖身份，否则
+     * "发一条删一条"就能换脸重投。取最早一行（created_at ASC, id ASC）。
+     *
+     * <p>实现约定：直读 {@code anon_alias}/{@code anon_avatar_key} 列，列 NULL（存量行）不派生
+     * legacy——写路径复用判定只需要真实占用；存量行复用缺口由派生冲突兜底接受。
+     */
+    java.util.Optional<com.feige.v2.kernel.anon.AnonymousPersona> findAuthorPersonaInThread(PublicId contentId,
+                                                                                            PublicId authorId);
+
+    /**
+     * 本帖全部匿名评论行（<b>含已删/被折叠</b>——防"删评洗身份"）的 distinct persona 集合：
+     * 新身份派生时的"已占用"冲突集（帖主 persona 由调用方并入，帖主行不在本表）。
+     *
+     * <p>实现约定同 {@link #findAuthorPersonaInThread}：直读列、NULL 列不派生 legacy；
+     * 头像 key 不在目录内的残缺行跳过，绝不抛错打断发评论。
+     */
+    java.util.Set<com.feige.v2.kernel.anon.AnonymousPersona> findThreadPersonas(PublicId contentId);
 }

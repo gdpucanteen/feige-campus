@@ -18,6 +18,8 @@ const { taro, campusApi } = vi.hoisted(() => ({
     showToast: vi.fn(),
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
+    useRouter: vi.fn(() => ({ params: {} })),
+    pageScrollTo: vi.fn(() => Promise.resolve()),
   },
   campusApi: {
     announcementsPager: vi.fn(),
@@ -31,8 +33,11 @@ const { taro, campusApi } = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom, useRouter: taro.useRouter }))
 vi.mock('../../services/api/campus', () => campusApi)
+
+const paymentFlow = vi.hoisted(() => ({ runPaymentFlow: vi.fn() }))
+vi.mock('../../payments/payment-flow', () => paymentFlow)
 
 const lowcodeMocks = vi.hoisted(() => ({
   useLowcodePage: vi.fn(),
@@ -139,7 +144,9 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
+  taro.useRouter.mockReturnValue({ params: {} })
   campusApi.listMyActivitySignups.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  paymentFlow.runPaymentFlow.mockResolvedValue({ outcome: 'paid', paymentId: 'pay-1' })
   // 低代码壳默认未接管（regions 空）→ 既有用例全部走硬编码 fallback，行为零变化
   lowcodeMocks.useLowcodePage.mockReturnValue({
     status: ref('ready'),
@@ -245,6 +252,84 @@ describe('v2 校园公告 · 活动', () => {
     expect(campusApi.cancelMyActivitySignup).toHaveBeenCalledWith('ac-2')
     expect(vm.mySignups['ac-2']?.state).toBe('CANCELLED')
     expect(taro.showToast).toHaveBeenCalledWith({ title: '已取消报名', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('付费活动：报名下发支付意图并调起收银台，确认后显示已报名', async () => {
+    campusApi.announcementsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    campusApi.activitiesPager.mockReturnValue(makePager([
+      { items: [activity('ac-paid', { ticketAmountMinor: 2000 })], hasMore: false },
+    ]))
+    campusApi.listMyActivitySignups.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    campusApi.signUpForActivity.mockResolvedValue({
+      signup: signup('s-paid', 'ac-paid', 'PENDING_PAYMENT'),
+      activity: activity('ac-paid', { ticketAmountMinor: 2000, signedUpCount: 1 }),
+      payment: {
+        id: 'pay-1', bizType: 'ACTIVITY', bizId: 's-paid', amountMinor: 2000, currency: 'CNY',
+        channel: 'WECHAT', status: 'PAYING', createdAt: '2026-09-30T09:00:00Z',
+      },
+    })
+    campusApi.getMyActivitySignup.mockResolvedValue(signup('s-paid', 'ac-paid', 'SIGNED_UP'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      switchTab: (tab: 'activities') => Promise<void>
+      activities: Array<Record<string, unknown>>
+      mySignups: Record<string, Record<string, unknown>>
+      canSignUp: (item: Record<string, unknown>) => boolean
+      isPaidActivity: (item: Record<string, unknown>) => boolean
+      signUp: (item: Record<string, unknown>) => Promise<void>
+    }
+    await vm.switchTab('activities')
+    await flushPromises()
+
+    expect(vm.isPaidActivity(vm.activities[0])).toBe(true)
+    expect(vm.canSignUp(vm.activities[0])).toBe(true)
+    expect(wrapper.findAll('.feige-pill').length).toBeGreaterThan(0)
+
+    await vm.signUp(vm.activities[0])
+    await flushPromises()
+    expect(campusApi.signUpForActivity).toHaveBeenCalledWith('ac-paid')
+    expect(paymentFlow.runPaymentFlow).toHaveBeenCalledWith(expect.objectContaining({ bizKey: 'activity:s-paid' }))
+    expect(vm.mySignups['ac-paid']?.state).toBe('SIGNED_UP')
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '支付成功，报名已确认', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('付费活动待支付：显示待支付与继续支付；取消后提示退款受理中', async () => {
+    campusApi.announcementsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    campusApi.activitiesPager.mockReturnValue(makePager([
+      { items: [activity('ac-paid', { ticketAmountMinor: 2000 })], hasMore: false },
+    ]))
+    campusApi.listMyActivitySignups.mockResolvedValue({
+      items: [signup('s-paid', 'ac-paid', 'PENDING_PAYMENT')], nextCursor: null, hasMore: false,
+    })
+    campusApi.cancelMyActivitySignup.mockResolvedValue({
+      signup: signup('s-paid', 'ac-paid', 'CANCELLED'),
+      activity: activity('ac-paid', { ticketAmountMinor: 2000, signedUpCount: 0 }),
+      refund: { id: 'r-1', paymentId: 'pay-1', refundAmountMinor: 2000, currency: 'CNY', status: 'REQUESTED',
+        createdAt: '2026-09-30T09:00:00Z', updatedAt: '2026-09-30T09:00:00Z' },
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      switchTab: (tab: 'activities') => Promise<void>
+      activities: Array<Record<string, unknown>>
+      mySignups: Record<string, Record<string, unknown>>
+      canContinuePayment: (item: Record<string, unknown>) => boolean
+      signupCtaOf: (item: Record<string, unknown>) => string
+      cancelSignup: (item: Record<string, unknown>) => Promise<void>
+    }
+    await vm.switchTab('activities')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('待支付')
+    expect(vm.canContinuePayment(vm.activities[0])).toBe(true)
+    expect(vm.signupCtaOf(vm.activities[0])).toBe('继续支付')
+    expect(wrapper.text()).toContain('继续支付')
+
+    await vm.cancelSignup(vm.activities[0])
+    await flushPromises()
+    expect(vm.mySignups['ac-paid']?.state).toBe('CANCELLED')
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '已取消，退款受理中', icon: 'none' })
     wrapper.unmount()
   })
 
@@ -442,6 +527,34 @@ describe('v2 校园公告 · 活动', () => {
     expect(wrapper.find('.v2-campus__lowcode-stale').exists()).toBe(true)
     expect(wrapper.text()).toContain('新版本加载失败，当前展示最近一次有效版本')
     expect(wrapper.findComponent(LowcodeNodeStub).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('活动深链：切到活动 Tab、滚动并高亮目标卡（低代码壳不接管）', async () => {
+    taro.useRouter.mockReturnValue({ params: { activityId: 'act-2' } })
+    campusApi.activitiesPager.mockReturnValue(makePager([
+      { items: [activity('act-1'), activity('act-2')], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('.v2-campus__tabs').exists()).toBe(true)
+    expect(wrapper.find('#activity-act-2').classes()).toContain('v2-campus__card--highlight')
+    expect(taro.pageScrollTo).toHaveBeenCalledWith({ selector: '#activity-act-2', duration: 250 })
+    expect(taro.showToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: '未在列表中找到该活动' }))
+    wrapper.unmount()
+  })
+
+  it('活动深链目标不在首屏：如实提示未找到，不伪造滚动定位', async () => {
+    taro.useRouter.mockReturnValue({ params: { activityId: 'act-missing' } })
+    campusApi.activitiesPager.mockReturnValue(makePager([
+      { items: [activity('act-1')], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(taro.pageScrollTo).not.toHaveBeenCalled()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '未在列表中找到该活动', icon: 'none' })
     wrapper.unmount()
   })
 })

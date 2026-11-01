@@ -104,6 +104,12 @@ public final class AdminAuditService {
         ARBITRATION_RULE(true),
         /** 执行仲裁裁决（按裁决金额投递退款命令；可能真实出账） */
         ARBITRATION_EXECUTE(true),
+        /** 发起管理端审批申请（订单强操作的二次确认单；申请动作自身不需要审批引用） */
+        APPROVAL_REQUEST(false),
+        /** 复核通过管理端审批单（四眼原则：申请人不得复核自己的单） */
+        APPROVAL_APPROVE(false),
+        /** 驳回管理端审批单（驳回理由必填） */
+        APPROVAL_REJECT(false),
         /** 账号封禁 */
         ACCOUNT_BAN(false),
         /** 账号解封 */
@@ -160,6 +166,8 @@ public final class AdminAuditService {
         ANNOUNCEMENT_PUBLISH(false),
         /** 公告下线 */
         ANNOUNCEMENT_WITHDRAW(false),
+        /** 公告编辑（仅草稿/已撤回） */
+        ANNOUNCEMENT_EDIT(false),
         /** 广告位上线 */
         AD_SLOT_ACTIVATE(false),
         /** 广告位暂停 */
@@ -298,7 +306,17 @@ public final class AdminAuditService {
         /** 平台管理员启/停支付渠道收款（V119 kill switch；停用即时生效，在途退款不受影响） */
         PAYMENT_CONFIG_TOGGLE(false),
         /** 管理员把一条客户端错误上报标记为已处理（V120 monitoring/errors；只改状态，不改内容） */
-        CLIENT_ERROR_RESOLVE(false);
+        CLIENT_ERROR_RESOLVE(false),
+        /** 管理员新建积分奖励目录行（V135；码/分值/库存都在这条审计的 after 摘要里） */
+        REWARD_CREATE(false),
+        /** 管理员改写积分奖励目录（V135；改价、改库存、上下架——不影响历史兑换凭证） */
+        REWARD_UPDATE(false),
+        /** 管理员核销积分兑换（V135；到店把东西给出去，状态 REDEEMED→FULFILLED） */
+        REWARD_FULFILL(false),
+        /** 管理员撤销积分兑换（V135；同事务还库存并退积分，只有待核销的单可撤） */
+        REWARD_CANCEL(false),
+        /** 管理员保存平台客服联系方式（V137；换/清客服二维码、改公告——C 端引导面全平台可见） */
+        CONTACT_CONFIG_UPDATE(false);
 
         private final boolean requiresApproval;
 

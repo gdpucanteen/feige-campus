@@ -234,4 +234,24 @@ describe('v2 个人中心', () => {
     })
     wrapper.unmount()
   })
+
+  it('管理员订单入口（2026-11-01）：管理角色可见且可跳转；普通学生不渲染该入口', async () => {
+    identityApi.me.mockResolvedValueOnce({
+      userId: 'u-9', nickname: '管理员', role: 'PLATFORM_ADMIN', verification: 'VERIFIED', tenantId: '101',
+    })
+    const admin = await mountPage()
+    expect(admin.text()).toContain('管理员订单')
+    const adminCells = admin.findAll('.feige-cell')
+    // 入口是功能菜单第一格，图标与相邻 cell 同风格（单色 shield 线性图标）
+    expect(adminCells[0].text()).toContain('管理员订单')
+    expect(adminCells[0].find('.feige-i-shield-gray').exists()).toBe(true)
+    await adminCells[0].trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/admin-orders/index' })
+    admin.unmount()
+
+    // beforeEach 缺省是 STUDENT：入口不渲染（页面其余功能不受影响）
+    const student = await mountPage()
+    expect(student.text()).not.toContain('管理员订单')
+    student.unmount()
+  })
 })

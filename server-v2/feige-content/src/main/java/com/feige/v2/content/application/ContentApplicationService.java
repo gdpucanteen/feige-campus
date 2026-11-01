@@ -21,6 +21,7 @@ import com.feige.v2.content.domain.ContentInteractionAction;
 import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.content.domain.ContentOutlet;
 import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.ContentRecord;
 import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.content.domain.MachineDecision;
 import com.feige.v2.content.domain.MediaRef;
@@ -136,6 +137,26 @@ public final class ContentApplicationService {
     /** 人工审核队列推送端口：装配期由 bootstrap 注入（SSE 扇出实现）。 */
     public void setReviewQueueAlertPort(com.feige.v2.content.port.ReviewQueueAlertPort port) {
         this.reviewAlerts = port;
+    }
+
+    // 可选（V138 匿名 persona 写侧）：null = 跳过帖主 persona 分配（纯内容单测环境零感知；bootstrap 必配）。
+    private volatile com.feige.v2.content.port.AnonymousPersonaPort personas;
+
+    /** 匿名 persona 端口：装配期由 bootstrap 注入（读存量列 + 幂等 assign，见端口 javadoc）。 */
+    public void setAnonymousPersonaPort(com.feige.v2.content.port.AnonymousPersonaPort port) {
+        this.personas = port;
+    }
+
+    // 可选（V138 匿名 persona 派生密钥）：null = 同上跳过。kernel 生成器是纯静态函数（构造器私有），
+    // 装配层无法也无需持有生成器实例——这里只注入密钥字节供给器，派生全走 AnonymousPersonaGenerator 静态口径。
+    private volatile java.util.function.Supplier<byte[]> personaSecrets;
+
+    /**
+     * 匿名 persona 派生密钥供给器：装配期由 bootstrap 注入
+     * （{@code feige.v2.security.anon.persona-secret}）；供出空字节时由 kernel deriveSeed fail-closed。
+     */
+    public void setAnonymousPersonaSecretSupplier(java.util.function.Supplier<byte[]> supplier) {
+        this.personaSecrets = supplier;
     }
 
     // 可选（关键操作结果埋点）：默认 noop，纯内容单测环境零感知；生产装配期由 bootstrap 注入。
@@ -290,6 +311,7 @@ public final class ContentApplicationService {
 
     public ContentOperationResult publish(CommandContext ctx, ContentCommands.Publish cmd) {
         requirePostingEnabled();
+        requireAnonymousPostingEnabled(Boolean.TRUE.equals(cmd.anonymous()));
         // 机审在事务外完成（一次微信 RTT 不应拉长库事务）；结果随首次落库一次性写入。
         com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan =
                 scanForPublish(ctx, cmd.type(), cmd.title(), cmd.body());
@@ -303,6 +325,16 @@ public final class ContentApplicationService {
     private void requirePostingEnabled() {
         if (settings.get().postingEnabled() != 1) {
             throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("发帖功能当前关闭，请稍后再试");
+        }
+    }
+
+    /**
+     * 匿名发布开关（forum_setting {@code content.anonymousPostingEnabled}，V138）：0=管理员关闭匿名，
+     * 匿名发帖/转发在机审 RTT 与事务之前如实拒绝。默认 1=行为不变；存量匿名内容展示不受影响。
+     */
+    private void requireAnonymousPostingEnabled(boolean anonymous) {
+        if (anonymous && settings.get().anonymousPostingEnabled() != 1) {
+            throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("匿名发布当前关闭，请关闭匿名后再发布");
         }
     }
 
@@ -413,12 +445,13 @@ public final class ContentApplicationService {
             applyMachineOutcome(content, scan);
             contents.insert(content.toRecord());
             savePartyFactsInTx(content, cmd.partyFacts());
+            assignOwnerPersonaInTx(ctx, contentId, cmd.anonymous());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null,
                     content.machineDecision() == MachineDecision.PASS ? "首次提交（机审通过自动发布）" : "首次提交",
                     false);
             alertIfHumanReview(content);
-            metrics.contentPublish("success");
+            metrics.contentPublish("success", cmd.anonymous());
             // 成长体系：发帖成功 +5。只对普通 POST 计（转发/投票/组局/失物招领不计积分）；
             // 重放在 replayOf 早退，不会重复加分。积分写在同一事务内，失败由适配器吞掉。
             if (cmd.type() == ContentType.POST) {
@@ -427,7 +460,7 @@ public final class ContentApplicationService {
             return resultOf(content, policy.policyVersion(), false);
         } catch (RuntimeException ex) {
             idempotency.abandon(scope);
-            metrics.contentPublish("failure");
+            metrics.contentPublish("failure", cmd.anonymous());
             throw ex;
         }
     }
@@ -449,6 +482,38 @@ public final class ContentApplicationService {
             throw ErrorCode.VALIDATION_FAILED.of("组局时间必须晚于当前时刻");
         }
         parties.saveFacts(content.tenantId(), content.id(), facts);
+    }
+
+    /**
+     * 帖主匿名 persona 随发布落库（V138，执行文档 D1/D4）：与 content insert 同一事务，
+     * 在事务提交前完成——匿名行没有 persona 是完整性事故，发布必须整体失败。
+     *
+     * <p>种子 = HMAC(personaSecret, "persona:contentId:authorId")：同 (帖, 人) 确定性恒定，
+     * 跨帖重随机（防跨帖关联）。帖主是本帖线程内第一个 persona，「已占用昵称冲突集」恒空，
+     * attempt 0 恒安全（评论派生时才把帖主 alias 计入冲突集）。assign 幂等
+     * （仅 anon_alias IS NULL 才写），重发布/匿名开关切换后复用原 persona。
+     *
+     * <p>fail-closed 分层：端口或密钥供给器未装配（纯内容单测切片）跳过分配，读侧按 D10
+     * 以存量 pseudonymId 派生兜底，生产 bootstrap 两者必配；两者已装配但密钥为空 →
+     * 显式 CAPABILITY_NOT_CONFIGURED 拒绝匿名发布，绝不"发了匿名帖但没有任何 persona"。
+     * 非匿名发布完全不触碰本链路。
+     */
+    private void assignOwnerPersonaInTx(CommandContext ctx, PublicId contentId, boolean anonymous) {
+        if (!anonymous) {
+            return;
+        }
+        com.feige.v2.content.port.AnonymousPersonaPort ports = this.personas;
+        java.util.function.Supplier<byte[]> secrets = this.personaSecrets;
+        if (ports == null || secrets == null) {
+            return;
+        }
+        byte[] secret = secrets.get();
+        if (secret == null || secret.length == 0) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("匿名发布能力未配置（persona 派生密钥缺失）");
+        }
+        byte[] seed = com.feige.v2.kernel.anon.AnonymousPersonaGenerator.deriveSeed(
+                secret, contentId.value(), ctx.actorId().value());
+        ports.assign(contentId, com.feige.v2.kernel.anon.AnonymousPersonaGenerator.derive(seed, 0));
     }
 
     /**
@@ -508,6 +573,7 @@ public final class ContentApplicationService {
     /** 转发：先过源内容的策略，再固化转发者自己的可见性快照。 */
     public ContentOperationResult repost(CommandContext ctx, ContentCommands.Repost cmd) {
         requirePostingEnabled();
+        requireAnonymousPostingEnabled(cmd.anonymous());
         com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan =
                 scanForPublish(ctx, ContentType.REPOST, null, cmd.note());
         return unitOfWork.inTransaction(() -> repostInTx(ctx, cmd, scan));
@@ -804,6 +870,16 @@ public final class ContentApplicationService {
         contents.update(content, expectedLock);
         boolean statusChanged = before != content.status();
         syncAfterWrite(ctx, content, before, reason, statusChanged);
+        // 管理动作触达作者（2026-11-01 PM 审查补链）：置顶/加精/折叠/隐藏/恢复五类会改变作者
+        // 的作品状态或可见性，作者必须被告知（理由由 moderate() 的必填 reason 承载）。
+        // 取消类（UNPIN/UNFEATURED/EXPAND）与 ARCHIVE 不触达：恢复原状/例行归档没有信息量。
+        // 幂等在消费端：令牌 = 修订号+动作，同修订重放只落一条。
+        switch (moderation) {
+            case PIN, FEATURED, COLLAPSE, HIDE, UNHIDE -> emit(EventKind.CONTENT_MODERATED, content,
+                    new ModeratedPayload(content.id().value(), content.revision(), moderation.name(),
+                            reason, ctx.actorId().value(), time.now()), ctx.traceId());
+            default -> { /* 见上：取消类不产生作者通知 */ }
+        }
         return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), false);
     }
 
@@ -836,6 +912,14 @@ public final class ContentApplicationService {
         syncAfterWrite(ctx, content, before, review.reason(), true);
         // 审核结论计数：权限/CAS 冲突等"未下结论"路径在上面已抛错，不会走到这里。
         metrics.contentReview(review.approved() ? "approved" : "rejected");
+        // 审核结果必须主动触达作者（此前只有作者中心里的状态，没有任何通知）；
+        // 载荷不带作者 ID，消费端按 contentId 回查——匿名内容的真实作者不出事件总线。
+        // notifyAuthor=false 时不发：管理员显式关闭由契约字段承载，不允许"收下但照发"。
+        if (review.notifyAuthor()) {
+            emit(EventKind.CONTENT_REVIEWED, content, new ReviewDecisionPayload(content.id().value(),
+                    review.reviewerId().value(), review.approved(), review.reason(), content.revision(), time.now()),
+                    ctx.traceId());
+        }
         return resultOf(content, policy.policyVersion(), false);
     }
 
@@ -905,6 +989,24 @@ public final class ContentApplicationService {
     public CursorPage<Content> adminAuthorTimeline(long tenantId, PublicId authorId, String cursor, int limit) {
         return contents.list(ContentListQuery.authorHome(tenantId,
                 Objects.requireNonNull(authorId, "authorId"), cursor, limit));
+    }
+
+    /**
+     * 作者中心「我的帖子」：作者本人视角，含标题、正文摘要与审核结论（驳回原因）。
+     *
+     * <p>与 {@link #adminAuthorTimeline} 共用同一套 AUTHOR_HOME 候选，但返回 {@link ContentRecord}
+     * ——内容聚合刻意不暴露正文，只有存储记录才有标题/正文/审核原因。DELETED 是软删终态，
+     * 作者中心不再展示；其余状态（草稿/审核中/已发布/隐藏/归档）都要让作者看到。
+     * 调用方必须传令牌里的 actorId，不能把 authorId 交给客户端。
+     */
+    public CursorPage<ContentRecord> myContents(long tenantId, PublicId authorId, String cursor, int limit) {
+        Objects.requireNonNull(authorId, "authorId");
+        int bounded = Math.min(Math.max(1, limit), 50);
+        CursorPage<ContentRecord> page = contents.listRecords(ContentListQuery.authorHome(
+                tenantId, authorId, cursor, bounded));
+        return new CursorPage<>(page.items().stream()
+                .filter(record -> record.status() != ContentStatus.DELETED)
+                .toList(), page.nextCursor(), page.hasMore());
     }
 
     public CursorPage<ContentListItem> profileFeed(ViewerAccess viewer, long tenantId, PublicId authorId,
@@ -1129,6 +1231,13 @@ public final class ContentApplicationService {
                         content.revision(), currentPolicy(content.tenantId()).policyVersion(), ctx.traceId()),
                         ctx.traceId());
                 mirrorNotification(content);
+                // 机审自动发布（含定时帖到点发布）同样要给作者一条"审核通过"结论：
+                // 人工审核走 reviewInTx 自己的发出点，这里只补机器结论，避免两条通知。
+                if (content.machineDecision() == MachineDecision.PASS) {
+                    emit(EventKind.CONTENT_REVIEWED, content, new ReviewDecisionPayload(content.id().value(),
+                            MACHINE_REVIEW_SYSTEM_ACTOR.value(), true,
+                            "机审通过（自动发布）", content.revision(), time.now()), ctx.traceId());
+                }
             }
         } else if (announceIndexRemoval) {
             emitSearchDelete(content, ctx.traceId());
@@ -1245,6 +1354,19 @@ public final class ContentApplicationService {
 
     public record StateChangedPayload(String contentId, long tenantId, String fromStatus, String toStatus,
                                       long revision, long policyVersion, String actorId, String reason) {
+    }
+
+    /** 审核结论事件：只给结论与原因，身份由消费端按 contentId 回查（匿名作者不出总线）。 */
+    public record ReviewDecisionPayload(String contentId, String reviewerId, boolean approved,
+                                        String reason, long revision, Instant decidedAt) {
+    }
+
+    /**
+     * 管理动作事件载荷：动作/理由/操作者 + 修订号。身份（作者）由消费端按 contentId 回查——
+     * 与审核结论事件同一口径，匿名内容的真实作者不出事件总线。
+     */
+    public record ModeratedPayload(String contentId, long revision, String moderation,
+                                   String reason, String moderatorId, Instant occurredAt) {
     }
 
     public record IndexDeletePayload(String contentId, long tenantId, long policyVersion) {

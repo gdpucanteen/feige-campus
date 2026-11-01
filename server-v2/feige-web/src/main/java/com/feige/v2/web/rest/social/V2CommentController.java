@@ -184,7 +184,7 @@ public class V2CommentController {
      */
     public record CommentView(String id, String contentId, String parentId, String rootCommentId, Author author,
                               String body, List<String> mediaIds, String state, long replyCount,
-                              List<Author> replyAuthors, Instant createdAt) {
+                              List<Author> replyAuthors, Instant createdAt, Boolean ownedByViewer) {
     }
 
     /**
@@ -197,7 +197,8 @@ public class V2CommentController {
      * 留空比按"多半已认证"猜一个值安全。{@code anonymous} 与 {@code masked} 的区分同理：
      * 视图把两种脱敏原因合并成一个 {@code maskedAuthor}，因此只回 {@code masked}。
      */
-    public record Author(String authorId, String handle, String verification, boolean masked) {
+    public record Author(String authorId, String handle, String verification, boolean masked,
+                         Boolean anonymous, String anonymousName, String anonymousAvatar) {
     }
 
     /** 契约 {@code Comment.sort} 查询参数（{@code ContentListResponse} 同款口径）。 */
@@ -239,17 +240,23 @@ public class V2CommentController {
         // 此时不输出 author 对象，而不是输出一个只剩 masked=true 的空壳。
         Author author = row.exposedAuthorId() == null && row.authorHandle() == null ? null
                 : new Author(text(row.exposedAuthorId()), row.authorHandle(),
-                        authorVerification == null ? null : authorVerification.name(), row.maskedAuthor());
+                        authorVerification == null ? null : authorVerification.name(), row.maskedAuthor(),
+                        row.authorPersona() == null ? null : Boolean.TRUE,
+                        row.authorPersona() == null ? null : row.authorPersona().alias(),
+                        row.authorPersona() == null ? null : row.authorPersona().avatarKey());
         // 回复者预览与评论作者同一领域口径（别名/脱敏已在应用服务裁决），交付层只翻译形状；
         // 读取路径没有认证事实，verification 一律不填。
         List<Author> replyAuthors = row.replyAuthors() == null ? null : row.replyAuthors().stream()
-                .map(reply -> new Author(text(reply.authorId()), reply.handle(), null, reply.masked()))
+                .map(reply -> new Author(text(reply.authorId()), reply.handle(), null, reply.masked(),
+                        reply.persona() == null ? null : Boolean.TRUE,
+                        reply.persona() == null ? null : reply.persona().alias(),
+                        reply.persona() == null ? null : reply.persona().avatarKey()))
                 .toList();
         List<String> mediaIds = row.mediaIds() == null || row.mediaIds().isEmpty() ? null
                 : row.mediaIds().stream().map(PublicId::value).toList();
         return new CommentView(text(row.commentId()), text(row.contentId()), text(row.parentId()),
                 text(row.rootId()), author, row.body(), mediaIds, stateOf(row.status()), row.replyCount(),
-                replyAuthors, row.createdAt());
+                replyAuthors, row.createdAt(), row.ownedByViewer());
     }
 
     /**

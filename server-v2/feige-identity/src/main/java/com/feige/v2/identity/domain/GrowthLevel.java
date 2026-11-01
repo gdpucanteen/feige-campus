@@ -45,9 +45,9 @@ public enum GrowthLevel {
         return result;
     }
 
-    /** 升档到下一级还差多少积分；已是满级返回 0。 */
-    public long pointsToNext(long totalPoints) {
-        GrowthLevel next = switch (this) {
+    /** 下一级；已是满级返回 {@code null}。 */
+    public GrowthLevel next() {
+        return switch (this) {
             case LV1 -> LV2;
             case LV2 -> LV3;
             case LV3 -> LV4;
@@ -59,6 +59,30 @@ public enum GrowthLevel {
             case LV9 -> LV10;
             case LV10 -> null;
         };
+    }
+
+    /** 升档到下一级还差多少积分；已是满级返回 0。 */
+    public long pointsToNext(long totalPoints) {
+        GrowthLevel next = next();
         return next == null ? 0 : Math.max(0, next.threshold - totalPoints);
+    }
+
+    /**
+     * 当前等级内的进度百分比（0~100，满级恒 100）。
+     *
+     * <p>分母是"本级门槛到下一级门槛"的积分跨度，分子是已赚取的级内积分；
+     * 与 {@link #pointsToNext} 同源，页面不再硬编码一个假进度。
+     */
+    public int progressPercent(long totalPoints) {
+        GrowthLevel next = next();
+        if (next == null) {
+            return 100;
+        }
+        long span = next.threshold - threshold;
+        if (span <= 0) {
+            return 100;
+        }
+        long earned = Math.max(0, totalPoints - threshold);
+        return (int) Math.min(100, Math.max(0, earned * 100 / span));
     }
 }

@@ -40,6 +40,7 @@ vi.mock('@/v2/api/auth', () => ({
 vi.mock('@/v2/api/admin', () => ({
   // 校区列表只在切换器首次展开时拉取（lazy）；默认桩为空集
   listCampuses: vi.fn().mockResolvedValue({ items: [] }),
+  getApprovalSummary: vi.fn().mockResolvedValue({ pendingCount: 0 }),
 }))
 
 // V72 RBAC：Layout 挂载会拉有效权限点；单测按"未加载=全部可见"的降级口径打桩。

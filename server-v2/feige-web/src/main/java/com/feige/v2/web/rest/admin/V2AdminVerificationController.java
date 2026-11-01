@@ -99,7 +99,8 @@ public class V2AdminVerificationController {
      */
     public record VerificationView(String id, String status, String studentNumberMasked, String verificationType,
                                    String tenantId,
-                                   Instant submittedAt, Instant reviewedAt, String reviewerId, String reviewNote,
+                                   Instant submittedAt, Instant reviewDeadlineAt, Instant reviewedAt,
+                                   String reviewerId, String reviewNote,
                                    String rejectReason, String revokeReason, long version, boolean hasEvidence) {
     }
 
@@ -260,7 +261,7 @@ public class V2AdminVerificationController {
                 v.maskedStudentNumber(),
                 AdminStateVocabulary.emitOrOmit("StudentVerification.verificationType",
                         v.verificationType() == null ? null : v.verificationType().name()),
-                V2Wire.tenant(v.schoolId()), v.submittedAt(), v.reviewedAt(),
+                V2Wire.tenant(v.schoolId()), v.submittedAt(), v.reviewDeadlineAt(), v.reviewedAt(),
                 v.reviewerId() == null ? null : v.reviewerId().value(), v.reviewReason(), null,
                 v.revokeReason(), v.version(), v.evidenceRef() != null);
     }

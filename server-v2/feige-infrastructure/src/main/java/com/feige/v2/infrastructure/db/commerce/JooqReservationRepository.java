@@ -188,6 +188,41 @@ public final class JooqReservationRepository implements ReservationRepository {
     }
 
     @Override
+    public boolean restoreConsumed(PublicId listingId, PublicId orderId, String reason) {
+        Objects.requireNonNull(listingId, "listingId");
+        Objects.requireNonNull(orderId, "orderId");
+        Instant now = time.now();
+        // 与 release 同一 CAS 语义，只是起点换成 CONSUMED：付款后预约不会因取消/超时被误归还，
+        // 只有退款终态显式调用本方法才会把库存加回去。
+        int affected = dsl.update(RESERVATIONS)
+                .set(STATE, STATE_RELEASED)
+                .set(RELEASED_AT, utc(now))
+                .set(RELEASE_REASON, CommerceValues.truncate(reason, RELEASE_REASON_WIDTH))
+                .set(UPDATED_AT, utc(now))
+                .where(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .and(STATE.eq(STATE_CONSUMED))
+                .execute();
+        if (affected == 0) {
+            return false;
+        }
+        Integer quantity = dsl.select(QUANTITY)
+                .from(RESERVATIONS)
+                .where(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .fetchOne(QUANTITY);
+        if (quantity != null) {
+            dsl.update(STOCK)
+                    .set(AVAILABLE, AVAILABLE.add(quantity))
+                    .set(STOCK_VERSION, STOCK_VERSION.add(1L))
+                    .set(STOCK_UPDATED_AT, utc(now))
+                    .where(STOCK_LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                    .execute();
+        }
+        return true;
+    }
+
+    @Override
     public boolean consume(PublicId listingId, PublicId orderId) {
         Objects.requireNonNull(listingId, "listingId");
         Objects.requireNonNull(orderId, "orderId");

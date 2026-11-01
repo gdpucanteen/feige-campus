@@ -9,9 +9,13 @@ import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.money.PaymentBizType;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.money.application.RefundApplicationService;
+import com.feige.v2.platform.operation.ActivitySignupApplicationService;
 
 /**
  * payment.succeeded（feige.v2.money.queue）→ 交易域支付消费：二手/跑腿订单推进到已付款。
@@ -26,8 +30,8 @@ import com.feige.v2.kernel.id.PublicId;
  *       不得从负载猜；</li>
  *   <li>回查不到已到账事实：money 侧是同事务 Outbox，消费时行必然可见，查不到即登记表与
  *       生产者漂移——按坏负载进死信，不吞不无限重试；</li>
- *   <li>{@code bizType} 非 SECONDHAND/ERRAND（充值/VIP/AI 等资金域自有业务，以及历史 null）→
- *       与交易域无关，如实跳过，不制造死信；</li>
+ *   <li>{@code bizType} 非 SECONDHAND/ERRAND/VIP/ACTIVITY（充值/AI 等资金域自有业务，以及历史 null）→
+ *       与消费面无关，如实跳过，不制造死信；</li>
  *   <li>交易域内部再做一轮事实复核（金额/订单/租户），本类只做路由，不复制任何校验规则。</li>
  * </ul>
  *
@@ -41,6 +45,9 @@ public final class TradePaymentEventHandler {
     private final SecondhandPaymentConsumer secondhand;
     private final ErrandPaymentConsumer errands;
     private final MembershipPaymentConsumer membership;
+    private final ActivityTicketPaymentConsumer activities;
+    private final RefundApplicationService refunds;
+    private final UnitOfWork unitOfWork;
 
     /** 二手侧消费入口的结构子集（签名与 {@code TradeApplicationService#consumePaymentSucceeded} 一致）。 */
     public interface SecondhandPaymentConsumer {
@@ -64,12 +71,27 @@ public final class TradePaymentEventHandler {
                 com.feige.v2.commerce.application.SecondhandMembershipApplicationService.PaymentSucceededNotice notice);
     }
 
+    /**
+     * 活动票款消费入口（V132）：{@code bizType=ACTIVITY} 的支付回执确认锁座报名。
+     * 结构子集签名与 {@code ActivitySignupApplicationService#consumePaymentSucceeded} 一致。
+     */
+    public interface ActivityTicketPaymentConsumer {
+
+        ActivitySignupApplicationService.PaymentConsumption consumePaymentSucceeded(
+                ActivitySignupApplicationService.PaymentSucceededNotice notice);
+    }
+
     public TradePaymentEventHandler(PaymentQueryPort payments, SecondhandPaymentConsumer secondhand,
-                                    ErrandPaymentConsumer errands, MembershipPaymentConsumer membership) {
+                                    ErrandPaymentConsumer errands, MembershipPaymentConsumer membership,
+                                    ActivityTicketPaymentConsumer activities, RefundApplicationService refunds,
+                                    UnitOfWork unitOfWork) {
         this.payments = Objects.requireNonNull(payments, "payments");
         this.secondhand = Objects.requireNonNull(secondhand, "secondhand");
         this.errands = Objects.requireNonNull(errands, "errands");
         this.membership = Objects.requireNonNull(membership, "membership");
+        this.activities = Objects.requireNonNull(activities, "activities");
+        this.refunds = Objects.requireNonNull(refunds, "refunds");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** 注册到 feige.v2.money.queue 的 payment.succeeded 处理器。 */
@@ -98,6 +120,26 @@ public final class TradePaymentEventHandler {
                     new com.feige.v2.commerce.application.SecondhandMembershipApplicationService.PaymentSucceededNotice(
                             facts.tenantId(), facts.orderId(), facts.paidAmount().minor(), facts.succeededAt()));
             return "payment.succeeded:consumed:VIP:" + facts.orderId();
+        }
+        if (bizType == PaymentBizType.ACTIVITY) {
+            // 活动票款：锁座在报名时就已成立，这里确认交易；若锁座已取消/失效，
+            // 在同一事务里登记原路退款（固定幂等键，事件重投只退一次）。
+            unitOfWork.inTransaction(() -> {
+                ActivitySignupApplicationService.PaymentConsumption consumption = activities.consumePaymentSucceeded(
+                        new ActivitySignupApplicationService.PaymentSucceededNotice(facts.tenantId(),
+                                facts.orderId(), facts.paymentId(), facts.paidAmount(), facts.succeededAt(),
+                                envelope.traceId()));
+                if (consumption.refundRequired()) {
+                    refunds.initiateRefund(new RefundApplicationService.InitiateRefundCommand(
+                            facts.tenantId(), facts.paymentId(), consumption.payerAccountId(), null,
+                            consumption.paidAmount(),
+                            "活动报名锁座已失效，自动原路退款：" + consumption.reason(),
+                            new IdempotencyKey("activity-auto-refund-" + facts.paymentId().value()),
+                            envelope.traceId()));
+                }
+                return consumption;
+            });
+            return "payment.succeeded:consumed:ACTIVITY:" + facts.orderId();
         }
         return "payment.succeeded:skipped:" + (bizType == null ? "BIZ_TYPE_UNKNOWN" : bizType.name());
     }

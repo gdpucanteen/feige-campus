@@ -70,7 +70,8 @@ class V2AdminVerificationControllerTest {
                 .andExpect(jsonPath("$.items[0].status").value("PENDING"))
                 .andExpect(jsonPath("$.items[0].tenantId").value("101"))
                 .andExpect(jsonPath("$.items[0].studentNumberMasked").value("2023****07"))
-                .andExpect(jsonPath("$.items[0].version").value(4));
+                .andExpect(jsonPath("$.items[0].version").value(4))
+                .andExpect(jsonPath("$.items[0].reviewDeadlineAt").value("2026-03-01T01:00:00Z"));
 
         ArgumentCaptor<ReviewQueueQuery> query = ArgumentCaptor.forClass(ReviewQueueQuery.class);
         ArgumentCaptor<ActiveTenant> reviewer = ArgumentCaptor.forClass(ActiveTenant.class);

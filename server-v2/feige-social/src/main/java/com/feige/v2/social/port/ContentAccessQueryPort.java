@@ -1,5 +1,6 @@
 package com.feige.v2.social.port;
 
+import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.contracts.access.AccessDecision;
@@ -42,6 +43,28 @@ public interface ContentAccessQueryPort {
      * {@code ContentSummaryQueryPort} 给出的公开别名。
      */
     Optional<PublicId> ownerForNotification(PublicId contentId);
+
+    /**
+     * 评论 persona 解析用的内容行事实（V138，执行文档 §4.3）：匿名评论写路径按它判定
+     * "楼主评论自己的匿名帖 → 复用帖主 persona"并把帖主 alias 并入占用冲突集。
+     *
+     * <p>仅在匿名评论写路径调用（非匿名零开销）；行不存在时 absent（由调用方转 404）。
+     *
+     * @param authorId         内容作者真实 ID（仅服务端判定用，与 {@link #ownerForNotification} 同保密口径）
+     * @param contentAnonymous 该内容是否匿名发布
+     * @param contentPersona   帖主匿名 persona：匿名且可得时给出（存量行走 pseudonymId 派生兜底）
+     */
+    Optional<ContentPersonaFact> personaFactOf(PublicId contentId);
+
+    /** 内容行的匿名事实快照（{@link #personaFactOf} 的返回形状）。 */
+    record ContentPersonaFact(PublicId authorId, boolean contentAnonymous,
+                              Optional<com.feige.v2.kernel.anon.AnonymousPersona> contentPersona) {
+
+        public ContentPersonaFact {
+            Objects.requireNonNull(authorId, "authorId");
+            contentPersona = contentPersona == null ? Optional.empty() : contentPersona;
+        }
+    }
 
     /** 端口不可用（内容服务降级）时的兜底判定：一律按无权处理，绝不默认放行。 */
     default AccessDecision decideReadSafely(ViewerAccess viewer, PublicId contentId) {

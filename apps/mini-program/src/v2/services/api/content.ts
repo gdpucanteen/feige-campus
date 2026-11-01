@@ -13,6 +13,8 @@ function seg(value: string): string {
   return encodeURIComponent(value)
 }
 export type Content = Schemas['Content']
+export type MyContent = Schemas['MyContent']
+export type MyContentSubmitReceipt = Schemas['MyContentSubmitReceipt']
 export type ContentFilterKind = Schemas['ContentFilterKind']
 export type Comment = Schemas['Comment']
 export type DmMessage = Schemas['DmMessage']
@@ -25,6 +27,8 @@ export const CONTENT_PATHS = {
   // 路径段一律编码：id 可能来自分享卡片/扫码构造的路由参数，裸拼 `..` 或分隔符
   // 会让请求漂到同前缀下的别的端点（仍带合法 token）。encode 一次在客户端兜死。
   item: (id: string) => `/api/v2/contents/${seg(id)}`,
+  mine: '/api/v2/contents/mine',
+  submit: (id: string) => `/api/v2/contents/${seg(id)}/submit`,
   repost: (id: string) => `/api/v2/contents/${seg(id)}/repost`,
   reports: (id: string) => `/api/v2/contents/${seg(id)}/reports`,
   comments: (id: string) => `/api/v2/contents/${seg(id)}/comments`,
@@ -37,6 +41,7 @@ export const CONTENT_PATHS = {
   userContents: (id: string) => `/api/v2/users/${seg(id)}/contents`,
   searchContents: '/api/v2/search/contents',
   searchAggregate: '/api/v2/search',
+  myReports: '/api/v2/reports/mine',
   searchHot: '/api/v2/search/hot',
   reactions: '/api/v2/reactions',
   reaction: (id: string) => `/api/v2/reactions/${seg(id)}`,
@@ -65,6 +70,10 @@ export const CONTENT_PATHS = {
   notifications: '/api/v2/notifications',
   notificationRead: (id: string) => `/api/v2/notifications/${seg(id)}/read`,
   notificationReadAll: '/api/v2/notifications/read-all',
+  platformNotifications: '/api/v2/notifications/platform',
+  notificationSubscriptions: '/api/v2/notification-subscriptions',
+  platformNotificationRead: (id: string) => `/api/v2/notifications/platform/${seg(id)}/read`,
+  platformNotificationReadAll: '/api/v2/notifications/platform/read-all',
   notificationPreferences: '/api/v2/notification-preferences',
   userNotificationSettings: '/api/v2/users/notification-settings',
   forumSettingsClient: '/api/v2/forum-settings/client',
@@ -108,8 +117,18 @@ export function quitParty(contentId: string, options?: RequestOptions): Promise<
 }
 
 /** 串文后续帖（串文 v1）：任意一环传入枚举追加帖（叙事正序）；根帖由详情自携。 */
-export function contentThreadPager(contentId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
-  return apiClient.pager<Content>(`/api/v2/contents/${seg(contentId)}/thread`, query as QueryParams)
+/** 作者中心「我的帖子」：归属只取签名账号，列表含标题/摘要/驳回原因。 */
+export function myContentsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<MyContent> {
+  return apiClient.pager<MyContent>(CONTENT_PATHS.mine, query as QueryParams)
+}
+
+/** 重新提交审核：仅 DRAFT 可提交；写操作不静默重试。 */
+export function submitMyContent(contentId: string, options?: RequestOptions): Promise<MyContentSubmitReceipt> {
+  return apiClient.post<MyContentSubmitReceipt>(CONTENT_PATHS.submit(contentId), undefined,
+    { skipRetry: true, ...options })
+}
+
+export function contentThreadPager(contentId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {  return apiClient.pager<Content>(`/api/v2/contents/${seg(contentId)}/thread`, query as QueryParams)
 }
 
 /** 话题广场：ACTIVE 话题，新创建在前；计数仅展示。 */
@@ -181,6 +200,12 @@ export function aggregateSearch(
   options?: RequestOptions,
 ): Promise<AggregateSearchResult> {
   return apiClient.get<AggregateSearchResult>(CONTENT_PATHS.searchAggregate, query as QueryParams, options)
+}
+
+/** 我的举报结果（GET /reports/mine，M2）：只返回签名账号自己的举报与裁决理由。 */
+export function listMyReports(query: { cursor?: string; limit?: number } = {},
+                              options?: RequestOptions): Promise<CursorPage<Schemas['MyReport']>> {
+  return apiClient.page<Schemas['MyReport']>(CONTENT_PATHS.myReports, query as QueryParams, options)
 }
 
 // ---------- 评论 ----------
@@ -435,6 +460,37 @@ export function markNotificationRead(notificationId: string, options?: RequestOp
 /** 全部通知标记已读：返回本次实际置读条数（幂等，无未读为 0）。 */
 export function markAllNotificationsRead(options?: RequestOptions): Promise<Schemas['NotificationReadAllReceipt']> {
   return apiClient.put<Schemas['NotificationReadAllReceipt']>(CONTENT_PATHS.notificationReadAll, undefined, options)
+}
+
+/**
+ * 平台通知收件箱（交易/跑腿/审核/运营）：与社交通知分开，返回平台事实的标题/正文/route。
+ * category 只接受 TRADE/SYSTEM/VERIFICATION/REMINDER。
+ */
+export function listPlatformNotifications(query: {
+  cursor?: string
+  limit?: number
+  unreadOnly?: boolean
+  category?: string
+} = {}): Promise<CursorPage<Notification>> {
+  return apiClient.page<Notification>(CONTENT_PATHS.platformNotifications, query as QueryParams)
+}
+
+/**
+ * 用户可读的微信订阅消息模板（GET /notification-subscriptions，M2-2）。
+ * 只返回"订阅渠道已启用且有模板 ID"的 kind；未配置的不出现，客户端据此静默跳过授权窗。
+ */
+export function listNotificationSubscriptions(options?: RequestOptions): Promise<Schemas['NotificationSubscribeConfigResponse']> {
+  return apiClient.get<Schemas['NotificationSubscribeConfigResponse']>(
+    CONTENT_PATHS.notificationSubscriptions, undefined, options)
+}
+
+export function markPlatformNotificationRead(notificationId: string, options?: RequestOptions): Promise<Notification> {
+  return apiClient.put<Notification>(CONTENT_PATHS.platformNotificationRead(notificationId), undefined, options)
+}
+
+export function markAllPlatformNotificationsRead(options?: RequestOptions): Promise<Schemas['NotificationReadAllReceipt']> {
+  return apiClient.put<Schemas['NotificationReadAllReceipt']>(
+    CONTENT_PATHS.platformNotificationReadAll, undefined, options)
 }
 
 // ---------- 互动明细（作者可见"谁表态过"） ----------

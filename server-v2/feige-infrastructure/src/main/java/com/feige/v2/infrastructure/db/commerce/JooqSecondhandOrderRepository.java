@@ -125,6 +125,11 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     /** V80：交接留言快照（下单 remark / 发货 ship_note），选填，未填为 NULL。 */
     private static final Field<String> REMARK = field(name("secondhand_order", "remark"), String.class);
     private static final Field<String> SHIP_NOTE = field(name("secondhand_order", "ship_note"), String.class);
+    /** V127：卖家否决退款申请的留痕（理由随单回显给买家；新申请会清空）。 */
+    private static final Field<java.time.LocalDateTime> REFUND_REJECTED_AT =
+            field(name("secondhand_order", "refund_rejected_at"), java.time.LocalDateTime.class);
+    private static final Field<String> REFUND_REJECT_REASON =
+            field(name("secondhand_order", "refund_reject_reason"), String.class);
 
     /** 显式类型化投影：星号读回来的 DATETIME(6) 会是 Timestamp，类型化字段直接 ClassCastException。 */
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_NO, LISTING_ID, SELLER_ID, BUYER_ID, ITEM_TITLE,
@@ -133,7 +138,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
             PAID_AT, SHIPPED_AT, RECEIVED_AT, COMPLETED_AT, CANCELLED_AT, CLOSED_AT, PENDING_REFUND_TICKET,
             PENDING_REFUND_AMOUNT,
             CREATED_AT, UPDATED_AT, VERSION, DOC_CIPHERTEXT.as(ARBITRATIONS_CIPHERTEXT), PICKUP_ADDRESS,
-            REMARK, CARRIER_CODE, TRACKING_NO, SHIP_NOTE};
+            REMARK, CARRIER_CODE, TRACKING_NO, SHIP_NOTE, REFUND_REJECTED_AT, REFUND_REJECT_REASON};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -296,6 +301,8 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                     .set(CARRIER_CODE, order.carrierCode())
                     .set(TRACKING_NO, order.trackingNo())
                     .set(SHIP_NOTE, order.shipNote())
+                    .set(REFUND_REJECTED_AT, utc(order.refundRejectedAt()))
+                    .set(REFUND_REJECT_REASON, order.refundRejectReason())
                     .set(CREATED_AT, utc(order.createdAt()))
                     .set(UPDATED_AT, utc(order.createdAt()))
                     .set(VERSION, order.version())
@@ -340,6 +347,8 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 .set(CARRIER_CODE, next.carrierCode())
                 .set(TRACKING_NO, next.trackingNo())
                 .set(SHIP_NOTE, next.shipNote())
+                .set(REFUND_REJECTED_AT, utc(next.refundRejectedAt()))
+                .set(REFUND_REJECT_REASON, next.refundRejectReason())
                 .set(UPDATED_AT, utc(latestFact(next)))
                 .set(VERSION, expectVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.orderId().uuid())))
@@ -504,7 +513,9 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 row.get(REMARK),
                 row.get(CARRIER_CODE),
                 row.get(TRACKING_NO),
-                row.get(SHIP_NOTE));
+                row.get(SHIP_NOTE),
+                instant(row.get(REFUND_REJECTED_AT)),
+                row.get(REFUND_REJECT_REASON));
     }
 
     private static Money money(Record row, Field<Long> minor, Field<String> currency, PublicId orderId) {
@@ -524,7 +535,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     static Instant latestFact(SecondhandOrder order) {
         Instant latest = order.createdAt();
         for (Instant candidate : new Instant[] {order.paidAt(), order.shippedAt(), order.receivedAt(),
-                order.completedAt(), order.cancelledAt(), order.closedAt()}) {
+                order.completedAt(), order.cancelledAt(), order.closedAt(), order.refundRejectedAt()}) {
             if (candidate != null && candidate.isAfter(latest)) {
                 latest = candidate;
             }

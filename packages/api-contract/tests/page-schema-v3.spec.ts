@@ -396,6 +396,26 @@ describe('Lowcode Page Schema v3', () => {
     expect(codesOf(schema)).toContain('FORBIDDEN_PARAM_FIELD')
   })
 
+  it('参数类型支持 literal/item/route；未知类型与非法绑定路径被拒绝', () => {
+    const schema = baseSchema()
+    const action = (schema.actions as Json[])[0]
+    ;((action.config as Json).params as Json) = {
+      activityId: { type: 'item', value: 'id' },
+      from: { type: 'route', value: 'from' },
+    }
+    expect(validateLowcodePageSchema(schema).ok).toBe(true)
+
+    const badType = baseSchema()
+    const badTypeAction = (badType.actions as Json[])[0]
+    ;((badTypeAction.config as Json).params as Json) = { activityId: { type: 'script', value: 'id' } }
+    expect(codesOf(badType)).toContain('ACTION_CONFIG_INVALID')
+
+    const badField = baseSchema()
+    const badFieldAction = (badField.actions as Json[])[0]
+    ;((badFieldAction.config as Json).params as Json) = { activityId: { type: 'item', value: '../../etc' } }
+    expect(codesOf(badField)).toContain('ACTION_CONFIG_INVALID')
+  })
+
   it('accepts the registered mini-program lowcode host route with its pageKey query', () => {
     const schema = baseSchema()
     ;((schema.pageMeta as Json).route as Json).miniProgram = '/v2/pages/lowcode/index?pageKey=home'

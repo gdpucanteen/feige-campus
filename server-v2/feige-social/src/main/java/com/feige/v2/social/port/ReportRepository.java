@@ -34,4 +34,10 @@ public interface ReportRepository {
      * 游标是记录 ID 的排它下界（与全站列表口径一致）。
      */
     CursorPage<Report> pageByState(long tenantId, Collection<Report.Status> states, String cursor, int limit);
+
+    /**
+     * 举报人视角的结果列表：本校 + 本人，按记录 ID 时间倒序、排它游标。
+     * 举报人只能看到自己提交的举报（含自动折叠与人工裁决结果及理由）。
+     */
+    CursorPage<Report> pageByReporter(long tenantId, PublicId reporterId, String cursor, int limit);
 }

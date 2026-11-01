@@ -130,6 +130,38 @@ class JooqActivitySignupRepositoryTest {
     }
 
     @Test
+    @DisplayName("付费出票：insert 落支付三列；绑定支付单后 updateState 一并回写锁座截止")
+    void ticketColumnsRoundTrip() {
+        PublicId activityId = PublicId.random();
+        ActivitySignup pending = ActivitySignup.pendingPayment(PublicId.random(), 101L, activityId,
+                PublicId.random(), T0.plusSeconds(1800), T0);
+
+        assertThat(signups.insert(pending)).isTrue();
+        assertThat(db.lastBindings()).contains(ActivitySignup.PENDING_PAYMENT,
+                java.time.LocalDateTime.ofInstant(T0.plusSeconds(1800), java.time.ZoneOffset.UTC));
+
+        PublicId paymentId = PublicId.random();
+        ActivitySignup attached = pending.paymentAttached(paymentId, T0.plusSeconds(1200), T0.plusSeconds(5));
+        assertThat(signups.updateState(attached, pending.version())).isTrue();
+        assertThat(setPart(db.last())).contains("`payment_order_id` = ?").contains("`paid_at` = ?")
+                .contains("`hold_expires_at` = ?");
+        assertThat(db.lastBindings()).contains(
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(paymentId.uuid()),
+                java.time.LocalDateTime.ofInstant(T0.plusSeconds(1200), java.time.ZoneOffset.UTC));
+    }
+
+    @Test
+    @DisplayName("锁座清扫查询：只取 PENDING_PAYMENT 且截止已到，按 id 升序 limit")
+    void findExpiredHoldsScopesByStateAndDeadline() {
+        signups.findExpiredHolds(T0, 50);
+
+        assertThat(db.wherePart()).contains("`state` = ?").contains("`hold_expires_at` <= ?");
+        assertThat(db.last().normalised()).contains("order by `id`").contains("limit ?");
+        assertThat(db.lastBindings()).contains(ActivitySignup.PENDING_PAYMENT,
+                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), 50L);
+    }
+
+    @Test
     @DisplayName("listMine / listOfActivity：租户谓词固定，游标落在 id 键集上")
     void listsBindTenantAndKeyset() {
         signups.listMine(101L, PublicId.random(), null, 20);

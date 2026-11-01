@@ -40,6 +40,8 @@ export default defineAppConfig({
     'v2/pages/editor-preview-v3/index',
     // → 账号 →
     'v2/pages/settings/index',
+    // 作者中心：我的帖子/审核中/未通过/驳回原因/重新提交
+    'v2/pages/my-posts/index',
     'v2/pages/notification-settings/index',
     // 微信订阅消息管理（一次性授权重新触发入口）
     'v2/pages/subscribe-manage/index',
@@ -47,8 +49,18 @@ export default defineAppConfig({
     'v2/pages/agreement/index',
     // V112 用户成长体系：积分/等级/签到/信用分聚合页
     'v2/pages/growth/index',
+    // 2026-10-31 每日任务（V134）：今日进度与领取
+    'v2/pages/tasks/index',
+    // 2026-11-01 积分兑换商城（V135）：目录兑换 + 到店核销凭证
+    'v2/pages/rewards/index',
     // 2026-10-09 主包瘦身：security 移入 pages-trade 分包
     'v2/pages/feedback/index',
+    // 2026-10-31 M2-3 帮助与客服：FAQ 检索 + 工单入口（个人中心常驻）
+    'v2/pages/help/index',
+    // 2026-10-31 举报结果页：本人举报的状态与裁决理由（GET /reports/mine）
+    'v2/pages/reports/index',
+    // 2026-10-31 账号封禁申诉（公开页：登录页 ACCOUNT_DISABLED 时跳入）
+    'v2/pages/appeal/index',
   ],
   // T-D1 分包：交易四页（低频高价值路径）独立分包，主包留给高频 tab 与内容页。
   // 路由前缀 /v2/pages-trade/**，跳转方已全部同步；tab 三页必须留在主包（微信约束）。
@@ -59,6 +71,10 @@ export default defineAppConfig({
       root: 'v2/pages-trade',
       pages: [
         'secondhand-order/index',
+        // 二手议价（V131）：我的还价 / 收到的还价
+        'offers/index',
+        // 邀请同学（V133）：我的邀请码 / 兑换码 / 邀请成绩
+        'invite/index',
         'errand-order/index',
         // 发布跑腿单（POST /errand/orders，2026-10-05 契约新增创建端点后接入）
         'errand-publish/index',
@@ -89,6 +105,9 @@ export default defineAppConfig({
         'followed-sellers/index',
         'browse-history/index',
         'security/index',
+        // 管理员订单处置（2026-11-01）：二手/跑腿订单的移动端基本强操作
+        // （取消/退款/完成/结束，审批单+理由必填；仅管理角色可见，入口在"我的"）
+        'admin-orders/index',
       ],
     },
   ],

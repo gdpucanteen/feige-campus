@@ -94,6 +94,8 @@ describe('活动管理（V2）', () => {
     expect(wrapper.vm.signups.rows.value).toHaveLength(2)
     expect(wrapper.vm.signupStateText('SIGNED_UP')).toBe('已报名')
     expect(wrapper.vm.signupStateText('CANCELLED')).toBe('已取消')
+    expect(wrapper.vm.signupStateText('PENDING_PAYMENT')).toBe('待支付')
+    expect(wrapper.vm.signupStateText('EXPIRED')).toBe('已失效')
 
     mockAdminApi.listAdminActivitySignups.mockClear()
     await wrapper.vm.checkIn(wrapper.vm.signups.rows.value[0])

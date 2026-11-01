@@ -31,9 +31,14 @@
     <view v-else class="v2-topic-feed__list">
       <view v-for="item in items" :key="item.id" class="v2-topic-feed__card feige-press" @tap="openDetail(item.id)">
         <view class="v2-topic-feed__card-head">
-          <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase() }}</view>
-          <text class="v2-topic-feed__author">{{ item.author?.handle || t('mini.tpl.campus-classmate') }}</text>
-          <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-topic-feed__verified" />
+          <view class="feige-avatar feige-avatar--md" :class="{ 'v2-topic-feed__avatar--img': displayOf(item).avatarSrc }">
+            <image v-if="displayOf(item).avatarSrc" class="v2-topic-feed__avatar-img" :src="displayOf(item).avatarSrc!" mode="aspectFill" />
+            <template v-else>{{ displayOf(item).initial }}</template>
+          </view>
+          <text class="v2-topic-feed__author">{{ displayOf(item).name }}</text>
+          <!-- 匿名 + 认证标（§3.6）：匿名时认证状态不展示；角标给"匿名内容"的明示（与 feed 同口径） -->
+          <view v-if="item.author?.verification === 'VERIFIED' && !displayOf(item).isAnonymous" class="feige-i feige-i-verified-blue v2-topic-feed__verified" />
+          <text v-if="displayOf(item).isAnonymous" class="v2-topic-feed__anon-tag">{{ t('mini.anon.badge') }}</text>
           <!-- 内容状态标签（F3 §5.1 第 8 条）：话题流同样逐条过访问策略，作者本人会看到
                自己未过审/已下架的话题内容；与 feed/详情/个人主页共用同一枚工具与样式口径 -->
           <text v-if="!isPublicContentState(item.state)" class="v2-topic-feed__state-tag">{{ contentStateLabel(item.state) }}</text>
@@ -95,6 +100,8 @@ import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { errorTextOf, relativeTimeCn as relativeTimeOf, isResourceGone, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
+// 匿名展示统一口径（§3.4/§4.6）：persona 名/卡通头像走共享 helper，与 feed 同一出口
+import { authorDisplay, type AuthorDisplayLabels } from '../../shared/anonymous-display'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -158,6 +165,17 @@ function bodyOf(item: Content): string {
   if (item.accessGranted === false) return studentVerifyGuideText()
   return item.excerpt || item.title || ''
 }
+
+// ---------- 匿名/实名作者展示（与 feed 同一 helper 出口，§4.6 补 topic-feed 缺口） ----------
+function anonLabels(): AuthorDisplayLabels {
+  return {
+    anonymousFallbackName: t('mini.tpl.anonymous-classmate'),
+    unknownName: t('mini.common.campusClassmate'),
+    anonymousFallbackInitial: t('mini.tpl.avatar-fallback-anonymous'),
+    initialFallback: t('mini.tpl.avatar-fallback'),
+  }
+}
+function displayOf(item: Content) { return authorDisplay(item.author ?? null, anonLabels()) }
 
 /** 卡片首图：mediaIds[0] 换短时效下载链接；失败不渲染首图，不打断话题流。 */
 const coverUrls = ref<Record<string, string>>({}); let coverGeneration = 0
@@ -258,8 +276,18 @@ onMounted(() => {
 }
 
 .v2-topic-feed__card-head { display: flex; align-items: center; gap: 16rpx; }
+/* 匿名 persona 卡通头像（与 feed 同口径）：图片填满字母头像圆框 */
+.v2-topic-feed__avatar--img { overflow: hidden; }
+.v2-topic-feed__avatar-img { width: 100%; height: 100%; border-radius: 50%; display: block; }
 .v2-topic-feed__author { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .v2-topic-feed__verified { width: 28rpx; height: 28rpx; }
+/* 匿名小角标：与 feed 的 v2-feed__anon-tag、状态标签同形（灰 pill） */
+.v2-topic-feed__anon-tag {
+  padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  white-space: nowrap; flex-shrink: 0;
+}
 /* 内容状态标签：与 feed 卡片、内容详情横幅、个人主页条目标签同色同形（shared/content-status） */
 .v2-topic-feed__state-tag {
   padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);

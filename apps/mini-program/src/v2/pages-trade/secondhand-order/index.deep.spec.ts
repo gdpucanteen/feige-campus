@@ -43,7 +43,10 @@ const { taro, trade, content, identity, media } = vi.hoisted(() => ({
     createSecondhandOrder: vi.fn(),
     getListing: vi.fn(),
     getSecondhandOrder: vi.fn(),
+    getSecondhandOrderTimeline: vi.fn(),
     requestSecondhandRefund: vi.fn(),
+    rejectSecondhandRefund: vi.fn(),
+    withdrawSecondhandRefund: vi.fn(),
     shipSecondhandOrder: vi.fn(),
     completeSecondhandOrder: vi.fn(),
     returnSecondhandGoods: vi.fn(),
@@ -119,6 +122,7 @@ type TradeVm = {
 }
 
 beforeEach(() => {
+  trade.getSecondhandOrderTimeline.mockResolvedValue({ items: [] })
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')

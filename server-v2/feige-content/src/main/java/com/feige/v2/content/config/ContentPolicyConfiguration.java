@@ -15,7 +15,16 @@ public record ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, D
                                          Duration listCacheTtl, int searchExcerptCodePoints,
                                          Duration defaultShareTtl, int commentPageSize,
                                          int machineReviewEnabled, String recommendMode,
-                                         int postingEnabled) {
+                                         int postingEnabled, int anonymousPostingEnabled) {
+
+    /** 兼容旧十参构造（既有测试/调用方）：匿名发布开关按出厂默认"开"补齐。 */
+    public ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,
+                                      Duration listCacheTtl, int searchExcerptCodePoints,
+                                      Duration defaultShareTtl, int commentPageSize, int machineReviewEnabled,
+                                      String recommendMode, int postingEnabled) {
+        this(defaultPageSize, maxPageSize, cacheTtl, listCacheTtl, searchExcerptCodePoints,
+                defaultShareTtl, commentPageSize, machineReviewEnabled, recommendMode, postingEnabled, 1);
+    }
 
     /** 兼容旧九参构造（既有测试/调用方）：发帖开关按出厂默认"开"补齐。 */
     public ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,

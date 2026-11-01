@@ -145,6 +145,35 @@ describe('v2 私聊会话页', () => {
     emptyChat.unmount()
   })
 
+  it('引用回复（V130）：长按选引用后发送带 replyToMessageId，成功后清空引用', async () => {
+    contentApi.dmMessagesPager.mockReturnValue(makePager([
+      { items: [message('m-quote-1', 'u-other', '被引用的原消息')], hasMore: false },
+    ]))
+    contentApi.sendDmMessage.mockResolvedValueOnce(
+      message('m-quote-2', 'u-me', '回复你', { replyToMessageId: 'm-quote-1' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      messages: Array<Record<string, unknown>>
+      draft: string
+      replyTarget: Record<string, unknown> | null
+      onMessageLongPress: (message: Record<string, unknown>) => void
+      onMessageSheetSelect: (key: string) => Promise<void>
+      handleSend: () => Promise<void>
+    }
+    vm.onMessageLongPress(vm.messages[0])
+    await vm.onMessageSheetSelect('quote')
+    expect(vm.replyTarget?.id).toBe('m-quote-1')
+
+    vm.draft = '回复你'
+    await vm.handleSend()
+    await flushPromises()
+    const body = contentApi.sendDmMessage.mock.calls[0][1] as { replyToMessageId?: string }
+    expect(body.replyToMessageId).toBe('m-quote-1')
+    expect(vm.replyTarget).toBeNull()
+    expect(wrapper.text()).toContain('被引用的原消息')
+    wrapper.unmount()
+  })
+
   it('有历史消息 → success；发送失败入列失败气泡（R-6a），点击重试复用同一 clientMessageId 幂等重发', async () => {
     contentApi.dmMessagesPager.mockReturnValue(makePager([
       { items: [message('m-1', 'u-other', '在吗', { readAt: '2026-09-19T08:00:30Z' })], hasMore: false },

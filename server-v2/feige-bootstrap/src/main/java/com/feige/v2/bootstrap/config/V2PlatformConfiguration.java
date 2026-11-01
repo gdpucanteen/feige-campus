@@ -59,6 +59,7 @@ import com.feige.v2.platform.media.MediaModerationApplicationService;
 import com.feige.v2.platform.media.MediaPolicy;
 import com.feige.v2.platform.moderation.ModerationApplicationService;
 import com.feige.v2.platform.notification.NotificationApplicationService;
+import com.feige.v2.platform.notification.PlatformNotificationInboxService;
 import org.springframework.beans.factory.ObjectProvider;
 import com.feige.v2.platform.notification.NotificationDelivery;
 import com.feige.v2.platform.operation.AdminAuditService;
@@ -279,6 +280,12 @@ public class V2PlatformConfiguration {
     @Bean
     NotificationFactGateway notificationFactGateway(DSLContext dsl, AesGcmCipher cipher) {
         return new JooqNotificationFactGateway(dsl, cipher);
+    }
+
+    @Bean
+    PlatformNotificationInboxService platformNotificationInboxService(NotificationFactGateway facts,
+                                                                       TimeProvider time) {
+        return new PlatformNotificationInboxService(facts, time);
     }
 
     @Bean
@@ -678,6 +685,21 @@ public class V2PlatformConfiguration {
         return new AdminAuditService(audit, time);
     }
 
+    /** 管理端审批单仓储（V129）：复核与执行的 CAS 条件写在 SQL 里，见 {@code ApprovalRepository}。 */
+    @Bean
+    com.feige.v2.platform.port.ApprovalRepository approvalRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqApprovalRepository(dsl);
+    }
+
+    /** 审批中心用例（V129）：申请/复核/带审批执行强操作，审批消费与业务动作同一事务。 */
+    @Bean
+    com.feige.v2.platform.operation.ApprovalApplicationService approvalApplicationService(
+            com.feige.v2.platform.port.ApprovalRepository approvals, AdminAuditService adminAudit,
+            UnitOfWork unitOfWork, TimeProvider time) {
+        return new com.feige.v2.platform.operation.ApprovalApplicationService(approvals, adminAudit,
+                unitOfWork, time);
+    }
+
     /** 客户端错误上报服务（V120）：校验+软限流+脱敏落库；管理端浏览/标记已处理。 */
     @Bean
     com.feige.v2.platform.operation.ClientErrorReportService clientErrorReportService(
@@ -769,6 +791,10 @@ public class V2PlatformConfiguration {
                 int closed = signups.closeExpired(batchSize);
                 if (closed > 0) {
                     log.info("活动过期清扫：{} 条 OPEN/FULL 落到 CLOSED", closed);
+                }
+                int expiredHolds = signups.expirePendingPayments(batchSize);
+                if (expiredHolds > 0) {
+                    log.info("活动锁座清扫：{} 条 PENDING_PAYMENT 超时落到 EXPIRED（座位已释放）", expiredHolds);
                 }
             } catch (RuntimeException ex) {
                 // 清扫失败不能拖垮调度线程（同 EventBacklogRefresher 的做法）：下一轮重试，
@@ -976,5 +1002,27 @@ public class V2PlatformConfiguration {
     /** 布尔结果 → 行数：重试成功与否是 handler 唯一能如实上报的事实。 */
     private static int notificationJobRows(boolean retried) {
         return retried ? 1 : 0;
+    }
+
+    // ---------------------------------------------------------------- 平台客服联系方式（V137）
+
+    /**
+     * 平台客服联系方式存储（V137 {@code platform_contact_config} 单行）：管理端
+     * 「客服联系方式」页的持久化半区。配置只存媒体 UUID，签名 URL 由端上按需换取。
+     */
+    @Bean
+    com.feige.v2.platform.operation.PlatformContactConfigStore platformContactConfigStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqPlatformContactConfigRepository(dsl);
+    }
+
+    /**
+     * 平台客服联系方式服务（V137）：管理端保存即写库并失效本实例缓存；C 端
+     * （/api/v2/contact-support，匿名可达）由帮助页「微信客服」入口拉取，
+     * 未配置时端上 fail-closed 隐藏入口。
+     */
+    @Bean
+    com.feige.v2.platform.operation.PlatformContactConfigService platformContactConfigService(
+            com.feige.v2.platform.operation.PlatformContactConfigStore store, TimeProvider time) {
+        return new com.feige.v2.platform.operation.PlatformContactConfigService(store, time);
     }
 }

@@ -10,6 +10,12 @@ import type { components } from '@api-schema'
 type Schemas = components['schemas']
 export type SecondhandListing = Schemas['SecondhandListing']
 export type SecondhandOrder = Schemas['SecondhandOrder']
+export type SecondhandOffer = Schemas['SecondhandOffer']
+export type SecondhandOfferState = Schemas['SecondhandOfferState']
+export type SecondhandOfferCreateRequest = Schemas['SecondhandOfferCreateRequest']
+/** 订单状态轨迹（M3）：当事人可见的脱敏迁移事实，reason/approvalRef/operatorId/traceId 不下发。 */
+export type SecondhandOrderTimelineEntry = Schemas['SecondhandOrderTimelineEntry']
+export type SecondhandOrderTimelineResponse = Schemas['SecondhandOrderTimelineResponse']
 export type SecondhandTransactionRating = Schemas['SecondhandTransactionRating']
 export type SecondhandTransactionRatingRequest = Schemas['SecondhandTransactionRatingRequest']
 /** 支付意图视图：POST /secondhand/orders/{id}/pay 返回 PaymentOrder（契约无独立 Payment schema）。 */
@@ -118,10 +124,20 @@ export const TRADE_PATHS = {
   userListings: (id: string) => `/api/v2/users/${id}/listings`,
   secondhandOrders: '/api/v2/secondhand/orders',
   secondhandOrder: (id: string) => `/api/v2/secondhand/orders/${id}`,
+  createOffer: (listingId: string) => `/api/v2/secondhand/listings/${listingId}/offers`,
+  myOffers: '/api/v2/secondhand/offers/mine',
+  receivedOffers: '/api/v2/secondhand/offers/received',
+  offerAccept: (id: string) => `/api/v2/secondhand/offers/${id}/accept`,
+  offerReject: (id: string) => `/api/v2/secondhand/offers/${id}/reject`,
+  offerCancel: (id: string) => `/api/v2/secondhand/offers/${id}/cancel`,
+  orderTimeline: (id: string) => `/api/v2/secondhand/orders/${id}/timeline`,
   ship: (id: string) => `/api/v2/secondhand/orders/${id}/ship`,
   confirm: (id: string) => `/api/v2/secondhand/orders/${id}/confirm`,
   returnGoods: (id: string) => `/api/v2/secondhand/orders/${id}/return-goods`,
   orderRefund: (id: string) => `/api/v2/secondhand/orders/${id}/refund`,
+  orderRefundApprove: (id: string) => `/api/v2/secondhand/orders/${id}/refund/approve`,
+  orderRefundReject: (id: string) => `/api/v2/secondhand/orders/${id}/refund/reject`,
+  orderRefundWithdraw: (id: string) => `/api/v2/secondhand/orders/${id}/refund/withdraw`,
   orderComplete: (id: string) => `/api/v2/secondhand/orders/${id}/complete`,
   orderCancel: (id: string) => `/api/v2/secondhand/orders/${id}/cancel`,
   secondhandOrderPay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
@@ -131,6 +147,7 @@ export const TRADE_PATHS = {
     `/api/v2/secondhand/orders/${id}/arbitration/${caseId}/evidence`,
   pay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   errandOrders: '/api/v2/errand/orders',
+  errandCampus: '/api/v2/errand/campus',
   errandQuote: '/api/v2/errand/quote',
   errandOrder: (id: string) => `/api/v2/errand/orders/${id}`,
   errandOrderRating: (id: string) => `/api/v2/errand/orders/${id}/rating`,
@@ -331,6 +348,43 @@ export function getSecondhandOrder(orderId: string, options?: RequestOptions): P
   return apiClient.get<SecondhandOrder>(TRADE_PATHS.secondhandOrder(orderId), undefined, options)
 }
 
+// ------------------------------------------------------------------ 二手议价（V131）
+
+export function createSecondhandOffer(listingId: string, body: SecondhandOfferCreateRequest,
+                                      options?: RequestOptions): Promise<SecondhandOffer> {
+  return apiClient.post<SecondhandOffer>(TRADE_PATHS.createOffer(listingId), body,
+    { skipRetry: true, ...options })
+}
+
+export function listMySecondhandOffers(query: { state?: SecondhandOfferState; cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandOffer>> {
+  return apiClient.page<SecondhandOffer>(TRADE_PATHS.myOffers, query as QueryParams)
+}
+
+export function listReceivedSecondhandOffers(query: { state?: SecondhandOfferState; cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandOffer>> {
+  return apiClient.page<SecondhandOffer>(TRADE_PATHS.receivedOffers, query as QueryParams)
+}
+
+export function acceptSecondhandOffer(offerId: string, options?: RequestOptions): Promise<SecondhandOffer> {
+  return apiClient.post<SecondhandOffer>(TRADE_PATHS.offerAccept(offerId), undefined,
+    { skipRetry: true, ...options })
+}
+
+export function rejectSecondhandOffer(offerId: string, options?: RequestOptions): Promise<SecondhandOffer> {
+  return apiClient.post<SecondhandOffer>(TRADE_PATHS.offerReject(offerId), undefined,
+    { skipRetry: true, ...options })
+}
+
+export function cancelSecondhandOffer(offerId: string, options?: RequestOptions): Promise<SecondhandOffer> {
+  return apiClient.post<SecondhandOffer>(TRADE_PATHS.offerCancel(offerId), undefined,
+    { skipRetry: true, ...options })
+}
+
+/** 订单状态轨迹（M3）：有界清单，按发生顺序返回；当事人/同校管理角色可见。 */
+export function getSecondhandOrderTimeline(orderId: string,
+                                           options?: RequestOptions): Promise<SecondhandOrderTimelineResponse> {
+  return apiClient.get<SecondhandOrderTimelineResponse>(TRADE_PATHS.orderTimeline(orderId), undefined, options)
+}
+
 export function rateSecondhandOrder(orderId: string, body: SecondhandTransactionRatingRequest, options?: RequestOptions): Promise<SecondhandTransactionRating> {
   return apiClient.post<SecondhandTransactionRating>(TRADE_PATHS.orderRating(orderId), body, { skipRetry: true, ...options })
 }
@@ -349,6 +403,29 @@ export function confirmSecondhandOrder(orderId: string, options?: RequestOptions
 
 export function requestSecondhandRefund(orderId: string, body: Schemas['SecondhandRefundRequest'], options?: RequestOptions): Promise<SecondhandOrder> {
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.orderRefund(orderId), body, { skipRetry: true, ...options })
+}
+
+/** 卖家同意买家退款（POST /secondhand/orders/{id}/refund/approve）：工单/金额由服务端聚合事实给出。 */
+export function approveSecondhandRefund(orderId: string, body: Schemas['SecondhandRefundApproveRequest'] = {},
+                                        options?: RequestOptions): Promise<SecondhandOrder> {
+  return apiClient.post<SecondhandOrder>(TRADE_PATHS.orderRefundApprove(orderId), body,
+      { skipRetry: true, ...options })
+}
+
+/**
+ * 卖家拒绝退款申请（POST /secondhand/orders/{id}/refund/reject）：理由必填，订单回到待发货。
+ * 状态迁移型幂等：重复请求在订单已回到 PAID 后服务端 409，不伪装成功。
+ */
+export function rejectSecondhandRefund(orderId: string, body: Schemas['SecondhandRefundRejectRequest'],
+                                       options?: RequestOptions): Promise<SecondhandOrder> {
+  return apiClient.post<SecondhandOrder>(TRADE_PATHS.orderRefundReject(orderId), body,
+      { skipRetry: true, ...options })
+}
+
+/** 买家撤销退款申请（POST /secondhand/orders/{id}/refund/withdraw）：回到待发货，不产生退款命令。 */
+export function withdrawSecondhandRefund(orderId: string, options?: RequestOptions): Promise<SecondhandOrder> {
+  return apiClient.post<SecondhandOrder>(TRADE_PATHS.orderRefundWithdraw(orderId), undefined,
+      { skipRetry: true, ...options })
 }
 
 export function completeSecondhandOrder(orderId: string, options?: RequestOptions): Promise<SecondhandOrder> {
@@ -493,6 +570,14 @@ export function searchErrandOrders(query: { q: string; cursor?: string; limit?: 
 export function getErrandQuote(distanceMeters: number, options?: RequestOptions): Promise<ErrandQuoteView> {
   return apiClient.get<ErrandQuoteView>(TRADE_PATHS.errandQuote, { distanceMeters } as QueryParams,
     { skipCache: true, ...options })
+}
+
+/**
+ * 本校跑腿校区事实（GET /errand/campus，M2-2）：校区 ID 由服务端按租户派生，
+ * 发单页只用于显示校区名；发单请求省略 campusId 由服务端回填。
+ */
+export function getErrandCampus(options?: RequestOptions): Promise<Schemas['ErrandCampusView']> {
+  return apiClient.get<Schemas['ErrandCampusView']>(TRADE_PATHS.errandCampus, undefined, options)
 }
 
 /**

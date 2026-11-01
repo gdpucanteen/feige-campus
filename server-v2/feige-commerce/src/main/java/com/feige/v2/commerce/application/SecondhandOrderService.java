@@ -14,6 +14,7 @@ import com.feige.v2.commerce.application.TradeApplicationService.PaymentSucceede
 import com.feige.v2.commerce.application.TradeApplicationService.PlaceSecondhandOrder;
 import com.feige.v2.commerce.application.TradeApplicationService.RefundFinalPayload;
 import com.feige.v2.commerce.application.TradeApplicationService.RefundReceipt;
+import com.feige.v2.commerce.application.TradeApplicationService.RejectRefund;
 import com.feige.v2.commerce.application.TradeApplicationService.Reprice;
 import com.feige.v2.commerce.application.TradeApplicationService.RepriceResult;
 import com.feige.v2.commerce.application.TradeApplicationService.RequestRefund;
@@ -23,6 +24,7 @@ import com.feige.v2.commerce.application.TradeApplicationService.SettlementReque
 import com.feige.v2.commerce.application.TradeApplicationService.ShipOrder;
 import com.feige.v2.commerce.application.TradeApplicationService.ShippedPayload;
 import com.feige.v2.commerce.application.TradeApplicationService.TimeoutTask;
+import com.feige.v2.commerce.application.TradeApplicationService.WithdrawRefund;
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeBreakdown;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeCalculator;
@@ -88,6 +90,8 @@ final class SecondhandOrderService {
     static final String ACTION_RECEIPT = "secondhand.confirm-receipt";
     static final String ACTION_REFUND_REQUEST = "secondhand.refund-request";
     static final String ACTION_REFUND_APPROVE = "secondhand.refund-approve";
+    static final String ACTION_REFUND_REJECT = "secondhand.refund-reject";
+    static final String ACTION_REFUND_WITHDRAW = "secondhand.refund-withdraw";
     static final String ACTION_REFUND_RECEIPT = "secondhand.refund-receipt";
     static final String ACTION_RELEASE = "secondhand.escrow-release";
     static final String ACTION_SETTLEMENT_RECEIPT = "secondhand.settlement-receipt";
@@ -357,6 +361,13 @@ final class SecondhandOrderService {
         return returned;
     }
 
+    /** 用户订单视图的费用快照（只读；历史无快照返回 empty，不按当前费率补算）。 */
+    java.util.Optional<com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot> feeSnapshot(
+            long tenantId, com.feige.v2.kernel.id.PublicId orderId) {
+        if (feeSnapshots == null) return java.util.Optional.empty();
+        return feeSnapshots.find(tenantId, orderId);
+    }
+
     // ------------------------------------------------------------------ 退款
 
     /** 退款申请整链（CAS + 审计 + 通知）一个工作单元。 */
@@ -395,6 +406,32 @@ final class SecondhandOrderService {
         return submission;
     }
 
+    /**
+     * 卖家拒绝退款申请（CAS + 审计 + 通知买家）一个工作单元。
+     *
+     * <p>拒绝后订单回到"已付款待发货"：钱从未离开担保户，因此不产生任何退款命令；
+     * 超时自动审批按付款态扫描，落库后再也看不到这条申请。买家可改金额重提或发起仲裁。
+     */
+    SecondhandOrder rejectRefundInTx(RejectRefund command, ActiveTenant actor) {
+        SecondhandOrder order = load(command.tenantId(), command.orderId());
+        Supervision supervision = supervisionFor(actor, reason(command.reason(), "卖家拒绝退款申请"), null);
+        SecondhandOrder rejected = order.rejectRefund(command.reason(), supervision, order.orderState(),
+                order.version());
+        commit(order, rejected, ACTION_REFUND_REJECT, supervision, command.traceId());
+        notify(rejected.buyerId(), rejected, "secondhand.refund.rejected");
+        return rejected;
+    }
+
+    /** 买家撤销退款申请（CAS + 审计 + 通知卖家）一个工作单元；已投出的退款命令不可撤销。 */
+    SecondhandOrder withdrawRefundInTx(WithdrawRefund command, ActiveTenant actor) {
+        SecondhandOrder order = load(command.tenantId(), command.orderId());
+        Supervision supervision = supervisionFor(actor, "买家撤销退款申请", null);
+        SecondhandOrder withdrawn = order.withdrawRefund(null, supervision, order.orderState(), order.version());
+        commit(order, withdrawn, ACTION_REFUND_WITHDRAW, supervision, command.traceId());
+        notify(withdrawn.sellerId(), withdrawn, "secondhand.refund.withdrawn");
+        return withdrawn;
+    }
+
     /** 退款回执整链（幂等占有 + CAS + 审计 + Outbox 事件 + 通知）一个工作单元。 */
     SecondhandOrder confirmRefundInTx(RefundReceipt receipt) {
         SecondhandOrder order = load(receipt.tenantId(), receipt.orderId());
@@ -419,6 +456,14 @@ final class SecondhandOrderService {
                 receipt.refundedAmount(), "退款到账回执"), channel, order.orderState(), order.version());
         commit(order, refunded, ACTION_REFUND_RECEIPT, channel, receipt.traceId());
         idempotency.complete(scopedKey, refunded.orderId(), time.now());
+        // 全额退款意味着交易不再履行：把商品从 LOCKED 放回在售并释放预占。
+        // 取消/关闭路径早已这么做；退款路径此前漏了，卖家会永久失去这件商品。
+        // 与取消/关闭同一出口，保证三态（取消/关闭/全额退款）行为一致。
+        if (refunded.orderState() == TradeOrderState.CANCELLED
+                && refunded.paymentState() == PaymentState.REFUNDED_FULL) {
+            returnReservation(order, "退款完成");
+            releaseListingToOnSale(refunded);
+        }
         publish(EventKind.SECONDHAND_REFUND_FINAL, refunded, receipt.traceId(),
                 new RefundFinalPayload(refunded.orderId(), refunded.buyerId(), refunded.paymentState().name(),
                         refunded.refundedAmount().minor()));
@@ -510,7 +555,7 @@ final class SecondhandOrderService {
         SecondhandOrder cancelled = order.cancel(order.cancelsIntoRefund() ? identifiers.nextPublicId() : null,
                 supervision, order.orderState(), order.version());
         commit(order, cancelled, ACTION_CANCEL, supervision, command.traceId());
-        reservations.release(order.listingId(), order.orderId(), "订单取消");
+        returnReservation(order, "订单取消");
         releaseListingToOnSale(cancelled);
         submitRefundOfRegisteredTicket(cancelled, command.traceId());
         return cancelled;
@@ -523,7 +568,7 @@ final class SecondhandOrderService {
                 command.approvalRef());
         SecondhandOrder closed = order.close(supervision, order.orderState(), order.version());
         commit(order, closed, ACTION_CLOSE, supervision, command.traceId());
-        reservations.release(order.listingId(), order.orderId(), "订单关闭");
+        returnReservation(order, "订单关闭");
         releaseListingToOnSale(closed);
         return closed;
     }
@@ -650,6 +695,19 @@ final class SecondhandOrderService {
         });
     }
 
+    /**
+     * 订单终止时的库存归还：未付款/未消费走 {@code release}；付款后预约已 CONSUMED，
+     * 走 {@code restoreConsumed}。两者都是状态 CAS，重复调用不会重复加库存。
+     *
+     * <p>只归还库存还不够：{@link #releaseListingToOnSale} 负责把 LOCKED 商品放回在售，
+     * 两者必须同一出口调用，否则会出现"在售但库存 0"或"库存 1 但商品不可见"的半修状态。
+     */
+    private void returnReservation(SecondhandOrder order, String reason) {
+        if (!reservations.release(order.listingId(), order.orderId(), reason)) {
+            reservations.restoreConsumed(order.listingId(), order.orderId(), reason);
+        }
+    }
+
     /** 订单取消/关闭/未付款超时：LOCKED → ON_SALE，商品重新放回在售列表。 */
     private void releaseListingToOnSale(SecondhandOrder order) {
         if (listings == null) {
@@ -682,7 +740,7 @@ final class SecondhandOrderService {
     private SecondhandOrder closeTimeout(SecondhandOrder order, Supervision system, String traceId) {
         SecondhandOrder closed = order.close(system, order.orderState(), order.version());
         commit(order, closed, ACTION_CLOSE, system, traceId);
-        reservations.release(order.listingId(), order.orderId(), "未付款超时关闭");
+        returnReservation(order, "未付款超时关闭");
         releaseListingToOnSale(closed);
         notify(closed.sellerId(), closed, "secondhand.order.closed");
         return closed;
@@ -692,7 +750,7 @@ final class SecondhandOrderService {
         SecondhandOrder cancelled = order.cancel(order.cancelsIntoRefund() ? identifiers.nextPublicId() : null,
                 system, order.orderState(), order.version());
         commit(order, cancelled, ACTION_CANCEL, system, traceId);
-        reservations.release(order.listingId(), order.orderId(), "卖家发货超时取消");
+        returnReservation(order, "卖家发货超时取消");
         releaseListingToOnSale(cancelled);
         submitRefundOfRegisteredTicket(cancelled, traceId);
         return cancelled;

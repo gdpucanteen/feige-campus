@@ -507,6 +507,13 @@ public final class JooqContentRepository implements ContentRepository {
 
     @Override
     public CursorPage<Content> list(ContentListQuery query) {
+        CursorPage<ContentRecord> page = listRecords(query);
+        return new CursorPage<>(page.items().stream().map(Content::restore).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    @Override
+    public CursorPage<ContentRecord> listRecords(ContentListQuery query) {
         List<Condition> conditions = new ArrayList<>();
         conditions.add(TENANT_ID.eq(query.tenantId()));
         // 公共信息流作用域：SQL 层直接收窄为 PUBLISHED——草稿/审核中/隐藏/归档对公共读者永不开放，
@@ -536,6 +543,11 @@ public final class JooqContentRepository implements ContentRepository {
         }
         if (publicFeed) {
             conditions.add(STATE.eq(ContentStatus.PUBLISHED.name()));
+        }
+        // 作者主页/作者中心：DELETED 是软删终态，必须在 SQL 里排除——拉回应用层再丢会让
+        // 整页都是已删除行、hasMore 还为 true，前端却把空 items 读成「没有帖子」。
+        if (query.scope() == ContentListQuery.Scope.AUTHOR_HOME) {
+            conditions.add(STATE.ne(ContentStatus.DELETED.name()));
         }
         if (query.kind() != null) {
             conditions.add(KIND.eq(query.kind().name()));
@@ -585,8 +597,7 @@ public final class JooqContentRepository implements ContentRepository {
                         : publicFeed
                                 ? encodePinnedCursor(query.tenantId(), query.scope(), record.pinned(), record.id())
                                 : encodeCursor(query.tenantId(), query.scope(), record.id()));
-        return new CursorPage<>(page.items().stream().map(Content::restore).toList(),
-                page.nextCursor(), page.hasMore());
+        return page;
     }
 
     @Override

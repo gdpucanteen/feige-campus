@@ -16,12 +16,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Optional;
 
 import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.notification.NotificationFact;
+import com.feige.v2.platform.notification.PlatformNotificationInboxService;
 import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService.NotificationView;
 import com.feige.v2.social.application.SocialCommandContext;
@@ -46,17 +49,19 @@ class V2NotificationControllerTest {
 
     private NotificationApplicationService notifications;
     private com.feige.v2.content.port.AuthorQueryPort authors;
+    private PlatformNotificationInboxService inbox;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         notifications = mock(NotificationApplicationService.class);
         authors = mock(com.feige.v2.content.port.AuthorQueryPort.class);
+        inbox = mock(PlatformNotificationInboxService.class);
         org.mockito.Mockito.when(authors.findAuthor(any()))
                 .thenReturn(java.util.Optional.empty());
         mvc = V2MessagingEndpointHarness.mvc(new V2NotificationController(notifications, authors,
                 V2MessagingEndpointHarness.profiles(),
-                org.mockito.Mockito.mock(com.feige.v2.social.application.FollowApplicationService.class)));
+                org.mockito.Mockito.mock(com.feige.v2.social.application.FollowApplicationService.class), inbox));
     }
 
     private static NotificationView visible() {
@@ -291,6 +296,68 @@ class V2NotificationControllerTest {
         // 同一 actor 只查一次（去重后批量，不做 N+1 放大）
         verify(authors).findAuthor(eq(knownActor));
         verify(authors).findAuthor(eq(unknownActor));
+    }
+
+    @Test
+    @DisplayName("GET /notifications/platform：平台通知按类目返回标题/正文/route 与未读数")
+    void listsPlatformInbox() throws Exception {
+        when(inbox.page(any(), anyLong(), eq("TRADE"), eq(false), any(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(platformFact(false)), "CURSOR_P", true));
+        when(inbox.unreadCount(any(), anyLong())).thenReturn(3L);
+
+        mvc.perform(get("/api/v2/notifications/platform")
+                        .header("Authorization", "Bearer student-token")
+                        .param("category", "TRADE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].category").value("TRADE"))
+                .andExpect(jsonPath("$.items[0].title").value("订单已发货"))
+                .andExpect(jsonPath("$.items[0].snippet").value("卖家已发货，点击查看"))
+                .andExpect(jsonPath("$.items[0].route").value("/v2/pages-trade/secondhand-order/index?tab=BUYER"))
+                .andExpect(jsonPath("$.items[0].targetType").value("SECONDHAND_ORDER"))
+                .andExpect(jsonPath("$.items[0].read").value(false))
+                .andExpect(jsonPath("$.unreadCount").value(3))
+                .andExpect(jsonPath("$.nextCursor").value("CURSOR_P"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+    }
+
+    @Test
+    @DisplayName("PUT /notifications/platform/{id}/read：置读回执；缺幂等键 400 且不打进服务")
+    void marksPlatformRead() throws Exception {
+        when(inbox.markRead(eq(V2MessagingEndpointHarness.NOTIFICATION), any(), anyLong()))
+                .thenReturn(Optional.of(platformFact(true)));
+
+        mvc.perform(put("/api/v2/notifications/platform/" + V2MessagingEndpointHarness.NOTIFICATION.value() + "/read")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", READ_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2MessagingEndpointHarness.NOTIFICATION.value()))
+                .andExpect(jsonPath("$.read").value(true));
+
+        mvc.perform(put("/api/v2/notifications/platform/" + V2MessagingEndpointHarness.NOTIFICATION.value() + "/read")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("PUT /notifications/platform/read-all：返回实际置读行数")
+    void marksAllPlatformRead() throws Exception {
+        when(inbox.markAllRead(any(), anyLong())).thenReturn(2);
+
+        mvc.perform(put("/api/v2/notifications/platform/read-all")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", READ_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.markedCount").value(2));
+    }
+
+    private static NotificationFact platformFact(boolean read) {
+        return new NotificationFact(V2MessagingEndpointHarness.NOTIFICATION,
+                V2MessagingEndpointHarness.TENANT, V2MessagingEndpointHarness.STUDENT,
+                "system:TRADE_ORDER:" + V2MessagingEndpointHarness.CONTENT.value(), "TRADE_ORDER",
+                "订单已发货", "卖家已发货，点击查看",
+                "/v2/pages-trade/secondhand-order/index?tab=BUYER", false,
+                "SECONDHAND_ORDER", V2MessagingEndpointHarness.CONTENT, "evt-trade-1",
+                read ? V2MessagingEndpointHarness.T1 : null, V2MessagingEndpointHarness.T0);
     }
 
     private static NotificationView reaction(PublicId targetId, PublicId actorId, boolean read) {

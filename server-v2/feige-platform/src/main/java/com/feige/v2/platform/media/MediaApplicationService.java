@@ -605,6 +605,25 @@ public final class MediaApplicationService {
     }
 
     /**
+     * 履约证据读取链：调用方必须先完成「订单参与方」授权（{@code ErrandEvidenceService.visibleEvidence}），
+     * 本方法只复核媒体租户/生命周期，不再做读者归属判定——证据不是内容关联媒体，上传者之外的另一方
+     * 也需要看到同一张图。绝不能把它当普通下载链接暴露给任意调用方。
+     */
+    public BlobStorageGateway.SignedUrl issueEvidenceReadUrl(long tenantId, PublicId mediaId) {
+        MediaObject object = require(mediaId);
+        if (object.tenantId() != tenantId) {
+            throw ErrorCode.TENANT_MISMATCH.of("证据媒体不属于当前租户: " + mediaId);
+        }
+        if (object.deleted()) {
+            throw ErrorCode.CONTENT_DELETED.of("证据媒体已进入回收流程: " + mediaId);
+        }
+        if (object.quarantine() || !MediaObject.APPROVED.equals(object.moderationState())) {
+            throw ErrorCode.CONTENT_REVIEW_REQUIRED.of("证据媒体尚未通过审核，不可分发: " + mediaId);
+        }
+        return storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object));
+    }
+
+    /**
      * 管理端素材预览：租户内 APPROVED、未隔离、未删除的媒体，管理角色可换短时效签名地址。
      * 学生端属主/内容可见性语义（{@link #issueDownloadUrl}）保持不变——本方法只服务管理工具
      * （低代码编辑器素材预览等），且对象仍须已过审。

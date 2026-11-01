@@ -42,6 +42,10 @@
         </view>
       </scroll-view>
 
+      <text v-if="platformLoadError" class="v2-notify__platform-error feige-press" @tap="load">
+        {{ platformLoadError }} {{ t('mini.tpl.tap-to-retry') }}
+      </text>
+
       <view v-if="state === 'empty'" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-notify__empty-glyph" /></view>
         <text class="feige-empty__title">{{ unreadOnly ? t('mini.tpl.no-unread-notifications-switch-back-to-see-all') : t('mini.tpl.no-notifications-yet') }}</text>
@@ -101,7 +105,7 @@
 
       <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
-      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
+      <view v-else-if="anyHasMore" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
       <view v-else-if="state === 'success'" class="feige-more feige-more--end">{{ t('mini.notificationsPanel.noMore') }}</view>
     </view>
   </view>
@@ -130,8 +134,11 @@ import { mapWithConcurrency } from '../../shared/concurrency'
 import {
   getMediaDownloadUrl,
   listNotifications,
+  listPlatformNotifications,
   markAllNotificationsRead,
+  markAllPlatformNotificationsRead,
   markNotificationRead,
+  markPlatformNotificationRead,
   setFollow,
   type Notification,
 } from '../../services/api/content'
@@ -170,6 +177,33 @@ const markingIds = new Set<string>()
 const markingAll = ref(false)
 const serverUnreadCount = ref<number | null>(null)
 
+/**
+ * 收件箱有两个事实源：
+ *  - 社交通知：GET /notifications，按动作做策略脱敏/渲染；
+ *  - 平台通知：GET /notifications/platform，交易/跑腿/审核/运营，标题/正文/route 已落库。
+ * 它们只在展示层合并；已读写回各自端点，绝不把平台 id 打到社交通知接口上。
+ */
+const platformItems = ref<Notification[]>([])
+const platformNextCursor = ref<string | null>(null)
+const platformHasMore = ref(false)
+const platformLoadError = ref('')
+const platformIds = computed(() => new Set(platformItems.value.map((item) => item.id)))
+
+const PLATFORM_CATEGORIES = new Set(['TRADE', 'SYSTEM', 'VERIFICATION', 'REMINDER'])
+
+/** 当前类目需要请求社交通知源吗？TRADE/VERIFICATION/REMINDER 只有平台事实。 */
+function socialCategory(): string | null {
+  if (activeCategory.value === '') return ''
+  return activeCategory.value === 'TRADE' || activeCategory.value === 'VERIFICATION'
+    || activeCategory.value === 'REMINDER' ? null : activeCategory.value
+}
+
+/** 当前类目需要请求平台通知源吗？社交专属类目不需要。 */
+function platformCategory(): string | null {
+  if (activeCategory.value === '') return ''
+  return PLATFORM_CATEGORIES.has(activeCategory.value) ? activeCategory.value : null
+}
+
 // M7：列表代际守卫。switchCategory / toggleUnreadOnly 触发 load() 时自增，
 // 使在途的 loadMore() 旧响应不得再 append 进新类目的列表（否则旧类目尾页会污染新类目）。
 let listGeneration = 0
@@ -182,23 +216,27 @@ const categoryChips = computed(() => ([
   ...Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label })),
 ]))
 
-function switchCategory(value: string): void {
-  if (activeCategory.value === value) return
+function switchCategory(value: string): Promise<void> {
+  if (activeCategory.value === value) return Promise.resolve()
   activeCategory.value = value
-  void load()
+  return load()
 }
 
 const unreadCount = computed(() => {
   if (serverUnreadCount.value !== null) return serverUnreadCount.value
-  return items.value.reduce((sum, item) => (item.read ? sum : sum + 1), 0)
+  return sortedItems.value.reduce((sum, item) => (item.read ? sum : sum + 1), 0)
 })
+
+/** 分页按钮同时看两个来源，平台通知还有下一页时不能被社交流的 hasMore 挡住。 */
+const anyHasMore = computed(() => hasMore.value || platformHasMore.value)
 
 function categoryLabel(category: Notification['category']): string {
   return CATEGORY_LABELS[category] ?? category
 }
 
-/** Threads 活动页口径：信任服务端下发的时间倒序，前端不再重排（避免分页拼接时顺序抖动）。 */
-const sortedItems = computed(() => items.value)
+/** 两个来源在展示层合并，按 createdAt 倒序；服务端各自已倒序，这里只做归并。 */
+const sortedItems = computed(() => [...items.value, ...platformItems.value]
+  .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)))
 
 /** 头像堆叠：actors 取服务端补的展示别名（最多 3 个入叠）；无操作者的系统通知显示铃铛。 */
 const STACK_AVATARS = 3
@@ -231,8 +269,18 @@ function avatarColorOf(actorId: string): string {
 function listQuery(): { limit: number; unreadOnly?: boolean; category?: string } {
   const query: { limit: number; unreadOnly?: boolean; category?: string } = { limit: PAGE_SIZE }
   if (unreadOnly.value) query.unreadOnly = true
-  // 类目筛选 chips：'' = 全部，不传参数
-  if (activeCategory.value) query.category = activeCategory.value
+  const category = socialCategory()
+  // 类目筛选 chips：'' = 全部，不传参数；TRADE 等平台类目不进社交流
+  if (category) query.category = category
+  return query
+}
+
+function platformQuery(cursor?: string): { limit: number; unreadOnly?: boolean; category?: string; cursor?: string } {
+  const query: { limit: number; unreadOnly?: boolean; category?: string; cursor?: string } = { limit: PAGE_SIZE }
+  if (unreadOnly.value) query.unreadOnly = true
+  const category = platformCategory()
+  if (category) query.category = category
+  if (cursor) query.cursor = cursor
   return query
 }
 
@@ -244,14 +292,36 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     errorText.value = ''
   }
   moreError.value = ''
+  platformLoadError.value = ''
+  const social = socialCategory()
+  const platform = platformCategory()
   try {
-    const page = await listNotifications(listQuery())
+    const [socialResult, platformResult] = await Promise.allSettled([
+      social === null ? Promise.resolve(null) : listNotifications(listQuery()),
+      platform === null ? Promise.resolve(null) : listPlatformNotifications(platformQuery()),
+    ])
     if (generation !== listGeneration) return
-    items.value = page.items
-    nextCursor.value = page.nextCursor
-    hasMore.value = page.hasMore && page.nextCursor !== null
-    if (typeof page.unreadCount === 'number' && page.unreadCount >= 0) serverUnreadCount.value = page.unreadCount
-    state.value = items.value.length > 0 ? 'success' : 'empty'
+    // 社交流是主列表：失败必须让用户看到重试；平台流失败只降级平台部分，不拖垮社交列表。
+    if (socialResult.status === 'rejected') throw socialResult.reason
+    if (social === null && platformResult.status === 'rejected') throw platformResult.reason
+    if (platformResult.status === 'rejected') {
+      platformLoadError.value = errorTextOf(platformResult.reason, t('mini.tpl.failed-to-load-notifications'))
+    }
+    const page = socialResult.status === 'fulfilled' ? socialResult.value : null
+    const platformPage = platformResult.status === 'fulfilled' ? platformResult.value : null
+    items.value = page?.items ?? []
+    nextCursor.value = page?.nextCursor ?? null
+    hasMore.value = Boolean(page?.hasMore && page.nextCursor !== null)
+    platformItems.value = platformPage?.items ?? []
+    platformNextCursor.value = platformPage?.nextCursor ?? null
+    platformHasMore.value = Boolean(platformPage?.hasMore && platformPage.nextCursor !== null)
+    const socialCount = typeof page?.unreadCount === 'number' ? page.unreadCount : null
+    const platformCount = typeof platformPage?.unreadCount === 'number' ? platformPage.unreadCount : null
+    // 社交流活跃但服务端没给总数时，不能拿平台流的 0 冒充总数：本地统计两项合并结果。
+    serverUnreadCount.value = social === null
+      ? platformCount
+      : (socialCount === null ? null : socialCount + (platformCount ?? 0))
+    state.value = sortedItems.value.length > 0 ? 'success' : 'empty'
     void resolveThumbs(items.value)
   } catch (cause) {
     if (generation !== listGeneration) return
@@ -265,18 +335,29 @@ async function load(options?: { silent?: boolean }): Promise<void> {
 }
 
 async function loadMore(): Promise<void> {
-  if (!nextCursor.value || loadingMore.value || state.value !== 'success') return
+  if (loadingMore.value || state.value !== 'success') return
+  const hasSocial = nextCursor.value !== null
+  const hasPlatform = platformNextCursor.value !== null
+  if (!hasSocial && !hasPlatform) return
   const generation = listGeneration
   loadingMore.value = true
   moreError.value = ''
   try {
-    const page = await listNotifications({ ...listQuery(), cursor: nextCursor.value })
-    if (generation !== listGeneration) return
-    items.value = [...items.value, ...page.items]
-    nextCursor.value = page.nextCursor
-    hasMore.value = page.hasMore && page.nextCursor !== null
-    if (typeof page.unreadCount === 'number' && page.unreadCount >= 0) serverUnreadCount.value = page.unreadCount
-    void resolveThumbs(page.items)
+    if (hasSocial) {
+      const page = await listNotifications({ ...listQuery(), cursor: nextCursor.value as string })
+      if (generation !== listGeneration) return
+      items.value = [...items.value, ...page.items]
+      nextCursor.value = page.nextCursor
+      hasMore.value = page.hasMore && page.nextCursor !== null
+      void resolveThumbs(page.items)
+    }
+    if (hasPlatform) {
+      const page = await listPlatformNotifications(platformQuery(platformNextCursor.value as string))
+      if (generation !== listGeneration) return
+      platformItems.value = [...platformItems.value, ...page.items]
+      platformNextCursor.value = page.nextCursor
+      platformHasMore.value = page.hasMore && page.nextCursor !== null
+    }
   } catch (cause) {
     moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
@@ -287,9 +368,13 @@ async function loadMore(): Promise<void> {
 async function markRead(item: Notification): Promise<void> {
   if (item.read || markingIds.has(item.id)) return
   markingIds.add(item.id)
+  const platform = platformIds.value.has(item.id)
   try {
-    const updated = await markNotificationRead(item.id)
-    const target = items.value.find((candidate) => candidate.id === item.id)
+    const updated = platform
+      ? await markPlatformNotificationRead(item.id)
+      : await markNotificationRead(item.id)
+    const list = platform ? platformItems.value : items.value
+    const target = list.find((candidate) => candidate.id === item.id)
     if (target) target.read = updated.read ?? true
     if (serverUnreadCount.value !== null) serverUnreadCount.value = Math.max(0, serverUnreadCount.value - 1)
   } catch {
@@ -381,9 +466,9 @@ function openNotification(item: Notification): void {
   if (route) navigateSafely(route)
 }
 
-function toggleUnreadOnly(): void {
+function toggleUnreadOnly(): Promise<void> {
   unreadOnly.value = !unreadOnly.value
-  void load()
+  return load()
 }
 
 // ---------- Threads 活动行三件套：灰色摘要 / 首图缩略 / 行内关注 ----------
@@ -446,13 +531,18 @@ async function markAll(): Promise<void> {
   if (markingAll.value) return
   markingAll.value = true
   try {
-    const receipt = await markAllNotificationsRead()
+    const calls: Array<Promise<{ markedCount: number }>> = []
+    if (socialCategory() !== null) calls.push(markAllNotificationsRead())
+    if (platformCategory() !== null) calls.push(markAllPlatformNotificationsRead())
+    const receipts = await Promise.all(calls)
+    const marked = receipts.reduce((sum, receipt) => sum + receipt.markedCount, 0)
     if (serverUnreadCount.value !== null) {
-      serverUnreadCount.value = Math.max(0, serverUnreadCount.value - receipt.markedCount)
+      serverUnreadCount.value = Math.max(0, serverUnreadCount.value - marked)
     }
     items.value = items.value.map((item) => ({ ...item, read: true }))
+    platformItems.value = platformItems.value.map((item) => ({ ...item, read: true }))
     if (unreadOnly.value) await load()
-    Taro.showToast({ title: t('mini.tpl.p1-marked-read', { p1: (receipt.markedCount) }), icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.p1-marked-read', { p1: marked }), icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-mark-all-read')), icon: 'none' })
   } finally {
@@ -464,10 +554,12 @@ defineExpose({
   state,
   errorText,
   items,
+  platformItems,
   unreadOnly,
   unreadCount,
   serverUnreadCount,
   hasMore,
+  platformHasMore,
   loadingMore,
   moreError,
   markingAll,
@@ -511,6 +603,7 @@ onMounted(() => {
   /* Threads /activity 筛选胶囊（2026-10-08 实测 390px 视口）：高 34px、左右内边距 16px、
      圆角 20px、激活反色；9 个业务类目比 Threads 6 个多，字号收到 28rpx 保横滚可读 */
   &__chips { flex: none; width: 100%; white-space: nowrap; }
+  &__platform-error { display: block; padding: 8rpx 0 16rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__chip-row { display: inline-flex; gap: 16rpx; padding: 4rpx 4rpx 12rpx; }
   &__chip {
     display: flex; align-items: center;

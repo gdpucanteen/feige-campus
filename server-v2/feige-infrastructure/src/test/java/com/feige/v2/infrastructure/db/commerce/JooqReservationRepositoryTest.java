@@ -126,6 +126,27 @@ class JooqReservationRepositoryTest {
     }
 
     @Test
+    @DisplayName("restoreConsumed：CONSUMED→RELEASED 条件更新即 CAS，0 行不重复退库存；1 行退回数量")
+    void restoreConsumedIsCasGuarded() {
+        PublicId listingId = PublicId.random();
+        PublicId orderId = PublicId.random();
+        db.enqueueUpdateCount(0);
+        assertThat(repository.restoreConsumed(listingId, orderId, "退款完成")).isFalse();
+        assertThat(db.statementCount()).as("付款后预约已消费：重复退款不得重复加库存").isEqualTo(1);
+
+        db.enqueueUpdateCount(1);
+        db.enqueueRows(new Field<?>[] {field(name("quantity"), Integer.class)}, new Object[] {2});
+        assertThat(repository.restoreConsumed(listingId, orderId, "退款完成")).isTrue();
+
+        assertThat(db.executed().get(1).sql()).contains("`released_at`").contains("`release_reason`");
+        assertThat(db.executed().get(1).wherePart()).contains("`listing_id` = ?").contains("`order_id` = ?")
+                .contains("`state` = ?");
+        assertThat(Arrays.asList(db.executed().get(1).bindings())).contains("CONSUMED", "RELEASED");
+        assertThat(db.executed().get(3).normalised()).startsWith("update `secondhand_listing_stock`");
+        assertThat(Arrays.asList(db.executed().get(3).bindings())).contains(2);
+    }
+
+    @Test
     @DisplayName("consume：只有 ACTIVE 预约可转实占，重复消费 0 行返回 false（订单必须走退款）")
     void consumeOnlyFromActive() {
         PublicId listingId = PublicId.random();

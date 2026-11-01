@@ -201,9 +201,13 @@ public class PaymentApplicationService {
         }
     }
 
-    /** 担保型业务（资金进平台担保池）才做重复受理闸：钱包充值的多笔并存另有渠道侧语义。 */
-    private static boolean isEscrowBiz(String bizType) {
-        return PaymentBizType.SECONDHAND.name().equals(bizType) || PaymentBizType.ERRAND.name().equals(bizType);
+    /**
+     * 单业务对象只允许一张在途支付单的业务：二手/跑腿（资金进担保池）与活动票款（V132）。
+     * 钱包充值的多笔并存另有渠道侧语义，不在此列。
+     */
+    private static boolean hasExclusivePayment(String bizType) {
+        return PaymentBizType.SECONDHAND.name().equals(bizType) || PaymentBizType.ERRAND.name().equals(bizType)
+                || PaymentBizType.ACTIVITY.name().equals(bizType);
     }
 
     public CreatePaymentResult createPayment(CreatePaymentCommand command) {
@@ -248,10 +252,11 @@ public class PaymentApplicationService {
 
         // 同一业务订单的重复支付受理闸（fullaudit-20261006 D-FA-012）：SECONDHAND/ERRAND 的
         // 资金进平台担保池，此前两张支付单可以并存——双双被支付后第二笔 capture 静默滞留担保池
-        // （消费侧丢弃、对账按单笔自洽），放款/退款也只按第一笔走。担保型业务同一 bizId 名下
-        // 存在未终结支付单即拒绝新受理；旧单终态（CLOSED/FAILED）不拦，废弃 CREATED 由过期
-        // 关单任务收掉。钱包充值不在此闸内（多笔并存是渠道侧语义，错收由渠道退款处理）。
-        if (isEscrowBiz(command.bizType()) && command.bizId() != null) {
+        // （消费侧丢弃、对账按单笔自洽），放款/退款也只按第一笔走。V132 起活动票款（ACTIVITY）
+        // 同理：一张锁座报名被两笔支付喂饱时，第二笔只能靠退款兜底。存在未终结支付单即拒绝新受理；
+        // 旧单终态（CLOSED/FAILED）不拦，废弃 CREATED 由过期关单任务收掉。
+        // 钱包充值不在此闸内（多笔并存是渠道侧语义，错收由渠道退款处理）。
+        if (hasExclusivePayment(command.bizType()) && command.bizId() != null) {
             List<PaymentOrder> live = orders.findLiveByBiz(command.tenantId(), command.bizType(), command.bizId());
             if (!live.isEmpty()) {
                 // 与退款短缺路径同一纪律：拒绝受理必须放弃幂等占有，否则这把键永远

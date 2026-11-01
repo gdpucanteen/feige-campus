@@ -64,8 +64,15 @@
           <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="620" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="700" fixed="right">
             <template #default="{ row }">
+              <!-- 订单详情（M2）：五轴状态 + 费用快照 + trade_order_move 时间线；跑腿详情暂未建模 -->
+              <el-button
+                size="small"
+                plain
+                :disabled="list.busy.value || asRow(row).bizType !== 'SECONDHAND'"
+                @click="openDetail(asRow(row))"
+              >{{ t('admin.v2.orders.viewDetail') }}</el-button>
               <!-- 沟通记录（IM 打磨 2026-10-24）：二手买卖家的私信会话（查看即审计，理由必填）。
                    跑腿行没有买卖家对（沟通走手机号留痕），按住按钮不装样子。 -->
               <el-button
@@ -122,6 +129,61 @@
       <el-empty v-if="excel.records.value.length === 0" :description="t('admin.v2.exportDrawer.empty')" :image-size="60" />
     </el-drawer>
 
+    <!-- 订单工作台详情（M2）：五轴 + 金额/费用快照 + 迁移时间线（trade_order_move） -->
+    <el-drawer v-model="detailVisible" :title="t('admin.v2.orders.detailTitle')" size="720px">
+      <p v-if="detailLoading" class="v2-orders__note">{{ t('admin.v2.common.loading') }}</p>
+      <p v-else-if="detailError" class="v2-orders__phase--error">{{ detailError }}</p>
+      <template v-else-if="detail">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item :label="t('admin.v2.orders.colOrderId')">{{ detail.id }}</el-descriptions-item>
+          <el-descriptions-item label="orderNo">{{ detail.orderNo }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.colBiz')">{{ detail.listingTitle || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colState')">
+            {{ detail.orderState }} / {{ detail.paymentState }} / {{ detail.shippingState }} /
+            {{ detail.escrowState }} / {{ detail.settlementState }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.colAmount')">
+            {{ formatMoneyMinor(detail.priceMinor, detail.currency) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.colRefunded')">
+            {{ formatMoneyMinor(detail.refundedMinor, detail.currency) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="buyer">{{ detail.buyerId }}</el-descriptions-item>
+          <el-descriptions-item label="seller">{{ detail.sellerId }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colCreatedAt')">{{ formatRfc3339(detail.createdAt) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.detailVersion')">{{ detail.version }}</el-descriptions-item>
+        </el-descriptions>
+
+        <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailFee') }}</h4>
+        <el-descriptions v-if="detail.fee" :column="2" border size="small">
+          <el-descriptions-item :label="t('admin.v2.orders.detailItemAmount')">{{ formatMoneyMinor(detail.fee.itemAmountMinor, detail.fee.currency) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.detailBuyerFee')">{{ formatMoneyMinor(detail.fee.buyerServiceFeeMinor, detail.fee.currency) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.detailSellerCommission')">{{ formatMoneyMinor(detail.fee.sellerCommissionMinor, detail.fee.currency) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.detailSellerNet')">{{ formatMoneyMinor(detail.fee.sellerNetMinor, detail.fee.currency) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.detailPlatformRevenue')">{{ formatMoneyMinor(detail.fee.platformRevenueMinor, detail.fee.currency) }}</el-descriptions-item>
+        </el-descriptions>
+        <p v-else class="v2-orders__note">{{ t('admin.v2.orders.detailNoFee') }}</p>
+
+        <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailTimeline') }}</h4>
+        <el-table :data="detail.timeline" size="small" class="v2-orders__timeline">
+          <el-table-column prop="action" label="action" min-width="170" />
+          <el-table-column :label="t('admin.v2.orders.detailStates')" min-width="230">
+            <template #default="{ row }">
+              {{ row.orderStateFrom }} → {{ row.orderStateTo }} ·
+              {{ row.paymentStateFrom }} → {{ row.paymentStateTo }}
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.orders.detailOperator')" width="130">
+            <template #default="{ row }">{{ row.operatorRole }} · {{ shortId(row.operatorId) }}</template>
+          </el-table-column>
+          <el-table-column prop="reason" :label="t('admin.v2.orders.detailReason')" min-width="180" />
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" width="150">
+            <template #default="{ row }">{{ formatRfc3339(row.movedAt) }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
+
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
       <p class="v2-orders__dialog-fact">
         {{ t('admin.v2.orders.dialogOrder') }} {{ activeRow?.orderId }} · {{ bizTypeText(activeRow?.bizType ?? '') }} ·
@@ -136,7 +198,16 @@
       />
       <el-form>
         <el-form-item :label="t('admin.v2.orders.labelApprovalId')">
-          <el-input v-model="approvalId" :placeholder="t('admin.v2.orders.approvalPlaceholder')" />
+          <el-select v-model="approvalId" filterable clearable allow-create default-first-option
+                     :loading="approvalLoading" class="v2-orders__approval-select"
+                     :placeholder="t('admin.v2.orders.approvalPlaceholder')">
+            <el-option v-for="option in approvalOptions" :key="option.id" :value="option.id"
+                       :label="approvalOptionLabel(option)" />
+          </el-select>
+          <p class="v2-orders__approval-hint">
+            {{ t('admin.v2.orders.approvalHint') }}
+            <a class="v2-orders__approval-link" href="/v2/approvals">{{ t('admin.v2.orders.approvalCreate') }}</a>
+          </p>
         </el-form-item>
         <el-form-item :label="t('admin.v2.orders.labelReason')">
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.orders.reasonPlaceholder')" />
@@ -241,7 +312,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { actOnOrder, listAdminOrders, listOrderConversation, fileErrandRiskAppeal, type AdminOrderConversationView } from '../../api/admin'
+import { actOnOrder, getAdminOrderDetail, listAdminOrders, listApprovals, listOrderConversation, fileErrandRiskAppeal, type AdminOrderConversationView, type AdminApproval, type AdminApprovalCreateRequest } from '../../api/admin'
 import { capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
 import {
   ORDER_BIZ_TYPE_DOMAIN,
@@ -326,6 +397,27 @@ const exportDrawerVisible = ref(false)
 function openExportDrawer(): void {
   exportDrawerVisible.value = true
   void excel.refreshRecords()
+}
+
+// 订单工作台详情（M2）：二手订单才有五轴详情端点；加载失败如实显示，不摆空表冒充"无记录"。
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detailError = ref('')
+const detail = ref<Schemas['AdminOrderDetail'] | null>(null)
+
+async function openDetail(row: OrderRow): Promise<void> {
+  if (row.bizType !== 'SECONDHAND') return
+  detailVisible.value = true
+  detail.value = null
+  detailError.value = ''
+  detailLoading.value = true
+  try {
+    detail.value = await getAdminOrderDetail(row.orderId)
+  } catch (cause) {
+    detailError.value = describeActionFailure(cause)
+  } finally {
+    detailLoading.value = false
+  }
 }
 
 /**
@@ -419,6 +511,55 @@ const caseId = ref('')
 /** 裁决结论：契约 ruling（仅 RULE_ARBITRATION 必填）。 */
 const ruling = ref<ArbitrationRuling | ''>('')
 
+/**
+ * 审批单候选（V129）：对话框按"本单 + 当前动作 + APPROVED"从审批中心拉取，
+ * 下拉里只出现服务端确认可用的单；金额在 prepare() 里与本次提交的金额做最后一次对账。
+ * allow-create 保留"手工粘贴审批单 ID"的通道（例如审批刚生成、列表还没刷新）。
+ */
+const approvalOptions = ref<AdminApproval[]>([])
+const approvalLoading = ref(false)
+/** 请求代次：快速关单再开另一单时，慢回的第一单候选不能覆盖第二单。 */
+let approvalOptionsGeneration = 0
+
+/** 订单动作 → 审批动作码（与 AdminAuditService.SensitiveAction 的订单族逐字对齐）。 */
+const APPROVAL_ACTION_OF: Record<OrderAction, AdminApprovalCreateRequest['action']> = {
+  FORCE_REFUND: 'FORCE_REFUND',
+  FORCE_RELEASE_ESCROW: 'ESCROW_RELEASE',
+  FORCE_COMPLETE: 'ORDER_FORCE_COMPLETE',
+  FORCE_CANCEL: 'ORDER_FORCE_CANCEL',
+  CLOSE: 'ORDER_CLOSE',
+  RULE_ARBITRATION: 'ARBITRATION_RULE',
+  EXECUTE_ARBITRATION: 'ARBITRATION_EXECUTE',
+}
+
+function approvalOptionLabel(option: AdminApproval): string {
+  const amount = option.amountMinor === undefined
+    ? t('admin.v2.orders.approvalNoAmount')
+    : formatMoneyMinor(option.amountMinor, option.currency ?? 'CNY')
+  return `${option.id.slice(0, 8)} · ${amount} · ${option.requestedBy.slice(0, 8)}`
+}
+
+async function loadApprovalOptions(row: OrderRow, action: OrderAction): Promise<void> {
+  const generation = ++approvalOptionsGeneration
+  approvalLoading.value = true
+  approvalOptions.value = []
+  try {
+    const page = await listApprovals({
+      state: 'APPROVED',
+      action: APPROVAL_ACTION_OF[action],
+      targetId: row.orderId,
+      limit: 100,
+    })
+    if (generation !== approvalOptionsGeneration) return
+    approvalOptions.value = page.items
+  } catch {
+    // 候选列表只是便利：拉不到时保留手工粘贴通道，服务端仍会逐格校验；不把页面变成错误态。
+    if (generation === approvalOptionsGeneration) approvalOptions.value = []
+  } finally {
+    if (generation === approvalOptionsGeneration) approvalLoading.value = false
+  }
+}
+
 function isArbitrationAction(action: OrderAction | null): boolean {
   return action !== null && ARBITRATION_ACTIONS.includes(action)
 }
@@ -448,7 +589,9 @@ function openAction(row: OrderRow, action: OrderAction): void {
   amountMinor.value = String(row.amountMinor)
   caseId.value = ''
   ruling.value = ''
+  approvalOptions.value = []
   dialogVisible.value = true
+  void loadApprovalOptions(row, action)
 }
 
 /**
@@ -514,6 +657,25 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
         if (!amount.ok) return { ok: false as const, warning: amount.warning }
         body.amountMinor = amount.minor
         body.currency = row.currency
+      }
+    }
+  }
+  // 审批单金额与本次提交金额的本地对账：服务端执行时还会再比一次（ADMIN_ACTION_REQUIRES_APPROVAL），
+  // 这里先挡是为了不让管理员点完才收到 409。allow-create 手填的 ID 不在候选里，交给服务端判。
+  const selected = approvalOptions.value.find((item) => item.id === approval)
+  if (selected) {
+    const expectedAmount = body.amountMinor ?? null
+    if ((selected.amountMinor ?? null) !== expectedAmount) {
+      return {
+        ok: false as const,
+        warning: t('admin.v2.orders.approvalAmountMismatch', {
+          approval: selected.amountMinor === undefined
+            ? t('admin.v2.orders.approvalNoAmount')
+            : formatMoneyMinor(selected.amountMinor, selected.currency ?? 'CNY'),
+          expected: expectedAmount === null
+            ? t('admin.v2.orders.approvalNoAmount')
+            : formatMoneyMinor(expectedAmount, body.currency ?? row.currency),
+        }),
       }
     }
   }
@@ -673,6 +835,11 @@ defineExpose({
   receiptText,
   onExportCsv,
   csvCell,
+  detailVisible,
+  detailLoading,
+  detailError,
+  detail,
+  openDetail,
   conversationVisible,
   conversationRow,
   conversationReason,
@@ -746,6 +913,19 @@ onMounted(() => {
 }
 .v2-orders__alert {
   margin-bottom: 12px;
+}
+/* V129 审批单候选：审批下拉占满一行，提示与"去审批中心"链接贴在下方 */
+.v2-orders__approval-select {
+  width: 100%;
+}
+.v2-orders__approval-hint {
+  margin: 4px 0 0;
+  color: #a8abb2;
+  font-size: 12px;
+}
+.v2-orders__approval-link {
+  color: var(--el-color-primary);
+  text-decoration: none;
 }
 /* 沟通记录对话框（IM 打磨 2026-10-24）：理由闸 + 聊天流（按发送方标注买家/卖家） */
 .v2-orders__conv-gate {

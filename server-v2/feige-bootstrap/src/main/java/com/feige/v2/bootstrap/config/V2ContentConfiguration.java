@@ -89,6 +89,16 @@ public class V2ContentConfiguration {
         return new JooqCommentThreadQueryAdapter(dsl, cipher);
     }
 
+    /**
+     * 匿名 persona 存取（V138）：content 行 anon_alias/anon_avatar_key 读写 + 存量行读侧按
+     * pseudonymId 确定性派生兜底（D10）。kernel 生成器是纯静态函数（构造器私有、无状态），
+     * 适配器不需要生成器实例，只依赖 jOOQ；派生密钥走 {@code contentApplicationService} 装配。
+     */
+    @Bean
+    com.feige.v2.content.port.AnonymousPersonaPort anonymousPersonaPort(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqAnonymousPersonaAdapter(dsl);
+    }
+
     /** 写命令幂等事实（content_idempotent_command）：保留期与身份侧幂等日志共用同一配置键。 */
     @Bean
     IdempotentCommandRepository idempotentCommandRepository(DSLContext dsl, AesGcmCipher cipher,
@@ -221,7 +231,10 @@ public class V2ContentConfiguration {
                             com.feige.v2.platform.operation.ForumSettingRegistry.FEED_RECOMMEND_MODE)),
                     // 发帖总开关（2026-10-28 backlog）：0=关闭发帖，publish/repost 在落库前如实拒绝。
                     com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_POSTING_ENABLED));
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_POSTING_ENABLED),
+                    // 匿名发布开关（V138）：0=拒绝匿名发帖/匿名评论，写路径落库前如实拒绝；默认 1 行为不变。
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_ANONYMOUS_POSTING_ENABLED));
         };
     }
 
@@ -264,12 +277,17 @@ public class V2ContentConfiguration {
             org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ContentSecurityScanPort> securityScan,
             org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.SensitiveWordPort> sensitiveWords,
             org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ReviewQueueAlertPort> reviewAlerts,
-            com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
+            com.feige.v2.kernel.growth.GrowthEventPort growthEventPort,
+            com.feige.v2.content.port.AnonymousPersonaPort anonymousPersonaPort,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.security.anon.persona-secret:}") String personaSecret) {
         ContentApplicationService contents = services.contents();
         contents.setTopicQueryPort(topicQueryPort);
         contents.setPollVoteRepository(pollVoteRepository);
         contents.setPartyRepository(partyRepository);
         contents.setGrowthEventPort(growthEventPort);
+        contents.setAnonymousPersonaPort(anonymousPersonaPort);
+        wireAnonymousPersonaSecret(contents, personaSecret);
         // 机审端口缺席（切片装配/显式排除）= 未接入，按"未配置"降级，不阻断上下文启动。
         com.feige.v2.content.port.ContentSecurityScanPort scan = securityScan.getIfAvailable();
         if (scan != null) {
@@ -286,6 +304,31 @@ public class V2ContentConfiguration {
             contents.setReviewQueueAlertPort(alerts);
         }
         return contents;
+    }
+
+    /**
+     * 匿名 persona 派生密钥装配（V138，fail-closed）：
+     * <ul>
+     *   <li>未配置（空）→ 注入空字节供给器：匿名发布在写路径显式 CAPABILITY_NOT_CONFIGURED 拒绝，
+     *       非匿名发布不受影响——按「未配置的外部能力显式降级或拒绝」，绝不静默发出无 persona 的匿名帖；</li>
+     *   <li>已配置但弱于 32 字节 → 启动即失败（与 {@code V2Secrets} 同口径）：弱密钥要等到
+     *       第一个匿名帖才炸，等于把故障挪出发布窗口。</li>
+     * </ul>
+     * 密钥只进内存供给器，不打日志、不进 toString。
+     */
+    private static void wireAnonymousPersonaSecret(ContentApplicationService contents, String personaSecret) {
+        if (personaSecret == null || personaSecret.isBlank()) {
+            log.warn("feige.v2.security.anon.persona-secret 未配置：匿名发布将一律显式拒绝（fail-closed），"
+                    + "非匿名发布不受影响。启用匿名发帖请注入 ANON_PERSONA_SECRET（≥32 字节）。");
+            contents.setAnonymousPersonaSecretSupplier(() -> new byte[0]);
+            return;
+        }
+        byte[] key = personaSecret.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (key.length < 32) {
+            throw new IllegalStateException("V2 启动配置不合规：feige.v2.security.anon.persona-secret "
+                    + "至少 32 字节，实际 " + key.length);
+        }
+        contents.setAnonymousPersonaSecretSupplier(() -> key);
     }
 
     /**
@@ -378,12 +421,14 @@ public class V2ContentConfiguration {
             com.feige.v2.content.port.BlockVisibilityPort blockVisibility,
             com.feige.v2.content.port.TopicQueryPort topicQueryPort,
             com.feige.v2.content.port.PollVoteRepository pollVoteRepository,
-            com.feige.v2.content.port.PartyRepository partyRepository) {
+            com.feige.v2.content.port.PartyRepository partyRepository,
+            com.feige.v2.content.port.AnonymousPersonaPort anonymousPersonaPort) {
         ContentOutletService outlets = services.outlets();
         outlets.setBlockVisibilityPort(blockVisibility);
         outlets.setTopicQueryPort(topicQueryPort);
         outlets.setPollVoteRepository(pollVoteRepository);
         outlets.setPartyRepository(partyRepository);
+        outlets.setAnonymousPersonaPort(anonymousPersonaPort);
         return outlets;
     }
 

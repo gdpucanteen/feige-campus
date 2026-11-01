@@ -60,6 +60,8 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     private static final Field<byte[]> CONTENT_ID = field(name("notification", "content_id"), byte[].class);
     private static final Field<byte[]> EXPOSED_ACTOR_ID =
             field(name("notification", "exposed_actor_id"), byte[].class);
+    /** 匿名操作者展示昵称（D9，V139）：仅评论匿名链落值，渲染时替代「同学 xxxxxxxx」。 */
+    private static final Field<String> ACTOR_ALIAS = field(name("notification", "actor_alias"), String.class);
     private static final Field<String> TARGET_TYPE = field(name("notification", "target_type"), String.class);
     private static final Field<byte[]> TARGET_ID = field(name("notification", "target_id"), byte[].class);
     private static final Field<LocalDateTime> READ_AT = field(name("notification", "read_at"), LocalDateTime.class);
@@ -84,7 +86,7 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
             .toList());
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND, ACTOR_ID,
-            CONTENT_ID, EXPOSED_ACTOR_ID, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT};
+            CONTENT_ID, EXPOSED_ACTOR_ID, ACTOR_ALIAS, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT};
 
     private final DSLContext dsl;
 
@@ -106,6 +108,7 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
                     .set(ACTOR_ID, bytes(notification.actorId()))
                     .set(CONTENT_ID, bytes(notification.contentId()))
                     .set(EXPOSED_ACTOR_ID, bytes(notification.exposedActorId()))
+                    .set(ACTOR_ALIAS, notification.actorAlias())
                     .set(TARGET_TYPE, notification.targetType().name())
                     .set(TARGET_ID, bytes(notification.targetId()))
                     .set(READ_AT, utc(notification.readAt()))
@@ -248,7 +251,8 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
                 SocialValues.instant(row.get(READ_AT)),
                 id(row.get(EXPOSED_ACTOR_ID)),
                 row.get(READ_AT) != null,
-                dedupeToken);
+                dedupeToken,
+                row.get(ACTOR_ALIAS));
     }
 
     private static String requireWidth(String value, int max, String column) {

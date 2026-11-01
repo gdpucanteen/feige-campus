@@ -7,6 +7,7 @@ import java.util.Optional;
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
 import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.trade.PriceChange;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.AuditTrailPort;
@@ -62,6 +63,8 @@ public class TradeApplicationService {
     private final SecondhandOrderService orderWrites;
     private final SecondhandArbitrationService arbitrationWrites;
     private final SecondhandListingReadService readService;
+    /** 审计端口同时承担管理端订单时间线的读路径（与写入同表同形）。 */
+    private final AuditTrailPort audit;
 
     // ------------------------------------------------------------------ 命令与查询入参
 
@@ -91,6 +94,14 @@ public class TradeApplicationService {
 
     public record ApproveRefund(long tenantId, PublicId orderId, PublicId ticketId, Money amount, String approvalRef,
                                 String reason, String traceId) {
+    }
+
+    /** 卖家拒绝退款申请：理由必填（买家页据此显示否决原因）。 */
+    public record RejectRefund(long tenantId, PublicId orderId, String reason, String traceId) {
+    }
+
+    /** 买家撤销退款申请：回到"已付款待发货"，无需理由。 */
+    public record WithdrawRefund(long tenantId, PublicId orderId, String traceId) {
     }
 
     public record RefundReceipt(long tenantId, PublicId orderId, PublicId ticketId, Money refundedAmount,
@@ -272,7 +283,7 @@ public class TradeApplicationService {
         Objects.requireNonNull(notifications, "notifications");
         Objects.requireNonNull(idempotency, "idempotency");
         Objects.requireNonNull(events, "events");
-        Objects.requireNonNull(audit, "audit");
+        this.audit = Objects.requireNonNull(audit, "audit");
         Objects.requireNonNull(identifiers, "identifiers");
         Objects.requireNonNull(time, "time");
         Objects.requireNonNull(policy, "policy");
@@ -475,6 +486,65 @@ public class TradeApplicationService {
      */
     public SecondhandOrder findForActor(ActiveTenant actor, PublicId orderId) {
         return readService.findForActor(actor, orderId);
+    }
+
+    /**
+     * 管理端订单时间线（{@code GET /admin/orders/{id}} 的第二段）：先走与详情相同的当事人/管理员
+     * 读权限，再按订单号取 {@code trade_order_move} 的迁移历史。非管理员只能看到自己参与的订单。
+     */
+    public java.util.List<StateMove> orderTimeline(ActiveTenant actor, PublicId orderId) {
+        SecondhandOrder order = readService.findForActor(actor, orderId);
+        return audit.history(order.tenantId(), order.orderId());
+    }
+
+    /**
+     * 卖家同意买家退款：只允许该单卖家本人；工单号/主张金额取聚合里的待审批事实，
+     * 不接受客户端自报金额。审批后仍由资金回执决定是否真正退款（与管理员通道同一出口）。
+     */
+    public SettlementSubmission approveSellerRefund(ActiveTenant actor, PublicId orderId, String reason,
+                                                    String traceId) {
+        SecondhandOrder order = readService.findForActor(actor, orderId);
+        if (!order.sellerId().equals(actor.actorId())) {
+            throw com.feige.v2.kernel.error.ErrorCode.ACCESS_DENIED.of("只有该订单卖家可以审批退款");
+        }
+        Money amount = order.pendingRefundAmount();
+        if (amount == null) {
+            throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("当前没有待审批的退款申请");
+        }
+        // 买家申请时只冻结主张金额、不落工单（工单由服务端在审批时现造）；已审批的重试沿用
+        // 聚合里登记的在途工单，保证同一笔退款不会因重试换号而出账两次。
+        PublicId ticket = order.pendingRefundTicket() != null
+                ? order.pendingRefundTicket() : PublicId.random();
+        return approveRefund(new ApproveRefund(actor.tenantId(), orderId, ticket, amount, null,
+                reason == null || reason.isBlank() ? "卖家同意退款" : reason, traceId), actor);
+    }
+
+    /** 订单费用快照（下单时冻结；无快照返回 empty，供用户订单视图展示明细）。 */
+    public java.util.Optional<com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot> feeSnapshot(
+            long tenantId, PublicId orderId) {
+        return orderWrites.feeSnapshot(tenantId, orderId);
+    }
+
+    /**
+     * 卖家拒绝退款申请：订单回到"已付款待发货"，理由随单回显给买家。
+     *
+     * <p>只有卖家本人（或管理员）能调用；拒绝落库与审计同事务，超时自动审批随后不会再看到这条申请。
+     * 退款命令已投出（审批后待回执）或申请已由仲裁接管时，领域层一律 409——
+     * 这两个时刻钱/裁决已不由单方意见决定。
+     */
+    public SecondhandOrder rejectSellerRefund(ActiveTenant actor, PublicId orderId, String reason, String traceId) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(orderId, "orderId");
+        return unitOfWork.inTransaction(() -> orderWrites.rejectRefundInTx(
+                new RejectRefund(actor.tenantId(), orderId, reason, traceId), actor));
+    }
+
+    /** 买家撤销退款申请：与卖家拒绝同一条回到 PAID 的迁移；已投出退款命令后不可撤销。 */
+    public SecondhandOrder withdrawRefund(ActiveTenant actor, PublicId orderId, String traceId) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(orderId, "orderId");
+        return unitOfWork.inTransaction(() -> orderWrites.withdrawRefundInTx(
+                new WithdrawRefund(actor.tenantId(), orderId, traceId), actor));
     }
 
     /** 订单列表查询：角色视角 + 可选派生状态过滤 + 游标 + 页大小（state=null = 全部）。 */

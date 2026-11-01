@@ -62,6 +62,11 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
             field(name("content_comment", "anonymous"), Boolean.class);
     private static final Field<byte[]> PSEUDONYM_ID =
             field(name("content_comment", "author_pseudonym_id"), byte[].class);
+    /** 匿名 persona 两列（V138）：读侧存量行 NULL 时按 pseudonymId 派生兜底（D10），匿名行恒可得。 */
+    private static final Field<String> ANON_ALIAS =
+            field(name("content_comment", "anon_alias"), String.class);
+    private static final Field<String> ANON_AVATAR_KEY =
+            field(name("content_comment", "anon_avatar_key"), String.class);
     private static final Field<String> STATE = field(name("content_comment", "state"), String.class);
     private static final Field<LocalDateTime> CREATED_AT =
             field(name("content_comment", "created_at"), LocalDateTime.class);
@@ -143,7 +148,8 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
 
     private List<RawComment> fetchPage(List<Condition> conditions, int limit) {
         List<Record> rows = dsl.select(new Field<?>[]{COMMENT_ID, CONTENT_ID, AUTHOR_ID, AUTHOR_HANDLE,
-                        ANONYMOUS, PSEUDONYM_ID, PARENT_ID, BODY_CIPHERTEXT, STATE, CREATED_AT,
+                        ANONYMOUS, PSEUDONYM_ID, ANON_ALIAS, ANON_AVATAR_KEY, PARENT_ID, BODY_CIPHERTEXT, STATE,
+                        CREATED_AT,
                         field(name("content_comment", "author_verification"), String.class)})
                 .from(COMMENT)
                 .leftJoin(ACCOUNT).on(ACCOUNT_KEY.eq(AUTHOR_ID))
@@ -185,7 +191,8 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
     private RawComment mapComment(Record row, int replyCount) {
         PublicId commentId = requireColumn(id(row.get(COMMENT_ID)), "id", "评论", null);
         boolean anonymous = Boolean.TRUE.equals(row.get(ANONYMOUS));
-        PublicId pseudonymId = id(row.get(PSEUDONYM_ID));
+        byte[] pseudonymBytes = row.get(PSEUDONYM_ID);
+        PublicId pseudonymId = id(pseudonymBytes);
         if (anonymous && pseudonymId == null) {
             throw ErrorCode.INTERNAL_ERROR.of("评论 " + commentId
                     + " 标记为匿名但 author_pseudonym_id 列为 NULL，无法满足聚合不变量");
@@ -193,6 +200,26 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
         // 匿名行的 handle 刻意不给真实昵称：这里产出的是"未脱敏素材"，但素材里也不该躺着
         // 一旦出口误用就泄漏身份的字段（出口对匿名行只用占位 handle）。
         String handle = anonymous ? null : row.get(AUTHOR_HANDLE);
+        // 匿名 persona（V138，D10 存量兜底）：固化列可用直读；列 NULL/残缺但 pseudonymId 在 →
+        // 以存量别名为种子按 kernel 同一算法现算（读侧不落库、幂等，同一行恒同一身份）。
+        // 因此 RawComment 的 anonAlias/anonAvatarKey 对匿名行恒非 null——出口（ContentOutletService）
+        // 无需再持有派生逻辑。派生走 kernel 静态工具，本适配器不需要生成器实例（构造器不变）。
+        String anonAlias = null;
+        String anonAvatarKey = null;
+        if (anonymous) {
+            String alias = row.get(ANON_ALIAS);
+            String avatarKey = row.get(ANON_AVATAR_KEY);
+            if (alias != null && !alias.isBlank()
+                    && com.feige.v2.kernel.anon.AnonymousPersonaCatalog.isKnownAvatar(avatarKey)) {
+                anonAlias = alias;
+                anonAvatarKey = avatarKey;
+            } else {
+                com.feige.v2.kernel.anon.AnonymousPersona legacy =
+                        com.feige.v2.kernel.anon.AnonymousPersonaGenerator.legacyDerive(pseudonymBytes);
+                anonAlias = legacy.alias();
+                anonAvatarKey = legacy.avatarKey();
+            }
+        }
         return new RawComment(commentId,
                 requireColumn(id(row.get(CONTENT_ID)), "content_id", "评论", commentId),
                 requireColumn(id(row.get(AUTHOR_ID)), "author_id", "评论", commentId),
@@ -206,7 +233,9 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
                 STATE_HIDDEN.equals(row.get(STATE)),
                 row.get(AUTHOR_VERIFICATION) == null ? null
                         : com.feige.v2.contracts.access.VerificationStatus.valueOf(
-                                String.valueOf(row.get(AUTHOR_VERIFICATION))));
+                                String.valueOf(row.get(AUTHOR_VERIFICATION))),
+                anonAlias,
+                anonAvatarKey);
     }
 
     private org.jooq.Condition visible() {

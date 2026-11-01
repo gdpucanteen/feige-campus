@@ -45,7 +45,7 @@ public class V2GrowthController {
         ActiveTenant actor = V2Requests.tenant(request);
         GrowthApplicationService.PointsView view = growth.myPoints(actor.actorId());
         return new PointsView(view.totalPoints(), view.level(), view.levelLabel(),
-                view.pointsToNext(), toInstant(view.updatedAt()));
+                view.pointsToNext(), view.levelProgressPercent(), toInstant(view.updatedAt()));
     }
 
     /** 我的积分流水（游标分页）。 */
@@ -79,7 +79,7 @@ public class V2GrowthController {
 
     /** 我的积分视图（契约 {@code MyGrowthPoints}）。 */
     public record PointsView(long totalPoints, String level, String levelLabel, long pointsToNext,
-                             Instant updatedAt) {
+                             int levelProgressPercent, Instant updatedAt) {
     }
 
     /** 积分流水行（契约 {@code PointsLogEntry}）。 */

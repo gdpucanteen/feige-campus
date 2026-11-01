@@ -35,6 +35,8 @@ import com.feige.v2.content.application.ContentCommands;
 import com.feige.v2.content.application.ContentOperationResult;
 import com.feige.v2.content.application.ContentOutletService;
 import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentRecord;
+import com.feige.v2.content.domain.ReviewRecord;
 import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.content.domain.ContentType;
@@ -190,6 +192,82 @@ class V2ContentControllerTest {
     }
 
     // ------------------------------------------------------------------ GET /api/v2/contents/{id}
+
+    @Test
+    @DisplayName("GET /contents/mine：作者中心回显标题/摘要/驳回原因，DRAFT 可重提")
+    void listsMyContents() throws Exception {
+        ContentRecord record = mock(ContentRecord.class);
+        when(record.id()).thenReturn(CONTENT);
+        when(record.type()).thenReturn(ContentType.POST);
+        when(record.status()).thenReturn(ContentStatus.DRAFT);
+        when(record.title()).thenReturn(TITLE);
+        when(record.body()).thenReturn("正文摘要");
+        when(record.review()).thenReturn(ReviewRecord.rejected(PublicId.random(),
+                V2ContentEndpointHarness.T0, "含违规词", ReviewRecord.EvidenceType.MANUAL, 1L));
+        when(record.createdAt()).thenReturn(V2ContentEndpointHarness.T0);
+        when(record.publishedAt()).thenReturn(null);
+        when(record.revision()).thenReturn(2L);
+        var mineVisibility = org.mockito.Mockito.mock(com.feige.v2.contracts.access.ContentVisibilitySnapshot.class);
+        org.mockito.Mockito.when(mineVisibility.anonymous()).thenReturn(false);
+        when(record.visibility()).thenReturn(mineVisibility);
+        when(contents.myContents(anyLong(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(record), "CURSOR_MINE", true));
+
+        mvc.perform(get("/api/v2/contents/mine").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(CONTENT.value()))
+                .andExpect(jsonPath("$.items[0].kind").value("POST"))
+                .andExpect(jsonPath("$.items[0].status").value("DRAFT"))
+                .andExpect(jsonPath("$.items[0].title").value(TITLE))
+                .andExpect(jsonPath("$.items[0].summary").value("正文摘要"))
+                .andExpect(jsonPath("$.items[0].rejectReason").value("含违规词"))
+                .andExpect(jsonPath("$.items[0].canResubmit").value(true))
+                .andExpect(jsonPath("$.nextCursor").value("CURSOR_MINE"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+
+        verify(contents).myContents(eq(TENANT_A), eq(STUDENT), isNull(), eq(20));
+    }
+
+    @Test
+    @DisplayName("GET /contents/mine：审核中按真实 ContentStatus 下发（MyContentState，不折成 PENDING_REVIEW）")
+    void myContentsUsesActualContentStatus() throws Exception {
+        ContentRecord record = mock(ContentRecord.class);
+        when(record.id()).thenReturn(CONTENT);
+        when(record.type()).thenReturn(ContentType.LOST_AND_FOUND);
+        when(record.status()).thenReturn(ContentStatus.UNDER_REVIEW);
+        when(record.title()).thenReturn(TITLE);
+        when(record.body()).thenReturn("审核中的正文");
+        when(record.review()).thenReturn(null);
+        when(record.createdAt()).thenReturn(V2ContentEndpointHarness.T0);
+        when(record.publishedAt()).thenReturn(null);
+        when(record.revision()).thenReturn(1L);
+        var reviewVisibility = org.mockito.Mockito.mock(com.feige.v2.contracts.access.ContentVisibilitySnapshot.class);
+        org.mockito.Mockito.when(reviewVisibility.anonymous()).thenReturn(false);
+        when(record.visibility()).thenReturn(reviewVisibility);
+        when(contents.myContents(anyLong(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(record), null, false));
+
+        mvc.perform(get("/api/v2/contents/mine").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].kind").value("LOST_AND_FOUND"))
+                .andExpect(jsonPath("$.items[0].status").value("UNDER_REVIEW"))
+                .andExpect(jsonPath("$.items[0].canResubmit").value(false));
+    }
+
+    @Test
+    @DisplayName("POST /contents/{id}/submit：DRAFT 重新送审，回执 UNDER_REVIEW")
+    void submitMyContent() throws Exception {
+        when(contents.submitForReview(any(), eq(CONTENT))).thenReturn(result(ContentStatus.UNDER_REVIEW));
+
+        mvc.perform(post("/api/v2/contents/" + CONTENT.value() + "/submit")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "content-submit-20261031"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(CONTENT.value()))
+                .andExpect(jsonPath("$.state").value("UNDER_REVIEW"));
+
+        verify(contents).submitForReview(any(), eq(CONTENT));
+    }
 
     @Test
     @DisplayName("GET /contents/{id}：放行时出正文与已签名媒体 ID，不出占位摘要，也不出领域没有的字段")

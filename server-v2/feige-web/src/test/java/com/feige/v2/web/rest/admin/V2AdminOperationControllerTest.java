@@ -185,6 +185,76 @@ class V2AdminOperationControllerTest {
     }
 
     @Test
+    @DisplayName("GET/PUT /announcements/{id}：详情解密正文；编辑只改标题/正文并回显")
+    void readsAndEditsAnnouncement() throws Exception {
+        when(operations.announcementOf(any(), eq(ANNOUNCEMENT_ID)))
+                .thenReturn(announcement(Announcement.DRAFT));
+        mvc.perform(get("/api/v2/admin/announcements/" + ANNOUNCEMENT_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(ANNOUNCEMENT_ID.value()))
+                .andExpect(jsonPath("$.body").value("周三 19:00 在线答疑"));
+
+        when(operations.updateAnnouncement(any(), eq(ANNOUNCEMENT_ID), org.mockito.ArgumentMatchers.eq("期末答疑安排（更新）"),
+                org.mockito.ArgumentMatchers.eq("周四 19:00 在线答疑")))
+                .thenReturn(announcement(Announcement.DRAFT));
+        mvc.perform(put("/api/v2/admin/announcements/" + ANNOUNCEMENT_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "announcement-edit-20261031-a1")
+                        .contentType("application/json")
+                        .content("{\"title\":\"期末答疑安排（更新）\",\"body\":\"周四 19:00 在线答疑\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("DRAFT"));
+
+        mvc.perform(put("/api/v2/admin/announcements/" + ANNOUNCEMENT_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"title\":\"x\",\"body\":\"y\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("POST /announcements/{id}/withdraw：已发布→WITHDRAWN；缺幂等键 400 且不进服务")
+    void withdrawsAnnouncement() throws Exception {
+        when(operations.withdrawAnnouncement(any(), eq(ANNOUNCEMENT_ID)))
+                .thenReturn(announcement(Announcement.WITHDRAWN));
+
+        mvc.perform(post("/api/v2/admin/announcements/" + ANNOUNCEMENT_ID.value() + "/withdraw")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "withdraw-20261031-a1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(ANNOUNCEMENT_ID.value()))
+                .andExpect(jsonPath("$.state").value("WITHDRAWN"));
+
+        mvc.perform(post("/api/v2/admin/announcements/" + ANNOUNCEMENT_ID.value() + "/withdraw")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("GET /feedback/{id}：正文与已有回复按需解密；不存在 404（列表不再假装有正文）")
+    void readsFeedbackDetail() throws Exception {
+        FeedbackTicket ticket = FeedbackTicket.open(FEEDBACK_ID, V2AdminEndpointHarness.TENANT_A,
+                V2AdminEndpointHarness.STUDENT, "BUG", "小程序无法登录", null, V2AdminEndpointHarness.T0)
+                .startHandling(V2AdminEndpointHarness.ADMIN, V2AdminEndpointHarness.T0.plusSeconds(60),
+                        "已复现，排期修复");
+        when(operations.feedbackOf(any(), eq(FEEDBACK_ID))).thenReturn(Optional.of(ticket.redacted()));
+
+        mvc.perform(get("/api/v2/admin/feedback/" + FEEDBACK_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(FEEDBACK_ID.value()))
+                .andExpect(jsonPath("$.content").value("小程序无法登录"))
+                .andExpect(jsonPath("$.reply").value("已复现，排期修复"))
+                .andExpect(jsonPath("$.state").value("HANDLING"));
+
+        when(operations.feedbackOf(any(), any())).thenReturn(Optional.empty());
+        mvc.perform(get("/api/v2/admin/feedback/" + PublicId.random().value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     @DisplayName("POST /exports：契约取值翻成读模型主体（USERS→user），回执带的是契约词而不是内部词表")
     void createsExportJob() throws Exception {
         when(adminQueries.createExportJob(any(), any(), any(), any(), any(), any())).thenReturn(new ExportJob(

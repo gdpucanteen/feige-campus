@@ -2,12 +2,12 @@
  * 内容审核与处置页（V2）交互测试。
  *
  * 重点是"八个动作都有真实领域入口"这件事在客户端的落法：
- * 按状态给按钮（DELETED 不给任何动作）、reason 长度先住、notifyAuthor 不给开关（无落点）、
+ * 按状态给按钮（DELETED 不给任何动作）、reason 长度先住、notifyAuthor 不给开关（本页恒发缺省 true，服务端可裁决）、
  * 以及送审时间未记录时不把它显示成某个时刻。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { defineComponent, h, provide, inject } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
 import type { components } from '@api-schema'
@@ -20,6 +20,9 @@ const mockAdminApi = {
   moderateContent: vi.fn(),
   getAdminContent: vi.fn(),
   revealContentAuthorIdentity: vi.fn(),
+  listAdminContentComments: vi.fn(),
+  muteUser: vi.fn(),
+  blacklistUser: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -92,10 +95,68 @@ function bodyDetail(id: string) {
   }
 }
 
-async function mountPage() {
+function anonBodyDetail(id: string) {
+  return {
+    ...bodyDetail(id),
+    author: { masked: true, anonymousName: '秋天的木', anonymousAvatar: 'panda' },
+  }
+}
+
+function revealIdentity(id: string) {
+  return {
+    contentId: id,
+    authorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+    displayName: '王小明',
+    studentNumberMasked: '2023****1234',
+    auditLogId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00aa',
+    revealedAt: '2026-10-30T00:00:00Z',
+  }
+}
+
+/** 打开一条匿名帖正文并完成揭示，返回装载好的页面（供 persona/处置断言复用）。 */
+async function mountWithRevealedAnonBody() {
+  const wrapper = await mountPage()
+  mockAdminApi.getAdminContent.mockResolvedValue(anonBodyDetail('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'))
+  await wrapper.vm.openBody(wrapper.vm.list.rows.value[0])
+  await flushPromises()
+  mockAdminApi.revealContentAuthorIdentity.mockResolvedValue(revealIdentity('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'))
+  await wrapper.vm.revealRealIdentity()
+  await flushPromises()
+  return wrapper
+}
+
+/** 通用 ElTable stub 的行是写死的假行，列表格 DOM 断言（persona 格）需要行数据真透传的版本。 */
+function tableStubs() {
+  const RowScope = defineComponent({
+    props: { row: { type: Object, required: true } },
+    setup(props, { slots }) {
+      provide('spec-row', props.row as Record<string, unknown>)
+      return () => slots.default?.()
+    },
+  })
+  return {
+    ElTable: defineComponent({
+      props: { data: { type: Array, default: () => [] } },
+      setup(props, { slots }) {
+        return () => h('div', { class: 'el-table' },
+          (props.data as Record<string, unknown>[]).map((row) =>
+            h(RowScope, { row }, { default: () => slots.default?.({ row }) })))
+      },
+    }),
+    ElTableColumn: defineComponent({
+      setup(_, { slots }) {
+        const row = inject('spec-row', {}) as Record<string, unknown>
+        return () => h('div', { class: 'el-table-column' }, slots.default ? slots.default({ row }) : '')
+      },
+    }),
+  }
+}
+
+async function mountPage(extraStubs: Record<string, ReturnType<typeof defineComponent>> = {}) {
   const mod = await import('./index.vue')
   const wrapper = mount(mod.default, createGlobalConfig({
     stubs: {
+      ...extraStubs,
       ElDrawer: defineComponent({
         props: { modelValue: Boolean, title: String, size: String },
         emits: ['update:modelValue'],
@@ -290,7 +351,7 @@ describe('内容审核与处置页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('治理动作：走同一 POST 入口，notifyAuthor 恒为契约缺省 true（服务端无落点，故不给开关）', async () => {
+  it('治理动作：走同一 POST 入口，notifyAuthor 恒为契约缺省 true（本页不提供关闭开关）', async () => {
     mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ state: 'PUBLISHED' })]))
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'FOLD')
@@ -512,11 +573,202 @@ describe('内容审核与处置页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('驳回弹窗把"理由会通知作者"说明白（notifyAuthor 契约缺省 true，不给开关）', async () => {
+  it('驳回弹窗把"理由只进审核记录、当前不通知作者"说明白（不给假承诺）', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'REJECT')
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain('驳回原因将通知作者（默认 notifyAuthor=true）')
+    expect(wrapper.text()).toContain('驳回原因会写入审核记录，并站内通知作者')
+    wrapper.unmount()
+  })
+})
+
+describe('匿名 persona 展示与揭示后一键处置（匿名功能 D 组）', () => {
+  it('列表匿名行：卡通头像 + persona 昵称 + 「匿名」小标；真实/别名 ID 链接并排保留', async () => {
+    mockAdminApi.listAdminContents.mockResolvedValue(pageBody([
+      row({
+        author: {
+          authorId: '0197eeee-7bbb-7ccc-8ddd-eeeeffff00c1',
+          masked: true,
+          anonymousName: '秋天的木',
+          anonymousAvatar: 'fox',
+        } as ContentRow['author'],
+      }),
+    ]))
+    const wrapper = await mountPage(tableStubs())
+    const cell = wrapper.find('[data-test="anon-persona"]')
+    expect(cell.exists()).toBe(true)
+    expect(cell.text()).toContain('秋天的木')
+    expect(cell.text()).toContain('匿名')
+    const img = cell.find('img')
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('src')).toContain('fox')
+    // 治理视角仍并排给 ID 链接（现状已有），persona 不把它顶掉
+    const authorLinks = wrapper.findAll('.v2-content-review__table a')
+    expect(authorLinks.some((a) => a.text().includes('0197eeee'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('列表非匿名行不出现 persona 块（非匿名展示一字不改）', async () => {
+    const wrapper = await mountPage(tableStubs())
+    expect(wrapper.find('[data-test="anon-persona"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('正文抽屉：匿名作者亮 persona 头像/昵称；揭示面板 persona 与真实身份并排，附揭示/处置审计说明与两枚处置按钮', async () => {
+    const wrapper = await mountWithRevealedAnonBody()
+    const persona = wrapper.find('[data-test="body-anon-persona"]')
+    expect(persona.exists()).toBe(true)
+    expect(persona.text()).toContain('秋天的木')
+    expect(persona.find('img').attributes('src')).toContain('panda')
+
+    const panel = wrapper.find('[data-test="reveal-panel"]')
+    expect(panel.exists()).toBe(true)
+    expect(panel.text()).toContain('对外身份（persona）')
+    expect(panel.text()).toContain('真实身份（治理视角）')
+    expect(panel.text()).toContain('王小明')
+    expect(panel.text()).toContain('2023****1234')
+    // 揭示逐次落审计（CONTENT_AUTHOR_REVEAL）、处置落 operation_audit 的口径要说在面板里
+    expect(panel.text()).toContain('CONTENT_AUTHOR_REVEAL')
+    expect(panel.text()).toContain('operation_audit')
+    expect(wrapper.find('[data-test="sanction-mute"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="sanction-blacklist"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('非匿名正文抽屉不出现 persona 块，也不给处置按钮（正常用户不受影响）', async () => {
+    const wrapper = await mountPage()
+    await wrapper.vm.openBody(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+    expect(wrapper.find('[data-test="body-anon-persona"]').exists()).toBe(false)
+    expect(wrapper.vm.isAnonymousBodyAuthor).toBe(false)
+    expect(wrapper.vm.realIdentity).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('治理评论列表：匿名评论契约键下发时亮 persona，真实 authorId 前缀保留；非匿名评论不带 persona', async () => {
+    mockAdminApi.listAdminContentComments.mockResolvedValue({
+      items: [
+        {
+          commentId: '0197cccc-7bbb-7ccc-8ddd-eeeeffff00d1',
+          contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+          rootId: '0197cccc-7bbb-7ccc-8ddd-eeeeffff00d1',
+          body: '匿名评论正文',
+          authorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+          anonymous: true,
+          // AdminCommentRow 契约现无 persona 两键：按可选字段下发时亮出，缺席则回退（只显示匿名标）
+          anonymousName: '秋天的木',
+          anonymousAvatar: 'cat',
+          status: 'VISIBLE',
+          replyCount: 0,
+          createdAt: '2026-10-30T00:00:00Z',
+        },
+        {
+          commentId: '0197cccc-7bbb-7ccc-8ddd-eeeeffff00d2',
+          contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+          rootId: '0197cccc-7bbb-7ccc-8ddd-eeeeffff00d2',
+          body: '实名评论正文',
+          authorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b2',
+          anonymous: false,
+          status: 'VISIBLE',
+          replyCount: 0,
+          createdAt: '2026-10-30T00:01:00Z',
+        },
+      ],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await wrapper.vm.openBody(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+
+    const commentRows = wrapper.findAll('.v2-content-review__comment')
+    expect(commentRows).toHaveLength(2)
+    expect(commentRows[0].text()).toContain('秋天的木')
+    expect(commentRows[0].find('img').attributes('src')).toContain('cat')
+    expect(commentRows[0].text()).toContain('0197dddd')
+    expect(commentRows[1].find('.v2-content-review__anon-name').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('一键禁言：理由过短先被拦下不发请求；放行时用真实 authorId 走既有 muteUser（时长/理由/otp），回执留面板、详情静默重读', async () => {
+    const wrapper = await mountWithRevealedAnonBody()
+    const realAuthorId = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1'
+
+    wrapper.vm.sanctionReason = ' '
+    await wrapper.vm.confirmSanction()
+    expect(mockAdminApi.muteUser).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('至少 2 个字符'))
+
+    wrapper.vm.openSanction('MUTE')
+    expect(wrapper.vm.sanctionVisible).toBe(true)
+    expect(wrapper.vm.sanctionDurationMinutes).toBe(60)
+    wrapper.vm.sanctionReason = ' 匿名账号多次发布骚扰内容 '
+    wrapper.vm.sanctionOtpCode = ' 432143 '
+    mockAdminApi.muteUser.mockResolvedValue(receipt({ action: 'MUTE' }))
+    const detailCallsBefore = mockAdminApi.getAdminContent.mock.calls.length
+    await wrapper.vm.confirmSanction()
+    await flushPromises()
+
+    expect(mockAdminApi.muteUser).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.muteUser).toHaveBeenCalledWith(realAuthorId, {
+      durationMinutes: 60,
+      reason: '匿名账号多次发布骚扰内容',
+      otpCode: '432143',
+    })
+    expect(wrapper.vm.sanctionVisible).toBe(false)
+    expect(wrapper.vm.sanctionApplied?.kind).toBe('MUTE')
+    expect(wrapper.vm.sanctionApplied?.receipt.state).toBe('APPLIED')
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('已受理'))
+    // 成功后刷新面板：详情重读一次（真实身份保留，不再多落一次揭示审计）
+    expect(mockAdminApi.getAdminContent.mock.calls.length).toBe(detailCallsBefore + 1)
+    expect(wrapper.find('[data-test="sanction-done"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('一键拉黑：走既有 blacklistUser（/ban 语义）不带时长，otp 留空时不出现为空串', async () => {
+    const wrapper = await mountWithRevealedAnonBody()
+    wrapper.vm.openSanction('BLACKLIST')
+    expect(wrapper.vm.sanctionDialogTitle).toContain('拉黑')
+    wrapper.vm.sanctionReason = '发布违法违规内容'
+    mockAdminApi.blacklistUser.mockResolvedValue(receipt({ action: 'BAN' }))
+    await wrapper.vm.confirmSanction()
+    await flushPromises()
+
+    expect(mockAdminApi.blacklistUser).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.blacklistUser).toHaveBeenCalledWith('0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', {
+      reason: '发布违法违规内容',
+    })
+    expect(mockAdminApi.muteUser).not.toHaveBeenCalled()
+    expect(wrapper.vm.sanctionApplied?.kind).toBe('BLACKLIST')
+    wrapper.unmount()
+  })
+
+  it('处置失败（如 MFA 校验失败）：错误原话透传，不出现成功态、面板保持可重试', async () => {
+    const wrapper = await mountWithRevealedAnonBody()
+    wrapper.vm.openSanction('MUTE')
+    wrapper.vm.sanctionReason = '理由充分'
+    mockAdminApi.muteUser.mockRejectedValue(failure('AUTH_MFA_REQUIRED', 'MFA 校验失败，请重新取码'))
+    await wrapper.vm.confirmSanction()
+    await flushPromises()
+
+    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('MFA 校验失败，请重新取码'))
+    expect(wrapper.vm.sanctionApplied).toBeNull()
+    expect(wrapper.find('[data-test="sanction-done"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('未揭示真实身份时没有处置入口（真实 authorId 只来自揭示回执，不拿匿名别名 ID 去处置）', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.getAdminContent.mockResolvedValue(anonBodyDetail('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'))
+    await wrapper.vm.openBody(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+
+    expect(wrapper.vm.realIdentity).toBeNull()
+    expect(wrapper.find('[data-test="sanction-mute"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="sanction-blacklist"]').exists()).toBe(false)
+    wrapper.vm.openSanction('MUTE')
+    expect(wrapper.vm.sanctionVisible).toBe(false)
+    expect(mockAdminApi.muteUser).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

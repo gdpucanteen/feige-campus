@@ -37,13 +37,14 @@ class JooqReportRepositoryTest {
     private static final Field<String> DETAIL = field(name("detail"), String.class);
     private static final Field<String> STATE = field(name("state"), String.class);
     private static final Field<byte[]> HANDLER_ID = field(name("handler_id"), byte[].class);
+    private static final Field<String> DECISION_REASON = field(name("decision_reason"), String.class);
     private static final Field<LocalDateTime> HANDLED_AT = field(name("handled_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
     private static final Field<Integer> COUNT_DISTINCT = field(name("reporter_count"), Integer.class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, REPORTER_ID, TARGET_TYPE, TARGET_ID, REASON_CODE, DETAIL,
-            STATE, HANDLER_ID, HANDLED_AT, CREATED_AT, VERSION};
+            STATE, HANDLER_ID, DECISION_REASON, HANDLED_AT, CREATED_AT, VERSION};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
@@ -62,7 +63,9 @@ class JooqReportRepositoryTest {
                 UuidBytes.toBytes(report.reporterId().uuid()), report.targetType().name(),
                 UuidBytes.toBytes(report.targetId().uuid()), report.reason().name(), report.detail(),
                 JooqReportRepository.stateOf(status),
-                null, decidedAt == null ? null : LocalDateTime.ofInstant(decidedAt, ZoneOffset.UTC),
+                report.decidedBy() == null ? null : UuidBytes.toBytes(report.decidedBy().uuid()),
+                report.decisionReason(),
+                decidedAt == null ? null : LocalDateTime.ofInstant(decidedAt, ZoneOffset.UTC),
                 UTC_T0, 1L};
     }
 
@@ -75,8 +78,9 @@ class JooqReportRepositoryTest {
         assertThat(bindings[5]).isEqualTo("SPAM");
         assertThat(bindings[7]).isEqualTo("OPEN");
         assertThat(bindings[8]).isNull();
-        assertThat(bindings[9]).isNull();
-        assertThat(bindings[11]).isEqualTo(1L);
+        assertThat(bindings[9]).as("V128：未裁决不写理由").isNull();
+        assertThat(bindings[10]).isNull();
+        assertThat(bindings[12]).isEqualTo(1L);
     }
 
     @Test
@@ -109,8 +113,9 @@ class JooqReportRepositoryTest {
         Object[] bindings = db.executed().get(1).bindings();
         assertThat(bindings[0]).isEqualTo("UPHELD");
         assertThat(bindings[1]).isEqualTo(UuidBytes.toBytes(report.decidedBy().uuid()));
-        assertThat(bindings[3]).as("SET version = 读到的版本 + 1").isEqualTo(5L);
-        assertThat(bindings[5]).as("CAS 谓词绑定读到的版本").isEqualTo(4L);
+        assertThat(bindings[2]).as("V128：裁决理由随 CAS 落库（举报人结果页可读）").isEqualTo("成立");
+        assertThat(bindings[4]).as("SET version = 读到的版本 + 1").isEqualTo(5L);
+        assertThat(bindings[6]).as("CAS 谓词绑定读到的版本").isEqualTo(4L);
 
         db.enqueueRows(new Field<?>[] {VERSION}, new Object[] {4L});
         db.enqueueUpdateCount(0);
@@ -141,6 +146,23 @@ class JooqReportRepositoryTest {
     }
 
     @Test
+    @DisplayName("pageByReporter：本校+本人谓词、ID 倒序、游标排它（举报结果页只读自己的）")
+    void pageByReporterScopesToTenantAndReporter() {
+        PublicId reporter = PublicId.random();
+        db.enqueueEmptySelect();
+        assertThat(repository.pageByReporter(TENANT, reporter, null, 5).items()).isEmpty();
+        String sql = db.last().normalised();
+        assertThat(sql).contains("`tenant_id` = ?").contains("`reporter_id` = ?")
+                .contains("`id` desc").contains("limit ?");
+        assertThat(db.lastBindings()).contains(TENANT, UuidBytes.toBytes(reporter.uuid()));
+
+        PublicId cursor = PublicId.random();
+        db.enqueueEmptySelect();
+        repository.pageByReporter(TENANT, reporter, cursor.value(), 5);
+        assertThat(db.last().normalised()).contains("`id` < ?");
+    }
+
+    @Test
     @DisplayName("状态映射：FOLDED 以新值落库（不冒充人工 UPHELD），读取还原四态")
     void stateRoundTrip() {
         Report pending = report();
@@ -152,5 +174,14 @@ class JooqReportRepositoryTest {
         assertThat(restored.decidedAt()).isEqualTo(T0.plusSeconds(1));
         assertThat(restored.decidedBy()).as("自动折叠没有人类裁决者").isNull();
         assertThat(restored.countedTowardThreshold()).isTrue();
+
+        Report decided = pending.decide(PublicId.random(), Report.Status.UPHELD, "核实构成违规",
+                T0.plusSeconds(2));
+        db.enqueueRows(ROW, rowOf(decided, Report.Status.UPHELD, T0.plusSeconds(2)));
+        Report restoredDecision = repository.findById(decided.reportId()).orElseThrow();
+        assertThat(restoredDecision.status()).isEqualTo(Report.Status.UPHELD);
+        assertThat(restoredDecision.decisionReason())
+                .as("V128：裁决理由必须能回读（举报结果页据此展示）")
+                .isEqualTo("核实构成违规");
     }
 }

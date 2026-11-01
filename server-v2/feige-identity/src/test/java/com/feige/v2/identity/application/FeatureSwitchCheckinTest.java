@@ -35,7 +35,12 @@ class FeatureSwitchCheckinTest {
 
             @Override public PointsView findPoints(PublicId accountId) { return (PointsView) fail(); }
             @Override public void applyPointsDelta(PublicId a, long d, String r, String ref) { fail(); }
+            @Override public boolean deductPointsIfSufficient(PublicId a, long c, String r, String ref) {
+                return (boolean) fail();
+            }
             @Override public PointsLogPage listPointsLog(PublicId a, UUID c, int l) { return (PointsLogPage) fail(); }
+            @Override public long countPointsLog(PublicId a, List<String> reasons, java.time.Instant f,
+                                                 java.time.Instant t) { fail(); return 0L; }
             @Override public Optional<SignInRow> latestSignIn(PublicId a) { return (Optional<SignInRow>) fail(); }
             @Override public boolean insertSignIn(PublicId a, LocalDate d, int s, int p) { return (boolean) fail(); }
             @Override public List<SignInRow> recentSignIns(PublicId a, int l) { return (List<SignInRow>) fail(); }
@@ -59,9 +64,14 @@ class FeatureSwitchCheckinTest {
             boolean inserted;
             @Override public PointsView findPoints(PublicId accountId) { return new PointsView(0, LocalDateTime.now()); }
             @Override public void applyPointsDelta(PublicId a, long d, String r, String ref) { }
+            @Override public boolean deductPointsIfSufficient(PublicId a, long c, String r, String ref) {
+                return false;
+            }
             @Override public PointsLogPage listPointsLog(PublicId a, UUID c, int l) {
                 return new PointsLogPage(List.of(), null, false);
             }
+            @Override public long countPointsLog(PublicId a, List<String> reasons, java.time.Instant f,
+                                                 java.time.Instant t) { return 0L; }
             @Override public Optional<SignInRow> latestSignIn(PublicId a) {
                 return Optional.of(new SignInRow(LocalDate.now().minusDays(1), 1, 1, LocalDateTime.now()));
             }

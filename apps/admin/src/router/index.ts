@@ -137,6 +137,13 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '订单管理', icon: 'ShoppingCart', i18nKey: 'admin.menu.orders' },
       },
       {
+        // V129 审批中心：订单强操作的二次确认单（申请→复核→执行），与订单治理同权
+        path: 'approvals',
+        name: 'V2Approvals',
+        component: () => import('@/v2/views/approvals/index.vue'),
+        meta: { title: '审批中心', icon: 'Stamp', i18nKey: 'admin.menu.approvals' },
+      },
+      {
         path: 'funds-ledger',
         name: 'V2FundsLedger',
         component: () => import('@/v2/views/trade/funds-ledger.vue'),
@@ -267,6 +274,13 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '底部导航', icon: 'Operation', permission: 'miniapp.nav' },
       },
       {
+        // V137 平台客服联系方式：微信客服二维码（媒体对象）+ 客服公告，GLOBAL 单行读写
+        path: 'contact-config',
+        name: 'V2ContactConfig',
+        component: () => import('@/v2/views/contact-config/index.vue'),
+        meta: { title: '客服联系方式', icon: 'Headset', permission: 'contact.manage' },
+      },
+      {
         path: 'feedback',
         name: 'V2Feedback',
         component: () => import('@/v2/views/feedback/index.vue'),
@@ -277,6 +291,13 @@ export const routes: RouteRecordRaw[] = [
         name: 'V2Ratings',
         component: () => import('@/v2/views/ratings/index.vue'),
         meta: { title: '评价申诉', icon: 'Star' },
+      },
+      {
+        // V135 积分兑换商城：目录配置 + 到店核销/撤销（服务端 growth.* 两把键）
+        path: 'rewards',
+        name: 'V2Rewards',
+        component: () => import('@/v2/views/rewards/index.vue'),
+        meta: { title: '积分商城', icon: 'Coin', permission: 'growth.rewards' },
       },
       {
         path: 'withdrawals',

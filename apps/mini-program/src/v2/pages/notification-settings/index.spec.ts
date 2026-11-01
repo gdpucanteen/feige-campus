@@ -2,7 +2,9 @@
  * 用户侧通知设置页用例（2026-10-28 覆盖率攻坚）：
  *  - 首屏拉取开关与免打扰时段并回填；
  *  - 点行切换开关；保存成功 → 回写服务端返回值 + 已保存时间；
- *  - 保存失败 → 错误文案，不吞错。
+ *  - 保存失败 → 错误文案，不吞错；
+ *  - 免打扰关闭态（契约 00:00=关闭；空串=未设置）：显示关闭说明 + "--:--" 占位，
+ *    不把 00:00~00:00 当真实时段；单边 00:00（另一边有值）是真实边界，照常展示。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -85,6 +87,37 @@ describe('v2 通知设置页', () => {
     mocks.getUserNotificationSettings.mockRejectedValue(new Error('boom'))
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('重新加载')
+    wrapper.unmount()
+  })
+
+  it('免打扰 00:00~00:00（契约关闭值）→ 显示关闭说明，不当作真实时段', async () => {
+    mocks.getUserNotificationSettings.mockResolvedValue(settings({ quietStart: '00:00', quietEnd: '00:00' }))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-notif-settings__quiet-closed').exists()).toBe(true)
+    const fields = wrapper.findAll('.v2-notif-settings__time-field')
+    expect(fields.length).toBe(2)
+    for (const field of fields) expect(field.text()).toBe('--:--')
+    wrapper.unmount()
+  })
+
+  it('免打扰 start/end 为空串（服务端未设置）→ 保持空并显示关闭态，不回填成 00:00', async () => {
+    mocks.getUserNotificationSettings.mockResolvedValue(settings({ quietStart: '', quietEnd: '' }))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-notif-settings__quiet-closed').exists()).toBe(true)
+    const fields = wrapper.findAll('.v2-notif-settings__time-field')
+    expect(fields.length).toBe(2)
+    for (const field of fields) expect(field.text()).toBe('--:--')
+    wrapper.unmount()
+  })
+
+  it('免打扰单边 00:00（另一边有值）是真实区间边界，不进关闭态、原样展示', async () => {
+    mocks.getUserNotificationSettings.mockResolvedValue(settings({ quietStart: '00:00', quietEnd: '08:00' }))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-notif-settings__quiet-closed').exists()).toBe(false)
+    const fields = wrapper.findAll('.v2-notif-settings__time-field')
+    expect(fields.length).toBe(2)
+    expect(fields[0].text()).toBe('00:00')
+    expect(fields[1].text()).toBe('08:00')
     wrapper.unmount()
   })
 })

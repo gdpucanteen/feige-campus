@@ -217,7 +217,8 @@ public class V2PaymentController {
                 order.updatedAt());
     }
 
-    static RefundView refundViewOf(RefundOrder refund) {
+    /** 跨包交付面（活动票款取消）复用同一份 RefundOrder→契约映射。 */
+    public static RefundView refundViewOf(RefundOrder refund) {
         return new RefundView(refund.refundId().value(), refund.paymentOrderId().value(), refund.amount().minor(),
                 refund.amount().currency(), refundStatusOf(refund.state()), refund.channelRefundId(),
                 refund.createdAt(), refund.updatedAt());

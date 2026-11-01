@@ -325,7 +325,8 @@ public class V2DirectMessageController {
             secondhandPolicy.requireCertified(ctx.tenant(), "二手商品会话");
             requirePeerCertified(ctx, messages.peerIdForConversation(ctx, id));
         }
-        SentMessage sent = messages.sendIn(ctx, id, body.body(), quotedContentOf(ctx.tenant(), body));
+        SentMessage sent = messages.sendIn(ctx, id, body.body(), quotedContentOf(ctx.tenant(), body),
+                body.replyToMessageId());
         return toWire(sent.message());
     }
 
@@ -342,7 +343,7 @@ public class V2DirectMessageController {
      */
     public record DmMessage(String id, String conversationId, MessageKind kind, String body, String senderUserId,
                             boolean recalled, Instant sentAt, String readStatus, Instant readAt,
-                            String forwardedFromMessageId) {
+                            String forwardedFromMessageId, String replyToMessageId) {
     }
 
     /**
@@ -354,7 +355,8 @@ public class V2DirectMessageController {
      * UTF-16 计 2000 字符内必然满足 2000 码点，消掉"过 4000 校验却被领域 400 拒"的双口径。
      */
     public record DmMessageSendRequest(@NotNull PublicId clientMessageId, @NotNull MessageKind kind,
-                                       @Size(max = 2000) String body, CardType cardType, PublicId cardId) {
+                                       @Size(max = 2000) String body, CardType cardType, PublicId cardId,
+                                       PublicId replyToMessageId) {
     }
 
     /** 契约 {@code DmMessageSendRequest.kind} 的取值域。 */
@@ -425,7 +427,8 @@ public class V2DirectMessageController {
                 view.quotedContentId() == null ? MessageKind.TEXT : MessageKind.CARD,
                 view.body(), view.senderId().value(), view.revoked(), view.createdAt(),
                 view.readStatus(), view.readAt(),
-                view.forwardedFromMessageId() == null ? null : view.forwardedFromMessageId().value());
+                view.forwardedFromMessageId() == null ? null : view.forwardedFromMessageId().value(),
+                view.replyToMessageId() == null ? null : view.replyToMessageId().value());
     }
 
     /**

@@ -89,7 +89,7 @@ const CAMPUS_HOME_SCHEMA: LowcodePageSchemaV3 = {
         { id: 'list-heading', componentType: 'text', componentVersion: '1.0.0', props: { content: '最新活动', lines: 1 }, style: { fontSize: 32, fontWeight: 'bold' }, events: [], visibleWhen: null },
         {
           id: 'activity-list', componentType: 'data-list', componentVersion: '1.0.0',
-          props: { itemLayout: 'card', showDivider: true }, style: {}, events: [{ event: 'tap', actionId: 'go-activity' }], visibleWhen: null,
+          props: { itemLayout: 'card', showDivider: true }, style: {}, events: [{ event: 'tap', actionId: 'go-activity-item' }], visibleWhen: null,
         },
       ],
     },
@@ -104,6 +104,7 @@ const CAMPUS_HOME_SCHEMA: LowcodePageSchemaV3 = {
   ],
   actions: [
     { id: 'go-activity', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'activity-detail', params: { from: { type: 'literal', value: 'home' } } } },
+    { id: 'go-activity-item', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'activity-detail', params: { activityId: { type: 'item', value: 'id' }, from: { type: 'literal', value: 'home' } } } },
     { id: 'go-campus', actionType: 'navigate', config: { target: 'h5-route', route: '/campus' } },
     { id: 'share-home', actionType: 'share', config: { title: '飞鸽校园' } },
     { id: 'call-service', actionType: 'call-phone', config: { phoneNumber: '0755-1234567' } },
@@ -177,8 +178,8 @@ const ACTIVITY_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
         },
         {
           id: 'activity-signup', componentType: 'signup-entry', componentVersion: '1.0.0',
-          props: { label: '立即报名', signupActionKey: 'activity:signup:join', requireVerified: true },
-          style: { height: 88, borderRadius: 16 }, events: [{ event: 'tap', actionId: 'track-signup' }], visibleWhen: null,
+          props: { label: '立即报名', signupActionKey: 'activity:signup:open', requireVerified: true },
+          style: { height: 88, borderRadius: 16 }, events: [{ event: 'tap', actionId: 'signup-activity' }], visibleWhen: null,
         },
       ],
     },
@@ -192,8 +193,15 @@ const ACTIVITY_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
     },
   ],
   actions: [
-    { id: 'login-continue', actionType: 'login-gate', config: { continueActionId: 'track-signup' } },
-    { id: 'track-signup', actionType: 'track-event', config: { eventKey: 'activity.signup.tap' } },
+    { id: 'login-continue', actionType: 'login-gate', config: { continueActionId: 'signup-activity' } },
+    {
+      id: 'signup-activity',
+      actionType: 'native-business-action',
+      config: {
+        nativeActionKey: 'activity:signup:open',
+        params: { activityId: { type: 'route', value: 'activityId' } },
+      },
+    },
   ],
   dataBindings: [
     { sourceId: 'ds-activity-detail', targetNodeId: 'activity-countdown', fieldMapping: [{ from: 'endsAt', to: 'props.endsAt' }] },
@@ -268,13 +276,20 @@ const PRODUCT_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
         {
           id: 'purchase-entry', componentType: 'product-purchase-entry', componentVersion: '1.0.0',
           props: { purchaseActionKey: 'trade:secondhand:order-create', label: '立即购买' },
-          style: { height: 88, borderRadius: 16 }, events: [{ event: 'tap', actionId: 'track-purchase' }], visibleWhen: null,
+          style: { height: 88, borderRadius: 16 }, events: [{ event: 'tap', actionId: 'buy-product' }], visibleWhen: null,
         },
       ],
     },
   ],
   actions: [
-    { id: 'track-purchase', actionType: 'track-event', config: { eventKey: 'product.purchase.tap' } },
+    {
+      id: 'buy-product',
+      actionType: 'native-business-action',
+      config: {
+        nativeActionKey: 'trade:secondhand:order-create',
+        params: { listingId: { type: 'route', value: 'listingId' } },
+      },
+    },
     { id: 'share-product', actionType: 'share', config: { title: '校园好物' } },
   ],
   dataBindings: [
@@ -342,7 +357,7 @@ const GENERIC_LIST_SCHEMA: LowcodePageSchemaV3 = {
     },
   ],
   actions: [
-    { id: 'go-detail', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'activity-detail' } },
+    { id: 'go-detail', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'activity-detail', params: { activityId: { type: 'item', value: 'id' } } } },
     { id: 'track-search', actionType: 'track-event', config: { eventKey: 'list.search.tap' } },
     { id: 'track-tab', actionType: 'track-event', config: { eventKey: 'list.tab.switch' } },
     { id: 'track-loadmore', actionType: 'track-event', config: { eventKey: 'list.loadmore.tap' } },
@@ -736,7 +751,7 @@ const SECONDHAND_LIST_SCHEMA: LowcodePageSchemaV3 = {
     },
   ],
   actions: [
-    { id: 'go-detail', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'product-detail', params: { listingId: { type: 'literal', value: '0197aaaa' } } } },
+    { id: 'go-detail', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'product-detail', params: { listingId: { type: 'item', value: 'id' } } } },
     { id: 'go-publish-listing', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'listing-publish' } },
     { id: 'track-search', actionType: 'track-event', config: { eventKey: 'secondhand.search.tap' } },
     { id: 'track-tab', actionType: 'track-event', config: { eventKey: 'secondhand.tab.switch' } },

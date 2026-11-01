@@ -75,6 +75,13 @@ public final class JooqNotificationPreferenceGateway implements NotificationPref
 
     private static final String TOKEN_AAD_SUFFIX = ":push_token";
 
+    /**
+     * 免打扰时段的判定时区：当前产品面向中国校园，用户设置页只提交 HH:mm，没有时区输入。
+     * 不显式写这一列时 {@code parseZone(null)} 会落到 UTC，东八区用户的 22:00 实际在 06:00 生效。
+     * 多地区运营时应改为随请求/学校配置传入，而不是继续硬编码。
+     */
+    private static final String DEFAULT_QUIET_ZONE = "Asia/Shanghai";
+
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
     private final java.time.Clock clock;
@@ -97,7 +104,12 @@ public final class JooqNotificationPreferenceGateway implements NotificationPref
             return Preference.allOn(accountId);
         }
         return new Preference(accountId,
-                parseKinds(row.get(MUTED_KINDS)),
+                NotificationPreferenceGateway.withUserSwitches(parseKinds(row.get(MUTED_KINDS)),
+                        Boolean.TRUE.equals(row.get(COMMENT_ENABLED)),
+                        Boolean.TRUE.equals(row.get(LIKE_ENABLED)),
+                        Boolean.TRUE.equals(row.get(MESSAGE_ENABLED)),
+                        Boolean.TRUE.equals(row.get(FOLLOW_ENABLED)),
+                        Boolean.TRUE.equals(row.get(ANNOUNCEMENT_ENABLED))),
                 row.get(QUIET_START),
                 row.get(QUIET_END),
                 parseZone(row.get(QUIET_ZONE), accountId),
@@ -151,7 +163,7 @@ public final class JooqNotificationPreferenceGateway implements NotificationPref
         Objects.requireNonNull(accountId, "accountId");
         Objects.requireNonNull(settings, "settings");
         java.time.OffsetDateTime now = java.time.OffsetDateTime.now(clock);
-        // 只写 5 个总开关列 + 免打扰时段；muted_kinds / quiet_zone / 渠道开关 / push token 一律不动。
+        // 5 个总开关列 + 免打扰时段 + 判定时区；muted_kinds / 渠道开关 / push token 一律不动。
         dsl.insertInto(PREFERENCE)
                 .set(P_ACCOUNT_ID, bytes(accountId))
                 .set(COMMENT_ENABLED, settings.commentEnabled())
@@ -161,6 +173,7 @@ public final class JooqNotificationPreferenceGateway implements NotificationPref
                 .set(ANNOUNCEMENT_ENABLED, settings.announcementEnabled())
                 .set(QUIET_START, settings.quietStart())
                 .set(QUIET_END, settings.quietEnd())
+                .set(QUIET_ZONE, DEFAULT_QUIET_ZONE)
                 .set(UPDATED_AT, now)
                 .onDuplicateKeyUpdate()
                 .set(COMMENT_ENABLED, settings.commentEnabled())
@@ -170,6 +183,7 @@ public final class JooqNotificationPreferenceGateway implements NotificationPref
                 .set(ANNOUNCEMENT_ENABLED, settings.announcementEnabled())
                 .set(QUIET_START, settings.quietStart())
                 .set(QUIET_END, settings.quietEnd())
+                .set(QUIET_ZONE, DEFAULT_QUIET_ZONE)
                 .set(UPDATED_AT, now)
                 .execute();
     }

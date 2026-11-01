@@ -12,6 +12,7 @@ export type LedgerEntry = Schemas['LedgerEntry']
 export type PaymentOrder = Schemas['PaymentOrder']
 export type RefundOrder = Schemas['RefundOrder']
 export type WithdrawalOrder = Schemas['WithdrawalOrder']
+export type WithdrawalCapability = Schemas['WithdrawalCapability']
 
 export const MONEY_PATHS = {
   wallet: '/api/v2/wallet',
@@ -22,6 +23,7 @@ export const MONEY_PATHS = {
   refund: (id: string) => `/api/v2/payments/${id}/refund`,
   refundDetail: (id: string) => `/api/v2/refunds/${id}`,
   withdrawals: '/api/v2/withdrawals',
+  withdrawalCapability: '/api/v2/withdrawals/capability',
   withdrawal: (id: string) => `/api/v2/withdrawals/${id}`,
 } as const
 
@@ -68,6 +70,14 @@ export function withdrawalsPager(query: { cursor?: string; limit?: number; statu
 
 export function getWithdrawal(withdrawalId: string, options?: RequestOptions): Promise<WithdrawalOrder> {
   return apiClient.get<WithdrawalOrder>(MONEY_PATHS.withdrawal(withdrawalId), undefined, options)
+}
+
+/**
+ * 自助提现能力（GET /api/v2/withdrawals/capability）：前端进入页面先读，
+ * enabled=false 时入口前置禁用并展示原因，避免用户填完金额后才收到 503。
+ */
+export function getWithdrawalCapability(options?: RequestOptions): Promise<WithdrawalCapability> {
+  return apiClient.get<WithdrawalCapability>(MONEY_PATHS.withdrawalCapability, undefined, options)
 }
 
 /**

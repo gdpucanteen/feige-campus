@@ -94,13 +94,19 @@
         @tap="openDetail(item.id)"
       >
         <view class="v2-feed__post-avatar-col" @tap.stop="openAuthor(item)">
-          <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase() }}</view>
+          <view class="feige-avatar feige-avatar--md" :class="{ 'v2-feed__avatar--img': displayOf(item).avatarSrc }">
+            <image v-if="displayOf(item).avatarSrc" class="v2-feed__avatar-img" :src="displayOf(item).avatarSrc!" mode="aspectFill" />
+            <template v-else>{{ displayOf(item).initial }}</template>
+          </view>
         </view>
         <view class="v2-feed__post-main">
           <view class="v2-feed__post-head">
             <view class="v2-feed__post-id" @tap.stop="openAuthor(item)">
-              <text class="v2-feed__author">{{ item.author?.handle || t('mini.common.campusClassmate') }}</text>
-              <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-feed__verified" />
+              <text class="v2-feed__author">{{ displayOf(item).name }}</text>
+              <!-- 匿名 + 认证标（§3.6）：匿名时认证状态不展示（masked 行为保留） -->
+              <view v-if="item.author?.verification === 'VERIFIED' && !displayOf(item).isAnonymous" class="feige-i feige-i-verified-blue v2-feed__verified" />
+              <!-- 匿名小角标（§3.4）：灰色 pill，仿 pin-tag；persona 名本身已是化名，角标给"这是匿名内容"的明示 -->
+              <text v-if="displayOf(item).isAnonymous" class="v2-feed__anon-tag">{{ t('mini.anon.badge') }}</text>
               <text v-if="pinnedBadgeOf(item)" class="v2-feed__pin-tag">{{ pinnedBadgeOf(item) }}</text>
               <!-- 内容状态标签（F3 §5.1 第 8 条）：学校信息流按租户收窄、逐条策略判定，
                    作者本人能在此看到自己未过审/已下架的内容。不加这枚标签，它们和已发布
@@ -115,7 +121,7 @@
           <view v-if="item.kind === 'REPOST'" class="v2-feed__repost-quote" @tap.stop="openDetail(item.id)">
             <view class="v2-feed__repost-quote-bar" />
             <view class="v2-feed__repost-quote-body">
-              <text class="v2-feed__repost-quote-label">@{{ item.author?.handle || t('mini.common.campusClassmate') }} {{ t('mini.tpl.reposted-a-post') }}</text>
+              <text class="v2-feed__repost-quote-label">{{ repostQuoteAuthorLabel(item) }} {{ t('mini.tpl.reposted-a-post') }}</text>
               <text class="v2-feed__repost-quote-hint">{{ t('mini.tpl.view-original-post') }}</text>
             </view>
           </view>
@@ -389,6 +395,8 @@ import { contentDetailPath, contentStateLabel, isPublicContentState } from '../s
 import { recallFeedScroll, rememberFeedScroll } from '../shared/feed-scroll-memory'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
+// 匿名展示统一口径（§3.4/§4.6）：persona 名/卡通头像/可互动守卫全走共享 helper
+import { authorDisplay, canInteractWithAuthor, type AuthorDisplayLabels } from '../../shared/anonymous-display'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
@@ -399,7 +407,7 @@ import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
 import { hideContentId, loadHiddenContentIds } from '../shared/hidden-contents'
-import { adminModeEnabled, isAdminRole, resetAdminMode } from '../shared/admin-mode'
+import { adminModeEnabled, setAdminRole } from '../shared/admin-mode'
 import { alertAccountRestrictionOnEnter } from '../shared/account-restriction'
 import OnboardingGuide from '../shared/OnboardingGuide.vue'
 import { dismissPublishBubble, publishBubbleVisible } from '../../shared/onboarding'
@@ -564,7 +572,8 @@ function onMuteDurationPick(key: string): void {
 function whyReasonOf(item: Content): string {
   if (isOwnPost(item)) return t('mini.tpl.this-is-your-post-it-appears-in-your-own-list')
   if (activeTab.value === 'FOLLOWING') {
-    return t('mini.tpl.following-feed-reason', { p1: item.author?.handle || t('mini.tpl.this-classmate') })
+    // 关注流解释里的作者名同样走统一口径：匿名帖出 persona（不泄漏真实 handle）
+    return t('mini.tpl.following-feed-reason', { p1: displayOf(item).name })
   }
   if (activeTab.value === 'HOT') {
     return t('mini.tpl.hot-feed-reason')
@@ -580,12 +589,12 @@ const whyText = ref('')
 
 /**
  * 本人帖子判定。
- * 已知限制（2026-10-15）：匿名帖的 author.authorId 是稳定别名、绝不携带真实用户 ID（契约
- * AuthorSnapshotPublic），且契约未下发 ownedByViewer/isMine 之类的"本人内容"布尔标记——
- * 因此本人匿名发帖在信息流里无法被识别，长按菜单只能给"举报"、不给"删除"。
- * 待契约在 Content/作者快照里补"归属于当前查看者"标记后，这里再放行匿名本人帖的删除入口。
+ * 2026-11-01 匿名改版：契约 Content 已下发 {@code ownedByViewer}（匿名帖对本人仍可
+ * 识别）——在场均优先采信它，本人匿名帖从此能出「删除」入口；旧服务端不下发该字段
+ * （undefined）时保持旧口径回退：authorId 相等且非匿名。
  */
 function isOwnPost(item: Content): boolean {
+  if (item.ownedByViewer !== undefined) return item.ownedByViewer === true
   return Boolean(selfUserId.value) && !item.author?.anonymous && item.author?.authorId === selfUserId.value
 }
 
@@ -658,10 +667,11 @@ function paintPoster(ctx: PosterCtx, W: number, H: number, item: Content, drawQr
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, W, H)
   paintBrandHeader(ctx, W, t('mini.tpl.feige-campus'), t('mini.tpl.from-feige-campus'))
-  // 作者
+  // 作者（匿名帖画 persona 匿名名，不落真实 handle——海报是可传播离线产物，泄露面最大）
   ctx.fillStyle = '#141414'
   ctx.font = '700 32px sans-serif'
-  ctx.fillText(`@${item.author?.handle || t('mini.common.campusClassmate')}`, 44, 156)
+  const authorLine = displayOf(item)
+  ctx.fillText(authorLine.isAnonymous ? authorLine.name : `@${authorLine.name}`, 44, 156)
   // 正文
   ctx.fillStyle = '#3c3c43'
   ctx.font = '400 28px sans-serif'
@@ -970,6 +980,24 @@ async function submitFeedReport(): Promise<void> {
 
 function bodyOf(item: Content): string { return item.accessGranted === false ? studentVerifyGuideText() : item.excerpt || item.body || '' }
 
+// ---------- 匿名/实名作者展示（统一走 shared/anonymous-display，§4.6 守卫统一） ----------
+/** 文案由调用方用既有 i18n key 现取（helper 只管逻辑与资产映射）；模板/computed 内调用保持语言切换响应式。 */
+function anonLabels(): AuthorDisplayLabels {
+  return {
+    anonymousFallbackName: t('mini.tpl.anonymous-classmate'),
+    unknownName: t('mini.common.campusClassmate'),
+    anonymousFallbackInitial: t('mini.tpl.avatar-fallback-anonymous'),
+    initialFallback: t('mini.tpl.avatar-fallback'),
+  }
+}
+/** 卡片作者行/头像列/转发引用块/海报/为什么看到的统一出口。 */
+function displayOf(item: Content) { return authorDisplay(item.author ?? null, anonLabels()) }
+/** 转发引用块首段：实名保留既有「@handle」形；匿名出 persona 名（化名不加 @，避免暗示可 @ 联想）。 */
+function repostQuoteAuthorLabel(item: Content): string {
+  const display = displayOf(item)
+  return display.isAnonymous ? display.name : `@${display.name}`
+}
+
 // ---------- 组局卡（组局 v1）：时间格式化与满员判定；契约列表摘要只带基础四格 ----------
 /** 组局时间的短格式：M/D HH:mm（当年内不重复年份，跨年带年——发布器按未来时间约束，通常同年）。 */
 function partyWhenOf(item: Content): string {
@@ -1037,7 +1065,8 @@ function openTopic(topicId: string, topicName: string): void {
   if (!topicId) return
   Taro.navigateTo({ url: `/v2/pages/topic-feed/index?id=${topicId}&name=${encodeURIComponent(topicName)}` })
 }
-function canOpenAuthor(item: Content): boolean { return Boolean(item.author && !item.author.anonymous && !item.author.masked && item.author.authorId) }
+/** 点头像/昵称进主页的守卫：匿名/脱敏作者（authorId 是别名）不跳转——收口到共享 helper。 */
+function canOpenAuthor(item: Content): boolean { return canInteractWithAuthor(item.author) }
 function openAuthor(item: Content): void { if (!canOpenAuthor(item)) return; Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${item.author?.authorId ?? ''}` }) }
 /** 局部更新某条卡片：只替换数组里那一项的对象引用，其余项引用不变。
  *  shallowRef 下 v-for 按 key diff，未变更卡片对象引用不变 → 不重渲，setData 只下发该卡片路径。
@@ -1513,8 +1542,8 @@ onMounted(() => {
       const user = await me()
       selfUserId.value = user.userId
       applyRestrictionFromProfile(user)
-      // 角色不再是管理员时本地管理模式强制复位（与 profile 同口径）
-      if (!isAdminRole(user.role)) resetAdminMode()
+      // 管理视角由服务端角色直接驱动：管理员打开即管，普通用户/角色被回收自动关闭（2026-11-01 改造）
+      setAdminRole(user.role)
     } catch {
       selfUserId.value = ''
     }
@@ -1659,6 +1688,9 @@ onMounted(() => {
 }
 .v2-feed__post--first { padding-top: 20rpx; }
 .v2-feed__post-avatar-col { padding-top: 2rpx; }
+/* 匿名 persona 卡通头像：图片填满字母头像的圆框（与详情页 v2-detail__avatar--img 同口径） */
+.v2-feed__avatar--img { overflow: hidden; }
+.v2-feed__avatar-img { width: 100%; height: 100%; border-radius: 50%; display: block; }
 .v2-feed__post-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
 .v2-feed__post-head { display: flex; align-items: center; justify-content: space-between; }
 .v2-feed__post-id { display: flex; align-items: center; gap: 8rpx; min-width: 0; }
@@ -1667,6 +1699,13 @@ onMounted(() => {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .v2-feed__verified { width: 26rpx; height: 26rpx; flex-shrink: 0; }
+/* 匿名小角标（§3.4）：灰色 pill 仿 pin-tag，介于昵称与置顶标之间 */
+.v2-feed__anon-tag {
+  padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  white-space: nowrap; flex-shrink: 0;
+}
 .v2-feed__post-time { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
 /* ⋯ 菜单钮：官方三点图标（threads.com path），点距与热区保持原口径 */
 .v2-feed__post-more { display: flex; align-items: center; padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; margin-left: auto; }
@@ -1860,7 +1899,7 @@ onMounted(() => {
     height: 84rpx; padding: 0 32rpx;
     background: var(--feige-surface-muted);
     border-radius: var(--feige-radius-full);
-    text { color: var(--feige-text-tertiary); font-size: 27rpx; }
+    text { color: var(--feige-text-tertiary); font-size: calc(27rpx * var(--feige-font-scale, 1)); }
   }
   .v2-feed__aside-search-icon { width: 32rpx; height: 32rpx; }
   .v2-feed__aside-panel {
@@ -1870,7 +1909,7 @@ onMounted(() => {
     display: flex; flex-direction: column; gap: 8rpx;
   }
   .v2-feed__aside-title {
-    font-size: 27rpx; font-weight: 800; color: var(--feige-text);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text);
     padding: 8rpx 16rpx 16rpx;
   }
   .v2-feed__aside-item {
@@ -1878,7 +1917,7 @@ onMounted(() => {
     padding: 18rpx 16rpx;
     border-radius: 16rpx;
     &:active { background: var(--feige-border); }
-    text { font-size: 26rpx; font-weight: 600; color: var(--feige-text); }
+    text { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
   }
   .v2-feed__aside-ico {
     width: 52rpx; height: 52rpx; border-radius: 50%;

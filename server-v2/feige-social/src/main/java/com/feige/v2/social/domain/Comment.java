@@ -35,6 +35,10 @@ public final class Comment {
     private final PublicId authorId;
     private final boolean anonymous;
     private final PublicId pseudonymId;
+    /** 匿名展示昵称（V138）：NULL = 未分配（能力未装配的测试切片；生产读侧经仓储 legacy 兜底派生）。 */
+    private final String anonAlias;
+    /** 匿名预设头像 key（V138 16 枚举）：与 {@link #anonAlias} 同空同非空。 */
+    private final String anonAvatarKey;
     private final VerificationStatus authorVerification;
     private final PublicId parentId;
     private final PublicId rootId;
@@ -50,7 +54,8 @@ public final class Comment {
     private final List<PublicId> mediaIds;
 
     private Comment(PublicId id, PublicId contentId, long tenantId, PublicId authorId, boolean anonymous,
-                    PublicId pseudonymId, VerificationStatus authorVerification, PublicId parentId,
+                    PublicId pseudonymId, String anonAlias, String anonAvatarKey,
+                    VerificationStatus authorVerification, PublicId parentId,
                     PublicId rootId, String body, CommentStatus status, Instant createdAt, Instant updatedAt,
                     Instant deletedAt, int replyCount, long lockVersion, List<PublicId> mediaIds) {
         this.id = Objects.requireNonNull(id, "id");
@@ -66,9 +71,20 @@ public final class Comment {
         if (anonymous && pseudonymId == null) {
             throw new V2Exception(ErrorCode.VALIDATION_FAILED, "匿名评论必须由服务端签发稳定别名");
         }
+        // persona 两列（V138）必须同空或同非空，非空时头像 key 必须在目录内——半残身份在
+        // 读侧会渲染出"有名字没头像"或未知头像，属于聚合完整性事故而不是展示层兜底问题。
+        if ((anonAlias == null) != (anonAvatarKey == null)) {
+            throw new V2Exception(ErrorCode.VALIDATION_FAILED, "匿名昵称与头像必须同时给出或同时缺席");
+        }
+        if (anonAlias != null
+                && (anonAlias.isBlank() || !com.feige.v2.kernel.anon.AnonymousPersonaCatalog.isKnownAvatar(anonAvatarKey))) {
+            throw new V2Exception(ErrorCode.VALIDATION_FAILED, "匿名昵称不能为空且头像必须是预设 key");
+        }
         this.tenantId = tenantId;
         this.anonymous = anonymous;
         this.pseudonymId = pseudonymId;
+        this.anonAlias = anonAlias;
+        this.anonAvatarKey = anonAvatarKey;
         this.body = requireBody(body);
         this.status = Objects.requireNonNull(status, "status");
         this.updatedAt = updatedAt == null ? createdAt : updatedAt;
@@ -86,20 +102,34 @@ public final class Comment {
         this.mediaIds = mediaIds == null || mediaIds.isEmpty() ? List.of() : List.copyOf(mediaIds);
     }
 
-    /** 顶层评论。 */
+    /** 顶层评论（无匿名 persona：仅限非匿名或能力未装配的伪匿名切片）。 */
     public static Comment post(PublicId id, PublicId contentId, long tenantId, PublicId authorId, boolean anonymous,
                                PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                Instant createdAt) {
         return post(id, contentId, tenantId, authorId, anonymous, pseudonymId, authorVerification, body,
-                createdAt, null);
+                createdAt, null, null, null);
     }
 
-    /** 顶层评论（带配图）。 */
+    /** 顶层评论（带配图，无匿名 persona）。 */
     public static Comment post(PublicId id, PublicId contentId, long tenantId, PublicId authorId, boolean anonymous,
                                PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                Instant createdAt, List<PublicId> mediaIds) {
-        return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, authorVerification, null,
-                id, body, CommentStatus.VISIBLE, createdAt, createdAt, null, 0, 1L, mediaIds);
+        return post(id, contentId, tenantId, authorId, anonymous, pseudonymId, authorVerification, body,
+                createdAt, mediaIds, null, null);
+    }
+
+    /**
+     * 顶层评论（带匿名 persona，V138）。
+     *
+     * @param anonAlias     匿名展示昵称；非匿名评论传 null
+     * @param anonAvatarKey 匿名预设头像 key；与 {@code anonAlias} 同空同非空
+     */
+    public static Comment post(PublicId id, PublicId contentId, long tenantId, PublicId authorId, boolean anonymous,
+                               PublicId pseudonymId, VerificationStatus authorVerification, String body,
+                               Instant createdAt, List<PublicId> mediaIds, String anonAlias, String anonAvatarKey) {
+        return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, anonAlias, anonAvatarKey,
+                authorVerification, null, id, body, CommentStatus.VISIBLE, createdAt, createdAt, null, 0, 1L,
+                mediaIds);
     }
 
     /**
@@ -111,23 +141,32 @@ public final class Comment {
     public static Comment reply(Comment parent, PublicId id, PublicId authorId, boolean anonymous,
                                 PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                 Instant createdAt) {
-        return reply(parent, id, authorId, anonymous, pseudonymId, authorVerification, body, createdAt, null);
+        return reply(parent, id, authorId, anonymous, pseudonymId, authorVerification, body, createdAt, null,
+                null, null);
     }
 
-    /** 楼中楼回复（带配图，与主评论同口径）。 */
+    /** 楼中楼回复（带配图，无匿名 persona）。 */
     public static Comment reply(Comment parent, PublicId id, PublicId authorId, boolean anonymous,
                                 PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                 Instant createdAt, List<PublicId> mediaIds) {
+        return reply(parent, id, authorId, anonymous, pseudonymId, authorVerification, body, createdAt, mediaIds,
+                null, null);
+    }
+
+    /** 楼中楼回复（带配图与匿名 persona，V138；persona 口径与 {@link #post} 一致）。 */
+    public static Comment reply(Comment parent, PublicId id, PublicId authorId, boolean anonymous,
+                                PublicId pseudonymId, VerificationStatus authorVerification, String body,
+                                Instant createdAt, List<PublicId> mediaIds, String anonAlias, String anonAvatarKey) {
         Objects.requireNonNull(parent, "parent");
         if (parent.parentId() != null) {
             throw ErrorCode.VALIDATION_FAILED.of("楼中楼只支持两层，请回复顶层评论");
         }
-        return new Comment(id, parent.contentId, parent.tenantId, authorId, anonymous, pseudonymId,
-                authorVerification, parent.id, parent.rootId, body, CommentStatus.VISIBLE, createdAt, createdAt,
-                null, 0, 1L, mediaIds);
+        return new Comment(id, parent.contentId, parent.tenantId, authorId, anonymous, pseudonymId, anonAlias,
+                anonAvatarKey, authorVerification, parent.id, parent.rootId, body, CommentStatus.VISIBLE, createdAt,
+                createdAt, null, 0, 1L, mediaIds);
     }
 
-    /** 仓储重建。 */
+    /** 仓储重建（无 persona 列：仅测试/诊断兼容，生产映射走带 persona 重载）。 */
     public static Comment restore(PublicId id, PublicId contentId, long tenantId, PublicId authorId,
                                   boolean anonymous, PublicId pseudonymId, VerificationStatus authorVerification,
                                   PublicId parentId, PublicId rootId, String body, CommentStatus status,
@@ -137,14 +176,28 @@ public final class Comment {
                 rootId, body, status, createdAt, updatedAt, deletedAt, replyCount, lockVersion, null);
     }
 
-    /** 仓储重建（带配图引用，按 comment_media.position 还原顺序）。 */
+    /** 仓储重建（带配图引用，无 persona 列）。 */
     public static Comment restore(PublicId id, PublicId contentId, long tenantId, PublicId authorId,
                                   boolean anonymous, PublicId pseudonymId, VerificationStatus authorVerification,
                                   PublicId parentId, PublicId rootId, String body, CommentStatus status,
                                   Instant createdAt, Instant updatedAt, Instant deletedAt, int replyCount,
                                   long lockVersion, List<PublicId> mediaIds) {
-        return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, authorVerification, parentId,
-                rootId, body, status, createdAt, updatedAt, deletedAt, replyCount, lockVersion, mediaIds);
+        return restore(id, contentId, tenantId, authorId, anonymous, pseudonymId, null, null, authorVerification,
+                parentId, rootId, body, status, createdAt, updatedAt, deletedAt, replyCount, lockVersion, mediaIds);
+    }
+
+    /**
+     * 仓储重建（带 persona 列 + 配图引用）：persona 两列由仓储映射层填充——存量行在列 NULL
+     * 时按 pseudonymId 派生兜底（D10），本工厂不重复派生。
+     */
+    public static Comment restore(PublicId id, PublicId contentId, long tenantId, PublicId authorId,
+                                  boolean anonymous, PublicId pseudonymId, String anonAlias, String anonAvatarKey,
+                                  VerificationStatus authorVerification, PublicId parentId, PublicId rootId,
+                                  String body, CommentStatus status, Instant createdAt, Instant updatedAt,
+                                  Instant deletedAt, int replyCount, long lockVersion, List<PublicId> mediaIds) {
+        return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, anonAlias, anonAvatarKey,
+                authorVerification, parentId, rootId, body, status, createdAt, updatedAt, deletedAt, replyCount,
+                lockVersion, mediaIds);
     }
 
     /** 配图引用（只读，顺序即展示顺序；空表 = 无配图）。 */
@@ -264,6 +317,16 @@ public final class Comment {
 
     public PublicId pseudonymId() {
         return pseudonymId;
+    }
+
+    /** 匿名展示昵称（V138）：null = 未分配（读侧经仓储 legacy 兜底派生，不落库）。 */
+    public String anonAlias() {
+        return anonAlias;
+    }
+
+    /** 匿名预设头像 key（V138 16 枚举）：与 {@link #anonAlias()} 同空同非空。 */
+    public String anonAvatarKey() {
+        return anonAvatarKey;
     }
 
     public VerificationStatus authorVerification() {

@@ -54,6 +54,7 @@ class V2ErrandFulfillmentControllerTest {
     private ErrandReceiptCodeService receiptCodes;
     private ErrandHandoffService handoffs;
     private AuditTrailPort audit;
+    private com.feige.v2.platform.media.MediaApplicationService media;
     private MockMvc mvc;
 
     @BeforeEach
@@ -64,8 +65,9 @@ class V2ErrandFulfillmentControllerTest {
         receiptCodes = mock(ErrandReceiptCodeService.class);
         handoffs = mock(ErrandHandoffService.class);
         audit = mock(AuditTrailPort.class);
+        media = mock(com.feige.v2.platform.media.MediaApplicationService.class);
         mvc = V2CommerceEndpointHarness.mvc(
-                new V2ErrandFulfillmentController(errands, contacts, evidence, receiptCodes, handoffs, audit),
+                new V2ErrandFulfillmentController(errands, contacts, evidence, receiptCodes, handoffs, audit, media),
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -196,6 +198,9 @@ class V2ErrandFulfillmentControllerTest {
         when(errands.findForParticipant(anyLong(), any(), any())).thenReturn(acceptedErrandForStudent());
         when(evidence.visibleEvidence(anyLong(), any(), any()))
                 .thenReturn(List.of(acceptedEvidence()));
+        when(media.issueEvidenceReadUrl(V2CommerceEndpointHarness.TENANT_A, MEDIA))
+                .thenReturn(new com.feige.v2.platform.port.BlobStorageGateway.SignedUrl(
+                        "https://evidence.example/signed", V2CommerceEndpointHarness.T0.plusSeconds(60), "v1", "sig"));
 
         mvc.perform(get("/api/v2/errand/orders/{id}/evidence", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token"))
@@ -204,6 +209,8 @@ class V2ErrandFulfillmentControllerTest {
                 .andExpect(jsonPath("$.items[0].stage").value("PICKUP"))
                 .andExpect(jsonPath("$.items[0].mediaId").value(MEDIA.value()))
                 .andExpect(jsonPath("$.items[0].status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.items[0].url").value("https://evidence.example/signed"))
+                .andExpect(jsonPath("$.items[0].urlExpiresAt").value("2026-03-01T00:01:00Z"))
                 .andExpect(jsonPath("$.items[0].rejectReason").doesNotExist())
                 .andExpect(jsonPath("$.items[0].capturedAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.serverNow").exists());

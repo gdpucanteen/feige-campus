@@ -117,8 +117,14 @@ public class V2ContentFeedController {
         if (q == null || q.isBlank()) {
             throw ErrorCode.VALIDATION_FAILED.of("q 必填：内容检索不接受空关键词");
         }
-        return V2ContentController.pageOf(outlets.search(viewer, new SearchIndexPort.Query(
+        // 单域检索同样是"真实搜索"：热搜词只认 search_log，不能只有聚合端点落库，
+        // 否则小程序按 tab 检索时热搜永远为空。检索仍用原始 q（保留 SearchIndexPort 的
+        // >64 码点 400 口径），落库用与聚合端点同一套归一化；先检后记，失败的检索不刷热搜。
+        ContentPage page = V2ContentController.pageOf(outlets.search(viewer, new SearchIndexPort.Query(
                 viewer.activeTenantId(), q, null, blankToNull(cursor), limit)));
+        aggregateSearch.recordSearch(viewer.activeTenantId(), viewer.actorId().uuid(),
+                com.feige.v2.content.application.AggregateSearchService.normalize(q));
+        return page;
     }
 
     /**

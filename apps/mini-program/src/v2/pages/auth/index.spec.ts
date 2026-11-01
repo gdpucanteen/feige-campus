@@ -9,7 +9,7 @@ import { V2ApiError } from '../../services/api/client'
 // R-15 收尾：登录成功用 me() 回填 session.viewer（同一请求，不额外发 profile）
 import { useSessionStore } from '../../stores/session'
 
-const { taro, identity, mediaApi, campusApi } = vi.hoisted(() => ({
+const { taro, identity, mediaApi, campusApi, growthApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -46,12 +46,17 @@ const { taro, identity, mediaApi, campusApi } = vi.hoisted(() => ({
   campusApi: {
     listPublicCampuses: vi.fn(),
   },
+  // V137 邀请自动绑定：登录/注册成功后兑换深链带来的邀请码
+  growthApi: {
+    redeemInviteCode: vi.fn(),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/media', () => mediaApi)
 vi.mock('../../services/api/campus', () => campusApi)
+vi.mock('../../services/api/growth', () => growthApi)
 
 /** 夹具假令牌（join 构造避免凭据扫描器误判）。 */
 const ACCESS_FIXTURE = ['access', 'fixture'].join('-')
@@ -104,6 +109,11 @@ beforeEach(() => {
       { tenantId: '2', name: '东校区', latitude: 30.5, longitude: 114.3 },
       { tenantId: '1', name: '主校区', latitude: 30.6, longitude: 114.4 },
     ],
+  })
+  // V137：默认没有暂存邀请码；兑换接口默认成功（个别用例覆写）
+  growthApi.redeemInviteCode.mockResolvedValue({
+    code: 'ABCD2345', inviterRewardPoints: 30, inviteeRewardPoints: 10, alreadyRedeemed: false,
+    redeemedAt: '2026-10-31T00:00:00Z', tierBonusPoints: 0, tiersAchieved: [],
   })
 })
 
@@ -202,6 +212,31 @@ describe('v2 登录/学生认证页', () => {
     await flushPromises()
     expect(useSessionStore().viewer).toBeNull()
     expect(taro.removeStorageSync).toHaveBeenCalledWith('v2_access_token')
+    wrapper.unmount()
+  })
+
+  it('账号封禁：登录失败后亮出公开申诉入口，并带上刚输入的标识', async () => {
+    identity.login.mockRejectedValue(apiError('ACCOUNT_DISABLED', '账号已被封禁', 403))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      identifier: string
+      credential: string
+      captchaCode: string
+      loginErrorCode: string
+      handleLogin: () => Promise<void>
+      goAppeal: () => void
+    }
+    vm.identifier = '13800000000'
+    vm.credential = 'secret'
+    vm.captchaCode = 'AB7D'
+    await vm.handleLogin()
+    await flushPromises()
+    expect(vm.loginErrorCode).toBe('ACCOUNT_DISABLED')
+
+    vm.goAppeal()
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/appeal/index?identifier=13800000000',
+    })
     wrapper.unmount()
   })
 
@@ -366,7 +401,7 @@ describe('v2 登录/学生认证页', () => {
     await vm.chooseAndUploadMaterial()
     await flushPromises()
     expect(taro.chooseMedia).toHaveBeenCalledWith({ count: 1, mediaType: ['image'] })
-    expect(mediaApi.readFileBytes).toHaveBeenCalledWith('wxfile://tmp/card.png')
+        expect(mediaApi.readFileBytes).toHaveBeenCalledWith('wxfile://tmp/card.png', undefined)
     expect(mediaApi.putBytesToUploadUrl).toHaveBeenCalledWith('https://oss.example.com/verification-put', bytes, 'image/png')
     expect(vm.materialState).toBe('done')
     expect(vm.verifyFeedback).toBe('材料已上传，等待学校审核')
@@ -807,6 +842,116 @@ describe('v2 注册选校：公开校区列表 + 就近建议', () => {
     vm.regForm = { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join('') }
     vm.manualSchoolId = '9'
     expect(vm.canRegister).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// V137 邀请自动绑定：深链（H5 海报二维码）/ weapp 分享卡片都带 ?invite= 落到本页，
+// onMounted 存 v2_pending_invite_code，登录成功后兑换（先到先得），用后即删。
+describe('V137 邀请自动绑定', () => {
+  /** 只让暂存键读出邀请码，其余 storage 读（token 等）保持空。 */
+  function stashStorage(code: string): void {
+    taro.getStorageSync.mockImplementation((key: string) => (key === 'v2_pending_invite_code' ? code : ''))
+  }
+
+  type LoginVm = {
+    state: string
+    identifier: string
+    credential: string
+    captchaCode: string
+    handleLogin: () => Promise<void>
+  }
+
+  it('进页读路由参数 invite：合法码落 v2_pending_invite_code（大小写归一）；畸形码不落', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { invite: ' abcd2345 ' } } })
+    const wrapper = await mountPage()
+    expect(taro.setStorageSync).toHaveBeenCalledWith('v2_pending_invite_code', 'ABCD2345')
+    wrapper.unmount()
+
+    taro.setStorageSync.mockClear()
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { invite: 'short' } } })
+    const bad = await mountPage()
+    expect(taro.setStorageSync).not.toHaveBeenCalledWith('v2_pending_invite_code', expect.anything())
+    bad.unmount()
+  })
+
+  it('登录成功 → 自动兑换暂存邀请码，toast 恭喜奖励积分，键用后即删', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
+    stashStorage('ABCD2345')
+    identity.login.mockResolvedValue(TOKENS)
+    identity.me.mockResolvedValue({
+      userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED',
+      tenantId: 't-1', tenantName: '肥哥大学',
+    })
+    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LoginVm
+
+    vm.identifier = '13800000000'
+    vm.credential = 'secret'
+    vm.captchaCode = 'AB7D'
+    await vm.handleLogin()
+    await flushPromises()
+
+    expect(growthApi.redeemInviteCode).toHaveBeenCalledWith('ABCD2345', expect.anything())
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '兑换成功，+10 积分', icon: 'none' })
+    // 用后即删：兑换发起时就删键，不论成败
+    expect(taro.removeStorageSync).toHaveBeenCalledWith('v2_pending_invite_code')
+    expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('登录成功但兑换 409（已被邀请过/码无效）→ 静默清除不阻断登录流，也不弹兑换提示', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
+    stashStorage('ABCD2345')
+    identity.login.mockResolvedValue(TOKENS)
+    identity.me.mockResolvedValue({
+      userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED',
+      tenantId: 't-1', tenantName: '肥哥大学',
+    })
+    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    growthApi.redeemInviteCode.mockRejectedValue(apiError('CONFLICT', '你已使用过邀请码，不能重复兑换', 409))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LoginVm
+
+    vm.identifier = '13800000000'
+    vm.credential = 'secret'
+    vm.captchaCode = 'AB7D'
+    await vm.handleLogin()
+    await flushPromises()
+
+    expect(growthApi.redeemInviteCode).toHaveBeenCalled()
+    expect(vm.state).toBe('success')
+    // 静默：不出"兑换成功"类 toast；登录后的跳转照常发生
+    for (const call of taro.showToast.mock.calls) {
+      expect(String(call[0]?.title)).not.toContain('兑换成功')
+    }
+    expect(taro.navigateBack).toHaveBeenCalled()
+    // 用后即删：失败也删键，不给下一个账号残留
+    expect(taro.removeStorageSync).toHaveBeenCalledWith('v2_pending_invite_code')
+    wrapper.unmount()
+  })
+
+  it('没有暂存邀请码时登录：兑换接口根本不被调用', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
+    stashStorage('')
+    identity.login.mockResolvedValue(TOKENS)
+    identity.me.mockResolvedValue({
+      userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED',
+      tenantId: 't-1', tenantName: '肥哥大学',
+    })
+    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LoginVm
+
+    vm.identifier = '13800000000'
+    vm.credential = 'secret'
+    vm.captchaCode = 'AB7D'
+    await vm.handleLogin()
+    await flushPromises()
+
+    expect(growthApi.redeemInviteCode).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

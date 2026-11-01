@@ -16,6 +16,7 @@ const { taro, moneyApi } = vi.hoisted(() => ({
   },
   moneyApi: {
     getWallet: vi.fn(),
+    getWithdrawalCapability: vi.fn(),
     createWithdrawal: vi.fn(),
   },
 }))
@@ -40,9 +41,24 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   moneyApi.getWallet.mockResolvedValue(wallet())
+  moneyApi.getWithdrawalCapability.mockResolvedValue({ enabled: true })
 })
 
 describe('v2 提现申请表单', () => {
+  it('提现能力未接通：CTA 禁用，submit 不发请求，展示原因', async () => {
+    moneyApi.getWithdrawalCapability.mockResolvedValue({
+      enabled: false, reason: 'SELF_WITHDRAWAL_PAYOUT_NOT_CONFIGURED',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { yuan: string; onSubmit: () => Promise<void>; canSubmit: boolean }
+    vm.yuan = '10'
+    expect(vm.canSubmit).toBe(false)
+    await vm.onSubmit()
+    expect(moneyApi.createWithdrawal).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('自助提现出款渠道未接通')
+    wrapper.unmount()
+  })
+
   it('渲染可用余额', async () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('¥125.00')

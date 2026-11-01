@@ -98,6 +98,8 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     icon: 'Money',
     children: [
       { path: '/v2/orders', title: '订单管理', icon: 'ShoppingCart', i18nKey: 'admin.menu.orders', permission: 'trade.orders' },
+      // V129 审批中心：申请/复核的就是订单强操作，权限与订单治理同键
+      { path: '/v2/approvals', title: '审批中心', icon: 'Stamp', i18nKey: 'admin.menu.approvals', permission: 'trade.orders' },
       // 资金流水（本校入款出款全量分录，只读）：与提现同组不同权（finance.ledger）
       { path: '/v2/funds-ledger', title: '资金流水', icon: 'Wallet', permission: 'finance.ledger' },
       // 补偿/差异工单：资金人工出口（列表/裁决/红冲/退款重试与释放），与资金流水同权
@@ -140,6 +142,18 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     icon: 'Headset',
     children: [
       { path: '/v2/feedback', title: '反馈工单', icon: 'ChatLineRound', i18nKey: 'admin.menu.feedback', permission: 'feedback.manage' },
+      // V137 平台客服联系方式：微信客服二维码 + 公告（GLOBAL 单行）；与服务端 contact.manage 键同名同序
+      { path: '/v2/contact-config', title: '客服联系方式', icon: 'Headset', i18nKey: 'admin.menu.contactConfig', permission: 'contact.manage' },
+    ],
+  },
+  {
+    // 与服务端 AdminPermissionCatalog 的 growth 分组同名同序：菜单可见性 = 拦截器强制键。
+    key: 'growth',
+    title: '增长与积分',
+    i18nKey: 'admin.menu.group_growth',
+    icon: 'Coin',
+    children: [
+      { path: '/v2/rewards', title: '积分商城', icon: 'Present', i18nKey: 'admin.menu.rewards', permission: 'growth.rewards' },
     ],
   },
   {

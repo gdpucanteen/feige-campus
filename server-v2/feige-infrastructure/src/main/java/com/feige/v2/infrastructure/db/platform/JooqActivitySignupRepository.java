@@ -50,13 +50,16 @@ public final class JooqActivitySignupRepository implements ActivitySignupReposit
     private static final Field<byte[]> S_ACTIVITY = field(name("activity_id"), byte[].class);
     private static final Field<byte[]> S_ACCOUNT = field(name("account_id"), byte[].class);
     private static final Field<String> S_STATE = field(name("state"), String.class);
+    private static final Field<byte[]> S_PAYMENT = field(name("payment_order_id"), byte[].class);
+    private static final Field<LocalDateTime> S_PAID_AT = field(name("paid_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> S_HOLD_EXPIRES = field(name("hold_expires_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> S_CHECKED_IN = field(name("checked_in_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> S_CREATED = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> S_UPDATED = field(name("updated_at"), LocalDateTime.class);
     private static final Field<Long> S_VERSION = field(name("version"), Long.class);
 
-    private static final Field<?>[] S_COLUMNS = {S_ID, S_TENANT, S_ACTIVITY, S_ACCOUNT, S_STATE,
-            S_CHECKED_IN, S_CREATED, S_UPDATED, S_VERSION};
+    private static final Field<?>[] S_COLUMNS = {S_ID, S_TENANT, S_ACTIVITY, S_ACCOUNT, S_STATE, S_PAYMENT,
+            S_PAID_AT, S_HOLD_EXPIRES, S_CHECKED_IN, S_CREATED, S_UPDATED, S_VERSION};
 
     private static final Field<byte[]> A_ID = field(name("id"), byte[].class);
     private static final Field<Long> A_TENANT = field(name("tenant_id"), Long.class);
@@ -105,6 +108,9 @@ public final class JooqActivitySignupRepository implements ActivitySignupReposit
                     .set(S_ACTIVITY, bytes(signup.activityId()))
                     .set(S_ACCOUNT, bytes(signup.accountId()))
                     .set(S_STATE, signup.state())
+                    .set(S_PAYMENT, bytes(signup.paymentOrderId()))
+                    .set(S_PAID_AT, utc(signup.paidAt()))
+                    .set(S_HOLD_EXPIRES, utc(signup.holdExpiresAt()))
                     .set(S_CHECKED_IN, utc(signup.checkedInAt()))
                     .set(S_CREATED, utc(signup.createdAt()))
                     .set(S_UPDATED, utc(signup.updatedAt()))
@@ -126,6 +132,9 @@ public final class JooqActivitySignupRepository implements ActivitySignupReposit
         Objects.requireNonNull(signup, "signup");
         return dsl.update(SIGNUP)
                 .set(S_STATE, signup.state())
+                .set(S_PAYMENT, bytes(signup.paymentOrderId()))
+                .set(S_PAID_AT, utc(signup.paidAt()))
+                .set(S_HOLD_EXPIRES, utc(signup.holdExpiresAt()))
                 .set(S_CHECKED_IN, utc(signup.checkedInAt()))
                 .set(S_UPDATED, utc(signup.updatedAt()))
                 .set(S_VERSION, signup.version())
@@ -224,6 +233,18 @@ public final class JooqActivitySignupRepository implements ActivitySignupReposit
         return pageOf(fetched, limit, signup -> signup.id().value());
     }
 
+    @Override
+    public List<ActivitySignup> findExpiredHolds(Instant now, int limit) {
+        Objects.requireNonNull(now, "now");
+        return dsl.select(S_COLUMNS)
+                .from(SIGNUP)
+                .where(S_STATE.eq(ActivitySignup.PENDING_PAYMENT))
+                .and(S_HOLD_EXPIRES.le(utc(now)))
+                .orderBy(S_ID)
+                .limit(limit)
+                .fetch(this::map);
+    }
+
     private static Condition keyset(PublicId cursor) {
         return cursor == null ? trueCondition() : S_ID.greaterThan(bytes(cursor));
     }
@@ -235,6 +256,9 @@ public final class JooqActivitySignupRepository implements ActivitySignupReposit
                 requireColumn(id(row.get(S_ACTIVITY)), "activity_id", "ActivitySignup", signupId),
                 requireColumn(id(row.get(S_ACCOUNT)), "account_id", "ActivitySignup", signupId),
                 requireColumn(row.get(S_STATE), "state", "ActivitySignup", signupId),
+                id(row.get(S_PAYMENT)),
+                instant(row.get(S_PAID_AT)),
+                instant(row.get(S_HOLD_EXPIRES)),
                 instant(row.get(S_CHECKED_IN)),
                 requireInstant(row.get(S_CREATED), "created_at", "ActivitySignup", signupId),
                 requireInstant(row.get(S_UPDATED), "updated_at", "ActivitySignup", signupId),

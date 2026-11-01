@@ -260,6 +260,17 @@ class JooqContentRepositoryTest {
     }
 
     @Test
+    @DisplayName("作者主页/作者中心：AUTHOR_HOME 在 SQL 排除 DELETED，避免软删行挤掉整页")
+    void authorHomeExcludesDeletedInSql() {
+        db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
+
+        repository.listRecords(ContentListQuery.authorHome(TENANT, PublicId.random(), null, 10));
+
+        assertThat(db.wherePartAt(0)).contains("`state` <> ?");
+        assertThat(db.bindingsAt(0)).contains(TENANT, "DELETED");
+    }
+
+    @Test
     @DisplayName("游标续页：公共流复合 keyset (pinned, id) 谓词；伪造游标在解码处直接拒绝，进不了 SQL")
     void cursorKeysetAndRejection() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));

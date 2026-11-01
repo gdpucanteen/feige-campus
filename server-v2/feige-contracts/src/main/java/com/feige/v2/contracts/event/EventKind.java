@@ -48,6 +48,14 @@ public enum EventKind {
     // ---- 内容 / 访问策略 ----
     CONTENT_PUBLISHED("content.published", 1, "content", "content", Category.SEARCH, Priority.NORMAL),
     CONTENT_STATE_CHANGED("content.stateChanged", 1, "content", "content", Category.SEARCH, Priority.NORMAL),
+    /** 人工审核结论：收件人=作者本人（消费端按 contentId 回查作者，事件载荷不携带真实用户 ID）。 */
+    CONTENT_REVIEWED("content.reviewed", 1, "content", "content", Category.NOTIFY, Priority.NORMAL),
+    /**
+     * 管理动作（置顶/加精/折叠/隐藏/恢复）触达作者：收件人=作者本人，消费端按 contentId 回查。
+     * 与审核结论分属两个事件：文案口径不同，且管理动作可反复发生（幂等令牌带修订号+动作），
+     * 不复用 CONTENT_REVIEWED 的"一次性结论"语义。
+     */
+    CONTENT_MODERATED("content.moderated", 1, "content", "content", Category.NOTIFY, Priority.NORMAL),
     ACCESS_POLICY_CHANGED("accessPolicy.changed", 1, "school_access_policy", "identity", Category.SEARCH, Priority.HIGH),
     STUDENT_VERIFICATION_CHANGED("studentVerification.changed", 1, "student_verification", "identity", Category.CACHE, Priority.HIGH),
 

@@ -39,6 +39,7 @@ class JooqDirectMessageRepositoryTest {
     private static final Field<String> SCOPE = field(name("client_message_id"), String.class);
     private static final Field<String> BODY_SEARCH = field(name("body_search"), String.class);
     private static final Field<byte[]> FORWARDED = field(name("forwarded_from_message_id"), byte[].class);
+    private static final Field<byte[]> REPLY_TO = field(name("reply_to_message_id"), byte[].class);
     private static final Field<LocalDateTime> DELIVERED_AT = field(name("delivered_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> READ_AT = field(name("read_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> RECALLED_AT = field(name("recalled_at"), LocalDateTime.class);
@@ -48,8 +49,8 @@ class JooqDirectMessageRepositoryTest {
     private static final Field<byte[]> PARTICIPANT_B = field(name("participant_b"), byte[].class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, CONVERSATION_ID, SENDER_ID, BODY, BODY_SEARCH, QUOTED,
-            FORWARDED, SCOPE, DELIVERED_AT, READ_AT, RECALLED_AT, DESTROYED_AT, CREATED_AT, PARTICIPANT_A,
-            PARTICIPANT_B};
+            FORWARDED, REPLY_TO, SCOPE, DELIVERED_AT, READ_AT, RECALLED_AT, DESTROYED_AT, CREATED_AT,
+            PARTICIPANT_A, PARTICIPANT_B};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
@@ -74,13 +75,25 @@ class JooqDirectMessageRepositoryTest {
         assertThat(sql).startsWith("insert into `direct_message`");
         Object[] bindings = db.lastBindings();
         assertThat(bindings[7]).as("转发来源为空").isNull();
-        assertThat(bindings[8]).isEqualTo("dm:actor:dm.send:conv:key-1");
-        assertThat(bindings[9]).as("delivered 为空").isNull();
-        assertThat(bindings[10]).as("read 为空").isNull();
-        assertThat(bindings[11]).as("recalled 为空").isNull();
-        assertThat(bindings[12]).isEqualTo(UTC_T0);
+        assertThat(bindings[8]).as("引用消息为空").isNull();
+        assertThat(bindings[9]).isEqualTo("dm:actor:dm.send:conv:key-1");
+        assertThat(bindings[10]).as("delivered 为空").isNull();
+        assertThat(bindings[11]).as("read 为空").isNull();
+        assertThat(bindings[12]).as("recalled 为空").isNull();
+        assertThat(bindings[13]).isEqualTo(UTC_T0);
         assertThat((byte[]) bindings[4]).as("正文密文")
                 .isNotEqualTo("私信正文".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    @DisplayName("引用回复：reply_to_message_id 按列绑定（V130）")
+    void insertBindsReplyToMessage() {
+        PublicId replyTo = PublicId.random();
+        DirectMessage reply = DirectMessage.send(PublicId.random(), PublicId.random(), PublicId.random(),
+                PublicId.random(), 7301L, null, null, replyTo, "引用回复", "dm:reply:key", T0);
+        repository.insertIfNew(reply);
+
+        assertThat((byte[]) db.lastBindings()[8]).isEqualTo(UuidBytes.toBytes(replyTo.uuid()));
     }
 
     @Test
@@ -134,9 +147,11 @@ class JooqDirectMessageRepositoryTest {
         PublicId sender = PublicId.random();
         PublicId recipient = PublicId.random();
         byte[] body = CIPHER.encrypt("还原正文", JooqDirectMessageRepository.bodyAad(messageId));
+        PublicId replyTo = PublicId.random();
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(messageId.uuid()), 7301L,
                 UuidBytes.toBytes(conversationId.uuid()), UuidBytes.toBytes(sender.uuid()), body, "还原正文",
-                null, null, "scope-x", LocalDateTime.ofInstant(T0.plusSeconds(1), ZoneOffset.UTC), null, null,
+                null, null, UuidBytes.toBytes(replyTo.uuid()), "scope-x",
+                LocalDateTime.ofInstant(T0.plusSeconds(1), ZoneOffset.UTC), null, null,
                 null, UTC_T0, UuidBytes.toBytes(sender.uuid()), UuidBytes.toBytes(recipient.uuid())});
 
         DirectMessage restored = repository.findById(messageId).orElseThrow();
@@ -144,6 +159,7 @@ class JooqDirectMessageRepositoryTest {
         assertThat(restored.status()).isEqualTo(DirectMessageStatus.DELIVERED);
         assertThat(restored.deliveredAt()).isEqualTo(T0.plusSeconds(1));
         assertThat(restored.persistedBodyForStorage()).isEqualTo("还原正文");
+        assertThat(restored.replyToMessageId()).isEqualTo(replyTo);
         assertThat(restored.lockVersion()).as("派生版本 = 1 + delivered").isEqualTo(2L);
     }
 
@@ -157,13 +173,15 @@ class JooqDirectMessageRepositoryTest {
         PublicId quotedContentId = PublicId.random();
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(messageId.uuid()), 7301L,
                 UuidBytes.toBytes(conversationId.uuid()), UuidBytes.toBytes(sender.uuid()), null, null,
-                UuidBytes.toBytes(quotedContentId.uuid()), null, "scope-destroyed", null, null, null,
+                UuidBytes.toBytes(quotedContentId.uuid()), null, UuidBytes.toBytes(PublicId.random().uuid()),
+                "scope-destroyed", null, null, null,
                 LocalDateTime.ofInstant(T0.plusSeconds(90 * 24 * 60 * 60L), ZoneOffset.UTC), UTC_T0,
                 UuidBytes.toBytes(sender.uuid()), UuidBytes.toBytes(recipient.uuid())});
 
         DirectMessage restored = repository.findById(messageId).orElseThrow();
 
         assertThat(restored.persistedBodyForStorage()).isEqualTo("[消息已销毁]");
+        assertThat(restored.replyToMessageId()).as("销毁时引用回链一并清空").isNull();
         assertThat(restored.renderedBody()).isEqualTo("[消息已销毁]");
         assertThat(restored.quotedContentId()).isNull();
         assertThat(restored.carriesContent()).isFalse();
