@@ -63,9 +63,10 @@ import { useFontScale } from '../../shared/theme'
  * 返回 503 CAPABILITY_NOT_CONFIGURED——本页把该错误原样展示为"出款渠道未接通，请联系管理员"，
  * 绝不假装成功。余额不足（409）等业务错误同样如实透出。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import { createWithdrawal, getWallet, getWithdrawalCapability, type WalletAccount } from '../../services/api/money'
+import { generateIdempotencyKey } from '../../services/api/client'
 import { errorTextOf, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useMiniI18n } from '../../i18n'
 
@@ -78,6 +79,11 @@ const wallet = ref<WalletAccount | null>(null)
 const loadingBalance = ref(true)
 const capabilityState = ref<'loading' | 'enabled' | 'disabled'>('loading')
 const yuan = ref('')
+// 提现幂等键（SL-02，2026-11-02）：进入页面时生成一次，手动重试复用同一键——
+// 此前每次提交都让 API 层新生成键，用户重试＝新键＝服务端可能落两笔提现单（双花形状）。
+// 成功或金额变更时轮换；网络层对显式传入的键不再自造（client.ts L845 口径）。
+const withdrawIdemKey = ref(generateIdempotencyKey())
+watch(yuan, () => { withdrawIdemKey.value = generateIdempotencyKey() })
 const submitting = ref(false)
 const hint = ref('')
 const hintError = ref(false)
@@ -162,7 +168,7 @@ async function onSubmit(): Promise<void> {
 
   submitting.value = true; hint.value = ''; hintError.value = false
   try {
-    await createWithdrawal({ amountMinor: minor, currency: wallet.value?.currency ?? 'CNY' }, { skipRetry: true })
+    await createWithdrawal({ amountMinor: minor, currency: wallet.value?.currency ?? 'CNY' }, { skipRetry: true, idempotencyKey: withdrawIdemKey.value })
     await Taro.showModal({
       title: t('mini.withdraw.successTitle'),
       content: t('mini.withdraw.successMsg', { amount: formatMoney(minor, wallet.value?.currency ?? 'CNY') }),

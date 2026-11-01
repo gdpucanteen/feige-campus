@@ -138,4 +138,30 @@ describe('v2 提现申请表单', () => {
     expect(moneyApi.getWallet.mock.calls.length).toBeGreaterThanOrEqual(2)
     wrapper.unmount()
   })
+
+  it('幂等键固定（SL-02）：失败重试复用同一 Idempotency-Key，金额变更才轮换', async () => {
+    moneyApi.createWithdrawal.mockRejectedValueOnce(new V2ApiError({
+      code: 'INTERNAL_ERROR', number: 10000, httpStatus: 500,
+      message: '网络抖动', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { yuan: string; onSubmit: () => Promise<void> }
+    vm.yuan = '10'
+    await vm.onSubmit()
+    await flushPromises()
+    const first = (moneyApi.createWithdrawal.mock.calls[0][1] as { idempotencyKey?: string }).idempotencyKey
+    expect(first).toBeTruthy()
+    // 失败重试：同一金额 → 同一键（服务端据此去重，手动重试不再变成新提现单）
+    await vm.onSubmit()
+    await flushPromises()
+    const second = (moneyApi.createWithdrawal.mock.calls[1][1] as { idempotencyKey?: string }).idempotencyKey
+    expect(second).toBe(first)
+    // 金额变更 → 轮换新键（这是用户有意发起的新提现）
+    vm.yuan = '20'
+    await vm.onSubmit()
+    await flushPromises()
+    const third = (moneyApi.createWithdrawal.mock.calls[2][1] as { idempotencyKey?: string }).idempotencyKey
+    expect(third).not.toBe(first)
+    wrapper.unmount()
+  })
 })

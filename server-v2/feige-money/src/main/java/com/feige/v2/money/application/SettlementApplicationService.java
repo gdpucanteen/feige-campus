@@ -318,31 +318,9 @@ public class SettlementApplicationService {
                 posted.posting().entries().size());
     }
 
-    /**
-     * 撤销一笔已完成的结算：账本侧追加红冲分录，业务侧状态置 REVERSED。
-     *
-     * <p>红冲幂等键固定为 {@code <原幂等键>:reversal}，因此重复撤销只会落一次反向分录。
-     */
-    public SettlementResult reverseSettlement(PublicId settlementId, String reason, PublicId operatorId) {
-        return unitOfWork.inTransaction(() -> reverseSettlementInTx(settlementId, reason, operatorId));
-    }
-
-    private SettlementResult reverseSettlementInTx(PublicId settlementId, String reason, PublicId operatorId) {
-        SettlementRecord record = settlements.requireById(settlementId);
-        if (!record.isSettled()) {
-            throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE
-                    .of("结算 " + settlementId + " 状态 " + record.state() + " 不可撤销");
-        }
-        Instant now = time.now();
-        LedgerApplicationService.PostResult reversed = ledger.reverse(record.businessEventId(),
-                record.businessEventId() + ":reversal", operatorId);
-        SettlementRecord updated = settlements.save(record.reversed(reason, now), record.expectedVersion());
-        auditSystem(updated.tenantId(), "SETTLEMENT_REVERSED", updated.settlementId(), "OK",
-                (reason == null ? "人工撤销" : reason) + " reversalKey=" + reversed.posting().businessEventId(),
-                updated.traceId(), now);
-        return new SettlementResult(updated.settlementId(), updated.businessEventId(), updated.kind(),
-                updated.orderId(), updated.amount(), updated.state(), false, reversed.posting().entries().size());
-    }
+    // （QA-01，2026-11-02）reverseSettlement / reverseSettlementInTx 已删除：零调用点、零测试引用的
+    // 公开资金写方法（结算冲正）。接线时必须带 operation_approval 审批与并发用例，不允许
+    // "能改余额但没人测过"的方法留在应用服务面。红冲分录能力本身仍在 LedgerApplicationService。
 
     /**
      * 解析命令涉及的账户并生成记账腿。

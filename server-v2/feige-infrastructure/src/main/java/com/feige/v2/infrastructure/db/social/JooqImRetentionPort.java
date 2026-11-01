@@ -37,6 +37,9 @@ public final class JooqImRetentionPort implements ImRetentionPort {
             field(name("direct_message", "conversation_id"), byte[].class);
     private static final Field<byte[]> MESSAGE_BODY =
             field(name("direct_message", "body_ciphertext"), byte[].class);
+    /** 明文检索副本（会话内 LIKE 用，V-04）：销毁必须与密文正文同事务清空，承诺才是"不可逆"。 */
+    private static final Field<String> MESSAGE_BODY_SEARCH =
+            field(name("direct_message", "body_search"), String.class);
     private static final Field<byte[]> MESSAGE_MEDIA = field(name("direct_message", "media_id"), byte[].class);
     private static final Field<LocalDateTime> MESSAGE_DESTROYED_AT =
             field(name("direct_message", "destroyed_at"), LocalDateTime.class);
@@ -111,6 +114,7 @@ public final class JooqImRetentionPort implements ImRetentionPort {
             DSLContext tx = configuration.dsl();
             tx.update(table(name("direct_message")))
                     .set(MESSAGE_BODY, (byte[]) null)
+                    .set(MESSAGE_BODY_SEARCH, (String) null)
                     .set(MESSAGE_MEDIA, (byte[]) null)
                     .set(MESSAGE_DESTROYED_AT, at)
                     .where(MESSAGE_ID.in(messageKeyBytes))

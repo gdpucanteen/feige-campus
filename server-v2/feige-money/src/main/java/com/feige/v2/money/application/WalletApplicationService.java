@@ -431,9 +431,8 @@ public class WalletApplicationService {
         return changeFrozenFlag(accountId, true, operatorId, reason, traceId);
     }
 
-    public LedgerAccount riskUnfreezeAccount(PublicId accountId, PublicId operatorId, String reason, String traceId) {
-        return changeFrozenFlag(accountId, false, operatorId, reason, traceId);
-    }
+    // （QA-01，2026-11-02）riskUnfreezeAccount 已删除：零调用点、零测试引用的公开资金写方法
+    // 等于"能改余额但没人测过"。解冻走风控人工流程接线时再回来，届时必须带审批与并发用例。
 
     private LedgerAccount changeFrozenFlag(PublicId accountId, boolean frozen, PublicId operatorId, String reason,
                                            String traceId) {
