@@ -76,7 +76,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_dlq_open_count` | Gauge | `event_type` | `state=OPEN` 的死信数，必须人工归零 —— 但**人工归零当前没有可调用入口**（重放/放弃只有领域服务与仓储，管理端属 Task 13），所以这条读数在入口就绪前会长期 >0，见台账 §29.16 |
 | `feige_v2_inbox_duplicate_total` | Counter | `consumer_group` | 命中 `inbox_event` 主键的重复投递（幂等生效证据） |
 | `feige_v2_inbox_payload_conflict_total` | Counter | `consumer_group` | 同 `eventId` 不同 `payload_hash` —— 重放被篡改，P0 |
-| `feige_v2_durable_job_state` | Gauge | `job_type`, `state` | 未收敛状态分布；`SUCCEEDED` 是 400 天保留的历史不进读数（否则这条指标是"累计开过多少任务"），`FAILED`/`BLOCKED` 不会自愈必须可见 |
+| `feige_v2_durable_job_state` | Gauge | `job_type`, `state` | 未收敛状态分布；`SUCCEEDED` 是 400 天保留的历史不进读数（否则这条指标是"累计开过多少任务"），`FAILED`/`BLOCKED` 不会自愈必须可见。分组序列（`job_type`×`state`）由 `EventBacklogGauges` 每 15s 刷新；同 gauge 另有一条 `state="STALLED"` 的**跨类型停滞总值**（FAILED/BLOCKED + 持锁 worker 已死的到期 RUNNING，口径单一真源是 `DurableJobRepository#countStalled`，O-02 接线）——它不带 `job_type`，也**不得与分组序列求和相加**（FAILED/BLOCKED 会被数两遍），"到期 RUNNING"那部分只有它看得见。消费告警：`V2DurableJobStuck`（RETRY>50）、`V2DurableJobFailedOrBlocked`（FAILED\|BLOCKED>0，critical） |
+| `feige_v2_durable_job_revive_total` | Counter | `job_type` | money 侧 durable_job FAILED 行被同键重排**复活**（attempts 归零、重试预算重发）的次数；仅真正复活（更新到行）时计数，0 行（并发下已被处理）不计。复活即外呼预算重置：渠道持续拒绝时同一业务键会以退避节奏无限重烧预算，此前这一事实只落库、无任何信号面（台账 O-02）。当前只做观测面、未绑定告警阈值；与 `V2DurableJobFailedOrBlocked` 联读可分辨"新失败"与"复活后再失败" |
 | `feige_v2_durable_job_duration_seconds` | Histogram | `job_type` | 与 `job_run_history.duration_ms` 对齐 |
 
 ### 3.2 资金与账本
@@ -251,6 +252,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2DeadLetterOpenBacklog | `sum(feige_v2_dlq_open_count) > 0` for 30m | warning | **未定** | — | 30 分钟这个窗长是拍的，待与补偿节奏对齐 |
 | V2DeadLetterOpenStale | `sum by (event_type)(feige_v2_dlq_open_count) > 0` for 24h | critical | 否（先处置/登记放弃） | RTO 60min | R-115：OPEN 死信过 30m 分诊窗仍不归零，升级为「处置流程失效」；沿用同一 gauge 不新增指标；不自动关写入口，但 24h 内须按 V2-OPERATIONS.md §2.6 处置或登记放弃原因 |
 | V2DurableJobStuck | `sum(feige_v2_durable_job_state{state="RETRY"}) > 50` for 15m | warning | **未定** | — | 50 条与 15 分钟均无出处，待 owner 定 |
+| V2DurableJobFailedOrBlocked | `feige_v2_durable_job_state{state=~"FAILED\|BLOCKED"} > 0` for 5m | critical | 否（停写不修任务；人工定位成因后由同键重排复活才是出口） | RTO 60min（资金出口链路收敛） | `> 0` 而不是"够多再喊"：FAILED/BLOCKED 不会自愈（`DurableJob#due` 对这两种返回 false），第一条就该有人知道（与 `V2ErrandOrdersDisputed` 同一判据哲学）。durable_job 转 FAILED **不写** `dead_letter_event`，`V2DeadLetterOpen*` 两条接不住它——在这条规则之前，"1 条资金任务卡 FAILED"对全部告警面静默（台账 O-02 的判级依据）。`for: 5m` 盖过两轮 15s 刷新，避开单次抓取抖动；RETRY 堆积归 `V2DurableJobStuck`，STALLED 总值是观测面不是判据，都不进这条的分子 |
 | V2AdapterCircuitOpen | `increase(feige_v2_adapter_calls_total{outcome="circuit_open"}[5m]) > 0` for 1m | warning | 否 | 外部依赖韧性 | 熔断是保护动作；先确认是否短暂抖动，再按组件降级预案处理 |
 | V2AdapterFailRateHigh | `sum by (component)(rate(feige_v2_adapter_calls_total{outcome="fail"}[10m])) > 0.5` for 5m | critical | 否（先隔离/降级） | 外部依赖可用性 | 适配器持续失败说明供应商或凭据链路不可用，先隔离故障组件，避免扩大影响 |
 | V2AdapterFailureRatioHigh | 失败调用占全部调用 > 20% for 10m | warning | 否 | 外部依赖可用性 | 低流量场景用失败占比发现整体不可用，按组件检查网络、凭据和配额 |
@@ -291,6 +293,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 * `V2ErrandOrdersDisputed`：按 `sum by ()` 之外的维度查不到，直接查订单表 `order_state IN ('DISPUTED','POST_COMPLETION_DISPUTE')` 取具体订单号（整表读数刻意不带租户 label，租户维度走 SQL 对账）。**这是 P0-2「无裁决入口」的告警面**：如果反复出现同一批订单，说明缺的不是告警而是裁决入口，按 P0-2 的处置推进；能出清的单据由客服裁决后，下一轮刷新（15s 级）自己归零。
 * `V2ErrandReceiptCodeLocked`：取 `errand_receipt_code` 中 `locked_until > now` 的 `order_id`，对同一发布者/骑手组合做关联排查（穷举通常表现为同一订单反复重置或同一 IP 打多个订单）。先确认是安全事件还是客户端死循环重试（看 `attempts` 增长节奏）；锁定期到点自动解除，**不要手工清 `locked_until` 来"消警"**——那正好把这条防线拆掉。
 * `V2TimeoutFailureDeadLetter`：查 `commerce_timeout_failure WHERE state='DEAD_LETTER'`，`last_error_class`/`last_error_code`/`last_error` 三列给出失败原因，`first_failed_at` 给出"坏了多久"。多数情形是数据损坏或领域永久拒绝，需要按 `aggregate_type` 找 owner 修数据；账户冻结/骑手封禁这类会在恢复后由低频重放（默认 6 小时）自愈，所以**先判因再决定要不要人工介入**，不要看到死信就删行——删行等于把"这个单据还没好"这件事抹掉，下一轮重扫会让它回到 `RETRY` 重新数 8 次。
+* `V2DurableJobFailedOrBlocked`：按告警标签里的 `job_type` 查 `durable_job WHERE state IN ('FAILED','BLOCKED')` 取 `business_key`/`last_error` 定位成因（整表读数刻意不带租户 label，定位走 SQL）。资金任务（`CHANNEL_*`/`CLOSE_*` 等）确认修复后由业务侧**同键重排复活**（`JooqMoneyDurableJobRepository#schedule` 撞键复活分支：attempts 归零、租约清空、重拿 8 次预算）；复活节奏看 `feige_v2_durable_job_revive_total`——同一业务键反复计数说明成因没修掉，是"复活→再失败"循环，不是告警误报。停写不解决停滞，本条不关写入口；同样**禁止直接 UPDATE state 消警**。
 
 两条规则门禁一起把这张表与规则文件绑成**双向可达**：R11 管"表里点的名字规则里要有"，
 R12 管"每条规则的 `annotations.runbook_url` 要指得到本节（锚点 `#v2-alert-runbook`），
@@ -403,11 +406,13 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 
 | 数 | 含义 |
 |---|---|
-| 68 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
-| 67 | 发射面名字（`src/main` 里 13 个类碰 Micrometer，另有 Pushgateway 脚本的时效与容量指标；其中 63 个被消费面点名、4 个"发射了但没人查"） |
+| 69 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
+| 68 | 发射面名字（`src/main` 里 13 个类碰 Micrometer，另有 Pushgateway 脚本的时效与容量指标；其中 64 个被消费面点名、4 个"发射了但没人查"） |
 | 0 | 点名了但**没有任何发射点**的指标（`KNOWN_UNEMITTED` 已清空；边缘 6 个 nginx zone 是标识而非指标，见下方说明） |
 
-> 2026-10-31 现读（`node scripts/v2/check-metric-emission.mjs --dump`）：上表三个数为 68/67/0。
+> 2026-11-02 现读（`node scripts/v2/check-metric-emission.mjs --dump`）：上表三个数为 69/68/0
+> ——O-02 卡新增 `feige_v2_durable_job_revive_total` 的契约行与发射点后，分子分母各 +1，缺口仍为 0。
+> 2026-10-31 现读（同命令）：68/67/0。
 > 原 Java 侧 15 个缺口已全部接上真实打点：`ledger_entry`/`ledger_balance_negative`/
 > `reconciliation_difference`/`compensation_case_open`/`payment_callback_unresolved_count`/
 > `idempotent_replay`（money/commerce/content/social/identity 五个仓储）/
@@ -586,7 +591,8 @@ Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
 | `feige_v2_dlq_open_count` | feige-infrastructure | `JooqDeadLetterRepository#findOpen:87` | **待实现**：该方法带 limit 且返回行，没有 `COUNT`、没有按 `event_type` 分组 |
 | `feige_v2_inbox_duplicate_total` | feige-platform | `InboxConsumerTemplate:77-79`（`insertIfAbsent` 返回 false 就是主键重复投递） | 待补 |
 | `feige_v2_inbox_payload_conflict_total` | feige-platform | `MicrometerEventBusMetrics#inboxPayloadConflict`；`InboxEvent#assertSamePayload:82`（唯一调用点 `InboxConsumerTemplate:62`） | ✅ 已注册；P0 同 eventId 不同 payload_hash |
-| `feige_v2_durable_job_state` | feige-platform | `EventBacklogGauges#durableJobState`；`DurableJobRunner#runBatch:65`（分支 `:81`/`:85`/`:89`/`:92`） | ✅ 已注册；按 `job_type`/`state` 发布未收敛状态 |
+| `feige_v2_durable_job_state` | feige-platform | `EventBacklogGauges#durableJobState`；`DurableJobRunner#runBatch:65`（分支 `:81`/`:85`/`:89`/`:92`） | ✅ 已注册；按 `job_type`/`state` 发布未收敛状态。`state="STALLED"` 总值序列（O-02）另由 `JooqEventBacklogProbe#durableJobsStalled` 委托 `JooqDurableJobRepository#countStalled` 喂同一 gauge——该口径在生产零调用的问题就此收口 |
+| `feige_v2_durable_job_revive_total` | feige-money | `JooqMoneyDurableJobRepository#schedule` 撞键复活分支（仅 `revived == 1` 即真正更新到 FAILED 行时计数；经 `V2Metrics#durableJobRevived` 端口由 `MicrometerV2Metrics` 发射） | ✅ 已注册（O-02） |
 | `feige_v2_durable_job_duration_seconds` | feige-platform | `DurableJobRunner#runBatch`：每个任务处理前后用 `TimeProvider` 取起止差（Timer，`job_type` 标签） | ✅ 已注册 |
 
 ### 9.2 资金与账本（3.2）

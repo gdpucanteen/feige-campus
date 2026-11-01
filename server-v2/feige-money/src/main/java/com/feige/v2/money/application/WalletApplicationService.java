@@ -1,5 +1,6 @@
 package com.feige.v2.money.application;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,8 +30,10 @@ import com.feige.v2.money.domain.settlement.SettlementRecord;
 import com.feige.v2.money.domain.wallet.WalletAccount;
 import com.feige.v2.money.port.AuditTrailPort;
 import com.feige.v2.money.port.DomainEventPublisher;
+import com.feige.v2.money.port.DurableJobPort;
 import com.feige.v2.money.port.IdempotentCommandRepository;
 import com.feige.v2.money.port.LedgerRepository;
+import com.feige.v2.money.port.PayoutGateway;
 import com.feige.v2.money.port.SettlementRepository;
 import com.feige.v2.money.port.WalletRepository;
 
@@ -58,6 +61,8 @@ public class WalletApplicationService {
     private final UnitOfWork unitOfWork;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
+    /** 出款受理后排对账任务（LED-02）：与其它端口同源注入，不设退化空实现。 */
+    private final DurableJobPort reconcileJobs;
 
     /**
      * 提现总开关（forum_setting money.withdrawalEnabled，fail-closed）：缺省=允许（既有单测行为不变）。
@@ -65,16 +70,33 @@ public class WalletApplicationService {
      */
     private java.util.function.BooleanSupplier withdrawalEnabled = () -> true;
 
+    /**
+     * 出款受理后的对账超时窗（forum_setting money.payoutReconcileTimeoutMinutes）：渠道异步受理
+     * （ACCEPTED_ASYNC）到"判定渠道终态不再会来"的等待分钟数。缺省 120；每次排期/裁决时热读，
+     * 管理端改设置即对之后的所有受理生效。
+     */
+    private static final int DEFAULT_PAYOUT_RECONCILE_TIMEOUT_MINUTES = 120;
+
+    private java.util.function.IntSupplier payoutReconcileTimeoutMinutes =
+            () -> DEFAULT_PAYOUT_RECONCILE_TIMEOUT_MINUTES;
+
     /** 提现总开关注入（2026-10-28 backlog）：热读 forum_setting。 */
     public void setWithdrawalEnabled(java.util.function.BooleanSupplier withdrawalEnabled) {
         this.withdrawalEnabled = Objects.requireNonNull(withdrawalEnabled, "withdrawalEnabled");
+    }
+
+    /**
+     * 出款对账超时窗注入（LED-02）：热读 forum_setting（值域 5~10080 由 ForumSettingRegistry 校验）。
+     */
+    public void setPayoutReconcileTimeoutMinutes(java.util.function.IntSupplier timeoutMinutes) {
+        this.payoutReconcileTimeoutMinutes = Objects.requireNonNull(timeoutMinutes, "timeoutMinutes");
     }
 
     public WalletApplicationService(LedgerApplicationService ledger, LedgerRepository ledgerStore,
                                     WalletRepository wallets, SettlementRepository settlements,
                                     SettlementApplicationService settleUseCase, IdempotentCommandRepository idempotency,
                                     DomainEventPublisher events, AuditTrailPort audit, UnitOfWork unitOfWork,
-                                    TimeProvider time, MoneyIdGenerator ids) {
+                                    TimeProvider time, MoneyIdGenerator ids, DurableJobPort reconcileJobs) {
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.ledgerStore = Objects.requireNonNull(ledgerStore, "ledgerStore");
         this.wallets = Objects.requireNonNull(wallets, "wallets");
@@ -86,6 +108,9 @@ public class WalletApplicationService {
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
         this.ids = Objects.requireNonNull(ids, "ids");
+        // 出款受理后的终态对账依赖持久化任务（LED-02）：没有任务出口的装配等于"受理后无人收敛"，
+        // 与缺渠道凭据同级的装配错误，构造期即拒绝。
+        this.reconcileJobs = Objects.requireNonNull(reconcileJobs, "reconcileJobs");
     }
 
     public record SlotCommand(long tenantId, PublicId accountId, Money amount, String businessEventId,
@@ -238,6 +263,10 @@ public class WalletApplicationService {
      * 放款重载：{@code payeeIdentifier} 非空且真实出款渠道已接通时，
      * 先走渠道出款预检（fail-closed：渠道拒绝即整单保持 PENDING，账本不动），再落账。
      * 渠道未接通 / 标识为空 = 人工打款 + 台账记录的既有口径，行为与引入前完全一致。
+     *
+     * <p>渠道异步受理（{@code ACCEPTED_ASYNC}，LED-02）不等于到账：受理后结算单<b>保持 PENDING</b>、
+     * 冻结资金保持冻结，由 {@link #reconcileAcceptedPayout}（durable job {@code RECONCILE_PAYOUT}）
+     * 在超时窗后收敛终态；只有渠道同步确认到账（{@code COMPLETED_SYNC}）才直接落账 SETTLED。
      */
     public WithdrawalResult completeWithdrawal(PublicId withdrawalId, PublicId operatorId,
                                                String payeeIdentifier) {
@@ -255,7 +284,13 @@ public class WalletApplicationService {
                 throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
                         "真实出款已启用，但提现账户缺少微信 openid，拒绝按人工口径落账");
             }
-            settleUseCase.requestRealPayout(record, payeeIdentifier);
+            PayoutGateway.PayoutAck ack = settleUseCase.requestRealPayout(record, payeeIdentifier);
+            if (ack.status() == PayoutGateway.Status.ACCEPTED_ASYNC) {
+                // 受理≠到账：不落 SETTLED，排一张对账任务，超时窗后由 worker 收敛终态。
+                schedulePayoutReconcile(record);
+                return new WithdrawalResult(record.settlementId(), record.payerAccountId(), record.amount(),
+                        record.state(), false);
+            }
         }
         SettlementCommand payout = payoutCommand(record);
         SettlementApplicationService.SettlementResult settled;
@@ -269,6 +304,100 @@ public class WalletApplicationService {
         }
         return new WithdrawalResult(record.settlementId(), record.payerAccountId(), record.amount(),
                 settled.state(), settled.ledgerReplayed());
+    }
+
+    /**
+     * 出款受理成功点投递对账任务（LED-02）：去重键 {@code RECONCILE_PAYOUT:<withdrawalId>} 保证
+     * 同一提现单只排一张——重复放款重试、worker 与人工并发都只形成一条收敛入口。
+     * 排期失败按装配错误如实抛出：受理已发生而任务没排上等于"渠道可能已打款但本地永不收敛"。
+     */
+    private void schedulePayoutReconcile(SettlementRecord record) {
+        Instant runAfter = time.now().plus(Duration.ofMinutes(payoutReconcileTimeoutMinutes.getAsInt()));
+        reconcileJobs.schedule(new DurableJobPort.DurableJob(
+                ids.next(), DurableJobPort.Kind.RECONCILE_PAYOUT,
+                DurableJobPort.Kind.RECONCILE_PAYOUT + ":" + record.settlementId(),
+                record.tenantId(), record.settlementId(), runAfter, 0, record.traceId()));
+    }
+
+    /** 出款对账裁决（worker 只看它决定结单/重投，不判业务）。 */
+    public enum PayoutReconcileStatus {
+        /** 超时窗已过且仍无渠道终态：已置 FAILED 并解冻（转人工核实）。 */
+        RELEASED_ON_TIMEOUT,
+        /** 已是终态（SETTLED/FAILED/REVERSED）：无需收敛。 */
+        ALREADY_TERMINAL,
+        /** 仍在超时窗内：不动，{@code recheckAfter} 后再看。 */
+        NOT_DUE_YET
+    }
+
+    public record PayoutReconcileDecision(PayoutReconcileStatus status, Duration recheckAfter) {
+
+        public static PayoutReconcileDecision done(PayoutReconcileStatus status) {
+            return new PayoutReconcileDecision(status, Duration.ZERO);
+        }
+    }
+
+    /**
+     * 出款终态对账（LED-02）："渠道异步受理了这笔提现"之后的唯一收敛入口。
+     *
+     * <p>三条出口（与 durable job worker 的裁决一一对应）：
+     * <ol>
+     *   <li>已是终态（渠道同步确认落账 / 管理员驳回 / 此前已判超时）→ 跳过；</li>
+     *   <li>仍在超时窗内（{@code requestedAt + money.payoutReconcileTimeoutMinutes > now}）→ 不动，
+     *       报告还剩多久（超时窗热读：排期之后管理员调大窗口，任务早到也不误判）；</li>
+     *   <li>超时且仍 PENDING → 判 {@code FAILED}（理由注明"对账超时转人工"）并在同一事务解冻，
+     *       与 {@link #rejectWithdrawal} 共用 {@code <event>:unfreeze} 幂等键——两条路径并发也
+     *       只可能形成一笔反向分录。</li>
+     * </ol>
+     *
+     * <p>判 FAILED 是<b>保守收敛</b>而非"确认失败"：渠道终态回调缺失时本地无从证明到账与否，
+     * 把冻结额解冻回可用并留下审计事实（WITHDRAWAL_RECONCILE_TIMEOUT），真到账了由人工凭渠道
+     * 商户单号追扣；永不收敛（冻结额悬死）比一次可审计的人工核对代价大。
+     *
+     * @param operatorId 人工触发对账时的操作者；worker 触发传 {@code null}（与账本 post 的
+     *                   "渠道回调/worker 触发传 null"口径一致），审计 detail 里注明来源
+     */
+    public PayoutReconcileDecision reconcileAcceptedPayout(PublicId withdrawalId, PublicId operatorId) {
+        SettlementRecord record = settlements.requireById(withdrawalId);
+        requireWithdrawal(record);
+        if (record.state() != SettlementRecord.State.PENDING) {
+            return PayoutReconcileDecision.done(PayoutReconcileStatus.ALREADY_TERMINAL);
+        }
+        Duration timeout = Duration.ofMinutes(payoutReconcileTimeoutMinutes.getAsInt());
+        Instant deadline = record.requestedAt().plus(timeout);
+        Instant now = time.now();
+        if (now.isBefore(deadline)) {
+            // 未超时不动：哪怕任务被提前领取（超时窗被调大/手工触发），也不得赶在渠道终态之前判死。
+            return new PayoutReconcileDecision(PayoutReconcileStatus.NOT_DUE_YET,
+                    Duration.between(now, deadline));
+        }
+        return unitOfWork.inTransaction(() -> reconcileTimeoutInTx(withdrawalId, operatorId));
+    }
+
+    /** 锁内重验后的超时裁决：与驳回同锁序（先结算行后账本），并发方赢则以终态为准。 */
+    private PayoutReconcileDecision reconcileTimeoutInTx(PublicId withdrawalId, PublicId operatorId) {
+        SettlementRecord record = settlements.requireById(withdrawalId);
+        requireWithdrawal(record);
+        record = settlements.findByBusinessEventForUpdate(record.businessEventId()).orElse(record);
+        if (record.state() != SettlementRecord.State.PENDING) {
+            return PayoutReconcileDecision.done(PayoutReconcileStatus.ALREADY_TERMINAL);
+        }
+        Instant now = time.now();
+        if (now.isBefore(record.requestedAt().plus(Duration.ofMinutes(payoutReconcileTimeoutMinutes.getAsInt())))) {
+            return new PayoutReconcileDecision(PayoutReconcileStatus.NOT_DUE_YET,
+                    Duration.between(now, record.requestedAt()
+                            .plus(Duration.ofMinutes(payoutReconcileTimeoutMinutes.getAsInt()))));
+        }
+        String reason = "出款渠道受理后超过 " + payoutReconcileTimeoutMinutes.getAsInt()
+                + " 分钟未收到到账终态，对账超时转人工核实（商户单号 " + record.businessEventId() + "）";
+        LedgerAccount wallet = requireWalletAccount(record.tenantId(), record.payerAccountId(), record.amount());
+        // 解冻幂等键与驳回/放款失败收口同源：三方并发只有一方能落这笔反向分录。
+        ledger.post(record.businessEventId() + ":unfreeze", record.tenantId(),
+                unfreezeLegs(wallet, record.amount(), withdrawalId), operatorId);
+        SettlementRecord failed = settlements.save(record.failed(reason, now), record.expectedVersion());
+        audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_RECONCILE_TIMEOUT", withdrawalId, "FAILED",
+                reason + " operator=" + (operatorId == null ? "worker:RECONCILE_PAYOUT" : operatorId),
+                failed.traceId());
+        return PayoutReconcileDecision.done(PayoutReconcileStatus.RELEASED_ON_TIMEOUT);
     }
 
     /**
@@ -546,6 +675,17 @@ public class WalletApplicationService {
         }
     }
 
+    /**
+     * 提现结算命令：businessEventId（= 渠道商户单号幂等键）的<b>唯一生成点</b>。
+     *
+     * <p>键的派生源与不变量（V-05 取证结论，2026-11-02）：键 = {@code "withdrawal:" + withdrawalId
+     * + ":payout"}，从提现单号确定性派生；{@code withdrawalId} 同时是结算单 {@code settlementId}
+     * （见 {@link #requestWithdrawalInTx}：同一 id 用于登记结算单），而结算单一旦落库
+     * {@code businessEventId} 就是持久字段。因此<b>任何重试路径都不得重新生成键</b>——放款重试
+     * （{@link #completeWithdrawal}）、对账补偿（{@link #reconcileAcceptedPayout}）、驳回/解冻
+     * 一律从结算单持久字段 {@code record.businessEventId()} 读回同一字符串（{@link #payoutCommand}），
+     * 保证同一提现单无论到达渠道几次，商户单号逐字相同，渠道侧幂等防重复打款才成立。
+     */
     private SettlementCommand withdrawalCommand(long tenantId, PublicId withdrawalId, PublicId walletAccountId,
                                                 Money amount, Instant now, String traceId) {
         return new SettlementCommand("withdrawal:" + withdrawalId + ":payout",
@@ -553,7 +693,11 @@ public class WalletApplicationService {
                 null, amount, now, traceId);
     }
 
-    /** 从已登记的结算记录还原出款命令，避免调用方各拼一份幂等键。 */
+    /**
+     * 从已登记的结算记录还原出款命令：键只从持久字段读回，<b>绝不重拼</b>——这是"重试=同商户单号"
+     * 不变量的执行点（V-05）。冻结/解冻分录键（{@code <event>:freeze} / {@code <event>:unfreeze}）
+     * 同理都是该持久键的确定性派生。
+     */
     private SettlementCommand payoutCommand(SettlementRecord record) {
         return new SettlementCommand(record.businessEventId(), record.kind(), record.orderId(), record.aggregateType(),
                 record.tenantId(), record.payerAccountId(), record.payeeAccountId(), record.amount(),

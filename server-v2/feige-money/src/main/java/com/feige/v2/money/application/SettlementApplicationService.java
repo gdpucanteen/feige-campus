@@ -84,6 +84,11 @@ public class SettlementApplicationService {
      * <p>fail-closed：未接渠道时此处抛 {@code CAPABILITY_NOT_CONFIGURED}(503)，且<b>不</b>改动账本或
      * 结算状态——调用方应保持结算单 PENDING，配置补齐后以同一 businessEventId（商户单号幂等键）重试。
      * 渠道异步受理后，最终到账以 transfer 回调为准（接入侧补回调验签路由）。
+     *
+     * <p>商户单号逐字稳定性（V-05 不变量）：本方法只从结算单<b>持久字段</b> {@code
+     * record.businessEventId()} 取键，自己从不生成键——放款重试、对账补偿、人工重放无论谁调用、
+     * 调多少次，同一提现单到达渠道的商户单号逐字相同（键的派生源见
+     * {@code WalletApplicationService#withdrawalCommand}）。任何"重试时换个键"的实现都是双花漏洞。
      */
     public PayoutGateway.PayoutAck requestRealPayout(SettlementRecord record) {
         return requestRealPayout(record, null);

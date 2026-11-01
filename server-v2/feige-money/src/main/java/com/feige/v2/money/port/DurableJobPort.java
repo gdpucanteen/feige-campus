@@ -110,6 +110,13 @@ public interface DurableJobPort {
         /** 导入渠道账单。 */
         IMPORT_CHANNEL_STATEMENT,
         /** 单笔订单四方对账。 */
-        RECONCILE_PAYMENT_ORDER
+        RECONCILE_PAYMENT_ORDER,
+        /**
+         * 出款受理后的终态对账（LED-02）：渠道异步受理（ACCEPTED_ASYNC）不等于到账，
+         * 受理点按 {@code money.payoutReconcileTimeoutMinutes} 排一张本任务；到期时提现单
+         * 仍停在 PENDING（渠道终态回调未到）即置 FAILED 并解冻，走人工核实。
+         * 去重键 = {@code RECONCILE_PAYOUT:<withdrawalId>}，同单只排一张。
+         */
+        RECONCILE_PAYOUT
     }
 }

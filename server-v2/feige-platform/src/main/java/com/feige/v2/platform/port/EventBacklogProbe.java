@@ -35,6 +35,14 @@ public interface EventBacklogProbe {
      */
     Map<String, Long> durableJobsByTypeAndState();
 
+    /**
+     * durable_job 停滞总值（台账 O-02）：需要人工介入才会消失的行数——FAILED/BLOCKED（不会自愈）
+     * 加上"持锁 worker 已死、租约已到期"的 RUNNING（分组读数里它长得和健康 RUNNING 一样）。
+     * 口径单一真源是 {@link DurableJobRepository#countStalled}，实现只做委托、不复制谓词。
+     * 这是跨类型合计值，不带 job_type 维度；按类型定位仍走 {@link #durableJobsByTypeAndState()}。
+     */
+    long durableJobsStalled();
+
     /** {@code compensation_case} 未关闭（OPEN/IN_REVIEW）条数，按 kind 分组；人工处置队列的长度。 */
     Map<String, Long> compensationCasesOpenByKind();
 

@@ -132,6 +132,22 @@ public record Activity(
     }
 
     /**
+     * 取消退票闸（台账 V-15）：开场时刻之后不接受取消报名/退票，开场前一律放行。
+     *
+     * <p><b>边界语义（含/不含）</b>：{@code now == startsAt} 视为<b>已开场</b>，取消被拒——
+     * 与 {@link #signupOpenAt} 的 {@code isBefore} 同一口径（截止时刻自身属于"已截止"），
+     * 两个闸不会在边界上互相矛盾。
+     *
+     * <p>修复前取消只有状态闸（CANCELLED/CHECKED_IN），{@code startsAt} 不参与判定，
+     * 付费出票后"看完再全额退"成立；判定因此写在聚合内，应用服务只做错误码映射。
+     * 阶梯手续费是后续迭代，本闸只表达"开场即停退、名单冻结"。
+     */
+    public boolean cancelOpenAt(Instant now) {
+        Objects.requireNonNull(now, "now");
+        return now.isBefore(startsAt);
+    }
+
+    /**
      * 状态收敛到"事实应有的样子"：满员 → FULL，未满 → OPEN。用于占座/释放座位之后。
      *
      * <p>为什么由派生而不是由调用方指定：FULL 只是 {@code signedUpCount vs capacity} 的一个投影，

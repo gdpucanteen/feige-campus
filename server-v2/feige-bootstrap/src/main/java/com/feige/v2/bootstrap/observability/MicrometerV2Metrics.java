@@ -169,6 +169,11 @@ public final class MicrometerV2Metrics implements V2Metrics {
                 .record(duration == null ? Duration.ZERO : duration);
     }
 
+    @Override public void durableJobRevived(String jobType) {
+        registry.counter("feige_v2_durable_job_revive_total",
+                "job_type", normalize(jobType)).increment();
+    }
+
     @Override public void outboxAttempt(String queueName, int attempts) {
         DistributionSummary.builder("feige_v2_outbox_attempts")
                 .tag("queue_name", normalize(queueName))

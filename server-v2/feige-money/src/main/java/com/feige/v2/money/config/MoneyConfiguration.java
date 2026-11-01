@@ -101,7 +101,7 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
                 ports.events(), ports.audit(), unitOfWork, ports.time(), ids);
         WalletApplicationService wallets = new WalletApplicationService(ledger, ports.ledger(), ports.wallets(),
                 ports.settlements(), settlements, ports.idempotency(), ports.events(), ports.audit(), unitOfWork,
-                ports.time(), ids);
+                ports.time(), ids, ports.jobs());
         PaymentApplicationService payments = new PaymentApplicationService(ports.orders(), ports.inbox(),
                 ports.cases(), ports.idempotency(), ledger, ports.gateway(), ports.events(), ports.jobs(),
                 ports.audit(), policy, merchantRouting, unitOfWork, ports.time(), ids);

@@ -30,6 +30,12 @@ import com.feige.v2.kernel.id.PublicId;
  * <p><b>CHECKED_IN 是终态</b>：已到场的人再"取消报名"没有语义，服务层拒成 409 而不是静默接受。
  * <b>WAITLISTED 不能直接签到</b>：候补没占过座，直接置 CHECKED_IN 会让占座数与会场人数对不上。
  *
+ * <p><b>CANCELLED/EXPIRED 就是已出票权益的作废态（台账 AC-08 活动面取证结论）</b>：付费报名行
+ * 本身就是"票"，取消时交付层在同一事务里登记原路退款，行落 CANCELLED——退款受理与票据作废
+ * 原子成立；核销路由 {@code checkIn} 对 CANCELLED/EXPIRED 显式 409，晚到支付的自动退款也只发生在
+ * 非 PENDING_PAYMENT 行上。所以"退款成功 → 票不可再核销"由状态机天然保证，不需要另设作废状态。
+ * 另有开场时间闸（{@code Activity#cancelOpenAt}，台账 V-15）：开场后取消/退票在入口即被拒。
+ *
  * <p><b>PENDING_PAYMENT 占座</b>：付费报名一落行就占用一个座位（{@code signed_up_count}），
  * 支付只是确认这笔交易；超时未付由 {@code hold_expires_at} 驱动释座。这样"付了钱但卖完了"
  * 不可能发生——座位在收银台弹出之前就已经归用户。
@@ -127,7 +133,13 @@ public record ActivitySignup(
                 holdExpiresAt, null, createdAt, now, version + 1);
     }
 
-    /** 取消报名。已签到的行不可取消（终态）。支付事实保留为退款/对账回链。 */
+    /**
+     * 取消报名。已签到的行不可取消（终态）。支付事实保留为退款/对账回链。
+     *
+     * <p>对付费票本方法就是<b>票据作废</b>：落 CANCELLED 后核销路由拒绝本票（见类注释），
+     * 退款由交付层在本行同事务登记（台账 AC-08）。开场后的取消在应用服务入口即被
+     * 时间闸拒绝（{@code Activity#cancelOpenAt}），到不了这里。
+     */
     public ActivitySignup cancelled(Instant now) {
         if (CHECKED_IN.equals(state)) {
             throw new IllegalStateException("已签到的报名不能取消，当前 " + state);

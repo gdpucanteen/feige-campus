@@ -297,7 +297,19 @@ public class ActivitySignupApplicationService {
     }
 
 
-    /** 取消报名；若释放了座位且有候补，按报名先后自动递补一位。 */
+    /**
+     * 取消报名；若释放了座位且有候补，按报名先后自动递补一位。
+     *
+     * <p><b>两道闸</b>：状态闸（CANCELLED/CHECKED_IN）+ 时间闸（{@link Activity#cancelOpenAt}，
+     * 开场后名单冻结、停退停取消——台账 V-15 的正面修法）。
+     *
+     * <p><b>票据作废与退款同事务（台账 AC-08 的活动面取证结论）</b>：本方法把报名行落到
+     * CANCELLED，交付层（{@code V2CampusController#cancelSignUp}）在同一外层事务里登记原路退款——
+     * 即"退款受理"与"出票权益作废"原子成立；核销路由 {@link #checkIn} 对 CANCELLED/EXPIRED
+     * 一律 409，所以取消与核销天然互斥，不需要新的作废状态。晚到支付的自我退款路径
+     * （{@code consumePaymentSucceeded} 返回 {@code refundRequired=true}）同样只发生在
+     * 非 PENDING_PAYMENT 行上，票保持不可核销。
+     */
     public CancelReceipt cancel(ActiveTenant tenant, PublicId activityId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(activityId, "activityId");
@@ -314,6 +326,12 @@ public class ActivitySignupApplicationService {
             if (ActivitySignup.CHECKED_IN.equals(row.state())) {
                 throw ErrorCode.CONFLICT.of("已签到的报名不能取消（已到场）");
             }
+            // 时间闸（V-15）：判定在聚合内（cancelOpenAt），这里只做错误码映射（与 signupOpenAt 同构）。
+            // 边界口径：now == startsAt 即视为已开场（isBefore，与报名截止一致）。付费票防"看完再全额退"，
+            // 免费票同样停取消——开场后候补递补已无意义，名单冻结口径一致。
+            require(activity.cancelOpenAt(now), ErrorCode.CONFLICT,
+                    "活动已开始，不可退票（开场时刻 " + activity.startsAt()
+                            + " 之后名单冻结，不再受理取消与退款）");
             boolean released = row.occupiesSeat() && signups.releaseSeat(activityId, tenant.tenantId());
             // 退款指令不带金额：交付层按支付单实付额发起退款（票价支付后可调，"当前票价"不可作退款依据），
             // 理由见 RefundInstruction 注释。

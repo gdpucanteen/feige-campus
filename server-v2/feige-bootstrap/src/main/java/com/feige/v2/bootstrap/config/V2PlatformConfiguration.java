@@ -227,8 +227,9 @@ public class V2PlatformConfiguration {
 
     /** 事件总线积压探针（W5-5）：四条聚合 SQL 喂 Gauge，只读、无租户谓词（平台全局视角）。 */
     @Bean
-    com.feige.v2.platform.port.EventBacklogProbe eventBacklogProbe(DSLContext dsl, TimeProvider time) {
-        return new com.feige.v2.infrastructure.db.platform.JooqEventBacklogProbe(dsl, time);
+    com.feige.v2.platform.port.EventBacklogProbe eventBacklogProbe(DSLContext dsl, TimeProvider time,
+            DurableJobRepository durableJobRepository) {
+        return new com.feige.v2.infrastructure.db.platform.JooqEventBacklogProbe(dsl, time, durableJobRepository);
     }
 
     /** 供应商回调收件箱（platform 侧）；money 侧另有一份带加密摘要的实现，两者类型不同不冲突。 */
@@ -695,9 +696,22 @@ public class V2PlatformConfiguration {
     @Bean
     com.feige.v2.platform.operation.ApprovalApplicationService approvalApplicationService(
             com.feige.v2.platform.port.ApprovalRepository approvals, AdminAuditService adminAudit,
-            UnitOfWork unitOfWork, TimeProvider time) {
+            UnitOfWork unitOfWork, TimeProvider time,
+            com.feige.v2.bootstrap.event.ApprovalReviewNotifier approvalReviewNotifier) {
         return new com.feige.v2.platform.operation.ApprovalApplicationService(approvals, adminAudit,
-                unitOfWork, time);
+                unitOfWork, time, approvalReviewNotifier);
+    }
+
+    /**
+     * 审批到达提醒（V141）：把待复核事实写成复核人的站内平台通知，读者是管理端控制台的
+     * 平台通知收件箱（{@code GET /api/v2/notifications/platform}）与小程序本人收件箱。
+     * 收件人解析在装配层，因为 {@code feige-platform} 看不见 {@code tenant_membership}。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.ApprovalReviewNotifier approvalReviewNotifier(
+            com.feige.v2.platform.notification.NotificationApplicationService notifications,
+            com.feige.v2.identity.port.TenantMembershipRepository memberships) {
+        return new com.feige.v2.bootstrap.event.ApprovalReviewNotifier(notifications, memberships);
     }
 
     /** 客户端错误上报服务（V120）：校验+软限流+脱敏落库；管理端浏览/标记已处理。 */

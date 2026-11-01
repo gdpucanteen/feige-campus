@@ -19,6 +19,7 @@ import com.feige.v2.platform.operation.ActivitySignupApplicationService;
 
 /**
  * payment.succeeded（feige.v2.money.queue）→ 交易域支付消费：二手/跑腿订单推进到已付款。
+ * refund.succeeded（同队列）→ 退款联动权益回收：会员费退款成功作废会员权益（台账 AC-08）。
  *
  * <p>在此之前 {@code PAYMENT_SUCCEEDED} 只有生产者（money 侧渠道回调落账后发 Outbox），
  * 没有任何消费者——渠道扣款成功后订单永远停在 AWAITING_PAYMENT，无法发货。
@@ -45,6 +46,7 @@ public final class TradePaymentEventHandler {
     private final SecondhandPaymentConsumer secondhand;
     private final ErrandPaymentConsumer errands;
     private final MembershipPaymentConsumer membership;
+    private final MembershipRefundConsumer membershipRefunds;
     private final ActivityTicketPaymentConsumer activities;
     private final RefundApplicationService refunds;
     private final UnitOfWork unitOfWork;
@@ -72,6 +74,17 @@ public final class TradePaymentEventHandler {
     }
 
     /**
+     * 会员侧退款回执消费入口（台账 AC-08）：{@code bizType=VIP} 的退款成功回执作废会员权益。
+     * 结构子集签名与 {@code SecondhandMembershipApplicationService#consumeRefundSucceeded} 一致。
+     */
+    public interface MembershipRefundConsumer {
+
+        com.feige.v2.commerce.application.SecondhandMembershipApplicationService.RefundConsumption
+        consumeRefundSucceeded(
+                com.feige.v2.commerce.application.SecondhandMembershipApplicationService.RefundSucceededNotice notice);
+    }
+
+    /**
      * 活动票款消费入口（V132）：{@code bizType=ACTIVITY} 的支付回执确认锁座报名。
      * 结构子集签名与 {@code ActivitySignupApplicationService#consumePaymentSucceeded} 一致。
      */
@@ -83,12 +96,14 @@ public final class TradePaymentEventHandler {
 
     public TradePaymentEventHandler(PaymentQueryPort payments, SecondhandPaymentConsumer secondhand,
                                     ErrandPaymentConsumer errands, MembershipPaymentConsumer membership,
+                                    MembershipRefundConsumer membershipRefunds,
                                     ActivityTicketPaymentConsumer activities, RefundApplicationService refunds,
                                     UnitOfWork unitOfWork) {
         this.payments = Objects.requireNonNull(payments, "payments");
         this.secondhand = Objects.requireNonNull(secondhand, "secondhand");
         this.errands = Objects.requireNonNull(errands, "errands");
         this.membership = Objects.requireNonNull(membership, "membership");
+        this.membershipRefunds = Objects.requireNonNull(membershipRefunds, "membershipRefunds");
         this.activities = Objects.requireNonNull(activities, "activities");
         this.refunds = Objects.requireNonNull(refunds, "refunds");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
@@ -142,5 +157,37 @@ public final class TradePaymentEventHandler {
             return "payment.succeeded:consumed:ACTIVITY:" + facts.orderId();
         }
         return "payment.succeeded:skipped:" + (bizType == null ? "BIZ_TYPE_UNKNOWN" : bizType.name());
+    }
+
+    /**
+     * refund.succeeded（feige.v2.money.queue）→ 退款联动权益回收（台账 AC-08）。
+     *
+     * <p>路由纪律与 {@link #onPaymentSucceeded} 一致：负载只带 {@code refundId/paymentOrderId}，
+     * bizType 必须回查 {@code payment_order.biz_type}，不猜负载。回执是"钱已经退成功"的事实，
+     * 业务侧的权益回收按至少一次投递 + 各自幂等设计：
+     * <ul>
+     *   <li>{@code VIP}：同事务作废会员权益（ACTIVE → CANCELLED 恰好一次；在此之前 CANCELLED
+     *       注释自称"退款联动"却无生产写者）；</li>
+     *   <li>{@code ACTIVITY}：票在取消受理时已同事务作废（CANCELLED，见
+     *       {@code ActivitySignupApplicationService#cancel}），退款成功无事可做，如实跳过；</li>
+     *   <li>{@code SECONDHAND/ERRAND}：担保户退款由交易状态机推进（secondhand.refundFinal），跳过；</li>
+     *   <li>其余（钱包充值等无权益业务）：跳过；查不到支付事实按坏负载进死信。</li>
+     * </ul>
+     */
+    public String onRefundSucceeded(DomainEventEnvelope<?> envelope) {
+        JsonNode payload = EventPayloads.payloadOf(envelope);
+        PublicId paymentOrderId = EventPayloads.requirePublicId(payload, "paymentOrderId");
+        PublicId refundId = EventPayloads.requirePublicId(payload, "refundId");
+        PaymentQueryPort.PaymentFacts facts = payments.findPayment(paymentOrderId)
+                .orElseThrow(() -> ErrorCode.VALIDATION_FAILED.of(
+                        "退款成功事件没有对应的支付事实: " + paymentOrderId + "@" + envelope.eventId()));
+        PaymentBizType bizType = facts.bizType();
+        if (bizType == PaymentBizType.VIP) {
+            unitOfWork.inTransaction(() -> membershipRefunds.consumeRefundSucceeded(
+                    new com.feige.v2.commerce.application.SecondhandMembershipApplicationService
+                            .RefundSucceededNotice(facts.tenantId(), paymentOrderId, refundId)));
+            return "refund.succeeded:consumed:VIP:" + facts.orderId();
+        }
+        return "refund.succeeded:skipped:" + (bizType == null ? "BIZ_TYPE_UNKNOWN" : bizType.name());
     }
 }

@@ -205,6 +205,61 @@ public class SecondhandMembershipApplicationService {
         }
     }
 
+    // ------------------------------------------------------------------ 退款回执（台账 AC-08）
+
+    /**
+     * {@code REFUND_SUCCEEDED}（bizType=VIP）消费入口：退款成功 → 权益作废恰好一次（CAS）。
+     *
+     * <p>在此之前 {@link SecondhandMembershipEntitlementRepository.Entitlement.State#CANCELLED}
+     * 注释自称"退款联动"却全仓无生产写者——会员费原路退回后权益仍生效到自然到期，
+     * "先享会员减免、再退会员费"等于白拿权益。本方法补上写者：
+     * <ul>
+     *   <li>ACTIVE → {@link SecondhandMembershipEntitlementRepository.Entitlement#revoked 作废}，
+     *       作废后 {@code findActive}/费率减免立即不再命中；</li>
+     *   <li>CANCELLED：回执重放按幂等吸收；</li>
+     *   <li>PENDING/EXPIRED：无生效权益可回收（未激活 / 已自然到期），不写状态、不改写历史；</li>
+     *   <li>按支付单找不到权益：登记表与生产者漂移，按坏事实抛 {@link ErrorCode#VALIDATION_FAILED}
+     *       进死信（与 {@link #consumePaymentSucceeded} 同口径，不吞不重试）。</li>
+     * </ul>
+     *
+     * <p>事务边界由调用方（事件处理器）提供，与本服务不经手账务的纪律一致：钱怎么退是资金域的事，
+     * 这里只回收权益面。
+     */
+    public RefundConsumption consumeRefundSucceeded(RefundSucceededNotice notice) {
+        Objects.requireNonNull(notice, "notice");
+        SecondhandMembershipEntitlementRepository.Entitlement current = entitlements
+                .findByPaymentOrderId(notice.tenantId(), notice.paymentOrderId())
+                .orElseThrow(() -> ErrorCode.VALIDATION_FAILED.of(
+                        "会员退款回执没有对应的权益事实: " + notice.paymentOrderId()));
+        return switch (current.state()) {
+            case ACTIVE -> {
+                SecondhandMembershipEntitlementRepository.Entitlement revoked = current.revoked();
+                Invariant.check(entitlements.compareAndSet(revoked, current.state(), current.version()),
+                        ErrorCode.TRADE_STATE_TRANSITION_DENIED, "会员权益已被并发处理");
+                yield new RefundConsumption(revoked, true, "REVOKED");
+            }
+            case CANCELLED -> new RefundConsumption(current, false, "REPLAY");
+            case PENDING, EXPIRED -> new RefundConsumption(current, false, "INERT_" + current.state());
+        };
+    }
+
+    /** 退款回执消费结论：{@code revoked=true} 表示作废落库成功；其余按 {@code reason} 表达幂等吸收。 */
+    public record RefundConsumption(SecondhandMembershipEntitlementRepository.Entitlement entitlement,
+                                    boolean revoked, String reason) {
+    }
+
+    /**
+     * {@code refund.succeeded} 事件侧通知。负载只携带支付单号与退款单号
+     * （{@code MoneyEventPayloads.RefundSucceeded}），bizType 由处理器回查支付事实后路由。
+     */
+    public record RefundSucceededNotice(long tenantId, PublicId paymentOrderId, PublicId refundId) {
+
+        public RefundSucceededNotice {
+            Objects.requireNonNull(paymentOrderId, "paymentOrderId");
+            Objects.requireNonNull(refundId, "refundId");
+        }
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private SecondhandMembershipEntitlementRepository.Entitlement loadOwn(ActiveTenant actor, PublicId entitlementId) {

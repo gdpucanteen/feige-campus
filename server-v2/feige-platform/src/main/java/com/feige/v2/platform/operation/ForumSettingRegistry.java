@@ -87,6 +87,12 @@ public final class ForumSettingRegistry {
     public static final String ERRAND_ACCEPT_ENABLED = "errand.acceptEnabled";
     /** 提现开关（fail-closed）：0=拒绝提现申请，在冻结/落账之前拒绝，不冻结资金、不改账。 */
     public static final String MONEY_WITHDRAWAL_ENABLED = "money.withdrawalEnabled";
+    /**
+     * 出款受理后的对账超时窗（分钟，LED-02）：渠道异步受理（ACCEPTED_ASYNC）提现后等待到账
+     * 终态的最长时间，超时由 durable job（RECONCILE_PAYOUT）判 FAILED 并解冻转人工。
+     * 默认 120；下限 5 防止把在途渠道打款提前判死，上限 10080（7 天）防止冻结额无限悬置。
+     */
+    public static final String MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES = "money.payoutReconcileTimeoutMinutes";
 
     /**
      * 表态档位值域（B7-2）：与 social 侧 {@code ReactionKind} 的公开计数档位同域。
@@ -149,6 +155,9 @@ public final class ForumSettingRegistry {
                     "跑腿接单开关（1=允许骑手接单，默认；0=关闭跑腿接单）"),
             new Entry(MONEY_WITHDRAWAL_ENABLED, "int", 1, 0, 1, false,
                     "提现开关（1=允许提现，默认；0=关闭提现，在冻结/落账前拒绝，不冻结资金、不改账）"),
+            new Entry(MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, "int", 120, 5, 10080, false,
+                    "出款对账超时窗（分钟）：渠道异步受理提现后等待到账终态的最长时间，"
+                            + "超时判失败并解冻转人工（默认 120；下限 5 防误判在途打款，上限 7 天防冻结悬置）"),
             new Entry(CONTENT_DEFAULT_PAGE_SIZE, "int", 20, 1, 100, false, "feed/主页默认页大小"),
             new Entry(CONTENT_MAX_PAGE_SIZE, "int", 50, 10, 100, false, "单页硬上限（防绕过限流）"),
             new Entry(CONTENT_CACHE_TTL_MINUTES, "int", 5, 1, 60, false, "详情缓存 TTL（分钟）"),

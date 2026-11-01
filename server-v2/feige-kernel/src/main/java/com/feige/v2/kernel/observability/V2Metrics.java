@@ -91,6 +91,13 @@ public interface V2Metrics {
     /** durable_job 单次执行耗时（与 job_run_history.duration_ms 同口径）。 */
     void durableJobDuration(String jobType, Duration duration);
 
+    /**
+     * durable_job FAILED 行被同键重排复活（attempts 归零、重拿全部重试预算）。
+     * 复活即外呼预算重置：渠道持续拒绝时同一业务键会以退避节奏无限重烧预算，
+     * 此前这一事实只落 SQL 层，没有任何信号面（台账 O-02）。仅真正复活（更新到行）时计数。
+     */
+    void durableJobRevived(String jobType);
+
     /** outbox 单条事件的投递尝试次数分布（含首次成功与重试后成功）。 */
     void outboxAttempt(String queueName, int attempts);
 
@@ -145,6 +152,7 @@ public interface V2Metrics {
             @Override public void idempotentReplay(String scope) { }
             @Override public void quotaExceeded(String kind) { }
             @Override public void durableJobDuration(String jobType, Duration duration) { }
+            @Override public void durableJobRevived(String jobType) { }
             @Override public void outboxAttempt(String queueName, int attempts) { }
             @Override public void accessPolicyCache(String outcome) { }
             @Override public void externalCall(String provider, String outcome, Duration duration) { }

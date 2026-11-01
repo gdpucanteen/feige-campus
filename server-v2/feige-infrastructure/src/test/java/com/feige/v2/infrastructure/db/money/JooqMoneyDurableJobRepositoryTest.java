@@ -63,25 +63,39 @@ class JooqMoneyDurableJobRepositoryTest {
     @Test
     @DisplayName("schedule 撞键但既有行已 FAILED：复活为 READY 并清零 attempts（死信不再永久占键）")
     void scheduleDuplicateRevivesFailedRow() {
+        com.feige.v2.kernel.observability.V2Metrics metrics =
+                org.mockito.Mockito.mock(com.feige.v2.kernel.observability.V2Metrics.class);
+        JooqMoneyDurableJobRepository reviving =
+                new JooqMoneyDurableJobRepository(db.dsl(), TimeProvider.system());
+        reviving.setMetrics(metrics);
         db.enqueueDuplicateKey("uk_job_business_key");
         db.enqueueUpdateCount(1);
 
-        assertThat(repository.schedule(newJob())).as("同键重排应能复活死信任务").isTrue();
+        assertThat(reviving.schedule(newJob())).as("同键重排应能复活死信任务").isTrue();
 
         RecordingDatabase.Executed update = db.executed().stream()
                 .filter(statement -> statement.normalised().startsWith("update"))
                 .findFirst().orElseThrow();
         assertThat(update.normalised()).contains("`state` = ?");
         assertThat(update.bindings()).contains("READY", "FAILED", 0);
+        // 复活即重试预算归零重发：这一事实必须有计数器（O-02），且只记 job_type 不记业务键
+        org.mockito.Mockito.verify(metrics).durableJobRevived("CHANNEL_QUERY_PAYMENT");
     }
 
     @Test
-    @DisplayName("schedule 撞键且既有行不是 FAILED（0 行更新）：仍按幂等返回 false")
+    @DisplayName("schedule 撞键且既有行不是 FAILED（0 行更新）：仍按幂等返回 false，不计复活")
     void scheduleDuplicateSucceededStaysIdempotent() {
+        com.feige.v2.kernel.observability.V2Metrics metrics =
+                org.mockito.Mockito.mock(com.feige.v2.kernel.observability.V2Metrics.class);
+        JooqMoneyDurableJobRepository notReviving =
+                new JooqMoneyDurableJobRepository(db.dsl(), TimeProvider.system());
+        notReviving.setMetrics(metrics);
         db.enqueueDuplicateKey("uk_job_business_key");
         db.enqueueUpdateCount(0);
 
-        assertThat(repository.schedule(newJob())).isFalse();
+        assertThat(notReviving.schedule(newJob())).isFalse();
+        org.mockito.Mockito.verify(metrics, org.mockito.Mockito.never())
+                .durableJobRevived(org.mockito.ArgumentMatchers.anyString());
     }
 
     @Test

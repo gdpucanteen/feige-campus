@@ -352,6 +352,21 @@ groups:
           summary: "durable_job RETRY 堆积 {{ $value }} 条超 15 分钟"
           description: "资金任务退避重投未收敛。按 job_type 定位出口（渠道凭据/网络/下游）后决定等待或人工介入。"
 
+      - alert: V2DurableJobFailedOrBlocked
+        # FAILED/BLOCKED 不会自愈（DurableJob#due 对这两种返回 false），停一条 >0 就该有人知道。
+        # 台账 O-02：本规则之前，"1 条资金任务卡 FAILED"对全部 37 条告警不可见——
+        # V2DurableJobStuck 只筛 RETRY>50，死信两条也不接 durable_job（它不写 dead_letter_event）。
+        # 分组序列（job_type,state）由 EventBacklogGauges 每 15s 刷新；同 gauge 还有一条
+        # state="STALLED" 的跨类型停滞总值（含租约到期的 RUNNING），口径见 OBSERVABILITY §3.1。
+        expr: feige_v2_durable_job_state{state=~"FAILED|BLOCKED"} > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "durable_job {{ $labels.job_type }} 有 {{ $value }} 条停在 {{ $labels.state }}"
+          description: "任务已耗尽重试预算（FAILED）或被领域拒绝（BLOCKED），不会自愈，需人工介入。先按 job_type/business_key 查 durable_job.last_error 定位成因；资金任务（CHANNEL_*/CLOSE_* 等）确认修复后可由同键重排复活（attempts 归零重发，见 feige_v2_durable_job_revive_total 判断是否反复复活）。禁止直接 UPDATE state 消警。"
+
   # ============================================================
   # 供应商适配器韧性：指标由 feige-bootstrap 的 Micrometer 桥写出，
   #   feige_v2_adapter_calls_total{component="elasticsearch|s3|clamav|sms|push",

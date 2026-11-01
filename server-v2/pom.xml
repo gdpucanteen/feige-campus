@@ -92,8 +92,11 @@
           按模块分别补阈值。
         -->
         <v2.coverage.min.instruction>0.55</v2.coverage.min.instruction>
-        <!-- 单测泳道行覆盖闸（-Pcoverage）：排除装配/DAO 后实测约 77%，棘轮起点 0.75，只升不降。 -->
+        <!-- 单测泳道行覆盖闸（-Pcoverage）：排除装配侧后实测约 77%，棘轮起点 0.75，只升不降。
+             v2.coverage.min.line.module 默认回落主闸；个别模块（如 infrastructure）可按实测
+             另设更低的棘轮起点（QA-04：DAO 层纳入计量但不倒逼一次性补测）。 -->
         <v2.coverage.min.line>0.75</v2.coverage.min.line>
+        <v2.coverage.min.line.module>${v2.coverage.min.line}</v2.coverage.min.line.module>
     </properties>
 
     <dependencyManagement>
@@ -399,9 +402,9 @@
                                         <exclude>**/config/*Configuration$*</exclude>
                                         <exclude>**/*PortBundle*</exclude>
                                         <exclude>**/*Services*</exclude>
-                                        <!-- JOOQ 仓储适配器：单测不触库，由 -Pintegration IT 覆盖 -->
-                                        <exclude>com/feige/v2/infrastructure/db/**</exclude>
-                                        <exclude>**/*Jooq*</exclude>
+                                        <!-- （QA-04，2026-11-02）JOOQ 仓储适配器不再整体排除：RecordingDatabase
+                                             形状单测就在本泳道跑，排除=「跑过但没数」（台账 QA-04）。
+                                             闸值经 v2.coverage.min.line.module 按模块分档棘轮。 -->
                                         <!-- 启动/基础设施壳：非业务逻辑 -->
                                         <exclude>**/bootstrap/**</exclude>
                                         <exclude>**/V2*Config*</exclude>
@@ -414,7 +417,7 @@
                                                 <limit>
                                                     <counter>LINE</counter>
                                                     <value>COVEREDRATIO</value>
-                                                    <minimum>${v2.coverage.min.line}</minimum>
+                                                    <minimum>${v2.coverage.min.line.module}</minimum>
                                                 </limit>
                                             </limits>
                                         </rule>

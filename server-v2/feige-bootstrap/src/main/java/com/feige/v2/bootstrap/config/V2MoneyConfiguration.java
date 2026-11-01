@@ -184,8 +184,11 @@ public class V2MoneyConfiguration {
     }
 
     @Bean
-    DurableJobPort moneyDurableJobPort(DSLContext dsl, TimeProvider time) {
-        return new JooqMoneyDurableJobRepository(dsl, time);
+    DurableJobPort moneyDurableJobPort(DSLContext dsl, TimeProvider time,
+            ObjectProvider<V2Metrics> metrics) {
+        JooqMoneyDurableJobRepository repository = new JooqMoneyDurableJobRepository(dsl, time);
+        repository.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return repository;
     }
 
     @Bean
@@ -566,6 +569,13 @@ public class V2MoneyConfiguration {
                     .get(com.feige.v2.platform.operation.ForumSettingRegistry.MONEY_WITHDRAWAL_ENABLED);
             return value == null || ((Number) value).intValue() != 0;
         });
+        // 出款对账超时窗（money.payoutReconcileTimeoutMinutes，LED-02）：热读 forum_setting，
+        // 值域 5~10080 由 ForumSettingRegistry 校验；受理排期与超时裁决每次执行都取当前值。
+        wallets.setPayoutReconcileTimeoutMinutes(() -> {
+            Object value = forumSettings.current().values()
+                    .get(com.feige.v2.platform.operation.ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES);
+            return value == null ? 120 : ((Number) value).intValue();
+        });
         return wallets;
     }
 
@@ -619,7 +629,8 @@ public class V2MoneyConfiguration {
                                                 MoneyConfiguration.PortBundle ports,
                                                 MoneyConfiguration configuration, TimeProvider time) {
         return new MoneyDurableJobWorker(ports.jobs(), services.payments(), services.refunds(),
-                services.statements(), services.reconciliations(), configuration.policy(), time);
+                services.statements(), services.reconciliations(), services.wallets(),
+                configuration.policy(), time);
     }
 
     /**

@@ -35,7 +35,19 @@ class JooqEventBacklogProbeTest {
     @BeforeEach
     void setUp() {
         db = new RecordingDatabase(SQLDialect.MYSQL);
-        probe = new JooqEventBacklogProbe(db.dsl(), () -> T0);
+        probe = new JooqEventBacklogProbe(db.dsl(), () -> T0, new NoJobs());
+    }
+
+    /** 停滞口径委托 {@code countStalled}，本类不测它的 SQL（语句形状由 JooqDurableJobRepositoryTest 钉）。 */
+    private static final class NoJobs implements com.feige.v2.platform.port.DurableJobRepository {
+        @Override public boolean appendIfAbsent(DurableJob job) { return false; }
+        @Override public java.util.List<DurableJob> claimDue(String jobType, String workerId,
+                Instant now, int limit, java.time.Duration lease) { return List.of(); }
+        @Override public boolean update(DurableJob job, long expectedVersion) { return false; }
+        @Override public java.util.Optional<DurableJob> findByBusinessKey(String jobType, String businessKey) {
+            return java.util.Optional.empty();
+        }
+        @Override public long countStalled(Instant now) { return 0L; }
     }
 
     @Test

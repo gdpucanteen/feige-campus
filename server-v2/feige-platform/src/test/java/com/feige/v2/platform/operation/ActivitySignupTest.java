@@ -411,6 +411,75 @@ class ActivitySignupTest {
         assertThat(activities.rows.get(activityId).signedUpCount()).isEqualTo(1);
     }
 
+    // ------------------------------------------------------------------ 开场时间闸（台账 V-15）
+
+    /**
+     * 开场后取消被拒（回归 V-15「看完再全额退」）：付费票在开场前可全额退受理，
+     * 开场后时间闸拒绝且报名事实与占座数原地不动。判定在聚合内
+     * {@link Activity#cancelOpenAt}，这里钉住应用服务的映射与不变量。
+     */
+    @Test
+    @DisplayName("开场后取消退票被拒：409 且状态、版本、占座数全部不动")
+    void cancelAfterStartIsRejectedAndNothingMoves() {
+        PublicId activityId = givenPaidActivity(2, 2000L);
+        ActiveTenant buyer = student();
+        ActivitySignup paid = signupAndPay(buyer, activityId, 2000L);
+
+        // 开场后 1 秒的时钟，共用同一套台架
+        ActivitySignupApplicationService afterStart = new ActivitySignupApplicationService(activities, signups,
+                audit, UnitOfWork.passthrough(), TimeProvider.fixed(T0.plusSeconds(7201)));
+
+        assertThatThrownBy(() -> afterStart.cancel(buyer, activityId))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .satisfies(ex -> assertThat(((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
+                        .isEqualTo(ErrorCode.CONFLICT))
+                .hasMessageContaining("活动已开始，不可退票");
+
+        ActivitySignup current = signups.rows.get(paid.id());
+        assertThat(current.state()).as("拒绝即无写：报名不得被改成取消态").isEqualTo(ActivitySignup.SIGNED_UP);
+        assertThat(current.version()).as("拒绝即无写：版本不得推进").isEqualTo(paid.version());
+        assertThat(current.paidAt()).as("支付回链保留（票仍有效）").isNotNull();
+        assertThat(activities.rows.get(activityId).signedUpCount()).as("占座数不动").isEqualTo(1);
+    }
+
+    /**
+     * 边界语义：{@code now == startsAt} 属于"已开场"（含开场、不含开场前），取消被拒。
+     * 与 {@code signupOpenAt} 的 {@code isBefore} 口径一致——文档口径在
+     * {@code Activity#cancelOpenAt} 的 javadoc，这里用断言钉住。
+     */
+    @Test
+    @DisplayName("边界时刻即开场：now == startsAt 取消退票被拒")
+    void cancelExactlyAtStartIsRejected() {
+        PublicId activityId = givenPaidActivity(2, 2000L);
+        ActiveTenant buyer = student();
+        signupAndPay(buyer, activityId, 2000L);
+
+        ActivitySignupApplicationService atStart = new ActivitySignupApplicationService(activities, signups,
+                audit, UnitOfWork.passthrough(), TimeProvider.fixed(T0.plusSeconds(7200)));
+
+        assertThatThrownBy(() -> atStart.cancel(buyer, activityId))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .satisfies(ex -> assertThat(((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
+                        .isEqualTo(ErrorCode.CONFLICT))
+                .hasMessageContaining("活动已开始，不可退票");
+    }
+
+    @Test
+    @DisplayName("开场前一刻取消退票仍受理：全额退款指令照常产生")
+    void cancelJustBeforeStartStillAccepted() {
+        PublicId activityId = givenPaidActivity(2, 2000L);
+        ActiveTenant buyer = student();
+        ActivitySignup paid = signupAndPay(buyer, activityId, 2000L);
+
+        ActivitySignupApplicationService justBefore = new ActivitySignupApplicationService(activities, signups,
+                audit, UnitOfWork.passthrough(), TimeProvider.fixed(T0.plusSeconds(7199)));
+
+        ActivitySignupApplicationService.CancelReceipt receipt = justBefore.cancel(buyer, activityId);
+        assertThat(receipt.cancelled().state()).isEqualTo(ActivitySignup.CANCELLED);
+        assertThat(receipt.refund()).as("开场前取消：原路退款指令照常受理").isPresent();
+        assertThat(activities.rows.get(activityId).signedUpCount()).isZero();
+    }
+
     @Test
     @DisplayName("签到要管理员：学生核销 403")
     void checkInRequiresAdmin() {
@@ -421,6 +490,36 @@ class ActivitySignupTest {
                 .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
                 .satisfies(ex -> assertThat(((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
                         .isEqualTo(ErrorCode.ACCESS_DENIED));
+    }
+
+    /**
+     * 回归 AC-08（活动面）：退款受理 → 票据作废 → 不可再核销。
+     *
+     * <p>取证结论：活动域的"票"就是付费报名行本身，取消把行落到 CANCELLED，交付层在同一事务里
+     * 登记原路退款（{@code V2CampusController#cancelSignUp}），核销路由对 CANCELLED 显式 409——
+     * 取消与核销天然互斥，不需要新的作废状态或迁移。本用例把这条不变量钉死：任何后续改动若让
+     * "已退款的票"能通过核销，在这里先红。
+     */
+    @Test
+    @DisplayName("退款受理后票据作废：核销路由对作废票 409，票保持取消态")
+    void refundedTicketCannotBeCheckedIn() {
+        PublicId activityId = givenPaidActivity(2, 2000L);
+        ActiveTenant buyer = student();
+        ActivitySignup paid = signupAndPay(buyer, activityId, 2000L);
+
+        ActivitySignupApplicationService.CancelReceipt receipt = service.cancel(buyer, activityId);
+        assertThat(receipt.refund()).as("退款已受理（交付层同事务登记原路退款）").isPresent();
+
+        assertThatThrownBy(() -> service.checkIn(admin, paid.id()))
+                .as("作废票不可再核销")
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .satisfies(ex -> assertThat(((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
+                        .isEqualTo(ErrorCode.CONFLICT))
+                .hasMessageContaining("已取消");
+        ActivitySignup current = signups.rows.get(paid.id());
+        assertThat(current.state()).isEqualTo(ActivitySignup.CANCELLED);
+        assertThat(current.checkedInAt()).as("核销未发生，不得留下签到事实").isNull();
+        assertThat(audit.entries).as("核销未发生，不得留下核销审计").isEmpty();
     }
 
     // ------------------------------------------------------------------ 状态收敛

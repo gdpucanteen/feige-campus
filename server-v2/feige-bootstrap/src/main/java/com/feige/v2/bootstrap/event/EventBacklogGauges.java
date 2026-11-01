@@ -38,6 +38,8 @@ public final class EventBacklogGauges {
     private final Map<String, AtomicLong> deadLetterOpen = new ConcurrentHashMap<>();
     /** "jobType:state" → 条数。 */
     private final Map<String, AtomicLong> durableJobs = new ConcurrentHashMap<>();
+    /** durable_job 停滞总值（FAILED/BLOCKED + 到期 RUNNING；OBSERVABILITY §3.1 的 STALLED 序列）。 */
+    private final AtomicLong durableJobsStalled = new AtomicLong();
     /** kind → 未关闭补偿工单数。 */
     private final Map<String, AtomicLong> compensationOpen = new ConcurrentHashMap<>();
     /** channel → 未决回调数。 */
@@ -51,6 +53,13 @@ public final class EventBacklogGauges {
                 .register(registry);
         Gauge.builder("feige_v2_inbox_unprocessed", inboxUnprocessed, AtomicLong::doubleValue)
                 .description("inbox_event 未收敛（RECEIVED/FAILED）条数")
+                .register(registry);
+        // STALLED 是跨类型合计值（无 job_type 标签）：FAILED/BLOCKED + 租约到期的 RUNNING。
+        // 不与分组序列（job_type/state 标签）相加——那会把 FAILED/BLOCKED 数两遍。
+        Gauge.builder("feige_v2_durable_job_state", durableJobsStalled, AtomicLong::doubleValue)
+                .tag("state", "STALLED")
+                .description("durable_job 停滞总值：FAILED/BLOCKED（不会自愈）+ 持锁 worker 已死的到期 RUNNING；"
+                        + "跨类型合计，不与分组序列求和相加")
                 .register(registry);
     }
 
@@ -80,6 +89,11 @@ public final class EventBacklogGauges {
             applyByType(durableJobs, probe.durableJobsByTypeAndState(), this::registerDurableJobGauge);
         } catch (RuntimeException ex) {
             log.error("durable_job 积压探针失败，保留上次快照", ex);
+        }
+        try {
+            durableJobsStalled.set(probe.durableJobsStalled());
+        } catch (RuntimeException ex) {
+            log.error("durable_job 停滞探针失败，保留上次快照", ex);
         }
         try {
             applyByType(compensationOpen, probe.compensationCasesOpenByKind(),

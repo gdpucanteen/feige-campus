@@ -31,7 +31,7 @@ import com.feige.v2.money.port.PaymentGatewayPort;
  * 要不要再排一张后续任务；这里只看返回值决定"结单"还是"退避重投"。
  * 任何"如果订单是 X 就改成 Y"出现在本类，都说明领域规则漏到了执行层。
  *
- * <p>八类任务全部有领域出口（HANDOFF §15.5.1 的四类缺口已闭合）：
+ * <p>九类任务全部有领域出口（HANDOFF §15.5.1 的四类缺口已闭合；出款终态对账 LED-02 补齐第九类）：
  * 没有出口的类型宁可留在队列里可数，也不领进来就地标成功——"领了却什么都没做"
  * 会把一条真实的资金差异洗成 SUCCEEDED，比排队不动更危险。外部能力未配置时
  * （缺渠道凭据 ⇒ 桩件抛 503；证书在但平台公钥没配上 ⇒ 适配器抛非领域异常），
@@ -63,6 +63,7 @@ public final class MoneyDurableJobWorker {
     private final RefundApplicationService refunds;
     private final StatementApplicationService statements;
     private final ReconciliationApplicationService reconciliations;
+    private final WalletApplicationService wallets;
     private final MoneyPolicy policy;
     private final TimeProvider time;
     private final Map<Kind, TaskHandler> handlers = new LinkedHashMap<>();
@@ -71,11 +72,21 @@ public final class MoneyDurableJobWorker {
                                  RefundApplicationService refunds, StatementApplicationService statements,
                                  ReconciliationApplicationService reconciliations, MoneyPolicy policy,
                                  TimeProvider time) {
+        this(jobs, payments, refunds, statements, reconciliations, null, policy, time);
+    }
+
+    public MoneyDurableJobWorker(DurableJobPort jobs, PaymentApplicationService payments,
+                                 RefundApplicationService refunds, StatementApplicationService statements,
+                                 ReconciliationApplicationService reconciliations, WalletApplicationService wallets,
+                                 MoneyPolicy policy, TimeProvider time) {
         this.jobs = Objects.requireNonNull(jobs, "jobs");
         this.payments = Objects.requireNonNull(payments, "payments");
         this.refunds = Objects.requireNonNull(refunds, "refunds");
         this.statements = Objects.requireNonNull(statements, "statements");
         this.reconciliations = Objects.requireNonNull(reconciliations, "reconciliations");
+        // 出款终态对账（LED-02）的执行出口；生产装配必须给，测试台装配缺失时
+        // RECONCILE_PAYOUT 的 handler 在领取时按"无领域出口"拒绝（见 drain），不静默吞任务。
+        this.wallets = wallets;
         this.policy = Objects.requireNonNull(policy, "policy");
         this.time = Objects.requireNonNull(time, "time");
         handlers.put(Kind.CHANNEL_CREATE_PAYMENT, this::createPaymentAtChannel);
@@ -86,6 +97,7 @@ public final class MoneyDurableJobWorker {
         handlers.put(Kind.CHANNEL_REFUND_LATE_PAYMENT, this::refundLatePaymentAtChannel);
         handlers.put(Kind.IMPORT_CHANNEL_STATEMENT, this::importChannelStatement);
         handlers.put(Kind.RECONCILE_PAYMENT_ORDER, this::reconcilePaymentOrder);
+        handlers.put(Kind.RECONCILE_PAYOUT, this::reconcilePayout);
     }
 
     /** 有领域出口、因此会被领取的任务类型。 */
@@ -157,7 +169,7 @@ public final class MoneyDurableJobWorker {
         }
     }
 
-    // ------------------------------------------------------------------ 八类有出口的任务
+    // ------------------------------------------------------------------ 九类有出口的任务
 
     private Decision createPaymentAtChannel(DurableJob job) {
         PaymentApplicationService.ChannelInvocationResult result = payments.invokeChannelCreate(job.subjectId());
@@ -225,6 +237,26 @@ public final class MoneyDurableJobWorker {
     private Decision reconcilePaymentOrder(DurableJob job) {
         reconciliations.reconcileFromQueue(job.subjectId(), job.params());
         return new Finished();
+    }
+
+    /**
+     * 出款终态对账（LED-02）：超时窗已过仍无渠道终态 → 用例内已置 FAILED 并解冻，结单；
+     * 已是终态（渠道同步确认落账/管理员驳回/此前已判）→ 结单，绝不重复解冻；仍在窗内 →
+     * 按"距超时还剩多久"重投，不赶在渠道终态之前判死。operator 传 null（worker 触发口径，
+     * 账本与审计按系统动作留痕）。
+     */
+    private Decision reconcilePayout(DurableJob job) {
+        if (wallets == null) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                    "出款对账出口未装配（WalletApplicationService 缺失），任务 " + job.jobId() + " 拒绝领取");
+        }
+        WalletApplicationService.PayoutReconcileDecision decision =
+                wallets.reconcileAcceptedPayout(job.subjectId(), null);
+        return switch (decision.status()) {
+            case RELEASED_ON_TIMEOUT, ALREADY_TERMINAL -> new Finished();
+            case NOT_DUE_YET -> new Retry("出款受理后仍在对账超时窗内，渠道终态未回",
+                    decision.recheckAfter());
+        };
     }
 
     private Decision retryForGateway(String reason, DurableJob job) {

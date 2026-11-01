@@ -528,12 +528,12 @@ class NotificationEventHandlersTest {
     }
 
     @Test
-    @DisplayName("登记表只登记确有处理器支撑的 15 个 (队列, 事件类型)")
+    @DisplayName("登记表只登记确有处理器支撑的 16 个 (队列, 事件类型)")
     void registryRegistersExactlyTheImplementedPairs() {
         StatsCounterEventHandler stats = new StatsCounterEventHandler(
                 new EventConsumerTestSupport.FakeStatsCounters());
         TradePaymentEventHandler payment = new TradePaymentEventHandler(new TradePaymentEventHandlerTest.FakePaymentQuery(),
-                notice -> null, notice -> null, notice -> null, notice -> null,
+                notice -> null, notice -> null, notice -> null, notice -> null, notice -> null,
                 org.mockito.Mockito.mock(com.feige.v2.money.application.RefundApplicationService.class),
                 com.feige.v2.kernel.tx.UnitOfWork.passthrough());
         com.feige.v2.bootstrap.event.SecondhandCreditEventHandler credit =
@@ -554,7 +554,8 @@ class NotificationEventHandlersTest {
 
         assertThat(registry.registeredEventTypes("feige.v2.notify.queue"))
                 .containsExactly("notification.issued", "content.reviewed", "content.moderated");
-        assertThat(registry.registeredEventTypes("feige.v2.money.queue")).containsExactly("payment.succeeded");
+        assertThat(registry.registeredEventTypes("feige.v2.money.queue")).containsExactly(
+                "payment.succeeded", "refund.succeeded");
         assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
                 "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted",
                 "errand.riderApproved", "errand.riderDenied");
@@ -565,7 +566,8 @@ class NotificationEventHandlersTest {
         assertThat(registry.registeredEventTypes("feige.v2.stats.queue")).containsExactly("stats.counterIncremented");
         // 其余 3 条工作队列保持不注册：chat.messageRouted(send 已同步投递,事件消费=重复投递)/reminder.due(无生产者)/
         // announcement.published(租户扇出待决策)——WARN 继续点名；ai+job+cache 各自 Task 领域；
-        // money 队列只接 payment.succeeded（payment.failed/refund.*/settlement.* 归资金 worker 领域，未接）
+        // money 队列只接 payment.succeeded + refund.succeeded（AC-08 退款联动权益回收）；
+        // payment.failed/requested/settlement.* 归资金 worker 领域，未接
         assertThat(registry.registeredEventTypes("feige.v2.cache.queue")).isEmpty();
         assertThat(registry.registeredEventTypes("feige.v2.ai.queue")).isEmpty();
         assertThat(registry.registeredEventTypes("feige.v2.job.queue")).isEmpty();

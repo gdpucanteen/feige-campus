@@ -28,6 +28,8 @@ import org.junit.jupiter.api.Test;
  * payment.succeeded → 交易域路由回归：负载只有支付订单号，路由必须回查支付事实的
  * {@code bizType/bizId}；非交易类支付如实跳过；查不到事实按坏负载死信。
  * 在此之前该事件只有生产者没有消费者——渠道扣款成功后订单永远停在待支付。
+ * refund.succeeded → 退款联动回归（台账 AC-08）：VIP 退款回执路由到会员权益作废，
+ * 无权益可回收的业务如实跳过。
  */
 class TradePaymentEventHandlerTest {
 
@@ -40,6 +42,8 @@ class TradePaymentEventHandlerTest {
     private List<ErrandApplicationService.PaymentSucceededNotice> errandNotices;
     private List<com.feige.v2.platform.operation.ActivitySignupApplicationService.PaymentSucceededNotice>
             activityNotices;
+    private List<com.feige.v2.commerce.application.SecondhandMembershipApplicationService.RefundSucceededNotice>
+            membershipRefundNotices;
     private com.feige.v2.money.application.RefundApplicationService refunds;
     private TradePaymentEventHandler handler;
 
@@ -49,6 +53,7 @@ class TradePaymentEventHandlerTest {
         secondhandNotices = new ArrayList<>();
         errandNotices = new ArrayList<>();
         activityNotices = new ArrayList<>();
+        membershipRefundNotices = new ArrayList<>();
         refunds = org.mockito.Mockito.mock(com.feige.v2.money.application.RefundApplicationService.class);
         handler = new TradePaymentEventHandler(payments,
                 notice -> {
@@ -60,6 +65,10 @@ class TradePaymentEventHandlerTest {
                     return null;
                 },
                 notice -> null,
+                notice -> {
+                    membershipRefundNotices.add(notice);
+                    return null;
+                },
                 notice -> {
                     activityNotices.add(notice);
                     return nextActivityConsumption;
@@ -190,11 +199,86 @@ class TradePaymentEventHandlerTest {
                 .isEqualTo("activity-auto-refund-" + paymentOrderId.value());
     }
 
+    // ------------------------------------------------------------------ 退款联动（台账 AC-08）
+
+    @Test
+    @DisplayName("refund.succeeded × VIP：回查支付事实路由到会员权益作废，租户/支付单/退款单逐字段来自事实")
+    void routesVipRefundToMembershipRevocation() {
+        PublicId paymentOrderId = PublicId.random();
+        PublicId entitlementId = PublicId.random();
+        payments.record(paymentOrderId, entitlementId, TENANT, Money.ofCnyMinor(800L), PaymentBizType.VIP);
+        PublicId refundId = PublicId.random();
+
+        String outcome = handler.onRefundSucceeded(
+                refundEnvelope(Map.of("refundId", refundId.value(), "paymentOrderId", paymentOrderId.value())));
+
+        assertThat(outcome).startsWith("refund.succeeded:consumed:VIP");
+        assertThat(membershipRefundNotices).hasSize(1);
+        com.feige.v2.commerce.application.SecondhandMembershipApplicationService.RefundSucceededNotice notice =
+                membershipRefundNotices.get(0);
+        assertThat(notice.tenantId()).isEqualTo(TENANT);
+        assertThat(notice.paymentOrderId()).isEqualTo(paymentOrderId);
+        assertThat(notice.refundId()).isEqualTo(refundId);
+        assertThat(secondhandNotices).isEmpty();
+        assertThat(activityNotices).isEmpty();
+    }
+
+    @Test
+    @DisplayName("refund.succeeded × 非会员业务（活动票在取消受理时已同事务作废/充值无权益）：如实跳过")
+    void skipsRefundsForBusinessTypesWithoutRevocableEntitlements() {
+        PublicId activityPayment = PublicId.random();
+        payments.record(activityPayment, PublicId.random(), TENANT, Money.ofCnyMinor(2000L), PaymentBizType.ACTIVITY);
+        PublicId topUpPayment = PublicId.random();
+        payments.record(topUpPayment, PublicId.random(), TENANT, Money.ofCnyMinor(10_000L),
+                PaymentBizType.WALLET_TOP_UP);
+        PublicId legacyPayment = PublicId.random();
+        payments.record(legacyPayment, PublicId.random(), TENANT, Money.ofCnyMinor(10_000L), null);
+
+        assertThat(handler.onRefundSucceeded(refundEnvelope(Map.of(
+                "refundId", PublicId.random().value(), "paymentOrderId", activityPayment.value()))))
+                .contains("refund.succeeded:skipped:ACTIVITY");
+        assertThat(handler.onRefundSucceeded(refundEnvelope(Map.of(
+                "refundId", PublicId.random().value(), "paymentOrderId", topUpPayment.value()))))
+                .contains("refund.succeeded:skipped:WALLET_TOP_UP");
+        assertThat(handler.onRefundSucceeded(refundEnvelope(Map.of(
+                "refundId", PublicId.random().value(), "paymentOrderId", legacyPayment.value()))))
+                .contains("refund.succeeded:skipped:BIZ_TYPE_UNKNOWN");
+        assertThat(membershipRefundNotices).isEmpty();
+    }
+
+    @Test
+    @DisplayName("refund.succeeded 查不到支付事实：VALIDATION_FAILED 进死信（登记表与生产者漂移）")
+    void deadLettersRefundWhenPaymentFactMissing() {
+        Throwable thrown = catchThrowable(() -> handler.onRefundSucceeded(refundEnvelope(Map.of(
+                "refundId", PublicId.random().value(), "paymentOrderId", PublicId.random().value()))));
+
+        assertThat(thrown).isInstanceOf(V2Exception.class);
+        assertThat(((V2Exception) thrown).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(membershipRefundNotices).isEmpty();
+    }
+
+    @Test
+    @DisplayName("refund.succeeded 负载缺 refundId/paymentOrderId：坏负载显式死信")
+    void deadLettersOnMalformedRefundPayload() {
+        Throwable missingRefundId = catchThrowable(() -> handler.onRefundSucceeded(refundEnvelope(Map.of(
+                "paymentOrderId", PublicId.random().value()))));
+        Throwable missingPaymentId = catchThrowable(() -> handler.onRefundSucceeded(refundEnvelope(Map.of(
+                "refundId", PublicId.random().value()))));
+
+        assertThat(((V2Exception) missingRefundId).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(((V2Exception) missingPaymentId).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     private static DomainEventEnvelope<?> envelope(Map<String, Object> payload) {
         return DomainEventEnvelope.of(EventKind.PAYMENT_SUCCEEDED, EVENT_ID,
                 PublicId.random().value(), TENANT, PAID_AT, "trace-payment", EventPayloadsTestSupport.json(payload));
+    }
+
+    private static DomainEventEnvelope<?> refundEnvelope(Map<String, Object> payload) {
+        return DomainEventEnvelope.of(EventKind.REFUND_SUCCEEDED, EVENT_ID,
+                PublicId.random().value(), TENANT, PAID_AT, "trace-refund", EventPayloadsTestSupport.json(payload));
     }
 
     static final class FakePaymentQuery implements PaymentQueryPort {

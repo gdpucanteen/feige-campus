@@ -194,4 +194,36 @@ class ForumSettingsServiceTest {
         var resolved = service(broken).current();
         assertThat(resolved.values()).isEqualTo(ForumSettingRegistry.DEFAULTS);
     }
+
+    @Test
+    @DisplayName("money.payoutReconcileTimeoutMinutes（LED-02）：默认 120；5/10080 合法，4/10081 越界 400")
+    void moneyPayoutReconcileTimeoutDomainValidated() {
+        ForumSettingsService service = service(new FakeStore());
+
+        // 默认值进入注册表全量默认（出款对账通道缺省就有 120 分钟窗口）
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, 120);
+        // 不下发小程序（资金运维参数不是客户端展示项）
+        assertThat(ForumSettingRegistry.ENTRIES.stream()
+                .filter(entry -> entry.key().equals(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES))
+                .findFirst().orElseThrow().client()).isFalse();
+
+        // 两个边界值合法
+        service.update(Map.of(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, 5), 0,
+                "渠道回调可靠性差，尽快转人工", "admin");
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, 5);
+        service.update(Map.of(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, 10080), 1,
+                "回调通道修复前放宽到 7 天", "admin");
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, 10080);
+
+        // 越界 400：下限 5 防止把在途渠道打款提前判死，上限 10080 防冻结额无限悬置
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, 4), 2, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, 10081), 2, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+    }
 }

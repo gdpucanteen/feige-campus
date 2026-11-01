@@ -90,6 +90,42 @@ tests:
         alertname: V2DurableJobStuck
         exp_alerts: []
 
+  # ---------- durable_job FAILED/BLOCKED（O-02）：一条卡死就必须有人知道 ----------
+  # 第 2 分钟出现 1 条 FAILED；for: 5m ⇒ 第 7 分钟才活跃。标签随分组序列原样带出
+  # （job_type/state），所以值班能直接看到是哪类任务、停在哪个终态。
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_durable_job_state{job_type="CHANNEL_REFUND",state="FAILED"}'
+        values: '0 0 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      # 还在 for: 5m 的 pending 窗内，不算活跃
+      - eval_time: 4m
+        alertname: V2DurableJobFailedOrBlocked
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: V2DurableJobFailedOrBlocked
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job_type: CHANNEL_REFUND
+              state: FAILED
+            exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+              summary: 'durable_job CHANNEL_REFUND 有 1 条停在 FAILED'
+              description: '任务已耗尽重试预算（FAILED）或被领域拒绝（BLOCKED），不会自愈，需人工介入。先按 job_type/business_key 查 durable_job.last_error 定位成因；资金任务（CHANNEL_*/CLOSE_* 等）确认修复后可由同键重排复活（attempts 归零重发，见 feige_v2_durable_job_revive_total 判断是否反复复活）。禁止直接 UPDATE state 消警。'
+  # 判别力：RETRY 堆积（V2DurableJobStuck 的分子）与 STALLED 总值都**不**进这条的分子——
+  # 否则退避中的任务会被当成"已终态"误报 critical。
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_durable_job_state{job_type="CHANNEL_REFUND",state="RETRY"}'
+        values: '60 60 60 60 60 60 60 60 60 60'
+      - series: 'feige_v2_durable_job_state{state="STALLED"}'
+        values: '7 7 7 7 7 7 7 7 7 7'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: V2DurableJobFailedOrBlocked
+        exp_alerts: []
+
   # ---------- Counter 类：increase() 的窗口与阈值配套 ----------
   - interval: 1m
     input_series:

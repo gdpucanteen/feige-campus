@@ -23,9 +23,11 @@ class EventBacklogGaugesTest {
         private long inbox;
         private Map<String, Long> dead = Map.of();
         private Map<String, Long> jobs = Map.of();
+        private long stalled;
         private Map<String, Long> compensation = Map.of();
         private Map<String, Long> callbacks = Map.of();
         private boolean failNext;
+        private boolean failStalledNext;
 
         @Override public Map<String, Long> outboxPendingByEventType() {
             if (failNext) { throw new IllegalStateException("probe down"); }
@@ -35,6 +37,10 @@ class EventBacklogGaugesTest {
         @Override public long inboxUnprocessed() { return inbox; }
         @Override public Map<String, Long> deadLetterOpenByEventType() { return dead; }
         @Override public Map<String, Long> durableJobsByTypeAndState() { return jobs; }
+        @Override public long durableJobsStalled() {
+            if (failStalledNext) { throw new IllegalStateException("stalled probe down"); }
+            return stalled;
+        }
         @Override public Map<String, Long> compensationCasesOpenByKind() { return compensation; }
         @Override public Map<String, Long> paymentCallbacksUnresolvedByChannel() { return callbacks; }
     }
@@ -83,6 +89,7 @@ class EventBacklogGaugesTest {
         probe.inbox = 3L;
         probe.dead = Map.of("secondhand.shipped", 2L);
         probe.jobs = Map.of("CHANNEL_REFUND:RETRY", 5L, "CLOSE_EXPIRED_PAYMENT:READY", 1L);
+        probe.stalled = 7L;
 
         gauges.refresh();
 
@@ -97,6 +104,32 @@ class EventBacklogGaugesTest {
                 .tag("job_type", "CHANNEL_REFUND").tag("state", "RETRY").gauge().value()).isEqualTo(5.0);
         assertThat(registry.get("feige_v2_durable_job_state")
                 .tag("job_type", "CLOSE_EXPIRED_PAYMENT").tag("state", "READY").gauge().value()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("STALLED 停滞总值跟随探针刷新；探针失败保留上次快照（O-02 接线口径）")
+    void stalledTotalTracksProbeAndKeepsSnapshotOnFailure() {
+        probe.stalled = 4L;
+        gauges.refresh();
+        assertThat(registry.get("feige_v2_durable_job_state")
+                .tag("state", "STALLED").gauge().value())
+                .as("countStalled 口径（FAILED/BLOCKED + 到期 RUNNING）必须进读数")
+                .isEqualTo(4.0);
+
+        probe.stalled = 0L;
+        gauges.refresh();
+        assertThat(registry.get("feige_v2_durable_job_state")
+                .tag("state", "STALLED").gauge().value())
+                .as("全部处置完毕后必须归零，否则告警下不去")
+                .isZero();
+
+        probe.stalled = 9L;
+        probe.failStalledNext = true;
+        gauges.refresh();
+        assertThat(registry.get("feige_v2_durable_job_state")
+                .tag("state", "STALLED").gauge().value())
+                .as("停滞探针失败保留上次快照（0），不跳到失败前的脏值")
+                .isZero();
     }
 
     @Test

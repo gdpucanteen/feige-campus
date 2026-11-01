@@ -243,10 +243,17 @@ powershell -File scripts/v2/blue-green-deploy.ps1 -Environment staging -DryRun `
 ### restore-drill.ps1 的安全属性
 
 * 目标库强制 `feige_campus_v2_drill*` 前缀，否则退出码 1；production 还需 `-AllowProduction` + 隔离主机名。
-* 15 条对账 SQL 全部在执行前过 `Assert-ReadOnlySql`；该护栏本身有反向自检：
+* 隔离导入三道闸门（OPS-01，2026-11-02 收口；判据对象是"改写产物里实际写了什么"）：
+  入口校验 `manifest.database` 非空且与 dump 头部 `CREATE DATABASE` 点名字面一致；改写后按库名
+  白名单断言 —— 产物里所有 `USE` 的库名全集必须等于隔离库（空集/异名/大小写不同都拒绝导入）；
+  「改写命中 N / 残留 0 / USE 全集」在成功路径也落 `reconcile.tsv`，守卫拦截时把
+  `classification=FAILED` 封进证据 manifest（不留 RUNNING 半成品）。
+* 15 条对账 SQL 全部在执行前过 `Assert-ReadOnlySql`；两类护栏都有反向自检：
 
 ```powershell
-powershell -File scripts/v2/restore-drill.ps1 -SelfTest   # 4/4 条写语句必须被拒绝
+powershell -File scripts/v2/restore-drill.ps1 -SelfTest
+# 4/4 条写语句必须被拒绝；隔离护栏的变异对照（注入第二个库名 / manifest 异名 /
+# 空 database / 头部无名 / 台账 A-D 四发场景）必须全部按预期变红，正常路径必须绿
 ```
 
 * 差异不自动抹平，报告只列事实与后续人工动作（反向分录、`event_replay_request` 授权重放）。

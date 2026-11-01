@@ -8,6 +8,12 @@
 
     硬约束（写进代码，不靠口头承诺）：
       1. 恢复目标库必须是隔离库（名字以 feige_campus_v2_drill 开头），禁止覆盖 feige_campus_v2。
+         三道机械闸门（OPS-01，判据对象是"改写产物里实际写了什么"，不是"想替换的词找没找到"）：
+           a) 入口校验：manifest.database 非空，且与 dump 头部 CREATE DATABASE 的反引号点名字面一致；
+           b) 改写后按库名白名单断言：改写产物里所有 USE 的库名全集必须等于 {TargetSchema}，否则拒绝导入；
+           c) 「改写命中 N / 残留 0 / USE 全集」在成功路径也落对账结果；守卫拦截时把
+              classification=FAILED 封进证据 manifest，不留 RUNNING 半成品。
+         -SelfTest 用变异对照自证这三道闸门（注入第二个库名必须红）。
       2. 对账 SQL 只能是 SELECT —— 执行前用 Assert-ReadOnlySql 逐条自检，
          出现 UPDATE/DELETE/INSERT 等关键字直接拒绝运行。**任何"顺手改余额"都不允许**：
          账本事实 append-only，纠错只能走反向分录（由业务侧授权流程完成，不在演练脚本里）。
@@ -75,24 +81,32 @@ $script:ImportExitCode = 'n/a'
 $script:PushGatewayDelivered = $false
 $script:ExternalBlockers = New-Object System.Collections.ArrayList
 
-New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
-$initialEvidence = [ordered]@{
-    schema_version = 1
-    kind = 'restore-drill'
-    run_id = $stamp
-    started_at = $startedAt.ToString('o')
-    ended_at = $null
-    classification = 'RUNNING'
-    verified = $false
-    dry_run = [bool]$DryRun
-    production_proof = $false
-    environment = $Environment
-    target_schema = $TargetSchema
-    external_dependencies = @('snapshot/object storage', 'isolated MySQL instance', 'Pushgateway')
-    blockers = @()
-    remediation = @()
+# -SelfTest 不产生任何证据目录/清单：自检是纯内存对照，不允许往 audit-evidence 里留
+# classification=RUNNING 的半成品（自检退出后没人再收尾它）。
+if (-not $SelfTest) {
+    New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
+    $initialEvidence = [ordered]@{
+        schema_version = 1
+        kind = 'restore-drill'
+        run_id = $stamp
+        started_at = $startedAt.ToString('o')
+        ended_at = $null
+        classification = 'RUNNING'
+        verified = $false
+        dry_run = [bool]$DryRun
+        production_proof = $false
+        environment = $Environment
+        target_schema = $TargetSchema
+        external_dependencies = @('snapshot/object storage', 'isolated MySQL instance', 'Pushgateway')
+        blockers = @()
+        remediation = @()
+    }
+    $initialEvidence | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestFile -Encoding UTF8
+    # 步骤日志与对账表的表头随证据目录一次写齐：成功路径上「改写命中 N / 残留 0」
+    # 也落 reconcile.tsv（OPS-01 判据 2），表头不能缺。
+    Set-Content -LiteralPath $logFile -Value ("V2 恢复演练 {0} env={1} target={2}" -f $stamp, $Environment, $TargetSchema) -Encoding UTF8
+    Set-Content -LiteralPath $tsvFile -Value ("name`tmetric`texpected`tactual`tstatus`tnote") -Encoding UTF8
 }
-$initialEvidence | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestFile -Encoding UTF8
 
 function Write-Log {
     param([string] $Message, [string] $Level = 'INFO')
@@ -132,6 +146,105 @@ function Assert-ReadOnlySql {
     }
 }
 
+# ---------------------------------------------------------------------------
+# OPS-01 隔离护栏（纯文本函数，-SelfTest 可直接做变异自证，不需要连库/落盘）：
+#   Get-UseTargetFromLine        从一行 SQL 摘出 USE 的目标库名（带不带反引号都认）
+#   Assert-RewriteWhitelist      改写产物里 USE 目标的可重集合必须恰好等于 {TargetSchema}
+#   Get-DumpHeaderDatabaseFromLines / Get-DumpHeaderDatabase
+#                                从 dump 头部摘出 CREATE DATABASE 的反引号点名字面
+#   Assert-ManifestDatabaseEntry manifest.database 非空 且 与 dump 头部点名字面一致
+# 设计约束（教训自 OPS-01）：自检的输入绝不能再与它要校验的对象同源 —— 旧版残留自检拿
+# manifest.database 当 Select-String 搜索词，manifest 与 dump 不同名时 pattern 在文件里
+# 根本不存在，0 命中被当成 PASS（恒真通道）。这里所有断言的判据都取自改写产物的实际内容，
+# manifest 只允许作为"期望值"出现，且进场前先与 dump 头部对点。
+# ---------------------------------------------------------------------------
+function Get-UseTargetFromLine {
+    # 行锚定 ^\s*USE 排除了 `--` / `/*` 开头的注释行；捕获段不含反引号/空白/分号，
+    # 所以带不带反引号、名字里有没有怪字符都拦得下来 —— 宁可误红，不可漏放。
+    param([string] $Line)
+    if ($Line -match '(?i)^\s*USE\s+`?([^`\s;]+)`?') { return [string] $Matches[1] }
+    return $null
+}
+
+function Assert-RewriteWhitelist {
+    # 白名单断言：USE 目标的可重集合必须恰好等于 {ExpectedSchema}（ordinal 逐字符比较，
+    # 大小写不同即异名）。空集也算红：backup-v2.sh 用 --databases 导出，快照必带 USE；
+    # 一条都没有说明这不是我们认识的快照形状，导入路由未知。
+    param([string[]] $UseTargets, [string] $ExpectedSchema)
+    if ($null -eq $UseTargets -or $UseTargets.Count -eq 0) {
+        throw ('改写产物里没有发现任何 USE 语句 —— 快照形状未知（非 --databases 模式？），无法证明导入会落在 {0}' -f $ExpectedSchema)
+    }
+    $foreign = @($UseTargets | Where-Object { -not [string]::Equals($_, $ExpectedSchema, [System.StringComparison]::Ordinal) })
+    if ($foreign.Count -gt 0) {
+        throw ('改写产物里 USE 指向了非隔离库 [{0}]（期望只有 {1}）—— mysql 导入按 dump 内 USE 路由，放行即可能覆盖业务库' -f (($foreign | Select-Object -Unique) -join ','), $ExpectedSchema)
+    }
+}
+
+function Get-DumpHeaderDatabaseFromLines {
+    # mysqldump --databases 的头部形状：
+    #   CREATE DATABASE /*!32312 IF NOT EXISTS*/ `库名` /*!40100 DEFAULT CHARACTER SET ... */;
+    # 只认反引号点名字面；不带反引号的 CREATE DATABASE 一律判"形状未知"（fail-closed）。
+    param([string[]] $HeaderLines)
+    foreach ($line in $HeaderLines) {
+        if ($line -match '(?i)^\s*CREATE\s+DATABASE\b.*?`([^`]+)`') { return [string] $Matches[1] }
+    }
+    return $null
+}
+
+function Get-DumpHeaderDatabase {
+    # 只读解压后明文的前若干行 —— CREATE DATABASE 一定在 mysqldump 头部，不需要全文件扫。
+    param([string] $PlainDumpPath, [int] $MaxLines = 500)
+    $lines = New-Object System.Collections.Generic.List[string]
+    $reader = New-Object System.IO.StreamReader($PlainDumpPath, (New-Object System.Text.UTF8Encoding($false)))
+    try {
+        while ($lines.Count -lt $MaxLines -and ($null -ne ($l = $reader.ReadLine()))) { $lines.Add($l) }
+    } finally { $reader.Close() }
+    return Get-DumpHeaderDatabaseFromLines -HeaderLines $lines.ToArray()
+}
+
+function Assert-ManifestDatabaseEntry {
+    # 入口校验（OPS-01 判据 3）：manifest.database 非空，且与 dump 头部 CREATE DATABASE
+    # 点名字面一致。四发对照三红一绿：manifest 空（连改写词是什么都无从谈起）、头部无名
+    # （快照形状未知）、两者异名（manifest 陈旧/被编辑/兜底硬编码 —— 正是旧自检恒真通过
+    # 的事故态），只有字面一致才放行进改写环节。
+    param([string] $ManifestDatabase, [string] $HeaderDatabase)
+    if ([string]::IsNullOrWhiteSpace($ManifestDatabase)) {
+        throw 'manifest.database 为空或缺失 —— 无法证明快照属于哪个库（改写词无从谈起，白名单自检失效），禁止导入'
+    }
+    if ([string]::IsNullOrEmpty($HeaderDatabase)) {
+        throw 'dump 头部未找到带反引号的 CREATE DATABASE 点名字面 —— 快照形状未知，manifest 无从对点，禁止导入'
+    }
+    if (-not [string]::Equals($ManifestDatabase, $HeaderDatabase, [System.StringComparison]::Ordinal)) {
+        throw ('manifest.database（{0}）与 dump 头部 CREATE DATABASE（{1}）字面不一致 —— manifest 可能陈旧、被编辑或来自兜底硬编码，旧版自检在这种输入下恒真通过，禁止导入' -f $ManifestDatabase, $HeaderDatabase)
+    }
+}
+
+function Save-FailedEvidence {
+    # 守卫拦截即终局：把 classification=FAILED 与拦截读数封进证据 manifest。
+    # 这些退出点早于第 6 步（reconcile.tsv / report.md 都还没写），不封口的话证据目录会
+    # 停在 classification=RUNNING 的半成品状态，事后翻证据分不清"跑完了"与"被拦下"。
+    param([string] $Stage, [string] $Reason)
+    $sealed = [ordered]@{
+        schema_version = 1
+        kind = 'restore-drill'
+        run_id = $stamp
+        started_at = $startedAt.ToString('o')
+        ended_at = [DateTimeOffset]::UtcNow.ToString('o')
+        classification = 'FAILED'
+        verified = $false
+        dry_run = [bool]$DryRun
+        production_proof = $false
+        environment = $Environment
+        target_schema = $TargetSchema
+        blocked_at_stage = $Stage
+        blocked_reason = $Reason
+        checks = $script:Results
+        blockers = @($Stage)
+        remediation = @('Guard blocked the import; fix the snapshot/manifest mismatch above and rerun. A guard-blocked drill must not be recorded as a passed drill.')
+    }
+    $sealed | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $manifestFile -Encoding UTF8
+}
+
 function Invoke-DrillSql {
     # 只读查询：SQL 写临时文件后经 cmd 重定向喂给 mysql（PowerShell 不支持 < 重定向）。
     # 口令走 MYSQL_PWD 环境变量，不出现在命令行与进程列表里。
@@ -156,6 +269,10 @@ function Invoke-DrillSql {
 }
 
 # ---- 只读护栏的反向自检（-SelfTest）--------------------------------------
+# 1) Assert-ReadOnlySql：4 条写语句必须被拒；
+# 2) OPS-01 隔离护栏的变异自证：白名单断言与入口校验必须在"注入第二个库名 / manifest 异名 /
+#    manifest 空 / 头部无名"时变红，正常路径保持绿；台账 14.1 的 A/B/C/D 四发对照
+#    常驻为自检场景（合成行集，纯内存、不连库、不落盘）。
 if ($SelfTest) {
     $badSql = @(
         'UPDATE ledger_account SET balance_minor = 0 WHERE id = 1',
@@ -173,8 +290,116 @@ if ($SelfTest) {
             Write-Host ('[PASS] 护栏已拦下：' + ($b -replace '\s+', ' '))
         }
     }
-    Write-Host ('自检结论：{0}/{1} 条写语句被拒绝' -f $caught, $badSql.Count)
+    Write-Host ('只读护栏自检：{0}/{1} 条写语句被拒绝' -f $caught, $badSql.Count)
     if ($caught -ne $badSql.Count) { exit 1 }
+
+    $drill = 'feige_campus_v2_drill'
+    $biz = 'feige_campus_v2'
+    $misses = 0
+
+    # -- A. USE 行提取 + 白名单断言（判据 1/4）--------------------------------
+    $wlCases = @(
+        @{ Desc = '干净：USE 全部指向隔离库';           Lines = @("USE ``$drill``;");                    Expect = 'OK' }
+        @{ Desc = '变异：注入第二个库名（业务库）';     Lines = @("USE ``$drill``;", "USE ``$biz``;");   Expect = 'THROW' }
+        @{ Desc = '变异：USE 不带反引号指向业务库';     Lines = @("USE ``$drill``;", "USE $biz;");       Expect = 'THROW' }
+        @{ Desc = '变异：同名不同大小写（ordinal 严格）'; Lines = @("USE ``FEIGE_CAMPUS_V2_DRILL``;");   Expect = 'THROW' }
+        @{ Desc = '变异：一条 USE 都没有（空集）';      Lines = @('-- nothing here');                    Expect = 'THROW' }
+        @{ Desc = '干净：注释行里的 USE 不算目标';      Lines = @("-- USE ``$biz``", "USE ``$drill``;"); Expect = 'OK' }
+    )
+    foreach ($c in $wlCases) {
+        $targets = @($c.Lines | ForEach-Object { Get-UseTargetFromLine -Line $_ } | Where-Object { $null -ne $_ })
+        $threw = $false
+        try { Assert-RewriteWhitelist -UseTargets $targets -ExpectedSchema $drill } catch { $threw = $true }
+        if (($c.Expect -eq 'THROW') -eq $threw) {
+            Write-Host ('[PASS] 白名单自检：' + $c.Desc)
+        } else {
+            $misses = $misses + 1
+            Write-Host ('[FAIL] 白名单自检：' + $c.Desc + ' —— 期望 ' + $(if ($c.Expect -eq 'THROW') { '红' } else { '绿' }) + '，实际 ' + $(if ($threw) { '红' } else { '绿' }))
+        }
+    }
+
+    # -- B. dump 头部库名提取 + 入口校验（判据 3/4）---------------------------
+    $hdrName = Get-DumpHeaderDatabaseFromLines -HeaderLines @(
+        '-- MySQL dump 10.19  Distrib 8.4.4, for Win64 (x86_64)',
+        '-- Host: 127.0.0.1    Database: feige_campus_v2',
+        'CREATE DATABASE /*!32312 IF NOT EXISTS*/ `feige_campus_v2` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;',
+        'USE `feige_campus_v2`;'
+    )
+    if ([string]::Equals($hdrName, $biz, [System.StringComparison]::Ordinal)) {
+        Write-Host '[PASS] 头部提取：mysqldump 形状的 CREATE DATABASE 点出 feige_campus_v2'
+    } else {
+        $misses = $misses + 1
+        Write-Host ('[FAIL] 头部提取：期望 feige_campus_v2，实际 ' + $(if ($null -eq $hdrName) { '<null>' } else { $hdrName }))
+    }
+    if ($null -eq (Get-DumpHeaderDatabaseFromLines -HeaderLines @('USE `x`;'))) {
+        Write-Host '[PASS] 头部提取：无 CREATE DATABASE 的头部不产库名（fail-closed）'
+    } else {
+        $misses = $misses + 1
+        Write-Host '[FAIL] 头部提取：无 CREATE DATABASE 的头部竟产出了库名'
+    }
+    $entryCases = @(
+        @{ Desc = '干净：manifest 与 dump 头部同名';     Manifest = $biz;  Header = $biz;  Expect = 'OK' }
+        @{ Desc = '变异：manifest 陈旧（异名）';         Manifest = 'feige_campus_v2_legacy'; Header = $biz; Expect = 'THROW' }
+        @{ Desc = '变异：manifest.database 为空';        Manifest = '';    Header = $biz;  Expect = 'THROW' }
+        @{ Desc = '变异：头部无 CREATE DATABASE 字面';   Manifest = $biz;  Header = $null; Expect = 'THROW' }
+    )
+    foreach ($c in $entryCases) {
+        $threw = $false
+        try { Assert-ManifestDatabaseEntry -ManifestDatabase $c.Manifest -HeaderDatabase $c.Header } catch { $threw = $true }
+        if (($c.Expect -eq 'THROW') -eq $threw) {
+            Write-Host ('[PASS] 入口校验自检：' + $c.Desc)
+        } else {
+            $misses = $misses + 1
+            Write-Host ('[FAIL] 入口校验自检：' + $c.Desc + ' —— 期望 ' + $(if ($c.Expect -eq 'THROW') { '红' } else { '绿' }) + '，实际 ' + $(if ($threw) { '红' } else { '绿' }))
+        }
+    }
+
+    # -- C. 台账 14.1 四发对照的常驻等价（合成 dump，纯内存）------------------
+    # 旧实现里 B/C/D 三发"自检 PASS 而导入落业务库"；现在入口校验 + 白名单必须全部红掉。
+    # 场景B2 故意绕过入口校验直接改写：证明白名单兜底本身拦得住（两道闸门互为备份，不靠单一防线）。
+    $dumpA = @(
+        'CREATE DATABASE /*!32312 IF NOT EXISTS*/ `feige_campus_v2` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;',
+        'USE `feige_campus_v2`;',
+        'DROP TABLE IF EXISTS `ledger_account`;'
+    )
+    $dumpD = @(
+        'CREATE DATABASE /*!32312 IF NOT EXISTS*/ `feige_campus_staging` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;',
+        'USE `feige_campus_staging`;'
+    )
+    $scenarioCases = @(
+        @{ Desc = '场景A：manifest 与 dump 同名（正常路径必绿）';       Manifest = $biz; Dump = $dumpA; SkipEntry = $false; Expect = 'OK' }
+        @{ Desc = '场景B：manifest 陈旧异名 —— 旧实现恒真通过';         Manifest = 'feige_campus_v2_legacy'; Dump = $dumpA; SkipEntry = $false; Expect = 'THROW' }
+        @{ Desc = '场景B2：绕过入口直接改写 —— 白名单兜底必须红';       Manifest = 'feige_campus_v2_legacy'; Dump = $dumpA; SkipEntry = $true; Expect = 'THROW' }
+        @{ Desc = '场景C：manifest.database 为空';                      Manifest = '';   Dump = $dumpA; SkipEntry = $false; Expect = 'THROW' }
+        @{ Desc = '场景D：兜底硬编码 vs 异名快照';                      Manifest = $biz; Dump = $dumpD; SkipEntry = $false; Expect = 'THROW' }
+    )
+    foreach ($c in $scenarioCases) {
+        $threw = $false
+        try {
+            $header = Get-DumpHeaderDatabaseFromLines -HeaderLines $c.Dump
+            if (-not $c.SkipEntry) { Assert-ManifestDatabaseEntry -ManifestDatabase $c.Manifest -HeaderDatabase $header }
+            $srcQuoted = '`' + [regex]::Escape($c.Manifest) + '`'
+            $srcRe = New-Object System.Text.RegularExpressions.Regex($srcQuoted)
+            $targets = @()
+            foreach ($l in $c.Dump) {
+                $t = Get-UseTargetFromLine -Line ($srcRe.Replace($l, { param($m) ('`' + $drill + '`') }))
+                if ($null -ne $t) { $targets += $t }
+            }
+            Assert-RewriteWhitelist -UseTargets $targets -ExpectedSchema $drill
+        } catch { $threw = $true }
+        if (($c.Expect -eq 'THROW') -eq $threw) {
+            Write-Host ('[PASS] 隔离场景自检：' + $c.Desc)
+        } else {
+            $misses = $misses + 1
+            Write-Host ('[FAIL] 隔离场景自检：' + $c.Desc + ' —— 期望 ' + $(if ($c.Expect -eq 'THROW') { '红' } else { '绿' }) + '，实际 ' + $(if ($threw) { '红' } else { '绿' }))
+        }
+    }
+
+    if ($misses -gt 0) {
+        Write-Host ('隔离护栏自检结论：{0} 条判据未按预期变红/变绿 —— 隔离自检不成立，不得出演练证据' -f $misses)
+        exit 1
+    }
+    Write-Host '隔离护栏自检结论：白名单断言/入口校验/四发对照全部按预期（注入第二个库名必红，正常路径必绿）'
     exit 0
 }
 
@@ -200,11 +425,7 @@ if ($Environment -eq 'production') {
         exit 1
     }
 }
-if (-not (Test-Path -LiteralPath $evidenceDir)) {
-    New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
-    Set-Content -LiteralPath $logFile -Value ("V2 恢复演练 {0} env={1} target={2}" -f $stamp, $Environment, $TargetSchema) -Encoding UTF8
-    Set-Content -LiteralPath $tsvFile -Value ("name`tmetric`texpected`tactual`tstatus`tnote") -Encoding UTF8
-}
+# （证据目录/步骤日志/对账表头已在文件头部随 -not $SelfTest 一次性创建，这里不再有懒加载分支。）
 
 $drillPassword = [Environment]::GetEnvironmentVariable($PasswordEnvVar)
 if (-not $DryRun) {
@@ -272,14 +493,17 @@ if ([string]::IsNullOrWhiteSpace($dumpPath)) {
     if (Test-Path -LiteralPath $nearby) {
         $manifest = ConvertFrom-Json (Get-Content -LiteralPath $nearby -Raw -Encoding UTF8)
     } else {
-        # 没有清单时，用文件名与本地哈希构造最小清单，并在报告里标注"未经 manifest 校验"
+        # 没有清单时，用文件名与本地哈希构造最小清单，并在报告里标注"未经 manifest 校验"。
+        # 这里的 database 是兜底猜测值（快照来自另一命名库的事故态 = 台账 14.1 Case D）：
+        # 第 3 步的入口校验会拿它与 dump 头部 CREATE DATABASE 点名字面对点，不一致直接红掉，
+        # 猜错不再可能被带进改写环节。
         $hash = (Get-FileHash -LiteralPath $dumpPath -Algorithm SHA256).Hash.ToLowerInvariant()
         $manifest = [pscustomobject]@{
             dump_file = $leaf; sha256 = $hash; size_bytes = (Get-Item -LiteralPath $dumpPath).Length
             database = 'feige_campus_v2'; binlog_position_file = 'n/a（缺 manifest，PITR 起点未知）'
             object_storage_uri = 'n/a'; upload_state = 'ok'; created_at_utc = 'n/a'
         }
-        Write-Log '未找到 manifest：按本地文件自算 sha256，PITR 起点与跨故障域状态无法证实（报告中已标注）' 'WARN'
+        Write-Log '未找到 manifest：按本地文件自算 sha256，PITR 起点与跨故障域状态无法证实（报告中已标注）；库名为兜底猜测，导入前必须过 dump 头部对点' 'WARN'
     }
 }
 
@@ -298,6 +522,21 @@ if ($null -eq $manifest) {
         Write-Log '没有可校验的快照 = 本次演练不成立，退出码 2（不得记为通过）' 'FAIL'
         exit 2
     }
+}
+# ---- 入口校验·第一半（OPS-01 判据 3a）：manifest.database 必须非空且存在 ----
+# manifest 可能陈旧/被编辑/缺字段；database 一旦为空，改写词就退化为 ``（会对整份 dump
+# 做"连续两个反引号"的无意义替换，台账 14.1 Case C），后面所有隔离断言随之失效 ——
+# 这里在 sha256 校验之前就红掉，不带病进改写环节。
+# 通过后统一走 $manifestDb（StrictMode 下也安全，不直接摸可能不存在的 JSON 属性）。
+$manifestDb = ''
+if ($null -ne $manifest -and $manifest.PSObject.Properties['database']) { $manifestDb = [string] $manifest.database }
+if ([string]::IsNullOrWhiteSpace($manifestDb)) {
+    Write-Log 'manifest.database 为空或缺失 —— 无法证明快照属于哪个库，拒绝导入' 'FAIL'
+    Add-Result -Name 'manifest.database 非空' -Metric 'manifest_database_present' `
+        -Expected 'non-empty' -Actual ([string] $manifestDb) `
+        -Note '空 database 让改写词退化为``，整份 dump 会被无意义替换（OPS-01 Case C）'
+    Save-FailedEvidence -Stage 'manifest_database_present' -Reason 'manifest.database is empty or missing'
+    exit 2
 }
 Write-Log ("使用快照：{0}  sha256={1}  大小={2}  位点={3}" -f $manifest.dump_file, $manifest.sha256, $manifest.size_bytes, $manifest.binlog_position_file) 'PASS'
 
@@ -321,7 +560,7 @@ if ($DryRun) {
     $createCode = 0
     if ($null -ne $LASTEXITCODE) { $createCode = $LASTEXITCODE }
     if ($createCode -ne 0) { Write-Log ("隔离库创建失败，退出码 {0}：确认 {1}:{2} 是演练实例" -f $createCode, $RestoreHost, $RestorePort) 'FAIL'; exit 3 }
-    Write-Log ("隔离库就绪：{0}；dump 内的 USE/CREATE DATABASE 将被改写为该库，绝不指向 {1}" -f $TargetSchema, $manifest.database) 'WARN'
+    Write-Log ("隔离库就绪：{0}；dump 内的 USE/CREATE DATABASE 将被改写为该库，绝不指向 {1}" -f $TargetSchema, $manifestDb) 'WARN'
 
     $gz = [System.IO.File]::OpenRead($dumpPath)
     $decompressed = New-Object System.IO.Compression.GZipStream($gz, [System.IO.Compression.CompressionMode]::Decompress)
@@ -331,8 +570,28 @@ if ($DryRun) {
     $outFs.Close(); $decompressed.Close(); $gz.Close()
     Write-Log ("解压完成：{0} 字节" -f (Get-Item -LiteralPath $plain).Length)
 
+    # ---- 入口校验·第二半（OPS-01 判据 3b）：manifest.database 与 dump 头部 CREATE DATABASE 点名字面一致 ----
+    # 旧实现把 manifest.database 既当改写词又当残留自检的搜索词，两者同源 ⇒ manifest 与 dump
+    # 不同名时残留 pattern 在文件里根本不存在，0 命中被当成 PASS（恒真通道，台账 14.1 B/C/D）。
+    # 这里先把两者对点：陈旧/被编辑/兜底硬编码的 manifest 在改写环节之前就被红掉。
+    $headerDb = Get-DumpHeaderDatabase -PlainDumpPath $plain
+    try {
+        Assert-ManifestDatabaseEntry -ManifestDatabase $manifestDb -HeaderDatabase $headerDb
+    } catch {
+        $msg = $_.Exception.Message
+        Write-Log ("入口校验失败：{0}" -f $msg) 'FAIL'
+        Add-Result -Name 'manifest 与 dump 头部对点' -Metric 'manifest_database_literal_match' `
+            -Expected $manifestDb `
+            -Actual ($(if ($null -eq $headerDb) { '<dump 头部无 CREATE DATABASE 字面>' } else { $headerDb })) `
+            -Note 'manifest 与 dump 不同名时旧自检恒真通过（OPS-01），必须先对点再改写'
+        Save-FailedEvidence -Stage 'manifest_dump_header_match' -Reason $msg
+        Remove-Item -LiteralPath $plain -Force -ErrorAction SilentlyContinue
+        exit 2
+    }
+    Write-Log ("入口校验通过：manifest.database={0} 与 dump 头部 CREATE DATABASE 点名字面一致" -f $manifestDb) 'PASS'
+
     # dump 里带 `CREATE DATABASE`/`USE`，改写到隔离库后才允许导入。
-    # 这里只换"被反引号包住的库名"这一个 token，且两侧反引号都吃进模式：
+    # 这里只换"被反引号包住的库名"这一个 token，且两侧反引号都吃进模式（历史坑记录）：
     # 2026-09-21 第一次真跑时用的是 'CREATE DATABASE.*?<库名>'（不含闭合反引号），
     # 而真实 mysqldump 头部是
     #   CREATE DATABASE /*!32312 IF NOT EXISTS*/ `feige_campus_v2` /*!40100 DEFAULT CHARACTER SET ... */;
@@ -341,7 +600,7 @@ if ($DryRun) {
     # ⇒ 演练在第 3/6 步就断，任何由 backup-v2.sh 产出的快照都导不进去（RTO 不成立）。
     # 两侧反引号都进模式，顺带保留 /*!40100 ... */ 字符集片段（丢掉它会让隔离库按服务器
     # 默认字符集建库，对账就不再是"同一份 schema"）。
-    $srcQuoted = '`' + [regex]::Escape($manifest.database) + '`'
+    $srcQuoted = '`' + [regex]::Escape($manifestDb) + '`'
     $dstQuoted = '`' + $TargetSchema + '`'
     # 读写都必须显式按 UTF-8（且不带 BOM）：PowerShell 5.1 的 Get-Content 不指定编码时按
     # 系统 ANSI（本机 GBK）解码，而 V2 的 schema 注释里全是中文 —— 实测改写后注释变成
@@ -349,26 +608,59 @@ if ($DryRun) {
     # 也就是说：**任何带非 ASCII 注释的快照都导不进去**，而这是 V2 每一个快照的形状。
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $renamed = $plain + '.drill'
+    # 预编译一次：逐行既数命中数（判据 2 的读数），又做替换。
+    # 替换走 MatchEvaluator 委托而不是替换串模板：TargetSchema 里即使混入 `$` 之类的替换
+    # 元字符也按字面落盘，不会被 .NET 当成反向引用展开。
+    $srcRegex = New-Object System.Text.RegularExpressions.Regex($srcQuoted)
+    $rewriteHits = 0
+    $useTargets = New-Object System.Collections.ArrayList
     $reader = New-Object System.IO.StreamReader($plain, $utf8NoBom)
     $writer = New-Object System.IO.StreamWriter($renamed, $false, $utf8NoBom)
     $writer.NewLine = "`n"
     try {
         while ($null -ne ($line = $reader.ReadLine())) {
-            $writer.WriteLine(($line -replace $srcQuoted, $dstQuoted))
+            $newLine = $srcRegex.Replace($line, { param($m) $dstQuoted })
+            $rewriteHits += $srcRegex.Matches($line).Count
+            # 在**替换后**的那一行上收集 USE 目标：与喂给 mysql 的 $renamed 逐字节一致。
+            $useTarget = Get-UseTargetFromLine -Line $newLine
+            if ($null -ne $useTarget) { [void] $useTargets.Add($useTarget) }
+            $writer.WriteLine($newLine)
         }
     } finally {
         $writer.Close(); $reader.Close()
     }
-    # 改写后自检一次：隔离库里不该再出现指向源库的 USE。
-    # 反引号必须留在模式里：`USE `feige_campus_v2`` 与改写后的 `USE `feige_campus_v2_drill``
-    # 只差那对反引号，不带反引号的模式既不匹配残留、也会把改名成功的行误判成残留（恒假/恒真两头）。
-    $leftover = Select-String -LiteralPath $renamed -Pattern ('USE `' + [regex]::Escape($manifest.database) + '`')
-    if ($leftover) {
-        Write-Log ("改写不彻底：仍有 {0} 行指向源库 {1}，拒绝导入" -f @($leftover).Count, $manifest.database) 'FAIL'
-        Add-Result -Name 'dump 改写' -Metric 'leftover_source_refs' -Expected '0' -Actual @($leftover).Count -Note '有残留即可能把演练写进业务库'
-        Remove-Item -LiteralPath $plain, $renamed -Force -ErrorAction SilentlyContinue
+
+    # ---- 改写后白名单断言（OPS-01 判据 1）------------------------------------
+    # 判据对象是"改写产物里实际写了什么"：所有 USE 的库名全集必须恰好等于 {TargetSchema}，
+    # 空集或出现任何异名（含大小写不同）都拒绝导入。旧版拿 manifest.database 当
+    # Select-String 搜索词 —— 输入与被校验对象同源，结构上不可能失败，这条把它换掉。
+    $useSet = @($useTargets | Select-Object -Unique | Sort-Object)
+    $foreign = @($useTargets | Where-Object { -not [string]::Equals($_, $TargetSchema, [System.StringComparison]::Ordinal) })
+    try {
+        Assert-RewriteWhitelist -UseTargets $useTargets -ExpectedSchema $TargetSchema
+    } catch {
+        $msg = $_.Exception.Message
+        Write-Log ("白名单断言失败：{0}" -f $msg) 'FAIL'
+        Add-Result -Name 'dump 改写（USE 白名单）' -Metric 'use_target_schemas' `
+            -Expected $TargetSchema -Actual (@($useSet | Select-Object -First 8) -join ',') `
+            -Note ('改写命中 {0} 处；非隔离库 USE {1} 行 —— 放行即按 dump 内 USE 路由，可能覆盖业务库' -f $rewriteHits, $foreign.Count)
+        Save-FailedEvidence -Stage 'use_whitelist' -Reason $msg
+        Remove-Item -LiteralPath $plain -Force -ErrorAction SilentlyContinue
+        Write-Log ("保留改写产物供排查：{0}" -f $renamed) 'WARN'
         exit 2
     }
+
+    # ---- 判据 2：成功路径同样登记「改写命中 N / 残留 0 / USE 全集」----------
+    # 旧版这三条读数只在失败分支出现，成功路径上翻 reconcile.tsv / report.md 分不出
+    # "改了 3 处"与"一处都没改"（台账 14.1 第二缺陷）。走不到这里就是白名单已红，故
+    # Actual 必然是 0 / 全 drill 集 —— 读数取自上面的实算值，不是硬编码。
+    Add-Result -Name 'dump 改写（USE 白名单）' -Metric 'use_target_schemas' `
+        -Expected $TargetSchema -Actual ($useSet -join ',') `
+        -Note '改写产物中全部 USE 指向隔离库'
+    Add-Result -Name 'dump 改写（残留源库引用）' -Metric 'leftover_source_refs' `
+        -Expected '0' -Actual ([string] $foreign.Count) `
+        -Note ('改写命中 {0} 处（{1} -> {2}）；USE 全集=[{3}]' -f $rewriteHits, $manifestDb, $TargetSchema, ($useSet -join ','))
+    Write-Log ("改写完成：命中 {0} 处；USE 全集=[{1}]；残留 {2}" -f $rewriteHits, ($useSet -join ','), $foreign.Count) 'PASS'
 
     & cmd.exe /c ('"{0}" --host={1} --port={2} --user={3} < "{4}"' -f `
         $MysqlCli, $RestoreHost, $RestorePort, $RestoreUser, $renamed) 2>&1 | Out-Null
@@ -521,7 +813,7 @@ $report += '# V2 恢复演练报告'
 $report += ''
 $report += ('- 时间戳（UTC）：{0}' -f $stamp)
 $report += ('- 环境：{0}；恢复目标：隔离库 {1}@{2}:{3}' -f $Environment, $TargetSchema, $RestoreHost, $RestorePort)
-$report += ('- 快照：{0}（sha256={1}，{2} 字节，源库={3}）' -f $manifest.dump_file, $manifest.sha256, $manifest.size_bytes, $manifest.database)
+$report += ('- 快照：{0}（sha256={1}，{2} 字节，源库={3}，已与 dump 头部 CREATE DATABASE 对点）' -f $manifest.dump_file, $manifest.sha256, $manifest.size_bytes, $manifestDb)
 $report += ('- 快照位点：{0}' -f $manifest.binlog_position_file)
 $report += ('- 对象存储：{0}（upload_state={1}）' -f $manifest.object_storage_uri, $manifest.upload_state)
 $report += ('- 导入退出码：{0}' -f $script:ImportExitCode)
@@ -584,7 +876,7 @@ $evidence = [ordered]@{
     production_proof = $false
     environment = $Environment
     target_schema = $TargetSchema
-    snapshot = if ($null -ne $manifest) { [ordered]@{ dump_file = $manifest.dump_file; sha256 = $manifest.sha256; size_bytes = $manifest.size_bytes; upload_state = $manifest.upload_state } } else { $null }
+    snapshot = if ($null -ne $manifest) { [ordered]@{ dump_file = $manifest.dump_file; sha256 = $manifest.sha256; size_bytes = $manifest.size_bytes; upload_state = $manifest.upload_state; database = $manifestDb } } else { $null }
     verdict = $verdict
     failed_checks = $failCount
     checks = $script:Results

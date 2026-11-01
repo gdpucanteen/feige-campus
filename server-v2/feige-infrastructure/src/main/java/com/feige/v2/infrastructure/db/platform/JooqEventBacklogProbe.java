@@ -20,6 +20,7 @@ import org.jooq.impl.DSL;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.event.OutboxState;
 import com.feige.v2.platform.jobs.DurableJob;
+import com.feige.v2.platform.port.DurableJobRepository;
 import com.feige.v2.platform.port.EventBacklogProbe;
 
 import static org.jooq.impl.DSL.count;
@@ -81,10 +82,13 @@ public final class JooqEventBacklogProbe implements EventBacklogProbe {
 
     private final DSLContext dsl;
     private final TimeProvider time;
+    /** 停滞口径的单一真源（O-02）：委托 {@link DurableJobRepository#countStalled}，不在此复制谓词。 */
+    private final DurableJobRepository durableJobs;
 
-    public JooqEventBacklogProbe(DSLContext dsl, TimeProvider time) {
+    public JooqEventBacklogProbe(DSLContext dsl, TimeProvider time, DurableJobRepository durableJobs) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.time = Objects.requireNonNull(time, "time");
+        this.durableJobs = Objects.requireNonNull(durableJobs, "durableJobs");
     }
 
     @Override
@@ -182,6 +186,12 @@ public final class JooqEventBacklogProbe implements EventBacklogProbe {
             result.put(jobType + ":" + state, row.value3() == null ? 0L : row.value3().longValue());
         }
         return result;
+    }
+
+    /** 委托 {@link DurableJobRepository#countStalled}；该口径此前在生产零调用（台账 O-02），由本探针接线。 */
+    @Override
+    public long durableJobsStalled() {
+        return durableJobs.countStalled(time.now());
     }
 
     @Override

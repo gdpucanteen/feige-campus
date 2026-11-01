@@ -57,7 +57,9 @@ class EventBacklogProbeIT {
         jooqConfiguration.setConnectionProvider(new org.jooq.impl.DataSourceConnectionProvider(
                 V2TestSchemas.pooledDataSource(MYSQL)));
         jooqConfiguration.set(SQLDialect.MYSQL);
-        probe = new JooqEventBacklogProbe(DSL.using(jooqConfiguration), TimeProvider.system());
+        probe = new JooqEventBacklogProbe(DSL.using(jooqConfiguration), TimeProvider.system(),
+                new com.feige.v2.infrastructure.db.platform.JooqDurableJobRepository(
+                        DSL.using(jooqConfiguration), java.time.Clock.systemUTC()));
     }
 
     @BeforeEach
@@ -130,7 +132,9 @@ class EventBacklogProbeIT {
         prodJooq.setConnectionProvider(new org.jooq.impl.DataSourceConnectionProvider(prodUrlSource));
         prodJooq.set(SQLDialect.MYSQL);
         JooqEventBacklogProbe prodShapedProbe = new JooqEventBacklogProbe(
-                DSL.using(prodJooq), TimeProvider.system());
+                DSL.using(prodJooq), TimeProvider.system(),
+                new com.feige.v2.infrastructure.db.platform.JooqDurableJobRepository(
+                        DSL.using(prodJooq), java.time.Clock.systemUTC()));
 
         insert("000000000000000000000000000000bb", "w7.backlog.produrl", "PENDING", 3600);
 
@@ -146,6 +150,28 @@ class EventBacklogProbeIT {
         assertThat(probe.inboxUnprocessed()).isZero();
         assertThat(probe.deadLetterOpenByEventType()).isEmpty();
         assertThat(probe.durableJobsByTypeAndState()).isEmpty();
+        assertThat(probe.durableJobsStalled()).as("空表无停滞").isZero();
+    }
+
+    /**
+     * 停滞口径（O-02）在真库上核对：FAILED/BLOCKED 与"租约已到期的 RUNNING"计入，
+     * 租约未到的健康 RUNNING 不计入——分组读数里这两种 RUNNING 长得一样，
+     * 只有这条口径能把"持锁 worker 已死"的那部分从健康执行里分离出来。
+     */
+    @Test
+    @DisplayName("durableJobsStalled：FAILED/BLOCKED/到期 RUNNING 计入，租约未到的 RUNNING 不算")
+    void stalledCountsHumanInterventionRows() {
+        insertJob("w7.job.stalled", "bk-failed", "FAILED");
+        insertJob("w7.job.stalled", "bk-blocked", "BLOCKED");
+        insertJobWithLease("w7.job.stalled", "bk-expired-running", "RUNNING", -60);
+        insertJobWithLease("w7.job.stalled", "bk-healthy-running", "RUNNING", 3600);
+        insertJob("w7.job.stalled", "bk-retry", "RETRY");
+
+        assertThat(probe.durableJobsStalled())
+                .as("停滞 = FAILED + BLOCKED + 到期 RUNNING；健康 RUNNING 与 RETRY 不算")
+                .isEqualTo(3L);
+        // 与分组读数的互补关系：停滞行在分组读数里各自有名字，只有"到期 RUNNING"藏在 RUNNING 桶里
+        assertThat(probe.durableJobsByTypeAndState()).containsEntry("w7.job.stalled:RUNNING", 2L);
     }
 
     /**
@@ -312,6 +338,18 @@ class EventBacklogProbeIT {
                         + "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 1)",
                 UUID.randomUUID().toString().replace("-", ""), jobType, businessKey, state);
         assertThat(updated).as("种子任务必须真的落库，否则下面的断言是空转").isEqualTo(1);
+    }
+
+    /** leaseOffsetSeconds 为负 = 租约已到期（持锁 worker 已死），为正 = 健康执行中。 */
+    private static void insertJobWithLease(String jobType, String businessKey, String state,
+            long leaseOffsetSeconds) {
+        int updated = jdbc.update("insert into durable_job (id,job_type,business_key,state,run_after,"
+                        + "lease_owner,lease_until,created_at,updated_at,version) values "
+                        + "(unhex(?),?,?,?, UTC_TIMESTAMP(6), 'w7-it', "
+                        + "DATE_ADD(UTC_TIMESTAMP(6), INTERVAL ? SECOND), "
+                        + "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 1)",
+                UUID.randomUUID().toString().replace("-", ""), jobType, businessKey, state, leaseOffsetSeconds);
+        assertThat(updated).as("带租约的种子任务必须真的落库").isEqualTo(1);
     }
 
     private static void insertInbox(String eventId, String consumerGroup, String state) {

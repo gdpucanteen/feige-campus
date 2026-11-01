@@ -172,4 +172,91 @@ class SecondhandMembershipApplicationServiceTest {
         assertThat(decision.membership()).isNotNull();
         assertThat(decision.memberBonusQuota()).isEqualTo(10);
     }
+
+    // ------------------------------------------------------------------ 退款联动（台账 AC-08）
+
+    private Entitlement activatedMonthly(String key) {
+        Entitlement pending = service.openPurchase(actor, SecondhandGlobalSettings.PlanCode.MONTHLY,
+                IdempotencyKey.of(key));
+        PublicId paymentOrderId = PublicId.random();
+        service.attachPayment(actor, pending.entitlementId(), paymentOrderId);
+        return service.consumePaymentSucceeded(new PaymentSucceededNotice(TENANT, paymentOrderId, 800, T0));
+    }
+
+    /**
+     * 回归 AC-08：会员费退款成功 → 权益作废。在此之前 CANCELLED 注释自称"退款联动"却全仓无生产写者，
+     * 退款后权益仍生效到自然到期。作废后 findActive 立即不命中（费率减免随之失效）；
+     * 回执重放按幂等吸收，不改写版本。
+     */
+    @Test
+    @DisplayName("退款成功作废生效权益恰好一次；回执重放幂等吸收")
+    void refundSucceededRevokesActiveEntitlementExactlyOnce() {
+        Entitlement activated = activatedMonthly("member-buy-refund-01");
+        PublicId paymentOrderId = activated.paymentOrderId();
+
+        SecondhandMembershipApplicationService.RefundConsumption consumed = service.consumeRefundSucceeded(
+                new SecondhandMembershipApplicationService.RefundSucceededNotice(TENANT, paymentOrderId,
+                        PublicId.random()));
+
+        assertThat(consumed.revoked()).as("生效权益必须被作废").isTrue();
+        assertThat(consumed.reason()).isEqualTo("REVOKED");
+        assertThat(consumed.entitlement().state()).isEqualTo(Entitlement.State.CANCELLED);
+        assertThat(entitlements.findActive(TENANT, actor.actorId(), T0.plusSeconds(1)))
+                .as("作废后立即不再命中生效查询（费率减免随之失效）").isEmpty();
+        assertThat(consumed.entitlement().activatedAt()).as("激活事实保留为对账回链").isNotNull();
+
+        // 回执重放：幂等吸收，版本不动
+        SecondhandMembershipApplicationService.RefundConsumption replay = service.consumeRefundSucceeded(
+                new SecondhandMembershipApplicationService.RefundSucceededNotice(TENANT, paymentOrderId,
+                        PublicId.random()));
+        assertThat(replay.revoked()).isFalse();
+        assertThat(replay.reason()).isEqualTo("REPLAY");
+        assertThat(replay.entitlement().version()).isEqualTo(consumed.entitlement().version());
+    }
+
+    /**
+     * 只有 ACTIVE 权益可被退款作废：PENDING（未激活，无权益面可回收）与 EXPIRED（已自然到期）
+     * 不写状态、不改写历史；非 ACTIVE 直接调域方法会被状态守卫拒绝。
+     */
+    @Test
+    @DisplayName("PENDING/EXPIRED 权益退款无权益可回收：不写状态（INERT），域守卫拒非 ACTIVE 作废")
+    void refundSkipsEntitlementsWithNothingToRevoke() {
+        Entitlement pending = service.openPurchase(actor, SecondhandGlobalSettings.PlanCode.MONTHLY,
+                IdempotencyKey.of("member-buy-refund-pending"));
+        PublicId pendingPayment = PublicId.random();
+        service.attachPayment(actor, pending.entitlementId(), pendingPayment);
+
+        SecondhandMembershipApplicationService.RefundConsumption pendingResult = service.consumeRefundSucceeded(
+                new SecondhandMembershipApplicationService.RefundSucceededNotice(TENANT, pendingPayment,
+                        PublicId.random()));
+        assertThat(pendingResult.revoked()).isFalse();
+        assertThat(pendingResult.reason()).isEqualTo("INERT_PENDING");
+        assertThat(entitlements.findById(pending.entitlementId()).orElseThrow().state())
+                .isEqualTo(Entitlement.State.PENDING);
+
+        // EXPIRED：自然到期态（查询侧按时间判定，状态行可能仍被显式落成 EXPIRED），同样不改写
+        Entitlement activated = activatedMonthly("member-buy-refund-expired");
+        Entitlement expiredRow = new Entitlement(activated.entitlementId(), activated.tenantId(),
+                activated.userId(), activated.plan(), Entitlement.State.EXPIRED, activated.priceMinor(),
+                activated.currency(), activated.bonusQuota(), activated.startsAt(), activated.expiresAt(),
+                activated.paymentOrderId(), activated.activatedAt(), activated.createdAt(),
+                activated.version() + 1);
+        assertThat(entitlements.compareAndSet(expiredRow, Entitlement.State.ACTIVE, activated.version())).isTrue();
+        SecondhandMembershipApplicationService.RefundConsumption expiredResult = service.consumeRefundSucceeded(
+                new SecondhandMembershipApplicationService.RefundSucceededNotice(TENANT,
+                        activated.paymentOrderId(), PublicId.random()));
+        assertThat(expiredResult.revoked()).isFalse();
+        assertThat(expiredResult.reason()).isEqualTo("INERT_EXPIRED");
+        assertThat(expiredResult.entitlement().state()).isEqualTo(Entitlement.State.EXPIRED);
+    }
+
+    @Test
+    @DisplayName("退款回执按支付单找不到权益：坏事实 VALIDATION_FAILED 进死信，不静默跳过")
+    void refundWithoutEntitlementIsBadFact() {
+        Throwable thrown = catchThrowable(() -> service.consumeRefundSucceeded(
+                new SecondhandMembershipApplicationService.RefundSucceededNotice(TENANT, PublicId.random(),
+                        PublicId.random())));
+        assertThat(thrown).isInstanceOf(V2Exception.class);
+        assertThat(((V2Exception) thrown).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
 }

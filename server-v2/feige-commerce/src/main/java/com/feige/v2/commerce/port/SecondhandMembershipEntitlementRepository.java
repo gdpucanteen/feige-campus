@@ -67,7 +67,12 @@ public interface SecondhandMembershipEntitlementRepository {
             ACTIVE,
             /** 到期失效（查询侧按时间判定，不依赖后台任务改写）。 */
             EXPIRED,
-            /** 人工取消（退款联动）。 */
+            /**
+             * 退款联动作废（台账 AC-08）：会员费退款成功后由 {@code refund.succeeded} 消费链写入
+             * （{@code SecondhandMembershipApplicationService#consumeRefundSucceeded} →
+             * {@link Entitlement#revoked}），作废后 {@code findActive}/费率减免立即不再命中。
+             * 人工取消暂无路由——该语义出现时必须复用本状态，不得新增迁移。
+             */
             CANCELLED
         }
 
@@ -111,6 +116,23 @@ public interface SecondhandMembershipEntitlementRepository {
         /** 激活/绑定的前置：只有待支付权益还能推进。 */
         public boolean activable() {
             return state == State.PENDING;
+        }
+
+        /**
+         * 退款联动作废（台账 AC-08）：ACTIVE → CANCELLED，只接受生效中的权益。
+         *
+         * <p>会员费退款意味着这笔钱对应的权益必须同步失效——否则"先拿会员减免下单、再原路退会员费"
+         * 等于白拿权益。生产写者是 {@code refund.succeeded} 消费链
+         * （{@code SecondhandMembershipApplicationService#consumeRefundSucceeded}，CAS 恰好一次）；
+         * PENDING/EXPIRED/CANCELLED 不走本方法：未激活无所谓作废，自然过期与已作废不该被退款重写历史。
+         * 激活事实（activatedAt/startsAt/expiresAt/paymentOrderId）保留为对账回链，不清空。
+         */
+        public Entitlement revoked() {
+            if (state != State.ACTIVE) {
+                throw new IllegalStateException("只有 ACTIVE 权益可以退款作废，当前 " + state);
+            }
+            return new Entitlement(entitlementId, tenantId, userId, plan, State.CANCELLED, priceMinor, currency,
+                    bonusQuota, startsAt, expiresAt, paymentOrderId, activatedAt, createdAt, version + 1);
         }
     }
 }

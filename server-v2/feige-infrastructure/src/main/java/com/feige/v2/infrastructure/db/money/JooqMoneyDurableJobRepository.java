@@ -91,10 +91,17 @@ public final class JooqMoneyDurableJobRepository implements DurableJobPort {
 
     private final DSLContext dsl;
     private final com.feige.v2.kernel.time.TimeProvider time;
+    /** 观测面（O-02）：FAILED 复活即重试预算归零重发，这一事实必须有计数器，不能只落库。 */
+    private com.feige.v2.kernel.observability.V2Metrics metrics = com.feige.v2.kernel.observability.V2Metrics.noop();
 
     public JooqMoneyDurableJobRepository(DSLContext dsl, com.feige.v2.kernel.time.TimeProvider time) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /** 观测端口注入；缺省 {@link com.feige.v2.kernel.observability.V2Metrics#noop()}，业务行为不受影响。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     @Override
@@ -143,6 +150,10 @@ public final class JooqMoneyDurableJobRepository implements DurableJobPort {
                     .and(BUSINESS_KEY.eq(requireDedupeKey(job)))
                     .and(STATE.eq("FAILED"))
                     .execute();
+            if (revived == 1) {
+                // 真复活（更新到行）才计数：0 行 = 并发下已被别人处理，预算没有重置。
+                metrics.durableJobRevived(job.kind().name());
+            }
             return revived == 1;
         }
     }

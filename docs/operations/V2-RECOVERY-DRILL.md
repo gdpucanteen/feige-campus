@@ -136,8 +136,11 @@ START REPLICA UNTIL SQL_AFTER_GTIDS = '<事故前一刻的 gtid_executed>';
    `SET @@GLOBAL.GTID_PURGED` 会被拒。
 4. 用 `GTID_SUBSET` 确认锚点已被覆盖，再按 2.4 的复制语句 `UNTIL` 到事故前一刻。
 5. 对账：`restore-drill.ps1`（15 条只读对账 SQL，写语句被 `Assert-ReadOnlySql` 挡；
-   `powershell -File scripts/v2/restore-drill.ps1 -SelfTest` 是该护栏的反向自检）。
-   目标库必须 `feige_campus_v2_drill*` 前缀，production 还要 `-AllowProduction` + 隔离主机名。
+   `powershell -File scripts/v2/restore-drill.ps1 -SelfTest` 是两类护栏的反向自检）。
+   目标库必须 `feige_campus_v2_drill*` 前缀；隔离导入另有三道机械闸门（OPS-01）：入口校验
+   `manifest.database` 非空且与 dump 头部 `CREATE DATABASE` 点名字面一致、改写后 USE 库名
+   白名单断言（全集必须等于隔离库）、改写命中数/残留读数落对账表 —— 任何一道红掉都不会
+   执行导入。production 还要 `-AllowProduction` + 隔离主机名。
 6. **差异不自动抹平**：报告只列事实与后续人工动作（反向分录、`event_replay_request` 授权重放）。
    资金类差异一律走人工 SOP，不要写脚本"顺手补一下"。
 7. 复核后开写入口，进观察窗口（判据见 [V2-RELEASE-CHECKLIST.md](./V2-RELEASE-CHECKLIST.md) §8）。

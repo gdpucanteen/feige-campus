@@ -22,8 +22,9 @@ import com.feige.v2.platform.search.SearchPort;
 /**
  * 事件消费侧业务处理器登记（HANDOFF §17.3 第一批 + §24 W5 第二批）。
  *
- * <p>登记<b>负载事实足以支撑消费</b>的 11 个 (队列, 事件类型) 组合：
- * 资金 1 个（{@code payment.succeeded} → 交易域支付消费）、通知类 5 个
+ * <p>登记<b>负载事实足以支撑消费</b>的 (队列, 事件类型) 组合：
+ * 资金 2 个（{@code payment.succeeded} → 交易域支付消费；{@code refund.succeeded} → 退款联动权益回收，
+ * 台账 AC-08）、通知类 5 个
  * （{@code notification.issued}、二手/跑腿订单状态 4 个）、搜索镜像 4 个
  * （index upsert/delete + content.published/stateChanged 的生命周期收敛）、统计 1 个。
  * 登记表的唯一事实源是 {@link EventKind}（队列名由 Category 推导），不手写队列字符串。
@@ -67,6 +68,7 @@ public class V2EventBusinessHandlerConfiguration {
      * 在此注册之前该事件只有生产者没有消费者——渠道扣款成功后订单永远停在待支付。
      * V41 起第三消费面：{@code bizType=VIP} 的回执激活二手会员权益。
      * V132 起第四消费面：{@code bizType=ACTIVITY} 的回执确认活动锁座；锁座已失效时同事务登记原路退款。
+     * AC-08 起退款联动消费面：{@code refund.succeeded}（同队列）的回执作废会员权益。
      */
     @Bean
     public TradePaymentEventHandler tradePaymentEventHandler(PaymentQueryPort payments,
@@ -78,7 +80,7 @@ public class V2EventBusinessHandlerConfiguration {
                                                              com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         return new TradePaymentEventHandler(payments, trades::consumePaymentSucceeded,
                 errands::consumePaymentSucceeded, membership::consumePaymentSucceeded,
-                activities::consumePaymentSucceeded, refunds, unitOfWork);
+                membership::consumeRefundSucceeded, activities::consumePaymentSucceeded, refunds, unitOfWork);
     }
 
     /** secondhand.completed → 二手信用分计分（与通知处理器串联消费，见登记表）。 */
@@ -150,6 +152,9 @@ public class V2EventBusinessHandlerConfiguration {
         // ---- feige.v2.money.queue：渠道扣款成功 → 交易域推进到已付款 ----
         registry.register(EventKind.PAYMENT_SUCCEEDED.queueName(), EventKind.PAYMENT_SUCCEEDED.eventType(),
                 payment::onPaymentSucceeded);
+        // ---- feige.v2.money.queue：退款成功 → 退款联动权益回收（VIP 会员费退款作废权益，AC-08）----
+        registry.register(EventKind.REFUND_SUCCEEDED.queueName(), EventKind.REFUND_SUCCEEDED.eventType(),
+                payment::onRefundSucceeded);
         // ---- feige.v2.trade.queue：订单状态 → 相关方通知 ----
         registry.register(EventKind.SECONDHAND_SHIPPED.queueName(), EventKind.SECONDHAND_SHIPPED.eventType(),
                 trade::onSecondhandShipped);

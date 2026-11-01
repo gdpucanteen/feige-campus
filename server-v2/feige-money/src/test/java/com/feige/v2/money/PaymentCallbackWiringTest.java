@@ -276,6 +276,7 @@ class PaymentCallbackWiringTest {
         @Override public void idempotentReplay(String scope) { }
         @Override public void quotaExceeded(String kind) { }
         @Override public void durableJobDuration(String jobType, java.time.Duration duration) { }
+        @Override public void durableJobRevived(String jobType) { }
         @Override public void outboxAttempt(String queueName, int attempts) { }
         @Override public void accessPolicyCache(String outcome) { }
         @Override public void externalCall(String provider, String outcome, java.time.Duration duration) { }

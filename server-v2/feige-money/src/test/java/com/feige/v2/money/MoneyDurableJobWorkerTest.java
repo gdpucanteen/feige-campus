@@ -41,7 +41,7 @@ class MoneyDurableJobWorkerTest {
 
     private final MoneyWorld world = new MoneyWorld();
     private final MoneyDurableJobWorker worker = new MoneyDurableJobWorker(world.jobs, world.payments,
-            world.refunds, world.statements, world.reconciliation, world.policy, world.time);
+            world.refunds, world.statements, world.reconciliation, world.wallet, world.policy, world.time);
 
     @Test
     @DisplayName("每张新订单出生时就带关单任务：否则过期单永远停在 CREATED")
