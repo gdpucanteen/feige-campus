@@ -691,14 +691,14 @@ public final class CommentApplicationService {
                 owner, ctx.actorId(), Notification.NotificationAction.COMMENT,
                 Notification.NotificationTargetType.COMMENT,
                 comment.id(), contentId, ctx.tenantId(),
-                comment.id().value(), comment.exposedAuthorId(), null, actorAlias)));
+                comment.id().value(), comment.exposedAuthorId(), null, actorAlias, null)));
         if (comment.parentId() != null) {
             // 被回复者单独通知：与"内容作者收到评论通知"是两条事实，幂等键里的 targetId 不同，不会互相吞掉。
             comments.findById(comment.parentId()).ifPresent(parent -> notifications.issue(
                     new NotificationApplicationService.Issuance(parent.authorId(), ctx.actorId(),
                             Notification.NotificationAction.REPLY, Notification.NotificationTargetType.COMMENT,
                             comment.id(), contentId, ctx.tenantId(), comment.id().value() + ":reply",
-                            comment.exposedAuthorId(), null, actorAlias)));
+                            comment.exposedAuthorId(), null, actorAlias, null)));
         }
     }
 

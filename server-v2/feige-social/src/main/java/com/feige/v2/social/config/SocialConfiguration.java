@@ -12,6 +12,7 @@ import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.ReportOutcomeQuery;
 import com.feige.v2.social.application.UserBlockApplicationService;
 import com.feige.v2.social.application.UserRestrictApplicationService;
 import com.feige.v2.social.port.CommentMediaPort;
@@ -77,6 +78,11 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
         NotificationApplicationService notifications = new NotificationApplicationService(ports.notifications(),
                 ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.events(),
                 ports.muteQuery(), settings, ports.time());
+        // 举报结论回读（PMX-P1-12）：通知列表渲染时要按事件键把成立/驳回与裁决理由从举报行读回来。
+        // 走装配后注入而不是构造参数，是为了不给通知服务加上"必须有举报上下文"的硬前提
+        // （未接线时它退回历史口径「系统通知」，而不是整个通知链起不来）；共用同一个举报仓储实例，
+        // 端口只暴露读（ReportOutcomeQueryPort），渲染侧拿不到写能力。
+        notifications.setReportOutcomes(new ReportOutcomeQuery(ports.reports()));
         CommentApplicationService comments = new CommentApplicationService(ports.comments(), ports.contentAccess(),
                 ports.actors(), ports.idempotency(), notifications, ports.commentMedia(), settings, ports.time(),
                 unitOfWork);

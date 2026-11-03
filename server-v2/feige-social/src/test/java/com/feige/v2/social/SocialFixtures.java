@@ -32,6 +32,7 @@ import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.ReportOutcomeQuery;
 import com.feige.v2.social.application.UserBlockApplicationService;
 import com.feige.v2.social.application.UserRestrictApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
@@ -170,6 +171,9 @@ public final class SocialFixtures {
             java.util.function.Supplier<SocialOperationSettings> settingsSupplier = () -> settings;
             this.notificationService = new NotificationApplicationService(notifications, contentAccess,
                     contentSummaries, realtime, events, (tenantId, recipientId, action) -> false, settingsSupplier, time);
+            // 与 SocialConfiguration.compose 同款装配（PMX-P1-12）：台架也走"通知渲染回读举报行"，
+            // 否则台架绿而生产装配漏接这一根线是两种不同的行为。
+            this.notificationService.setReportOutcomes(new ReportOutcomeQuery(reports));
             this.commentService = new CommentApplicationService(comments, contentAccess, actors, idempotency,
                     notificationService,
                     // 配图闸的测试台实现：放行（存在/归属判定由 jOOQ 适配器与交付面测试覆盖，
@@ -933,6 +937,19 @@ public final class SocialFixtures {
         @Override
         public Optional<Report> findById(PublicId reportId) {
             return Optional.ofNullable(rows.get(reportId.value()));
+        }
+
+        @Override
+        public List<Report> findByIds(long tenantId, Collection<PublicId> reportIds) {
+            List<Report> found = new ArrayList<>();
+            for (PublicId reportId : reportIds) {
+                Report report = reportId == null ? null : rows.get(reportId.value());
+                // 与 jOOQ 同口径：租户是谓词而不是事后筛——跨校 ID 根本不进结果。
+                if (report != null && report.tenantId() == tenantId) {
+                    found.add(report);
+                }
+            }
+            return List.copyOf(found);
         }
 
         /** 仓内举报行数（含已裁决历史行）：用于断言"被闸掉的路径零落库"。 */
