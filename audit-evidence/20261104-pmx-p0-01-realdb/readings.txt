@@ -1,0 +1,35 @@
+===== green3 =====
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 30.44 s -- in P0-01 定时帖编辑重审（真库）
+[INFO] BUILD SUCCESS
+===== m1b =====
+[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 30.57 s <<< FAILURE! -- in P0-01 定时帖编辑重审（真库）
+[ERROR] com.feige.v2.bootstrap.content.ContentScheduledPublishIT.reapprovedEditPublishesNewBodyAtOriginalSchedule -- Time elapsed: 0.293 s <<< FAILURE!
+[ERROR]   ContentScheduledPublishIT.reapprovedEditPublishesNewBodyAtOriginalSchedule:169 [重审通过仍按原定时时刻持有] 
+expected: 2026-10-01T12:00:00Z
+ but was: null
+[INFO] BUILD FAILURE
+===== m2b =====
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0, Time elapsed: 30.41 s <<< FAILURE! -- in P0-01 定时帖编辑重审（真库）
+[ERROR] com.feige.v2.bootstrap.content.ContentScheduledPublishIT.editingApprovedHoldClearsColumnsAndBlocksScheduledPublish -- Time elapsed: 0.785 s <<< FAILURE!
+[ERROR]   ContentScheduledPublishIT.editingApprovedHoldClearsColumnsAndBlocksScheduledPublish:133 [没有审核结论不得保留发布时刻] 
+expected: null
+ but was: 2026-10-01T11:00 (java.time.LocalDateTime)
+[ERROR]   ContentScheduledPublishIT.reapprovedEditPublishesNewBodyAtOriginalSchedule:172 
+[INFO] BUILD FAILURE
+===== m3b =====
+[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 30.38 s <<< FAILURE! -- in P0-01 定时帖编辑重审（真库）
+[ERROR] com.feige.v2.bootstrap.content.ContentScheduledPublishIT.editingApprovedHoldClearsColumnsAndBlocksScheduledPublish -- Time elapsed: 0.791 s <<< FAILURE!
+[ERROR]   ContentScheduledPublishIT.editingApprovedHoldClearsColumnsAndBlocksScheduledPublish:133 [没有审核结论不得保留发布时刻] 
+expected: null
+ but was: 2026-10-01T11:00 (java.time.LocalDateTime)
+[INFO] BUILD FAILURE
+===== m4c =====
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0, Time elapsed: 29.91 s <<< FAILURE! -- in P0-01 定时帖编辑重审（真库）
+[ERROR] com.feige.v2.bootstrap.content.ContentScheduledPublishIT.editingApprovedHoldClearsColumnsAndBlocksScheduledPublish -- Time elapsed: 0.702 s <<< FAILURE!
+[ERROR]   ContentScheduledPublishIT.editingApprovedHoldClearsColumnsAndBlocksScheduledPublish:124->approvedScheduledHold:96 [机审结论必须先真的写进行里] 
+expected: "PASS"
+ but was: null
+[ERROR]   ContentScheduledPublishIT.reapprovedEditPublishesNewBodyAtOriginalSchedule:150->approvedScheduledHold:96 [机审结论必须先真的写进行里] 
+expected: "PASS"
+ but was: null
+[INFO] BUILD FAILURE

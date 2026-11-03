@@ -13,6 +13,9 @@
  *  S1 存在性的唯一真源是 `git ls-tree -r --name-only <ref>`。工作树 `existsSync` 与索引
  *     `git ls-files` 在这一案上都是瞎的——它们恰恰会"看见"那个没被 add 的文件。
  *  S2 引用面用**一条** `git grep -I -n -E` 取回全部候选行；逐文件 `git show` 会 spawn 上千次。
+ *     候选行 = `import com.feige.*` **以及**就地写全限定名的代码行。只 grep import 行时，装配层
+ *     `new com.feige.v2.bootstrap.event.ApprovalReviewNotifier(...)` 这类引用（那只类至今没 add，
+ *     台账 §108 实测）整批溜过去。注释行与 `package` 行不参与判据，末段无大写的是包名不是类型。
  *  S3 说明符末段可能是静态成员（`CommerceValues.utc`）或嵌套类（`ReviewRecord.Decision`）：
  *     逐层剥后缀，剥到任何一档是链上的类型文件就算"成员导入"（有锚点），全剥完仍无锚点才判缺。
  *     只认末段大写字母的那版实现把 85 条成员导入读成了断链（实测假红，量具自己先红）。
@@ -39,7 +42,16 @@ import { fileURLToPath } from 'node:url';
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DEF_SCOPES = ['server-v2'];
 const DEF_PREFIX = 'com.feige.';
-const IMPORT_ERE = '^import (static )?' + DEF_PREFIX.replace(/[.]/g, '\\.');
+/**
+ * 引用面 = import 行 + 就地写全限定名的代码行（`new com.feige.v2.x.Y(...)`、
+ * `com.feige.v2.x.Y.class`、方法参数声明里的 FQN）。只 grep import 行时，装配层用全限定名
+ * 引用一个未 add 的类型会整批溜过去——台账 §108 实测到一例（V2PlatformConfiguration 里
+ * `new com.feige.v2.bootstrap.event.ApprovalReviewNotifier(...)` 已入链，那只类至今没 add）。
+ */
+function refEre(prefix) {
+    const esc = prefix.replace(/[.]/g, '\\.');
+    return `^import (static )?${esc}|${esc}[A-Za-z0-9_.]*[A-Z]`;
+}
 
 function parseArgs(argv) {
     const o = { ref: 'HEAD', scopes: [], prefix: DEF_PREFIX, json: false };
@@ -81,6 +93,26 @@ function importOf(line) {
     return m ? m[1] : null;
 }
 /**
+ * 一行里的本地类型引用说明符。import 行沿用 `importOf`；其余代码行抽"就地写全"的 FQN。
+ * 两类噪声明确排除：注释/文档行（javadoc 提到一个已改名的类不该红），以及
+ * `package com.feige.v2.x;` / `"com.feige.v2.config"` 这种末段全小写的——那是包名不是类型。
+ */
+function refsOf(line, prefix) {
+    const t = line.trim();
+    if (/^import[\s(]/.test(t)) {
+        const f = importOf(t);
+        return f && f.startsWith(prefix) ? [f] : [];
+    }
+    if (/^(\/\/|\/\*|\*)/.test(t) || /^package\s/.test(t)) return [];
+    const re = new RegExp(`\\b${prefix.replace(/[.]/g, '\\.')}[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*`, 'g');
+    const out = [];
+    for (const m of line.matchAll(re)) {
+        const tail = m[0].slice(prefix.length).split('.');
+        if (tail.some((s) => /^[A-Z]/.test(s))) out.push(m[0]);
+    }
+    return out;
+}
+/**
  * S3：逐层剥后缀。`com.feige.v2.db.CommerceValues.utc` 锚到 `CommerceValues`，
  * `...SecondhandListingReviewRepository.ReviewRecord.Decision` 锚到那个文件；
  * 一路剥到底都碰不到链上类型才算真断链（剥到 `com` 这种包名不会命中，因为 Set 里只有类型 FQN）。
@@ -104,7 +136,7 @@ function audit(o, git) {
     // 其它非零码是崩溃 —— 只接 1，其余抛出，否则会把崩溃读成"审计通过"。
     let grep = '';
     try {
-        grep = git(['grep', '-I', '-n', '-E', IMPORT_ERE, o.ref, '--', ...o.scopes.map((s) => `${s}/**/*.java`)]);
+        grep = git(['grep', '-I', '-n', '-E', refEre(o.prefix), o.ref, '--', ...o.scopes.map((s) => `${s}/**/*.java`)]);
     } catch (err) {
         if (err.status !== 1) {
             throw new Error(`git grep 失败（status ${err.status}）：${String(err.stderr || err.message).trim().slice(0, 240)}`);
@@ -120,14 +152,14 @@ function audit(o, git) {
         const m = line.match(/^(.+?):(\d+):([\s\S]*)$/);
         if (!m) continue;
         const file = m[1].startsWith(`${o.ref}:`) ? m[1].slice(o.ref.length + 1) : m[1];
-        const fqn = importOf(m[3]);
-        if (!fqn || !fqn.startsWith(o.prefix)) continue;
-        const key = `${file}|${fqn}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        counted++;
-        if (resolveSpec(fqn, typeSet) === null) misses.push({ file, line: Number(m[2]), fqn });
-        else resolved++;
+        for (const fqn of refsOf(m[3], o.prefix)) {
+            const key = `${file}|${fqn}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            counted++;
+            if (resolveSpec(fqn, typeSet) === null) misses.push({ file, line: Number(m[2]), fqn });
+            else resolved++;
+        }
     }
     return { tracked: tracked.length, javaFiles: javaFiles.length, types: typeSet.size,
         specs: seen.size, counted, resolved, misses };
@@ -136,7 +168,7 @@ function audit(o, git) {
 /** S4 空转闸：任一形状命中都是"不可用"，绝不允许与"缺失 0 处"共用一个读数。 */
 function unusableReason(r) {
     if (r.tracked === 0 || r.javaFiles === 0) return '跟踪面或 .java 面为 0';
-    if (r.counted === 0) return '一条本地 import 都没抓到 ⇒ 判据口径或仓库形状变了';
+    if (r.counted === 0) return '一条本地类型引用（import 或就地全限定名）都没抓到 ⇒ 判据口径或仓库形状变了';
     if (r.resolved === 0 && r.misses.length === 0) return '解析成功 0 条 ⇒ 解析器没认路';
     return null;
 }
@@ -170,6 +202,13 @@ function selftest() {
         ['非本地前缀不算', importOf('import java.util.List;').startsWith(DEF_PREFIX), false],
         ['src/test 也算类型面', fqnOf('server-v2/feige-x/src/test/java/com/feige/v2/a/IT.java'), 'com.feige.v2.a.IT'],
         ['非 java 文件不算', fqnOf('server-v2/feige-x/pom.xml'), null],
+        ['就地全限定名被抽出来', refsOf('    return new com.feige.v2.b.Shared(s);', DEF_PREFIX), ['com.feige.v2.b.Shared']],
+        ['静态成员式全限定名保留整串（交给 S3 剥后缀）',
+            refsOf('    x = com.feige.v2.db.CommerceValues.utc(t);', DEF_PREFIX), ['com.feige.v2.db.CommerceValues.utc']],
+        ['package 声明行不算引用', refsOf('package com.feige.v2.a;', DEF_PREFIX), []],
+        ['注释行不算引用（改名后的类不该把门禁红住）', refsOf(' * 见 com.feige.v2.a.Gone', DEF_PREFIX), []],
+        ['纯包名（末段无大写）不算类型', refsOf('  log.warn("com.feige.v2.config 缺省");', DEF_PREFIX), []],
+        ['非本地前缀的全限定名不算', refsOf('  new org.springframework.util.Assert();', DEF_PREFIX), []],
     ];
     let red = 0;
     for (const [name, got, want] of cases) {
@@ -191,17 +230,23 @@ function selftest() {
         mkdirSync(join(fx, deep), { recursive: true });
         writeFileSync(join(fx, dir, 'Consumer.java'),
             'package com.feige.v2.a;\nimport com.feige.v2.b.Shared;\npublic class Consumer { Shared s; }\n');
+        // 同包/装配层常见的"就地写全限定名"：不写 import，所以旧口径对它完全看不见。
+        writeFileSync(join(fx, dir, 'FqnUser.java'),
+            'package com.feige.v2.a;\npublic class FqnUser { Object o = new com.feige.v2.b.Shared(); }\n');
         writeFileSync(join(fx, deep, 'Shared.java'), 'package com.feige.v2.b;\npublic class Shared {}\n');
-        g(['add', `${dir}/Consumer.java`]);
+        g(['add', `${dir}/Consumer.java`, `${dir}/FqnUser.java`]);
         g(['-c', 'user.email=gate@local', '-c', 'user.name=gate', 'commit', '-qm', 'red: 只 add 调用侧']);
         const r1 = audit({ ref: 'HEAD', scopes: DEF_SCOPES, prefix: DEF_PREFIX }, g);
-        const redOk = r1.misses.length === 1 && r1.misses[0].fqn === 'com.feige.v2.b.Shared';
-        process.stdout.write(`${redOk ? 'PASS' : 'FAIL'} 端到端红对照：只 add 调用侧的那笔必须判缺 1 处（实得 ${r1.misses.length}）\n`);
+        const byFile = r1.misses.map((x) => x.file.split('/').pop()).sort().join(',');
+        const redOk = r1.misses.length === 2 && r1.misses.every((x) => x.fqn === 'com.feige.v2.b.Shared')
+            && byFile === 'Consumer.java,FqnUser.java';
+        process.stdout.write(`${redOk ? 'PASS' : 'FAIL'} 端到端红对照：只 add 调用侧的那笔必须判缺 2 处`
+            + `（import 与就地全限定名各一处，实得 ${r1.misses.length}／${byFile}）\n`);
         g(['add', `${deep}/Shared.java`]);
         g(['-c', 'user.email=gate@local', '-c', 'user.name=gate', 'commit', '-qm', 'green: 补上定义']);
         const r2 = audit({ ref: 'HEAD', scopes: DEF_SCOPES, prefix: DEF_PREFIX }, g);
-        const greenOk = r2.misses.length === 0 && r2.resolved === 1;
-        process.stdout.write(`${greenOk ? 'PASS' : 'FAIL'} 端到端绿对照：补 add 后必须 0 缺失且解析成功 1（实得 ${r2.misses.length}/${r2.resolved}）\n`);
+        const greenOk = r2.misses.length === 0 && r2.resolved === 2;
+        process.stdout.write(`${greenOk ? 'PASS' : 'FAIL'} 端到端绿对照：补 add 后必须 0 缺失且解析成功 2（实得 ${r2.misses.length}/${r2.resolved}）\n`);
         // S4 的牙要真的被自证触到：拿一个扫描面为空的 ref 去跑闸函数本身。
         // （`git grep <ref> -- 不存在的路径` 在这里是退出码 1 的正常空面，不是崩溃。）
         const rEmpty = audit({ ref: 'HEAD', scopes: ['no-such-dir'], prefix: DEF_PREFIX }, g);
@@ -239,7 +284,7 @@ try {
     process.exit(2);
 }
 const head = `被审树 ${opts.ref}｜跟踪文件 ${r.tracked}｜扫描面 .java ${r.javaFiles}｜链上类型 ${r.types}｜`
-    + `本地 import 说明符 ${r.counted}（去重 ${r.specs}）｜解析成功 ${r.resolved}｜缺失 ${r.misses.length} 处\n`;
+    + `本地类型引用说明符 ${r.counted}（去重 ${r.specs}）｜解析成功 ${r.resolved}｜缺失 ${r.misses.length} 处\n`;
 process.stdout.write(head);
 const unusable = unusableReason(r);
 if (unusable !== null) {

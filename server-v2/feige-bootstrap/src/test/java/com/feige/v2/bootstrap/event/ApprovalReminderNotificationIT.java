@@ -46,7 +46,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * 审批到达提醒（V141）真库端到端：申请 → 提醒落 {@code notification} → 管理端那页读的同一张表能捞到。
+ * 审批到达提醒（零新迁移）真库端到端：申请 → 提醒落 {@code notification} → 管理端那页读的同一张表能捞到。
  *
  * <p>单测只能证明命令形状；这里证明的是形状证明不了的四件事：
  * <ol>
