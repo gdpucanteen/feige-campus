@@ -298,6 +298,7 @@
     </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
+  <PrivacyAuthorizationSheet />
 </template>
 
 <script lang="ts">
@@ -314,6 +315,7 @@ let suppressAutoLogin = false
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import PrivacyAuthorizationSheet from '../shared/PrivacyAuthorizationSheet.vue'
 
 /**
  * V2 平行实现：登录 + 注册选校 + 学生认证状态/提交入口。

@@ -52,6 +52,7 @@ const { taro, identity, mediaApi, campusApi, growthApi } = vi.hoisted(() => ({
   },
 }))
 
+vi.mock('../../shared/PrivacyAuthorizationSheet.vue', () => ({ default: { name: 'PrivacyAuthorizationSheetStub', render: () => null } }))
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/media', () => mediaApi)

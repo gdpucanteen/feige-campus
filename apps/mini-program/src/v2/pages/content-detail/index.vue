@@ -713,11 +713,13 @@
       </view>
     </view>
   </view>
+  <PrivacyAuthorizationSheet />
 </template>
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import PrivacyAuthorizationSheet from '../shared/PrivacyAuthorizationSheet.vue'
 
 /**
  * V2 平行实现：内容详情。

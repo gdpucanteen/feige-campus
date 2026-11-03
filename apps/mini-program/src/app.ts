@@ -6,6 +6,7 @@ import { recordCrash } from './v2/shared/crash-buffer'
 // V120 客户端错误监控：JS 错误 / API 失败 / 渲染异常统一上报到 /api/v2/client/errors。
 // 与 crash-buffer 并存（遮罩是本地兜底，这里是后端遥测），不替换。
 import { installErrorReporter, reportJsError, reportUnhandledRejection } from './v2/shared/error-reporter'
+import { registerPrivacyAuthorization } from './v2/shared/privacy-authorize'
 import { subscribeShellChanges } from './v2/shared/shell-events'
 import { installH5PullRefresh } from './v2/shared/pull-refresh-gesture'
 import { initOfflineBanner } from './v2/shared/offline-banner'
@@ -81,29 +82,25 @@ Taro.onPageNotFound?.(() => {
 // 全局断网提示：开屏取一次网络快照，之后随 onNetworkStatusChange 顶部顶出/收回提示条。
 initOfflineBanner()
 
-// 微信小程序隐私合规（__usePrivacyCheck__: true）：开屏查询隐私授权状态。
-// needAuthorization=true 时弹出隐私保护指引确认框；用户同意后 resolve 授权，
-// 拒绝则记录但不阻断启动（后续调用隐私接口时微信会再次拦截）。
-// weapp 专属，H5 端 Taro.getPrivacySetting 不存在，用 typeof 守卫。
+// 微信小程序隐私合规（V-21，2023-09 强制版）：注册 onNeedPrivacyAuthorization——
+// 隐私接口（getPhoneNumber/chooseMedia/getLocation）首次被触发且用户尚未同意时，
+// 微信回调本注册的处理者，由 PrivacyAuthorizationSheet 半屏弹层（含
+// open-type="agreePrivacyAuthorization" 的同意按钮）完成 resolve。
+// 旧实现的 getPrivacySetting + showModal 不构成授权 resolve（普通弹窗同意后
+// 微信运行时仍会拦截隐私接口），已随卡拆除；getPrivacySetting 保留为只读探测不弹窗。
+// weapp 专属，H5 端这些 API 不存在，用 typeof 守卫。
 if (process.env.TARO_ENV === 'weapp') {
-  const maybePrivacySetting = (Taro as unknown as {
+  const maybeWeapp = (Taro as unknown as {
     getPrivacySetting?: (opts: { success: (res: { needAuthorization: boolean; privacyContractName: string }) => void; fail: () => void }) => void
-    onNeedPrivacyAuthorization?: (handler: (res: { event: string; buttonId: string; resolve: (data: { event: 'agree' | 'disagree' }) => void }) => void) => void
   })
-  if (typeof maybePrivacySetting.getPrivacySetting === 'function') {
-    maybePrivacySetting.getPrivacySetting({
+  registerPrivacyAuthorization()
+  if (typeof maybeWeapp.getPrivacySetting === 'function') {
+    maybeWeapp.getPrivacySetting({
       success: (res) => {
+        // 只读探测：needAuthorization 时不在此弹窗——真正的授权窗口由
+        // onNeedPrivacyAuthorization 回调驱动（首个隐私接口触发时弹出）。
         if (res.needAuthorization) {
-          void Taro.showModal({
-            title: '隐私保护提示',
-            content: `欢迎使用肥哥校园。在使用前，请仔细阅读《用户协议》和《隐私保护指引》。点击"同意"即表示您已阅读并同意上述协议。`,
-            confirmText: '同意',
-            cancelText: '拒绝',
-          }).then((modal) => {
-            if (modal.confirm) {
-              // 用户同意：微信会自动标记授权通过；此处无需额外调用
-            }
-          }).catch(() => undefined)
+          recordCrash('privacy:needAuthorization', { needAuthorization: true })
         }
       },
       fail: () => undefined,

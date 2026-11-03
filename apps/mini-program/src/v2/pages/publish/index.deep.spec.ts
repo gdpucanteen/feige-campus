@@ -29,6 +29,7 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
   mediaApi: { uploadMediaFile: vi.fn() },
 }))
 
+vi.mock('../shared/PrivacyAuthorizationSheet.vue', () => ({ default: { name: 'PrivacyAuthorizationSheetStub', render: () => null } }))
 vi.mock('@tarojs/taro', () => ({ default: taro, getCurrentPages: taro.getCurrentPages, useUnload: taro.useUnload }))
 vi.mock('../../services/api/content', () => contentApi)
 vi.mock('../../services/api/media', () => mediaApi)

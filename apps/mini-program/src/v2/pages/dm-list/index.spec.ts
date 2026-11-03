@@ -41,6 +41,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
   },
 }))
 
+vi.mock('../shared/PrivacyAuthorizationSheet.vue', () => ({ default: { name: 'PrivacyAuthorizationSheetStub', render: () => null } }))
 vi.mock('@tarojs/taro', () => ({
   default: { ...taro, stopPullDownRefresh: vi.fn(() => Promise.resolve()) },
   useDidShow: vi.fn(),

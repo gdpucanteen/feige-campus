@@ -91,6 +91,7 @@ const restriction = vi.hoisted(() => ({
   assertWriteAllowed: vi.fn(() => Promise.resolve(true)),
 }))
 
+vi.mock('../../shared/PrivacyAuthorizationSheet.vue', () => ({ default: { name: 'PrivacyAuthorizationSheetStub', render: () => null } }))
 vi.mock('@tarojs/taro', () => ({
   default: taro,
   useShareAppMessage: vi.fn((callback: () => unknown) => { shareCallback.current = callback }),
