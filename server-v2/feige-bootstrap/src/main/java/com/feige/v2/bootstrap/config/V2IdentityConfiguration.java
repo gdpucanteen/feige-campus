@@ -59,6 +59,51 @@ public class V2IdentityConfiguration {
         return new JooqCredentialRepository(dsl, cipher, identifierIndex);
     }
 
+    /**
+     * 注销账号保留期到期后的匿名化（CP-03）：worker 在 bootstrap/event
+     * （{@code AccountAnonymizationWorker}），扫表与多表同事务写在本适配器。
+     */
+    @Bean
+    com.feige.v2.identity.port.AccountAnonymizationPort accountAnonymizationPort(DSLContext dsl,
+                                                                                 AesGcmCipher cipher) {
+        return new com.feige.v2.infrastructure.db.identity.JooqAccountAnonymizationAdapter(dsl, cipher);
+    }
+
+    /**
+     * 「到期未匿名化」积压 Gauge（OBSERVABILITY §3.3）：worker 停摆或跳过堆积时读数不降，
+     * 「保留期承诺已兑现」由此可证伪。独立 Bean 承载 @Scheduled，便于单测直接调 refresh
+     * 而不起调度（同 EventBacklogRefresher）。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.AccountAnonymizationGauges accountAnonymizationGauges(
+            com.feige.v2.identity.port.AccountAnonymizationPort anonymization,
+            TimeProvider time,
+            io.micrometer.core.instrument.MeterRegistry registry) {
+        return new com.feige.v2.bootstrap.event.AccountAnonymizationGauges(anonymization, time, registry);
+    }
+
+    @Bean
+    AccountAnonymizationBacklogRefresher accountAnonymizationBacklogRefresher(
+            com.feige.v2.bootstrap.event.AccountAnonymizationGauges gauges) {
+        return new AccountAnonymizationBacklogRefresher(gauges);
+    }
+
+    static final class AccountAnonymizationBacklogRefresher {
+
+        private final com.feige.v2.bootstrap.event.AccountAnonymizationGauges gauges;
+
+        AccountAnonymizationBacklogRefresher(
+                com.feige.v2.bootstrap.event.AccountAnonymizationGauges gauges) {
+            this.gauges = java.util.Objects.requireNonNull(gauges, "gauges");
+        }
+
+        @org.springframework.scheduling.annotation.Scheduled(
+                fixedDelayString = "${feige.v2.identity.account-anonymize.gauge-poll-interval:15s}")
+        public void refresh() {
+            gauges.refresh();
+        }
+    }
+
     /** 登录失败计数与锁定的持久化事实表（principal_login_state，V8）：锁定判定只认这里的行。 */
     @Bean
     LoginStateRepository loginStateRepository(DSLContext dsl) {

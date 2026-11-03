@@ -105,6 +105,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_cursor_decode_failure_total` | Counter | `surface` | **游标解码失败率**分子（分页契约漂移/跨租户游标/伪造游标） |
 | `feige_v2_idempotent_replay_total` | Counter | `scope` | `IDEMPOTENT_REPLAY` 命中（幂等生效证据） |
 | `feige_v2_write_frozen` | Gauge | — | 写闸门状态（0 开写 / 1 停写），切换窗口看板用 |
+| `feige_v2_account_anonymization_backlog` | Gauge | —（整表一个数） | 保留期已到但身份层个人标识**尚未匿名化**的注销账号数（CP-03：注销时对用户报出的"数据保留至 X"由 `AccountAnonymizationWorker` 兑现，本读数是该承诺的可证伪面——worker 停摆、跳过表堆积、扫描谓词写错，表现都是读数不降）。发射点 `AccountAnonymizationGauges`（`feige-bootstrap`，每 15s 由 `AccountAnonymizationBacklogRefresher` 拉一次 `AccountAnonymizationPort#dueBacklog`）。**整表跨租户**，租户维度走 SQL 对账；**含已记入 `ACCOUNT_ANONYMIZE_SKIP` 跳过表（durable_job BLOCKED 行）的账号**——跳过不是清完，「到期即匿名化」在 N>0 时都不成立（与 §3.3.1 `feige_v2_secondhand_comment_plaintext_backlog` 同一口径哲学）。启动后第一轮刷新前读 0，含义是"还没测过"而不是"没有积压"；探针异常保留上次快照并 ERROR（同 3.1/3.8 那组 Gauge 的纪律）。当前只做观测面、**未绑定告警阈值**（新增告警需 owner 拍板）；FAILED/BLOCKED 跳过行已由既有 `feige_v2_durable_job_state{state="BLOCKED"}` → `V2DurableJobFailedOrBlocked` 消费 |
 
 ### 3.3.1 二手闲置（交易准入/额度治理）
 
