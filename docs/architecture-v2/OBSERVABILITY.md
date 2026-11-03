@@ -202,6 +202,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_notification_send_total` | Counter | `type`(动作名 COMMENT/REPLY/LIKE/FOLLOW/SYSTEM…), `result`(success) | 通知落库成功次数。发射点 `NotificationApplicationService#issue`：仅真正插入新通知行（CREATED）计数；自发动作跳过（SELF_SKIPPED）与幂等重放（REPLAY）不是新事实，不计 |
 | `feige_v2_follow_total` | Counter | `action`(follow/unfollow), `result`(success) | 关注/取关成功次数。发射点 `FollowApplicationService#followInTx`（follow，含幂等重放）与 `#unfollowInTx`（unfollow，仅实际生效时计） |
 | `feige_v2_search_total` | Counter | `scope`(content) | 用户侧内容搜索请求次数。发射点 `SearchApplicationService#search`：ES 或 MySQL 镜像降级路径成功返回均计；检索后端不可用（degradedOk=false）已抛异常不计。AI/RAG 收窄路径 `searchNarrowed` 是内部调用，不进此面 |
+| `feige_v2_media_machine_review_total` | Counter | `outcome`(pass/risky/error/oversize/unsupported/disabled/unavailable) | 媒体上传受理点图片机审结论（CP-04）。发射点 `MediaApplicationService#scanImageQuietly`：微信 imgSecCheck 通过=pass（媒体自动过审、审核队列落 CLOSED 痕）、判违规 87014=risky（留人工）、其余 errcode/网络失败=error（留人工）；>1M 大图=oversize、视频/PDF=unsupported、开关 `media.machineReviewEnabled` 关闭=disabled、通道未配置=unavailable——后四类是**显式降级计数**：降级不是放行，媒体仍停在人工审核队列（绝不静默通过）。当前只做观测面、未绑定告警阈值（新增告警需 owner 拍板）；`pass` 占比可作机审自动过审率，`error` 突增即微信通道健康信号 |
 
 > 次级埋点补全（2026-10-16）：上表 7 条为本次新增。原计划的二手发布创建计数
 > （形如 feige_v2_secondhand_listing_create_total{result}；此名刻意不加反引号——

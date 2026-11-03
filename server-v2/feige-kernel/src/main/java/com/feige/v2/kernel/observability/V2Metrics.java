@@ -126,6 +126,14 @@ public interface V2Metrics {
     /** 跨实例中转结果（outcome：success / failure / delivered）。 */
     void wsRelayCrossInstance(String outcome);
 
+    /**
+     * 媒体上传受理点图片机审结论（CP-04）。outcome：pass（imgSecCheck 通过，自动过审）/
+     * risky（微信判违规，留人工）/ error（通道故障，留人工）/ oversize（&gt;1M 大图，留人工）/
+     * unsupported（视频/PDF，留人工）/ disabled（开关关闭）/ unavailable（通道未配置）。
+     * 后四种是显式降级计数——降级不是放行，媒体仍停在人工审核队列。
+     */
+    void mediaMachineReview(String outcome);
+
     static V2Metrics noop() {
         return new V2Metrics() {
             @Override public void contentRead(String surface) { }
@@ -168,6 +176,7 @@ public interface V2Metrics {
             @Override public void aiUsageCharged(String outcome) { }
             @Override public void wsDeliveryDropped(String reason) { }
             @Override public void wsRelayCrossInstance(String outcome) { }
+            @Override public void mediaMachineReview(String outcome) { }
         };
     }
 }

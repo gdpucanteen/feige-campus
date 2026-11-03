@@ -522,6 +522,102 @@ class MediaApplicationTest {
     }
 
     @Test
+    @DisplayName("PMX-P1-13 删帖级联：兄弟帖共用同一张图时删 A 不退休，B 仍可挂可签")
+    void cascadeKeepsMediaWhileAnotherContentStillReferencesIt() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(30), "shared.jpg", "image/jpeg");
+        PublicId contentA = V2PlatformTestFakes.id();
+        PublicId contentB = V2PlatformTestFakes.id();
+        repository.linkedContents.put(receipt.mediaId(), List.of(contentA, contentB));
+
+        assertThat(service.retireAfterContentDeletion(V2PlatformTestFakes.SCHOOL_A, receipt.mediaId(), contentA))
+                .as("B 还在引用：一张字节都不许动")
+                .isFalse();
+        assertThat(service.require(receipt.mediaId()).deleted()).isFalse();
+
+        ViewerAccess viewer = new ViewerAccess(owner, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, 7L);
+        service.applyModerationResult(receipt.mediaId(), true);
+        assertThat(service.issueDownloadUrl(receipt.mediaId(), viewer)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("PMX-P1-13 删帖级联：最后一张引用消失即进回收期，旧签名链接当场拒签")
+    void cascadeRetiresTheLastReferenceAndKillsSignedReads() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(31), "last.jpg", "image/jpeg");
+        service.applyModerationResult(receipt.mediaId(), true);
+        PublicId contentA = V2PlatformTestFakes.id();
+        repository.linkedContents.put(receipt.mediaId(), List.of(contentA));
+        ViewerAccess viewer = new ViewerAccess(owner, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, 7L);
+        String aclBefore = service.aclVersion(service.require(receipt.mediaId()));
+        assertThat(service.issueDownloadUrl(receipt.mediaId(), viewer)).isNotNull();
+
+        assertThat(service.retireAfterContentDeletion(V2PlatformTestFakes.SCHOOL_A, receipt.mediaId(), contentA))
+                .isTrue();
+
+        MediaObject retired = service.require(receipt.mediaId());
+        assertThat(retired.deleted()).isTrue();
+        assertThat(retired.retentionUntil()).as("保留期真源只有媒体上下文算得出（表上没有策略列）")
+                .isEqualTo(T0.plus(MediaPolicy.defaults().retentionPeriod()));
+        assertThat(service.aclVersion(retired)).as("ACL 版本必须立即变化，否则删后旧链接仍可读")
+                .isNotEqualTo(aclBefore);
+        assertThatThrownBy(() -> service.issueDownloadUrl(receipt.mediaId(), viewer))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_DELETED);
+        assertThatThrownBy(() -> service.assertAttachable(tenant, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_DELETED);
+        // 到期才成为物理删除候选，本轮一分都不删
+        assertThat(repository.findReclaimable(T0, 10)).isEmpty();
+        assertThat(service.reclaimExpired(10)).isZero();
+        assertThat(storage.blobs).containsKey(retired.objectKey());
+    }
+
+    @Test
+    @DisplayName("PMX-P1-13 删帖级联：非内容引用面（证据/私信/二手图…）命中即不退休")
+    void cascadeRespectsNonContentReferenceSurfaces() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(32), "evidence.jpg", "image/jpeg");
+        PublicId contentA = V2PlatformTestFakes.id();
+        // 这条媒体的引用只有"被删的这条内容"自己，但履约证据仍在用同一份字节
+        repository.linkedContents.put(receipt.mediaId(), List.of(contentA));
+        repository.nonContentReferenceHits = 1;
+
+        assertThat(service.retireAfterContentDeletion(V2PlatformTestFakes.SCHOOL_A, receipt.mediaId(), contentA))
+                .as("只看 content_media 会把仍在用的证据图置入回收期——比删帖不删图更坏")
+                .isFalse();
+        assertThat(service.require(receipt.mediaId()).deleted()).isFalse();
+
+        repository.nonContentReferenceHits = 0;
+        assertThat(service.retireAfterContentDeletion(V2PlatformTestFakes.SCHOOL_A, receipt.mediaId(), contentA))
+                .as("引用面清空后才允许退休")
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("PMX-P1-13 删帖级联：重复删除幂等；他校内容不得退休本校媒体")
+    void cascadeIsIdempotentAndTenantScoped() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(33), "twice.jpg", "image/jpeg");
+        PublicId contentA = V2PlatformTestFakes.id();
+        repository.linkedContents.put(receipt.mediaId(), List.of(contentA));
+
+        assertThat(service.retireAfterContentDeletion(V2PlatformTestFakes.SCHOOL_A, receipt.mediaId(), contentA))
+                .isTrue();
+        long versionAfterFirstRetire = service.require(receipt.mediaId()).version();
+        assertThat(service.retireAfterContentDeletion(V2PlatformTestFakes.SCHOOL_A, receipt.mediaId(), contentA))
+                .as("已退休的行原样返回 false，不二次写、不二次计时")
+                .isFalse();
+        assertThat(service.require(receipt.mediaId()).version()).isEqualTo(versionAfterFirstRetire);
+
+        assertThatThrownBy(() -> service.retireAfterContentDeletion(V2PlatformTestFakes.SCHOOL_B,
+                receipt.mediaId(), contentA))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
     @DisplayName("审核预览（产品 2026-10-08 拍板）：待审媒体可签并回带审核态；跨租户拒绝；已删除仍拒绝")
     void adminAuditUrlLifecycle() {
         MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(20), "audit.jpg", "image/jpeg");
@@ -905,6 +1001,22 @@ class MediaApplicationTest {
         @Override
         public List<PublicId> linkedContentIds(PublicId mediaId) {
             return linkedContents.getOrDefault(mediaId, List.of());
+        }
+
+        /**
+         * 非内容引用面的命中数（评论/私信/二手图/履约证据/资质材料/课件/客服码）。
+         * 生产实现逐面 EXISTS，替身按"有没有命中"等价表达。
+         */
+        int nonContentReferenceHits;
+
+        @Override
+        public boolean hasLiveReferences(PublicId mediaId, PublicId excludedContentId) {
+            if (nonContentReferenceHits > 0) {
+                return true;
+            }
+            // 与生产同口径：只要还有一条引用行在就不退休，被删内容自己那一行除外。
+            return linkedContents.getOrDefault(mediaId, List.of()).stream()
+                    .anyMatch(contentId -> !contentId.equals(excludedContentId));
         }
 
         @Override

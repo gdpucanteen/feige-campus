@@ -216,8 +216,11 @@ public class V2PlatformConfiguration {
     }
 
     @Bean
-    DurableJobRepository durableJobRepository(DSLContext dsl, Clock clock) {
-        return new JooqDurableJobRepository(dsl, clock);
+    DurableJobRepository durableJobRepository(DSLContext dsl, Clock clock, ObjectProvider<V2Metrics> metrics) {
+        JooqDurableJobRepository repository = new JooqDurableJobRepository(dsl, clock);
+        // O-03：FAILED 终态行被同键排期复活时必须留下计数（与 money 侧 JooqMoneyDurableJobRepository 同一观测口径）
+        repository.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return repository;
     }
 
     @Bean
@@ -618,11 +621,40 @@ public class V2PlatformConfiguration {
                                                     ContentAccessGateway access,
                                                     TimeProvider time,
                                                     com.feige.v2.platform.port.MediaIdempotencyLog mediaIdempotency,
-                                                    ObjectProvider<V2Metrics> metrics) {
+                                                    ObjectProvider<V2Metrics> metrics,
+                                                    org.springframework.beans.factory.ObjectProvider<
+                                                            com.feige.v2.platform.port.MediaMachineScanPort> machineScan,
+                                                    com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
         MediaApplicationService service = new MediaApplicationService(media, storage, virusScanner, moderationQueue,
                 jobs, access, MediaPolicy.defaults(), time, mediaIdempotency);
         service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        // 图片机审端口缺席（切片装配/显式排除）= 未接入，按"未配置"降级，不阻断上下文启动。
+        com.feige.v2.platform.port.MediaMachineScanPort scan = machineScan.getIfAvailable();
+        if (scan != null) {
+            service.setMediaMachineScanPort(scan);
+        }
+        // 媒体图片机审开关（CP-04）：每次请求热读设置中心，admin 保存即生效（与发帖机审开关同语义）。
+        service.setMediaMachineReviewEnabled(() ->
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(
+                        forumSettings.current().values(),
+                        com.feige.v2.platform.operation.ForumSettingRegistry.MEDIA_MACHINE_REVIEW_ENABLED) == 1);
         return service;
+    }
+
+    /**
+     * 微信图片机审（CP-04）：imgSecCheck 同步通道。凭据与文本链 msg_sec_check 是同一对
+     * app-id/app-secret（imgSecCheck 不需要 openid，无需绑定仓储）；任一缺失时 available()=false，
+     * 媒体受理链路按"未配置"显式降级进人工审核队列。HTTP 出口与文本机审同一模式：内联 JdkHttpTransport。
+     */
+    @Bean
+    com.feige.v2.platform.port.MediaMachineScanPort mediaMachineScanPort(
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.identity.wechat.app-id:}") String appId,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.identity.wechat.app-secret:}") String appSecret) {
+        return new com.feige.v2.infrastructure.content.WxMediaContentSecurityScanner(
+                new com.feige.v2.infrastructure.http.JdkHttpTransport(java.time.Duration.ofSeconds(5), false),
+                appId, appSecret);
     }
 
     /**
@@ -665,12 +697,11 @@ public class V2PlatformConfiguration {
     OperationApplicationService operationApplicationService(AnnouncementRepository announcements,
                                                             AdSlotRepository adSlots,
                                                             FeedbackTicketRepository feedback,
-                                                            StatsCounterGateway stats,
                                                             ContentAccessGateway access,
                                                             OperationAuditGateway audit,
                                                             com.feige.v2.platform.port.DomainEventPublisher events,
                                                             TimeProvider time) {
-        return new OperationApplicationService(announcements, adSlots, feedback, stats, access, audit, events, time);
+        return new OperationApplicationService(announcements, adSlots, feedback, access, audit, events, time);
     }
 
     @Bean
@@ -923,10 +954,10 @@ public class V2PlatformConfiguration {
 
     /**
      * 平台任务消费循环：只登记<b>确有用例出口</b>的类型（HANDOFF §15.5.4 的收口）。
-     * 当前唯一有完整出口的是 notification.channelRetry（重建投递 → retryChannel）；
-     * media.transcode / media.virusScanRetry / notification.quietHoursRelease 有排产路径
-     * 但执行出口随 Task 10（OSS/渠道）落地，dispatcher 构造时会点名 WARN，
-     * 这些类型留在队列里可数，绝不领进来假装跑过。
+     * notification.channelRetry（重建投递 → retryChannel）与 notification.quietHoursRelease
+     * （V-02：免打扰到点按键内渠道清单真正外呼）都有完整出口；media.transcode /
+     * media.virusScanRetry 有排产路径但执行出口随 Task 10（OSS/渠道）落地，dispatcher 构造时
+     * 会点名 WARN，这些类型留在队列里可数，绝不领进来假装跑过。
      */
     @Bean
     PlatformJobDispatcher platformJobDispatcher(DurableJobRunner runner,
@@ -938,11 +969,21 @@ public class V2PlatformConfiguration {
                 : configuredWorkerId.trim();
         Map<String, DurableJobRunner.JobHandler> handlers = Map.of(
                 NotificationApplicationService.JOB_NOTIFY_RETRY,
-                job -> DurableJobRunner.Progress.done(notificationJobRows(
-                        notifications.retryFromJob(job.businessKey()))));
+                job -> {
+                    if (!notifications.retryFromJob(job.businessKey())) {
+                        // 渠道仍失败：抛回执行器按退避把同一行转 RETRY、预算耗尽落 FAILED（可告警）。
+                        // 不在这里自排同键新任务——本行还 RUNNING 时 INSERT 必撞唯一键；也不得
+                        // done(false) 结单——那是把失败伪装成成功。退避与预算统一归 DurableJobRunner。
+                        throw new IllegalStateException(
+                                "通知渠道重试仍失败，按退避重试 businessKey=" + job.businessKey());
+                    }
+                    return DurableJobRunner.Progress.done(1);
+                },
+                NotificationApplicationService.JOB_NOTIFY_QUIET,
+                job -> DurableJobRunner.Progress.done(
+                        notifications.releaseQuietHoursFromJob(job.businessKey())));
         return new PlatformJobDispatcher(runner, workerId, batchSize, handlers,
-                List.of(MediaApplicationService.JOB_TRANSCODE, MediaApplicationService.JOB_SCAN_RETRY,
-                        NotificationApplicationService.JOB_NOTIFY_QUIET));
+                List.of(MediaApplicationService.JOB_TRANSCODE, MediaApplicationService.JOB_SCAN_RETRY));
     }
 
     /**
@@ -1014,10 +1055,6 @@ public class V2PlatformConfiguration {
     }
 
     /** 布尔结果 → 行数：重试成功与否是 handler 唯一能如实上报的事实。 */
-    private static int notificationJobRows(boolean retried) {
-        return retried ? 1 : 0;
-    }
-
     // ---------------------------------------------------------------- 平台客服联系方式（V137）
 
     /**

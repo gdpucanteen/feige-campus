@@ -46,6 +46,14 @@ public final class ForumSettingRegistry {
      * 开 = 微信未配置时显式降级进人工队列（V69 语义不变）。
      */
     public static final String CONTENT_MACHINE_REVIEW_ENABLED = "content.machineReviewEnabled";
+    /**
+     * 媒体图片机审开关（0/1，CP-04）：上传受理点对 ≤1M 图片调微信 imgSecCheck 同步机审——
+     * PASS 自动过审（审核队列留 CLOSED 痕），RISKY/ERROR 照旧进人工队列。
+     * 0 = 管理员显式关闭微信机审（送审媒体全部进人工队列，与 content.machineReviewEnabled 同语义）。
+     * 视频/PDF 与 >1M 大图不受开关影响：同步通道能力边界，一律显式降级进人工队列
+     * （异步 mediaCheckAsync 需回调契约端点，本期禁入）。
+     */
+    public static final String MEDIA_MACHINE_REVIEW_ENABLED = "media.machineReviewEnabled";
     public static final String REACTION_PUBLIC_KINDS = "reaction.publicKinds";
     public static final String REACTION_PRIMARY_KIND = "reaction.primaryKind";
 
@@ -124,6 +132,9 @@ public final class ForumSettingRegistry {
                     "评论/回复发表前是否先过本地敏感词机审（1=开，命中即拒；0=关，治理走举报/人工）"),
             new Entry(CONTENT_MACHINE_REVIEW_ENABLED, "int", 1, 0, 1, false,
                     "发帖微信机审开关（1=开，未配置时显式降级进人工队列；0=关，本地敏感词仍生效）"),
+            new Entry(MEDIA_MACHINE_REVIEW_ENABLED, "int", 1, 0, 1, false,
+                    "媒体图片机审开关（1=≤1M 图片上传时同步机审，PASS 自动过审；0=关，送审媒体全部进人工队列；"
+                            + "视频与超限大图一律进人工）"),
             new Entry(REACTION_PUBLIC_KINDS, "string", "LIKE,AGREE,INSIGHTFUL,FUNNY,SAD", null, null, true,
                     "表态面板可见的档位（CSV，逗号分隔 ReactionKind 名）"),
             new Entry(REACTION_PRIMARY_KIND, "string", "LIKE", null, null, true,

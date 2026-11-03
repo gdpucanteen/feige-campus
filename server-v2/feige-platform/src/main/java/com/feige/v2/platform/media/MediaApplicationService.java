@@ -27,6 +27,7 @@ import com.feige.v2.platform.port.BlobStorageGateway;
 import com.feige.v2.platform.port.ContentAccessGateway;
 import com.feige.v2.platform.port.DurableJobRepository;
 import com.feige.v2.platform.port.MediaIdempotencyLog;
+import com.feige.v2.platform.port.MediaMachineScanPort;
 import com.feige.v2.platform.port.MediaObjectRepository;
 import com.feige.v2.platform.port.ModerationQueueRepository;
 import com.feige.v2.platform.port.VirusScanGateway;
@@ -50,6 +51,9 @@ import org.slf4j.LoggerFactory;
  *       受理时按格式解析头部宽高，超 {@link MediaPolicy#maxImagePixels()} 即拒绝；</li>
  *   <li><b>同源代理上传先限后读</b>：请求体按单对象硬上限封顶后再进堆，
  *       超限请求在读第一个超限字节时就地拒绝，不全量缓冲。</li>
+ *   <li><b>图片机审（CP-04）</b>：送审图片在过审前过微信 imgSecCheck 同步机审（≤1M），
+ *       PASS 自动过审（队列留 CLOSED 痕）；RISKY/ERROR/超限/视频/开关关闭/通道未配置
+ *       一律显式降级进人工审核队列，绝不静默放行。</li>
  * </ol>
  *
  * <p>内容可见性只通过 {@link ContentAccessGateway} 读取结论，本类不出现任何认证状态判断。
@@ -62,6 +66,12 @@ public final class MediaApplicationService {
     public static final String JOB_TRANSCODE = "media.transcode";
     public static final String JOB_SCAN_RETRY = "media.virusScanRetry";
 
+    /**
+     * 微信 imgSecCheck 同步机审的单图上限（1M，微信侧硬约束，台账 CP-04）：
+     * 超限图片不发同步请求，显式降级进人工审核队列（见 {@link #scanImageQuietly}）。
+     */
+    static final long MACHINE_SYNC_SCAN_MAX_IMAGE_BYTES = 1024L * 1024L;
+
     private final MediaObjectRepository media;
     private final BlobStorageGateway storage;
     private final VirusScanGateway virusScanner;
@@ -73,9 +83,27 @@ public final class MediaApplicationService {
     private final MediaIdempotencyLog idempotency;
     private com.feige.v2.kernel.observability.V2Metrics metrics =
             com.feige.v2.kernel.observability.V2Metrics.noop();
+    /** 图片机审端口（CP-04）：缺席 = 未接入，送审媒体全部进人工队列（显式降级，不阻断装配）。 */
+    private MediaMachineScanPort machineScan;
+    /**
+     * 媒体图片机审开关供给器（forum_setting {@code media.machineReviewEnabled}，热读）：
+     * 0 = 管理员显式关闭微信机审，送审媒体照旧全部进人工队列。未注入 = 默认开（与文本链
+     * content.machineReviewEnabled 出厂语义一致）。
+     */
+    private java.util.function.BooleanSupplier mediaMachineReviewEnabled = () -> true;
 
     public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
         this.metrics = java.util.Objects.requireNonNull(metrics, "metrics");
+    }
+
+    /** 注入图片机审端口（CP-04）；不注入 = 机审未接入，全部送审媒体进人工队列。 */
+    public void setMediaMachineScanPort(MediaMachineScanPort machineScan) {
+        this.machineScan = machineScan;
+    }
+
+    /** 注入机审开关供给器（装配层从设置中心热读）；null 拒绝——开关语义不允许被静默吞掉。 */
+    public void setMediaMachineReviewEnabled(java.util.function.BooleanSupplier enabled) {
+        this.mediaMachineReviewEnabled = java.util.Objects.requireNonNull(enabled, "enabled");
     }
 
     public MediaApplicationService(MediaObjectRepository media,
@@ -186,21 +214,25 @@ public final class MediaApplicationService {
                     .map(MediaUploadReceipt::reused)
                     .orElseThrow(() -> ErrorCode.CONFLICT.of("对象登记失败，请重试: " + objectKey));
         }
+        MediaObject effective = object;
         boolean requiresReview = policy.needsModeration(sniffed);
         if (requiresReview) {
-            submitForModeration(object, sniffed, now);
+            // 机审 + 送审裁决（CP-04）：PASS 自动过审，其余（RISKY/ERROR/超限/未配置）进人工
+            MachineModerationOutcome outcome = resolveModerationWithMachineScan(object, sniffed, payload, now);
+            effective = outcome.object();
+            requiresReview = outcome.requiresHuman();
         } else {
             // 无需送审的类型（如音频）病毒扫描通过即视为已通过，否则会永久卡在 PENDING 无法分发。
             MediaObject approved = object.approved(now);
             if (!media.update(approved, object.version())) {
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体登记冲突，请重试: " + objectKey);
             }
-            object = approved;
+            effective = approved;
         }
         if (sniffed.needsTranscode()) {
             schedule(JOB_TRANSCODE, mediaId.value(), Duration.ZERO);
         }
-        return MediaUploadReceipt.accepted(object, requiresReview);
+        return MediaUploadReceipt.accepted(effective, requiresReview);
     }
 
     /**
@@ -479,21 +511,26 @@ public final class MediaApplicationService {
         if (!media.update(completed, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体完成上传时发生并发冲突");
         }
+        MediaObject effective = completed;
         boolean requiresReview = policy.needsModeration(sniffed);
         if (requiresReview) {
-            submitForModeration(completed, sniffed, time.now());
+            // 机审 + 送审裁决（CP-04）：扫的是入库字节（EXIF 剥离后的 activePayload），与存储一致
+            MachineModerationOutcome outcome =
+                    resolveModerationWithMachineScan(completed, sniffed, activePayload, time.now());
+            effective = outcome.object();
+            requiresReview = outcome.requiresHuman();
         } else {
             // 无需送审的类型（如音频）扫描通过即置为已通过，否则会永久卡在 PENDING 无法签发读取 URL。
             MediaObject approved = completed.approved(time.now());
             if (!media.update(approved, completed.version())) {
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体完成上传时发生并发冲突");
             }
-            completed = approved;
+            effective = approved;
         }
         if (sniffed.needsTranscode()) {
             schedule(JOB_TRANSCODE, mediaId.value(), Duration.ZERO);
         }
-        return MediaUploadReceipt.accepted(completed, requiresReview);
+        return MediaUploadReceipt.accepted(effective, requiresReview);
     }
 
     private UploadPreparation issueUploadPreparation(MediaObject pending) {
@@ -551,8 +588,98 @@ public final class MediaApplicationService {
             return;
         }
         moderationQueue.insert(ModerationItem.queued(object.id(), object.tenantId(), TARGET_TYPE_MEDIA,
-                object.id(), "media." + sniffed.name().toLowerCase(Locale.ROOT),
-                ModerationItem.Machine.REVIEW, now));
+                object.id(), moderationPolicyCode(sniffed), ModerationItem.Machine.REVIEW, now));
+    }
+
+    private static String moderationPolicyCode(MediaType sniffed) {
+        return "media." + sniffed.name().toLowerCase(Locale.ROOT);
+    }
+
+    /** 机审 + 送审裁决结果：PASS 时携带已 APPROVED 的媒体行；其余照常停在 PENDING 等人工。 */
+    private record MachineModerationOutcome(MediaObject object, boolean requiresHuman) {
+    }
+
+    /**
+     * 送审裁决（CP-04 图片机审）：需要送审的媒体在过审前先过微信 imgSecCheck 同步机审——
+     * <ul>
+     *   <li><b>PASS</b> → 机审自动过审：媒体置 APPROVED，审核队列落 CLOSED/PASS 留痕
+     *       （审核人记系统主体，与文本链 AUTO_MODEL 同款可追溯口径），不再占人工；</li>
+     *   <li><b>RISKY</b>（微信判违规）→ 留人工审核队列，机器不替人做最终决定
+     *       （与文本链 applyMachineOutcome 同口径取舍）；</li>
+     *   <li><b>ERROR / 超限 / 视频 / 开关关闭 / 通道未配置</b> → 显式降级进人工审核队列，
+     *       绝不静默放行、绝不伪装已扫描。</li>
+     * </ul>
+     *
+     * <p>机审按媒体类型触发（与 {@link MediaPolicy#needsModeration} 同口径），不按上传 purpose
+     * 细分：凡是会被送审的图片都在受理点过机审——ERRAND_PROOF/CHAT_MEDIA 等用途同样是用户生成
+     * 内容，机审覆盖面宁大勿小。
+     */
+    private MachineModerationOutcome resolveModerationWithMachineScan(MediaObject object, MediaType sniffed,
+                                                                     byte[] payload, Instant now) {
+        MediaMachineScanPort.ScanResult scan = scanImageQuietly(object, sniffed, payload);
+        if (scan != null && scan.verdict() == MediaMachineScanPort.Verdict.PASS) {
+            MediaObject approved = object.approved(now);
+            if (!media.update(approved, object.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体机审过审登记冲突，请重试: " + object.objectKey());
+            }
+            if (moderationQueue.findOpenByTarget(TARGET_TYPE_MEDIA, object.id()).isEmpty()) {
+                // 自动过审也留一行 CLOSED 队列记录：机审结论可追溯，审计不因"没人看"断链。
+                moderationQueue.insert(ModerationItem.autoApproved(object.id(), object.tenantId(), TARGET_TYPE_MEDIA,
+                        object.id(), moderationPolicyCode(sniffed), now));
+            }
+            return new MachineModerationOutcome(approved, false);
+        }
+        submitForModeration(object, sniffed, now);
+        return new MachineModerationOutcome(object, true);
+    }
+
+    /**
+     * 图片机审单次尝试：返回 null = 本次没有机审事实（开关关/通道缺/能力边界之外），由调用方
+     * 显式降级进人工队列；通道异常兜底 ERROR——机审挂了不阻断受理主链路，也绝不静默放行。
+     * （applyScanClean 的隔离复检放行路径不在此列：字节不在手，保持纯人工，方向仍是 fail-closed。）
+     */
+    private MediaMachineScanPort.ScanResult scanImageQuietly(MediaObject object, MediaType sniffed, byte[] payload) {
+        if (!mediaMachineReviewEnabled.getAsBoolean()) {
+            metrics.mediaMachineReview("disabled");
+            return null;
+        }
+        MediaMachineScanPort port = this.machineScan;
+        if (port == null || !port.available()) {
+            metrics.mediaMachineReview("unavailable");
+            return null;
+        }
+        if (!sniffed.isImage()) {
+            // 视频/PDF：imgSecCheck 只认图片；mediaCheckAsync 需回调契约端点（本期禁入）→ 显式降级人工
+            metrics.mediaMachineReview("unsupported");
+            return null;
+        }
+        if (payload.length > MACHINE_SYNC_SCAN_MAX_IMAGE_BYTES) {
+            // 大图超出同步通道能力边界：显式降级人工，不静默放行也不伪装已扫描
+            metrics.mediaMachineReview("oversize");
+            return null;
+        }
+        try {
+            MediaMachineScanPort.ScanResult result = port.scanImage(object.id(), payload);
+            metrics.mediaMachineReview(outcomeOf(result));
+            if (result.verdict() != MediaMachineScanPort.Verdict.PASS) {
+                log.info("媒体机审未自动过审 mediaId={} verdict={} detail={}",
+                        object.id().value(), result.verdict(), result.detail());
+            }
+            return result;
+        } catch (RuntimeException failure) {
+            metrics.mediaMachineReview("error");
+            log.info("媒体机审通道故障，显式降级人工 mediaId={} reason={}",
+                    object.id().value(), failure.toString());
+            return MediaMachineScanPort.ScanResult.error("scan-failed");
+        }
+    }
+
+    private static String outcomeOf(MediaMachineScanPort.ScanResult result) {
+        return switch (result.verdict()) {
+            case PASS -> "pass";
+            case RISKY -> "risky";
+            case ERROR -> "error";
+        };
     }
 
     private void enforceQuota(long tenantId, PublicId ownerId, long incoming) {
@@ -799,6 +926,37 @@ public final class MediaApplicationService {
     }
 
     /**
+     * 内容删除后的媒体退休级联（D5 拍板：tombstone + 保留期，字节由回收 worker 到期才清）。
+     *
+     * <p>判据只有一个：<b>没有任何引用面还指着它</b>（{@link MediaObjectRepository#hasLiveReferences}，
+     * 排除被删内容自己那一行）。命中评论/私信/二手图/履约证据/资质材料/课件/客服码任意一面就不退休——
+     * 同一份字节被内容寻址复用是常态，把别人仍在用的图置入回收期会让证据读不出来。
+     *
+     * <p>留在原位（仍有引用）不是失败：那是"这张图还有人在用"的正常事实，因此返回而非抛错。
+     * 已退休的行原样返回 {@code false}，重复删除同一内容因此是幂等的。
+     *
+     * @return {@code true} = 本次删除让该媒体进入回收期；{@code false} = 一个字节都没动
+     */
+    public boolean retireAfterContentDeletion(long tenantId, PublicId mediaId, PublicId deletedContentId) {
+        MediaObject object = require(mediaId);
+        if (object.tenantId() != tenantId) {
+            throw ErrorCode.TENANT_MISMATCH.of("媒体不属于当前租户: " + mediaId);
+        }
+        if (object.deleted()) {
+            return false;
+        }
+        if (media.hasLiveReferences(mediaId, deletedContentId)) {
+            return false;
+        }
+        Instant now = time.now();
+        MediaObject deleted = object.markedDeleted(now, now.plus(policy.retentionPeriod()));
+        if (!media.update(deleted, object.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体 " + mediaId + " 并发变更，请重读");
+        }
+        return true;
+    }
+
+    /**
      * 回收任务：物理删除已过回收期的对象（行 + bytes）。
      *
      * <p>顺序是<b>先 purge 后删字节</b>，以 purge 的 CAS 结果做并发闸：purge 返回 0 = 另一副本
@@ -857,9 +1015,22 @@ public final class MediaApplicationService {
     }
 
     private void schedule(String jobType, String businessKey, Duration delay) {
-        // businessKey 唯一即任务幂等：同一媒体的同类任务不重复排队
-        jobs.appendIfAbsent(DurableJob.schedule(jobType + "#" + businessKey, jobType, businessKey,
-                time.now().plus(delay)));
+        // businessKey 唯一即任务幂等：同一媒体的同类任务不重复排队。
+        // O-03：appendIfAbsent 的返回值必须消费——false 且既有行已终态（SUCCEEDED/FAILED/BLOCKED，
+        // FAILED 的仓储复活分支也没接到）时这次排期没有发生，任务不会执行，必须留可判的 WARN；
+        // 既有行仍在 READY/RUNNING/RETRY 时属正常幂等重提，不打扰。
+        if (!jobs.appendIfAbsent(DurableJob.schedule(jobType + "#" + businessKey, jobType, businessKey,
+                time.now().plus(delay)))) {
+            DurableJob.State existing = jobs.findByBusinessKey(jobType, businessKey)
+                    .map(DurableJob::state)
+                    .orElse(null);
+            boolean live = existing == DurableJob.State.READY || existing == DurableJob.State.RUNNING
+                    || existing == DurableJob.State.RETRY;
+            if (!live) {
+                log.warn("媒体任务占键未排入 jobType={} businessKey={} existingState={} —— 本次任务不会执行",
+                        jobType, businessKey, existing);
+            }
+        }
     }
 
     private static byte[] prefixOf(byte[] payload) {

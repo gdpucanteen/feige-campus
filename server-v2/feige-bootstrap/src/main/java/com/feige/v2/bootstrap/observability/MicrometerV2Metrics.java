@@ -226,6 +226,10 @@ public final class MicrometerV2Metrics implements V2Metrics {
         registry.counter("feige_v2_ws_relay_cross_instance_total", "outcome", normalize(outcome)).increment();
     }
 
+    @Override public void mediaMachineReview(String outcome) {
+        registry.counter("feige_v2_media_machine_review_total", "outcome", normalize(outcome)).increment();
+    }
+
     private static String normalize(String value) {
         return value == null || value.isBlank() ? "unknown" : value;
     }
