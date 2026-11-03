@@ -81,6 +81,9 @@
                 <text class="v2-notify__time">{{ relativeTimeOf(item.createdAt) }}</text>
               </view>
               <text v-if="item.snippet" class="v2-notify__snippet">{{ item.snippet }}</text>
+              <!-- 举报结果通知的裁决理由（PMX-P1-12）：服务端按读者回读举报行下发，
+                   与 snippet 互斥（举报通知不带承载内容），所以复用同一条灰色摘要行 -->
+              <text v-else-if="item.decisionReason" class="v2-notify__snippet">{{ item.decisionReason }}</text>
             </view>
             <!-- 关注类通知（Threads 口径）：行内关注/已关注按钮，态来自 actors[].following -->
             <view
@@ -321,7 +324,9 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     serverUnreadCount.value = social === null
       ? platformCount
       : (socialCount === null ? null : socialCount + (platformCount ?? 0))
-    state.value = sortedItems.value.length > 0 ? 'success' : 'empty'
+    // P1-11：本页过滤为空但仍有下一页时，不能进 empty（否则 loadMore 的 success 前置条件
+    // 永远不成立，低频类目首屏空 = 死路）。保持 success，让底部"加载更多"可点。
+    state.value = sortedItems.value.length > 0 || anyHasMore.value ? 'success' : 'empty'
     void resolveThumbs(items.value)
   } catch (cause) {
     if (generation !== listGeneration) return
@@ -362,6 +367,10 @@ async function loadMore(): Promise<void> {
     moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
+    // 翻到到底仍一条都没有：这时才允许进 empty（首屏空但有下一页的场景已在 load() 保持 success）。
+    if (sortedItems.value.length === 0 && !anyHasMore.value) {
+      state.value = 'empty'
+    }
   }
 }
 
@@ -385,7 +394,8 @@ async function markRead(item: Notification): Promise<void> {
 }
 
 /**
- * 后端 route 字段归一化（V111：WS 站内推送负载已带 route；REST 列表暂未带）。
+ * 后端 route 字段归一化（V111：WS 站内推送负载已带 route；REST 列表自 PMX-P1-12 起
+ * 社交通知也在举报结果行上带 /v2/pages/reports/index）。
  * 后端 route 是微信订阅消息落地页路径，形如 `/pages/errand/order-detail/index?id=...`，
  * 与 V2 实际路由（/v2/pages-trade/**）不一致，这里做前缀映射到 V2 真页面；
  * 已经是 `/v2/` 前缀的直接信任。无法映射的 route 不用，回退到按类目派生。

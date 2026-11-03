@@ -89,8 +89,8 @@ class WithdrawalMerchantOrderStabilityTest {
     }
 
     @Test
-    @DisplayName("异步受理后的重复放款：同一商户单号再次到达渠道，去重键下只排一张对账任务")
-    void repeatApprovalAfterAsyncAcceptanceSendsIdenticalMerchantOrderNo() {
+    @DisplayName("异步受理后的重复放款：不再二次外呼（商户单号已固化），只补排一张对账任务")
+    void repeatApprovalAfterAsyncAcceptanceNeverCallsGatewayAgain() {
         var wallet = world.userWallet(TENANT, buyer);
         world.paidTopUp(buyer, wallet.accountId(), 5_000);
         var withdrawal = world.wallet.requestWithdrawal(TENANT, wallet.accountId(), cny(1_000),
@@ -110,17 +110,18 @@ class WithdrawalMerchantOrderStabilityTest {
             }
         });
 
-        // 异步受理：单据保持 PENDING（受理≠到账，LED-02），等待对账收敛。
+        // 异步受理：状态推进为 PAYOUT_ACCEPTED（受理≠到账，P0-04），等待对账收敛。
         var first = world.wallet.completeWithdrawal(withdrawal.withdrawalId(), operator, "openid-1");
-        assertThat(first.state()).isEqualTo(SettlementRecord.State.PENDING);
-        // 管理员/重试器再次放款同一条 PENDING：渠道按同一商户单号幂等，不会打两次款。
+        assertThat(first.state()).isEqualTo(SettlementRecord.State.PAYOUT_ACCEPTED);
+        // 管理员/重试器再次放款：渠道单号已随受理事实固化，重呼没有收益；只补排对账任务。
         var second = world.wallet.completeWithdrawal(withdrawal.withdrawalId(), operator, "openid-1");
-        assertThat(second.state()).isEqualTo(SettlementRecord.State.PENDING);
+        assertThat(second.state()).isEqualTo(SettlementRecord.State.PAYOUT_ACCEPTED);
 
-        assertThat(merchantOrderNos).hasSize(2);
+        assertThat(merchantOrderNos).hasSize(1);
         assertThat(merchantOrderNos.get(0))
-                .isEqualTo(merchantOrderNos.get(1))
                 .isEqualTo("withdrawal:" + withdrawal.withdrawalId() + ":payout");
+        assertThat(world.settlementStore.requireById(withdrawal.withdrawalId()).channelRef())
+                .isEqualTo("batch-withdrawal:" + withdrawal.withdrawalId() + ":payout");
         assertThat(world.jobs.all().stream()
                 .filter(job -> job.kind() == DurableJobPort.Kind.RECONCILE_PAYOUT).count())
                 .as("同一提现单的去重键下只排一张对账任务").isEqualTo(1);

@@ -3,6 +3,7 @@ package com.feige.v2.identity.application;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -13,9 +14,11 @@ import java.util.stream.Collectors;
 
 import com.feige.v2.identity.domain.Account;
 import com.feige.v2.identity.domain.InviteCode;
+import com.feige.v2.identity.domain.InviteLeaderboardWindow;
 import com.feige.v2.identity.domain.InviteRedemption;
 import com.feige.v2.identity.domain.InviteTier;
 import com.feige.v2.identity.domain.InviteTierAward;
+import com.feige.v2.identity.domain.InviterRank;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.InviteRepository;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -24,8 +27,8 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
- * 邀请码用例（V133 + V136 + V137）：生成/复用我的邀请码、兑换邀请码、查看邀请成绩与阶梯进度，
- * 以及推广者查看每位被邀请人的任务进度。
+ * 邀请码用例（V133 + V136 + V137 + V140）：生成/复用我的邀请码、兑换邀请码、查看邀请成绩与阶梯进度，
+ * 推广者查看每位被邀请人的任务进度，以及本校邀请排行榜。
  *
  * <p><b>兑换的三条硬规则</b>：
  * <ol>
@@ -50,6 +53,8 @@ public class InviteApplicationService {
     static final int INVITER_POINTS = 30;
     static final int INVITEE_POINTS = 10;
     static final Duration CODE_TTL = Duration.ofDays(180);
+    /** 榜单一次最多给这么长：一张校园榜不需要前 500 名，而这个数就是那条 SQL 的 limit。 */
+    public static final int LEADERBOARD_ROWS = 20;
     private static final int CODE_ATTEMPTS = 5;
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -107,6 +112,27 @@ public class InviteApplicationService {
                                       List<GrowthTaskApplicationService.TaskProgressView> tasks) {
         public InviteeProgressView {
             tasks = List.copyOf(tasks);
+        }
+    }
+
+    /**
+     * 排行榜一行（V140）。{@code rank} 是<b>竞赛式名次</b>（1、2、2、4）：并列的人拿到同一个号，
+     * 下一个号跳过占用的位次——这样"并列第 2"不会出现"第 2 和第 3"这种把同成绩拆开的假序。
+     * 昵称沿用被邀请人进度那套掩码，只回首字符。
+     */
+    public record LeaderboardRowView(int rank, String nicknameMasked, long invitedCount) {
+    }
+
+    /**
+     * 邀请排行榜（V140）：窗口 + 前 {@link #LEADERBOARD_ROWS} 行 + 我自己的名次。
+     *
+     * <p>{@code myRank=0} 表示"本窗口还没邀请成功过，无名次"，而不是"第 0 名"；
+     * 与 {@code myInvitedCount=0} 同时出现，前端据此画"暂无名次，邀请第一位同学"。
+     */
+    public record InviteLeaderboardView(String window, List<LeaderboardRowView> rows, int myRank,
+                                        long myInvitedCount) {
+        public InviteLeaderboardView {
+            rows = List.copyOf(rows);
         }
     }
 
@@ -229,7 +255,52 @@ public class InviteApplicationService {
                 .orElse("");
     }
 
+    /**
+     * 本校邀请排行榜（V140）。窗口解析、名次算法、信息面都在这一处，别处不算第二遍。
+     *
+     * <p><b>两次聚合必须同口径</b>：榜单行的名次在前 {@value #LEADERBOARD_ROWS} 行里就地推
+     * （竞赛式：并列同号），"我的名次"另走一条"成绩严格大于我的人数 + 1"。我没出榜时这两条
+     * 必须给出同一个数——这是本方法唯一的正确性风险，所以有回归测试专门钉它。
+     *
+     * <p><b>纯读、不包事务</b>：与 {@link #summary}、{@link #listInviteeProgress} 同口径。
+     * 三条聚合之间若有并发兑换，后果是榜单某一行与"我的名次"相差一位；为一张展示榜上读锁不值。
+     *
+     * <p><b>信息面</b>：只出同校同学的掩码昵称与邀请人数。一所小学里"某窗口邀请 3 人"加上首字
+     * 昵称可能重新指向具体某个人——这是排行榜固有的代价；掩码沿用 V137 已有口径，不发明更强的
+     * 承诺，也绝不回手机号/学号/凭据。
+     */
+    public InviteLeaderboardView leaderboard(long tenantId, PublicId accountId, String rawWindow) {
+        InviteLeaderboardWindow window = InviteLeaderboardWindow.parse(rawWindow);
+        Instant cutoff = window.cutoff(time.now());
+        List<LeaderboardRowView> rows = rankedRows(invites.rankInviters(tenantId, cutoff, LEADERBOARD_ROWS));
+        long myCount = invites.inviterRankOf(tenantId, accountId, cutoff)
+                .map(InviterRank::invitedCount).orElse(0L);
+        // 0 人无名次可报：给 0 而不是 1，免得把"从没邀请过"画成"并列第 1"。
+        int myRank = myCount == 0 ? 0 : Math.toIntExact(invites.countInvitersAbove(tenantId, myCount, cutoff)) + 1;
+        return new InviteLeaderboardView(window.name(), rows, myRank, myCount);
+    }
+
     // ------------------------------------------------------------------ 内部
+
+    /**
+     * 竞赛式名次（1、2、2、4）：降序列表里一行的名次 = 它前面<b>成绩严格更大</b>的不同成绩数 + 1。
+     * 只在输入已按成绩降序时成立——排序是那条 {@code GROUP BY} SQL 的职责，这里既不重排也不复校，
+     * 因为"排错了"应当表现为仓储红，而不是被应用层默默纠正好。
+     */
+    private List<LeaderboardRowView> rankedRows(List<InviterRank> sortedByCountDesc) {
+        List<LeaderboardRowView> rows = new ArrayList<>(sortedByCountDesc.size());
+        int rank = 0;
+        long previousCount = -1;
+        for (int index = 0; index < sortedByCountDesc.size(); index++) {
+            InviterRank row = sortedByCountDesc.get(index);
+            if (row.invitedCount() != previousCount) {
+                rank = index + 1;
+                previousCount = row.invitedCount();
+            }
+            rows.add(new LeaderboardRowView(rank, maskNickname(row.inviterId()), row.invitedCount()));
+        }
+        return rows;
+    }
 
     /**
      * 逐档补记"人数已经够了"的阶梯：真正裁决是 {@code uk_tier_award} 的唯一键

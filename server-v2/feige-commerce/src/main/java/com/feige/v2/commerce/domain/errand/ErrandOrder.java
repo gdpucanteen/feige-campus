@@ -472,6 +472,11 @@ public record ErrandOrder(
     public SettlementCommand earningCommand(PublicId riderAccountId, Instant at, String traceId) {
         Invariant.check(settlementState() != SettlementState.NOT_SETTLED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "订单尚未进入结算流程");
+        // 出账咽喉（与 refundCommand 同一条规则）：退款在途或已经退过，这笔担保资金就不再欠骑手——
+        // 共用池里同一笔钱不能既退用户又放款。扫描侧已按同一谓词跳过，这里兜底，防止新调用点绕过。
+        Invariant.check(paymentState() != PaymentState.REFUND_REQUESTED && !paymentState().refunded(),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "订单已有退款在途或已退款（payment=" + paymentState() + "），不得生成骑手收益命令");
         Money earning = Invariant.requireNonNull(funds.riderEarning(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "订单未固化骑手收益金额");
         return new SettlementCommand(riderEarningEventId(), SettlementCommand.SettlementKind.RIDER_EARNING,
@@ -743,6 +748,10 @@ public record ErrandOrder(
                 "只有下单用户可以提出异议");
         Invariant.check(fulfillment.dispute().status() != ErrandDisputeStatus.OPEN,
                 ErrorCode.ERRAND_DISPUTE_ALREADY_OPEN, "异议已打开，请等待裁决");
+        // 同一单同一类争议在 errand_dispute 上只有一行（uk_errand_dispute_order_kind）：在途退款
+        // 还没落回执时再开一张，订单态会推进而争议事实写不进去，两侧从此分叉。
+        Invariant.check(pendingRefundTicket == null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "本单已有在途退款工单 " + pendingRefundTicket + "，等资金回执落地后再开新的异议");
         Dispute dispute = new Dispute(ErrandDisputeStatus.OPEN, category, description, actor.operatorId(),
                 actor.at(), null, null);
         return with(ErrandOrderState.DISPUTED, paymentState(), settlementState(), funds,
@@ -766,6 +775,11 @@ public record ErrandOrder(
                 ErrorCode.ERRAND_POST_SALE_WINDOW_CLOSED, "售后期已结束，请走客服/仲裁路径");
         Invariant.check(fulfillment.dispute().status() != ErrandDisputeStatus.OPEN,
                 ErrorCode.ERRAND_DISPUTE_ALREADY_OPEN, "售后争议已打开，请等待裁决");
+        // 在途退款只有一个身份（§30 P0-F）：上一笔裁决派生的退款还没落回执时，同一单同一类争议在
+        // errand_dispute 上也只能有一行（uk_errand_dispute_order_kind），再开一张只会让订单态与争议
+        // 事实分叉，并把后续裁决引到"已被并发裁决"这句假话上。在这里拒绝，两侧都不动。
+        Invariant.check(pendingRefundTicket == null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "本单已有在途退款工单 " + pendingRefundTicket + "，等资金回执落地后再开新的售后争议");
         Dispute dispute = new Dispute(ErrandDisputeStatus.OPEN, category, description, actor.operatorId(),
                 actor.at(), null, null);
         return with(ErrandOrderState.POST_COMPLETION_DISPUTE, paymentState(), settlementState(), funds,
@@ -797,6 +811,9 @@ public record ErrandOrder(
         if (upholdUser) {
             // 有可退资金就必须带工单（否则退款没有出口）；已退清/未付款则只终止订单。
             if (paymentState().refundable()) {
+                // 与售后裁决同一条出账咽喉：退款在途时不得再 mint 第二张工单（§30 P0-F）
+                Invariant.check(pendingRefundTicket == null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                        "本单已有在途退款工单 " + pendingRefundTicket + "，异议裁决不得再派生第二笔退款");
                 Invariant.check(refundTicketId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                         "裁决支持用户必须登记退款工单，否则退款没有出口（ER-1）");
                 return with(ErrandOrderState.CANCELLED, PaymentState.REFUND_REQUESTED, settlementState(),
@@ -845,6 +862,11 @@ public record ErrandOrder(
         Dispute resolved = upholdUser ? fulfillment.dispute().resolved(resolutionNote, actor.at())
                 : fulfillment.dispute().rejected(resolutionNote, actor.at());
         if (upholdUser && paymentState().refundable()) {
+            // 出账咽喉（与 refundCommand/approveRefund 同源，§30 P0-F）：可退判定含 REFUND_REQUESTED，
+            // 所以"退款在途"也算可退——此刻再 mint 一张工单会盖掉 pendingRefundTicket，同一笔担保资金
+            // 就有了两个出账身份。裁决必须先确认上一条退款已经落回执（工单被释放）。
+            Invariant.check(pendingRefundTicket == null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "本单已有在途退款工单 " + pendingRefundTicket + "，售后裁决不得再派生第二笔退款");
             Invariant.check(refundTicketId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                     "售后裁决支持用户必须登记退款工单，否则退款没有出口（ER-3）");
             // 担保轴守卫（对照 SecondhandOrder 的 D-FA-011）：完成时骑手收益已经投递/入账，

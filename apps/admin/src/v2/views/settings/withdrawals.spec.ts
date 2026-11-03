@@ -16,6 +16,8 @@ const mockAdminApi = {
   listAdminWithdrawals: vi.fn(),
   completeAdminWithdrawal: vi.fn(),
   rejectAdminWithdrawal: vi.fn(),
+  confirmAdminWithdrawalPayoutSucceeded: vi.fn(),
+  confirmAdminWithdrawalPayoutFailed: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -39,9 +41,20 @@ function row(overrides: Partial<WithdrawalRow> = {}): WithdrawalRow {
     requestedAt: '2026-10-09T08:00:00Z',
     settledAt: undefined,
     failureReason: undefined,
+    channelRef: undefined,
+    channelAcceptedAt: undefined,
     version: 1,
     ...overrides,
   }
+}
+
+function acceptedRow(overrides: Partial<WithdrawalRow> = {}): WithdrawalRow {
+  return row({
+    state: 'PAYOUT_ACCEPTED',
+    channelRef: 'batch-CH-1',
+    channelAcceptedAt: '2026-10-09T08:01:00Z',
+    ...overrides,
+  })
 }
 
 function view(state: Schemas['AdminWithdrawalState']): Schemas['AdminWithdrawalView'] {
@@ -107,6 +120,8 @@ describe('提现队列（V2 提现裁决台）', () => {
   it('只有 PENDING 行可裁决：终态行 canAct=false，动作入口直接不渲染', async () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.canAct(row({ state: 'PENDING' }))).toBe(true)
+    expect(wrapper.vm.canAct(row({ state: 'PAYOUT_ACCEPTED' }))).toBe(false)
+    expect(wrapper.vm.canAct(row({ state: 'STUCK' }))).toBe(false)
     expect(wrapper.vm.canAct(row({ state: 'SETTLED' }))).toBe(false)
     expect(wrapper.vm.canAct(row({ state: 'FAILED' }))).toBe(false)
     expect(wrapper.vm.canAct(row({ state: 'REVERSED' }))).toBe(false)
@@ -116,6 +131,54 @@ describe('提现队列（V2 提现裁决台）', () => {
     expect(mockAdminApi.completeAdminWithdrawal).not.toHaveBeenCalled()
     expect(mockAdminApi.rejectAdminWithdrawal).not.toHaveBeenCalled()
     expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('PENDING'))
+    wrapper.unmount()
+  })
+
+  it('P0-04：已受理待对账/待人工核实只能确认渠道结果，不再走放款/驳回', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.canConfirmChannel(acceptedRow())).toBe(true)
+    expect(wrapper.vm.canConfirmChannel(row({ state: 'STUCK' }))).toBe(true)
+    expect(wrapper.vm.canConfirmChannel(row({ state: 'PENDING' }))).toBe(false)
+    expect(wrapper.vm.canConfirmChannel(row({ state: 'SETTLED' }))).toBe(false)
+
+    // 非受理态调用确认入口：警告拦截，不发请求
+    await wrapper.vm.confirmChannel(row({ state: 'PENDING' }), 'succeeded')
+    expect(mockAdminApi.confirmAdminWithdrawalPayoutSucceeded).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('已受理'))
+    wrapper.unmount()
+  })
+
+  it('确认到账：按契约 body { reason } 提交并刷新，不再调用放款端点', async () => {
+    mockAdminApi.confirmAdminWithdrawalPayoutSucceeded.mockResolvedValue(view('SETTLED'))
+    const wrapper = await mountPage()
+    wrapper.vm.mfaCode = '123456'
+    mockPrompt.mockResolvedValueOnce({ value: '渠道回执已确认到账' })
+    await wrapper.vm.confirmChannel(acceptedRow(), 'succeeded')
+    await flushPromises()
+
+    expect(mockPrompt).toHaveBeenCalledWith(expect.stringContaining('到账依据'),
+      expect.stringContaining(WITHDRAWAL_ID), expect.anything())
+    expect(mockAdminApi.confirmAdminWithdrawalPayoutSucceeded)
+      .toHaveBeenCalledWith(WITHDRAWAL_ID, '渠道回执已确认到账', '123456')
+    expect(mockAdminApi.completeAdminWithdrawal).not.toHaveBeenCalled()
+    expect(mockAdminApi.listAdminWithdrawals).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('确认失败（唯一解冻出口）：按契约 body { reason } 提交并刷新', async () => {
+    mockAdminApi.confirmAdminWithdrawalPayoutFailed.mockResolvedValue(view('FAILED'))
+    const wrapper = await mountPage()
+    wrapper.vm.mfaCode = '123456'
+    mockPrompt.mockResolvedValueOnce({ value: '渠道回执：转账失败' })
+    await wrapper.vm.confirmChannel(row({ state: 'STUCK' }), 'failed')
+    await flushPromises()
+
+    expect(mockPrompt).toHaveBeenCalledWith(expect.stringContaining('失败依据'),
+      expect.stringContaining(WITHDRAWAL_ID), expect.anything())
+    expect(mockAdminApi.confirmAdminWithdrawalPayoutFailed)
+      .toHaveBeenCalledWith(WITHDRAWAL_ID, '渠道回执：转账失败', '123456')
+    expect(mockAdminApi.rejectAdminWithdrawal).not.toHaveBeenCalled()
+    expect(mockAdminApi.listAdminWithdrawals).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 
@@ -137,29 +200,40 @@ describe('提现队列（V2 提现裁决台）', () => {
   it('放款成功：按契约 body { reason } 提交并刷新队列', async () => {
     mockAdminApi.completeAdminWithdrawal.mockResolvedValue(view('SETTLED'))
     const wrapper = await mountPage()
+    wrapper.vm.mfaCode = '123456'
     mockPrompt.mockResolvedValueOnce({ value: ' 已核对银行回单，打款完成 ' })
     await wrapper.vm.settleWithdrawal(row(), 'complete')
     await flushPromises()
 
     expect(mockPrompt).toHaveBeenCalledWith(expect.stringContaining('放款说明'),
       expect.stringContaining(WITHDRAWAL_ID), expect.anything())
-    expect(mockAdminApi.completeAdminWithdrawal).toHaveBeenCalledWith(WITHDRAWAL_ID, '已核对银行回单，打款完成')
+    expect(mockAdminApi.completeAdminWithdrawal).toHaveBeenCalledWith(WITHDRAWAL_ID, '已核对银行回单，打款完成', '123456')
     expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('放款'))
     expect(mockAdminApi.listAdminWithdrawals).toHaveBeenCalledTimes(2)
     expect(wrapper.vm.submitting).toBe(false)
     wrapper.unmount()
   })
 
+  it('P1-05：未填 MFA 验证码时本地拦截，不发任何资金请求', async () => {
+    const wrapper = await mountPage()
+    mockPrompt.mockResolvedValueOnce({ value: '已核对银行回单，打款完成' })
+    await wrapper.vm.settleWithdrawal(row(), 'complete')
+    expect(mockAdminApi.completeAdminWithdrawal).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('MFA'))
+    wrapper.unmount()
+  })
+
   it('驳回成功：按契约 body { reason } 提交并刷新队列', async () => {
     mockAdminApi.rejectAdminWithdrawal.mockResolvedValue(view('FAILED'))
     const wrapper = await mountPage()
+    wrapper.vm.mfaCode = '123456'
     mockPrompt.mockResolvedValueOnce({ value: '实名校验不通过，冻结金额退回可用余额' })
     await wrapper.vm.settleWithdrawal(row(), 'reject')
     await flushPromises()
 
     expect(mockPrompt).toHaveBeenCalledWith(expect.stringContaining('驳回理由'),
       expect.stringContaining(WITHDRAWAL_ID), expect.anything())
-    expect(mockAdminApi.rejectAdminWithdrawal).toHaveBeenCalledWith(WITHDRAWAL_ID, '实名校验不通过，冻结金额退回可用余额')
+    expect(mockAdminApi.rejectAdminWithdrawal).toHaveBeenCalledWith(WITHDRAWAL_ID, '实名校验不通过，冻结金额退回可用余额', '123456')
     expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('驳回'))
     expect(mockAdminApi.listAdminWithdrawals).toHaveBeenCalledTimes(2)
     wrapper.unmount()
@@ -168,6 +242,7 @@ describe('提现队列（V2 提现裁决台）', () => {
   it('裁决 409（他人已处置/终态再动）：明说并就地刷新，不再对着旧行反复点', async () => {
     mockAdminApi.completeAdminWithdrawal.mockRejectedValueOnce(failure(409, '提现单已被他人处置'))
     const wrapper = await mountPage()
+    wrapper.vm.mfaCode = '123456'
     mockPrompt.mockResolvedValueOnce({ value: '放款说明' })
     await wrapper.vm.settleWithdrawal(row(), 'complete')
     await flushPromises()

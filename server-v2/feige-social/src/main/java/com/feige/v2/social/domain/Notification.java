@@ -41,7 +41,13 @@ import com.feige.v2.kernel.id.PublicId;
              * 「{昵称} 评论了你…」替代「同学 xxxxxxxx」；仅当操作者确被脱敏（exposedActorId
              * ≠ actorId）且本字段非空时采用，其余动作恒 null（历史口径不变）。
              */
-            String actorAlias) {
+            String actorAlias,
+            /**
+             * 客户端落地路由（PMX-P1-12，列 {@code notification.route} 由 V111 建）：站内信与微信渠道
+             * 共用的小程序页面路径。社交侧此前一律不落（前端按 targetType 猜），举报结果通知开始带
+             * "去看结论"的落点——路由是导航事实而不是治理文本，所以随写侧落库、读侧原样回给客户端。
+             */
+            String route) {
 
     public enum NotificationAction {
         COMMENT, REPLY, LIKE, COLLECT, REPOST, FOLLOW, REPORT, MENTION, DIRECT_MESSAGE, SYSTEM
@@ -116,9 +122,21 @@ import com.feige.v2.kernel.id.PublicId;
                                   NotificationAction action, NotificationTargetType targetType, PublicId targetId,
                                   PublicId contentId, long tenantId, PublicId exposedActorId, Instant createdAt,
                                   String dedupeToken, String actorAlias) {
+        return of(notificationId, eventId, recipientId, actorId, action, targetType, targetId, contentId, tenantId,
+                exposedActorId, createdAt, dedupeToken, actorAlias, null);
+    }
+
+    /**
+     * 带落地路由的工厂（PMX-P1-12）：举报结果通知把"去看结论"的页面路径随事实一起落库。
+     * 路由与幂等键无关——同一事实换路由不产生第二条通知。
+     */
+    public static Notification of(PublicId notificationId, String eventId, PublicId recipientId, PublicId actorId,
+                                  NotificationAction action, NotificationTargetType targetType, PublicId targetId,
+                                  PublicId contentId, long tenantId, PublicId exposedActorId, Instant createdAt,
+                                  String dedupeToken, String actorAlias, String route) {
         return new Notification(notificationId, eventId, scopeOf(recipientId, actorId, action, targetId, dedupeToken),
                 recipientId, actorId, action, targetType, targetId, contentId, tenantId, createdAt, null,
-                exposedActorId, false, dedupeToken, actorAlias);
+                exposedActorId, false, dedupeToken, actorAlias, route);
     }
 
     /**
@@ -132,7 +150,7 @@ import com.feige.v2.kernel.id.PublicId;
     public Notification markRead(Instant now) {
         return read ? this : new Notification(notificationId, eventId, scopedIdempotencyKey, recipientId, actorId,
                 action, targetType, targetId, contentId, tenantId, createdAt, now, exposedActorId, true, dedupeToken,
-                actorAlias);
+                actorAlias, route);
     }
 
     /** 涉及正文展示的动作：展示前必须按收件人重新过一次内容访问判定。 */

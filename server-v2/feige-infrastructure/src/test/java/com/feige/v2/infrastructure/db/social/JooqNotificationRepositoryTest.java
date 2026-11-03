@@ -37,11 +37,12 @@ class JooqNotificationRepositoryTest {
     private static final Field<String> ACTOR_ALIAS = field(name("actor_alias"), String.class);
     private static final Field<String> TARGET_TYPE = field(name("target_type"), String.class);
     private static final Field<byte[]> TARGET_ID = field(name("target_id"), byte[].class);
+    private static final Field<String> ROUTE = field(name("route"), String.class);
     private static final Field<LocalDateTime> READ_AT = field(name("read_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND, ACTOR_ID,
-            CONTENT_ID, EXPOSED_ACTOR_ID, ACTOR_ALIAS, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT};
+            CONTENT_ID, EXPOSED_ACTOR_ID, ACTOR_ALIAS, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT, ROUTE};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
@@ -82,20 +83,63 @@ class JooqNotificationRepositoryTest {
     }
 
     @Test
-    @DisplayName("findByScope 按 dedupe_key 等值查找并还原聚合（含 eventId/actor/contentId）")
+    @DisplayName("findByScope 按 dedupe_key 等值查找并还原聚合（含 eventId/actor/contentId/route）")
     void findByScopeRebuildsAggregate() {
         Notification notification = notification();
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(notification.notificationId().uuid()), TENANT,
                 UuidBytes.toBytes(notification.recipientId().uuid()), notification.scopedIdempotencyKey(),
                 "evt-0001", "LIKE", UuidBytes.toBytes(notification.actorId().uuid()), null,
                 UuidBytes.toBytes(notification.exposedActorId().uuid()), "秋天的木", "CONTENT",
-                UuidBytes.toBytes(notification.targetId().uuid()), null, UTC_T0});
+                UuidBytes.toBytes(notification.targetId().uuid()), null, UTC_T0, "/v2/pages/reports/index"});
 
         Notification restored = repository.findByScope(notification.scopedIdempotencyKey()).orElseThrow();
         assertThat(restored.eventId()).isEqualTo("evt-0001");
         assertThat(restored.read()).isFalse();
         assertThat(restored.bodyBearing()).isFalse();
         assertThat(restored.notificationId()).isEqualTo(notification.notificationId());
+        assertThat(restored.route()).as("V111 route 列随聚合回读（PMX-P1-12）")
+                .isEqualTo("/v2/pages/reports/index");
+    }
+
+    @Test
+    @DisplayName("insertIfNew 落 route 列（V111）：举报结果通知的落地页随事实一起写，不靠前端猜")
+    void insertBindsRouteColumn() {
+        PublicId recipient = PublicId.random();
+        PublicId target = PublicId.random();
+        Notification decided = Notification.of(PublicId.random(), "report:outcome:0198ab12", recipient, null,
+                Notification.NotificationAction.SYSTEM, Notification.NotificationTargetType.CONTENT, target,
+                null, TENANT, null, T0, null, null, "/v2/pages/reports/index");
+
+        assertThat(repository.insertIfNew(decided)).contains(decided);
+        // 绑定顺序 = .set() 链顺序：… TARGET_ID(11) → ROUTE(12) → READ_AT(13) → CREATED_AT(14)
+        assertThat(db.lastBindings()[12]).isEqualTo("/v2/pages/reports/index");
+        assertThat(db.last().normalised()).contains("`route`");
+    }
+
+    @Test
+    @DisplayName("route 超列宽（V111 VARCHAR(255)）按截断写而不是把整条通知写挂")
+    void overlongRouteIsTruncated() {
+        PublicId recipient = PublicId.random();
+        PublicId target = PublicId.random();
+        Notification longRoute = Notification.of(PublicId.random(), "report:outcome:0198ab13", recipient, null,
+                Notification.NotificationAction.SYSTEM, Notification.NotificationTargetType.CONTENT, target,
+                null, TENANT, null, T0, null, null, "/v2/" + "x".repeat(300));
+
+        repository.insertIfNew(longRoute);
+        assertThat((String) db.lastBindings()[12]).hasSize(JooqNotificationRepository.ROUTE_WIDTH);
+    }
+
+    @Test
+    @DisplayName("历史行 route 为 NULL：还原出的聚合没有路由，前端按类目派生（不是报错）")
+    void absentRouteRestoresAsNull() {
+        Notification notification = notification();
+        db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(notification.notificationId().uuid()), TENANT,
+                UuidBytes.toBytes(notification.recipientId().uuid()), notification.scopedIdempotencyKey(),
+                "evt-0009", "LIKE", UuidBytes.toBytes(notification.actorId().uuid()), null,
+                UuidBytes.toBytes(notification.exposedActorId().uuid()), null, "CONTENT",
+                UuidBytes.toBytes(notification.targetId().uuid()), null, UTC_T0, null});
+
+        assertThat(repository.findByScope(notification.scopedIdempotencyKey()).orElseThrow().route()).isNull();
     }
 
     @Test

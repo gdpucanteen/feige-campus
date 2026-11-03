@@ -4,6 +4,9 @@
       <template #header>
         <div class="v2-withdrawals__bar">
           <span class="v2-withdrawals__title">{{ t('admin.v2.withdrawals.title') }}</span>
+          <!-- P1-05：资金裁决强制二次因子；验证码经 X-MFA-Code 头发送，不落请求体/日志。 -->
+          <el-input v-model="mfaCode" class="v2-withdrawals__mfa" maxlength="16"
+                    :placeholder="t('admin.v2.withdrawals.mfaPlaceholder')" />
           <el-button :disabled="list.busy.value" @click="refresh">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
@@ -61,13 +64,30 @@
           <el-table-column :label="t('admin.v2.withdrawals.colFailureReason')" min-width="180">
             <template #default="{ row }">{{ asRow(row).failureReason ?? '—' }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="160" fixed="right">
+          <el-table-column :label="t('admin.v2.withdrawals.colChannel')" min-width="200">
+            <template #default="{ row }">
+              <template v-if="asRow(row).channelRef || asRow(row).channelAcceptedAt">
+                <code>{{ asRow(row).channelRef ?? '—' }}</code>
+                <div class="v2-withdrawals__channel-at">
+                  {{ t('admin.v2.withdrawals.acceptedAt', { at: formatRfc3339(asRow(row).channelAcceptedAt) || '—' }) }}
+                </div>
+              </template>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colActions')" width="230" fixed="right">
             <template #default="{ row }">
               <template v-if="canAct(asRow(row))">
                 <el-button size="small" type="primary" :disabled="submitting"
                            @click="settleWithdrawal(asRow(row), 'complete')">{{ t('admin.v2.withdrawals.actionSettle') }}</el-button>
                 <el-button size="small" type="warning" :disabled="submitting"
                            @click="settleWithdrawal(asRow(row), 'reject')">{{ t('admin.v2.withdrawals.actionReject') }}</el-button>
+              </template>
+              <template v-else-if="canConfirmChannel(asRow(row))">
+                <el-button size="small" type="success" :disabled="submitting"
+                           @click="confirmChannel(asRow(row), 'succeeded')">{{ t('admin.v2.withdrawals.actionConfirmSucceeded') }}</el-button>
+                <el-button size="small" type="danger" :disabled="submitting"
+                           @click="confirmChannel(asRow(row), 'failed')">{{ t('admin.v2.withdrawals.actionConfirmFailed') }}</el-button>
               </template>
               <span v-else class="v2-withdrawals__settled">—</span>
             </template>
@@ -90,8 +110,12 @@
  *  - GET /admin/withdrawals：state 一枚筛选全部服务端消费（useCursorList 的 server 模式），
  *    创建序倒序 keyset 游标；行上的 walletAccountId 是申请人的钱包账户（伪标识）。
  *  - POST complete / reject：body 只有 { reason }（2~512，放款与驳回都进 operation_audit，
- *    与资金侧结算审计双轨）；只有 PENDING 可动（状态闸在领域内），终态再动 409 ——
+ *    与资金侧结算审计双轨）；只有"未受理的 PENDING"可放款/驳回（状态闸在领域内），终态再动 409 ——
  *    本页对 409 明说"已被他人处置"并就地刷新，不让资金操作员对着旧行反复点。
+ *  - P0-04：真实出款渠道受理后状态为 PAYOUT_ACCEPTED（受理≠到账，冻结保持）；超时无终态转
+ *    STUCK（人工核实）。这两种状态只出现"确认到账 / 确认失败"两个动作：
+ *    succeeded = 消费冻结槽位落 SETTLED（不再外呼渠道）；failed = 唯一解冻出口（置 FAILED）。
+ *    受理后的行不再提供"驳回"——钱可能已经打出，解冻即双出。
  *  - 放款 = 解冻槽位出款给用户；驳回 = 解冻回可用余额（不出款）。动作都不可逆，
  *    弹窗里先说清资金方向再让管理员填理由。
  *  - 角色（SCHOOL_ADMIN / PLATFORM_ADMIN / FINANCE_OPERATOR）由服务端 x-roles 强制，
@@ -102,6 +126,8 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   completeAdminWithdrawal,
+  confirmAdminWithdrawalPayoutFailed,
+  confirmAdminWithdrawalPayoutSucceeded,
   listAdminWithdrawals,
   rejectAdminWithdrawal,
 } from '../../api/admin'
@@ -123,15 +149,20 @@ type WithdrawalRow = Schemas['AdminWithdrawalRecord']
 
 const { t } = useI18n()
 
-/** 终态行不可再动：只有待处理（PENDING）可以裁决。 */
+/** 终态行不可再动：只有待处理（PENDING，未受理）可以放款/驳回。 */
 function canAct(row: WithdrawalRow): boolean {
   return row.state === 'PENDING'
 }
 
+/** P0-04：渠道已受理（或受理后转人工）只允许"确认到账/确认失败"，不再外呼渠道。 */
+function canConfirmChannel(row: WithdrawalRow): boolean {
+  return row.state === 'PAYOUT_ACCEPTED' || row.state === 'STUCK'
+}
+
 function stateTag(state: AdminWithdrawalState): TagType {
-  if (state === 'PENDING') return 'warning'
+  if (state === 'PENDING' || state === 'PAYOUT_ACCEPTED') return 'warning'
   if (state === 'SETTLED') return 'success'
-  return 'info' // FAILED（已驳回）与 REVERSED（已红冲）都是终态事实，不给 danger 制造"出错了"的误读
+  return 'info' // STUCK（人工核实）/FAILED（已驳回）/REVERSED 都是事实态，不给 danger 制造"出错了"的误读
 }
 
 // ---------------------------------------------------------------- 队列（服务端筛选 + 游标）
@@ -169,6 +200,17 @@ onMounted(() => {
 type WithdrawalAction = 'complete' | 'reject'
 
 const submitting = ref(false)
+/** P1-05：提现放款/驳回强制 MFA；页面级输入一次，所有裁决动作共用。 */
+const mfaCode = ref('')
+
+function requireMfa(): string | null {
+  const otp = mfaCode.value.trim()
+  if (otp === '') {
+    ElMessage.warning(t('admin.v2.withdrawals.mfaRequired'))
+    return null
+  }
+  return otp
+}
 
 async function settleWithdrawal(row: WithdrawalRow, action: WithdrawalAction): Promise<void> {
   if (submitting.value) return
@@ -201,11 +243,80 @@ async function settleWithdrawal(row: WithdrawalRow, action: WithdrawalAction): P
     ElMessage.warning(t('admin.v2.withdrawals.reasonLengthWarn'))
     return
   }
+  const otp = requireMfa()
+  if (otp === null) return
   submitting.value = true
   try {
     const view = action === 'complete'
-      ? await completeAdminWithdrawal(row.withdrawalId, reason)
-      : await rejectAdminWithdrawal(row.withdrawalId, reason)
+      ? await completeAdminWithdrawal(row.withdrawalId, reason, otp)
+      : await rejectAdminWithdrawal(row.withdrawalId, reason, otp)
+    ElMessage.success(t('admin.v2.withdrawals.submitSuccess', {
+      action: label,
+      state: withdrawalStateText(view.state),
+    }))
+    await list.reload()
+  } catch (cause) {
+    if (cause instanceof V2ApiError && cause.httpStatus === 409) {
+      ElMessage.error(t('admin.v2.withdrawals.alreadyHandled'))
+      await list.reload()
+      return
+    }
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    submitting.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 渠道受理后的人工确认（P0-04）
+
+type ChannelOutcome = 'succeeded' | 'failed'
+
+/**
+ * 已受理待对账（PAYOUT_ACCEPTED/STUCK）的收敛出口：
+ *  - succeeded：渠道/人工核实确认到账 → SETTLED（消费冻结槽位，不再外呼渠道）；
+ *  - failed：渠道回执确认失败 → FAILED 并解冻回可用余额（唯一解冻出口）。
+ * 两个动作都必须带核实依据；受理后的行不再出现"驳回"按钮（钱可能已打出）。
+ */
+async function confirmChannel(row: WithdrawalRow, outcome: ChannelOutcome): Promise<void> {
+  if (submitting.value) return
+  if (!canConfirmChannel(row)) {
+    ElMessage.warning(t('admin.v2.withdrawals.acceptedOnly'))
+    return
+  }
+  const label = t(outcome === 'succeeded'
+    ? 'admin.v2.withdrawals.actionConfirmSucceeded'
+    : 'admin.v2.withdrawals.actionConfirmFailed')
+  let reason: string
+  try {
+    const answer = await ElMessageBox.prompt(
+      outcome === 'succeeded'
+        ? t('admin.v2.withdrawals.promptConfirmSucceeded')
+        : t('admin.v2.withdrawals.promptConfirmFailed'),
+      t('admin.v2.withdrawals.promptTitle', { action: label, id: row.withdrawalId }),
+      {
+        type: 'warning',
+        confirmButtonText: t('admin.v2.withdrawals.confirmAction', { action: label }),
+        cancelButtonText: t('admin.v2.common.cancel'),
+        inputPlaceholder: t('admin.v2.withdrawals.reasonPlaceholder'),
+        inputPattern: /^[\s\S]{2,512}$/,
+        inputErrorMessage: t('admin.v2.withdrawals.reasonLengthError'),
+      },
+    )
+    reason = (answer.value ?? '').trim()
+  } catch {
+    return // 用户取消
+  }
+  if (reason.length < 2 || reason.length > 512) {
+    ElMessage.warning(t('admin.v2.withdrawals.reasonLengthWarn'))
+    return
+  }
+  const otp = requireMfa()
+  if (otp === null) return
+  submitting.value = true
+  try {
+    const view = outcome === 'succeeded'
+      ? await confirmAdminWithdrawalPayoutSucceeded(row.withdrawalId, reason, otp)
+      : await confirmAdminWithdrawalPayoutFailed(row.withdrawalId, reason, otp)
     ElMessage.success(t('admin.v2.withdrawals.submitSuccess', {
       action: label,
       state: withdrawalStateText(view.state),
@@ -228,9 +339,12 @@ defineExpose({
   stateFilter,
   refresh,
   submitting,
+  mfaCode,
   canAct,
+  canConfirmChannel,
   stateTag,
   settleWithdrawal,
+  confirmChannel,
   describeLoadFailure,
 })
 </script>
@@ -262,6 +376,10 @@ defineExpose({
 .v2-withdrawals__select {
   width: 160px;
 }
+.v2-withdrawals__mfa {
+  width: 240px;
+  margin-left: auto;
+}
 .v2-withdrawals__phase {
   padding: 48px 0;
   text-align: center;
@@ -277,5 +395,9 @@ defineExpose({
 }
 .v2-withdrawals__settled {
   color: #c0c4cc;
+}
+.v2-withdrawals__channel-at {
+  color: #909399;
+  font-size: 12px;
 }
 </style>

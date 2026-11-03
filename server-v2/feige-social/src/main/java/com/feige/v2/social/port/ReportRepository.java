@@ -22,6 +22,13 @@ public interface ReportRepository {
 
     Optional<Report> findById(PublicId reportId);
 
+    /**
+     * 按 ID 批量回读（PMX-P1-12）：通知列表一页里出现的举报行一次查完，渲染循环内不得逐条问。
+     * 租户是硬谓词——结论只在举报自己的学校里可读，跨校 ID 一律不出现在结果里。
+     * 入参规模由上游分页上限（通知页 ≤100）钳制。
+     */
+    List<Report> findByIds(long tenantId, java.util.Collection<PublicId> reportIds);
+
     void update(Report report);
 
     long distinctReporters(PublicId targetId, ReactionTargetType targetType);

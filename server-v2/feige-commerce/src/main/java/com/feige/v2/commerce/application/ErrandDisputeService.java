@@ -83,7 +83,12 @@ final class ErrandDisputeService extends ErrandServiceSupport {
             ErrandOrder disputed = order.openDispute(command.category(), command.description(), publisher,
                     order.orderState(), order.version());
             commit(order, disputed, ACTION_DISPUTE_OPEN, publisher, command.traceId());
-            disputes.insert(disputed.dispute(), order.orderId(), order.tenantId(), "AWAITING_CONFIRMATION");
+            // 争议事实写不进去就等于这次开单没有发生过：订单态已经推进，必须由本次事务一起失败，
+            // 否则留下"订单在异议中、争议行却是上一轮的 RESOLVED"的分叉（uk_errand_dispute_order_kind
+            // 让同一单同一类只有一行，insert 返回 false 即撞在这一行上）。
+            Invariant.check(disputes.insert(disputed.dispute(), order.orderId(), order.tenantId(),
+                            "AWAITING_CONFIRMATION"),
+                    ErrorCode.CONFLICT, "该订单的异议事实已存在，不能重复开单");
             publish(EventKind.ERRAND_DISPUTE_OPENED, disputed, command.traceId(),
                     new DisputePayload(order.orderId(), actor.actorId(), command.category(), false));
             notify(order.riderId(), disputed, "errand.dispute.opened");
@@ -100,7 +105,8 @@ final class ErrandDisputeService extends ErrandServiceSupport {
             ErrandOrder disputed = order.openPostCompletionDispute(command.category(), command.description(),
                     publisher, order.orderState(), order.version());
             commit(order, disputed, ACTION_DISPUTE_OPEN, publisher, command.traceId());
-            disputes.insert(disputed.dispute(), order.orderId(), order.tenantId(), "POST_SALE");
+            Invariant.check(disputes.insert(disputed.dispute(), order.orderId(), order.tenantId(), "POST_SALE"),
+                    ErrorCode.CONFLICT, "该订单的售后争议事实已存在，不能重复开单");
             publish(EventKind.ERRAND_DISPUTE_OPENED, disputed, command.traceId(),
                     new DisputePayload(order.orderId(), actor.actorId(), command.category(), true));
             return disputed;
@@ -154,12 +160,15 @@ final class ErrandDisputeService extends ErrandServiceSupport {
 
 
     /**
-     * 裁决/售后"支持用户"时的退款工单号：只有订单当前确实可退才登记，否则返回 null
-     * （{@link #submitRemainingRefund} 会跳过）。未付款/已退清的订单没有退款要派生，
-     * 聚合侧"支持用户必须带工单"的约束只在可退时成立。
+     * 裁决/售后"支持用户"时的退款工单号：只有订单当前确实可退<b>且没有在途工单</b>才登记新号，
+     * 否则返回 null（{@link #submitRemainingRefund} 会跳过）。可退判定含 {@code REFUND_REQUESTED}，
+     * 所以"在途"也算可退——此刻 mint 新号会把 {@code pendingRefundTicket} 换掉，同一笔担保资金
+     * 就有了两个出账身份（聚合侧同一口径的守卫在 {@code ErrandOrder#refundCommand}）。
+     * 未付款/已退清的订单没有退款要派生，聚合侧"支持用户必须带工单"的约束只在可退时成立。
      */
     private PublicId refundTicketFor(boolean upholdUser, ErrandOrder order) {
-        return upholdUser && order.paymentState().refundable() ? identifiers.nextPublicId() : null;
+        return upholdUser && order.paymentState().refundable() && order.pendingRefundTicket() == null
+                ? identifiers.nextPublicId() : null;
     }
 
 

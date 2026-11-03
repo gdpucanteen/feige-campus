@@ -51,6 +51,9 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  */
 public final class ContentApplicationService {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(ContentApplicationService.class);
+
     private final ContentRepository contents;
     private final AuthorQueryPort authors;
     private final MediaAccessPort media;
@@ -765,6 +768,7 @@ public final class ContentApplicationService {
             content.softDelete(time, ctx.actorId());
             contents.update(content, expectedLock);
             releaseMedia(content.tenantId(), content.authorId(), content.mediaRefs());
+            retireMediaAfterDeletion(content);
             idempotency.complete(scope, content.id().value());
             invalidate(content);
             notifications.evict(content.id(), currentPolicy(content.tenantId()).policyVersion());
@@ -1278,6 +1282,29 @@ public final class ContentApplicationService {
     private void releaseMedia(long tenantId, PublicId actorId, List<MediaRef> refs) {
         if (!refs.isEmpty()) {
             media.release(tenantId, actorId, refs);
+        }
+    }
+
+    /**
+     * 删帖级联退休（D5：进入回收期，不是销毁）。空媒体表不触碰端口——文字帖不该因为
+     * 这个环境没接媒体上下文就删不掉。
+     *
+     * <p><b>尽力而为</b>：退休失败只留 WARN，不让它把已成立的删除整体带回。判据是"这张图的
+     * 字节什么时候开始计时回收"，而用户的删除事实已经落库；把它和媒体侧的引用清点绑在
+     * 一起，等于让内容可用性依赖一张二手图/证据表的扫描。留在原位的媒体此后没有任何自动出口
+     * （媒体上下文目前没有面向用户的删除入口，见台账 P1-13 未闭部分），只能由后续卡收口。
+     * 照 {@code MediaApplicationService} 里 EXIF 剥离旧对象删除失败"留待回收"的同一先例。
+     */
+    private void retireMediaAfterDeletion(Content content) {
+        List<MediaRef> refs = content.mediaRefs();
+        if (refs.isEmpty()) {
+            return;
+        }
+        try {
+            media.retireAfterContentDeletion(content.tenantId(), content.id(), refs);
+        } catch (RuntimeException ex) {
+            LOG.warn("删帖后媒体退休未执行（媒体仍在原位）: contentId={} tenantId={} refs={}",
+                    content.id(), content.tenantId(), refs.size(), ex);
         }
     }
 

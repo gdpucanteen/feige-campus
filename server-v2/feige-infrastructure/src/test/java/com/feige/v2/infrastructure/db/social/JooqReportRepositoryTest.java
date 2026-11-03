@@ -184,4 +184,34 @@ class JooqReportRepositoryTest {
                 .as("V128：裁决理由必须能回读（举报结果页据此展示）")
                 .isEqualTo("核实构成违规");
     }
+
+    @Test
+    @DisplayName("findByIds：整页 ID 一次 IN 查询，租户在 WHERE 里（跨校结论读不出来）")
+    void findByIdsIsSingleTenantScopedQuery() {
+        Report first = report().decide(PublicId.random(), Report.Status.UPHELD, "成立", T0.plusSeconds(1));
+        Report second = report().decide(PublicId.random(), Report.Status.REJECTED, "驳回", T0.plusSeconds(2));
+        db.enqueueRows(ROW, rowOf(first, Report.Status.UPHELD, T0.plusSeconds(1)),
+                rowOf(second, Report.Status.REJECTED, T0.plusSeconds(2)));
+
+        java.util.List<Report> found = repository.findByIds(TENANT,
+                java.util.List.of(first.reportId(), second.reportId()));
+
+        assertThat(found).extracting(Report::reportId)
+                .containsExactlyInAnyOrder(first.reportId(), second.reportId());
+        String sql = db.last().normalised();
+        assertThat(db.statementCount()).as("批量入口不许退化成逐条 findById").isEqualTo(1);
+        assertThat(sql).contains("`tenant_id` = ?");
+        assertThat(java.util.Arrays.stream(db.lastBindings()).filter(value -> java.util.Objects.equals(value, TENANT)))
+                .as("租户谓词真的绑上了").hasSize(1);
+        assertThat(sql).contains("`id` in (?, ?)");
+    }
+
+    @Test
+    @DisplayName("findByIds：空集合不发 SQL（渲染一页里没有举报通知时不该多打一次库）")
+    void findByIdsOnEmptySetDoesNotQuery() {
+        assertThat(repository.findByIds(TENANT, java.util.List.of())).isEmpty();
+        assertThat(db.statementCount()).isZero();
+        assertThat(repository.findByIds(TENANT, java.util.Arrays.asList(new PublicId[] {null}))).isEmpty();
+        assertThat(db.statementCount()).as("全 null 的 ID 清单同样不该发 SQL").isZero();
+    }
 }

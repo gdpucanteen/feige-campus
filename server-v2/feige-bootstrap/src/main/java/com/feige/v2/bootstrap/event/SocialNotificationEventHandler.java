@@ -113,10 +113,15 @@ public final class SocialNotificationEventHandler {
         };
     }
 
-    /** 跳转路由：评论/回复/举报结果 → 内容详情页带 targetId；其余不提供路由（前端按 targetType 推导）。 */
+    /**
+     * 跳转路由：评论/回复/举报结果 → 内容详情页带 targetId；其余不提供路由（前端按 targetType 推导）。
+     * 路径必须是 V2 真实注册页（NT-06）：route 会被微信订阅消息/服务号当作落地页 page 参数，
+     * 站内信面板对 {@code /v2/} 前缀直接信任、对旧 {@code /pages/} 形状才做兜底映射——
+     * 这里发出 V1 路径等于让订阅消息点击进无效页。
+     */
     private static String routeOf(String action, PublicId targetId) {
         if (WECHAT_ACTIONS.contains(action)) {
-            return "/pages/content-detail/index?id=" + targetId.value();
+            return "/v2/pages/content-detail/index?id=" + targetId.value();
         }
         return null;
     }

@@ -182,6 +182,39 @@ class JooqMediaObjectRepositoryTest {
     }
 
     @Test
+    @DisplayName("hasLiveReferences：九个引用面逐一 EXISTS，漏一面就会让删帖误杀仍在用的图")
+    void referenceSurfacesAreAllChecked() {
+        PublicId deletedContent = PublicId.random();
+        db.enqueueRows(new Field<?>[] {field(name("one"), Integer.class)}, new Object[] {1});
+
+        assertThat(repository.hasLiveReferences(mediaId, deletedContent)).isTrue();
+
+        String sql = db.lastSql();
+        assertThat(sql).contains("`content_media`", "`comment_media`", "`direct_message`",
+                        "`secondhand_listing`", "`errand_rider_document`", "`errand_evidence`",
+                        "`errand_handoff`", "`course_material`", "`platform_contact_config`")
+                .as("媒体 ID 是 UUIDv7，任何一面漏查都可能把别人仍在用的字节置入回收期");
+        // 二手图存 CSV（V18:41 不为此建关联表）：按元素匹配，不用 LIKE（LIKE 会串门匹配子串）
+        assertThat(sql).containsIgnoringCase("find_in_set");
+        assertThat(db.lastBindings()).contains(mediaId.value());
+        assertThat(sql).contains("`content_media`.`content_id` <> ?");
+        assertThat(db.lastBindings()).contains(
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(deletedContent.uuid()));
+
+        db.enqueueRows(ROW);
+        assertThat(repository.hasLiveReferences(mediaId, deletedContent))
+                .as("九个面全空才允许退休")
+                .isFalse();
+
+        db.enqueueRows(new Field<?>[] {field(name("one"), Integer.class)}, new Object[] {1});
+        assertThat(repository.hasLiveReferences(mediaId, null)).isTrue();
+        assertThat(db.lastBindings())
+                .as("没有触发删除的内容时不写排除谓词")
+                .doesNotContain(com.feige.v2.infrastructure.db.UuidBytes.toBytes(deletedContent.uuid()));
+        assertThat(db.wherePart()).doesNotContain("<>");
+    }
+
+    @Test
     @DisplayName("findReclaimable/findOrphaned：扫描谓词与回收/孤儿语义一致")
     void reclaimAndOrphanScans() {
         db.enqueueRows(ROW);

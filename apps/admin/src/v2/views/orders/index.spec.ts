@@ -73,9 +73,10 @@ async function mountPage() {
 }
 
 /** 打开一个强动作弹窗并填好合法字段（各用例只改自己关心的那一项）。 */
-function openAndFill(wrapper: Awaited<ReturnType<typeof mountPage>>, action: OrderAction, overrides: { approvalId?: string; reason?: string; amountMinor?: string } = {}): void {
+function openAndFill(wrapper: Awaited<ReturnType<typeof mountPage>>, action: OrderAction, overrides: { approvalId?: string; reason?: string; amountMinor?: string; otpCode?: string } = {}): void {
   wrapper.vm.openAction(wrapper.vm.list.rows.value[0], action)
   wrapper.vm.approvalId = overrides.approvalId ?? APPROVAL
+  wrapper.vm.otpCode = overrides.otpCode ?? '123456'
   wrapper.vm.reason = overrides.reason ?? '仲裁成立，按工单编号 2026-0918 处置'
   if (overrides.amountMinor !== undefined) wrapper.vm.amountMinor = overrides.amountMinor
 }
@@ -186,7 +187,16 @@ describe('订单管理页（V2）', () => {
       approvalId: APPROVAL,
       amountMinor: 1200,
       currency: 'CNY',
-    })
+    }, '123456')
+    wrapper.unmount()
+  })
+
+  it('P1-05：未填 MFA 验证码时本地拦截，不发订单强操作', async () => {
+    const wrapper = await mountPage()
+    openAndFill(wrapper, 'FORCE_REFUND', { amountMinor: '1200', otpCode: '   ' })
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.actOnOrder).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -316,7 +326,7 @@ describe('订单管理页（V2）', () => {
       ruling: 'REFUND_PARTIAL',
       amountMinor: 800,
       currency: 'CNY',
-    })
+    }, '123456')
     wrapper.unmount()
   })
 

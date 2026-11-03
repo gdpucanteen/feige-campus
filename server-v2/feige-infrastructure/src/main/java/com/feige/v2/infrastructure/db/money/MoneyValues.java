@@ -72,6 +72,16 @@ final class MoneyValues {
         return DuplicateKeys.detail(failure);
     }
 
+    /** 唯一键冲突的分类只认数据库点名的裸键名（不许用被截断的文案猜），见 {@link DuplicateKeys#conflictsOn}。 */
+    static boolean conflictsOn(Throwable failure, String indexName) {
+        return DuplicateKeys.conflictsOn(failure, indexName);
+    }
+
+    /** 给人看的"撞了哪把键"：优先数据库点名的表限定键名，点不到才退回被截断的文案。 */
+    static String conflictKey(Throwable failure) {
+        return DuplicateKeys.conflictKey(failure);
+    }
+
     /**
      * 游标负载编码：本页最后一条的排序键（如 {@code entryId} 或 {@code out_trade_no}）。
      * 由 {@link CursorCodec} 签名，客户端只能原样回传。

@@ -217,6 +217,19 @@ public class ReconciliationApplicationService {
     }
 
     /**
+     * 红冲候选（P0-05）：工单差异主体在本校账本里真实落过的业务事件。
+     * 管理端只能从这些事件里选，不允许自由输入；与 {@link #reverseAsCompensation} 的
+     * 事件归属校验同源（sourceId == case.subjectId）。
+     */
+    public List<LedgerEntry> originalEventsOfCase(long tenantId, PublicId caseId) {
+        CompensationCase found = requireCaseInTenant(tenantId, caseId);
+        if (!found.isOpen()) {
+            throw ErrorCode.CONFLICT.of("工单 " + caseId + " 状态 " + found.state() + " 已终态，不能红冲");
+        }
+        return ledger.entriesBySource(tenantId, found.subjectId());
+    }
+
+    /**
      * 工单裁决：只改工单状态并留审计。
      *
      * <p>"通过"不等于改账：需要修正资金时必须另外调用 {@link #reverseAsCompensation}，
@@ -247,6 +260,14 @@ public class ReconciliationApplicationService {
     /**
      * 人工修正的唯一资金出口：对已落账的业务事实追加红冲分录。
      *
+     * <p>P0-05 三道守卫缺一不可：
+     * <ol>
+     *   <li><b>租户一致</b>：原分录的 tenantId 必须等于工单 tenantId——否则 A 校工单可以冲 B 校账；</li>
+     *   <li><b>事件归属</b>：原分录的每一腿 sourceId 必须等于工单差异主体 subjectId——拿到任意
+     *       businessEventId 也不能借一张无关工单红冲；</li>
+     *   <li><b>一次消费</b>：红冲成功即在同一事务里认领并关闭工单；终态工单不能再次作为修正依据。</li>
+     * </ol>
+     *
      * @param requiredCaseId 必须是一张处于 OPEN/IN_REVIEW 的工单，保证每次红冲都有裁决依据
      */
     public LedgerApplicationService.PostResult reverseAsCompensation(String originalBusinessEventId,
@@ -270,11 +291,38 @@ public class ReconciliationApplicationService {
         if (!caseToUse.isOpen()) {
             throw ErrorCode.CONFLICT.of("工单 " + requiredCaseId + " 状态 " + caseToUse.state() + " 不可执行资金修正");
         }
+        if (reason == null || reason.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("人工红冲必须写明原因");
+        }
+        LedgerPosting original = ledger.postingOf(originalBusinessEventId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND
+                        .of("待红冲的业务事实在账本中不存在: " + originalBusinessEventId));
+        // 1）租户隔离：原分录必须与工单同租户（P0-05 的跨校红冲缺口）。
+        if (original.tenantId() != caseToUse.tenantId()) {
+            throw ErrorCode.TENANT_MISMATCH.of("原资金事件不属于工单所在租户，拒绝跨校红冲");
+        }
+        // 2）事件归属：每一腿的来源事实必须就是工单差异主体（外部拿到别的 businessEventId 也无效）。
+        boolean belongsToSubject = !original.entries().isEmpty()
+                && original.entries().stream().allMatch(entry -> caseToUse.subjectId().equals(entry.sourceId()));
+        if (!belongsToSubject) {
+            throw ErrorCode.CONFLICT.of("原资金事件不属于工单 " + requiredCaseId + " 的差异主体 "
+                    + caseToUse.subjectType() + ":" + caseToUse.subjectId() + "，拒绝红冲");
+        }
         LedgerApplicationService.PostResult reversed = ledger.reverse(originalBusinessEventId,
                 reversalBusinessEventId, operatorId);
+        // 3）一次消费：认领 + 结单在同一事务；OPEN 先落 IN_REVIEW（轨迹里始终有经办人）。
+        Instant now = time.now();
+        CompensationCase claimed = caseToUse.claimForAdjudication(operatorId, now);
+        if (!claimed.equals(caseToUse)) {
+            claimed = cases.save(claimed, caseToUse.expectedVersion());
+        }
+        CompensationCase resolved = claimed.resolve(
+                "已按工单红冲: original=" + originalBusinessEventId + " reversal=" + reversalBusinessEventId
+                        + " reason=" + reason, operatorId, now);
+        cases.save(resolved, claimed.expectedVersion());
         audit("COMPENSATION_REVERSAL_POSTED", caseToUse.tenantId(), RESOURCE_COMPENSATION_CASE, requiredCaseId, "OK",
                 reason + " original=" + originalBusinessEventId + " reversal=" + reversalBusinessEventId,
-                caseToUse.traceId(), time.now());
+                caseToUse.traceId(), now);
         return reversed;
     }
 

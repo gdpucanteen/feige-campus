@@ -22,8 +22,8 @@ export interface MenuLeaf {
   readonly icon: string
   /** `admin.menu.*` 键；布局渲染用 t(i18nKey)，键缺译时回退 title */
   readonly i18nKey?: string
-  /** V72：进入该页所需权限键；undefined = 不受 RBAC 管（如纯自助页） */
-  readonly permission?: string
+  /** V72：进入该页所需权限键（数组 = 任一命中即可）；undefined = 不受 RBAC 管（如纯自助页） */
+  readonly permission?: string | readonly string[]
 }
 
 export interface MenuGroup {
@@ -127,7 +127,10 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     icon: 'Iphone',
     children: [
       { path: '/v2/editor-v3', title: '页面装修编辑器', icon: 'MagicStick', i18nKey: 'admin.menu.editor', permission: 'miniapp.editor' },
-      { path: '/v2/pages', title: '页面发布', icon: 'Upload', i18nKey: 'admin.menu.pages', permission: 'miniapp.pages' },
+      // P1-06：发布动作（POST /admin/pages）与列表详情/revisions 同属 miniapp.editor（拦截器
+      // /pages/** 规则）；菜单若挂 miniapp.pages 会出现"菜单可见但发布 403"。miniapp.pages 降为
+      // 只读列表的 alt key（GET /admin/pages 任一键可读），不再代表可发布。
+      { path: '/v2/pages', title: '页面发布', icon: 'Upload', i18nKey: 'admin.menu.pages', permission: 'miniapp.editor' },
       // V107 底部导航管控：全局底栏（items≤5 + 全局样式）；菜单挂在小程序运营组
       { path: '/v2/nav-config', title: '底部导航', icon: 'Operation', i18nKey: 'admin.menu.navConfig', permission: 'miniapp.nav' },
       { path: '/v2/announcements', title: '公告管理', icon: 'Notification', i18nKey: 'admin.menu.announcements', permission: 'miniapp.announcements' },
@@ -153,7 +156,9 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_growth',
     icon: 'Coin',
     children: [
-      { path: '/v2/rewards', title: '积分商城', icon: 'Present', i18nKey: 'admin.menu.rewards', permission: 'growth.rewards' },
+      // P1-08：目录（growth.rewards）与核销（growth.redemptions）为两把独立键；菜单任一命中即可进入，
+      // tab 级显隐在页面内按各自键控制（与服务端 rewards/redemptions/fulfillments 规则同源）。
+      { path: '/v2/rewards', title: '积分商城', icon: 'Present', i18nKey: 'admin.menu.rewards', permission: ['growth.rewards', 'growth.redemptions'] },
     ],
   },
   {
@@ -179,7 +184,9 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
       { path: '/v2/monitoring/errors', title: '客户端错误', icon: 'Warning', i18nKey: 'admin.menu.clientErrors', permission: 'monitor.audit' },
       { path: '/v2/security/login-logs', title: '登录日志', icon: 'Tickets', i18nKey: 'admin.menu.loginLogs', permission: 'security.login-logs' },
       // 安全策略写的是平台级 GLOBAL 配置：服务端只授予平台管理员，菜单不能挂在 monitor.audit 上。
-      { path: '/v2/security/policy', title: '安全策略', icon: 'Key', i18nKey: 'admin.menu.securityPolicy', permission: 'security.policy' },
+      // P1-07：安全策略页含两段独立权限（策略 / IP 白名单）。菜单按"任一命中"进入，
+      // 段级显隐在页面内按各自键控制——只授 ip-whitelist 的角色也能从菜单进入且看不到策略表单。
+      { path: '/v2/security/policy', title: '安全策略', icon: 'Key', i18nKey: 'admin.menu.securityPolicy', permission: ['security.policy', 'security.ip-whitelist'] },
       // 账号安全是自助能力（本人会话/改密/密保登记），不挂权限键——
       // 被限制的账号恰恰是最需要"自己改密、登记密保找回"的人群。
       { path: '/v2/security', title: '账号安全', icon: 'Lock', i18nKey: 'admin.menu.security' },
@@ -203,6 +210,9 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
       { path: '/v2/notification-channels', title: '消息推送配置', icon: 'Bell', i18nKey: 'admin.menu.notificationChannels', permission: 'miniapp.notifications' },
       // V126 运营推送：与消息推送配置同一权限域 miniapp.notifications。
       { path: '/v2/push', title: '消息推送', icon: 'Promotion', permission: 'miniapp.notifications' },
+      // 平台通知收件箱：读的是管理员本人账号的 notification_fact（安全告警/审批结论/回执）；
+      // 与上面两条同键，这个键在这里只是显示闸门，真正的边界是服务端"收件人只能是自己"。
+      { path: '/v2/notifications', title: '通知收件箱', icon: 'ChatDotRound', permission: 'miniapp.notifications' },
       // 会话/登录是独立的顶层全屏路由（/v2/session，不在后台壳内），因此不进分组菜单；
       // 已登录的管理员从右上角头像菜单进入该页做身份查看与退出。
     ],

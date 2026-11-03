@@ -1,7 +1,8 @@
 package com.feige.v2.infrastructure.db.platform;
 
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
-import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictsOn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
@@ -123,11 +124,14 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            if (duplicateKeyDetail(ex).contains(UK_NOTIFICATION_DEDUPE)) {
+            // 判定只看数据库点名的那把键。detail() 有 300 字符窗口，而 jOOQ 的消息以整段 SQL 开头，
+            // 尾部 for key 'notification.uk_notification_dedupe' 会被切掉——只靠 contains() 会把
+            // 去重键冲突误判成主键冲突并抛 CONFLICT（真库上现读过一次，见 HANDOFF §96.4）。
+            if (conflictsOn(ex, UK_NOTIFICATION_DEDUPE)) {
                 // 同一收件人同一去重键已落一条事实：重复投递的幂等命中
                 return false;
             }
-            throw ErrorCode.CONFLICT.of("通知事实 id 冲突: " + duplicateKeyDetail(ex));
+            throw ErrorCode.CONFLICT.of("通知事实 id 冲突: " + conflictKey(ex));
         }
         return true;
     }

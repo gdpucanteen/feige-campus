@@ -73,6 +73,53 @@
         </view>
       </view>
 
+      <!-- 邀请排行榜（V140）：窗口切换 + 本校前 20 名 + 我的名次。
+           独立加载：拉取失败只影响这张卡，成绩/阶梯照常展示，并给重试。 -->
+      <view class="v2-invite__card">
+        <view class="v2-invite__card-head">
+          <text class="v2-invite__card-title">{{ t('mini.invite.boardTitle') }}</text>
+          <text
+            v-if="boardPhase === 'error'"
+            class="v2-invite__board-retry feige-press"
+            @tap="loadBoard"
+          >{{ t('mini.common.retry') }}</text>
+        </view>
+        <view class="v2-invite__board-tabs">
+          <view
+            v-for="option in BOARD_WINDOWS"
+            :key="option"
+            class="v2-invite__board-tab"
+            :class="{ 'v2-invite__board-tab--on': option === boardWindow }"
+            @tap="switchBoardWindow(option)"
+          >{{ t(`mini.invite.boardWindow.${option}`) }}</view>
+        </view>
+        <text v-if="boardPhase === 'loading'" class="v2-invite__board-hint">{{ t('mini.common.loading') }}</text>
+        <text v-else-if="boardPhase === 'error'" class="v2-invite__board-hint">
+          {{ t('mini.invite.boardLoadFailed') }}
+        </text>
+        <template v-else-if="board">
+          <view
+            v-for="(row, index) in board.rows"
+            :key="`${row.rank}:${index}`"
+            class="v2-invite__board-row"
+          >
+            <text class="v2-invite__board-rank" :class="{ 'v2-invite__board-rank--top': row.rank <= 3 }">
+              {{ row.rank }}
+            </text>
+            <text class="v2-invite__board-name">
+              {{ row.nicknameMasked || t('mini.invite.inviteeNameFallback') }}
+            </text>
+            <text class="v2-invite__board-count">{{ t('mini.invite.boardCount', { count: row.invitedCount }) }}</text>
+          </view>
+          <text v-if="board.rows.length === 0" class="v2-invite__board-hint">{{ t('mini.invite.boardEmpty') }}</text>
+          <text class="v2-invite__board-mine">
+            {{ board.myRank > 0
+              ? t('mini.invite.boardMyRank', { rank: board.myRank, count: board.myInvitedCount })
+              : t('mini.invite.boardMyNone') }}
+          </text>
+        </template>
+      </view>
+
       <!-- 被邀请人任务进度（V137）：每位被邀请人一行，tasks 与 /tasks/today 同口径。
            独立加载：拉取失败不拖垮整页（成绩/阶梯照常展示），给出重试。 -->
       <view v-if="invitedCount > 0" class="v2-invite__card">
@@ -166,7 +213,7 @@
 
 <script setup lang="ts">
 /**
- * V2 邀请同学页（V133 建码/兑换 + V136 阶梯 + V137 被邀请人进度与海报）。
+ * V2 邀请同学页（V133 建码/兑换 + V136 阶梯 + V137 被邀请人进度与海报 + V140 排行榜）。
  *
  * <p>V137 新增两块：
  * <ul>
@@ -184,11 +231,14 @@ import Taro, { useShareAppMessage } from '@tarojs/taro'
 import { useMiniI18n } from '../../i18n'
 import {
   ensureMyInviteCode,
+  getInviteLeaderboard,
   getMyInvite,
   getMyInviteeProgress,
   redeemInviteCode,
   type InviteCode,
   type InviteeProgressView,
+  type InviteLeaderboard,
+  type InviteLeaderboardWindow,
   type InviteSummary,
   type InviteTierProgress,
 } from '../../services/api/growth'
@@ -261,6 +311,35 @@ function inviteeTodoText(row: InviteeProgressView): string {
   return t('mini.invite.inviteeTodo', { names: missing.join(t('mini.invite.taskJoin')) })
 }
 
+// ------------------------------------------------------------------ 邀请排行榜（V140）
+
+/** 窗口词表与契约 InviteLeaderboardWindow 逐字同序；顺序即 tab 顺序（近→远→总）。 */
+const BOARD_WINDOWS = ['WEEK', 'MONTH', 'ALL'] as const
+
+const board = ref<InviteLeaderboard | null>(null)
+const boardWindow = ref<InviteLeaderboardWindow>('WEEK')
+const boardPhase = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
+
+async function loadBoard(): Promise<void> {
+  boardPhase.value = 'loading'
+  try {
+    board.value = await getInviteLeaderboard(boardWindow.value)
+    boardPhase.value = 'ready'
+  } catch {
+    boardPhase.value = 'error'
+  }
+}
+
+/**
+ * 切窗口：同名窗口不重发（tab 连点不该打两次接口），加载中直接忽略——
+ * 两条响应交错时后到的那条会盖掉前一条，界面就会出现"选中周榜、画的是总榜"。
+ */
+async function switchBoardWindow(next: InviteLeaderboardWindow): Promise<void> {
+  if (next === boardWindow.value || boardPhase.value === 'loading') return
+  boardWindow.value = next
+  await loadBoard()
+}
+
 // ------------------------------------------------------------------ 邀请海报（V137）
 
 const posterOpen = ref(false)
@@ -281,6 +360,7 @@ async function load(): Promise<void> {
     code.value = summary.value.code ?? null
     phase.value = 'success'
     void loadInvitees()
+    void loadBoard()
   } catch {
     phase.value = 'error'
   }
@@ -490,6 +570,7 @@ defineExpose({
   phase, summary, code, redeemInput, redeemHint, busy, tiers, invitedCount, allTiersAchieved,
   tierLeft, tierWidth, load, refreshCode, copyCode, redeem,
   invitees, inviteesPhase, loadInvitees, inviteeTodoText, inviteeTaskName,
+  BOARD_WINDOWS, board, boardWindow, boardPhase, loadBoard, switchBoardWindow,
   posterOpen, posterBusy, posterDataUrl, posterAvailable, posterUnavailable,
   openPoster, closePoster, savePoster,
 })
@@ -536,6 +617,21 @@ defineExpose({
 .v2-invite__input { height: 72rpx; padding: 0 20rpx; border-radius: var(--feige-radius-sm); background: var(--feige-surface-muted); font-size: calc(26rpx * var(--feige-font-scale, 1)); letter-spacing: 2rpx; color: var(--feige-text); }
 .v2-invite__hint { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .v2-invite__note { display: block; margin-top: 8rpx; color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1)); text-align: center; line-height: 1.5; }
+/* 邀请排行榜（V140）：窗口 tab 组 + 榜单行（名次/掩码昵称/人数）+ "我的名次"一行。
+   行间分隔线用相邻选择器（.row + .row）而不是 :last-of-type：卡片里 view 不止这一组，
+   last-of-type 按元素类型算，真机上容易框错行；相邻选择器只画行与行之间，天然不画首尾。 */
+.v2-invite__board-tabs { display: flex; flex-wrap: wrap; gap: 10rpx; }
+.v2-invite__board-tab { padding: 8rpx 22rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); max-width: 100%; box-sizing: border-box; }
+.v2-invite__board-tab--on { background: var(--feige-primary); color: #fff; }
+.v2-invite__board-row { display: flex; flex-direction: row; align-items: center; gap: 14rpx; padding: 10rpx 0; }
+.v2-invite__board-row + .v2-invite__board-row { border-top: 1rpx solid var(--feige-hairline); }
+.v2-invite__board-rank { width: 44rpx; flex-shrink: 0; text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-tertiary); }
+.v2-invite__board-rank--top { color: var(--feige-primary); }
+.v2-invite__board-name { flex: 1; min-width: 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-invite__board-count { flex-shrink: 0; font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+.v2-invite__board-mine { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+.v2-invite__board-hint { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-invite__board-retry { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 /* 被邀请人任务进度（V137）：掩码昵称行 + 六任务 chip 行 + "还差什么"一句话 */
 .v2-invite__invitee { display: flex; flex-direction: column; gap: 10rpx; padding-bottom: 14rpx; border-bottom: 1rpx solid var(--feige-hairline); }
 .v2-invite__invitee:last-child { padding-bottom: 0; border-bottom: 0; }

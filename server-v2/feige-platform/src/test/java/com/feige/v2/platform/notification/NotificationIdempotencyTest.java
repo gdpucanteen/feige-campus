@@ -223,8 +223,11 @@ class NotificationIdempotencyTest {
         assertThat(sms.sent).as("免打扰时段不得发短信").isEmpty();
         assertThat(facts.size()).as("站内事实不受免打扰影响").isEqualTo(1);
         PublicId notificationId = facts.rows.values().iterator().next().id();
+        // V-02 设计定案：释放任务的业务键携带被延后的渠道清单（<notificationId>:<CHANNEL[,..]>），
+        // 到点按键里的清单重投——键不是裸 notificationId（旧形状断言已随设计更新）。
         assertThat(jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_QUIET,
-                notificationId.value())).isPresent();
+                NotificationApplicationService.quietBusinessKey(notificationId,
+                        java.util.List.of(NotificationDelivery.Channel.SMS)))).isPresent();
     }
 
     @Test

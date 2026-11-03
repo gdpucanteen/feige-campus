@@ -125,6 +125,22 @@ class MoneyLedgerVerticalSliceIT {
     }
 
     @Test
+    @DisplayName("P0-05 候选事件：findEntriesBySource 按租户+来源收窄，跨租户不可见")
+    void entriesBySourceAreTenantScoped() {
+        Setup setup = openAccounts();
+        String eventId = "it:source:" + setup.walletId();
+        ledgerApp.post(eventId, TENANT, topUpLegs(setup, Money.ofCnyMinor(800L)), null);
+
+        List<com.feige.v2.money.domain.ledger.LedgerEntry> mine =
+                ledger.findEntriesBySource(TENANT, setup.walletId());
+        assertThat(mine).hasSize(2);
+        assertThat(mine).extracting(com.feige.v2.money.domain.ledger.LedgerEntry::businessEventId)
+                .containsOnly(eventId);
+        assertThat(ledger.findEntriesBySource(TENANT + 1, setup.walletId()))
+                .as("补偿工单候选事件不得跨租户读取").isEmpty();
+    }
+
+    @Test
     @DisplayName("同 business_event_id 重放：只落一组分录，余额与钱包投影不再变化")
     void replayedBusinessEventPostsExactlyOnce() {
         Setup setup = openAccounts();

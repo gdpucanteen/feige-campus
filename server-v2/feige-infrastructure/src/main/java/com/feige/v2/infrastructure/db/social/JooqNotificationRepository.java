@@ -44,7 +44,8 @@ import org.jooq.Table;
  *
  * <p>正文不存（聚合不变量）：title_ciphertext/body_ciphertext 恒 NULL，masked 恒 0；
  * 渲染由应用层按收件人权限现算。V13 补的 actor_id/content_id/exposed_actor_id 用于聚合重建
- * （dedupe_key 里的文本不是可反解的真源）。
+ * （dedupe_key 里的文本不是可反解的真源）。V111 补的 route 列自 PMX-P1-12 起社交侧也写
+ * （举报结果通知带"去看结论"的落地页）；它只是导航路径，不是正文，所以不违背上面那条不变量。
  */
 public final class JooqNotificationRepository implements IdempotentNotificationRepository {
 
@@ -64,6 +65,8 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     private static final Field<String> ACTOR_ALIAS = field(name("notification", "actor_alias"), String.class);
     private static final Field<String> TARGET_TYPE = field(name("notification", "target_type"), String.class);
     private static final Field<byte[]> TARGET_ID = field(name("notification", "target_id"), byte[].class);
+    /** V111 列 {@code notification.route}（VARCHAR(255)）：站内信与微信渠道共用的落地页路径（PMX-P1-12 开始写）。 */
+    private static final Field<String> ROUTE = field(name("notification", "route"), String.class);
     private static final Field<LocalDateTime> READ_AT = field(name("notification", "read_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT =
             field(name("notification", "created_at"), LocalDateTime.class);
@@ -71,6 +74,8 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     /** dedupe_key 列宽随 V46 放宽到 191（DM 逐消息键 ~163 字符），读写同宽防不对称截断（论坛 P3-6 同源教训）。 */
     static final int KEY_WIDTH = 191;
     static final int EVENT_WIDTH = 160;
+    /** route 列宽（V111）：写侧超长截断而不是报错——路由越界时前端退回按类目派生，读的人不该被一条长路径卡住。 */
+    static final int ROUTE_WIDTH = 255;
 
     /**
      * 平台投递网关（{@code JooqNotificationFactGateway}）与交易域通知共用 {@code notification} 表：
@@ -86,7 +91,7 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
             .toList());
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND, ACTOR_ID,
-            CONTENT_ID, EXPOSED_ACTOR_ID, ACTOR_ALIAS, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT};
+            CONTENT_ID, EXPOSED_ACTOR_ID, ACTOR_ALIAS, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT, ROUTE};
 
     private final DSLContext dsl;
 
@@ -111,6 +116,7 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
                     .set(ACTOR_ALIAS, notification.actorAlias())
                     .set(TARGET_TYPE, notification.targetType().name())
                     .set(TARGET_ID, bytes(notification.targetId()))
+                    .set(ROUTE, truncate(notification.route(), ROUTE_WIDTH))
                     .set(READ_AT, utc(notification.readAt()))
                     .set(CREATED_AT, utc(notification.createdAt()))
                     .execute();
@@ -252,7 +258,8 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
                 id(row.get(EXPOSED_ACTOR_ID)),
                 row.get(READ_AT) != null,
                 dedupeToken,
-                row.get(ACTOR_ALIAS));
+                row.get(ACTOR_ALIAS),
+                row.get(ROUTE));
     }
 
     private static String requireWidth(String value, int max, String column) {

@@ -19,6 +19,8 @@ const { taro, growthApi, clipboard, shareLink, posterSave } = vi.hoisted(() => (
     redeemInviteCode: vi.fn(),
     // V137 被邀请人任务进度
     getMyInviteeProgress: vi.fn(),
+    // V140 邀请排行榜
+    getInviteLeaderboard: vi.fn(),
   },
   clipboard: {
     copyText: vi.fn(),
@@ -80,7 +82,23 @@ beforeEach(() => {
   growthApi.getMyInvite.mockResolvedValue(summary({ code: code() }))
   // V137 进度默认空列表（页面 invitedCount>0 时会拉一次）
   growthApi.getMyInviteeProgress.mockResolvedValue([])
+  // V140 排行榜默认给一份两行的榜（空榜另有用例）
+  growthApi.getInviteLeaderboard.mockResolvedValue(board())
 })
+
+/** V140 排行榜夹具：名次、掩码昵称与人数都由服务端算好，前端只照画。 */
+function board(overrides: Record<string, unknown> = {}, rows?: Record<string, unknown>[]): Record<string, unknown> {
+  return {
+    window: 'WEEK',
+    rows: rows ?? [
+      { rank: 1, nicknameMasked: '李**', invitedCount: 3 },
+      { rank: 3, nicknameMasked: '王**', invitedCount: 2 },
+    ],
+    myRank: 3,
+    myInvitedCount: 2,
+    ...overrides,
+  }
+}
 
 /** V137 被邀请人进度夹具：tasks 与后端 InviteeTaskProgress 同形。 */
 function invitee(overrides: Record<string, unknown> = {}, taskOverrides: Record<string, unknown>[] = []): Record<string, unknown> {
@@ -311,6 +329,96 @@ describe('v2 邀请同学', () => {
 
     expect(growthApi.getMyInviteeProgress).not.toHaveBeenCalled()
     expect(wrapper.text()).not.toContain('他们的任务进度')
+    wrapper.unmount()
+  })
+
+  // ---------------------------------------------------------------- V140 邀请排行榜
+
+  it('排行榜（V140）：默认拉 WEEK 榜，行按服务端名次照画并给出我的名次', async () => {
+    const wrapper = await mountPage()
+
+    expect(growthApi.getInviteLeaderboard).toHaveBeenCalledWith('WEEK')
+    expect(wrapper.text()).toContain('邀请排行榜')
+    const rows = wrapper.findAll('.v2-invite__board-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain('李**')
+    expect(rows[0]!.text()).toContain('3 人')
+    expect(rows[1]!.text()).toContain('王**')
+    expect(wrapper.text()).toContain('我的名次：第 3 名 · 邀请 2 人')
+    wrapper.unmount()
+  })
+
+  it('排行榜（V140）：并列同号不自增——两行都是 1 就画两个 1', async () => {
+    growthApi.getInviteLeaderboard.mockResolvedValue(board({}, [
+      { rank: 1, nicknameMasked: '李**', invitedCount: 3 },
+      { rank: 1, nicknameMasked: '韩**', invitedCount: 3 },
+      { rank: 3, nicknameMasked: '王**', invitedCount: 2 },
+    ]))
+    const wrapper = await mountPage()
+    const ranks = wrapper.findAll('.v2-invite__board-rank').map((node) => node.text())
+
+    expect(ranks).toEqual(['1', '1', '3'])
+    wrapper.unmount()
+  })
+
+  it('排行榜（V140）：切窗口按新窗口重发；同窗口连点不再打接口', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      boardWindow: string; switchBoardWindow: (next: string) => Promise<void>;
+      loadBoard: () => Promise<void>;
+    }
+
+    await vm.switchBoardWindow('MONTH')
+    await flushPromises()
+    expect(growthApi.getInviteLeaderboard).toHaveBeenLastCalledWith('MONTH')
+    expect(vm.boardWindow).toBe('MONTH')
+
+    growthApi.getInviteLeaderboard.mockClear()
+    await vm.switchBoardWindow('MONTH')
+    expect(growthApi.getInviteLeaderboard).not.toHaveBeenCalled()
+
+    await vm.switchBoardWindow('ALL')
+    await flushPromises()
+    expect(growthApi.getInviteLeaderboard).toHaveBeenCalledTimes(1)
+    expect(growthApi.getInviteLeaderboard).toHaveBeenCalledWith('ALL')
+    wrapper.unmount()
+  })
+
+  it('排行榜（V140）：窗口 tab 文案取契约词表三档，选中态跟着 boardWindow 走', async () => {
+    const wrapper = await mountPage()
+    const tabs = wrapper.findAll('.v2-invite__board-tab')
+
+    expect(tabs.map((node) => node.text())).toEqual(['近7天', '近30天', '总榜'])
+    expect(tabs[0]!.classes()).toContain('v2-invite__board-tab--on')
+    expect(tabs[1]!.classes()).not.toContain('v2-invite__board-tab--on')
+    wrapper.unmount()
+  })
+
+  it('排行榜（V140）：窗口内没人上榜给空榜文案；myRank=0 说"暂无名次"而不是第 0 名', async () => {
+    growthApi.getInviteLeaderboard.mockResolvedValue(board({ rows: [], myRank: 0, myInvitedCount: 0 }))
+    const wrapper = await mountPage()
+
+    expect(wrapper.findAll('.v2-invite__board-row')).toHaveLength(0)
+    expect(wrapper.text()).toContain('这个窗口还没有人邀请成功')
+    expect(wrapper.text()).toContain('这个窗口你还没有邀请成功，暂无名次')
+    expect(wrapper.text()).not.toContain('第 0 名')
+    wrapper.unmount()
+  })
+
+  it('排行榜（V140）：拉取失败只坏这张卡——成绩/阶梯照常，重试按钮能再拉一次', async () => {
+    growthApi.getInviteLeaderboard.mockRejectedValueOnce(new Error('network'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { loadBoard: () => Promise<void>; boardPhase: string }
+
+    expect(wrapper.text()).toContain('排行榜加载失败')
+    expect(vm.boardPhase).toBe('error')
+    expect(wrapper.text()).toContain('邀请阶梯奖励')
+    expect(wrapper.text()).toContain('ABCD2345')
+
+    await vm.loadBoard()
+    await flushPromises()
+    expect(vm.boardPhase).toBe('ready')
+    expect(wrapper.findAll('.v2-invite__board-row')).toHaveLength(2)
     wrapper.unmount()
   })
 

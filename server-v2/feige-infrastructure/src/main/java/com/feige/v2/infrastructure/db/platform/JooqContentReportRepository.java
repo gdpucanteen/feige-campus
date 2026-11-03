@@ -1,7 +1,8 @@
 package com.feige.v2.infrastructure.db.platform;
 
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
-import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictsOn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
@@ -93,10 +94,10 @@ public final class JooqContentReportRepository implements ContentReportRepositor
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            if (duplicateKeyDetail(ex).contains(UK_CONTENT_REPORT_DEDUP)) {
+            if (conflictsOn(ex, UK_CONTENT_REPORT_DEDUP)) {
                 return false;
             }
-            throw ErrorCode.CONFLICT.of("举报 " + report.id() + " 主键重复：" + duplicateKeyDetail(ex));
+            throw ErrorCode.CONFLICT.of("举报 " + report.id() + " 主键重复：" + conflictKey(ex));
         }
         return true;
     }

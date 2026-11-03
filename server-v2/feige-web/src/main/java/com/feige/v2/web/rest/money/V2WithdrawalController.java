@@ -80,7 +80,9 @@ public class V2WithdrawalController {
                 ? wallets.listWithdrawals(actor.tenantId(), actor.actorId(), blankToNull(cursor), limit)
                 : wallets.listWithdrawals(actor.tenantId(), actor.actorId(), blankToNull(cursor), limit,
                         switch (status) {
-                            case REQUESTED -> Set.of(SettlementRecord.State.PENDING);
+                            // P0-04：渠道已受理/转人工核实仍属"处理中"（冻结保持），对用户口径同 REQUESTED。
+                            case REQUESTED -> Set.of(SettlementRecord.State.PENDING,
+                                    SettlementRecord.State.PAYOUT_ACCEPTED, SettlementRecord.State.STUCK);
                             case PAID -> Set.of(SettlementRecord.State.SETTLED);
                             case FAILED -> Set.of(SettlementRecord.State.FAILED, SettlementRecord.State.REVERSED);
                         });
@@ -173,7 +175,8 @@ public class V2WithdrawalController {
             return null;
         }
         return switch (state) {
-            case PENDING -> "REQUESTED";
+            // 渠道受理/转人工核实都还在"钱没最终落地"的处理中态，对用户口径同 REQUESTED（P0-04）。
+            case PENDING, PAYOUT_ACCEPTED, STUCK -> "REQUESTED";
             case SETTLED -> "PAID";
             // 被拒、渠道失败、出款后红冲三者在契约里只有"没成"这一档可用。
             case FAILED, REVERSED -> "FAILED";

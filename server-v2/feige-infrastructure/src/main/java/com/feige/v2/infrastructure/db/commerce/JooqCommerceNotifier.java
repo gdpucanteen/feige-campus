@@ -31,6 +31,9 @@ import org.jooq.Table;
  */
 public final class JooqCommerceNotifier implements NotificationPort {
 
+    /** 唯一允许"静默收敛"的那把键；其余 1062 一律上抛（见 {@code notify} 的 catch）。 */
+    private static final String UK_NOTIFICATION_DEDUPE = "uk_notification_dedupe";
+
     private static final Table<?> NOTIFICATIONS = table(name("notification"));
 
     private static final Field<byte[]> ID = field(name("notification", "id"), byte[].class);
@@ -134,10 +137,19 @@ public final class JooqCommerceNotifier implements NotificationPort {
                     .set(CREATED_AT, CommerceValues.utc(notice.at()))
                     .execute();
         } catch (RuntimeException ex) {
-            // uk_notification_dedupe 命中 = 同一订单同一模板已通知过，重放静默收敛；其余失败照抛。
+            // 非 1062（连接失败、约束外的 SQL 错误…）原样上抛：那是写入根本没发生，
+            // 翻译成"撞上非去重键"会把故障伪装成一次可忽略的冲突。
             if (!CommerceValues.isDuplicateKey(ex)) {
                 throw ex;
             }
+            // 只收敛数据库点名的那把去重键：uk_notification_dedupe 命中 = 同一订单同一模板已通知过。
+            // 其余 1062（尤其 PRIMARY）照抛——那说明 noticeId 被复用，是调用方 bug，
+            // 把它当成"已通知过"就会留下"少了一条通知"这个查不出来的现象。
+            if (CommerceValues.conflictsOn(ex, UK_NOTIFICATION_DEDUPE)) {
+                return;
+            }
+            throw ErrorCode.CONFLICT.of("通知写入撞上非去重键 "
+                    + CommerceValues.conflictKey(ex) + ": " + CommerceValues.duplicateKeyDetail(ex));
         }
     }
 

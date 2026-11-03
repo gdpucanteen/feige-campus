@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
@@ -25,6 +26,8 @@ import com.feige.v2.platform.port.DurableJobRepository;
 import com.feige.v2.platform.port.NotificationChannelGateway;
 import com.feige.v2.platform.port.NotificationFactGateway;
 import com.feige.v2.platform.port.NotificationPreferenceGateway;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 通知应用服务：只做**渠道编排**，通知事实归 social 上下文（通过 {@link NotificationFactGateway}）。
@@ -48,6 +51,8 @@ import com.feige.v2.platform.port.NotificationPreferenceGateway;
  * <p>站内信不是一个"渠道网关"：它就是 {@code notification} 事实行本身，读者在应用内拉取。
  */
 public final class NotificationApplicationService {
+
+    private static final Logger log = LoggerFactory.getLogger(NotificationApplicationService.class);
 
     public static final String JOB_NOTIFY_RETRY = "notification.channelRetry";
     public static final String JOB_NOTIFY_QUIET = "notification.quietHoursRelease";
@@ -87,8 +92,15 @@ public final class NotificationApplicationService {
         Instant now = time.now();
         NotificationPreferenceGateway.Preference preference = preferences.of(command.recipientId());
 
-        if (preference.muted(command.kind())) {
-            return NotificationOutcome.suppressed(command.recipientId(), "已退订类型 " + command.kind(), now);
+        // V-03：退订判定按「动作 + 类型」双键命中。5 个总开关折叠产物（COMMENT/REPLY/LIKE/
+        // DIRECT_MESSAGE/FOLLOW，见 NotificationPreferenceGateway#withUserSwitches）与 B9 细粒度
+        // 退订（MUTEABLE_KINDS）都是 NotificationAction 词表；投递 kind（SOCIAL_COMMENT/
+        // TRADE_ORDER/…）是渠道配置词表，与开关词表不相交——只看 kind 时除公告外全部落空
+        // （开关即假控件）。公告开关对应运营推送 kind=SYSTEM_ANNOUNCEMENT（AdminPushTaskWorker.KIND），
+        // 仍按 kind 命中。值域一致性由 NotificationMuteValueDomainConsistencyTest 钉死。
+        if (preference.muted(command.action()) || preference.muted(command.kind())) {
+            return NotificationOutcome.suppressed(command.recipientId(),
+                    "已退订类型 " + command.kind() + "/" + command.action(), now);
         }
 
         // 1) 正文授权：一律以策略结论为准
@@ -139,38 +151,106 @@ public final class NotificationApplicationService {
                 facts.markDelivered(fact.id(), channel.name());
             } catch (NotificationChannelGateway.ChannelException ex) {
                 if (ex.retryable()) {
-                    schedule(JOB_NOTIFY_RETRY, delivery.retryBusinessKey(), RETRY_BACKOFF);
-                    retrying.add(channel);
+                    scheduleForRetry(delivery, channel, retrying, dropped);
                 } else {
                     dropped.add(channel);
                 }
             } catch (RuntimeException ex) {
                 // 渠道实现抛非受检异常也必须被吞掉：通知链路不得阻断业务主流程
-                schedule(JOB_NOTIFY_RETRY, delivery.retryBusinessKey(), RETRY_BACKOFF);
-                retrying.add(channel);
+                scheduleForRetry(delivery, channel, retrying, dropped);
             }
         }
         if (!deferred.isEmpty()) {
-            schedule(JOB_NOTIFY_QUIET, fact.id().value(), durationUntilQuietEnd(preference, now));
+            // 免打扰释放任务随键携带被延后的渠道清单（{@link #quietBusinessKey}），到点按它重投（V-02）。
+            String quietKey = quietBusinessKey(fact.id(), deferred);
+            if (!schedule(JOB_NOTIFY_QUIET, quietKey, durationUntilQuietEnd(preference, now))) {
+                accountStuckSchedule(JOB_NOTIFY_QUIET, quietKey, deferred, dropped);
+            }
         }
         return new NotificationOutcome(fact.id(), command.recipientId(), OutcomeStatus.SENT,
                 List.copyOf(delivered.keySet()), List.copyOf(retrying), List.copyOf(dropped),
                 List.copyOf(deferred), rendered.masked(), now);
     }
 
-    /** 免打扰窗口结束后的释放入口（durable job worker 调用）。 */
-    public NotificationOutcome releaseQuietHours(PublicId notificationId, PublicId recipientId,
-                                                Set<NotificationDelivery.Channel> channelsToFlush) {
-        NotificationPreferenceGateway.Preference preference = preferences.of(recipientId);
-        Instant now = time.now();
-        if (!preference.inQuietHours(now)) {
-            return NotificationOutcome.suppressed(recipientId, "未到免打扰窗口，无需延后", now);
+    /**
+     * 免打扰窗口结束后的释放入口（durable job worker 调用，V-02）：把窗口内被延后的外呼
+     * <b>真正投出去</b>。业务键由 {@link #quietBusinessKey} 生成，形状
+     * {@code <notificationId>:<CHANNEL[,CHANNEL...]>}，被延后的渠道清单随键落库。
+     *
+     * <p>三种出口，全部如实：
+     * <ul>
+     *   <li>事实已被清理 → 返回 0 结单：没有事实的投递无从谈起（与 {@link #retryFromJob} 同口径）。</li>
+     *   <li>到点仍在免打扰窗口（用户中途改长了窗口）→ 按渠道拆进重试任务、推迟到新窗口结束，
+     *       不在用户要求静默的时段硬闯渠道。</li>
+     *   <li>已出窗口 → 逐渠道重建投递事实并外呼：成功 {@code markDelivered}；可重试失败转
+     *       {@link #JOB_NOTIFY_RETRY}；不可重试失败如实 WARN 后放弃（不假装送达）。</li>
+     * </ul>
+     *
+     * @return 本次实际外呼或转重试的渠道数；事实缺失返回 0。
+     */
+    public int releaseQuietHoursFromJob(String businessKey) {
+        if (businessKey == null || businessKey.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("免打扰释放任务缺少 businessKey");
         }
-        return new NotificationOutcome(notificationId, recipientId, OutcomeStatus.SENT, List.of(),
-                List.of(), List.of(), List.copyOf(channelsToFlush), false, now);
+        int separator = businessKey.indexOf(':');
+        if (separator <= 0 || separator == businessKey.length() - 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("免打扰释放任务 businessKey 形状非法: " + businessKey);
+        }
+        PublicId notificationId = PublicId.parse(businessKey.substring(0, separator));
+        EnumSet<NotificationDelivery.Channel> channelsToFlush = parseChannels(businessKey.substring(separator + 1));
+        NotificationFact fact = facts.findById(notificationId).orElse(null);
+        if (fact == null) {
+            return 0;
+        }
+        NotificationPreferenceGateway.Preference preference = preferences.of(fact.recipientId());
+        Instant now = time.now();
+        if (preference.inQuietHours(now)) {
+            // 窗口被延长：外呼再推迟到新窗口结束——按渠道拆重试任务，到点重投，不在静默时段硬闯。
+            Duration postpone = durationUntilQuietEnd(preference, now);
+            List<NotificationDelivery.Channel> postponed = new ArrayList<>();
+            List<NotificationDelivery.Channel> stuck = new ArrayList<>();
+            for (NotificationDelivery.Channel channel : channelsToFlush) {
+                scheduleForRetry(fact.id().value() + ":" + channel.name(), postpone, channel, postponed, stuck);
+            }
+            log.info("免打扰释放到点仍在窗口内 notificationId={} 转下次重投={} 未排入={}",
+                    notificationId.value(), postponed, stuck);
+            return postponed.size();
+        }
+        int flushed = 0;
+        for (NotificationDelivery.Channel channel : channelsToFlush) {
+            NotificationChannelGateway gateway = channels.get(channel);
+            if (gateway == null) {
+                log.warn("免打扰释放：渠道 {} 未装配网关，本次外呼放弃（notificationId={}）",
+                        channel, notificationId.value());
+                continue;
+            }
+            NotificationDelivery delivery = new NotificationDelivery(fact.id(), fact.tenantId(),
+                    fact.recipientId(), channel, fact.kind(), fact.title(), fact.body(), fact.route(),
+                    fact.masked(), tokenFor(channel, fact.recipientId(), preference),
+                    phoneFor(channel, fact.recipientId(), preference), null, now);
+            try {
+                gateway.deliver(delivery);
+                facts.markDelivered(fact.id(), channel.name());
+                flushed++;
+            } catch (NotificationChannelGateway.ChannelException ex) {
+                if (ex.retryable()) {
+                    flushed += scheduleForRetry(delivery, channel);
+                } else {
+                    log.warn("免打扰释放：渠道 {} 不可重试失败，如实放弃（notificationId={}）: {}",
+                            channel, notificationId.value(), ex.getMessage());
+                }
+            } catch (RuntimeException ex) {
+                flushed += scheduleForRetry(delivery, channel);
+            }
+        }
+        return flushed;
     }
 
-    /** 渠道重试入口（durable job worker 调用）。渠道仍失败则继续退避，不抛出。 */
+    /**
+     * 渠道重试入口（durable job worker 调用）。成败如实返回：{@code false} = 渠道仍失败，
+     * 由任务执行器把<b>同一行</b>按退避转 RETRY、预算耗尽落 FAILED——这里绝不自排同键新任务：
+     * 本行还在 RUNNING 时新 INSERT 必撞主键/唯一键，返回值再被丢弃，重试就无声蒸发（O-03）。
+     */
     public boolean retryChannel(NotificationDelivery delivery) {
         NotificationChannelGateway gateway = channels.get(delivery.channel());
         if (gateway == null) {
@@ -180,13 +260,7 @@ public final class NotificationApplicationService {
             gateway.deliver(delivery);
             facts.markDelivered(delivery.notificationId(), delivery.channel().name());
             return true;
-        } catch (NotificationChannelGateway.ChannelException ex) {
-            if (ex.retryable()) {
-                schedule(JOB_NOTIFY_RETRY, delivery.retryBusinessKey(), RETRY_BACKOFF.multipliedBy(2));
-            }
-            return false;
-        } catch (RuntimeException ex) {
-            schedule(JOB_NOTIFY_RETRY, delivery.retryBusinessKey(), RETRY_BACKOFF.multipliedBy(2));
+        } catch (NotificationChannelGateway.ChannelException | RuntimeException ex) {
             return false;
         }
     }
@@ -195,7 +269,9 @@ public final class NotificationApplicationService {
      * durable job worker 入口：按重试任务的 businessKey（{@code notificationId:CHANNEL}）
      * 重建投递事实并重试。重建必须走服务内部——token/phone 只能从偏好端口现取，
      * 任务里从不存渠道凭据。事实已被清理时返回 true 结单：没有事实的投递无从谈起，
-     * 让任务永远重投只会把队列填满噪音。
+     * 让任务永远重投只会把队列填满噪音。{@code false} = 渠道仍失败：调用方（装配处的
+     * handler）必须把失败抛回给 {@link com.feige.v2.platform.jobs.DurableJobRunner}，
+     * 让它把同一行转 RETRY/FAILED——退避与重试预算由执行器统一管，见 {@link #retryChannel}。
      */
     public boolean retryFromJob(String businessKey) {
         if (businessKey == null || businessKey.isBlank()) {
@@ -393,9 +469,97 @@ public final class NotificationApplicationService {
         return Duration.ofSeconds(Math.max(60L, seconds));
     }
 
-    private void schedule(String jobType, String businessKey, Duration delay) {
-        jobs.appendIfAbsent(DurableJob.schedule(jobType + "#" + businessKey, jobType, businessKey,
+    /**
+     * 排期一条 durable job，如实返回是否真的入了队（O-03）：{@code appendIfAbsent} 撞
+     * {@code (job_type, business_key)} 唯一键返回 false 时，调用方必须消费返回值——
+     * 否则"终态行永久占键、同类任务静默消失"。
+     */
+    private boolean schedule(String jobType, String businessKey, Duration delay) {
+        return jobs.appendIfAbsent(DurableJob.schedule(jobType + "#" + businessKey, jobType, businessKey,
                 time.now().plus(delay)));
+    }
+
+    /** 重试任务键 {@code notificationId:CHANNEL} 的排期 + 记账：入不了队时渠道从 queued 挪进 dropped。 */
+    private void scheduleForRetry(NotificationDelivery delivery, NotificationDelivery.Channel channel,
+                                  List<NotificationDelivery.Channel> queued,
+                                  List<NotificationDelivery.Channel> droppedOut) {
+        scheduleForRetry(delivery.retryBusinessKey(), RETRY_BACKOFF, channel, queued, droppedOut);
+    }
+
+    private void scheduleForRetry(String businessKey, Duration delay, NotificationDelivery.Channel channel,
+                                  List<NotificationDelivery.Channel> queued,
+                                  List<NotificationDelivery.Channel> droppedOut) {
+        if (schedule(JOB_NOTIFY_RETRY, businessKey, delay) || isLiveRetryRow(businessKey)) {
+            queued.add(channel);
+            return;
+        }
+        log.warn("通知重试任务占键未排入 businessKey={} —— 本次外呼不会发生，渠道如实记 dropped", businessKey);
+        droppedOut.add(channel);
+    }
+
+    /** 单渠道重试排期；@return 1 = 已入队/已在队列（外呼仍会发生），0 = 占键且无活行（不会发生）。 */
+    private int scheduleForRetry(NotificationDelivery delivery, NotificationDelivery.Channel channel) {
+        List<NotificationDelivery.Channel> queued = new ArrayList<>(1);
+        List<NotificationDelivery.Channel> stuck = new ArrayList<>(1);
+        scheduleForRetry(delivery, channel, queued, stuck);
+        return queued.size();
+    }
+
+    /**
+     * 撞键后既有行是否仍在可推进态（READY/RUNNING/RETRY）：是则重投已在队列，投递仍会发生；
+     * 终态（SUCCEEDED/FAILED/BLOCKED——FAILED 由仓储的复活分支负责，没复活成功才会走到这里）
+     * 时这次排期没有发生，必须让调用方按 dropped 记账而不是假装"已在重试"。
+     */
+    private boolean isLiveRetryRow(String businessKey) {
+        DurableJob.State existing = jobs.findByBusinessKey(JOB_NOTIFY_RETRY, businessKey)
+                .map(DurableJob::state)
+                .orElse(null);
+        return existing == DurableJob.State.READY || existing == DurableJob.State.RUNNING
+                || existing == DurableJob.State.RETRY;
+    }
+
+    /** 免打扰释放任务占键时的记账：延后渠道里真会发生的外呼留在 deferred，其余如实挪进 dropped。 */
+    private void accountStuckSchedule(String jobType, String businessKey,
+                                      List<NotificationDelivery.Channel> deferredChannels,
+                                      List<NotificationDelivery.Channel> droppedOut) {
+        DurableJob.State existing = jobs.findByBusinessKey(jobType, businessKey)
+                .map(DurableJob::state)
+                .orElse(null);
+        boolean live = existing == DurableJob.State.READY || existing == DurableJob.State.RUNNING
+                || existing == DurableJob.State.RETRY;
+        if (live) {
+            return;
+        }
+        log.warn("免打扰释放任务占键未排入 jobType={} businessKey={} existingState={} —— 延后渠道本次外呼不会发生: {}",
+                jobType, businessKey, existing, deferredChannels);
+        droppedOut.addAll(deferredChannels);
+        deferredChannels.clear();
+    }
+
+    /** 免打扰释放任务键：{@code notificationId:CH1,CH2}（EnumSet 迭代序稳定），渠道清单随键落库。 */
+    static String quietBusinessKey(PublicId notificationId,
+                                   java.util.Collection<NotificationDelivery.Channel> channels) {
+        return notificationId.value() + ":" + channels.stream().map(Enum::name)
+                .collect(Collectors.joining(","));
+    }
+
+    private static EnumSet<NotificationDelivery.Channel> parseChannels(String csv) {
+        EnumSet<NotificationDelivery.Channel> parsed = EnumSet.noneOf(NotificationDelivery.Channel.class);
+        for (String name : csv.split(",")) {
+            String trimmed = name.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                parsed.add(NotificationDelivery.Channel.valueOf(trimmed));
+            } catch (IllegalArgumentException ex) {
+                throw ErrorCode.VALIDATION_FAILED.of("免打扰释放任务携带未知渠道: " + trimmed);
+            }
+        }
+        if (parsed.isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("免打扰释放任务渠道清单为空: " + csv);
+        }
+        return parsed;
     }
 
     private static void validate(NotificationCommand command) {

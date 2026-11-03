@@ -2626,7 +2626,18 @@
             "inviteeAllDone": "今日のタスクはすべて完了",
             "inviteeTodo": "未達成：{names}",
             "taskJoin": "、",
-            "taskUnclaimed": "報酬受取待ち"
+            "taskUnclaimed": "報酬受取待ち",
+            "boardTitle": "紹介ランキング",
+            "boardWindow": {
+                "WEEK": "直7日間",
+                "MONTH": "直30日間",
+                "ALL": "総合"
+            },
+            "boardCount": "{count} 人",
+            "boardEmpty": "この期間に紹介が成功した人はまだいません。最初のクラスメイトを誘ってみましょう",
+            "boardMyRank": "私の順位：{rank} 位 · 紹介 {count} 人",
+            "boardMyNone": "この期間はまだ紹介が成功していないため、順位はありません",
+            "boardLoadFailed": "ランキングの読み込みに失敗しました"
         },
         "tasks": {
             "title": "今日のタスク",

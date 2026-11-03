@@ -127,6 +127,26 @@ public final class JooqReportRepository implements ReportRepository {
         return fetchOne(ID.eq(bytes(reportId)));
     }
 
+    /**
+     * 批量回读（PMX-P1-12）：租户谓词在 WHERE 里，不在内存里——否则跨校 ID 会先被读出来再被筛掉，
+     * "读到了但不给看"这种口径在越权审计里说不清。
+     */
+    @Override
+    public List<Report> findByIds(long tenantId, java.util.Collection<PublicId> reportIds) {
+        Objects.requireNonNull(reportIds, "reportIds");
+        if (reportIds.isEmpty()) {
+            return List.of();
+        }
+        List<byte[]> keys = reportIds.stream().filter(Objects::nonNull).map(id -> bytes(id)).toList();
+        if (keys.isEmpty()) {
+            return List.of();
+        }
+        return dsl.select(COLUMNS).from(REPORT)
+                .where(TENANT_ID.eq(tenantId))
+                .and(ID.in(keys))
+                .fetch(JooqReportRepository::map);
+    }
+
     @Override
     public void update(Report report) {
         Objects.requireNonNull(report, "report");

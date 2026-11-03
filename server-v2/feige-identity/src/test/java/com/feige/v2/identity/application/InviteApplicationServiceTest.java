@@ -21,6 +21,7 @@ import com.feige.v2.identity.domain.InviteCode;
 import com.feige.v2.identity.domain.InviteRedemption;
 import com.feige.v2.identity.domain.InviteTier;
 import com.feige.v2.identity.domain.InviteTierAward;
+import com.feige.v2.identity.domain.InviterRank;
 import com.feige.v2.identity.domain.TaskClaim;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.GrowthRepository;
@@ -254,8 +255,6 @@ class InviteApplicationServiceTest {
 
     // ---------------------------------------------------------------- 阶梯奖励（V136）
 
-    // ---------------------------------------------------------------- 阶梯奖励（V136）
-
     @Test
     @DisplayName("阶梯（V136）：第 3 位同学达成第一档 +30，第 4 位不重发，第 5 位跨第二档 +60")
     void tierAwardedOncePerThreshold() {
@@ -370,7 +369,114 @@ class InviteApplicationServiceTest {
         assertThat(after.tiers().get(1).achievedAt()).isNull();
     }
 
+    // ---------------------------------------------------------------- 排行榜（V140）
+
+    @Test
+    @DisplayName("排行榜（V140）：人数倒序、并列同号（1、1、3、4）、同数先达成者排前、昵称走掩码")
+    void leaderboardOrdersByCountAndUsesCompetitionRanks() {
+        PublicId heavy = PublicId.random();
+        PublicId sameCountLater = PublicId.random();
+        PublicId middle = PublicId.random();
+        PublicId ghost = PublicId.random();
+        accounts.register(heavy, SCHOOL, "李雷");
+        accounts.register(sameCountLater, SCHOOL, "韩梅");
+        accounts.register(middle, SCHOOL, "王");
+        // 三人并列 3 人时先达成的排前面：heavy 的首次兑换更早（T0-5d < T0-3d）
+        seedRedemption(heavy, T0.minusSeconds(5 * 86_400));
+        seedRedemption(heavy, T0.minusSeconds(2 * 86_400));
+        seedRedemption(heavy, T0.minusSeconds(86_400));
+        seedRedemption(sameCountLater, T0.minusSeconds(3 * 86_400));
+        seedRedemption(sameCountLater, T0.minusSeconds(86_400L * 2));
+        seedRedemption(sameCountLater, T0);
+        seedRedemption(middle, T0.minusSeconds(4 * 86_400));
+        seedRedemption(middle, T0);
+        seedRedemption(ghost, T0);
+
+        InviteApplicationService.InviteLeaderboardView board = service.leaderboard(SCHOOL, middle, "WEEK");
+
+        assertThat(board.window()).isEqualTo("WEEK");
+        assertThat(board.rows()).extracting(InviteApplicationService.LeaderboardRowView::rank)
+                .containsExactly(1, 1, 3, 4);
+        assertThat(board.rows()).extracting(InviteApplicationService.LeaderboardRowView::invitedCount)
+                .containsExactly(3L, 3L, 2L, 1L);
+        assertThat(board.rows()).extracting(InviteApplicationService.LeaderboardRowView::nicknameMasked)
+                .containsExactly("李**", "韩**", "王**", "");
+        // middle 出榜（第 3 名 2 人）：榜单那一行给的号与"我的名次"必须是同一个数
+        assertThat(board.myRank()).isEqualTo(3);
+        assertThat(board.myInvitedCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("排行榜（V140）：榜单封顶 20 行；我没出榜时名次按'严格大于我的人数 + 1'全窗口算")
+    void leaderboardCapsRowsAndStillRanksMeOffBoard() {
+        for (int i = 0; i < 20; i++) {
+            PublicId stronger = PublicId.random();
+            seedRedemption(stronger, T0.minusSeconds(86_400L * (i + 1)));
+            seedRedemption(stronger, T0);
+        }
+        PublicId me = PublicId.random();
+        accounts.register(me, SCHOOL, "我");
+        seedRedemption(me, T0);
+
+        InviteApplicationService.InviteLeaderboardView board = service.leaderboard(SCHOOL, me, "MONTH");
+
+        assertThat(board.rows()).as("行数由服务端常量封死，客户端不能放大").hasSize(20);
+        assertThat(board.rows()).allSatisfy(row -> assertThat(row.invitedCount()).isEqualTo(2));
+        assertThat(board.rows()).extracting(InviteApplicationService.LeaderboardRowView::rank)
+                .as("20 行同成绩 → 全部并列第 1，下一个号才跳到 21")
+                .containsOnly(1);
+        assertThat(board.myRank()).as("20 个人成绩严格大于我 → 第 21 名").isEqualTo(21);
+        assertThat(board.myInvitedCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("排行榜（V140）：窗口是滚动下界——WEEK 滤掉 8 天前的兑换，MONTH 与 ALL 收回来")
+    void leaderboardWindowsAreRollingCutoffs() {
+        PublicId early = PublicId.random();
+        PublicId recent = PublicId.random();
+        seedRedemption(early, T0.minusSeconds(8 * 86_400));
+        seedRedemption(recent, T0.minusSeconds(6 * 86_400));
+
+        assertThat(service.leaderboard(SCHOOL, recent, "WEEK").rows())
+                .as("近 7 天：8 天前那条不计，只剩 recent 的 1 人")
+                .extracting(InviteApplicationService.LeaderboardRowView::invitedCount)
+                .containsExactly(1L);
+        assertThat(service.leaderboard(SCHOOL, recent, "month").rows())
+                .as("近 30 天两条都在；同成绩 1 人时 early 先达成排前")
+                .extracting(InviteApplicationService.LeaderboardRowView::invitedCount)
+                .containsExactly(1L, 1L);
+        assertThat(service.leaderboard(SCHOOL, recent, " ALL ").rows()).hasSize(2);
+        assertThat(service.leaderboard(SCHOOL, recent, "ALL").myInvitedCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("排行榜（V140）：窗口不在词表内按 400 拒，不静默回落成某个默认窗口")
+    void leaderboardRejectsUnknownWindow() {
+        assertThatThrownBy(() -> service.leaderboard(SCHOOL, PublicId.random(), "DAY"))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("排行榜窗口");
+        assertThatThrownBy(() -> service.leaderboard(SCHOOL, PublicId.random(), "  "))
+                .isInstanceOf(V2Exception.class);
+        assertThat(ErrorCode.VALIDATION_FAILED.httpStatus()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("排行榜（V140）：窗口内没人邀请成功 → 空榜单，且我的名次是 0（无名次）而不是 1")
+    void leaderboardWithoutAnyRedemptionReportsNoRank() {
+        InviteApplicationService.InviteLeaderboardView board = service.leaderboard(SCHOOL, PublicId.random(), "WEEK");
+
+        assertThat(board.rows()).isEmpty();
+        assertThat(board.myRank()).as("0 人不能画成'并列第 1'").isZero();
+        assertThat(board.myInvitedCount()).isZero();
+    }
+
     // ------------------------------------------------------------------ 台架
+
+    /** 直接种一条兑换事实（排行榜按窗口过滤历史事实，走 redeem() 造不出"过去时刻"）。 */
+    private void seedRedemption(PublicId inviter, Instant at) {
+        invites.redemptions.put(PublicId.random(), new InviteRedemption(PublicId.random(), SCHOOL,
+                PublicId.random(), inviter, PublicId.random(), 30, 10, at));
+    }
 
     /** 本次发放的阶梯积分流水（只取 INVITE_TIER_BONUS 的分值，按发放顺序）。 */
     private static List<String> tierDeltas(FakeGrowth growth) {
@@ -504,6 +610,46 @@ class InviteApplicationServiceTest {
                     .filter(row -> row.tenantId() == tenantId && row.accountId().equals(accountId))
                     .sorted(Comparator.comparingInt(InviteTierAward::tier))
                     .toList();
+        }
+
+        @Override
+        public List<InviterRank> rankInviters(long tenantId, Instant fromInclusive, int limit) {
+            // 与那条 GROUP BY 同形状：先分组，再按（人数倒序，首次时刻正序）排，最后截 limit 行。
+            return rankGroups(tenantId, fromInclusive).values().stream()
+                    .sorted(Comparator.comparingLong(InviterRank::invitedCount).reversed()
+                            .thenComparing(InviterRank::firstInvitedAt))
+                    .limit(limit)
+                    .toList();
+        }
+
+        @Override
+        public Optional<InviterRank> inviterRankOf(long tenantId, PublicId inviterId, Instant fromInclusive) {
+            return rankGroups(tenantId, fromInclusive).values().stream()
+                    .filter(row -> row.inviterId().equals(inviterId))
+                    .findFirst();
+        }
+
+        @Override
+        public long countInvitersAbove(long tenantId, long invitedCount, Instant fromInclusive) {
+            return rankGroups(tenantId, fromInclusive).values().stream()
+                    .filter(row -> row.invitedCount() > invitedCount)
+                    .count();
+        }
+
+        /** 窗口内本校兑换按邀请人收拢成（人数，首次时刻）：SQL 里那是 GROUP BY，这里是一个 Map。 */
+        private Map<PublicId, InviterRank> rankGroups(long tenantId, Instant fromInclusive) {
+            Map<PublicId, InviterRank> groups = new LinkedHashMap<>();
+            redemptions.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && !row.createdAt().isBefore(fromInclusive))
+                    .forEach(row -> groups.compute(row.inviterId(), (inviterId, existing) -> existing == null
+                            ? new InviterRank(inviterId, 1, row.createdAt())
+                            : new InviterRank(inviterId, existing.invitedCount() + 1,
+                                    earlier(existing.firstInvitedAt(), row.createdAt()))));
+            return groups;
+        }
+
+        private static Instant earlier(Instant left, Instant right) {
+            return right.isBefore(left) ? right : left;
         }
 
         private static String tierKey(long tenantId, PublicId accountId, int tier) {

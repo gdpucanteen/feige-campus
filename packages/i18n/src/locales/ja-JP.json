@@ -1411,8 +1411,10 @@
         "durationUnderMinute": "1分未満",
         "withdrawalState": {
           "PENDING": "未処理",
+          "PAYOUT_ACCEPTED": "受理済み・照合待ち",
+          "STUCK": "手動確認待ち",
           "SETTLED": "出金済み",
-          "FAILED": "却下",
+          "FAILED": "却下/確認失敗",
           "REVERSED": "逆仕訳済み"
         },
         "errandItemType": {
@@ -2231,6 +2233,31 @@
         "offlineConfirm": "「{title}」（{docKey}）を非公開にしますか？C 側は即時 404 になります。",
         "published": "公開しました",
         "offlined": "非公開にしました"
+      },
+      "platformNotifications": {
+        "title": "通知トレイ",
+        "scopeNote": "ここに表示されるのはアカウント本人が受け取ったプラットフォーム通知です（セキュリティ警告・承認結果・取引や審査の受領通知）。受信者はログイン情報から決まり、全校の一覧ではありません。",
+        "unread": "未読 {count} 件",
+        "allCategories": "すべての分類",
+        "unreadOnly": "未読のみ",
+        "colTime": "日時",
+        "colCategory": "分類",
+        "colTitle": "タイトル",
+        "colSnippet": "概要",
+        "colRead": "状態",
+        "read": "既読",
+        "unreadTag": "未読",
+        "markRead": "既読にする",
+        "markAll": "すべて既読にする",
+        "markAllConfirm": "本人のトレイにある未読通知をすべて既読にしますか？この操作では未処理のタスクは戻りません。",
+        "markAllDone": "{count} 件を既読にしました",
+        "empty": "トレイに通知はまだありません",
+        "category": {
+          "TRADE": "取引",
+          "SYSTEM": "システム",
+          "VERIFICATION": "審査",
+          "REMINDER": "リマインド"
+        }
       },
       "notificationChannels": {
         "title": "プッシュ通知設定",
@@ -5229,6 +5256,10 @@
         "noteRequired": "処理結論は 2〜1024 文字です",
         "reverseOriginalPrompt": "訂正対象の元業務イベント ID（冪等キー）。",
         "reverseReasonPrompt": "訂正理由（必須）。",
+        "colOriginalEvent": "元の資金イベント（同一テナント・当該ケース対象に属するもの）",
+        "colReason": "訂正理由",
+        "noOriginalEvents": "このケース対象には本校帳簿内に訂正可能な資金イベントがありません",
+        "confirmReverse": "訂正を確認",
         "releaseReasonPrompt": "解放理由（必須）：補償ケースに紐づく失敗返金のみ対象です。",
         "confirmRetry": "この返金をバックグラウンド worker と同じ経路で再送信しますか？",
         "done": "裁决しました",
@@ -5240,19 +5271,26 @@
         "confirmAction": "{action}を確認",
         "title": "出金キュー",
         "noteTitle": "出金申請はユーザーウォレットの凍結枠から発生します。放款＝ユーザーへの出金、却下＝利用可能残高への凍結解除です。すべての操作は operation_audit と資金側監査の二重に記録されます。",
-        "note": "判定できるのは PENDING の出金申請のみです。終端状態に再度操作するとサーバーが 409 を返します——本ページはその場合「他者により処理済み」と明示し、その場で更新します。判定理由は必須（2〜512 文字）で、操作とともに操作監査と資金側決済監査に記録されます。",
+        "note": "放款・却下できるのは未処理（PENDING、チャネル未受理）の出金申請のみです。チャネル受理後（受理済み・照合待ち／手動確認待ち）は「到着確認」「失敗確認」のみ可能です——受理は到着ではなく、凍結は維持され、失敗確認だけが唯一の凍結解除出口です。終端状態に再度操作するとサーバーが 409 を返し、その場で更新します。判定理由は必須（2〜512 文字）で、操作とともに操作監査と資金側決済監査に記録されます。",
         "emptyText": "条件に一致する出金申請がありません",
         "colWithdrawal": "出金申請",
         "colWallet": "ウォレットアカウント",
         "colAmount": "金額",
         "colRequestedAt": "申請日時",
         "colSettledAt": "完了日時",
-        "colFailureReason": "却下理由",
+        "colFailureReason": "却下/確認失敗理由",
+        "colChannel": "チャネル受理",
+        "acceptedAt": "{at} に受理",
         "actionSettle": "放款",
         "actionReject": "却下",
+        "actionConfirmSucceeded": "到着確認",
+        "actionConfirmFailed": "失敗確認（凍結解除）",
         "pendingOnly": "未処理（PENDING）の出金のみ裁決できます",
+        "acceptedOnly": "受理済み・照合待ち／手動確認待ちの出金のみチャネル結果を確認できます",
         "promptComplete": "出金メモ（必須）：出金＝凍結枠を解放しユーザーへ出金します。取り消せません。メモは操作監査と資金側の決済監査に書き込まれます。",
         "promptReject": "却下理由（必須）：却下＝凍結を解除しユーザーの利用可能残高に戻します（出金なし）。理由は操作監査と資金側の決済監査に書き込まれます。",
+        "promptConfirmSucceeded": "到着根拠（必須）：チャネルが出金済みであることを確認します。凍結枠を落帳するだけで、チャネルへの再呼び出しは行いません。根拠は二重監査に記録されます。",
+        "promptConfirmFailed": "失敗根拠（必須）：チャネル出金の失敗を確認します。受理後の唯一の凍結解除出口で、残高は利用可能に戻ります。根拠は二重監査に記録されます。",
         "promptTitle": "{action} · 出金 {id}",
         "reasonPlaceholder": "理由を入力してください（2〜512文字）",
         "reasonLengthError": "理由は2〜512文字にしてください",
@@ -5558,7 +5596,8 @@
         "colRequestedAt": "申請日時",
         "colSettledAt": "完了日時",
         "colFailureReason": "失敗・却下理由",
-        "emptyWithdrawals": "この配達員の出金履歴はありません"
+        "emptyWithdrawals": "この配達員の出金履歴はありません",
+        "riderListTruncated": "配達員一覧は{limit}件で打ち切られています：全員が表示されているとは限りません。入力して絞り込めます"
       },
       "slaTasks": {
         "kindAcceptOverdue": "受注タイムアウト",
@@ -8314,7 +8353,18 @@
       "inviteeAllDone": "今日のタスクはすべて完了",
       "inviteeTodo": "未達成：{names}",
       "taskJoin": "、",
-      "taskUnclaimed": "報酬受取待ち"
+      "taskUnclaimed": "報酬受取待ち",
+      "boardTitle": "紹介ランキング",
+      "boardWindow": {
+        "WEEK": "直7日間",
+        "MONTH": "直30日間",
+        "ALL": "総合"
+      },
+      "boardCount": "{count} 人",
+      "boardEmpty": "この期間に紹介が成功した人はまだいません。最初のクラスメイトを誘ってみましょう",
+      "boardMyRank": "私の順位：{rank} 位 · 紹介 {count} 人",
+      "boardMyNone": "この期間はまだ紹介が成功していないため、順位はありません",
+      "boardLoadFailed": "ランキングの読み込みに失敗しました"
     },
     "tasks": {
       "title": "今日のタスク",

@@ -34,6 +34,14 @@ import com.feige.v2.social.port.SecondhandListingVisibilityPort;
  */
 public final class ReportApplicationService {
 
+    /**
+     * 举报结果通知的落地页：小程序"我的举报"结果页（{@code apps/mini-program/src/app.config.ts}
+     * 注册路径，数据源就是本服务的 {@link #myReports}）。V111 起 {@code notification.route} 是
+     * 站内信与微信渠道共用的跳转路径，所以这里给的是小程序真路由（{@code /v2/} 前缀），
+     * 不是渠道侧那批 {@code /pages/**} 历史模板。
+     */
+    static final String REPORT_OUTCOME_ROUTE = "/v2/pages/reports/index";
+
     private final ReportRepository reports;
     private final CommentRepository comments;
     private final CommentApplicationService commentService;
@@ -220,7 +228,14 @@ public final class ReportApplicationService {
         return decided;
     }
 
-    /** 给举报人发"举报已处理"站内信（SYSTEM 类，不回传正文，目标 ID 供客户端跳转）。 */
+    /**
+     * 给举报人发"举报已处理"站内信（SYSTEM 类，不回传正文）。
+     *
+     * <p>通知只带两样自己的事实：目标 ID（被举报对象，历史口径，幂等键要用它）与
+     * {@code route}（举报结果页，PMX-P1-12——"去看结论"的落点，不是被举报对象）。
+     * <b>结论本身不落通知</b>：成立/驳回与理由的唯一真源是这条举报行，读侧按 {@link ReportOutcomeEvent}
+     * 的键回读，避免同一句治理文本存两份各说一套。
+     */
     private void notifyReporterOutcome(Report report) {
         Notification.NotificationTargetType targetType = switch (report.targetType()) {
             case CONTENT -> Notification.NotificationTargetType.CONTENT;
@@ -234,7 +249,7 @@ public final class ReportApplicationService {
         notifications.issue(new NotificationApplicationService.Issuance(
                 report.reporterId(), null, Notification.NotificationAction.SYSTEM,
                 targetType, report.targetId(), null, report.tenantId(),
-                "report:outcome:" + report.reportId().value(), null));
+                ReportOutcomeEvent.eventId(report.reportId()), null, null, null, REPORT_OUTCOME_ROUTE));
     }
 
     // ------------------------------------------------------------------ 内部

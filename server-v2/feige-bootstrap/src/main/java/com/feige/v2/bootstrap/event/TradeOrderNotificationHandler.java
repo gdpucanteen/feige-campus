@@ -45,9 +45,16 @@ public final class TradeOrderNotificationHandler {
 
     private static final String SECONDHAND_ORDER = "secondhand_order";
     private static final String ERRAND_ORDER = "errand_order";
-    private static final String ROUTE_SECONDHAND_ORDER = "/pages/secondhand/order-detail/index?id=";
-    private static final String ROUTE_ERRAND_ORDER = "/pages/errand/order-detail/index?id=";
-    private static final String ROUTE_RIDER_CERT = "/pages/profile/rider-cert/index";
+    /**
+     * V2 真实落地页（NT-06）：route 是微信订阅消息/服务号的 page 参数，必须指向小程序
+     * {@code app.config.ts} 实际注册的页面。二手订单在 V2 没有 order-detail 页——
+     * {@code v2/pages-trade/secondhand-order} 按商品（listingId）加载，订单号直开会落空，
+     * 与站内面板的兜底口径一致按角色落买家/卖家订单列表 tab（页内 {@code ?tab=} 直达）。
+     */
+    private static final String ROUTE_SECONDHAND_BUYER = "/v2/pages-trade/secondhand-order/index?tab=BUYER";
+    private static final String ROUTE_SECONDHAND_SELLER = "/v2/pages-trade/secondhand-order/index?tab=SELLER";
+    private static final String ROUTE_ERRAND_ORDER = "/v2/pages-trade/errand-order/index?id=";
+    private static final String ROUTE_RIDER_CERT = "/v2/pages-trade/rider-onboarding/index";
 
     private final NotificationApplicationService notifications;
     /** 后台模板覆盖（阶段 5.10）；null = 未装配，全部走内置文案。 */
@@ -79,7 +86,7 @@ public final class TradeOrderNotificationHandler {
                 ? (trackingNo == null ? null : "快递单号：" + trackingNo)
                 : (override.body() == null ? null : render(override.body(), params));
         return notify(envelope, buyerId, sellerId, KIND_TRADE_ORDER, "SECONDHAND_SHIPPED", SECONDHAND_ORDER,
-                orderId, ROUTE_SECONDHAND_ORDER + orderId.value(), title, body);
+                orderId, ROUTE_SECONDHAND_BUYER, title, body);
     }
 
     /** secondhand.completed：买家确认收货 → 通知卖家（货款从冻结进入待结算）。 */
@@ -95,7 +102,7 @@ public final class TradeOrderNotificationHandler {
         String title = override == null ? "订单已完成，货款待结算" : render(override.title(), params);
         String body = override == null ? "解冻货款 " + heldMinor + " 分" : render(override.body(), params);
         return notify(envelope, sellerId, buyerId, KIND_TRADE_ORDER, "SECONDHAND_COMPLETED", SECONDHAND_ORDER,
-                orderId, ROUTE_SECONDHAND_ORDER + orderId.value(), title, body);
+                orderId, ROUTE_SECONDHAND_SELLER, title, body);
     }
 
     /** secondhand.refundFinal：退款终态 → 通知买家（系统终态，无操作者）。 */
@@ -112,7 +119,7 @@ public final class TradeOrderNotificationHandler {
         String body = override == null ? "退款金额 " + refundedMinor + " 分，状态：" + paymentState
                 : render(override.body(), params);
         return notify(envelope, buyerId, null, KIND_TRADE_ORDER, "SECONDHAND_REFUND_FINAL", SECONDHAND_ORDER,
-                orderId, ROUTE_SECONDHAND_ORDER + orderId.value(), title, body);
+                orderId, ROUTE_SECONDHAND_BUYER, title, body);
     }
 
     // ------------------------------------------------------------------ 模板覆盖（阶段 5.10）
