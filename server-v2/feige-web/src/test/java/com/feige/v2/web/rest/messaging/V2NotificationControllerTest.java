@@ -79,6 +79,36 @@ class V2NotificationControllerTest {
                 V2MessagingEndpointHarness.CONTENT, true, V2MessagingEndpointHarness.T1, V2MessagingEndpointHarness.T1);
     }
 
+    /**
+     * PMX-P1-12 的<b>线级</b>证据。域内用例只证明 {@code NotificationView} 带上了结论三格；
+     * 交付层 {@code toWire} 一旦漏传，举报人在线上看到的仍是一句"系统通知"，而社交模块 173 条
+     * 用例与 web 全量照绿——"改到域内绿、边界上没接线"就是这一形状。
+     */
+    @Test
+    @DisplayName("GET /notifications：结论/理由/路由真出现在响应体，普通通知不带这三格（PMX-P1-12）")
+    void reportOutcomeFieldsReachTheWire() throws Exception {
+        NotificationView decided = new NotificationView(V2MessagingEndpointHarness.NOTIFICATION,
+                NotificationAction.SYSTEM, true, null, "你的举报已核实成立", null, null,
+                com.feige.v2.social.domain.Notification.NotificationTargetType.COMMENT,
+                V2MessagingEndpointHarness.CONTENT, false, V2MessagingEndpointHarness.T0, null,
+                null, null, "/v2/pages/reports/index",
+                com.feige.v2.social.domain.Report.Status.UPHELD, "确认违规导流");
+        when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(decided, masked()), "next-1", true));
+        when(notifications.unreadCount(any(), anyLong())).thenReturn(1L);
+
+        mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].title").value("你的举报已核实成立"))
+                .andExpect(jsonPath("$.items[0].outcome").value("UPHELD"))
+                .andExpect(jsonPath("$.items[0].decisionReason").value("确认违规导流"))
+                .andExpect(jsonPath("$.items[0].route").value("/v2/pages/reports/index"))
+                // 契约写的是"仅举报结果通知且该行已终态时下发，其余缺席"：普通/被挡行不得凭空多出这三格
+                .andExpect(jsonPath("$.items[1].outcome").doesNotExist())
+                .andExpect(jsonPath("$.items[1].decisionReason").doesNotExist())
+                .andExpect(jsonPath("$.items[1].route").doesNotExist());
+    }
+
     @Test
     @DisplayName("GET /notifications：类目按领域动作归档，域内可见性结论原样透出")
     void listsNotifications() throws Exception {
