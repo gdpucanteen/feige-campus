@@ -376,8 +376,25 @@ public final class Content {
         }
         this.revision++;
         if (type.requiresReview() && status == ContentStatus.PUBLISHED) {
+            // 编辑已发布内容 = 强制下线重审（V-19）：与同文件其余转移同源，必须过状态机守卫——
+            // PUBLISHED→UNDER_REVIEW 是合法边，守卫今天恒过；走守卫是拆掉"埋着的逃逸"：
+            // authorEditable() 含 ARCHIVED，一旦上面的条件放宽到 ARCHIVED，直写会静默走出
+            // 矩阵判非法的 ARCHIVED→UNDER_REVIEW 边。
+            status.requireCanTransitionTo(ContentStatus.UNDER_REVIEW);
             this.status = ContentStatus.UNDER_REVIEW;
             this.review = null;
+            this.submittedAt = time.now();
+            this.reviewDueAt = this.submittedAt.plus(REVIEW_SLA);
+        }
+        if (type.requiresReview() && status == ContentStatus.UNDER_REVIEW && this.review != null) {
+            // P0-01：定时帖过审后仍停在 UNDER_REVIEW 等待 publishAt（过审持有）。此时编辑会替换
+            // 审核结论对应的旧正文；不清结论、不清 publishAt，到点 publishIfDue 就会拿旧
+            // APPROVED 结论发布未经重审的新正文。清空后由机审/人工重新裁决。
+            this.review = null;
+            this.publishAt = null;
+            this.machineDecision = null;
+            this.machineScannedAt = null;
+            this.machineReason = null;
             this.submittedAt = time.now();
             this.reviewDueAt = this.submittedAt.plus(REVIEW_SLA);
         }
