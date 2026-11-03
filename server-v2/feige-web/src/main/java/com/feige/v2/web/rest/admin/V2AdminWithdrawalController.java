@@ -6,6 +6,8 @@ import java.util.Objects;
 import java.util.Set;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.application.AdminMfaService;
+import com.feige.v2.identity.domain.HighRiskAction;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -45,18 +47,24 @@ public class V2AdminWithdrawalController {
             com.feige.v2.platform.operation.AdminQueryService.MAX_PAGE_SIZE;
 
     private static final Set<SettlementRecord.State> QUEUE_STATES =
-            Set.of(SettlementRecord.State.PENDING, SettlementRecord.State.SETTLED,
+            Set.of(SettlementRecord.State.PENDING, SettlementRecord.State.PAYOUT_ACCEPTED,
+                    SettlementRecord.State.STUCK, SettlementRecord.State.SETTLED,
                     SettlementRecord.State.FAILED, SettlementRecord.State.REVERSED);
 
     private final WalletApplicationService wallets;
     private final AdminAuditService adminAudit;
     private final WechatPayerQueryService payerQuery;
+    /** P1-05：提现裁决是单点即可动他人资金的动作，必须先过管理员二次因子。 */
+    private final AdminMfaService adminMfa;
+
+    private static final String MFA_HEADER = "X-MFA-Code";
 
     public V2AdminWithdrawalController(WalletApplicationService wallets, AdminAuditService adminAudit,
-                                       WechatPayerQueryService payerQuery) {
+                                       WechatPayerQueryService payerQuery, AdminMfaService adminMfa) {
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
         this.payerQuery = Objects.requireNonNull(payerQuery, "payerQuery");
+        this.adminMfa = Objects.requireNonNull(adminMfa, "adminMfa");
     }
 
     @GetMapping
@@ -81,6 +89,8 @@ public class V2AdminWithdrawalController {
                                    HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.moneyOperator(request);
         PublicId withdrawalId = parseId(id);
+        adminMfa.requireSecondFactor(actor, V2Requests.context(request), HighRiskAction.WITHDRAWAL_PAYOUT,
+                request.getHeader(MFA_HEADER));
         var record = wallets.requireWithdrawalInTenant(actor.tenantId(), withdrawalId);
         // 真实出款渠道接通时解析收款人 openid（转账 appId 下）。
         // payerAccountId 是钱包**账本账户** id，不是用户身份账户 id：openid 绑定按 owner 查，
@@ -95,9 +105,7 @@ public class V2AdminWithdrawalController {
                 body.reason(), null, null,
                 "amount=" + result.amount() + " state=" + result.state(),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new WithdrawalView(result.withdrawalId().value(), result.walletAccountId().value(),
-                result.amount().minor(), result.amount().currency(),
-                AdminStateVocabulary.requireEmitted("AdminWithdrawalView.state", result.state().name()), null);
+        return viewOf(result, wallets.requireWithdrawalInTenant(actor.tenantId(), withdrawalId));
     }
 
     /** 驳回（解冻回可用余额）：只有 PENDING 可驳回，状态闸在领域内；理由必填。 */
@@ -107,6 +115,8 @@ public class V2AdminWithdrawalController {
                                  HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.moneyOperator(request);
         PublicId withdrawalId = parseId(id);
+        adminMfa.requireSecondFactor(actor, V2Requests.context(request), HighRiskAction.WITHDRAWAL_REJECT,
+                request.getHeader(MFA_HEADER));
         wallets.requireWithdrawalInTenant(actor.tenantId(), withdrawalId);
         var result = wallets.rejectWithdrawal(withdrawalId, body.reason(), actor.actorId());
         adminAudit.record(actor, SensitiveAction.WITHDRAWAL_REJECT, "settlement_record", withdrawalId,
@@ -116,7 +126,47 @@ public class V2AdminWithdrawalController {
         return new WithdrawalView(result.withdrawalId().value(), result.walletAccountId().value(),
                 result.amount().minor(), result.amount().currency(),
                 AdminStateVocabulary.requireEmitted("AdminWithdrawalView.state", result.state().name()),
-                body.reason());
+                body.reason(), null, null);
+    }
+
+    /** P0-04：渠道/人工确认到账——只落账不改渠道，PAYOUT_ACCEPTED/STUCK → SETTLED。 */
+    @PostMapping("/{id}/payout-succeeded")
+    public WithdrawalView payoutSucceeded(@PathVariable String id,
+                                          @RequestBody @Valid WithdrawalActionRequest body,
+                                          HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.moneyOperator(request);
+        PublicId withdrawalId = parseId(id);
+        adminMfa.requireSecondFactor(actor, V2Requests.context(request), HighRiskAction.WITHDRAWAL_PAYOUT,
+                request.getHeader(MFA_HEADER));
+        wallets.requireWithdrawalInTenant(actor.tenantId(), withdrawalId);
+        var result = wallets.confirmPayoutSucceeded(withdrawalId, actor.actorId());
+        adminAudit.record(actor, SensitiveAction.WITHDRAWAL_RELEASE, "settlement_record", withdrawalId,
+                body.reason(), null, null,
+                "amount=" + result.amount() + " state=" + result.state() + " channelConfirmed=SUCCEEDED",
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return viewOf(result, wallets.requireWithdrawalInTenant(actor.tenantId(), withdrawalId));
+    }
+
+    /** P0-04：渠道/人工确认失败——唯一解冻出口，PAYOUT_ACCEPTED/STUCK → FAILED。 */
+    @PostMapping("/{id}/payout-failed")
+    public WithdrawalView payoutFailed(@PathVariable String id,
+                                       @RequestBody @Valid WithdrawalActionRequest body,
+                                       HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.moneyOperator(request);
+        PublicId withdrawalId = parseId(id);
+        adminMfa.requireSecondFactor(actor, V2Requests.context(request), HighRiskAction.WITHDRAWAL_PAYOUT,
+                request.getHeader(MFA_HEADER));
+        wallets.requireWithdrawalInTenant(actor.tenantId(), withdrawalId);
+        var result = wallets.confirmPayoutFailed(withdrawalId, body.reason(), actor.actorId());
+        adminAudit.record(actor, SensitiveAction.WITHDRAWAL_REJECT, "settlement_record", withdrawalId,
+                body.reason(), null, null,
+                "amount=" + result.amount() + " state=" + result.state() + " channelConfirmed=FAILED",
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        var record = wallets.requireWithdrawalInTenant(actor.tenantId(), withdrawalId);
+        return new WithdrawalView(result.withdrawalId().value(), result.walletAccountId().value(),
+                result.amount().minor(), result.amount().currency(),
+                AdminStateVocabulary.requireEmitted("AdminWithdrawalView.state", result.state().name()),
+                body.reason(), record.channelRef(), record.channelAcceptedAt());
     }
 
     public record WithdrawalListView(List<WithdrawalRecord> items, String nextCursor, boolean hasMore) {
@@ -124,14 +174,23 @@ public class V2AdminWithdrawalController {
 
     public record WithdrawalRecord(String withdrawalId, String walletAccountId, Long amountMinor, String currency,
                                    String state, Instant requestedAt, Instant settledAt, String failureReason,
-                                   long version) {
+                                   String channelRef, Instant channelAcceptedAt, long version) {
     }
 
     public record WithdrawalView(String withdrawalId, String walletAccountId, Long amountMinor, String currency,
-                                 String state, String rejectReason) {
+                                 String state, String rejectReason, String channelRef, Instant channelAcceptedAt) {
     }
 
     public record WithdrawalActionRequest(@NotBlank @Size(min = 2, max = 512) String reason) {
+    }
+
+    /** 动作回执：状态词表走同一枚 vocabulary 键；渠道受理事实随回执透出（P0-04）。 */
+    private static WithdrawalView viewOf(WalletApplicationService.WithdrawalResult result,
+                                         SettlementRecord record) {
+        return new WithdrawalView(result.withdrawalId().value(), result.walletAccountId().value(),
+                result.amount().minor(), result.amount().currency(),
+                AdminStateVocabulary.requireEmitted("AdminWithdrawalView.state", result.state().name()),
+                null, record.channelRef(), record.channelAcceptedAt());
     }
 
     /** 包内共享：骑手收益看板内嵌的提现行与队列行同形（同一映射函数，不复制第二份口径）。 */
@@ -144,7 +203,8 @@ public class V2AdminWithdrawalController {
                         record.settlementId()),
                 AdminStateVocabulary.requireEmitted("AdminWithdrawalRecord.state", record.state().name(),
                         record.settlementId()),
-                record.requestedAt(), record.settledAt(), record.failureReason(), record.version());
+                record.requestedAt(), record.settledAt(), record.failureReason(),
+                record.channelRef(), record.channelAcceptedAt(), record.version());
     }
 
     private static PublicId parseId(String raw) {
