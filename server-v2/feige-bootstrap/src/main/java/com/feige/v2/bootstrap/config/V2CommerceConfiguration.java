@@ -868,6 +868,41 @@ public class V2CommerceConfiguration {
     }
 
     /**
+     * 存量明文评价积压 Gauge（OBSERVABILITY §3.3.1，台账 O-04）：V110 的「存量明文由回填
+     * 清干净」此前无法被证明也无法被证伪。与 CommerceAnomalyGauges 同一套桥接纪律，
+     * 数据源直接取评价仓储的整表 COUNT（跳过行计入）。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.SecondhandCommentPlaintextGauges secondhandCommentPlaintextGauges(
+            com.feige.v2.commerce.port.SecondhandTransactionRatingRepository ratings,
+            io.micrometer.core.instrument.MeterRegistry registry) {
+        return new com.feige.v2.bootstrap.event.SecondhandCommentPlaintextGauges(ratings, registry);
+    }
+
+    /** 独立 Bean 承载 @Scheduled，便于单测直接调 refresh 而不起调度（同 EventBacklogRefresher）。 */
+    @Bean
+    SecondhandCommentPlaintextRefresher secondhandCommentPlaintextRefresher(
+            com.feige.v2.bootstrap.event.SecondhandCommentPlaintextGauges gauges) {
+        return new SecondhandCommentPlaintextRefresher(gauges);
+    }
+
+    static final class SecondhandCommentPlaintextRefresher {
+
+        private final com.feige.v2.bootstrap.event.SecondhandCommentPlaintextGauges gauges;
+
+        SecondhandCommentPlaintextRefresher(
+                com.feige.v2.bootstrap.event.SecondhandCommentPlaintextGauges gauges) {
+            this.gauges = java.util.Objects.requireNonNull(gauges, "gauges");
+        }
+
+        @org.springframework.scheduling.annotation.Scheduled(
+                fixedDelayString = "${feige.v2.commerce.comment-backfill.gauge-poll-interval:15s}")
+        public void refresh() {
+            gauges.refresh();
+        }
+    }
+
+    /**
      * 超时任务调度器：把 {@code dueTimeouts/applyTimeout} 接进 {@code @EnableScheduling} 的调度循环。
      * 在此之前超时用例没有生产调用方——未付款单永不关单、库存永不释放、退款永不自动审核。
      *

@@ -5883,6 +5883,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/funds/compensation-cases/{id}/original-events": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 补偿工单红冲候选原始事件（P0-05：只返回工单差异主体在本校账本里真实落过的业务事件）
+         * @description 管理端红冲只能从这些候选中选择原事件，不允许自由输入；服务端在红冲时仍会校验
+         *     原分录租户与工单一致、且分录来源事实就是工单差异主体。工单已终态时 409。
+         */
+        get: operations["adminListCompensationOriginalEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/funds/compensation-cases/{id}/resolve": {
         parameters: {
             query?: never;
@@ -6034,8 +6060,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 提现放款（V77：解冻槽位出款给用户）
+         * 提现放款（V77：解冻槽位出款给用户；P0-04：渠道受理返回 PAYOUT_ACCEPTED）
          * @description 只消费已冻结槽位（领域内 CAS）；理由进 operation_audit，与资金侧结算审计双轨。
+         *     P0-04：真实出款渠道受理（ACCEPTED_ASYNC）时回执状态为 PAYOUT_ACCEPTED——受理≠到账，
+         *     冻结保持，后续只能由 payout-succeeded / payout-failed 或对账任务收敛；已受理后重复放款
+         *     不再外呼渠道、也不再改状态。
          */
         post: operations["adminCompleteWithdrawal"];
         delete?: never;
@@ -6057,10 +6086,59 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 提现驳回（V77：解冻回可用余额，不出款）
-         * @description 只有 PENDING 态可驳回（状态闸在领域内）；驳回理由必填并双轨落审计。
+         * 提现驳回（V77：解冻回可用余额；P0-04：仅未受理的 PENDING 可驳回）
+         * @description 只有"未受理的 PENDING"可驳回（状态闸在领域内）；渠道已受理（channelAcceptedAt 非空）
+         *     时驳回一律 409——钱可能已打出，解冻即双出。失败原因必填并双轨落审计。
          */
         post: operations["adminRejectWithdrawal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/withdrawals/{id}/payout-succeeded": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认渠道出款到账（P0-04：PAYOUT_ACCEPTED/STUCK → SETTLED，消费冻结槽位）
+         * @description 渠道回执/人工核实确认已到账后的收敛出口。只允许已受理待对账态（PAYOUT_ACCEPTED/STUCK）；
+         *     不再调用渠道（受理时已固化商户单号），只把冻结槽位落成出款账并置 SETTLED。
+         */
+        post: operations["adminConfirmWithdrawalPayoutSucceeded"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/withdrawals/{id}/payout-failed": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认渠道出款失败（P0-04：唯一解冻出口，PAYOUT_ACCEPTED/STUCK → FAILED）
+         * @description 渠道回执/人工核实确认打款失败后才允许解冻回可用余额并置 FAILED。只允许已受理待对账态；
+         *     未受理的 PENDING 应走驳回。失败依据必填并双轨落审计。
+         */
+        post: operations["adminConfirmWithdrawalPayoutFailed"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9514,6 +9592,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/invites/leaderboard": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 本校邀请排行榜
+         * @description 邀请成绩榜（V140）：按窗口统计本校每个邀请人的成功邀请人数，成绩倒序取前 20 行 （行数由服务端固定，没有 limit 参数——一个能被客户端调大的 limit 就是一张无上限的同学名单）。 窗口是滚动窗口不是自然周/自然月：WEEK = 截至此刻往回 7×24 小时，MONTH = 往回 30 天， ALL = 不限；缺省 WEEK，窗口值不在词表内按 400 拒（不静默回落，拼错要当场知道）。 名次是竞赛式（1、2、2、4）：并列同成绩拿同一个号。myRank 在自己的窗口内成绩为 0 时回 0， 语义是"本窗口无名次"而不是"第 0 名"。 信息面：只有同校同学的掩码昵称（首字符 + **，与被邀请人进度同一口径）与邀请人数， 不回手机号/学号/凭据；只读，无写副作用；窗口内无人邀请成功时 rows 为空数组。
+         */
+        get: operations["getInviteLeaderboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/tasks/today": {
         parameters: {
             query?: never;
@@ -11314,6 +11415,31 @@ export interface components {
             tasks: components["schemas"]["InviteeTaskProgress"][];
         };
         /**
+         * @description 排行榜统计窗口（V140）。滚动窗口，不是自然周/自然月：WEEK = 截至此刻往回 7×24 小时， MONTH = 往回 30 天，ALL = 不限时段。文案必须写"近 7 天"这类滚动措辞，不许写"本周"—— 自然周会在周一 00:00 把成绩清零，滚动窗口不会。
+         * @default WEEK
+         * @enum {string}
+         */
+        InviteLeaderboardWindow: "WEEK" | "MONTH" | "ALL";
+        /** @description 排行榜一行（V140）。rank 是竞赛式名次（1、2、2、4）：同成绩的人拿同一个号，下一个号跳过 被占用的位次；名次由"本窗口内成绩严格大于我的人数 + 1"算出，与 myRank 同一套算法。 */
+        InviteLeaderboardRow: {
+            /** @description 竞赛式名次；并列同号 */
+            rank: number;
+            /** @description 昵称首字符掩码（张三 → 张**）；账号行缺失等一致性异常回空串，不编造占位昵称 */
+            nicknameMasked: string;
+            /** @description 本窗口内的成功邀请人数 */
+            invitedCount: number;
+        };
+        /** @description 本校邀请排行榜（V140）。rows 最多 20 行且成绩倒序——行数由服务端固定，客户端不能放大； myRank/myInvitedCount 是全窗口聚合，即使我没出榜也照样给。 myRank = 0 表示"本窗口还没邀请成功过、无名次"，不是"第 0 名"。 */
+        InviteLeaderboard: {
+            window: components["schemas"]["InviteLeaderboardWindow"];
+            /** @description 榜单行（成绩倒序，并列时先达成者排前）；窗口内无人邀请成功时为空数组 */
+            rows: components["schemas"]["InviteLeaderboardRow"][];
+            /** @description 我的名次；0 = 本窗口无名次 */
+            myRank: number;
+            /** @description 我在本窗口内的成功邀请人数 */
+            myInvitedCount: number;
+        };
+        /**
          * @description 每日任务词表（identity/application/GrowthTask 逐字同序）：发帖/评论/点赞/签到/邀请/成交。 LIKE 计的是"给出的点赞"（LIKE_GIVEN）；TRADE 同时认二手成交与跑腿完成。
          * @enum {string}
          */
@@ -13010,7 +13136,7 @@ export interface components {
             hasMore: components["schemas"]["HasMore"];
         };
         /** @enum {string} */
-        CompensationCaseKind: "LATE_CALLBACK_AFTER_CLOSE" | "DUPLICATE_CHANNEL_TRANSACTION" | "GATEWAY_RESULT_UNKNOWN" | "REFUND_RETRIES_EXHAUSTED" | "REFUND_FUNDING_SHORTFALL" | "RECONCILIATION_DIFFERENCE" | "LEDGER_BALANCE_DRIFT" | "LEDGER_DUPLICATE_CAPTURE";
+        CompensationCaseKind: "LATE_CALLBACK_AFTER_CLOSE" | "DUPLICATE_CHANNEL_TRANSACTION" | "GATEWAY_RESULT_UNKNOWN" | "REFUND_RETRIES_EXHAUSTED" | "REFUND_FUNDING_SHORTFALL" | "RECONCILIATION_DIFFERENCE" | "LEDGER_BALANCE_DRIFT" | "LEDGER_DUPLICATE_CAPTURE" | "SETTLEMENT_STUCK";
         /** @enum {string} */
         CompensationCaseState: "OPEN" | "IN_REVIEW" | "RESOLVED" | "REJECTED";
         /** @description 补偿/资金差异工单；detail 为解密后的差异快照（仅管理端） */
@@ -13034,6 +13160,23 @@ export interface components {
             items: components["schemas"]["AdminCompensationCase"][];
             nextCursor?: components["schemas"]["CursorOrNull"];
             hasMore: components["schemas"]["HasMore"];
+        };
+        /** @description 工单差异主体在账本里真实落过的业务事件（红冲候选；P0-05）。 */
+        AdminCompensationOriginalEvent: {
+            businessEventId: string;
+            /** @description 账本来源类型词表（LedgerSourceType） */
+            sourceType: string;
+            amountMinor: components["schemas"]["MoneyMinor"];
+            currency: components["schemas"]["CurrencyCode"];
+            occurredAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /**
+         * @description 单张工单的红冲候选事件。按"工单差异主体"聚合返回，条数与该主体在账本中的业务事实数同阶
+         *     （正常订单/退款/提现的候选事件以个位数计，服务端 maxItems 50 兜底），管理端一次拉全、
+         *     不翻页——它不是数据列表，而是裁决表单的选项集。
+         */
+        AdminCompensationOriginalEventListResponse: {
+            items: components["schemas"]["AdminCompensationOriginalEvent"][];
         };
         AdminCompensationCaseResolveRequest: {
             approved: boolean;
@@ -16484,10 +16627,12 @@ export interface components {
             url: string;
         };
         /**
-         * @description 提现结算单状态（settlement_record.state 的 WITHDRAWAL 子集）
+         * @description 提现结算单状态（settlement_record.state 的 WITHDRAWAL 子集）。
+         *     PAYOUT_ACCEPTED = 渠道已受理、等待到账终态（冻结保持）；STUCK = 受理后长期无终态，
+         *     转人工核实（冻结保持，只有渠道确认失败才解冻）。P0-04。
          * @enum {string}
          */
-        AdminWithdrawalState: "PENDING" | "SETTLED" | "FAILED" | "REVERSED";
+        AdminWithdrawalState: "PENDING" | "PAYOUT_ACCEPTED" | "STUCK" | "SETTLED" | "FAILED" | "REVERSED";
         /** @description 提现队列表行；walletAccountId 是申请人的钱包账户（伪标识） */
         AdminWithdrawalRecord: {
             withdrawalId: components["schemas"]["UuidV7"];
@@ -16499,8 +16644,12 @@ export interface components {
             requestedAt: components["schemas"]["DateTimeRfc3339"];
             /** @description 出款/驳回时刻；PENDING 为 null */
             settledAt?: components["schemas"]["DateTimeRfc3339"];
-            /** @description 驳回/失败理由；非 FAILED 为 null */
+            /** @description 驳回/失败理由；非 FAILED/STUCK 为 null */
             failureReason?: string;
+            /** @description 渠道受理单号/批次号；渠道受理后携带（P0-04） */
+            channelRef?: string;
+            /** @description 渠道受理时刻；非空 = 渠道已接单，禁止解冻（P0-04） */
+            channelAcceptedAt?: components["schemas"]["DateTimeRfc3339"];
             /**
              * Format: int64
              * @description 行版本号（乐观锁）
@@ -16522,6 +16671,10 @@ export interface components {
             state: components["schemas"]["AdminWithdrawalState"];
             /** @description 仅驳回回执携带 */
             rejectReason?: string;
+            /** @description 渠道受理单号/批次号；渠道受理后携带（P0-04） */
+            channelRef?: string;
+            /** @description 渠道受理时刻；非空 = 渠道已接单（P0-04） */
+            channelAcceptedAt?: components["schemas"]["DateTimeRfc3339"];
         };
         /** @description 裁决理由必填（放款与驳回都进 operation_audit） */
         AdminWithdrawalActionRequest: {
@@ -26856,6 +27009,35 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    adminListCompensationOriginalEvents: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 候选原始事件（按发生时刻升序，同一业务事件只出现一次） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCompensationOriginalEventListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     adminResolveCompensationCase: {
         parameters: {
             query?: never;
@@ -27100,6 +27282,96 @@ export interface operations {
         };
         responses: {
             /** @description 驳回后的提现单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminWithdrawalView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    adminConfirmWithdrawalPayoutSucceeded: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminWithdrawalActionRequest"];
+            };
+        };
+        responses: {
+            /** @description 确认到账后的提现单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminWithdrawalView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    adminConfirmWithdrawalPayoutFailed: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminWithdrawalActionRequest"];
+            };
+        };
+        responses: {
+            /** @description 确认失败后的提现单 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -32849,6 +33121,33 @@ export interface operations {
                     "application/json": components["schemas"]["InviteeProgressView"][];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getInviteLeaderboard: {
+        parameters: {
+            query?: {
+                window?: components["schemas"]["InviteLeaderboardWindow"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 排行榜榜单与我的名次 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteLeaderboard"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
         };
     };

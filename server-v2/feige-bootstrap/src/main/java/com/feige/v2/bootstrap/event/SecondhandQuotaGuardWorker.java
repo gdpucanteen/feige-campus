@@ -43,6 +43,11 @@ public final class SecondhandQuotaGuardWorker {
         for (Long tenantId : listings.tenantsWithOnline()) {
             try {
                 var summary = guard.enforceTenant(tenantId);
+                if (summary.truncated()) {
+                    // 单轮 200 卖家上限触顶：超出的卖家本轮不处理，必须显式暴露——此前只有 log.info，
+                    // 没有任何告警面（台账 O-04 同族条）。持续触顶 = 尾部卖家长期饥饿。
+                    metrics.secondhandQuotaGuardTruncated();
+                }
                 if (summary.listingsDelisted() > 0 || summary.truncated()) {
                     log.info("quota guard: tenant={} scanned={} overQuota={} delisted={} truncated={}",
                             tenantId, summary.sellersScanned(), summary.sellersOverQuota(),

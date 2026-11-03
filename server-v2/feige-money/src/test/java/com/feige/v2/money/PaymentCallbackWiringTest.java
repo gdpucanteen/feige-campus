@@ -258,6 +258,7 @@ class PaymentCallbackWiringTest {
         @Override public void secondhandListingPublish(String outcome) { }
         @Override public void secondhandQuotaGuardDelist(long count) { }
         @Override public void secondhandQuotaGuardFailure() { }
+        @Override public void secondhandQuotaGuardTruncated() { }
         @Override public void secondhandProfileAccessed() { }
         @Override public void contentPublish(String result, boolean anonymous) { }
         @Override public void errandOrderCreate(String result) { }

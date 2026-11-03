@@ -34,6 +34,13 @@ public interface V2Metrics {
     /** 到期超额处理单租户处理失败计数（原先异常只落日志、无告警面）。 */
     void secondhandQuotaGuardFailure();
 
+    /**
+     * 到期超额处理单轮触及 200 卖家上限（{@code truncated=true}）：超出的卖家本轮不处理。
+     * 此前只落 log.info，注释自己写着「必须显式暴露（避免静默漏处理造成长期饥饿）」却没有
+     * 任何告警面（台账 O-04 同族条）。每发生一轮计一次。
+     */
+    void secondhandQuotaGuardTruncated();
+
     /** 二手 360° 档案查看（查看即审计的观测面，与访问审计表同源）。 */
     void secondhandProfileAccessed();
 
@@ -133,6 +140,7 @@ public interface V2Metrics {
             @Override public void secondhandListingPublish(String outcome) { }
             @Override public void secondhandQuotaGuardDelist(long count) { }
             @Override public void secondhandQuotaGuardFailure() { }
+            @Override public void secondhandQuotaGuardTruncated() { }
             @Override public void secondhandProfileAccessed() { }
             @Override public void contentPublish(String result, boolean anonymous) { }
             @Override public void errandOrderCreate(String result) { }

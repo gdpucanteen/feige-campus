@@ -128,6 +128,65 @@ class JooqSecondhandTransactionRatingRepositoryTest {
         assertThat(db.lastBindings()[0]).isEqualTo(71L);
     }
 
+    @Test
+    @DisplayName("重加密扫描排除已记入跳过表的行：NOT EXISTS durable_job，business_key 由 hex(id) 在 SQL 侧同源算出")
+    void pendingEncryptionExcludesSkippedRows() {
+        PublicId ratingId = PublicId.random();
+        db.enqueueRows(new Field<?>[] {ID, DSL.field(DSL.name("comment_text"), String.class)},
+                new Object[] {UuidBytes.toBytes(ratingId.uuid()), "存量明文"});
+
+        var pending = repository.pendingCommentEncryption(50);
+
+        assertThat(pending).hasSize(1);
+        assertThat(pending.get(0).ratingId()).isEqualTo(ratingId);
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("from `secondhand_transaction_rating`")
+                .contains("`comment_ciphertext` is null").contains("`comment_text` is not null")
+                .contains("not exists").contains("from `durable_job`")
+                .contains("`job_type` = ?").contains("concat('secondhand-comment-encrypt:', hex(")
+                .contains("order by").contains("limit ?");
+        // job_type 绑定值必须与 markEncryptionFailed 写入的类型逐字一致，否则排除永远落空
+        assertThat(db.lastBindings()).contains(JooqSecondhandTransactionRatingRepository.ENCRYPT_SKIP_JOB_TYPE);
+    }
+
+    @Test
+    @DisplayName("markEncryptionFailed 写 durable_job 一条 BLOCKED 跳过行，key 为前缀+主键 HEX；撞键转 false")
+    void markEncryptionFailedInsertsBlockedSkipRow() {
+        PublicId ratingId = PublicId.random();
+        String expectedKey = "secondhand-comment-encrypt:" + java.util.HexFormat.of().withUpperCase()
+                .formatHex(UuidBytes.toBytes(ratingId.uuid()));
+
+        assertThat(repository.markEncryptionFailed(ratingId, "IllegalStateException: AAD 不匹配", NOW)).isTrue();
+
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).startsWith("insert into `durable_job`");
+        assertThat(db.lastBindings()).contains("SECONDHAND_COMMENT_ENCRYPT_SKIP", expectedKey, "BLOCKED",
+                "IllegalStateException: AAD 不匹配", LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+
+        db.enqueueDuplicateKey("uk_job_business_key");
+        assertThat(repository.markEncryptionFailed(ratingId, "again", NOW)).isFalse();
+
+        db.enqueueFailure(new org.jooq.exception.DataAccessException("connection dead"));
+        org.assertj.core.api.Assertions.assertThatExceptionOfType(org.jooq.exception.DataAccessException.class)
+                .isThrownBy(() -> repository.markEncryptionFailed(ratingId, "again", NOW));
+    }
+
+    @Test
+    @DisplayName("明文积压读数整表 COUNT；跳过行仍计入（跳过不是清完）")
+    void pendingEncryptionCountUsesWholeTablePredicate() {
+        db.enqueueRows(new Field<?>[] {DSL.field(DSL.name("count(*)"), Integer.class)},
+                new Object[] {7});
+
+        assertThat(repository.pendingCommentEncryptionCount()).isEqualTo(7L);
+
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("count(").contains("from `secondhand_transaction_rating`")
+                .contains("`comment_ciphertext` is null").contains("`comment_text` is not null");
+
+        db.enqueueEmptySelect();
+        assertThat(repository.pendingCommentEncryptionCount()).isZero();
+    }
+
     private static String decryptOrNull(byte[] ciphertext,
                                         com.feige.v2.commerce.domain.trade.SecondhandTransactionRating rating) {
         try {

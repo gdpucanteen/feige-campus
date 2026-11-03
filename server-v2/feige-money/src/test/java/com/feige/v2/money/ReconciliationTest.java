@@ -174,7 +174,7 @@ class ReconciliationTest {
                 .extracting(error -> ((V2Exception) error).errorCode()).isEqualTo(ErrorCode.CONFLICT);
 
         CompensationCase second = CompensationCase.open(world.ids.next(), TENANT,
-                CompensationKind.RECONCILIATION_DIFFERENCE, "payment_order", world.ids.next(), cny(900),
+                CompensationKind.LEDGER_DUPLICATE_CAPTURE, "payment_order", order.orderId(), cny(900),
                 "另一笔需红冲", buyer, order.traceId(), world.time.now());
         PublicId freshCaseId = world.caseStore.openIfAbsent(second).caseId();
         LedgerApplicationService.PostResult reversed = world.reconciliation.reverseAsCompensation(
@@ -190,6 +190,55 @@ class ReconciliationTest {
         assertThat(world.derived(wallet).chainBroken()).isFalse();
         assertThat(world.caseStore.all()).hasSize(2);
         assertThat(world.auditTrail.contains("COMPENSATION_REVERSAL_POSTED")).isTrue();
+        // P0-05：红冲成功即关闭工单，同一工单不能再次作为修正依据
+        assertThat(world.caseStore.requireById(freshCaseId).state()).isEqualTo(CompensationCase.State.RESOLVED);
+        assertThatThrownBy(() -> world.reconciliation.reverseAsCompensation(
+                order.captureBusinessEventId(), order.captureBusinessEventId() + ":manual-reversal-2", freshCaseId,
+                reviewer, "重复使用同一工单"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode()).isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("P0-05：跨校红冲被拒——原分录租户必须等于工单租户")
+    void crossTenantReversalIsRejected() {
+        PublicId wallet = world.userWallet(TENANT, buyer).accountId();
+        PaymentOrder order = world.paidTopUp(buyer, wallet, 900);
+        long otherTenant = TENANT + 1;
+        CompensationCase foreign = CompensationCase.open(world.ids.next(), otherTenant,
+                CompensationKind.RECONCILIATION_DIFFERENCE, "payment_order", order.orderId(), cny(900),
+                "他校工单不得冲本校账", buyer, order.traceId(), world.time.now());
+        PublicId foreignCaseId = world.caseStore.openIfAbsent(foreign).caseId();
+
+        assertThatThrownBy(() -> world.reconciliation.reverseAsCompensation(
+                order.captureBusinessEventId(), order.captureBusinessEventId() + ":cross-tenant-reversal",
+                foreignCaseId, PublicId.random(), "跨校红冲"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode()).isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        // 账本没有新增红冲分录，工单仍在 OPEN
+        assertThat(world.ledgerStore.findByBusinessEvent(order.captureBusinessEventId())).hasSize(2);
+        assertThat(world.caseStore.requireById(foreignCaseId).state()).isEqualTo(CompensationCase.State.OPEN);
+    }
+
+    @Test
+    @DisplayName("P0-05：原事件不属于工单差异主体时拒绝——拿到别的 businessEventId 也冲不了")
+    void reversalWithUnrelatedBusinessEventIsRejected() {
+        PublicId wallet = world.userWallet(TENANT, buyer).accountId();
+        PaymentOrder order = world.paidTopUp(buyer, wallet, 900);
+        CompensationCase unrelated = CompensationCase.open(world.ids.next(), TENANT,
+                CompensationKind.RECONCILIATION_DIFFERENCE, "payment_order", world.ids.next(), cny(900),
+                "工单主体不是这笔订单", buyer, order.traceId(), world.time.now());
+        PublicId caseId = world.caseStore.openIfAbsent(unrelated).caseId();
+
+        assertThatThrownBy(() -> world.reconciliation.reverseAsCompensation(
+                order.captureBusinessEventId(), order.captureBusinessEventId() + ":unrelated-reversal",
+                caseId, PublicId.random(), "无关事件红冲"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode()).isEqualTo(ErrorCode.CONFLICT);
+
+        assertThat(world.ledgerStore.findByBusinessEvent(order.captureBusinessEventId())).hasSize(2);
+        assertThat(world.caseStore.requireById(caseId).state()).isEqualTo(CompensationCase.State.OPEN);
     }
 
     @Test
@@ -235,6 +284,32 @@ class ReconciliationTest {
         assertThat(world.available(sellerWallet)).isEqualTo(cny(1_000));
         assertThat(world.derived(sellerWallet).available()).isEqualTo(cny(1_000));
         assertThat(world.ledgerBalance(world.escrow(TENANT).accountId(), LedgerBalanceSlot.AVAILABLE)).isEqualTo(cny(0));
+    }
+
+    @Test
+    @DisplayName("P0-05：红冲候选只取工单差异主体在本校账本里的真实事件；跨校工单 404")
+    void originalEventsAreScopedToCaseSubjectAndTenant() {
+        PublicId wallet = world.userWallet(TENANT, buyer).accountId();
+        PaymentOrder order = world.paidTopUp(buyer, wallet, 900);
+        CompensationCase subjectCase = CompensationCase.open(world.ids.next(), TENANT,
+                CompensationKind.RECONCILIATION_DIFFERENCE, "payment_order", order.orderId(), cny(900),
+                "候选事件", buyer, order.traceId(), world.time.now());
+        PublicId caseId = world.caseStore.openIfAbsent(subjectCase).caseId();
+
+        assertThat(world.reconciliation.originalEventsOfCase(TENANT, caseId))
+                .extracting(entry -> entry.businessEventId())
+                .containsOnly(order.captureBusinessEventId());
+        assertThatThrownBy(() -> world.reconciliation.originalEventsOfCase(TENANT + 1, caseId))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+
+        // 已终态工单不再提供候选（不能再被红冲）
+        world.reconciliation.resolveCase(caseId, PublicId.random(), true, "结单", 0L);
+        assertThatThrownBy(() -> world.reconciliation.originalEventsOfCase(TENANT, caseId))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
     }
 
     private void addStatementLine(PaymentOrder order, String channelTransactionId, Money amount, boolean paid) {

@@ -26,9 +26,12 @@ import com.feige.v2.money.domain.ledger.LedgerDirection;
 import com.feige.v2.money.domain.ledger.LedgerEntry;
 import com.feige.v2.money.domain.ledger.LedgerLeg;
 import com.feige.v2.money.domain.ledger.LedgerSourceType;
+import com.feige.v2.money.domain.reconciliation.CompensationCase;
+import com.feige.v2.money.domain.reconciliation.CompensationKind;
 import com.feige.v2.money.domain.settlement.SettlementRecord;
 import com.feige.v2.money.domain.wallet.WalletAccount;
 import com.feige.v2.money.port.AuditTrailPort;
+import com.feige.v2.money.port.CompensationCaseRepository;
 import com.feige.v2.money.port.DomainEventPublisher;
 import com.feige.v2.money.port.DurableJobPort;
 import com.feige.v2.money.port.IdempotentCommandRepository;
@@ -63,6 +66,8 @@ public class WalletApplicationService {
     private final MoneyIdGenerator ids;
     /** 出款受理后排对账任务（LED-02）：与其它端口同源注入，不设退化空实现。 */
     private final DurableJobPort reconcileJobs;
+    /** 出款受理后无法自动收敛的差异只能进补偿工单（P0-04），同样不设退化实现。 */
+    private final CompensationCaseRepository compensationCases;
 
     /**
      * 提现总开关（forum_setting money.withdrawalEnabled，fail-closed）：缺省=允许（既有单测行为不变）。
@@ -96,7 +101,8 @@ public class WalletApplicationService {
                                     WalletRepository wallets, SettlementRepository settlements,
                                     SettlementApplicationService settleUseCase, IdempotentCommandRepository idempotency,
                                     DomainEventPublisher events, AuditTrailPort audit, UnitOfWork unitOfWork,
-                                    TimeProvider time, MoneyIdGenerator ids, DurableJobPort reconcileJobs) {
+                                    TimeProvider time, MoneyIdGenerator ids, DurableJobPort reconcileJobs,
+                                    CompensationCaseRepository compensationCases) {
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.ledgerStore = Objects.requireNonNull(ledgerStore, "ledgerStore");
         this.wallets = Objects.requireNonNull(wallets, "wallets");
@@ -111,6 +117,8 @@ public class WalletApplicationService {
         // 出款受理后的终态对账依赖持久化任务（LED-02）：没有任务出口的装配等于"受理后无人收敛"，
         // 与缺渠道凭据同级的装配错误，构造期即拒绝。
         this.reconcileJobs = Objects.requireNonNull(reconcileJobs, "reconcileJobs");
+        // 受理后无法自动收敛的差异必须有补偿工单兜底（P0-04）：人工核实入口不能是"没有出口"。
+        this.compensationCases = Objects.requireNonNull(compensationCases, "compensationCases");
     }
 
     public record SlotCommand(long tenantId, PublicId accountId, Money amount, String businessEventId,
@@ -260,18 +268,28 @@ public class WalletApplicationService {
     }
 
     /**
-     * 放款重载：{@code payeeIdentifier} 非空且真实出款渠道已接通时，
-     * 先走渠道出款预检（fail-closed：渠道拒绝即整单保持 PENDING，账本不动），再落账。
-     * 渠道未接通 / 标识为空 = 人工打款 + 台账记录的既有口径，行为与引入前完全一致。
+     * 放款重载（P0-04）：渠道未接通 = 人工打款台账口径；渠道接通时先请求真实出款，
+     * <b>受理事实（PAYOUT_ACCEPTED + 渠道单号 + 受理时刻）先落库</b>，再决定是否同步落账。
      *
-     * <p>渠道异步受理（{@code ACCEPTED_ASYNC}，LED-02）不等于到账：受理后结算单<b>保持 PENDING</b>、
-     * 冻结资金保持冻结，由 {@link #reconcileAcceptedPayout}（durable job {@code RECONCILE_PAYOUT}）
-     * 在超时窗后收敛终态；只有渠道同步确认到账（{@code COMPLETED_SYNC}）才直接落账 SETTLED。
+     * <p>三条硬口径：
+     * <ul>
+     *   <li>受理后（PAYOUT_ACCEPTED/STUCK）不得再次外呼、不得驳回、不得自动解冻；重复点击只补排对账任务。</li>
+     *   <li>同步成功但账本失败：渠道可能已打款，冻结保持并开 SETTLEMENT_STUCK 补偿工单，绝不自动解冻。</li>
+     *   <li>只有渠道/人工确认失败（{@link #confirmPayoutFailed}）才解冻；确认成功走
+     *       {@link #confirmPayoutSucceeded} 落 SETTLED。</li>
+     * </ul>
      */
     public WithdrawalResult completeWithdrawal(PublicId withdrawalId, PublicId operatorId,
                                                String payeeIdentifier) {
         SettlementRecord record = settlements.requireById(withdrawalId);
         requireWithdrawal(record);
+        if (record.state() == SettlementRecord.State.PAYOUT_ACCEPTED
+                || record.state() == SettlementRecord.State.STUCK) {
+            // 渠道侧已有商户单号：重试只补排对账任务，不第二次外呼、不改状态。
+            schedulePayoutReconcile(record);
+            return new WithdrawalResult(record.settlementId(), record.payerAccountId(), record.amount(),
+                    record.state(), true);
+        }
         if (record.state() != SettlementRecord.State.PENDING) {
             throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("提现 " + withdrawalId + " 状态 " + record.state()
                     + " 不可放款（只有 PENDING 可以放款）");
@@ -285,8 +303,9 @@ public class WalletApplicationService {
                         "真实出款已启用，但提现账户缺少微信 openid，拒绝按人工口径落账");
             }
             PayoutGateway.PayoutAck ack = settleUseCase.requestRealPayout(record, payeeIdentifier);
+            record = recordChannelAcceptance(record, ack);
             if (ack.status() == PayoutGateway.Status.ACCEPTED_ASYNC) {
-                // 受理≠到账：不落 SETTLED，排一张对账任务，超时窗后由 worker 收敛终态。
+                // 受理≠到账：状态停在 PAYOUT_ACCEPTED、冻结不动，排对账任务等渠道终态。
                 schedulePayoutReconcile(record);
                 return new WithdrawalResult(record.settlementId(), record.payerAccountId(), record.amount(),
                         record.state(), false);
@@ -297,9 +316,9 @@ public class WalletApplicationService {
         try {
             settled = settleUseCase.settlePendingOnly(payout, operatorId, LedgerBalanceSlot.FROZEN);
         } catch (V2Exception ex) {
-            // 落账失败已被 SettlementApplicationService 在回滚后写成 FAILED；FAILED 不是可驳回/可放款态，
-            // 若不同时解冻，这笔冻结额就再也没有释放路径（用户看到"没成"，钱却取不出来）。
-            releaseFailedPayout(withdrawalId, operatorId);
+            // 账本失败事实已由 SettlementApplicationService 在回滚后落库（FAILED）。
+            // 渠道已受理时这笔钱可能已经出去了：不解冻，转 STUCK + 补偿工单。
+            settleLedgerFailure(withdrawalId, operatorId);
             throw ex;
         }
         return new WithdrawalResult(record.settlementId(), record.payerAccountId(), record.amount(),
@@ -307,7 +326,22 @@ public class WalletApplicationService {
     }
 
     /**
-     * 出款受理成功点投递对账任务（LED-02）：去重键 {@code RECONCILE_PAYOUT:<withdrawalId>} 保证
+     * 渠道受理事实必须先于任何账本动作落库（P0-04）：这是"钱可能已经出去"的唯一本地证据。
+     * 缺渠道单号的回执按能力错误拒绝——没有单号既无法对账也无法追款。
+     */
+    private SettlementRecord recordChannelAcceptance(SettlementRecord record, PayoutGateway.PayoutAck ack) {
+        if (ack == null || ack.channelRef() == null || ack.channelRef().isBlank()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                    "出款渠道受理回执缺少渠道单号，拒绝把提现推进到已受理（无单号无法对账/追款）");
+        }
+        SettlementRecord accepted = record.acceptedByChannel(ack.channelRef(), time.now());
+        SettlementRecord saved = settlements.save(accepted, record.expectedVersion());
+        audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_PAYOUT_ACCEPTED", record.settlementId(), "ACCEPTED",
+                "channelRef=" + ack.channelRef() + " status=" + ack.status(), record.traceId());
+        return saved;
+    }
+
+    /** 出款受理成功点投递对账任务（LED-02）：去重键 {@code RECONCILE_PAYOUT:<withdrawalId>} 保证
      * 同一提现单只排一张——重复放款重试、worker 与人工并发都只形成一条收敛入口。
      * 排期失败按装配错误如实抛出：受理已发生而任务没排上等于"渠道可能已打款但本地永不收敛"。
      */
@@ -321,9 +355,11 @@ public class WalletApplicationService {
 
     /** 出款对账裁决（worker 只看它决定结单/重投，不判业务）。 */
     public enum PayoutReconcileStatus {
-        /** 超时窗已过且仍无渠道终态：已置 FAILED 并解冻（转人工核实）。 */
+        /** 超时窗已过且渠道未受理（历史/人工口径）：已置 FAILED 并解冻。 */
         RELEASED_ON_TIMEOUT,
-        /** 已是终态（SETTLED/FAILED/REVERSED）：无需收敛。 */
+        /** 超时窗已过且渠道已受理：已置 STUCK 并开补偿工单，冻结不动（P0-04）。 */
+        MARKED_STUCK,
+        /** 已是终态（SETTLED/FAILED/REVERSED/STUCK）：无需收敛。 */
         ALREADY_TERMINAL,
         /** 仍在超时窗内：不动，{@code recheckAfter} 后再看。 */
         NOT_DUE_YET
@@ -337,21 +373,16 @@ public class WalletApplicationService {
     }
 
     /**
-     * 出款终态对账（LED-02）："渠道异步受理了这笔提现"之后的唯一收敛入口。
+     * 出款终态对账（LED-02 + P0-04）："渠道异步受理了这笔提现"之后的唯一收敛入口。
      *
      * <p>三条出口（与 durable job worker 的裁决一一对应）：
      * <ol>
-     *   <li>已是终态（渠道同步确认落账 / 管理员驳回 / 此前已判超时）→ 跳过；</li>
-     *   <li>仍在超时窗内（{@code requestedAt + money.payoutReconcileTimeoutMinutes > now}）→ 不动，
-     *       报告还剩多久（超时窗热读：排期之后管理员调大窗口，任务早到也不误判）；</li>
-     *   <li>超时且仍 PENDING → 判 {@code FAILED}（理由注明"对账超时转人工"）并在同一事务解冻，
-     *       与 {@link #rejectWithdrawal} 共用 {@code <event>:unfreeze} 幂等键——两条路径并发也
-     *       只可能形成一笔反向分录。</li>
+     *   <li>已是终态/已转 STUCK → 跳过；</li>
+     *   <li>仍在超时窗内 → 不动，报告还剩多久（超时窗热读：排期之后管理员调大窗口，任务早到也不误判）；</li>
+     *   <li>超时：<b>渠道已受理</b>（channel_accepted_at 非空）→ 置 STUCK + 开 SETTLEMENT_STUCK
+     *       补偿工单，冻结保持，绝不自动解冻；仅"无渠道受理事实"的历史/人工口径才保持
+     *       旧的安全解冻路径（那时不存在渠道已打款的可能）。</li>
      * </ol>
-     *
-     * <p>判 FAILED 是<b>保守收敛</b>而非"确认失败"：渠道终态回调缺失时本地无从证明到账与否，
-     * 把冻结额解冻回可用并留下审计事实（WITHDRAWAL_RECONCILE_TIMEOUT），真到账了由人工凭渠道
-     * 商户单号追扣；永不收敛（冻结额悬死）比一次可审计的人工核对代价大。
      *
      * @param operatorId 人工触发对账时的操作者；worker 触发传 {@code null}（与账本 post 的
      *                   "渠道回调/worker 触发传 null"口径一致），审计 detail 里注明来源
@@ -359,7 +390,8 @@ public class WalletApplicationService {
     public PayoutReconcileDecision reconcileAcceptedPayout(PublicId withdrawalId, PublicId operatorId) {
         SettlementRecord record = settlements.requireById(withdrawalId);
         requireWithdrawal(record);
-        if (record.state() != SettlementRecord.State.PENDING) {
+        if (record.state() != SettlementRecord.State.PENDING
+                && record.state() != SettlementRecord.State.PAYOUT_ACCEPTED) {
             return PayoutReconcileDecision.done(PayoutReconcileStatus.ALREADY_TERMINAL);
         }
         Duration timeout = Duration.ofMinutes(payoutReconcileTimeoutMinutes.getAsInt());
@@ -378,7 +410,8 @@ public class WalletApplicationService {
         SettlementRecord record = settlements.requireById(withdrawalId);
         requireWithdrawal(record);
         record = settlements.findByBusinessEventForUpdate(record.businessEventId()).orElse(record);
-        if (record.state() != SettlementRecord.State.PENDING) {
+        if (record.state() != SettlementRecord.State.PENDING
+                && record.state() != SettlementRecord.State.PAYOUT_ACCEPTED) {
             return PayoutReconcileDecision.done(PayoutReconcileStatus.ALREADY_TERMINAL);
         }
         Instant now = time.now();
@@ -389,6 +422,16 @@ public class WalletApplicationService {
         }
         String reason = "出款渠道受理后超过 " + payoutReconcileTimeoutMinutes.getAsInt()
                 + " 分钟未收到到账终态，对账超时转人工核实（商户单号 " + record.businessEventId() + "）";
+        if (record.channelAccepted()) {
+            // P0-04：渠道已接单，钱可能已经出去——禁止解冻，转人工核实并把冻结留在原处。
+            SettlementRecord stuck = settlements.save(record.stuck(reason, now), record.expectedVersion());
+            openStuckCase(stuck, operatorId, reason);
+            audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_RECONCILE_TIMEOUT", withdrawalId, "STUCK",
+                    reason + " channelRef=" + record.channelRef() + " operator="
+                            + (operatorId == null ? "worker:RECONCILE_PAYOUT" : operatorId),
+                    stuck.traceId());
+            return PayoutReconcileDecision.done(PayoutReconcileStatus.MARKED_STUCK);
+        }
         LedgerAccount wallet = requireWalletAccount(record.tenantId(), record.payerAccountId(), record.amount());
         // 解冻幂等键与驳回/放款失败收口同源：三方并发只有一方能落这笔反向分录。
         ledger.post(record.businessEventId() + ":unfreeze", record.tenantId(),
@@ -401,15 +444,26 @@ public class WalletApplicationService {
     }
 
     /**
-     * 放款失败后的资金收口：仅当结算单确实停在 FAILED（即失败事实已落库）才解冻。
-     * 解冻幂等键与 {@link #rejectWithdrawal} 同源（{@code <event>:unfreeze}），
-     * 即便两条路径并发也只可能形成一笔反向分录。
+     * 账本落账失败后的资金收口（P0-04）：仅当结算单确实停在 FAILED 才处理。
+     * <ul>
+     *   <li>渠道已受理：钱可能已出 → 转 STUCK + 补偿工单，冻结保持，绝不解冻；</li>
+     *   <li>渠道未受理（人工口径）：不存在渠道打款事实，解冻回可用（旧行为）。</li>
+     * </ul>
      */
-    private void releaseFailedPayout(PublicId withdrawalId, PublicId operatorId) {
+    private void settleLedgerFailure(PublicId withdrawalId, PublicId operatorId) {
         unitOfWork.inTransaction(() -> {
             SettlementRecord record = settlements.requireById(withdrawalId);
             requireWithdrawal(record);
             if (record.state() != SettlementRecord.State.FAILED) {
+                return null;
+            }
+            if (record.channelAccepted()) {
+                String reason = "渠道已受理但本地账本落账失败，冻结保持，待人工凭渠道单号核实（"
+                        + record.failureReason() + "）";
+                SettlementRecord stuck = settlements.save(record.stuck(reason, time.now()), record.expectedVersion());
+                openStuckCase(stuck, operatorId, reason);
+                audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_PAYOUT_FAILED_FROZEN", withdrawalId, "STUCK",
+                        reason + " channelRef=" + record.channelRef(), stuck.traceId());
                 return null;
             }
             LedgerAccount wallet = requireWalletAccount(record.tenantId(), record.payerAccountId(), record.amount());
@@ -418,6 +472,74 @@ public class WalletApplicationService {
             audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_PAYOUT_FAILED_RELEASED", withdrawalId,
                     "FAILED", "放款失败已解冻: " + record.failureReason(), record.traceId());
             return null;
+        });
+    }
+
+    /** 受理后无法自动收敛的差异统一进补偿工单（同单去重）。 */
+    private void openStuckCase(SettlementRecord record, PublicId operatorId, String detail) {
+        CompensationCase opening = CompensationCase.open(ids.next(), record.tenantId(),
+                CompensationKind.SETTLEMENT_STUCK, "settlement_record", record.settlementId(), record.amount(),
+                detail + " businessEvent=" + record.businessEventId()
+                        + (record.channelRef() == null ? "" : " channelRef=" + record.channelRef()),
+                operatorId, record.traceId(), time.now());
+        CompensationCaseRepository.OpenResult opened = compensationCases.openIfAbsent(opening);
+        audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_PAYOUT_STUCK", record.settlementId(), "STUCK",
+                "caseId=" + opened.caseId() + " created=" + opened.createdThisCall() + " " + detail,
+                record.traceId());
+    }
+
+    /**
+     * 渠道/人工确认到账（P0-04 收敛出口）：消费已冻结槽位落账，状态 SETTLED。
+     * 只允许已受理的单（PAYOUT_ACCEPTED/STUCK）；PENDING 未受理请走 completeWithdrawal。
+     */
+    public WithdrawalResult confirmPayoutSucceeded(PublicId withdrawalId, PublicId operatorId) {
+        SettlementRecord record = settlements.requireById(withdrawalId);
+        requireWithdrawal(record);
+        if (record.state() != SettlementRecord.State.PAYOUT_ACCEPTED
+                && record.state() != SettlementRecord.State.STUCK) {
+            throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("提现 " + withdrawalId + " 状态 " + record.state()
+                    + " 不是已受理待对账态，不能确认到账");
+        }
+        SettlementCommand payout = payoutCommand(record);
+        SettlementApplicationService.SettlementResult settled;
+        try {
+            settled = settleUseCase.settlePendingOnly(payout, operatorId, LedgerBalanceSlot.FROZEN);
+        } catch (V2Exception ex) {
+            // 渠道已确认到账而本地账本失败：钱确定出去了，冻结绝不能因此释放（P0-04）。
+            settleLedgerFailure(withdrawalId, operatorId);
+            throw ex;
+        }
+        audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_PAYOUT_CONFIRMED_SUCCEEDED", withdrawalId,
+                settled.state().name(), "channelRef=" + record.channelRef(), record.traceId());
+        return new WithdrawalResult(record.settlementId(), record.payerAccountId(), record.amount(),
+                settled.state(), settled.ledgerReplayed());
+    }
+
+    /**
+     * 渠道/人工确认失败（P0-04 唯一解冻出口）：解冻回 AVAILABLE 并置 FAILED。
+     * 只允许已受理的单；未受理的 PENDING 走 {@link #rejectWithdrawal}。
+     */
+    public WithdrawalResult confirmPayoutFailed(PublicId withdrawalId, String reason, PublicId operatorId) {
+        return unitOfWork.inTransaction(() -> {
+            SettlementRecord record = settlements.requireById(withdrawalId);
+            requireWithdrawal(record);
+            record = settlements.findByBusinessEventForUpdate(record.businessEventId()).orElse(record);
+            if (record.state() != SettlementRecord.State.PAYOUT_ACCEPTED
+                    && record.state() != SettlementRecord.State.STUCK) {
+                throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("提现 " + withdrawalId + " 状态 " + record.state()
+                        + " 不是已受理待对账态，不能按渠道失败解冻");
+            }
+            if (reason == null || reason.isBlank()) {
+                throw ErrorCode.VALIDATION_FAILED.of("渠道确认失败必须写明依据（渠道回执/查询结果）");
+            }
+            Instant now = time.now();
+            LedgerAccount wallet = requireWalletAccount(record.tenantId(), record.payerAccountId(), record.amount());
+            ledger.post(record.businessEventId() + ":unfreeze", record.tenantId(),
+                    unfreezeLegs(wallet, record.amount(), withdrawalId), operatorId);
+            SettlementRecord failed = settlements.save(record.failed(reason, now), record.expectedVersion());
+            audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_PAYOUT_CONFIRMED_FAILED", withdrawalId, "FAILED",
+                    reason + " channelRef=" + record.channelRef(), failed.traceId());
+            return new WithdrawalResult(withdrawalId, wallet.accountId(), record.amount(), failed.state(), false);
         });
     }
 
@@ -454,12 +576,12 @@ public class WalletApplicationService {
         // 与 settlePendingOnly 统一锁序：先结算行、后账本账户。旧顺序（先冻结/解冻账本再改结算行）
         // 与"放款"（先结算行后账本）构成 AB-BA：两管理员同时点放款/驳回即可能死锁。
         record = settlements.findByBusinessEventForUpdate(record.businessEventId()).orElse(record);
-        // 状态前置断言（D-B15-003）：只在 PENDING 上驳回。落解冻分录之前就拦下越态请求，
-        // 而不是先动账、再让聚合在 save 时拒绝——事务回滚能兜住资金，但那时报出的
-        // LEDGER_INSUFFICIENT_BALANCE 会把人工排查引向余额而非状态机。
-        if (record.state() != SettlementRecord.State.PENDING) {
+        // 状态前置断言（D-B15-003 + P0-04）：只有"未受理的 PENDING"可驳回。渠道受理后
+        // channel_accepted_at 非空，钱可能已经出去，解冻＝双出；解的出口只剩渠道确认失败。
+        if (record.state() != SettlementRecord.State.PENDING || record.channelAccepted()) {
             throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("提现 " + withdrawalId + " 状态 " + record.state()
-                    + " 不可驳回（只有 PENDING 可以驳回）");
+                    + (record.channelAccepted() ? "（渠道已受理 " + record.channelRef() + "）" : "")
+                    + " 不可驳回（只有未受理的 PENDING 可以驳回）");
         }
         Instant now = time.now();
         LedgerAccount wallet = requireWalletAccount(record.tenantId(), record.payerAccountId(), record.amount());

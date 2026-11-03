@@ -32,6 +32,13 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
 
     private static final Table<?> RATINGS = table(name("secondhand_transaction_rating"));
     private static final Table<?> ORDERS = table(name("secondhand_order"));
+    /**
+     * 重加密失败跳过表借用 durable_job（台账 O-04 第②件，不新增迁移）：每条确定性失败记一行
+     * BLOCKED（该状态语义就是"无法自动收敛、不得进入下一次重试、必须人工介入"），
+     * 唯一键 (job_type, business_key) 保证一行评价只登记一次；两个 dispatcher 都按已登记
+     * 处理器的 job_type 领取，不会把这里的跳过行领走执行。
+     */
+    private static final Table<?> ENCRYPT_SKIP_JOBS = table(name("durable_job"));
     private static final Field<byte[]> ID = field(name("secondhand_transaction_rating", "id"), byte[].class);
     private static final Field<Long> TENANT = field(name("secondhand_transaction_rating", "tenant_id"), Long.class);
     private static final Field<byte[]> ORDER = field(name("secondhand_transaction_rating", "order_id"), byte[].class);
@@ -49,6 +56,25 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
             field(name("secondhand_transaction_rating", "comment_ciphertext"), byte[].class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("secondhand_transaction_rating", "created_at"),
             LocalDateTime.class);
+
+    /** durable_job 跳过行用到的列（durable_job 与本表同库同 schema，直接相关子查询/写入）。 */
+    private static final Field<byte[]> SKIP_JOB_ID = field(name("durable_job", "id"), byte[].class);
+    private static final Field<String> SKIP_JOB_TYPE = field(name("durable_job", "job_type"), String.class);
+    private static final Field<String> SKIP_JOB_KEY = field(name("durable_job", "business_key"), String.class);
+    private static final Field<String> SKIP_JOB_STATE = field(name("durable_job", "state"), String.class);
+    private static final Field<String> SKIP_JOB_ERROR = field(name("durable_job", "last_error"), String.class);
+    private static final Field<LocalDateTime> SKIP_RUN_AFTER =
+            field(name("durable_job", "run_after"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SKIP_CREATED_AT =
+            field(name("durable_job", "created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SKIP_UPDATED_AT =
+            field(name("durable_job", "updated_at"), LocalDateTime.class);
+
+    /** durable_job.job_type 跳过行的类型值（VARCHAR(64) 内；两个 dispatcher 的处理器清单都不含它）。 */
+    static final String ENCRYPT_SKIP_JOB_TYPE = "SECONDHAND_COMMENT_ENCRYPT_SKIP";
+    /** durable_job.business_key 前缀 + 大写 HEX(BINARY(16))：SQL 侧可用 hex() 从行主键算出同一个串。 */
+    private static final String ENCRYPT_SKIP_KEY_PREFIX = "secondhand-comment-encrypt:";
+    private static final int LAST_ERROR_MAX = 1024;
 
     private static final Field<byte[]> ORDER_ID = field(name("secondhand_order", "id"), byte[].class);
     private static final Field<Long> ORDER_TENANT = field(name("secondhand_order", "tenant_id"), Long.class);
@@ -129,13 +155,75 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
         if (limit < 1) {
             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("重加密扫描批次必须为正");
         }
+        // NOT EXISTS 排除已记入跳过表的行：ORDER BY created_at, ID 的确定性队首若是永久失败行，
+        // 没有这一步它会每轮被重新取回（台账 O-04 队头阻塞的另一半）。business_key 由
+        // concat(前缀, hex(id)) 在 SQL 侧算出，与 markEncryptionFailed 写入的串逐字同源。
         return dsl.select(ID, COMMENT).from(RATINGS)
                 .where(COMMENT_CIPHERTEXT.isNull()).and(COMMENT.isNotNull())
+                .and(notMarkedSkipped())
                 .orderBy(CREATED_AT, ID)
                 .limit(limit)
                 .fetch(row -> new PendingCommentEncryption(
                         requireColumn(id(row.get(ID)), "id", "评价", null),
                         requireColumn(row.get(COMMENT), "comment_text", "评价", id(row.get(ID)))));
+    }
+
+    @Override
+    public long pendingCommentEncryptionCount() {
+        // 跳过行**仍计数**：跳过不是清完，它们还是明文，「存量明文已清完」的合规声称在 N>0 时都不成立。
+        Integer counted = dsl.selectCount().from(RATINGS)
+                .where(COMMENT_CIPHERTEXT.isNull()).and(COMMENT.isNotNull())
+                .fetchOne(0, int.class);
+        return counted == null ? 0L : counted.longValue();
+    }
+
+    @Override
+    public boolean markEncryptionFailed(PublicId ratingId, String reason, java.time.Instant observedAt) {
+        Objects.requireNonNull(ratingId, "ratingId");
+        Objects.requireNonNull(observedAt, "observedAt");
+        LocalDateTime at = utc(observedAt);
+        try {
+            // BLOCKED 而不是 FAILED：该状态语义即"无法自动收敛、不得进入下一次重试、必须人工介入"，
+            // 且会进 feige_v2_durable_job_state{state="BLOCKED"} 与 V2DurableJobFailedOrBlocked 的读数。
+            dsl.insertInto(ENCRYPT_SKIP_JOBS)
+                    .set(SKIP_JOB_ID, UuidBytes.toBytes(java.util.UUID.randomUUID()))
+                    .set(SKIP_JOB_TYPE, ENCRYPT_SKIP_JOB_TYPE)
+                    .set(SKIP_JOB_KEY, encryptSkipKey(ratingId))
+                    .set(SKIP_JOB_STATE, "BLOCKED")
+                    .set(SKIP_JOB_ERROR, truncateLastError(reason))
+                    .set(SKIP_RUN_AFTER, at)
+                    .set(SKIP_CREATED_AT, at)
+                    .set(SKIP_UPDATED_AT, at)
+                    .execute();
+            return true;
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            // uk_job_business_key 撞键 = 该行已在跳过表（并发副本或上一轮已登记），不算失败。
+            return false;
+        }
+    }
+
+    /** 排除已跳过行的相关子查询：business_key 与 markEncryptionFailed 写入的串逐字同源。 */
+    private org.jooq.Condition notMarkedSkipped() {
+        return org.jooq.impl.DSL.notExists(dsl.selectOne()
+                .from(ENCRYPT_SKIP_JOBS)
+                .where(SKIP_JOB_TYPE.eq(ENCRYPT_SKIP_JOB_TYPE))
+                .and(SKIP_JOB_KEY.eq(org.jooq.impl.DSL.field(
+                        "concat('" + ENCRYPT_SKIP_KEY_PREFIX + "', hex({0}))", String.class, ID))));
+    }
+
+    static String encryptSkipKey(PublicId ratingId) {
+        return ENCRYPT_SKIP_KEY_PREFIX + java.util.HexFormat.of().withUpperCase()
+                .formatHex(UuidBytes.toBytes(ratingId.uuid()));
+    }
+
+    private static String truncateLastError(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return "unspecified";
+        }
+        return reason.length() <= LAST_ERROR_MAX ? reason : reason.substring(0, LAST_ERROR_MAX);
     }
 
     @Override

@@ -117,6 +117,33 @@ groups:
           runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "到期超额处理有租户轮次失败——查 quota guard 日志定位该租户；连续多轮 >0 表示配额治理事实上停摆"
 
+      # 台账 O-04 第③件：V110 的「存量明文由回填清干净」是合规声称，此前没有读数也没有告警面。
+      # 发射点：SecondhandCommentPlaintextGauges（每 15s 整表 COUNT，跨租户，含已记入重加密跳过表的行）。
+      # 默认回填节奏 200 行 × 10 轮 / 600s ≈ 12k 行/h：小存量分钟级收敛，>0 持续 6h 只剩两种解释——
+      # 存量极大（回填健康但慢）或回填卡死/行被跳过（声称已破）。两种都要人确认进度，warning 足够。
+      - alert: V2SecondhandCommentPlaintextRemaining
+        expr: sum(feige_v2_secondhand_comment_plaintext_backlog) > 0
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $value }} 行历史评价正文仍是明文（V110 中间态收尾未完成，合规声称不成立）"
+          description: "先看读数是否在下降：下降 = 回填健康但存量大于 6h 收敛量，等它追平；不降 = 回填卡死或行已进跳过表——查 durable_job WHERE job_type='SECONDHAND_COMMENT_ENCRYPT_SKIP' AND state='BLOCKED' 取 business_key（secondhand-comment-encrypt:<hex> 即评价行 id 的 HEX）与 last_error 定位成因，修数后清理对应跳过行让回填重放。跳过行不会被自动重试，读数不减就不是误报；修完由 15s 刷新自行归零，不要删评价行消警。"
+
+      # 台账 O-04 同族条：配额守卫 truncated 分支的注释自己写着「必须显式暴露（避免静默漏处理
+      # 造成长期饥饿）」，此前实现只有 log.info。发射点：SecondhandQuotaGuardWorker（每租户
+      # RoundSummary.truncated() 为真计一次，守卫节拍 3600s）。
+      - alert: V2SecondhandQuotaGuardTruncated
+        expr: increase(feige_v2_secondhand_quota_guard_truncated_total[24h]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "到期超额处理单轮触及 200 卖家上限，仍有卖家本轮未被扫到（尾部饥饿风险）"
+          description: "该租户在线卖家数超过单轮上限（MAX_SELLERS_PER_ROUND=200）：超出的部分这一轮不处理。偶发可接受（新卖家涌入后 1h 下一轮继续收敛）；同一租户 24h 内反复触顶说明扫描顺序固定导致尾部卖家永远排不进来（长期饥饿），处置是调大上限或改分片扫描，属容量决策需 owner 拍板。与 V2SecondhandQuotaGuardFailing 区分：那条是「这一轮直接失败」，这条是「这一轮没扫完」。"
+
       - alert: V2ContentVisibilityDeniedRate
         expr: |
           rate(feige_v2_content_visibility_denied_total[5m])
