@@ -14,9 +14,7 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -34,10 +32,9 @@ import org.jooq.Table;
 /**
  * {@code ad_slot} 的 jOOQ 仓储（V7）。
  *
- * <p>投放位曝光计数不在这里累加：端口契约把计数读模型划给 {@code stats_counter}
- * （经 {@code StatsCounterGateway}），本类只提供在投素材读取与状态 CAS，
- * 因此表上的 {@code impressions_cap} 只是配置事实，不存在"读改写曝光数"的路径。
- * 素材密文 {@code creative_ciphertext} 可空（纯跳转位可以没有素材图）。
+ * <p>本类只提供管理端 CRUD 与状态 CAS；读者侧"当前在投"读取与曝光累加（V-12）
+ * 已按休眠面删除，表上的 {@code impressions_cap} 只是配置事实，
+ * 不存在"读改写曝光数"的路径。素材密文 {@code creative_ciphertext} 可空（纯跳转位可以没有素材图）。
  */
 public final class JooqAdSlotRepository implements AdSlotRepository {
 
@@ -119,34 +116,6 @@ public final class JooqAdSlotRepository implements AdSlotRepository {
                 .and(TENANT_ID.eq(slot.tenantId()))
                 .and(VERSION.eq(expectedVersion))
                 .execute() == 1;
-    }
-
-    @Override
-    public List<AdSlot> listLive(long tenantId, String placement, Instant now, int limit) {
-        Objects.requireNonNull(now, "now");
-        return dsl.select(COLUMNS)
-                .from(AD_SLOT)
-                .where(TENANT_ID.eq(tenantId))
-                .and(PLACEMENT.eq(placement))
-                .and(STATE.eq(AdSlot.ACTIVE))
-                .and(START_AT.le(utc(now)))
-                .and(END_AT.gt(utc(now)))
-                .orderBy(START_AT)
-                .limit(limit)
-                .fetch(this::map);
-    }
-
-    @Override
-    public Optional<AdSlot> findByPlacementAndId(long tenantId, String placement, PublicId id) {
-        return dsl.select(COLUMNS)
-                .from(AD_SLOT)
-                .where(TENANT_ID.eq(tenantId))
-                .and(PLACEMENT.eq(placement))
-                .and(ID.eq(bytes(id)))
-                .limit(1)
-                .fetch(this::map)
-                .stream()
-                .findFirst();
     }
 
     private AdSlot map(Record row) {

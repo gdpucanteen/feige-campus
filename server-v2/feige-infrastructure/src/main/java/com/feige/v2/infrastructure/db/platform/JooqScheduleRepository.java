@@ -1,7 +1,8 @@
 package com.feige.v2.infrastructure.db.platform;
 
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
-import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictsOn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
@@ -168,11 +169,11 @@ public final class JooqScheduleRepository implements ScheduleRepository {
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            if (duplicateKeyDetail(ex).contains(UK_COURSE_CODE)) {
+            if (conflictsOn(ex, UK_COURSE_CODE)) {
                 // 同校课程代码已存在：调用方改为 updateCourse
                 return false;
             }
-            throw ErrorCode.CONFLICT.of("课程 id 冲突: " + duplicateKeyDetail(ex));
+            throw ErrorCode.CONFLICT.of("课程 id 冲突: " + conflictKey(ex));
         }
         return true;
     }

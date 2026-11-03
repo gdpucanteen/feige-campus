@@ -550,6 +550,11 @@ class ScheduleTest {
         }
 
         @Override
+        public boolean hasLiveReferences(PublicId mediaId, PublicId excludedContentId) {
+            return false;
+        }
+
+        @Override
         public List<com.feige.v2.platform.media.MediaObject> findReclaimable(Instant now, int limit) {
             return List.of();
         }

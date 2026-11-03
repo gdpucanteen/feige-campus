@@ -30,7 +30,6 @@ public record AdSlot(
     public static final String DRAFT = "DRAFT";
     public static final String ACTIVE = "ACTIVE";
     public static final String PAUSED = "PAUSED";
-    public static final String FINISHED = "FINISHED";
 
     public AdSlot {
         Objects.requireNonNull(id, "id");
@@ -59,19 +58,9 @@ public record AdSlot(
                 version + 1);
     }
 
-    public AdSlot finish() {
-        return new AdSlot(id, tenantId, placement, creative, targetUrl, startAt, endAt, impressionsCap, FINISHED,
-                version + 1);
-    }
-
     /** 在投判定：时间窗内 + 状态 ACTIVE。 */
     public boolean liveAt(Instant now) {
         return ACTIVE.equals(state) && !now.isBefore(startAt) && now.isBefore(endAt);
-    }
-
-    /** 是否还能曝光（未达上限）。 */
-    public boolean withinCap(long impressions) {
-        return impressionsCap == null || impressions < impressionsCap;
     }
 
     /** 外链白名单判定：只允许 http/https，禁止 javascript/data/file 等可执行或本地协议。 */

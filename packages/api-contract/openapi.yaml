@@ -6778,6 +6778,31 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/funds/compensation-cases/{id}/original-events:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    get:
+      operationId: adminListCompensationOriginalEvents
+      tags: [admin]
+      summary: 补偿工单红冲候选原始事件（P0-05：只返回工单差异主体在本校账本里真实落过的业务事件）
+      description: |
+        管理端红冲只能从这些候选中选择原事件，不允许自由输入；服务端在红冲时仍会校验
+        原分录租户与工单一致、且分录来源事实就是工单差异主体。工单已终态时 409。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      responses:
+        '200':
+          description: 候选原始事件（按发生时刻升序，同一业务事件只出现一次）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCompensationOriginalEventListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/admin/funds/compensation-cases/{id}/resolve:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -6887,8 +6912,12 @@ paths:
     post:
       operationId: adminCompleteWithdrawal
       tags: [admin]
-      summary: 提现放款（V77：解冻槽位出款给用户）
-      description: 只消费已冻结槽位（领域内 CAS）；理由进 operation_audit，与资金侧结算审计双轨。
+      summary: 提现放款（V77：解冻槽位出款给用户；P0-04：渠道受理返回 PAYOUT_ACCEPTED）
+      description: |
+        只消费已冻结槽位（领域内 CAS）；理由进 operation_audit，与资金侧结算审计双轨。
+        P0-04：真实出款渠道受理（ACCEPTED_ASYNC）时回执状态为 PAYOUT_ACCEPTED——受理≠到账，
+        冻结保持，后续只能由 payout-succeeded / payout-failed 或对账任务收敛；已受理后重复放款
+        不再外呼渠道、也不再改状态。
       x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -6918,8 +6947,10 @@ paths:
     post:
       operationId: adminRejectWithdrawal
       tags: [admin]
-      summary: 提现驳回（V77：解冻回可用余额，不出款）
-      description: 只有 PENDING 态可驳回（状态闸在领域内）；驳回理由必填并双轨落审计。
+      summary: 提现驳回（V77：解冻回可用余额；P0-04：仅未受理的 PENDING 可驳回）
+      description: |
+        只有"未受理的 PENDING"可驳回（状态闸在领域内）；渠道已受理（channelAcceptedAt 非空）
+        时驳回一律 409——钱可能已打出，解冻即双出。失败原因必填并双轨落审计。
       x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -6935,6 +6966,72 @@ paths:
       responses:
         '200':
           description: 驳回后的提现单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminWithdrawalView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/withdrawals/{id}/payout-succeeded:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: adminConfirmWithdrawalPayoutSucceeded
+      tags: [admin]
+      summary: 确认渠道出款到账（P0-04：PAYOUT_ACCEPTED/STUCK → SETTLED，消费冻结槽位）
+      description: |
+        渠道回执/人工核实确认已到账后的收敛出口。只允许已受理待对账态（PAYOUT_ACCEPTED/STUCK）；
+        不再调用渠道（受理时已固化商户单号），只把冻结槽位落成出款账并置 SETTLED。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/UuidV7' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminWithdrawalActionRequest' }
+      responses:
+        '200':
+          description: 确认到账后的提现单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminWithdrawalView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/withdrawals/{id}/payout-failed:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: adminConfirmWithdrawalPayoutFailed
+      tags: [admin]
+      summary: 确认渠道出款失败（P0-04：唯一解冻出口，PAYOUT_ACCEPTED/STUCK → FAILED）
+      description: |
+        渠道回执/人工核实确认打款失败后才允许解冻回可用余额并置 FAILED。只允许已受理待对账态；
+        未受理的 PENDING 应走驳回。失败依据必填并双轨落审计。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/UuidV7' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminWithdrawalActionRequest' }
+      responses:
+        '200':
+          description: 确认失败后的提现单
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminWithdrawalView' }
@@ -11161,6 +11258,36 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/InviteeProgressView' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v2/invites/leaderboard:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: getInviteLeaderboard
+      tags: [growth]
+      summary: 本校邀请排行榜
+      description: >-
+        邀请成绩榜（V140）：按窗口统计本校每个邀请人的成功邀请人数，成绩倒序取前 20 行
+        （行数由服务端固定，没有 limit 参数——一个能被客户端调大的 limit 就是一张无上限的同学名单）。
+        窗口是滚动窗口不是自然周/自然月：WEEK = 截至此刻往回 7×24 小时，MONTH = 往回 30 天，
+        ALL = 不限；缺省 WEEK，窗口值不在词表内按 400 拒（不静默回落，拼错要当场知道）。
+        名次是竞赛式（1、2、2、4）：并列同成绩拿同一个号。myRank 在自己的窗口内成绩为 0 时回 0，
+        语义是"本窗口无名次"而不是"第 0 名"。
+        信息面：只有同校同学的掩码昵称（首字符 + **，与被邀请人进度同一口径）与邀请人数，
+        不回手机号/学号/凭据；只读，无写副作用；窗口内无人邀请成功时 rows 为空数组。
+      x-roles: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - name: window
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/InviteLeaderboardWindow' }
+      responses:
+        '200':
+          description: 排行榜榜单与我的名次
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InviteLeaderboard' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v2/tasks/today:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -13226,7 +13353,9 @@ components:
         route:
           type: string
           maxLength: 512
-          description: 服务端下发的落地路由（平台通知优先使用；社交通知可能缺席，客户端按类目派生）
+          description: 服务端下发的落地路由（平台通知优先使用；社交通知自 PMX-P1-12 起在举报结果通知上带 /v2/pages/reports/index，其余仍由客户端按类目派生）
+        outcome: { type: string, enum: [UPHELD, REJECTED], description: 举报裁决结论（PMX-P1-12，与举报行同一套词汇）：仅举报结果通知且该行已走到终态时下发，其余类目与未裁决行缺席 }
+        decisionReason: { type: string, maxLength: 120, description: 裁决理由摘要（码点截断 120）。唯一真源是举报行的 decision_reason，通知读时回读、不另存一份治理文本；被举报正文与裁决人账号一律不进这一格 }
     NotificationActor:
       type: object
       required: [actorId, handle]
@@ -13456,6 +13585,45 @@ components:
           maxItems: 6
           description: 今日任务进度（固定六项，与 GrowthTask 词表同序）；未来扩展词表时随之增长
           items: { $ref: '#/components/schemas/InviteeTaskProgress' }
+    InviteLeaderboardWindow:
+      type: string
+      enum: [WEEK, MONTH, ALL]
+      default: WEEK
+      description: >-
+        排行榜统计窗口（V140）。滚动窗口，不是自然周/自然月：WEEK = 截至此刻往回 7×24 小时，
+        MONTH = 往回 30 天，ALL = 不限时段。文案必须写"近 7 天"这类滚动措辞，不许写"本周"——
+        自然周会在周一 00:00 把成绩清零，滚动窗口不会。
+    InviteLeaderboardRow:
+      type: object
+      required: [rank, nicknameMasked, invitedCount]
+      additionalProperties: false
+      description: >-
+        排行榜一行（V140）。rank 是竞赛式名次（1、2、2、4）：同成绩的人拿同一个号，下一个号跳过
+        被占用的位次；名次由"本窗口内成绩严格大于我的人数 + 1"算出，与 myRank 同一套算法。
+      properties:
+        rank: { type: integer, minimum: 1, description: 竞赛式名次；并列同号 }
+        nicknameMasked:
+          type: string
+          description: 昵称首字符掩码（张三 → 张**）；账号行缺失等一致性异常回空串，不编造占位昵称
+        invitedCount: { type: integer, minimum: 1, description: 本窗口内的成功邀请人数 }
+    InviteLeaderboard:
+      type: object
+      required: [window, rows, myRank, myInvitedCount]
+      additionalProperties: false
+      description: >-
+        本校邀请排行榜（V140）。rows 最多 20 行且成绩倒序——行数由服务端固定，客户端不能放大；
+        myRank/myInvitedCount 是全窗口聚合，即使我没出榜也照样给。
+        myRank = 0 表示"本窗口还没邀请成功过、无名次"，不是"第 0 名"。
+      properties:
+        window: { $ref: '#/components/schemas/InviteLeaderboardWindow' }
+        rows:
+          type: array
+          minItems: 0
+          maxItems: 20
+          description: 榜单行（成绩倒序，并列时先达成者排前）；窗口内无人邀请成功时为空数组
+          items: { $ref: '#/components/schemas/InviteLeaderboardRow' }
+        myRank: { type: integer, minimum: 0, description: 我的名次；0 = 本窗口无名次 }
+        myInvitedCount: { type: integer, minimum: 0, description: 我在本窗口内的成功邀请人数 }
     GrowthTaskCode:
       type: string
       enum: [POST, COMMENT, LIKE, SIGN_IN, INVITE, TRADE]
@@ -15264,7 +15432,7 @@ components:
       type: string
       enum: [LATE_CALLBACK_AFTER_CLOSE, DUPLICATE_CHANNEL_TRANSACTION, GATEWAY_RESULT_UNKNOWN,
              REFUND_RETRIES_EXHAUSTED, REFUND_FUNDING_SHORTFALL, RECONCILIATION_DIFFERENCE,
-             LEDGER_BALANCE_DRIFT, LEDGER_DUPLICATE_CAPTURE]
+             LEDGER_BALANCE_DRIFT, LEDGER_DUPLICATE_CAPTURE, SETTLEMENT_STUCK]
     CompensationCaseState:
       type: string
       enum: [OPEN, IN_REVIEW, RESOLVED, REJECTED]
@@ -15295,6 +15463,29 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AdminCompensationCase' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
+    AdminCompensationOriginalEvent:
+      type: object
+      required: [businessEventId, sourceType, amountMinor, currency, occurredAt]
+      additionalProperties: false
+      description: 工单差异主体在账本里真实落过的业务事件（红冲候选；P0-05）。
+      properties:
+        businessEventId: { type: string, maxLength: 160 }
+        sourceType: { type: string, description: 账本来源类型词表（LedgerSourceType） }
+        amountMinor: { $ref: '#/components/schemas/MoneyMinor' }
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
+        occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminCompensationOriginalEventListResponse:
+      type: object
+      required: [items]
+      description: |
+        单张工单的红冲候选事件。按"工单差异主体"聚合返回，条数与该主体在账本中的业务事实数同阶
+        （正常订单/退款/提现的候选事件以个位数计，服务端 maxItems 50 兜底），管理端一次拉全、
+        不翻页——它不是数据列表，而是裁决表单的选项集。
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/AdminCompensationOriginalEvent' }
     AdminCompensationCaseResolveRequest:
       type: object
       required: [approved, note, expectedVersion]
@@ -18791,8 +18982,11 @@ components:
 
     AdminWithdrawalState:
       type: string
-      description: 提现结算单状态（settlement_record.state 的 WITHDRAWAL 子集）
-      enum: [PENDING, SETTLED, FAILED, REVERSED]
+      description: |
+        提现结算单状态（settlement_record.state 的 WITHDRAWAL 子集）。
+        PAYOUT_ACCEPTED = 渠道已受理、等待到账终态（冻结保持）；STUCK = 受理后长期无终态，
+        转人工核实（冻结保持，只有渠道确认失败才解冻）。P0-04。
+      enum: [PENDING, PAYOUT_ACCEPTED, STUCK, SETTLED, FAILED, REVERSED]
     AdminWithdrawalRecord:
       type: object
       required: [withdrawalId, amountMinor, currency, state, requestedAt, version]
@@ -18806,7 +19000,9 @@ components:
         state: { $ref: '#/components/schemas/AdminWithdrawalState' }
         requestedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         settledAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 出款/驳回时刻；PENDING 为 null }
-        failureReason: { type: string, maxLength: 512, description: 驳回/失败理由；非 FAILED 为 null }
+        failureReason: { type: string, maxLength: 512, description: 驳回/失败理由；非 FAILED/STUCK 为 null }
+        channelRef: { type: string, maxLength: 160, description: 渠道受理单号/批次号；渠道受理后携带（P0-04） }
+        channelAcceptedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 渠道受理时刻；非空 = 渠道已接单，禁止解冻（P0-04） }
         version: { type: integer, format: int64, description: 行版本号（乐观锁） }
     AdminWithdrawalListResponse:
       type: object
@@ -18828,6 +19024,8 @@ components:
         currency: { type: string, minLength: 3, maxLength: 3 }
         state: { $ref: '#/components/schemas/AdminWithdrawalState' }
         rejectReason: { type: string, maxLength: 512, description: 仅驳回回执携带 }
+        channelRef: { type: string, maxLength: 160, description: 渠道受理单号/批次号；渠道受理后携带（P0-04） }
+        channelAcceptedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 渠道受理时刻；非空 = 渠道已接单（P0-04） }
     AdminWithdrawalActionRequest:
       type: object
       required: [reason]

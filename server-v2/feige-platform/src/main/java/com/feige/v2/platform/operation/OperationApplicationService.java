@@ -18,7 +18,6 @@ import com.feige.v2.platform.port.ContentAccessGateway;
 import com.feige.v2.platform.port.DomainEventPublisher;
 import com.feige.v2.platform.port.FeedbackTicketRepository;
 import com.feige.v2.platform.port.OperationAuditGateway;
-import com.feige.v2.platform.port.StatsCounterGateway;
 import com.feige.v2.contracts.access.ViewerAccess;
 
 /**
@@ -28,7 +27,8 @@ import com.feige.v2.contracts.access.ViewerAccess;
  * 所有读路径先过 {@code viewScopeAllowed(schoolId)}，不接受请求体里的裸 schoolId。
  *
  * <p>公告正文是否可展示给某个读者，本类不判断 —— 只按 {@link ContentAccessGateway} 的结论决定是否
- * 返回正文；广告位曝光是统计事实，走 {@link StatsCounterGateway} 的原子累加而不是读改写。
+ * 返回正文。广告位只有管理端 CRUD 与状态机；曝光计数链路（V-12）已按休眠面删除，
+ * {@code impressions_cap} 仅是配置事实，不存在读取或累加路径。
  */
 public final class OperationApplicationService {
 
@@ -37,7 +37,6 @@ public final class OperationApplicationService {
     private final AnnouncementRepository announcements;
     private final AdSlotRepository adSlots;
     private final FeedbackTicketRepository feedback;
-    private final StatsCounterGateway stats;
     private final ContentAccessGateway access;
     private final OperationAuditGateway audit;
     private final DomainEventPublisher events;
@@ -46,7 +45,6 @@ public final class OperationApplicationService {
     public OperationApplicationService(AnnouncementRepository announcements,
                                        AdSlotRepository adSlots,
                                        FeedbackTicketRepository feedback,
-                                       StatsCounterGateway stats,
                                        ContentAccessGateway access,
                                        OperationAuditGateway audit,
                                        DomainEventPublisher events,
@@ -54,7 +52,6 @@ public final class OperationApplicationService {
         this.announcements = Objects.requireNonNull(announcements, "announcements");
         this.adSlots = Objects.requireNonNull(adSlots, "adSlots");
         this.feedback = Objects.requireNonNull(feedback, "feedback");
-        this.stats = Objects.requireNonNull(stats, "stats");
         this.access = Objects.requireNonNull(access, "access");
         this.audit = Objects.requireNonNull(audit, "audit");
         this.events = Objects.requireNonNull(events, "events");
@@ -206,26 +203,6 @@ public final class OperationApplicationService {
         }
         audit(AdminAuditService.SensitiveAction.AD_SLOT_PAUSE, "ad_slot", tenant, paused.id(), current.state(), paused.state(), null);
         return paused;
-    }
-
-    /** 投放位读取 + 曝光计数（原子累加，读模型不参与判定）。 */
-    public List<AdSlot> liveAdsFor(long tenantId, String placement, int limit) {
-        require(placement != null && !placement.isBlank(), ErrorCode.VALIDATION_FAILED, "投放位缺失");
-        return adSlots.listLive(tenantId, placement, time.now(), Math.max(1, Math.min(limit, MAX_PAGE_SIZE)));
-    }
-
-    /** 记录一次曝光；超上限自动收单，不返回"可继续曝光"的错觉。 */
-    public boolean recordImpression(long tenantId, PublicId adSlotId) {
-        AdSlot slot = loadAdSlot(tenantId, adSlotId);
-        long impressions = stats.value(tenantId, "AD_SLOT", adSlotId, "impressions");
-        if (!slot.withinCap(impressions)) {
-            if (AdSlot.ACTIVE.equals(slot.state())) {
-                adSlots.update(slot.finish(), slot.version());
-            }
-            return false;
-        }
-        stats.increment(tenantId, "AD_SLOT", adSlotId, "impressions", 1L);
-        return true;
     }
 
     // ------------------------------------------------------------------ 反馈
