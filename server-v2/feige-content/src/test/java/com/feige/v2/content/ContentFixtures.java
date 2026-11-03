@@ -556,6 +556,10 @@ public final class ContentFixtures {
     public static final class FakeMediaAccess implements MediaAccessPort {
 
         public final List<String> signedFor = new CopyOnWriteArrayList<>();
+        /** 每次退休级联记一条 {@code contentId -> mediaIds}，供删除链用例断言调用时机与载荷。 */
+        public final Map<String, List<String>> retiredByContent = new ConcurrentHashMap<>();
+        /** 置为 true 时级联抛错，用来验"退休失败不把已成立的删除带回"。 */
+        public boolean retireFailures;
 
         @Override
         public List<MediaRef> requireAttachableImages(long tenantId, PublicId actorId, List<PublicId> mediaIds) {
@@ -581,6 +585,15 @@ public final class ContentFixtures {
         public void release(long tenantId, PublicId actorId,
                             List<MediaRef> refs) {
             // no-op
+        }
+
+        @Override
+        public void retireAfterContentDeletion(long tenantId, PublicId contentId, List<MediaRef> refs) {
+            if (retireFailures) {
+                throw ErrorCode.MEDIA_REJECTED.of("退休清点失败");
+            }
+            retiredByContent.put(contentId.value(),
+                    refs.stream().map(ref -> ref.mediaId().value()).toList());
         }
 
         @Override

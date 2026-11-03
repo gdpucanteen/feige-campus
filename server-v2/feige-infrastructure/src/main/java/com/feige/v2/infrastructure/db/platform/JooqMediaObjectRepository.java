@@ -30,6 +30,7 @@ import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.Table;
+import org.jooq.impl.DSL;
 
 /**
  * {@code media_object} 的 jOOQ 仓储（V1）+ {@code content_media} 反查。
@@ -71,6 +72,33 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
 
     private static final Field<byte[]> CM_CONTENT_ID = field(name("content_media", "content_id"), byte[].class);
     private static final Field<byte[]> CM_MEDIA_ID = field(name("content_media", "media_id"), byte[].class);
+
+    // -------------------------------------------------- 媒体引用面（退休判据的全部清点对象）
+    // 每张持 media_object 引用的表都在这里有一份字段常量，且必须出现在 hasLiveReferences 的
+    // OR 链里；新增引用面漏加即让删帖级联误杀仍在使用的图（JooqMediaObjectRepositoryTest
+    // 的 surfaces 用例钉住面数）。
+    private static final Table<?> COMMENT_MEDIA = table(name("comment_media"));
+    private static final Table<?> DIRECT_MESSAGE = table(name("direct_message"));
+    private static final Table<?> SECONDHAND_LISTING = table(name("secondhand_listing"));
+    private static final Table<?> ERRAND_RIDER_DOCUMENT = table(name("errand_rider_document"));
+    private static final Table<?> ERRAND_EVIDENCE = table(name("errand_evidence"));
+    private static final Table<?> ERRAND_HANDOFF = table(name("errand_handoff"));
+    private static final Table<?> COURSE_MATERIAL = table(name("course_material"));
+    private static final Table<?> CONTACT_CONFIG = table(name("platform_contact_config"));
+
+    private static final Field<byte[]> CMD_MEDIA_ID = field(name("comment_media", "media_id"), byte[].class);
+    private static final Field<byte[]> DM_MEDIA_ID = field(name("direct_message", "media_id"), byte[].class);
+    private static final Field<String> LISTING_MEDIA_IDS =
+            field(name("secondhand_listing", "media_ids"), String.class);
+    private static final Field<byte[]> DOC_MEDIA_ID =
+            field(name("errand_rider_document", "media_id"), byte[].class);
+    private static final Field<byte[]> EV_MEDIA_ID = field(name("errand_evidence", "media_id"), byte[].class);
+    private static final Field<byte[]> HANDOFF_EVIDENCE_MEDIA_ID =
+            field(name("errand_handoff", "evidence_media_id"), byte[].class);
+    private static final Field<byte[]> MATERIAL_MEDIA_ID =
+            field(name("course_material", "media_id"), byte[].class);
+    private static final Field<byte[]> SERVICE_QR_MEDIA_ID =
+            field(name("platform_contact_config", "service_qr_media_id"), byte[].class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, OWNER_ID, OBJECT_KEY, MIME_TYPE, BYTE_SIZE,
             SHA256, MAGIC_SNIFFED, MODERATION_STATE, QUARANTINE, RETENTION_UNTIL, CREATED_AT, DELETED_AT,
@@ -208,6 +236,36 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
                 .from(CONTENT_MEDIA)
                 .where(CM_MEDIA_ID.eq(bytes(mediaId)))
                 .fetch(row -> id(row.get(CM_CONTENT_ID)));
+    }
+
+    @Override
+    public boolean hasLiveReferences(PublicId mediaId, PublicId excludedContentId) {
+        Objects.requireNonNull(mediaId, "mediaId");
+        byte[] key = bytes(mediaId);
+        Condition contentRefs = CM_MEDIA_ID.eq(key);
+        if (excludedContentId != null) {
+            // 触发本次退休的那条内容自己的引用行必须让路，否则"最后一张图"永远退不掉。
+            contentRefs = contentRefs.and(CM_CONTENT_ID.ne(bytes(excludedContentId)));
+        }
+        Condition referenced = DSL.exists(dsl.selectOne().from(CONTENT_MEDIA).where(contentRefs))
+                .or(existsByMediaId(COMMENT_MEDIA, CMD_MEDIA_ID, key))
+                .or(existsByMediaId(DIRECT_MESSAGE, DM_MEDIA_ID, key))
+                .or(existsByMediaId(ERRAND_RIDER_DOCUMENT, DOC_MEDIA_ID, key))
+                .or(existsByMediaId(ERRAND_EVIDENCE, EV_MEDIA_ID, key))
+                .or(existsByMediaId(ERRAND_HANDOFF, HANDOFF_EVIDENCE_MEDIA_ID, key))
+                .or(existsByMediaId(COURSE_MATERIAL, MATERIAL_MEDIA_ID, key))
+                .or(existsByMediaId(CONTACT_CONFIG, SERVICE_QR_MEDIA_ID, key))
+                // 二手图把媒体 ID 存成 CSV（V18:41 明确不为此建关联表），因此按元素匹配而不是 LIKE。
+                .or(DSL.function("find_in_set", Integer.class, DSL.val(mediaId.value()), LISTING_MEDIA_IDS).gt(0));
+        return !dsl.selectOne().from(MEDIA_OBJECT)
+                .where(ID.eq(key).and(referenced))
+                .limit(1)
+                .fetch()
+                .isEmpty();
+    }
+
+    private <T> Condition existsByMediaId(Table<?> refTable, Field<T> mediaColumn, T key) {
+        return DSL.exists(dsl.selectOne().from(refTable).where(mediaColumn.eq(key)));
     }
 
     @Override

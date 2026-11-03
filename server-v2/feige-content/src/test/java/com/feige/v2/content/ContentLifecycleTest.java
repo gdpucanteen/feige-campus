@@ -117,6 +117,20 @@ class ContentLifecycleTest {
         return page.items().stream().map(ContentListItem::contentId).toList();
     }
 
+    private static com.feige.v2.content.domain.MediaRef image(PublicId mediaId) {
+        return new com.feige.v2.content.domain.MediaRef(
+                new com.feige.v2.content.domain.MediaRef.PublicMediaId(mediaId.value()),
+                com.feige.v2.content.domain.MediaRef.Kind.IMAGE, 1L, null);
+    }
+
+    private static PublicId publishWithImages(ContentFixtures.World world,
+                                              com.feige.v2.content.domain.MediaRef... images) {
+        world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        return world.service.publish(writer().context(), new ContentCommands.Publish(
+                ContentType.POST, BOARD, null, List.of(), ContentFixtures.SECRET_BODY, List.of(images),
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, null)).contentId();
+    }
+
     @Test
     @DisplayName("草稿对任何非作者出口都不可见，但作者自己可继续编辑")
     void draftNeverLeaks() {
@@ -227,6 +241,53 @@ class ContentLifecycleTest {
         assertThat(world.outlets.detail(STRANGER, contentId).body().text())
                 .isEqualTo(AccessDecision.MASKED_EXCERPT);
         assertThat(world.events.eventTypes()).contains(EventKind.SEARCH_INDEX_DELETE.eventType());
+    }
+
+    @Test
+    @DisplayName("PMX-P1-13 删帖级联退休：把被删内容 ID 与它的每张配图交给媒体侧判定")
+    void deleteCascadesMediaRetirement() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId first = PublicId.random();
+        PublicId second = PublicId.random();
+        PublicId contentId = publishWithImages(world, image(first), image(second));
+        world.media.retiredByContent.clear();
+
+        world.service.delete(writer().context(), contentId);
+
+        // 带上 contentId 是判据的一部分：媒体侧要把它自己的那条引用行从"还有人用"里排除，
+        // 否则最后一张图永远退不掉。顺序就是排版顺序。
+        assertThat(world.media.retiredByContent.get(contentId.value()))
+                .containsExactly(first.value(), second.value());
+    }
+
+    @Test
+    @DisplayName("PMX-P1-13 编辑换图不触发退休：用户马上还要用这张图")
+    void editSwappingMediaDoesNotRetire() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId kept = PublicId.random();
+        PublicId contentId = publishWithImages(world, image(kept));
+        world.media.retiredByContent.clear();
+
+        world.service.edit(writer().context(), contentId,
+                new ContentCommands.Edit("编辑后的正文", List.of(image(PublicId.random())), null, null));
+
+        assertThat(world.media.retiredByContent).isEmpty();
+    }
+
+    @Test
+    @DisplayName("PMX-P1-13 媒体退休失败不把已成立的删除带回：图留在原位，删帖仍是事实")
+    void mediaRetirementFailureKeepsTheDeletion() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = publishWithImages(world, image(PublicId.random()));
+        world.media.retireFailures = true;
+
+        world.service.delete(writer().context(), contentId);
+
+        assertThat(world.contents.findById(contentId).orElseThrow().status()).isEqualTo(ContentStatus.DELETED);
+        assertThat(world.search.docs).doesNotContainKey(contentId.value());
     }
 
     @Test

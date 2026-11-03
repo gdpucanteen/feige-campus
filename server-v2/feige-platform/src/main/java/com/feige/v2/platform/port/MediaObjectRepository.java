@@ -56,6 +56,22 @@ public interface MediaObjectRepository {
     List<PublicId> linkedContentIds(PublicId mediaId);
 
     /**
+     * 该媒体是否还有<b>任何</b>引用行存在——跨全部媒体引用面清点，见
+     * {@code JooqMediaObjectRepository#hasLiveReferences} 的面清单与口径。
+     *
+     * <p>这是媒体退休的唯一判据：返回 {@code false} 才允许进入回收期。只查
+     * {@code content_media} 会把同一媒体在评论/私信/二手图/履约证据/资质材料/课件/客服码
+     * 上的引用视而不见，删一条帖就能让别人的证据图进回收流程——那比"删帖不删图"更坏。
+     *
+     * <p>不按租户过滤：媒体 ID 是 UUIDv7，跨租户撞号不可能；调用方（媒体应用服务）
+     * 已先校验媒体行自己的租户，这里只回答"还有没有人引用它"。
+     *
+     * @param excludedContentId 本次因删除而释放引用的内容，其自身的 {@code content_media}
+     *                          行不计入；为 {@code null} 表示不排除任何内容
+     */
+    boolean hasLiveReferences(PublicId mediaId, PublicId excludedContentId);
+
+    /**
      * 回收站扫描：已进入回收期（{@code deleted_at IS NOT NULL}）且 {@code retention_until} 已过期的对象。
      * 只有这里返回的对象才允许物理删除。
      */

@@ -35,6 +35,9 @@ import org.jooq.Table;
  *   <li><b>配额</b>：挂载侧不再重复占用——上传受理时（{@code MediaApplicationService#enforceQuota}）
  *       已按字节判定过，{@code media_object} 上没有"配额占用"列可写，重复记账只会造出
  *       一个对不上的第二真相。因此 {@link #release} 是安全空操作。</li>
+ *   <li><b>retireAfterContentDeletion</b>：只转调不写库。退休（{@code deleted_at} +
+ *       {@code retention_until}）是媒体上下文的事实写入，保留期只有那边算得出，见
+ *       {@link Retirement}。</li>
  *   <li><b>signFor</b>：URL 位恒为空。签名 URL 需要 OSS 凭证；V2 契约 {@code Content}
  *       只暴露 {@code mediaIds}（不暴露 URL），下载一律走
  *       {@code GET /media/{id}/download-url} 在判定放行后现签。本方法仍然履行端口的
@@ -42,6 +45,9 @@ import org.jooq.Table;
  * </ul>
  */
 public final class JooqMediaAccessAdapter implements MediaAccessPort {
+
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(JooqMediaAccessAdapter.class);
 
     private static final Table<?> MEDIA_OBJECT = table(name("media_object"));
 
@@ -59,10 +65,39 @@ public final class JooqMediaAccessAdapter implements MediaAccessPort {
     /** 内容媒体按契约用途固定为图片（purpose=CONTENT_IMAGE）；可挂载即审核已通过。 */
     private static final String APPROVED = "APPROVED";
 
-    private final DSLContext dsl;
+    /**
+     * 媒体退休的协作方：退休动作（写 {@code deleted_at} 与 {@code retention_until}）的唯一真源
+     * 在媒体上下文——{@code retention_until = now + 保留期} 只有那边算得出（{@code media_object}
+     * 上没有保留期策略列，{@code MediaPolicy} 是媒体侧的构造器注入值）。本适配器因此只转调，
+     * 绝不自己算 Duration，否则就是第二个真源。
+     */
+    @FunctionalInterface
+    public interface Retirement {
 
+        /** 无退休协作方时的退化实现：一律不退休并留痕，绝不谎报"已回收"。 */
+        Retirement NONE = (tenantId, mediaId, deletedContentId) -> {
+            log.warn("媒体退休未执行（装配未接媒体上下文）: tenantId={} mediaId={} deletedContentId={}",
+                    tenantId, mediaId, deletedContentId);
+            return false;
+        };
+
+        /**
+         * @return {@code true} = 已因本次内容删除进入回收期；{@code false} = 仍被引用或已退休
+         */
+        boolean retireAfterContentDeletion(long tenantId, PublicId mediaId, PublicId deletedContentId);
+    }
+
+    private final DSLContext dsl;
+    private final Retirement retirement;
+
+    /** 无退休协作方的装配（IT 夹具/无媒体上下文的环境）：只读校验可用，退休一律不执行。 */
     public JooqMediaAccessAdapter(DSLContext dsl) {
+        this(dsl, Retirement.NONE);
+    }
+
+    public JooqMediaAccessAdapter(DSLContext dsl, Retirement retirement) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.retirement = Objects.requireNonNull(retirement, "retirement");
     }
 
     @Override
@@ -120,6 +155,24 @@ public final class JooqMediaAccessAdapter implements MediaAccessPort {
     @Override
     public void release(long tenantId, PublicId actorId, List<MediaRef> refs) {
         // no-op
+    }
+
+    /**
+     * 内容删除级联：逐条把退休判定交给媒体上下文（{@link Retirement}），本类不写
+     * {@code deleted_at}/{@code retention_until}，也不 import 媒体上下文的 Java 类型。
+     */
+    @Override
+    public void retireAfterContentDeletion(long tenantId, PublicId contentId, List<MediaRef> refs) {
+        if (refs == null || refs.isEmpty()) {
+            return;
+        }
+        for (MediaRef ref : refs) {
+            PublicId mediaId = PublicId.parse(ref.mediaId().value());
+            if (!retirement.retireAfterContentDeletion(tenantId, mediaId, contentId)) {
+                // 仍有其他引用（或已退休）：留在原位是正确结果，不是失败。
+                log.debug("媒体未退休（仍被引用或已退休）: mediaId={} deletedContentId={}", mediaId, contentId);
+            }
+        }
     }
 
     @Override

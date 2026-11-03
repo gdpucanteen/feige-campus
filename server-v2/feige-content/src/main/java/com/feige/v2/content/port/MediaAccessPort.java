@@ -35,8 +35,30 @@ public interface MediaAccessPort {
      */
     void requireUsable(long tenantId, PublicId actorId, List<MediaRef> refs);
 
-    /** 释放未发布内容的配额占用（草稿删除/编辑换图时调用）。 */
+    /**
+     * 释放未发布内容的配额占用（草稿删除/编辑换图时调用）。
+     *
+     * <p><b>它不是删除级联</b>：配额从未在媒体侧二次记账（{@code media_object} 没有占用列，
+     * 上传受理时已按字节判定过），本方法在所有实现里都是安全空操作。把"内容被删除"接到这里
+     * 会让换图/草稿删除误杀用户马上要重挂的媒体；删除级联一律走
+     * {@link #retireAfterContentDeletion}。
+     */
     void release(long tenantId, PublicId actorId, List<MediaRef> refs);
+
+    /**
+     * 内容<b>被删除</b>后的媒体退休级联（D5：逻辑删除 + 保留期，不是销毁）。
+     *
+     * <p>调用时机硬约束：只有内容真的进入 DELETED 才准调，草稿删除与编辑换图都不算——
+     * 那时用户还要用这张图。
+     *
+     * <p>逐条判定"该媒体是否还被任何引用面引用"（其他内容/评论/私信/二手图/履约证据/
+     * 资质材料/课件/客服码）。仍有引用即原样保留，不抛错也不谎报；已退休同样静默返回，
+     * 因此重复删除同一内容是幂等的。
+     *
+     * @param contentId 被删除的内容 ID——它自身的那条引用行必须从判据里排除，
+     *                  否则"最后一张图"永远退不掉
+     */
+    void retireAfterContentDeletion(long tenantId, PublicId contentId, List<MediaRef> refs);
 
     /** 无权时返回空列表：连封面都不出现。 */
     List<SignedMedia> signFor(List<MediaRef> refs, AccessDecision decision);

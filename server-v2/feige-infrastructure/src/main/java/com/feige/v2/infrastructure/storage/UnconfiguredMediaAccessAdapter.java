@@ -54,6 +54,19 @@ public final class UnconfiguredMediaAccessAdapter implements MediaAccessPort {
                 tenantId, refs.size());
     }
 
+    /**
+     * 内容删除的媒体退休级联：与 {@link #release} 同理留痕跳过，不抛错。
+     *
+     * <p>为什么不是拒绝：媒体上下文未接入时内容根本带不上媒体（{@link #requireAttachableImages}
+     * 恒抛），走到这里只可能是历史行；为一条"字节什么时候进回收期"的收尾动作把用户删帖整笔
+     * 阻断，故障面远大于收益。<b>但绝不谎报已回收</b>——日志点明"未执行"，媒体仍在原位。
+     */
+    @Override
+    public void retireAfterContentDeletion(long tenantId, PublicId contentId, List<MediaRef> refs) {
+        log.warn("跳过媒体退休级联（媒体上下文未配置，字节仍在原位）: tenantId={}, contentId={}, refs={}",
+                tenantId, contentId, refs.size());
+    }
+
     @Override
     public List<SignedMedia> signFor(List<MediaRef> refs, AccessDecision decision) {
         throw refuse("signFor");
