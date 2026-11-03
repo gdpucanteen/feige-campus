@@ -133,7 +133,7 @@ describe('骑手列表页（V2）', () => {
     expect(row.walletAvailableMinor).toBe(12500)
     expect(row.currency).toBe('CNY')
     wrapper.unmount()
-  }, 15_000)
+  })
 
   it('无钱包读模型的骑手：余额显示「未开通」，绝不渲染成 0', async () => {
     mockAdminApi.listAdminRiders.mockResolvedValue(page([
