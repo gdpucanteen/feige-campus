@@ -7,17 +7,20 @@ import java.util.Optional;
 import com.feige.v2.identity.domain.InviteCode;
 import com.feige.v2.identity.domain.InviteRedemption;
 import com.feige.v2.identity.domain.InviteTierAward;
+import com.feige.v2.identity.domain.InviterRank;
 import com.feige.v2.kernel.id.PublicId;
 
 /**
- * 邀请码 / 邀请兑换 / 邀请阶梯奖励仓储端口（V133 + V136，TENANT_OWNED）。
+ * 邀请码 / 邀请兑换 / 邀请阶梯奖励 / 邀请排行榜仓储端口（V133 + V136 + V140，TENANT_OWNED）。
  *
  * <p><b>为什么次数裁决必须是一条条件 UPDATE</b>：{@code max_uses=20} 的码在并发兑换下，
  * 若应用层先读 {@code used_count} 再判断，两个事务会各自读到 19 然后都放行，超发一次。
- * 真裁决只能落在 {@link #claimUse} 的 affected rows 上；服务层预读只用来生成错误消息。
+ * 真裁决只能落在 {@link #claimUse} 的 affected rows 上，预读只用来生成错误消息。
  *
  * <p>兑换行与次数自增必须在同一事务：任一步失败靠回滚把次数还回去，不写补偿代码。
  * 阶梯奖励同理，判重落在 {@link #insertTierAward} 的唯一键上。
+ * 排行榜是纯读聚合，没有任何裁决（{@link #rankInviters} 三条读方法都只在 {@code tenant_id}
+ * 已钉住的行集上分组，见下面那组方法的注释）。
  */
 public interface InviteRepository {
 
@@ -78,4 +81,23 @@ public interface InviteRepository {
 
     /** 某账号在本校已达成的阶梯，按档位编号升序（视图据此画进度，不再猜）。 */
     List<InviteTierAward> listTierAwards(long tenantId, PublicId accountId);
+
+    /**
+     * 本校排行榜前 {@code limit} 行（V140）：窗口内成功邀请人数倒序，同数则先达成者在前。
+     *
+     * <p>名次不在这里算，也不在这里给：见 {@link InviterRank}。窗口内没有任何兑换时返回空列表。
+     */
+    List<InviterRank> rankInviters(long tenantId, Instant fromInclusive, int limit);
+
+    /** 某个邀请人在窗口内的成绩；窗口内一次都没邀请成功时返回空（不是 0 人的行）。 */
+    Optional<InviterRank> inviterRankOf(long tenantId, PublicId inviterId, Instant fromInclusive);
+
+    /**
+     * 窗口内成绩<b>严格大于</b> {@code invitedCount} 的邀请人数——"我的名次"就是它加一。
+     *
+     * <p>并列同名次（competition ranking）由这个定义直接给出，不需要读全表再在内存里数：
+     * 两个人都是 5 人时彼此都不"严格大于"，于是同号。榜单侧用同一套算法在已排序的前
+     * {@code limit} 行上就地推名次，两边必须给出同一个数（服务层有回归测试钉住）。
+     */
+    long countInvitersAbove(long tenantId, long invitedCount, Instant fromInclusive);
 }

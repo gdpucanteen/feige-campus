@@ -7,6 +7,7 @@ import static com.feige.v2.infrastructure.db.identity.IdentityValues.isDuplicate
 import static com.feige.v2.infrastructure.db.identity.IdentityValues.utc;
 import static org.jooq.impl.DSL.count;
 import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.min;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.sum;
 import static org.jooq.impl.DSL.table;
@@ -20,6 +21,7 @@ import java.util.Optional;
 import com.feige.v2.identity.domain.InviteCode;
 import com.feige.v2.identity.domain.InviteRedemption;
 import com.feige.v2.identity.domain.InviteTierAward;
+import com.feige.v2.identity.domain.InviterRank;
 import com.feige.v2.identity.port.InviteRepository;
 import com.feige.v2.kernel.id.PublicId;
 import org.jooq.DSLContext;
@@ -28,11 +30,15 @@ import org.jooq.Record;
 import org.jooq.Table;
 
 /**
- * {@code invite_code} / {@code invite_redemption} / {@code invite_tier_award} 的 jOOQ 仓储（V133 + V136）。
+ * {@code invite_code} / {@code invite_redemption} / {@code invite_tier_award} 的 jOOQ 仓储（V133 + V136 + V140）。
  *
  * <p>三条裁决都在 SQL 上：次数自增是单行条件 UPDATE（{@link #claimUse}），
  * 一人一次由 {@code uk_invite_invitee} 的唯一键冲突裁决，一档一次由 {@code uk_tier_award} 裁决。
  * 应用层预读不算裁决，只用来生成错误消息与进度视图。
+ *
+ * <p>排行榜那三条（{@code rankInviters / inviterRankOf / countInvitersAbove}）是纯读聚合，
+ * 全部先按 {@code tenant_id} 等值过滤再分组——跨校的行永远进不了同一个分组，租户轴由 SQL
+ * 自己守住，不靠调用方记得传。
  */
 public final class JooqInviteRepository implements InviteRepository {
 
@@ -296,6 +302,73 @@ public final class JooqInviteRepository implements InviteRepository {
                         IdentityValues.requireColumn(row.get(A_BONUS), "bonus_points", "InviteTierAward", null),
                         IdentityValues.requireColumn(row.get(A_INVITED), "invited_count", "InviteTierAward", null),
                         IdentityValues.requireInstant(row.get(A_CREATED), "created_at", "InviteTierAward", null)));
+    }
+
+    @Override
+    public List<InviterRank> rankInviters(long tenantId, Instant fromInclusive, int limit) {
+        Objects.requireNonNull(fromInclusive, "fromInclusive");
+        if (limit <= 0) {
+            throw new IllegalArgumentException("排行榜行数上限必须为正数，得到 " + limit);
+        }
+        // ORDER BY 用聚合表达式本身而不是 select 别名：别名能不能在 ORDER BY 里引用是方言差异，
+        // 而 count(*) / min(created_at) 在两条方言上都成立，不必赌 MySQL 的别名可见性。
+        return dsl.select(R_INVITER, count().as("invited_count"), min(R_CREATED).as("first_invited_at"))
+                .from(REDEMPTION)
+                .where(R_TENANT.eq(tenantId))
+                .and(R_CREATED.ge(utc(fromInclusive)))
+                .groupBy(R_INVITER)
+                .orderBy(count().desc(), min(R_CREATED).asc())
+                .limit(limit)
+                .fetch(JooqInviteRepository::mapRank);
+    }
+
+    @Override
+    public Optional<InviterRank> inviterRankOf(long tenantId, PublicId inviterId, Instant fromInclusive) {
+        Objects.requireNonNull(fromInclusive, "fromInclusive");
+        // 分组后没有匹配行就是零行（不会回一条 count=0 的行），因此"窗口内没邀请过"天然是 empty。
+        return dsl.select(R_INVITER, count().as("invited_count"), min(R_CREATED).as("first_invited_at"))
+                .from(REDEMPTION)
+                .where(R_TENANT.eq(tenantId))
+                .and(R_INVITER.eq(bytes(inviterId)))
+                .and(R_CREATED.ge(utc(fromInclusive)))
+                .groupBy(R_INVITER)
+                .limit(1)
+                .fetch(JooqInviteRepository::mapRank)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public long countInvitersAbove(long tenantId, long invitedCount, Instant fromInclusive) {
+        Objects.requireNonNull(fromInclusive, "fromInclusive");
+        if (invitedCount < 0) {
+            throw new IllegalArgumentException("比较基准不能为负，得到 " + invitedCount);
+        }
+        // 派生表而不是 HAVING count(?) ：把"别人的分组成绩"当行来数，只在 SQL 里做一次分组，
+        // 应用层不参与计数，也不会因为窗口内人多而把分数搬到内存。
+        Table<?> ranked = dsl.select(R_INVITER.as("inviter"), count().as("invited_count"))
+                .from(REDEMPTION)
+                .where(R_TENANT.eq(tenantId))
+                .and(R_CREATED.ge(utc(fromInclusive)))
+                .groupBy(R_INVITER)
+                .asTable("ranked");
+        Long total = dsl.select(count())
+                .from(ranked)
+                .where(field(name("invited_count"), Long.class).gt(invitedCount))
+                .fetchOne(0, Long.class);
+        return total == null ? 0L : total;
+    }
+
+    private static InviterRank mapRank(Record row) {
+        // 位置取值：这三列的"身份"由 select 列表的顺序定义，用名字再造一个 Field 去比等值，
+        // 赌的是 count() 的 Number 与 Long.class 相等——那条判据不该靠类型协变的巧合。
+        PublicId inviterId = IdentityValues.requireColumn(id(row.get(0, byte[].class)), "inviter_id",
+                "InviterRank", null);
+        Long invitedCount = IdentityValues.requireColumn(row.get(1, Long.class), "invited_count",
+                "InviterRank", inviterId);
+        return new InviterRank(inviterId, invitedCount,
+                IdentityValues.requireInstant(row.get(2, LocalDateTime.class), "first_invited_at", "InviterRank",
+                        inviterId));
     }
 
     private InviteCode mapCode(Record row) {
