@@ -123,6 +123,15 @@ jobs:
         run: node scripts/v2/assert-surefire-ran.mjs --self-test
       - name: Import parity gate self-test
         run: node scripts/v2/verify-import-parity.mjs --selftest
+      # 提交树 import 自足性（台账 §102.9/§103/§104.6/§105.3 连四轮撞到的同一缺陷族）：
+      # 调用侧与测试已 git add、被引用的定义还躺在工作树没 add 时，本地构建/单测全绿，
+      # 而干净检出、CI 从零构建、单独 cherry-pick 在解析期就崩。判据坐标只能是 git ls-tree <ref>。
+      # 本轮接入时 HEAD 就是红的（identity 两型 + platform 一个端口从未入链），这是真读数，
+      # 不是门禁误报；修复由各流各补一笔，补完这条自然转绿。
+      - name: 提交树 import 自足性（链上引用的每个本地类型都必须在同一棵树上）
+        run: node scripts/v2/check-committed-tree-imports.mjs
+      - name: 提交树自足性门禁自身的判别力自证
+        run: node scripts/v2/check-committed-tree-imports.mjs --selftest
       - name: 指标发射面对账（点名的指标必须有发射点，引用空白指标的告警必须挂 # INERT）
         run: node scripts/v2/check-metric-emission.mjs
       - name: 指标对账门禁自身的判别力自证
