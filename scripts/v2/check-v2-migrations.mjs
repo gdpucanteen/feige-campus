@@ -20,6 +20,13 @@
  *      U50 带 BOM，Flyway 会剥但回滚演练（Spring ScriptUtils）不剥，MySQL 收到 `?DELETE FROM …`
  *      直接语法错、演练中断，而静态门禁当时全绿。V 与 U 都查：R3 只读 V 文件内容，
  *      U 文件此前在门禁眼里只有文件名。
+ *   R5 链坐标的连续性与配对：R1/R2 判的是**工作树**那份清单，而本仓一整天撞的同一缺陷族是
+ *      "调用侧落链、定义留在工作树"——迁移也一样：`V14x__*.sql` 躺在工作树里，本地/staging 已经
+ *      跑到 V143，链上却是 V1..V140 + V143 的洞形。Flyway 默认 `outOfOrder=false`，本仓
+ *      `application.yml` 也没开（只有 `validate-on-migrate: true`），所以那只低号迁移后来入链时，
+ *      任何已经越过它的库会在下一次启动被判"resolved migration not applied"而拒——这是发布判据，
+ *      不是编译判据，只有打在 `git ls-tree <ref>` 上才看得见。工作树有而链上没有的**更高号**迁移
+ *      不算违规（那是正常的在途工作，只有低于链最大号的洞才会把已经跑过去的库挡住）。
  *
  * 两条本轮踩在自己身上的教训（都属于"门禁看着在跑、其实在撒谎"）：
  *   · 第一版除了行首判据，还带一条"行首不是 SQL 关键字就报"的分支，在真目录上把
@@ -30,13 +37,16 @@
  * 另：判据里的 CJK 码点一律写 `\u` 转义而不是字面汉字——Windows 的工具链会把字面汉字改码。
  *
  * 用法：
- *   node scripts/v2/check-v2-migrations.mjs              # 扫真目录
+ *   node scripts/v2/check-v2-migrations.mjs              # 工作树 + 链（HEAD）两个坐标
+ *   node scripts/v2/check-v2-migrations.mjs --ref=<rev>  # 换链坐标（默认 HEAD）
  *   node scripts/v2/check-v2-migrations.mjs --self-test  # 跑 fixtures 自证判别力
  *
- * 退出码非 0 即阻断。分母（迁移数 / 回滚数 / 最新号）总是打印：
- * "0 违规"在分母为 0 时没有任何含义。
+ * 退出码非 0 即阻断。分母（迁移数 / 回滚数 / 最新号，两个坐标各一份）总是打印：
+ * "0 违规"在分母为 0 时没有任何含义。git 不可用或链上一只迁移都读不到 ⇒ 退出码 2（不可用），
+ * 不与"链上没有洞"共用读数。
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -44,6 +54,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..');
 const MIGRATION_DIR = join(REPO, 'server-v2', 'feige-bootstrap', 'src', 'main', 'resources', 'db', 'migration');
 const ROLLBACK_DIR = join(MIGRATION_DIR, 'rollback');
+/** 同一个目录的**链坐标**写法（`git ls-tree` 要仓库相对的 posix 路径，不是绝对路径）。 */
+const CHAIN_DIR = 'server-v2/feige-bootstrap/src/main/resources/db/migration';
 
 /** R3 唯一的判据：CJK 表意文字、破折号 `—`、箭头 `→ ⇒ ≠` 开头的行不可能是 SQL。 */
 const PROSE_FIRST_CHAR = /^[㐀-鿿豈-﫿—→⇒≠]/;
@@ -144,6 +156,76 @@ export function checkMigrationSets(migrationNames, rollbackNames, proseOf, bomOf
 }
 
 /**
+ * R5：把"版本连续 + V↔U 配对"打在**链上**那份清单（`git ls-tree <ref>` 的 basename）。
+ * 与 R1/R2 分开发规则号，是为了让读数能指明坐标：同一句"没有 V141__*.sql"，
+ * 在工作树里是"目录被删了"，在链上是"这笔迁移从没被 add"——两件不同的事，修法也不同。
+ */
+export function checkChainSets(migrationNames, rollbackNames) {
+    const problems = [];
+    const versionOf = (name) => Number(name.match(/^[VU](\d+)__/)?.[1] ?? NaN);
+    const byVersion = new Map();
+    for (const name of migrationNames.filter((n) => /^V\d+__.*\.sql$/i.test(n))) {
+        const v = versionOf(name);
+        if (byVersion.has(v)) problems.push({ rule: 'R5', detail: `链上版本重复：${byVersion.get(v)} 与 ${name}` });
+        byVersion.set(v, name);
+    }
+    const versions = [...byVersion.keys()].sort((a, b) => a - b);
+    if (versions.length && versions[0] !== 1) {
+        problems.push({ rule: 'R5', detail: `链上版本不是从 V1 起：最小是 V${versions[0]}` });
+    }
+    for (let v = 1; v <= versions[versions.length - 1]; v += 1) {
+        if (!byVersion.has(v)) {
+            problems.push({ rule: 'R5', detail: `链上版本缺口：没有 V${v}__*.sql`
+                + `（工作树里若已有它 ⇒ 从没被 add；已经跑到 V${versions[versions.length - 1]} 的库`
+                + `下一次启动会被 Flyway 判 "resolved migration not applied" 而拒）` });
+        }
+    }
+    const rollbackVersions = new Map();
+    for (const name of rollbackNames.filter((n) => /^U\d+__.*\.sql$/i.test(n))) {
+        rollbackVersions.set(versionOf(name), name);
+    }
+    for (const v of versions) {
+        if (!rollbackVersions.has(v)) {
+            problems.push({ rule: 'R5', detail: `链上 V${v}（${byVersion.get(v)}）没有配对的链上 rollback/U${v}__*.sql` });
+        }
+    }
+    for (const [v, name] of rollbackVersions) {
+        if (!byVersion.has(v)) problems.push({ rule: 'R5', detail: `链上孤儿回滚：${name} 指向不存在的 V${v}` });
+    }
+    return {
+        problems,
+        counts: {
+            chainMigrations: versions.length,
+            chainRollbacks: rollbackVersions.size,
+            chainLatest: versions[versions.length - 1] ?? 0,
+        },
+    };
+}
+
+/** R5 的空转闸：读不到链上迁移＝判不了，不是"链上干净"。 */
+export function chainUnusableReason(counts) {
+    if (counts.chainMigrations === 0) {
+        return '链上一只迁移都没读到 ⇒ 目录搬过、ref 不存在或 git 不可用，本次链坐标结论作废';
+    }
+    return null;
+}
+
+/** 链坐标的文件清单：`git ls-tree -r --name-only <ref>`，取 basename 后按 V/U 分组。 */
+function readChainNames(ref) {
+    const out = execFileSync('git', ['ls-tree', '-r', '--name-only', ref, '--', CHAIN_DIR],
+        { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    const migrations = [];
+    const rollbacks = [];
+    for (const path of out.split('\n').filter(Boolean)) {
+        if (!path.endsWith('.sql')) continue;
+        const name = path.slice(path.lastIndexOf('/') + 1);
+        if (path.startsWith(`${CHAIN_DIR}/rollback/`)) rollbacks.push(name);
+        else migrations.push(name);
+    }
+    return { migrations, rollbacks };
+}
+
+/**
  * fixtures 自证：每条规则都要"红，而且红在该红的那一条上"，干净样本必须全绿。
  *
  * 只断言"退出码非 0"不够：别的规则先炸了，"要求红"的判据照样通过。
@@ -190,6 +272,31 @@ function selfTest() {
         { 'V1__a.sql': cleanV1, 'V2__b.sql': cleanV2 }, ['U1__a.sql', 'U2__b.sql'], new Set(['R4']),
         { 'U2__b.sql': '\uFEFFDELETE FROM t;\n' });
 
+    const runChain = (label, migrations, rollbacks, expectRules) => {
+        const { problems } = checkChainSets(migrations, rollbacks);
+        const fired = new Set(problems.map((p) => p.rule));
+        const ok = [...expectRules].every((r) => fired.has(r))
+            && (expectRules.size > 0 ? fired.size === expectRules.size : fired.size === 0);
+        cases.push({ label, ok, got: [...fired].sort().join(',') || '（无）', want: [...expectRules].sort().join(',') || '（无）' });
+    };
+    const allV = (n) => Array.from({ length: n }, (_, i) => `V${i + 1}__x.sql`);
+    const allU = (n) => Array.from({ length: n }, (_, i) => `U${i + 1}__x.sql`);
+    runChain('R5：链上干净（V1..V5 连续且各有回滚）', allV(5), allU(5), new Set());
+    runChain('R5：链上中间缺一只（真形状：工作树有 V141、链上没有）',
+        ['V1__a.sql', 'V2__a.sql', 'V3__a.sql', 'V5__a.sql'], ['U1__a.sql', 'U2__a.sql', 'U3__a.sql', 'U5__a.sql'],
+        new Set(['R5']));
+    runChain('R5：链上 V 落链而 U 没落（回滚演练在干净检出上会找不到脚本）',
+        ['V1__a.sql', 'V2__a.sql'], ['U1__a.sql'], new Set(['R5']));
+    runChain('R5：链上孤儿回滚', ['V1__a.sql'], ['U1__a.sql', 'U9__ghost.sql'], new Set(['R5']));
+    // 反误报对照：链最大号低于工作树是**正常的在途工作**，只有低于链最大号的洞才挡得住已跑过去的库。
+    runChain('R5 不得误报：链上 V1..V3 齐、工作树另有 V4 未落链（在途工作不算洞）', allV(3), allU(3), new Set());
+    cases.push({
+        label: 'R5 空转闸：链上一只迁移都读不到时必须判"不可用"，不许读成"链上没有洞"',
+        ok: chainUnusableReason({ chainMigrations: 0 }) !== null && chainUnusableReason({ chainMigrations: 5 }) === null,
+        got: chainUnusableReason({ chainMigrations: 0 }) === null ? '（判成可用）' : '（判成不可用）',
+        want: '（判成不可用）',
+    });
+
     let failed = 0;
     for (const c of cases) {
         if (!c.ok) failed += 1;
@@ -201,6 +308,8 @@ function selfTest() {
 
 function main() {
     if (process.argv.includes('--self-test')) selfTest();
+    const refArg = process.argv.find((a) => a.startsWith('--ref='));
+    const ref = refArg ? refArg.slice('--ref='.length) : 'HEAD';
     if (!existsSync(MIGRATION_DIR)) {
         console.error(`[check-v2-migrations] 迁移目录不存在：${MIGRATION_DIR}`);
         process.exit(2);
@@ -214,11 +323,37 @@ function main() {
     console.log(`[check-v2-migrations] {"migrations":${counts.migrations},"rollbacks":${counts.rollbacks},`
         + `"latest":"V${counts.latest}","ignoredMigrations":${counts.ignoredMigrations},`
         + `"ignoredRollbacks":${counts.ignoredRollbacks},"problems":${problems.length}}`);
-    if (problems.length) {
-        console.error(`[check-v2-migrations] 阻断：${problems.length} 条违规（规则见文件头 R1/R2/R3/R4）`);
+
+    let chainProblems = [];
+    let chainCounts = null;
+    let unusable = null;
+    try {
+        const chain = readChainNames(ref);
+        const r = checkChainSets(chain.migrations, chain.rollbacks);
+        chainProblems = r.problems;
+        chainCounts = r.counts;
+        unusable = chainUnusableReason(r.counts);
+        for (const p of chainProblems) console.log(`[check-v2-migrations] ${p.rule} ${p.detail}`);
+        console.log(`[check-v2-migrations] {"ref":"${ref}","chainMigrations":${r.counts.chainMigrations},`
+            + `"chainRollbacks":${r.counts.chainRollbacks},"chainLatest":"V${r.counts.chainLatest}",`
+            + `"chainProblems":${chainProblems.length}}`);
+    } catch (err) {
+        unusable = `读不到链坐标 ${ref}：${String(err.stderr ?? err.message).trim().slice(0, 200)}`;
+        console.log(`[check-v2-migrations] {"ref":"${ref}","chainMigrations":0,"chainProblems":"不可读"}`);
+    }
+    // 判不了就 exit 2，绝不与"链上没有洞"共用一个读数（同一个 workflow 里 R1..R4 全绿也救不了它）。
+    if (unusable) {
+        console.error(`[check-v2-migrations] 不可用：${unusable}`);
+        process.exit(2);
+    }
+    const total = problems.length + chainProblems.length;
+    if (total) {
+        console.error(`[check-v2-migrations] 阻断：工作树 ${problems.length} 条 + 链上（${ref}）${chainProblems.length} 条`
+            + `违规（规则见文件头 R1..R5）`);
         process.exit(1);
     }
-    console.log(`[check-v2-migrations] 通过：V1..V${counts.latest} 连续、回滚一对一、无游离散文行、V/U 均无 UTF-8 BOM`);
+    console.log(`[check-v2-migrations] 通过：工作树 V1..V${counts.latest} 连续、回滚一对一、无游离散文行、V/U 均无 UTF-8 BOM；`
+        + `链上 ${ref} 的 V1..V${chainCounts.chainLatest}（${chainCounts.chainMigrations} 只）连续且各有回滚`);
 }
 
 main();
