@@ -63,21 +63,20 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - P0-02/P0-03 与 P1-01/P1-02 由并行会话负责，本台账不替对方签收；合并前需复跑全量。
   2026-11-06 只读复跑其 commerce WIP：38/38 绿（E1），但代码仍未落链、无 P0-02/03 真库 IT。
 - P1-10 的匿名化按小时调度：保留期到期后存在最长约 1 小时 + 批处理的释放延迟；对外文案不得承诺秒级重注册。
-- **V-20/V-21 定义侧已补链，接线侧仍缺（2026-11-06 复核）**：迁移 V144、`ConsentRecord`/`ConsentRepository`/
-  `JooqConsentRepository`、两控制器、契约、mini 注册页与各引用点已随 `3ccdc51d`/`8f5cd9ba` 提交；
-  定义侧 8 个源文件（Java 6：`PublishedAgreementSnapshot`、`ConsentApplicationService`、`ConsentInput`、
-  `ConsentRules`、`PublishedAgreementQueryPort`、`JooqPublishedAgreementAdapter`；前端 2：
-  `privacy-authorize.ts`、`PrivacyAuthorizationSheet.vue`）与 3 个测试已由 **`85c9c002`** 补链，
-  11 个 blob 与工作树原字节逐一 sha256 对账一致。
-  - 补链后 `check-committed-tree-imports --ref HEAD`：**缺失 0 处（Java 0／前端 0），exit 0**。
-  - 干净 HEAD 编译仍剩 **1 错**：`IdentityConfiguration:85` 构造器 arity——`IdentityApplicationService`
-    已要求 `PublishedAgreementQueryPort` + `ConsentRepository` 两参，而 `IdentityConfiguration` 的装配修改
-    仍未提交；`V2AgreementPublicController` 的 `GET /agreements/consents-required` 同样未提交，
-    HEAD 上该路径仍落 `{docKey}` 返回 404，mini 注册页会因 `consentsAllAgreed()` 恒 false 被本地拦截。
-  - 已跑读数：`JooqPublishedAgreementAdapterTest` **3/3**；`privacy-authorize.spec.ts` +
-    `PrivacyAuthorizationSheet.spec.ts` **7/7**。
-  - 上述 2 处接线未在本批授权范围内，合并/CI 前仍需 V-20/V-21 泳道落链（或另行授权代落）。
-  - `check-contract-sync` 另有 3 项 V-20 自身缺口：`GET /account/consents`、`POST /consents`
+- **V-20/V-21 已补链（2026-11-06）；全 reactor 测试编译仍被 money 存量红挡住**：
+  定义侧 8 个源文件 + 3 个测试随 **`85c9c002`**，接线侧 2 个文件（`IdentityConfiguration` 两端口装配、
+  `V2AgreementPublicController` 的 `GET /agreements/consents-required`）随 **`b4f4c59f`** 落链；
+  两批共 13 个文件与工作树原字节逐一 sha256 对账一致（tracked 文件按 CRLF 归一后一致）。
+  - `check-committed-tree-imports --ref HEAD`：**缺失 0（Java 0／前端 0），exit 0**（补链前 21 处）。
+  - 干净 HEAD：`mvn -pl feige-identity -am test` → **232/232 绿**（含 ConsentApplicationServiceTest、
+    RegistrationConsentTest），identity 主/测试源码均编译通过；`GET /agreements/consents-required`
+    已有实现（仅编译级，尚无控制器测试/真库 IT）。
+  - 干净 HEAD `mvn -pl feige-bootstrap -am -DskipTests test-compile` 仍在 **money** 失败：
+    `PaymentCallbackWiringTest.CountingMetrics` 未实现 `V2Metrics.mediaMachineReview(String)`。
+    归因：该替身最后修改 `bcb75cec`，抽象方法由 `9f481bec`（CP-04）加入；后者是前者后代、
+    二者均早于本批两个提交，`b4f4c59f` 未触碰 money/kernel——**链上存量红，不是 V-20 缺口**，
+    需 CP-04 泳道补替身方法后才能全 reactor 测试编译。
+  - `check-contract-sync` 仍有 3 项 V-20 自身缺口：`GET /account/consents`、`POST /consents`
     无前端调用、`AuthWechatSessionRequest.consents` 未进契约。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
