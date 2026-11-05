@@ -13,6 +13,7 @@ import com.feige.v2.identity.domain.IdentityPolicy;
 import com.feige.v2.identity.domain.LoginLockPolicy;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.ConsentRepository;
 import com.feige.v2.identity.port.CredentialRepository;
 import com.feige.v2.identity.port.DeviceSessionRepository;
 import com.feige.v2.identity.port.DomainEventPublisher;
@@ -22,6 +23,7 @@ import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.OtpPort;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
+import com.feige.v2.identity.port.PublishedAgreementQueryPort;
 import com.feige.v2.identity.port.SchoolAccessPolicyRepository;
 import com.feige.v2.identity.port.SchoolRepository;
 import com.feige.v2.identity.port.StudentVerificationRepository;
@@ -86,7 +88,7 @@ public record IdentityConfiguration(IdentityPolicy policy, Duration mfaEnrollmen
                 ports.memberships(), ports.schools(), ports.deviceSessions(), loginStates, unitOfWork,
                 ports.passwordHasher(),
                 ports.passwordVerifier(), ports.tokenIssuer(), tokenIssuer, ports.audit(), ports.idempotency(),
-                adminMfa, envelopes, policy, ports.time());
+                adminMfa, envelopes, policy, ports.time(), ports.publishedAgreements(), ports.consents());
         TenantApplicationService tenants = new TenantApplicationService(ports.tokenVerifier(), ports.accounts(),
                 ports.credentials(), ports.deviceSessions(), ports.memberships(), ports.schools(), ports.audit(),
                 adminMfa, tokenIssuer, envelopes, ports.time());
@@ -115,7 +117,9 @@ public record IdentityConfiguration(IdentityPolicy policy, Duration mfaEnrollmen
                              AuditTrailPort audit,
                              IdempotentRequestLog idempotency,
                              DomainEventPublisher events,
-                             TimeProvider time) {
+                             TimeProvider time,
+                             PublishedAgreementQueryPort publishedAgreements,
+                             ConsentRepository consents) {
 
         public PortBundle {
             Objects.requireNonNull(accounts, "accounts");
@@ -136,6 +140,9 @@ public record IdentityConfiguration(IdentityPolicy policy, Duration mfaEnrollmen
             Objects.requireNonNull(idempotency, "idempotency");
             Objects.requireNonNull(events, "events");
             Objects.requireNonNull(time, "time");
+            // V-20 同意闭环（PIPL 13/14）：注册必须同事务落同意事实，两个端口缺一即组装失败。
+            Objects.requireNonNull(publishedAgreements, "publishedAgreements");
+            Objects.requireNonNull(consents, "consents");
         }
     }
 
