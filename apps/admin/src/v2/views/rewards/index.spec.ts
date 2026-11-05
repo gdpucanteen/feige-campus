@@ -24,6 +24,19 @@ const mockAdminApi = {
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
+// P1-08：目录/核销两个 tab 按独立权限键显隐；用可控键集替代真实 /auth/permissions。
+const permissionState = vi.hoisted(() => ({ keys: new Set<string>() }))
+vi.mock('../../shared/permissions', () => ({
+  usePermissions: () => ({
+    has: (permission?: string | readonly string[]) => {
+      if (permission === undefined) return true
+      if (Array.isArray(permission)) return permission.some(key => permissionState.keys.has(key))
+      return permissionState.keys.has(permission)
+    },
+    reloadPermissions: () => Promise.resolve(),
+  }),
+}))
+
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 const mockElMessageBox = { prompt: vi.fn(), confirm: vi.fn(), alert: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: mockElMessageBox }))
@@ -76,6 +89,9 @@ function apiError(message: string, code = 'VALIDATION_FAILED') {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  permissionState.keys.clear()
+  permissionState.keys.add('growth.rewards')
+  permissionState.keys.add('growth.redemptions')
   mockAdminApi.listRewards.mockResolvedValue({ rewards: [reward()] })
   mockAdminApi.listRewardRedemptions.mockResolvedValue(page([redemption()]))
   mockAdminApi.createReward.mockResolvedValue(reward())
@@ -363,6 +379,32 @@ describe('积分商城管理页（V135）', () => {
     expect(mockAdminApi.listRewardRedemptions).toHaveBeenLastCalledWith(expect.objectContaining({
       cursor: '0198eeee-4444-7ddd-8ccc-dddddddddddd', limit: 20,
     }))
+    wrapper.unmount()
+  })
+
+  it('P1-08：只授目录键时核销 tab 不可见且不请求兑换队列', async () => {
+    permissionState.keys.clear()
+    permissionState.keys.add('growth.rewards')
+    const wrapper = await mountPage(reward())
+    expect(wrapper.vm.canCatalog).toBe(true)
+    expect(wrapper.vm.canRedemptions).toBe(false)
+    expect(mockAdminApi.listRewards).toHaveBeenCalled()
+    expect(mockAdminApi.listRewardRedemptions).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('奖励目录')
+    expect(wrapper.text()).not.toContain('兑换与核销')
+    wrapper.unmount()
+  })
+
+  it('P1-08：只授核销键时默认核销 tab，目录接口不请求', async () => {
+    permissionState.keys.clear()
+    permissionState.keys.add('growth.redemptions')
+    const wrapper = await mountPage(redemption())
+    expect(wrapper.vm.canCatalog).toBe(false)
+    expect(wrapper.vm.canRedemptions).toBe(true)
+    expect(wrapper.vm.tab).toBe('redemptions')
+    expect(mockAdminApi.listRewards).not.toHaveBeenCalled()
+    expect(mockAdminApi.listRewardRedemptions).toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('奖励目录')
     wrapper.unmount()
   })
 })

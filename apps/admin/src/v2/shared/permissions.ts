@@ -67,10 +67,15 @@ export function resetPermissions(): void {
 }
 
 export function usePermissions() {
-  /** 未加载完成时恒 true（见模块注释第 2 条）；key 为 undefined 的菜单项不受 RBAC 管。 */
-  function has(permission: string | undefined): boolean {
+  /** 未加载完成时恒 true（见模块注释第 2 条）；key 为 undefined 的菜单项不受 RBAC 管；
+   * 数组 = "任一命中即可"（同一页面含多段独立权限时使用，段级显隐仍按各自键）。 */
+  function has(permission: string | readonly string[] | undefined): boolean {
     if (permission === undefined) return true
     if (!loaded.value) return true
+    // 注意不能用 Array.isArray 收窄 readonly 数组（TS 只认可变 any[]），这里按 string 反向收窄。
+    if (typeof permission !== 'string') {
+      return permission.some(key => keys.value.has(key))
+    }
     return keys.value.has(permission)
   }
 

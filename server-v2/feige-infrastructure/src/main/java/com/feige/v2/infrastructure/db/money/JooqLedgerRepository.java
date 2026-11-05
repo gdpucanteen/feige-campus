@@ -282,6 +282,18 @@ public final class JooqLedgerRepository implements LedgerRepository {
     }
 
     @Override
+    public List<LedgerEntry> findEntriesBySource(long tenantId, PublicId sourceId) {
+        Objects.requireNonNull(sourceId, "sourceId");
+        if (tenantId <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("按来源读分录必须限定租户");
+        }
+        return dsl.select(ENTRY_COLUMNS).from(ENTRY)
+                .where(ENTRY_TENANT.eq(tenantId).and(SOURCE_ID.eq(bytes(sourceId))))
+                .orderBy(OCCURRED_AT, ENTRY_ID)
+                .fetch(this::mapEntry);
+    }
+
+    @Override
     public Map<AccountSlot, LedgerBalance> balancesOf(Collection<AccountSlot> slots) {
         Objects.requireNonNull(slots, "slots");
         Map<AccountSlot, LedgerBalance> result = new LinkedHashMap<>();

@@ -37,6 +37,10 @@ public record SettlementRecord(
         Instant requestedAt,
         Instant settledAt,
         String failureReason,
+        /** 渠道受理单号/批次号；仅渠道受理后非空（P0-04）。 */
+        String channelRef,
+        /** 渠道受理时刻；非空 = 渠道已接单，禁止任何自动解冻（P0-04）。 */
+        Instant channelAcceptedAt,
         long version) {
 
     public SettlementRecord {
@@ -61,6 +65,10 @@ public record SettlementRecord(
         if (!amount.isPositive()) {
             throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("结算金额必须为正: " + amount);
         }
+        if ((state == State.PAYOUT_ACCEPTED || state == State.STUCK) && channelAcceptedAt == null) {
+            throw ErrorCode.VALIDATION_FAILED.of(
+                    "结算 " + settlementId + " 处于 " + state + " 必须携带渠道受理时刻");
+        }
     }
 
     public static SettlementRecord request(SettlementCommand command, PublicId settlementId, PublicId operatorId,
@@ -73,7 +81,7 @@ public record SettlementRecord(
                 scopeSuffixOf(command), command.tenantId(),
                 command.aggregateId(), command.aggregateType(), command.payerAccountId(), command.payeeAccountId(),
                 command.amount(), State.PENDING, operatorId, command.traceId(),
-                command.requestedAt() == null ? now : command.requestedAt(), null, null, 0L);
+                command.requestedAt() == null ? now : command.requestedAt(), null, null, null, null, 0L);
     }
 
     /**
@@ -94,14 +102,37 @@ public record SettlementRecord(
         requireTransition(State.SETTLED);
         return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
                 aggregateType, payerAccountId, payeeAccountId, amount, State.SETTLED, operatorId, traceId,
-                requestedAt, Objects.requireNonNull(now, "now"), null, version + 1);
+                requestedAt, Objects.requireNonNull(now, "now"), null, channelRef, channelAcceptedAt, version + 1);
     }
 
     public SettlementRecord failed(String reason, Instant now) {
         requireTransition(State.FAILED);
         return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
                 aggregateType, payerAccountId, payeeAccountId, amount, State.FAILED, operatorId, traceId,
-                requestedAt, null, reason, version + 1);
+                requestedAt, null, reason, channelRef, channelAcceptedAt, version + 1);
+    }
+
+    /**
+     * 渠道受理（P0-04）：受理≠到账，状态离开 PENDING、进入 PAYOUT_ACCEPTED，冻结保持不动。
+     * 此后驳回与超时自动解冻都被禁止，只能由渠道确认结果收敛。
+     */
+    public SettlementRecord acceptedByChannel(String channelRef, Instant now) {
+        requireTransition(State.PAYOUT_ACCEPTED);
+        return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
+                aggregateType, payerAccountId, payeeAccountId, amount, State.PAYOUT_ACCEPTED, operatorId, traceId,
+                requestedAt, null, null, channelRef, Objects.requireNonNull(now, "now"), version + 1);
+    }
+
+    /**
+     * 渠道受理后长期无终态：转人工核实（STUCK），冻结继续保持——绝不自动解冻。
+     * 真正解冻只允许发生在渠道/人工确认失败之后（{@link #failed}）。
+     */
+    public SettlementRecord stuck(String reason, Instant now) {
+        requireTransition(State.STUCK);
+        return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
+                aggregateType, payerAccountId, payeeAccountId, amount, State.STUCK, operatorId, traceId,
+                requestedAt, null, reason, channelRef,
+                Objects.requireNonNull(channelAcceptedAt, "channelAcceptedAt"), version + 1);
     }
 
     /** 结算被红冲（业务侧撤销放款等）：分录层面的反向由账本负责，这里只更新业务状态。 */
@@ -109,14 +140,14 @@ public record SettlementRecord(
         requireTransition(State.REVERSED);
         return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
                 aggregateType, payerAccountId, payeeAccountId, amount, State.REVERSED, operatorId, traceId,
-                requestedAt, settledAt, reason, version + 1);
+                requestedAt, settledAt, reason, channelRef, channelAcceptedAt, version + 1);
     }
 
     public SettlementRecord retried(Instant now) {
         requireTransition(State.PENDING);
         return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
                 aggregateType, payerAccountId, payeeAccountId, amount, State.PENDING, operatorId, traceId,
-                requestedAt, null, null, version + 1);
+                requestedAt, null, null, channelRef, channelAcceptedAt, version + 1);
     }
 
     private void requireTransition(State target) {
@@ -135,12 +166,24 @@ public record SettlementRecord(
         return state == State.SETTLED;
     }
 
+    /** 渠道是否已受理：true = 可能已发生真实打款，任何解冻都必须等渠道确认失败。 */
+    public boolean channelAccepted() {
+        return channelAcceptedAt != null;
+    }
+
     public long expectedVersion() {
         return version;
     }
 
     public enum State {
-        PENDING, SETTLED, FAILED, REVERSED;
+        PENDING,
+        /** 渠道已受理、等待到账终态；冻结资金保持冻结（P0-04）。 */
+        PAYOUT_ACCEPTED,
+        /** 受理后长期无终态，转人工核实；冻结资金仍保持冻结（P0-04）。 */
+        STUCK,
+        SETTLED,
+        FAILED,
+        REVERSED;
 
         public boolean isTerminalForFunds() {
             return this == SETTLED || this == REVERSED;
@@ -148,8 +191,10 @@ public record SettlementRecord(
 
         public boolean canTransitionTo(State target) {
             return switch (this) {
-                case PENDING -> target == SETTLED || target == FAILED;
-                case FAILED -> target == PENDING || target == SETTLED;
+                case PENDING -> target == PAYOUT_ACCEPTED || target == SETTLED || target == FAILED;
+                case PAYOUT_ACCEPTED -> target == SETTLED || target == FAILED || target == STUCK;
+                case STUCK -> target == SETTLED || target == FAILED;
+                case FAILED -> target == PENDING || target == SETTLED || target == STUCK;
                 case SETTLED -> target == REVERSED;
                 case REVERSED -> false;
             };

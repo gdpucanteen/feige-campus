@@ -112,13 +112,22 @@ class V2AdminErrandControllerTest {
         // R-14：原单一控制器按子域拆成四个；同一 MockMvc 注册全部控制器，端点路径保持不变。
         com.feige.v2.platform.operation.AdminAuditService adminAudit = V2AdminEndpointHarness.adminAudit(audit);
         TimeProvider fixedTime = TimeProvider.fixed(V2AdminEndpointHarness.T0);
+        // P1-04：争议裁决/违约回退经审批中心；本类只验证控制器把动作/目标交给审批层并执行领域动作，
+        // 审批单本身的校验/消费由 ApprovalApplicationServiceTest 与 JoqQ 真库用例覆盖。
+        com.feige.v2.platform.operation.ApprovalApplicationService approvals =
+                mock(com.feige.v2.platform.operation.ApprovalApplicationService.class);
+        org.mockito.Mockito.doAnswer(invocation ->
+                ((java.util.function.Supplier<?>) invocation.getArgument(3)).get())
+                .when(approvals).execute(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any());
         mvc = V2AdminEndpointHarness.mvcAll(V2AdminEndpointHarness.tenants(),
                 new V2AdminErrandOrderController(errands, evidence, locations, contacts, receiptCodes,
                         adminAudit, fixedTime, mediaLibrary),
                 new V2AdminErrandRiderController(errands, adminAudit, fixedTime, wallets, authors, riders,
                         mediaLibrary),
                 new V2AdminErrandConfigController(configs, adminAudit),
-                new V2AdminErrandRiskController(errands, slaTasks, adminAudit));
+                new V2AdminErrandRiskController(errands, slaTasks, adminAudit, approvals));
     }
 
     // ------------------------------------------------------------------ 骑手列表的 state 筛选
@@ -361,18 +370,19 @@ class V2AdminErrandControllerTest {
     // ------------------------------------------------------------------ 收货码重置
 
     @Test
-    @DisplayName("POST /orders/{id}/receipt-code/reset：缺审批引用 409，领域零交互、不落审计")
-    void receiptResetRequiresApproval() throws Exception {
+    @DisplayName("D2：收货码重置不再要求审批引用（非资金动作），approvalId 缺席照常执行并审计")
+    void receiptResetWorksWithoutApprovalAfterD2() throws Exception {
         mvc.perform(post("/api/v2/admin/errand/orders/{id}/receipt-code/reset", ORDER_ID.value())
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "idem-reset-0")
                         .contentType("application/json")
                         .content("{\"reason\":\"骑手反馈收货码失效\"}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("ADMIN_ACTION_REQUIRES_APPROVAL"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value("RECEIPT_CODE_RESET"));
 
-        verifyNoInteractions(receiptCodes);
-        assertThat(audit.appended).isEmpty();
+        verify(receiptCodes).adminReset(V2AdminEndpointHarness.TENANT_A, ORDER_ID);
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).approvalRef()).isNull();
     }
 
     @Test
@@ -460,7 +470,7 @@ class V2AdminErrandControllerTest {
     }
 
     @Test
-    @DisplayName("P0-2 登记风险：risk 词表解析进 MarkRisk；域外 400、缺审批 409")
+    @DisplayName("P0-2 登记风险：risk 词表解析进 MarkRisk；域外 400；D2 后 approvalId 缺席也可执行")
     void markRiskParsesVocabularyAndRejectsOutOfDomain() throws Exception {
         mvc.perform(post("/api/v2/admin/errand/orders/{id}/risk", ORDER_ID.value())
                         .header("Authorization", "Bearer admin-token")
@@ -485,6 +495,14 @@ class V2AdminErrandControllerTest {
                         .content("{\"risk\":\"NOT_A_LEVEL\",\"approvalId\":\"" + APPROVAL_ID.value()
                                 + "\",\"reason\":\"轨迹异常\"}"))
                 .andExpect(status().isBadRequest());
+
+        // D2：风险标记是非资金动作，approvalId 缺席不再被假审批闸拦下
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/risk", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-risk-3")
+                        .contentType("application/json")
+                        .content("{\"risk\":\"LOW\",\"reason\":\"复核后降级\"}"))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -530,16 +548,16 @@ class V2AdminErrandControllerTest {
     }
 
     @Test
-    @DisplayName("P0-1 审批：缺审批引用 409，用例零交互、不落审计")
-    void approveRiderRequiresApproval() throws Exception {
+    @DisplayName("D2：骑手审批不再要求审批引用（非资金动作），缺席照常执行并审计")
+    void approveRiderWorksWithoutApprovalAfterD2() throws Exception {
         mvc.perform(post("/api/v2/admin/errand/riders/{id}/approve", RIDER_ID.value())
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "idem-rider-approve-2")
                         .contentType("application/json")
                         .content("{\"reason\":\"证件齐全，准予通过\"}"))
-                .andExpect(status().isConflict());
-        verifyNoInteractions(riders);
-        assertThat(audit.appended).isEmpty();
+                .andExpect(status().isOk());
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).approvalRef()).isNull();
     }
 
     @Test
@@ -591,16 +609,16 @@ class V2AdminErrandControllerTest {
     }
 
     @Test
-    @DisplayName("P0-1 驳回：缺审批引用 409，用例零交互、不落审计")
-    void denyRiderRequiresApproval() throws Exception {
+    @DisplayName("D2：骑手驳回不再要求审批引用，缺席照常执行并审计")
+    void denyRiderWorksWithoutApprovalAfterD2() throws Exception {
         mvc.perform(post("/api/v2/admin/errand/riders/{id}/deny", RIDER_ID.value())
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "idem-rider-deny-2")
                         .contentType("application/json")
                         .content("{\"reason\":\"证件缺失，不予通过\"}"))
-                .andExpect(status().isConflict());
-        verifyNoInteractions(riders);
-        assertThat(audit.appended).isEmpty();
+                .andExpect(status().isOk());
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).approvalRef()).isNull();
     }
 
     // ------------------------------------------------------------------ P1-13 骑手资质等级
@@ -628,16 +646,16 @@ class V2AdminErrandControllerTest {
     }
 
     @Test
-    @DisplayName("P1-13 资质：缺审批引用 409，用例零交互、不落审计")
-    void qualifyRiderRequiresApproval() throws Exception {
+    @DisplayName("D2：资质调整不再要求审批引用，缺席照常执行并审计")
+    void qualifyRiderWorksWithoutApprovalAfterD2() throws Exception {
         mvc.perform(post("/api/v2/admin/errand/riders/{id}/qualification", RIDER_ID.value())
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "idem-rider-qualify-2")
                         .contentType("application/json")
                         .content("{\"level\":\"PRO\",\"reason\":\"业绩突出，准予升级\"}"))
-                .andExpect(status().isConflict());
-        verifyNoInteractions(riders);
-        assertThat(audit.appended).isEmpty();
+                .andExpect(status().isOk());
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).approvalRef()).isNull();
     }
 
     @Test
@@ -680,16 +698,16 @@ class V2AdminErrandControllerTest {
     }
 
     @Test
-    @DisplayName("P3-29 时段：缺审批引用 409，用例零交互、不落审计")
-    void serviceWindowRiderRequiresApproval() throws Exception {
+    @DisplayName("D2：服务时段不再要求审批引用，缺席照常执行并审计")
+    void serviceWindowRiderWorksWithoutApprovalAfterD2() throws Exception {
         mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-window", RIDER_ID.value())
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "idem-rider-window-2")
                         .contentType("application/json")
                         .content("{\"activeFromMinute\":480,\"activeToMinute\":1320,\"reason\":\"白天班\"}"))
-                .andExpect(status().isConflict());
-        verifyNoInteractions(riders);
-        assertThat(audit.appended).isEmpty();
+                .andExpect(status().isOk());
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).approvalRef()).isNull();
     }
 
     @Test
@@ -755,16 +773,16 @@ class V2AdminErrandControllerTest {
     }
 
     @Test
-    @DisplayName("P3-29 区域：缺审批引用 409，用例零交互、不落审计")
-    void serviceZoneRiderRequiresApproval() throws Exception {
+    @DisplayName("D2：服务区域不再要求审批引用，缺席照常执行并审计")
+    void serviceZoneRiderWorksWithoutApprovalAfterD2() throws Exception {
         mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-zone", RIDER_ID.value())
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "idem-rider-zone-4")
                         .contentType("application/json")
                         .content("{\"allowedZone\":\"东区\",\"reason\":\"只负责东区\"}"))
-                .andExpect(status().isConflict());
-        verifyNoInteractions(riders);
-        assertThat(audit.appended).isEmpty();
+                .andExpect(status().isOk());
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).approvalRef()).isNull();
     }
 
     @Test

@@ -4870,9 +4870,11 @@ export interface paths {
         };
         /**
          * 自助提现能力
-         * @description 前端进入提现页时先读本端点：enabled=false 时入口应前置禁用并展示原因，
+         * @description 前端进入提现页时先读本端点：enabled=false 时入口应前置隐藏并展示原因，
          *     不要让用户填完金额、点确认后才收到 503。申请端点本身仍 fail-closed：
          *     enabled=false 时 POST /withdrawals 必然拒绝。
+         *     D1（2026-11-03）：自助提现首发关闭——本端点恒返回 enabled=false，
+         *     reason=SELF_WITHDRAWAL_DISABLED，与 POST 的拒绝同源同口径；提现走管理员后台人工处理。
          */
         get: operations["getWithdrawalCapability"];
         put?: never;
@@ -11224,8 +11226,15 @@ export interface components {
             mediaId?: components["schemas"]["UuidV7"];
             read: boolean;
             createdAt: components["schemas"]["DateTimeRfc3339"];
-            /** @description 服务端下发的落地路由（平台通知优先使用；社交通知可能缺席，客户端按类目派生） */
+            /** @description 服务端下发的落地路由（平台通知优先使用；社交通知自 PMX-P1-12 起在举报结果通知上带 /v2/pages/reports/index，其余仍由客户端按类目派生） */
             route?: string;
+            /**
+             * @description 举报裁决结论（PMX-P1-12，与举报行同一套词汇）：仅举报结果通知且该行已走到终态时下发，其余类目与未裁决行缺席
+             * @enum {string}
+             */
+            outcome?: "UPHELD" | "REJECTED";
+            /** @description 裁决理由摘要（码点截断 120）。唯一真源是举报行的 decision_reason，通知读时回读、不另存一份治理文本；被举报正文与裁决人账号一律不进这一格 */
+            decisionReason?: string;
         };
         /** @description 通知操作者展示信息：handle 是公开别名（匿名内容为稳定别名"认证用户"），不携带真实用户 ID。 */
         NotificationActor: {
@@ -13245,9 +13254,9 @@ export interface components {
             currency: components["schemas"]["CurrencyCode"];
         };
         WithdrawalCapability: {
-            /** @description 自助提现出款轨道是否已装配 */
+            /** @description 自助提现当前是否可用（D1 首发关闭：恒 false） */
             enabled: boolean;
-            /** @description enabled=false 时的机器可读原因 */
+            /** @description enabled=false 时的机器可读原因（D1：SELF_WITHDRAWAL_DISABLED） */
             reason?: string;
         };
         WithdrawalOrder: {
@@ -14315,11 +14324,13 @@ export interface components {
             occurredAt: components["schemas"]["DateTimeRfc3339"];
         };
         /**
-         * @description 可审批的订单强操作动作码，与 operation_audit.action 同一词表（AdminAuditService.SensitiveAction）。
-         *     申请时的动作码必须与执行 POST /api/v2/admin/orders 时的动作一致，否则审批单不可用。
+         * @description 可审批的订单强操作动作码，与 operation_audit.action 同一词表（AdminAuditService.SensitiveAction），
+         *     与 requiresApproval=true 的集合逐字相等（D2）。
+         *     申请时的动作码必须与执行侧（POST /admin/orders 或跑腿争议裁决/违约回退）的动作一致，
+         *     否则审批单不可用。
          * @enum {string}
          */
-        AdminApprovalAction: "FORCE_REFUND" | "ESCROW_RELEASE" | "ORDER_FORCE_COMPLETE" | "ORDER_FORCE_CANCEL" | "ORDER_CLOSE" | "ARBITRATION_RULE" | "ARBITRATION_EXECUTE";
+        AdminApprovalAction: "FORCE_REFUND" | "ESCROW_RELEASE" | "ORDER_FORCE_COMPLETE" | "ORDER_FORCE_CANCEL" | "ORDER_CLOSE" | "ARBITRATION_RULE" | "ARBITRATION_EXECUTE" | "ERRAND_DISPUTE_RESOLVE" | "ERRAND_RIDER_DEFAULT";
         /**
          * @description 申请入参的目标类型；出参统一折算为真实表名 secondhand_order / errand_order。
          * @enum {string}
@@ -14617,10 +14628,11 @@ export interface components {
                 resetCount: number;
             };
         };
-        /** @description 管理员重置收货码请求（V4 第二批）；reason 进入操作审计。 */
+        /** @description 管理员重置收货码请求（V4 第二批）；reason 进入操作审计；D2 后 approvalId 为可选审计备注。 */
         AdminErrandReceiptResetRequest: {
             /** @description 重置理由（审计必填，与 AdminAuditService 最小理由长度一致） */
             reason: string;
+            /** @description 可选审批引用（记录用，不再作为执行闸门） */
             approvalId?: components["schemas"]["UuidV7"];
         };
         /**
@@ -14732,7 +14744,7 @@ export interface components {
             /** @description 停用/解除理由（审计必填） */
             reason: string;
         };
-        /** @description 骑手驳回请求（P0-1）；approvalId 缺失 = 无审批引用的驳回一律 400（审计强制）。 */
+        /** @description 骑手驳回请求（P0-1）；D2 后 approvalId 为可选审计备注（非资金动作不设假审批闸）。 */
         ErrandRiderDenyRequest: {
             approvalId?: components["schemas"]["UuidV7"];
             /** @description 驳回理由（审计必填） */
@@ -14740,7 +14752,7 @@ export interface components {
         };
         /**
          * @description 骑手资质等级调整请求（P1-13）。level 与订单 requiredRiderTier 同一尺度；
-         *     approvalId 缺失 = 无审批引用的等级调整一律 400（审计强制）。
+         *     D2 后 approvalId 为可选审计备注（非资金动作不设假审批闸）。
          */
         ErrandRiderQualificationRequest: {
             /**
@@ -15223,24 +15235,27 @@ export interface components {
             changeReason: string;
         };
         /**
-         * @description 发布配置草稿请求（V4 第三批；V98 加定时生效）；approvalId 是二次确认审批单。
+         * @description 发布配置草稿请求（V4 第三批；V98 加定时生效）。
+         *     D2 后 approvalId 为可选审计备注（配置发布目标不在审批中心的订单目标族内，不再设假审批闸）。
          *     effectiveAt 缺省 = 立即生效（原 PUBLISHED/SCHEDULED 活行全部退位）；未来时刻 = 定时生效
          *     （落 SCHEDULED，当前 PUBLISHED 保持生效到点，由调度器到点切换；过去时刻 422）。
          */
         ErrandConfigPublishRequest: {
-            approvalId: components["schemas"]["UuidV7"];
+            /** @description 可选审批引用（记录用） */
+            approvalId?: components["schemas"]["UuidV7"];
             effectiveAt?: components["schemas"]["DateTimeRfc3339"];
         };
         /**
          * @description 配置回滚请求（V4 第三批）：回滚 = 以 toVersion 指向的历史 payload 发布新版本、不覆盖旧行；
-         *     changeReason 写明回滚动机进入审计。
+         *     changeReason 写明回滚动机进入审计。D2 后 approvalId 为可选审计备注。
          */
         ErrandConfigRollbackRequest: {
             /** @description 回滚目标历史版本号 */
             toVersion: number;
             /** @description 回滚理由（审计必填） */
             changeReason: string;
-            approvalId: components["schemas"]["UuidV7"];
+            /** @description 可选审批引用（记录用） */
+            approvalId?: components["schemas"]["UuidV7"];
         };
         Board: {
             id: components["schemas"]["UuidV7"];

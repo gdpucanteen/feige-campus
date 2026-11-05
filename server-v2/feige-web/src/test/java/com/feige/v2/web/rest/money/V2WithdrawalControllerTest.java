@@ -227,26 +227,14 @@ class V2WithdrawalControllerTest {
     }
 
     @Test
-    @DisplayName("capability：出款轨道未装配时 enabled=false + 机器可读原因（前端据此前置禁用）")
-    void capabilityDisabledWithoutPayoutGateway() throws Exception {
-        when(wallets.payoutGatewayConfigured()).thenReturn(false);
-
-        mvc.perform(get("/api/v2/withdrawals/capability")
-                        .header("Authorization", "Bearer student-token"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.enabled").value(false))
-                .andExpect(jsonPath("$.reason").value("SELF_WITHDRAWAL_PAYOUT_NOT_CONFIGURED"));
-    }
-
-    @Test
-    @DisplayName("capability：出款轨道已装配时 enabled=true，reason 缺席")
-    void capabilityEnabledWithoutReason() throws Exception {
+    @DisplayName("D1：自助提现首发关闭——capability 恒 false（即便出款轨道已装配）")
+    void capabilityAlwaysDisabledAtLaunch() throws Exception {
         when(wallets.payoutGatewayConfigured()).thenReturn(true);
 
         mvc.perform(get("/api/v2/withdrawals/capability")
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.enabled").value(true))
-                .andExpect(jsonPath("$.reason").doesNotExist());
+                .andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.reason").value("SELF_WITHDRAWAL_DISABLED"));
     }
 }

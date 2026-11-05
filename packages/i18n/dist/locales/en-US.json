@@ -1400,8 +1400,10 @@
                 "durationUnderMinute": "Under 1 minute",
                 "withdrawalState": {
                     "PENDING": "Pending",
+                    "PAYOUT_ACCEPTED": "Accepted, awaiting reconciliation",
+                    "STUCK": "Needs manual verification",
                     "SETTLED": "Paid out",
-                    "FAILED": "Rejected",
+                    "FAILED": "Rejected / confirmed failed",
                     "REVERSED": "Reversed"
                 },
                 "errandItemType": {
@@ -2871,6 +2873,31 @@
                 "published": "Published",
                 "offlined": "Offline"
             },
+            "platformNotifications": {
+                "title": "Notification inbox",
+                "scopeNote": "These are platform notifications delivered to your own account (security alerts, approval outcomes, trade/errand/review receipts). The recipient comes from your session — this is not a school-wide overview.",
+                "unread": "{count} unread",
+                "allCategories": "All categories",
+                "unreadOnly": "Unread only",
+                "colTime": "Time",
+                "colCategory": "Category",
+                "colTitle": "Title",
+                "colSnippet": "Summary",
+                "colRead": "State",
+                "read": "Read",
+                "unreadTag": "Unread",
+                "markRead": "Mark read",
+                "markAll": "Mark all read",
+                "markAllConfirm": "Mark every unread notification in your own inbox as read? This does not roll back any pending task.",
+                "markAllDone": "Marked {count} notifications as read",
+                "empty": "No notifications in the inbox yet",
+                "category": {
+                    "TRADE": "Trade",
+                    "SYSTEM": "System",
+                    "VERIFICATION": "Review",
+                    "REMINDER": "Reminder"
+                }
+            },
             "notificationChannels": {
                 "title": "Push Notification Channels",
                 "notice": "Template IDs must be applied for in the WeChat Official Account platform before entering them. Leaving a template ID empty means the channel is fail-closed (not sent) and falls back to in-app messages only. Changes take effect immediately with no cache.",
@@ -3130,7 +3157,12 @@
                 "actionUnavailable": "This action is unavailable in the current state",
                 "accepted": "Accepted ({state})",
                 "auditMissing": "Audit log ID not returned (admin audit matrix pending)",
-                "auditRecorded": "Audit {auditId}"
+                "auditRecorded": "Audit {auditId}",
+                "personaTitle": "Public persona",
+                "realIdentityTitle": "Real identity (governance view)",
+                "revealAuditNote": "Every reveal is auto-audited (CONTENT_AUTHOR_REVEAL); mute/ban actions are audited to operation_audit.",
+                "sanctionTarget": "Action target: {name} (account {id}...)",
+                "sanctionApplied": "{action} applied; {receipt}"
             },
             "forumSettings": {
                 "title": "Forum settings ",
@@ -3167,7 +3199,9 @@
                 "contentMachineReviewHint": "Off = skip the WeChat content-safety API (local words still apply); On = degrade to the human review queue when WeChat is not configured",
                 "switchOn": "On",
                 "switchOff": "Off",
-                "effectiveNote": "Takes effect immediately (settings cache re-reads automatically; no restart needed)"
+                "effectiveNote": "Takes effect immediately (settings cache re-reads automatically; no restart needed)",
+                "anonymousPosting": "Allow anonymous posting",
+                "anonymousPostingHint": "On = members may post/comment anonymously (persona shown publicly, traceable via governance); off = anonymous publish requests are rejected, existing anonymous content keeps its display. Default on."
             },
             "reportReview": {
                 "title": "Report adjudication ",
@@ -5211,6 +5245,10 @@
                 "noteRequired": "Note must be 2-1024 characters",
                 "reverseOriginalPrompt": "Original business event ID (idempotency key) to reverse.",
                 "reverseReasonPrompt": "Reversal reason (required).",
+                "colOriginalEvent": "Original funds event (same tenant, belonging to this case subject)",
+                "colReason": "Reversal reason",
+                "noOriginalEvents": "No reversible funds event exists for this case subject in this school's ledger",
+                "confirmReverse": "Confirm reversal",
                 "releaseReasonPrompt": "Release reason (required); only failed refunds bound to a compensation case are eligible.",
                 "confirmRetry": "Resubmit this refund through the same path as the background worker?",
                 "done": "Case resolved",
@@ -5222,19 +5260,26 @@
                 "confirmAction": "Confirm {action}",
                 "title": "Withdrawal Queue",
                 "noteTitle": "Withdrawal requests come from the frozen slot of the user wallet; payout = disbursing funds to the user, rejection = unfreezing back to the available balance. All actions are recorded to both operation_audit and the finance-side audit trail.",
-                "note": "Only PENDING withdrawal requests can be judged; acting on a terminal one returns a 409 from the server—this page states \"already handled by someone else\" and refreshes in place. The decision reason is required (2-512 characters) and is recorded with the action in the operation audit and the finance-side settlement audit.",
+                "note": "Only PENDING (not yet accepted by the channel) withdrawal requests can be paid out or rejected. Once the channel has accepted them (PAYOUT_ACCEPTED / STUCK), only confirm-succeeded or confirm-failed is allowed — acceptance is not arrival, the freeze stays, and confirm-failed is the only unfreeze exit. Acting on a terminal one returns a 409 from the server; this page refreshes in place. The decision reason is required (2-512 characters) and is recorded with the action in the operation audit and the finance-side settlement audit.",
                 "emptyText": "No withdrawal requests match the filter",
                 "colWithdrawal": "Withdrawal",
                 "colWallet": "Wallet Account",
                 "colAmount": "Amount",
                 "colRequestedAt": "Requested At",
                 "colSettledAt": "Settled At",
-                "colFailureReason": "Rejection Reason",
+                "colFailureReason": "Rejection / failure reason",
+                "colChannel": "Channel acceptance",
+                "acceptedAt": "Accepted at {at}",
                 "actionSettle": "Payout",
                 "actionReject": "Reject",
+                "actionConfirmSucceeded": "Confirm received",
+                "actionConfirmFailed": "Confirm failed (unfreeze)",
                 "pendingOnly": "Only payouts in PENDING state can be decided",
+                "acceptedOnly": "Only PAYOUT_ACCEPTED / STUCK withdrawals can confirm the channel result",
                 "promptComplete": "Payout note (required): payout = release the frozen slot and pay the user. This cannot be undone. The note is written to the operation audit and the funds settlement audit.",
                 "promptReject": "Rejection reason (required): rejection = unfreeze back to the user available balance (no payout). The reason is written to the operation audit and the funds settlement audit.",
+                "promptConfirmSucceeded": "Arrival evidence (required): confirm the channel has paid out. This only settles the frozen slot against the ledger and never calls the channel again. The evidence is recorded in both audit trails.",
+                "promptConfirmFailed": "Failure evidence (required): confirm the channel payout failed. This is the only unfreeze exit after acceptance; the balance returns to available. The evidence is recorded in both audit trails.",
                 "promptTitle": "{action} · payout {id}",
                 "reasonPlaceholder": "Enter the reason (2-512 characters)",
                 "reasonLengthError": "The reason must be 2-512 characters",
@@ -5540,7 +5585,8 @@
                 "colRequestedAt": "Requested at",
                 "colSettledAt": "Settled at",
                 "colFailureReason": "Failure / rejection reason",
-                "emptyWithdrawals": "No withdrawals for this rider"
+                "emptyWithdrawals": "No withdrawals for this rider",
+                "riderListTruncated": "Rider list truncated at {limit}: the dropdown may not include every rider; type to filter the loaded subset"
             },
             "slaTasks": {
                 "kindAcceptOverdue": "Accept timeout",
@@ -8296,7 +8342,18 @@
             "inviteeAllDone": "All today's tasks completed",
             "inviteeTodo": "Still missing: {names}",
             "taskJoin": ", ",
-            "taskUnclaimed": "Reward pending"
+            "taskUnclaimed": "Reward pending",
+            "boardTitle": "Invite leaderboard",
+            "boardWindow": {
+                "WEEK": "Last 7 days",
+                "MONTH": "Last 30 days",
+                "ALL": "All time"
+            },
+            "boardCount": "{count} invited",
+            "boardEmpty": "Nobody has invited successfully in this window yet — invite your first classmate",
+            "boardMyRank": "My rank: #{rank} · {count} invited",
+            "boardMyNone": "No successful invites in this window yet, so there is no rank for you",
+            "boardLoadFailed": "Failed to load the leaderboard"
         },
         "tasks": {
             "title": "Today's tasks",

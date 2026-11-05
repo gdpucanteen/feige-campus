@@ -525,6 +525,7 @@ describe('订单管理页（V2）', () => {
     }))
 
     wrapper.vm.approvalId = APPROVAL
+    wrapper.vm.otpCode = '123456'
     wrapper.vm.reason = '买家投诉商品破损，凭证号 2026-0920'
     wrapper.vm.amountMinor = '6000'
     await wrapper.vm.confirm()
@@ -536,7 +537,7 @@ describe('订单管理页（V2）', () => {
     await flushPromises()
     expect(mockAdminApi.actOnOrder).toHaveBeenCalledWith(expect.objectContaining({
       approvalId: APPROVAL, amountMinor: 5000,
-    }))
+    }), '123456')
     wrapper.unmount()
   })
 })

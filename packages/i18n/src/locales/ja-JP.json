@@ -2726,7 +2726,9 @@
         "actionForceCancel": "強制キャンセル",
         "actionClose": "注文クローズ",
         "actionArbitrate": "仲裁判断",
-        "actionEnforce": "判断の執行"
+        "actionEnforce": "判断の執行",
+        "actionErrandDisputeResolve": "代行紛争の裁定",
+        "actionErrandRiderDefault": "配達員の債務不履行返金"
       },
       "orders": {
         "viewDetail": "詳細",
@@ -2756,6 +2758,9 @@
         "colParties": "買い手 / 売り手 / ライダー",
         "dialogOrder": "注文",
         "labelApprovalId": "承認 ID（必須）",
+        "labelOtpCode": "MFA コード（必須）",
+        "otpPlaceholder": "6桁コード：注文資金の強操作は二要素認証が必須",
+        "otpRequired": "MFA コードを入力してください（資金強操作は二要素認証が必須）",
         "approvalPlaceholder": "二次確認の承認（UUIDv7）。ない場合サーバーは実行しません",
         "approvalHint": "この注文・この操作に対する承認済みの申請のみ表示されます。候補がない場合は承認センターで申請してください。",
         "approvalCreate": "承認センターへ",
@@ -3566,6 +3571,7 @@
         "reasonPlaceholder": "2〜200 文字：今回の変更根拠",
         "reasonTooShort": "変更理由は 2 文字以上必要です",
         "noChanges": "変更がためないため保存の必要はありません",
+        "conflictRefreshed": "他の管理者が先に保存しました。ローカルの基準を更新しました。確認のうえ再提出してください（未保存の変更は保持されます）。",
         "save": "設定を保存",
         "saved": "保存しました",
         "groupFlood": "スパム防止 & 機械審査",
@@ -5269,6 +5275,8 @@
       },
       "withdrawals": {
         "confirmAction": "{action}を確認",
+        "mfaPlaceholder": "MFA コード：資金裁決は二要素認証が必須",
+        "mfaRequired": "MFA コードを入力してください（資金裁決は二要素認証が必須）",
         "title": "出金キュー",
         "noteTitle": "出金申請はユーザーウォレットの凍結枠から発生します。放款＝ユーザーへの出金、却下＝利用可能残高への凍結解除です。すべての操作は operation_audit と資金側監査の二重に記録されます。",
         "note": "放款・却下できるのは未処理（PENDING、チャネル未受理）の出金申請のみです。チャネル受理後（受理済み・照合待ち／手動確認待ち）は「到着確認」「失敗確認」のみ可能です——受理は到着ではなく、凍結は維持され、失敗確認だけが唯一の凍結解除出口です。終端状態に再度操作するとサーバーが 409 を返し、その場で更新します。判定理由は必須（2〜512 文字）で、操作とともに操作監査と資金側決済監査に記録されます。",
@@ -5732,7 +5740,8 @@
       "displayed-as": "公開表示名：{name}",
       "publish-hint": "ランダムなニックネームとアイコン（投稿内で一致）",
       "publish-hint-2": "プラットフォームおよびガバナンス経由では実名を追跡できます",
-      "comment-hint": "ランダムなニックネームとアイコン（投稿内で一致）"
+      "comment-hint": "ランダムなニックネームとアイコン（投稿内で一致）",
+      "party-poll-unavailable": "オフ会・投票は匿名投稿できません（安全と公開のポリシー）"
     },
     "common": {
       "loading": "Loading…",
@@ -8248,7 +8257,7 @@
         "badAmount": "金額の形式が正しくありません：小数点2桁以内・0より大きい金額",
         "tooSmall": "最小出金額は 1 元です",
         "exceedsBalance": "出金額は利用可能残高を超えられません",
-        "channelNotOpen": "セルフ出金の振込チャネル未接続。管理者に連絡して受取口座を登録してください",
+        "channelNotOpen": "セルフ出金は現在ご利用いただけません（初回リリースでは未提供）。出金が必要な場合は管理者にご連絡ください。",
         "submitFailed": "出金申請に失敗しました。後でもう一度お試しください"
       }
     },

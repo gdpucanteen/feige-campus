@@ -302,6 +302,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/invites/redeem': ['post'],
   // V137 被邀请人任务进度：推广者只读视图（invite 页进度区块消费）
   '/api/v2/invites/me/invitees': ['get'],
+  '/api/v2/invites/leaderboard': ['get'],
   // V134 每日任务：今日进度 / 领取奖励
   '/api/v2/tasks/today': ['get'],
   '/api/v2/tasks/{code}/claim': ['post'],
@@ -448,6 +449,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/funds/ledger': ['get'],
   '/api/v2/admin/funds/compensation-cases': ['get'],
   '/api/v2/admin/funds/compensation-cases/{id}': ['get'],
+  '/api/v2/admin/funds/compensation-cases/{id}/original-events': ['get'],
   '/api/v2/admin/funds/compensation-cases/{id}/resolve': ['post'],
   '/api/v2/admin/funds/compensation-cases/{id}/reverse': ['post'],
   '/api/v2/admin/funds/refunds/{id}/retry': ['post'],
@@ -491,6 +493,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/users/{accountId}/role': ['get', 'put'],
   '/api/v2/admin/withdrawals': ['get'],
   '/api/v2/admin/withdrawals/{id}/complete': ['post'],
+  '/api/v2/admin/withdrawals/{id}/payout-failed': ['post'],
+  '/api/v2/admin/withdrawals/{id}/payout-succeeded': ['post'],
   '/api/v2/admin/withdrawals/{id}/reject': ['post'],
   // 2026-10-13 审查补登（V69 骑手管理/纠纷裁决 + 媒体直链 + V73 二手退货登记）：
   // 契约与两端实现都在，只有这张表漏了 8 条路径 8 个操作。
@@ -689,6 +693,8 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   'components/schemas/NavConfigPayload',
   // 2026-10-31 M2-2 订阅模板配置：kind 词表由通知渠道配置封死（maxItems 32），一次拉全、不翻页。
   'components/schemas/NotificationSubscribeConfigResponse',
+  // P0-05：单张工单差异主体的红冲候选事件（个位数，裁决表单选项集，不翻页）。
+  'components/schemas/AdminCompensationOriginalEventListResponse',
   // V109 底部导航客户端下发体：同上——配置下发（含短时效图标 URL 换发口径），槽位硬上限 5。
   'components/schemas/NavConfigClient',
   // V109 底部导航管理端视图：同一配置对象的管理端形态（含 audit 元数据），槽位硬上限 5。
@@ -1004,7 +1010,10 @@ describe('V2 路由表', () => {
     // 2026-10-31 V135 积分商城 +9（C 端目录/我的兑换/兑换三口 + 管理端目录读写、兑换列表、核销、撤销）：441 → 450。
     // 2026-11-01 V137 平台客服联系方式 +3（admin GET/PUT contact-config + client GET contact-support）：450 → 453。
     // 2026-11-01 V137 被邀请人任务进度 +1（GET /invites/me/invitees，推广者只读视图）：453 → 454。
-    expect(TABLE_OPERATIONS.length).toBe(454)
+    // 2026-11-02 V140 邀请排行榜 +1（GET /invites/leaderboard）：454 → 455。
+    // 2026-11-03 P0-04 出款受理收敛 +2（payout-succeeded / payout-failed）：455 → 457。
+    // 2026-11-03 P0-05 红冲候选事件 +1（compensation-cases/{id}/original-events）：457 → 458。
+    expect(TABLE_OPERATIONS.length).toBe(458)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1179,7 +1188,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-31 V133 邀请码兑换 +1（InviteRedeemRequest）：162 → 163。
     // 2026-10-31 V135 积分商城管理端 +4（建目录/改目录/核销/撤销请求体；C 端兑换是无请求体的幂等动作）：163 → 167。
     // 2026-11-01 V137 平台客服联系方式 +1（PUT /admin/contact-config，AdminContactConfigUpdateRequest）：167 → 168。
-    expect(requestBodies.length).toBe(168)
+    // 2026-11-03 P0-04 出款受理收敛 +2（AdminWithdrawalActionRequest）：168 → 170。
+    expect(requestBodies.length).toBe(170)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -1372,7 +1382,8 @@ describe('写操作幂等键', () => {
     // 2026-10-31 V134 每日任务 +1 写（领取）：235 → 236。
     // 2026-10-31 V135 积分商城 +5 写（兑换 / 建目录 / 改目录 PATCH / 核销 / 撤销，均强制 Idempotency-Key）：236 → 241。
     // 2026-11-01 V137 平台客服联系方式 +1 写（PUT /admin/contact-config，强制 Idempotency-Key）：241 → 242。
-    expect(TABLE_WRITE_COUNT).toBe(242)
+    // 2026-11-03 P0-04 出款受理收敛 +2 写（payout-succeeded / payout-failed）：242 → 244。
+    expect(TABLE_WRITE_COUNT).toBe(244)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1625,7 +1636,8 @@ describe('客户端版本与安全面', () => {
     // 2026-10-31 审批侧栏角标 +1（GET /admin/approvals/summary），185 → 186。
     // 2026-10-31 V135 积分商城管理端 +6（目录 GET/POST、目录 PATCH、兑换列表、核销、撤销），186 → 192。
     // 2026-11-01 V137 平台客服联系方式 +2 管理端操作（GET/PUT /admin/contact-config），192 → 194。
-    expect(TABLE_ADMIN_COUNT).toBe(194)
+    // 2026-11-03 P0-04 +2、P0-05 +1 管理端操作：194 → 197。
+    expect(TABLE_ADMIN_COUNT).toBe(197)
   })
 })
 

@@ -614,7 +614,9 @@
       "phonePlaceholder": "賬號手機號",
       "realNamePlaceholder": "賬號登記的全名",
       "newPasswordPlaceholder": "新密碼（至少 8 位）",
-      "credentialNewPlaceholder": "設定登入口令（至少 8 位）"
+      "credentialNewPlaceholder": "設定登入口令（至少 8 位）",
+      "consentPrefix": "我已閱讀並同意",
+      "consentUnchecked": "請先閱讀並勾選同意全部協議，再提交註冊"
     },
     "listingPublish": {
       "editingTitle": "正在編輯在售商品",

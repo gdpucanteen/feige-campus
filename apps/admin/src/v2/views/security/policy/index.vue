@@ -16,6 +16,8 @@
     </div>
 
     <template v-else>
+      <!-- P1-07：登录/密码策略段只对 security.policy 可见；IP 白名单段独立按 security.ip-whitelist。 -->
+      <template v-if="canPolicy">
       <!-- ── 登录安全 ─────────────────────────────────────────── -->
       <el-card class="v2-security-policy__card">
         <template #header>
@@ -57,9 +59,10 @@
           </el-form-item>
         </el-form>
       </el-card>
+      </template>
 
-      <!-- ── IP 白名单 ────────────────────────────────────────── -->
-      <el-card class="v2-security-policy__card">
+      <!-- ── IP 白名单（P1-07：独立键 security.ip-whitelist） ────────────── -->
+      <el-card v-if="canIp" class="v2-security-policy__card">
         <template #header>
           <span class="v2-security-policy__title">{{ t('admin.v2.security.policy.ipWhitelistTitle') }}</span>
         </template>
@@ -113,7 +116,8 @@
         </el-table>
       </el-card>
 
-      <!-- ── 登录告警 ─────────────────────────────────────────── -->
+      <!-- ── 登录告警（P1-07：属 security.policy 段） ────────────────── -->
+      <template v-if="canPolicy">
       <el-card class="v2-security-policy__card">
         <template #header>
           <span class="v2-security-policy__title">{{ t('admin.v2.security.policy.alertTitle') }}</span>
@@ -157,6 +161,7 @@
           {{ t('admin.v2.security.policy.saveButton') }}
         </el-button>
       </div>
+      </template>
     </template>
   </div>
 </template>
@@ -193,8 +198,13 @@ import {
 } from '../../../api/admin'
 import { describeActionFailure, describeLoadFailure } from '../../shared/errors'
 import { formatRfc3339 } from '../../shared/format'
+import { usePermissions } from '../../../shared/permissions'
 
 const { t } = useI18n()
+const permissions = usePermissions()
+/** P1-07：本页两段独立权限——策略段与 IP 白名单段各自显隐，与服务端逐段接口键一致。 */
+const canPolicy = computed(() => permissions.has('security.policy'))
+const canIp = computed(() => permissions.has('security.ip-whitelist'))
 
 // ── 策略表单 ─────────────────────────────────────────────────
 interface PolicyForm {
@@ -426,16 +436,19 @@ async function onDeleteIp(row: SecurityIpWhitelistEntry): Promise<void> {
 }
 
 function reloadAll(): void {
-  void loadPolicy()
-  void loadIpWhitelist()
+  // P1-07：只加载有权访问的段；无权段不请求（避免整页被一个 403 拖进错误态）。
+  if (canPolicy.value) void loadPolicy()
+  if (canIp.value) void loadIpWhitelist()
 }
 
 defineExpose({
   form, skeleton, ipRows, loading, saving, loadError, hasDirty,
-  loadPolicy, loadIpWhitelist, reloadAll, onSave,
+  loadPolicy, loadIpWhitelist, reloadAll, onSave, canPolicy, canIp,
 })
 
-onMounted(() => {
+onMounted(async () => {
+  // 先等权限键落地再决定加载哪几段：权限未知时 has() 是 fail-open，会把无权段也请求一遍。
+  await permissions.reloadPermissions()
   reloadAll()
 })
 </script>

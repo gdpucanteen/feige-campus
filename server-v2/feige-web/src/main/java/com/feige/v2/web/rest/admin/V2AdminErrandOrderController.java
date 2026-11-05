@@ -189,7 +189,7 @@ public class V2AdminErrandOrderController {
                 entry.occurredAt());
     }
 
-    /** 管理员重置收货码：旧码作废、新明文只经发布者端点可见；审批引用与审计强制。 */
+    /** 管理员重置收货码：旧码作废、新明文只经发布者端点可见；D2 后审批引用为可选备注，理由+审计强制。 */
     @PostMapping("/orders/{id}/receipt-code/reset")
     public ResetReceipt resetErrandReceiptCode(@PathVariable String id,
                                                @RequestBody @Valid ReceiptResetRequest body,
@@ -198,7 +198,7 @@ public class V2AdminErrandOrderController {
         requireIdempotencyKey(request);
         long tenantId = admin.tenantId();
         PublicId orderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
+        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
         receiptCodes.adminReset(tenantId, orderId);
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.RECEIPT_CODE_RESET,
                 "errand_order", orderId, body.reason(), approvalRef, null, "receiptCode=RESET",
@@ -387,14 +387,6 @@ public class V2AdminErrandOrderController {
             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
         }
         return PublicId.parse(raw);
-    }
-
-    private static String requireApprovalRef(PublicId approvalId) {
-        if (approvalId == null) {
-            throw ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of(
-                    "重置收货码必须携带审批单 approvalId，二次确认缺位不得执行");
-        }
-        return approvalId.value();
     }
 
 }

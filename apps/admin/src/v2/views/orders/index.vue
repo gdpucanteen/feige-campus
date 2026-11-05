@@ -209,6 +209,10 @@
             <a class="v2-orders__approval-link" href="/v2/approvals">{{ t('admin.v2.orders.approvalCreate') }}</a>
           </p>
         </el-form-item>
+        <el-form-item :label="t('admin.v2.orders.labelOtpCode')">
+          <!-- P1-05：订单资金强操作强制二次因子；验证码经 X-MFA-Code 头发送。 -->
+          <el-input v-model="otpCode" maxlength="16" :placeholder="t('admin.v2.orders.otpPlaceholder')" />
+        </el-form-item>
         <el-form-item :label="t('admin.v2.orders.labelReason')">
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.orders.reasonPlaceholder')" />
         </el-form-item>
@@ -504,6 +508,7 @@ const dialogVisible = ref(false)
 const activeRow = ref<OrderRow | null>(null)
 const activeAction = ref<OrderAction | null>(null)
 const approvalId = ref('')
+const otpCode = ref('')
 const reason = ref('')
 const amountMinor = ref('')
 /** 仲裁案号：契约 caseId（裁决/执行必填）。列表行不下发它，弹窗里由管理员填入。 */
@@ -585,6 +590,7 @@ function openAction(row: OrderRow, action: OrderAction): void {
   activeRow.value = row
   activeAction.value = action
   approvalId.value = ''
+  otpCode.value = ''
   reason.value = ''
   amountMinor.value = String(row.amountMinor)
   caseId.value = ''
@@ -689,7 +695,12 @@ async function confirm(): Promise<void> {
     ElMessage.warning(prepared.warning)
     return
   }
-  const result = await list.runAction(() => actOnOrder(prepared.body))
+  const otp = otpCode.value.trim()
+  if (otp === '') {
+    ElMessage.warning(t('admin.v2.orders.otpRequired'))
+    return
+  }
+  const result = await list.runAction(() => actOnOrder(prepared.body, otp))
   if (!result.ok) {
     // 409/并发冲突 = 别人先动了这条订单：**先如实重拉列表，再说"已刷新"**。本页此前只弹提示
     // 不重拉，配上错误层那句"（列表已刷新…）"就是对管理员说谎（P1-5）：他以为看到的是最新数据，

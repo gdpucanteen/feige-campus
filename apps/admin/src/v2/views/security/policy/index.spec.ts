@@ -21,6 +21,19 @@ const mockAdminApi = {
 }
 vi.mock('../../../api/admin', () => mockAdminApi)
 
+// P1-07：页面按权限键分段加载；测试里用可控键集替代真实 /auth/permissions。
+const permissionState = vi.hoisted(() => ({ keys: new Set<string>() }))
+vi.mock('../../../shared/permissions', () => ({
+  usePermissions: () => ({
+    has: (permission?: string | readonly string[]) => {
+      if (permission === undefined) return true
+      if (Array.isArray(permission)) return permission.some(key => permissionState.keys.has(key))
+      return permissionState.keys.has(permission)
+    },
+    reloadPermissions: () => Promise.resolve(),
+  }),
+}))
+
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: { confirm: vi.fn() } }))
 
@@ -61,6 +74,9 @@ type PolicyVm = {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  permissionState.keys.clear()
+  permissionState.keys.add('security.policy')
+  permissionState.keys.add('security.ip-whitelist')
   mockAdminApi.getSecurityPolicy.mockResolvedValue(policyItems())
   mockAdminApi.listSecurityIpWhitelist.mockResolvedValue({ items: [] })
   mockAdminApi.updateSecurityPolicy.mockResolvedValue({ items: [] })
@@ -136,6 +152,28 @@ describe('安全中心 · 安全策略设置', () => {
     const vm = wrapper.vm as unknown as PolicyVm
     expect(vm.skeleton.newDeviceAlertThreshold).toBeUndefined()
     expect(vm.skeleton.newIpAlertThreshold).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('P1-07：只授 IP 白名单键时只加载/渲染 IP 段，不请求策略接口', async () => {
+    permissionState.keys.clear()
+    permissionState.keys.add('security.ip-whitelist')
+    const wrapper = await mountPage()
+    expect(mockAdminApi.getSecurityPolicy).not.toHaveBeenCalled()
+    expect(mockAdminApi.listSecurityIpWhitelist).toHaveBeenCalled()
+    expect(wrapper.find('.v2-security-policy__save-bar').exists()).toBe(false)
+    expect(wrapper.text()).toContain('IP 白名单')
+    wrapper.unmount()
+  })
+
+  it('P1-07：只授策略键时不请求/不渲染 IP 白名单段', async () => {
+    permissionState.keys.clear()
+    permissionState.keys.add('security.policy')
+    const wrapper = await mountPage()
+    expect(mockAdminApi.getSecurityPolicy).toHaveBeenCalled()
+    expect(mockAdminApi.listSecurityIpWhitelist).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('登录安全')
+    expect(wrapper.text()).not.toContain('IP 白名单')
     wrapper.unmount()
   })
 })

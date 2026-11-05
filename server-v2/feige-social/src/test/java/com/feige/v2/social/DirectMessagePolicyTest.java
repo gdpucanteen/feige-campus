@@ -160,4 +160,19 @@ class DirectMessagePolicyTest {
                 .doesNotThrowAnyException();
         assertThat(world.conversations.findById(sent.conversationId()).orElseThrow().pendingRequest()).isFalse();
     }
+
+    @Test
+    @DisplayName("P1-09：发起方不能自己接受请求（3 条上限不可被发起方解除）")
+    void openerCannotAcceptOwnRequest() {
+        var sent = world.messageService.send(world.sender("dm-selfaccept01"), SocialFixtures.DM_RECEIVER,
+                "你好", null);
+
+        assertThatThrownBy(() -> world.messageService.acceptRequest(
+                world.sender("dm-selfaccept02"), sent.conversationId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(world.conversations.findById(sent.conversationId()).orElseThrow().pendingRequest())
+                .as("发起方自接受失败后请求态必须保留").isTrue();
+    }
 }

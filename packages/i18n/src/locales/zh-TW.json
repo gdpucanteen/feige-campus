@@ -3232,6 +3232,7 @@
         "reasonPlaceholder": "2~200 字元：本次調整的依據",
         "reasonTooShort": "變更理由至少 2 個字元",
         "noChanges": "沒有實際改動，無需儲存",
+        "conflictRefreshed": "檢測到他人已先保存，本地基線已刷新；請核對後重新提交（未保存改動已保留）",
         "save": "儲存設定",
         "saved": "已儲存",
         "groupFlood": "防注水與機審",
@@ -3450,7 +3451,9 @@
         "actionForceCancel": "強行取消",
         "actionClose": "關閉訂單",
         "actionArbitrate": "仲裁裁決",
-        "actionEnforce": "執行裁決"
+        "actionEnforce": "執行裁決",
+        "actionErrandDisputeResolve": "跑腿爭議裁決",
+        "actionErrandRiderDefault": "騎手違約回退"
       },
       "orders": {
         "viewDetail": "詳情",
@@ -5726,7 +5729,8 @@
       "displayed-as": "對外展示為：{name}",
       "publish-hint": "隨機暱稱與頭像，本帖內保持一致",
       "publish-hint-2": "平臺與治理路徑仍可實名追溯",
-      "comment-hint": "隨機暱稱與頭像，本帖內保持一致"
+      "comment-hint": "隨機暱稱與頭像，本帖內保持一致",
+      "party-poll-unavailable": "組局與投票不支援匿名發布（線下安全與公示口徑）"
     },
     "common": {
       "loading": "載入中…",

@@ -15,6 +15,7 @@ vi.mock('element-plus', async (importOriginal) => {
 
 vi.mock('../../api/admin', () => ({
   listAdminCompensationCases: vi.fn(),
+  listAdminCompensationOriginalEvents: vi.fn(),
   getAdminCompensationCase: vi.fn(),
   resolveAdminCompensationCase: vi.fn(),
   reverseAdminCompensationCase: vi.fn(),
@@ -71,5 +72,47 @@ describe('资金补偿工单页', () => {
       expectedVersion: 0,
     })
     expect(api.listAdminCompensationCases).toHaveBeenCalledTimes(2)
+  })
+
+  it('P0-05 红冲：原事件只能从候选里选，提交选中事件并刷新', async () => {
+    api.listAdminCompensationOriginalEvents.mockResolvedValue({
+      items: [
+        {
+          businessEventId: 'refund:01JTEST0000000000000000002:payout',
+          sourceType: 'REFUND',
+          amountMinor: 3500,
+          currency: 'CNY',
+          occurredAt: '2026-10-29T00:00:00Z',
+        },
+      ],
+    } as never)
+    api.reverseAdminCompensationCase.mockResolvedValue(undefined as never)
+    const wrapper = await mountPage()
+
+    await wrapper.vm.reverse(row)
+    await flushPromises()
+    expect(api.listAdminCompensationOriginalEvents).toHaveBeenCalledWith(row.id)
+    expect(wrapper.vm.reverseVisible).toBe(true)
+    expect(wrapper.vm.reverseOriginal).toBe('refund:01JTEST0000000000000000002:payout')
+
+    wrapper.vm.reverseReason = '渠道已确认失败，红冲原退款'
+    await wrapper.vm.confirmReverse()
+    await flushPromises()
+    expect(api.reverseAdminCompensationCase).toHaveBeenCalledWith(row.id, expect.objectContaining({
+      originalBusinessEventId: 'refund:01JTEST0000000000000000002:payout',
+      reason: '渠道已确认失败，红冲原退款',
+    }))
+    expect(wrapper.vm.reverseVisible).toBe(false)
+    expect(api.listAdminCompensationCases).toHaveBeenCalledTimes(2)
+  })
+
+  it('P0-05 红冲：主体在本校账本里没有候选事件时不发红冲请求', async () => {
+    api.listAdminCompensationOriginalEvents.mockResolvedValue({ items: [] } as never)
+    const wrapper = await mountPage()
+
+    await wrapper.vm.reverse(row)
+    await flushPromises()
+    expect(wrapper.vm.reverseVisible).toBe(false)
+    expect(api.reverseAdminCompensationCase).not.toHaveBeenCalled()
   })
 })

@@ -100,9 +100,9 @@ public class V2WithdrawalController {
     @GetMapping("/capability")
     public WithdrawalCapabilityView capability(HttpServletRequest request) {
         V2Requests.tenant(request);
-        boolean enabled = wallets.payoutGatewayConfigured();
-        return new WithdrawalCapabilityView(enabled,
-                enabled ? null : "SELF_WITHDRAWAL_PAYOUT_NOT_CONFIGURED");
+        // D1（PM 2026-11-03）：自助提现首发关闭——即使出款渠道已配置也不面向用户开放。
+        // capability 与 POST 同源：enabled=false 时申请端点必然 503（同一条产品口径，两种表象）。
+        return new WithdrawalCapabilityView(false, "SELF_WITHDRAWAL_DISABLED");
     }
 
     /**
@@ -132,8 +132,9 @@ public class V2WithdrawalController {
         V2Requests.tenant(request); // 登录态闸：自助提现未接通，上下文不参与后续逻辑
         requireIdempotencyKey(request, "提现申请");
         // 不读余额、不开户、不冻结：直接拒绝，免得留下永远出不了款的挂起单。
+        // D1：自助提现首发关闭，能力面 capability 同源 false；需要提现请走管理员后台人工处理。
         throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
-                "自助提现出款轨道未接通：当前未配置收款账户与出款渠道，请联系管理员在后台登记并人工处理提现");
+                "自助提现首发暂未开放：如需提现请联系管理员在后台登记收款方式并人工处理");
     }
 
     public enum WithdrawalStatus {

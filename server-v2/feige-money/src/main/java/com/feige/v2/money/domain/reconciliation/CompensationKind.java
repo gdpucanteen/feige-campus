@@ -23,5 +23,7 @@ public enum CompensationKind {
     /** 钱包读模型投影与账本推导余额不一致。 */
     LEDGER_BALANCE_DRIFT,
     /** 同一业务事实在账本出现重复资金分录。 */
-    LEDGER_DUPLICATE_CAPTURE
+    LEDGER_DUPLICATE_CAPTURE,
+    /** 出款渠道已受理但本地长期无法自动收敛终态（P0-04）：冻结保持，人工凭渠道单号核实。 */
+    SETTLEMENT_STUCK
 }

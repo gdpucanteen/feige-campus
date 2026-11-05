@@ -29,7 +29,13 @@ public enum HighRiskAction {
     /** 修改平台级登录/密码/告警安全策略。 */
     SECURITY_POLICY_CHANGE,
     /** 增删管理后台 IP 白名单（直接改变管理端入口可达范围）。 */
-    ADMIN_IP_WHITELIST_CHANGE;
+    ADMIN_IP_WHITELIST_CHANGE,
+    /** 提现放款（受理/确认到账/确认失败都推进真实资金去向，P1-05）。 */
+    WITHDRAWAL_PAYOUT,
+    /** 提现驳回（解冻回用户可用余额，P1-05）。 */
+    WITHDRAWAL_REJECT,
+    /** 管理端订单资金强操作（强制退款/放款/完结/取消/裁决，P1-05）。 */
+    ORDER_FUNDS_ACTION;
 
     public boolean requiresSecondFactor() {
         return true;

@@ -113,7 +113,7 @@ public class V2AdminErrandConfigController {
         String action = body.effectiveAt() == null ? "发布履约配置 v" + view.version()
                 : "定时发布履约配置 v" + view.version() + "（" + body.effectiveAt() + " 生效）";
         adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_PUBLISH, "errand_fulfillment_config",
-                draftId, action, body.approvalId().value(), null,
+                draftId, action, body.approvalId() == null ? null : body.approvalId().value(), null,
                 "checksum=" + view.checksum(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return configViewOf(view);
     }
@@ -143,7 +143,8 @@ public class V2AdminErrandConfigController {
                 admin.actorId(), TraceIdFilter.of(request));
         adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_ROLLBACK,
                 "errand_fulfillment_config", view.id(),
-                "回滚到 v" + body.toVersion() + "，发布为 v" + view.version(), body.approvalId().value(), null,
+                "回滚到 v" + body.toVersion() + "，发布为 v" + view.version(),
+                body.approvalId() == null ? null : body.approvalId().value(), null,
                 "checksum=" + view.checksum(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return configViewOf(view);
     }
@@ -171,14 +172,15 @@ public class V2AdminErrandConfigController {
             @NotBlank @Size(min = 2, max = 500) String changeReason) {
     }
 
-    /** 契约 {@code ErrandConfigPublishRequest}（V98：effectiveAt 缺省 = 立即生效；未来时刻 = 定时生效）。 */
-    public record ErrandConfigPublishRequest(@NotNull PublicId approvalId, Instant effectiveAt) {
+    /** 契约 {@code ErrandConfigPublishRequest}（V98：effectiveAt 缺省 = 立即生效；未来时刻 = 定时生效）。
+     * D2 后 approvalId 为可选审计备注（配置发布不在审批中心的订单目标族内）。 */
+    public record ErrandConfigPublishRequest(PublicId approvalId, Instant effectiveAt) {
     }
 
-    /** 契约 {@code ErrandConfigRollbackRequest}。 */
+    /** 契约 {@code ErrandConfigRollbackRequest}。approvalId 同 Publish：可选审计备注。 */
     public record ErrandConfigRollbackRequest(@NotNull @Min(1) Integer toVersion,
                                               @NotBlank @Size(min = 2, max = 500) String changeReason,
-                                              @NotNull PublicId approvalId) {
+                                              PublicId approvalId) {
     }
 
     private static com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigPayload payloadOf(

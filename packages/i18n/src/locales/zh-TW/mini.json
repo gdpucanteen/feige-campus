@@ -5,7 +5,8 @@
       "displayed-as": "對外展示為：{name}",
       "publish-hint": "隨機暱稱與頭像，本帖內保持一致",
       "publish-hint-2": "平臺與治理路徑仍可實名追溯",
-      "comment-hint": "隨機暱稱與頭像，本帖內保持一致"
+      "comment-hint": "隨機暱稱與頭像，本帖內保持一致",
+      "party-poll-unavailable": "組局與投票不支援匿名發布（線下安全與公示口徑）"
     },
     "common": {
       "loading": "載入中…",
@@ -614,7 +615,9 @@
       "phonePlaceholder": "賬號手機號",
       "realNamePlaceholder": "賬號登記的全名",
       "newPasswordPlaceholder": "新密碼（至少 8 位）",
-      "credentialNewPlaceholder": "設定登入口令（至少 8 位）"
+      "credentialNewPlaceholder": "設定登入口令（至少 8 位）",
+      "consentPrefix": "我已閱讀並同意",
+      "consentUnchecked": "請先閱讀並勾選同意全部協議，再提交註冊"
     },
     "listingPublish": {
       "editingTitle": "正在編輯在售商品",
@@ -2521,7 +2524,7 @@
         "badAmount": "金額格式錯誤：最多兩位小數，且必須大於 0",
         "tooSmall": "單筆提現最低 1 元",
         "exceedsBalance": "提現金額不能超過可用餘額",
-        "channelNotOpen": "自助提現出款管道未接通，請聯絡管理員在後臺登記收款方式",
+        "channelNotOpen": "自助提現暫不可用（首發未開放），如需提現請聯絡管理員在後臺人工處理",
         "submitFailed": "提現申請失敗，請稍後再試"
       }
     },
@@ -2626,7 +2629,18 @@
       "inviteeAllDone": "今日任務全部完成",
       "inviteeTodo": "還差：{names}",
       "taskJoin": "、",
-      "taskUnclaimed": "待領獎"
+      "taskUnclaimed": "待領獎",
+      "boardTitle": "邀請排行榜",
+      "boardWindow": {
+        "WEEK": "近7天",
+        "MONTH": "近30天",
+        "ALL": "總榜"
+      },
+      "boardCount": "{count} 人",
+      "boardEmpty": "這個窗口還沒有邀請成功的人，邀請第一位同學上榜",
+      "boardMyRank": "我的名次：第 {rank} 名 · 邀請 {count} 人",
+      "boardMyNone": "這個窗口你還沒有邀請成功，暫無名次",
+      "boardLoadFailed": "排行榜載入失敗"
     },
     "tasks": {
       "title": "今日任務",
@@ -2682,66 +2696,66 @@
         "CANCELLED": "已撤銷"
       }
     },
-  "adminOrders": {
-    "title": "管理員訂單",
-    "noAccessTitle": "無權存取",
-    "noAccessBody": "此頁面僅對管理員開放。目前帳號沒有管理角色，請使用 PC 管理後臺處置訂單。",
-    "filterState": "狀態篩選",
-    "filterAll": "全部狀態",
-    "empty": "暫無訂單",
-    "refundedLabel": "已退",
-    "dispose": "處置",
-    "action": {
-      "FORCE_REFUND": "強制退款",
-      "FORCE_RELEASE_ESCROW": "放款",
-      "FORCE_COMPLETE": "強制完成",
-      "FORCE_CANCEL": "強製取消",
-      "CLOSE": "關單"
-    },
-    "form": {
-      "title": "訂單處置",
-      "approvalLabel": "審批單（必填）",
-      "approvalHint": "強制操作必須攜帶已複核的審批單（四眼原則，服務端缺位即 409）。下面是本單可用的審批單，也可手工貼上審批單 ID。",
-      "approvalEmpty": "本單暫無可用審批單：請先在 PC 審批中心申請並複核",
-      "approvalManual": "手工填寫審批單 ID",
-"approvalRequired": "請先填寫審批單 ID（服務端強制操作必填）",
-      "approvalNoAmount": "無金額",
-      "approvalAmountMismatch": "審批單金額與本次提交金額不一致，請重新選擇（服務端執行時也會拒絕）",
-      "reasonLabel": "操作理由（必填，進審計）",
-      "reasonPlaceholder": "2~500 字元：處置依據與憑證編號",
-      "reasonTooShort": "操作理由至少 2 個字符（進審計日誌）",
-      "reasonTooLong": "操作理由不能超過 500 字元",
-      "amountLabel": "退款金額（分，必填）",
-      "amountHint": "整數分，不得超過訂單可退餘額",
-      "amountNotInteger": "退款金額必須是整數分",
-      "amountNotPositive": "退款金額必須大於 0",
-      "amountExceedsOrder": "退款金額不得超過訂單金額 {total}",
-      "confirm": "確認執行",
-      "submitting": "提交中…"
-    },
-    "receipt": {
-      "applied": "已執行（{state}）",
-      "noOp": "服務端判定無需變更（同鍵重放或已結算）",
-      "rejected": "資金側拒絕：{detail}"
-    },
-    "state": {
-      "CREATED": "待支付",
-      "RESERVED": "已佔單",
-      "PAID": "已支付",
-      "SHIPPED": "已發貨",
-      "COMPLETED": "已完成",
-      "CANCELLED": "已取消",
-      "CLOSED": "已關閉",
-      "UNPAID": "未支付",
-      "ACCEPTED": "已接單",
-      "PICKED_UP": "已取貨",
-      "DELIVERED_AWAITING_CONFIRMATION": "待確認收貨",
-      "COMPLETED_MANUAL": "騎手收貨碼完成",
-      "COMPLETED_AUTO": "系統自動完結",
-      "COMPLETED_ADMIN": "管理員人工完結",
-      "DISPUTED": "異議處理中",
-      "POST_COMPLETION_DISPUTE": "售後處理中"
+    "adminOrders": {
+      "title": "管理員訂單",
+      "noAccessTitle": "無權存取",
+      "noAccessBody": "此頁面僅對管理員開放。目前帳號沒有管理角色，請使用 PC 管理後臺處置訂單。",
+      "filterState": "狀態篩選",
+      "filterAll": "全部狀態",
+      "empty": "暫無訂單",
+      "refundedLabel": "已退",
+      "dispose": "處置",
+      "action": {
+        "FORCE_REFUND": "強制退款",
+        "FORCE_RELEASE_ESCROW": "放款",
+        "FORCE_COMPLETE": "強制完成",
+        "FORCE_CANCEL": "強製取消",
+        "CLOSE": "關單"
+      },
+      "form": {
+        "title": "訂單處置",
+        "approvalLabel": "審批單（必填）",
+        "approvalHint": "強制操作必須攜帶已複核的審批單（四眼原則，服務端缺位即 409）。下面是本單可用的審批單，也可手工貼上審批單 ID。",
+        "approvalEmpty": "本單暫無可用審批單：請先在 PC 審批中心申請並複核",
+        "approvalManual": "手工填寫審批單 ID",
+        "approvalRequired": "請先填寫審批單 ID（服務端強制操作必填）",
+        "approvalNoAmount": "無金額",
+        "approvalAmountMismatch": "審批單金額與本次提交金額不一致，請重新選擇（服務端執行時也會拒絕）",
+        "reasonLabel": "操作理由（必填，進審計）",
+        "reasonPlaceholder": "2~500 字元：處置依據與憑證編號",
+        "reasonTooShort": "操作理由至少 2 個字符（進審計日誌）",
+        "reasonTooLong": "操作理由不能超過 500 字元",
+        "amountLabel": "退款金額（分，必填）",
+        "amountHint": "整數分，不得超過訂單可退餘額",
+        "amountNotInteger": "退款金額必須是整數分",
+        "amountNotPositive": "退款金額必須大於 0",
+        "amountExceedsOrder": "退款金額不得超過訂單金額 {total}",
+        "confirm": "確認執行",
+        "submitting": "提交中…"
+      },
+      "receipt": {
+        "applied": "已執行（{state}）",
+        "noOp": "服務端判定無需變更（同鍵重放或已結算）",
+        "rejected": "資金側拒絕：{detail}"
+      },
+      "state": {
+        "CREATED": "待支付",
+        "RESERVED": "已佔單",
+        "PAID": "已支付",
+        "SHIPPED": "已發貨",
+        "COMPLETED": "已完成",
+        "CANCELLED": "已取消",
+        "CLOSED": "已關閉",
+        "UNPAID": "未支付",
+        "ACCEPTED": "已接單",
+        "PICKED_UP": "已取貨",
+        "DELIVERED_AWAITING_CONFIRMATION": "待確認收貨",
+        "COMPLETED_MANUAL": "騎手收貨碼完成",
+        "COMPLETED_AUTO": "系統自動完結",
+        "COMPLETED_ADMIN": "管理員人工完結",
+        "DISPUTED": "異議處理中",
+        "POST_COMPLETION_DISPUTE": "售後處理中"
+      }
     }
-  }
   }
 }

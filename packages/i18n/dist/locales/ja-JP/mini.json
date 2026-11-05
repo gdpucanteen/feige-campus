@@ -614,7 +614,9 @@
       "phonePlaceholder": "Account phone number",
       "realNamePlaceholder": "Full name on the account",
       "newPasswordPlaceholder": "New password (at least 8 characters)",
-      "credentialNewPlaceholder": "Set password (at least 8 characters)"
+      "credentialNewPlaceholder": "Set password (at least 8 characters)",
+      "consentPrefix": "以下を読み、同意しました：",
+      "consentUnchecked": "登録前にすべての規約を読み、同意にチェックしてください"
     },
     "listingPublish": {
       "editingTitle": "Editing an on-sale listing",

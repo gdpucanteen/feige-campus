@@ -93,6 +93,12 @@ public interface LedgerRepository {
 
     List<LedgerEntry> findByBusinessEvent(String businessEventId);
 
+    /**
+     * 按"来源事实 + 租户"读取分录（补偿工单候选原始事件，P0-05）。
+     * 租户谓词强制在仓储层：工单只可能展示本校账本里真实存在的来源事实。
+     */
+    List<LedgerEntry> findEntriesBySource(long tenantId, PublicId sourceId);
+
     /** 记账前的余额基线（含检查点版本）；未出现过的槽位返回零余额、版本 0。 */
     Map<AccountSlot, LedgerBalance> balancesOf(Collection<AccountSlot> slots);
 

@@ -172,7 +172,8 @@ public class V2AdminErrandRiderController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId riderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
+        // D2：骑手生命周期动作是非资金动作，不再要求审批引用（权限 + 理由 + 审计）。
+        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
         riders.approve(admin, riderId, TraceIdFilter.of(request));
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_APPROVE,
                 "rider_profile", riderId, body.reason(), approvalRef, null,
@@ -200,7 +201,8 @@ public class V2AdminErrandRiderController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId riderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
+        // D2：骑手生命周期动作是非资金动作，不再要求审批引用（权限 + 理由 + 审计）。
+        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
         riders.setQualification(admin, riderId, body.level());
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_QUALIFY,
                 "rider_profile", riderId, body.reason(), approvalRef, null,
@@ -231,7 +233,8 @@ public class V2AdminErrandRiderController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId riderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
+        // D2：骑手生命周期动作是非资金动作，不再要求审批引用（权限 + 理由 + 审计）。
+        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
         LocalTime from = minuteOfDay(body.activeFromMinute(), "activeFromMinute");
         LocalTime to = minuteOfDay(body.activeToMinute(), "activeToMinute");
         riders.setServiceWindow(admin, riderId, from, to);
@@ -260,7 +263,8 @@ public class V2AdminErrandRiderController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId riderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
+        // D2：骑手生命周期动作是非资金动作，不再要求审批引用（权限 + 理由 + 审计）。
+        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
         riders.setAllowedZone(admin, riderId, body.allowedZone());
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_SERVICE_ZONE,
                 "rider_profile", riderId, body.reason(), approvalRef, null,
@@ -286,7 +290,8 @@ public class V2AdminErrandRiderController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId riderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
+        // D2：骑手生命周期动作是非资金动作，不再要求审批引用（权限 + 理由 + 审计）。
+        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
         // 时间由 Jackson 按 RFC3339 直解（与 ErrandSlaTaskCreateRequest.dueAt 同一口径）；
         // null / 缺席 = 解除停用，不另设"解除"端点——两个端点会各自演化出一半的语义。
         Instant until = body.suspendedUntil();
@@ -312,7 +317,8 @@ public class V2AdminErrandRiderController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId riderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
+        // D2：骑手生命周期动作是非资金动作，不再要求审批引用（权限 + 理由 + 审计）。
+        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
         riders.deny(admin, riderId, body.reason(), TraceIdFilter.of(request));
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_DENY,
                 "rider_profile", riderId, body.reason(), approvalRef, null,
@@ -517,14 +523,6 @@ public class V2AdminErrandRiderController {
             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
         }
         return PublicId.parse(raw);
-    }
-
-    private static String requireApprovalRef(PublicId approvalId) {
-        if (approvalId == null) {
-            throw ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of(
-                    "重置收货码必须携带审批单 approvalId，二次确认缺位不得执行");
-        }
-        return approvalId.value();
     }
 
     private static void requireIdempotency(HttpServletRequest request) {

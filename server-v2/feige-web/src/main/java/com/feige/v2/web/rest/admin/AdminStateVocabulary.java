@@ -132,7 +132,7 @@ public final class AdminStateVocabulary {
      */
     public static final List<String> APPROVAL_ACTION = List.of("FORCE_REFUND", "ESCROW_RELEASE",
             "ORDER_FORCE_COMPLETE", "ORDER_FORCE_CANCEL", "ORDER_CLOSE", "ARBITRATION_RULE",
-            "ARBITRATION_EXECUTE");
+            "ARBITRATION_EXECUTE", "ERRAND_DISPUTE_RESOLVE", "ERRAND_RIDER_DEFAULT");
 
     /**
      * 出处：审批目标的出参表名（V129）。与 {@code operation_audit.target_type}、

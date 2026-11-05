@@ -127,7 +127,7 @@ public final class MoneyWorld {
         this.refunds = new RefundApplicationService(orderStore, refundStore, caseStore, idempotencyStore, ledger,
                 gateway, events, jobs, auditTrail, configuredPolicy, unitOfWork, time, ids);
         this.wallet = new WalletApplicationService(ledger, ledgerStore, walletStore, settlementStore, settlements,
-                idempotencyStore, events, auditTrail, unitOfWork, time, ids, jobs);
+                idempotencyStore, events, auditTrail, unitOfWork, time, ids, jobs, caseStore);
         this.reconciliation = new ReconciliationApplicationService(orderStore, refundStore, settlementStore,
                 walletStore, ledger, caseStore, books, events, auditTrail, unitOfWork, time, ids);
         this.statements = new StatementApplicationService(gateway, statementsStore, orderStore, jobs, auditTrail,

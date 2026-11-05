@@ -288,20 +288,20 @@ class AdminTenantScopeTest {
         // 理由下限与契约 reason.minLength 同源（台账 §27 口径）：审计侧不得比交付层多要，
         // 否则"动作已执行、审计被拒"会在资金动作上留下无据可查的一格。
         assertThatThrownBy(() -> adminService.record(schoolTenant,
-                AdminAuditService.SensitiveAction.BALANCE_ADJUST, "wallet", recordA, "调", null, null, null,
+                AdminAuditService.SensitiveAction.ESCROW_RELEASE, "secondhand_order", recordA, "调", null, null, null,
                 "10.1.2.3", null))
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
         assertThatThrownBy(() -> adminService.record(schoolTenant,
-                AdminAuditService.SensitiveAction.BALANCE_ADJUST, "wallet", recordA, "   ", null, null, null,
+                AdminAuditService.SensitiveAction.ESCROW_RELEASE, "secondhand_order", recordA, "   ", null, null, null,
                 "10.1.2.3", null))
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .as("两个空格不是理由：下限数的是非空白字符")
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
         assertThatThrownBy(() -> adminService.record(schoolTenant,
-                AdminAuditService.SensitiveAction.BALANCE_ADJUST, "wallet", recordA, "补偿历史漏单需人工调账",
+                AdminAuditService.SensitiveAction.ESCROW_RELEASE, "secondhand_order", recordA, "补偿历史漏单需人工调账",
                 null, null, null, "10.1.2.3", null))
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
@@ -334,7 +334,8 @@ class AdminTenantScopeTest {
                 AdminAuditService.SensitiveAction.ORDER_FORCE_COMPLETE,
                 AdminAuditService.SensitiveAction.ORDER_FORCE_CANCEL,
                 AdminAuditService.SensitiveAction.ORDER_CLOSE,
-                AdminAuditService.SensitiveAction.BALANCE_ADJUST)) {
+                AdminAuditService.SensitiveAction.ERRAND_DISPUTE_RESOLVE,
+                AdminAuditService.SensitiveAction.ERRAND_RIDER_DEFAULT)) {
             assertThat(action.requiresApproval()).as("%s 是资金类强操作，必须带审批引用", action).isTrue();
             assertThatThrownBy(() -> adminService.record(schoolTenant, action, "secondhand_order", recordA,
                     "已核实的争议判定", null, null, null, "10.1.2.3", null))
@@ -360,7 +361,10 @@ class AdminTenantScopeTest {
                 AdminAuditService.SensitiveAction.VERIFICATION_APPROVE,
                 AdminAuditService.SensitiveAction.VERIFICATION_REJECT,
                 AdminAuditService.SensitiveAction.VERIFICATION_REVOKE,
-                AdminAuditService.SensitiveAction.SCHOOL_ACCESS_POLICY_CHANGE)) {
+                AdminAuditService.SensitiveAction.SCHOOL_ACCESS_POLICY_CHANGE,
+                // D2（PM 2026-11-03）：余额调整当前无生产调用方，审批中心也无法表达其目标；
+                // 保留 true 只会留下"随机 UUID 冒充审批"的假闸，收敛为 false（接线时单独立项）。
+                AdminAuditService.SensitiveAction.BALANCE_ADJUST)) {
             assertThat(action.requiresApproval()).as("%s 的闸门是审核流程/MFA，不是审批单", action).isFalse();
             assertThat(adminService.record(schoolTenant, action, "content", recordA, "板块运营已复核", null,
                     null, null, "10.1.2.3", null).action()).isEqualTo(action.actionCode());

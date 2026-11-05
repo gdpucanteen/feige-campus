@@ -165,7 +165,7 @@ final class V2MoneyEndpointHarness {
                 accountId, null,
                 cny(amountMinor), state, STUDENT, "trace-1", T0,
                 state == SettlementRecord.State.SETTLED ? T0.plusSeconds(3_600) : null,
-                state == SettlementRecord.State.FAILED ? "渠道拒绝出款" : null, 1L);
+                state == SettlementRecord.State.FAILED ? "渠道拒绝出款" : null, null, null, 1L);
     }
 
     /**

@@ -1,0 +1,357 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.feige.v2.web.rest.admin.V2AdminErrandControllerTest" time="1.717" tests="44" errors="0" skipped="0" failures="0" flakes="0">
+  <properties>
+    <property name="java.specification.version" value="21"/>
+    <property name="sun.cpu.isalist" value="amd64"/>
+    <property name="sun.jnu.encoding" value="GBK"/>
+    <property name="java.class.path" value="C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\target\test-classes;C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\target\classes;C:\Users\Admin\.m2\repository\com\feige\v2\feige-kernel\2.0.0\feige-kernel-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-contracts\2.0.0\feige-contracts-2.0.0.jar;C:\Users\Admin\.m2\repository\jakarta\validation\jakarta.validation-api\3.1.1\jakarta.validation-api-3.1.1.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-identity\2.0.0\feige-identity-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-content\2.0.0\feige-content-2.0.0.jar;C:\Users\Admin\.m2\repository\org\slf4j\slf4j-api\2.0.18\slf4j-api-2.0.18.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-social\2.0.0\feige-social-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-commerce\2.0.0\feige-commerce-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-money\2.0.0\feige-money-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-platform\2.0.0\feige-platform-2.0.0.jar;C:\Users\Admin\.m2\repository\tools\jackson\core\jackson-databind\3.1.5\jackson-databind-3.1.5.jar;C:\Users\Admin\.m2\repository\com\fasterxml\jackson\core\jackson-annotations\2.21\jackson-annotations-2.21.jar;C:\Users\Admin\.m2\repository\tools\jackson\core\jackson-core\3.1.5\jackson-core-3.1.5.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-webmvc\4.1.1\spring-boot-starter-webmvc-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter\4.1.1\spring-boot-starter-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-logging\4.1.1\spring-boot-starter-logging-4.1.1.jar;C:\Users\Admin\.m2\repository\ch\qos\logback\logback-classic\1.5.38\logback-classic-1.5.38.jar;C:\Users\Admin\.m2\repository\ch\qos\logback\logback-core\1.5.38\logback-core-1.5.38.jar;C:\Users\Admin\.m2\repository\org\apache\logging\log4j\log4j-to-slf4j\2.25.5\log4j-to-slf4j-2.25.5.jar;C:\Users\Admin\.m2\repository\org\apache\logging\log4j\log4j-api\2.25.5\log4j-api-2.25.5.jar;C:\Users\Admin\.m2\repository\org\slf4j\jul-to-slf4j\2.0.18\jul-to-slf4j-2.0.18.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-autoconfigure\4.1.1\spring-boot-autoconfigure-4.1.1.jar;C:\Users\Admin\.m2\repository\jakarta\annotation\jakarta.annotation-api\3.0.0\jakarta.annotation-api-3.0.0.jar;C:\Users\Admin\.m2\repository\org\yaml\snakeyaml\2.6\snakeyaml-2.6.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-jackson\4.1.1\spring-boot-starter-jackson-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-jackson\4.1.1\spring-boot-jackson-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-tomcat\4.1.1\spring-boot-starter-tomcat-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-tomcat-runtime\4.1.1\spring-boot-starter-tomcat-runtime-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-web-server\4.1.1\spring-boot-web-server-4.1.1.jar;C:\Users\Admin\.m2\repository\org\apache\tomcat\embed\tomcat-embed-core\11.0.27\tomcat-embed-core-11.0.27.jar;C:\Users\Admin\.m2\repository\org\apache\tomcat\embed\tomcat-embed-websocket\11.0.27\tomcat-embed-websocket-11.0.27.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-tomcat\4.1.1\spring-boot-tomcat-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-http-converter\4.1.1\spring-boot-http-converter-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-web\7.0.9\spring-web-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-webmvc\4.1.1\spring-boot-webmvc-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-servlet\4.1.1\spring-boot-servlet-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-webmvc\7.0.9\spring-webmvc-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-flyway\4.1.1\spring-boot-flyway-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot\4.1.1\spring-boot-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-context\7.0.9\spring-context-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-jdbc\4.1.1\spring-boot-jdbc-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-sql\4.1.1\spring-boot-sql-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-transaction\4.1.1\spring-boot-transaction-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-persistence\4.1.1\spring-boot-persistence-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-tx\7.0.9\spring-tx-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-jdbc\7.0.9\spring-jdbc-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-health\4.1.1\spring-boot-health-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-security\4.1.1\spring-boot-security-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\security\spring-security-config\7.1.1\spring-security-config-7.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\security\spring-security-core\7.1.1\spring-security-core-7.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\security\spring-security-crypto\7.1.1\spring-security-crypto-7.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-beans\7.0.9\spring-beans-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\security\spring-security-web\7.1.1\spring-security-web-7.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-expression\7.0.9\spring-expression-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-validation\4.1.1\spring-boot-starter-validation-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-validation\4.1.1\spring-boot-validation-4.1.1.jar;C:\Users\Admin\.m2\repository\org\apache\tomcat\embed\tomcat-embed-el\11.0.27\tomcat-embed-el-11.0.27.jar;C:\Users\Admin\.m2\repository\org\hibernate\validator\hibernate-validator\9.1.3.Final\hibernate-validator-9.1.3.Final.jar;C:\Users\Admin\.m2\repository\org\jboss\logging\jboss-logging\3.6.3.Final\jboss-logging-3.6.3.Final.jar;C:\Users\Admin\.m2\repository\com\fasterxml\classmate\1.7.3\classmate-1.7.3.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-security\4.1.1\spring-boot-starter-security-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-aop\7.0.9\spring-aop-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-websocket\4.1.1\spring-boot-starter-websocket-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-websocket\4.1.1\spring-boot-websocket-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-messaging\7.0.9\spring-messaging-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-websocket\7.0.9\spring-websocket-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-actuator\4.1.1\spring-boot-starter-actuator-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-micrometer-metrics\4.1.1\spring-boot-starter-micrometer-metrics-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-micrometer-metrics\4.1.1\spring-boot-micrometer-metrics-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-micrometer-observation\4.1.1\spring-boot-micrometer-observation-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-actuator-autoconfigure\4.1.1\spring-boot-actuator-autoconfigure-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-actuator\4.1.1\spring-boot-actuator-4.1.1.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-observation\1.17.1\micrometer-observation-1.17.1.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-jakarta9\1.17.1\micrometer-jakarta9-1.17.1.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-core\1.17.1\micrometer-core-1.17.1.jar;C:\Users\Admin\.m2\repository\org\jspecify\jspecify\1.0.1\jspecify-1.0.1.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-commons\1.17.1\micrometer-commons-1.17.1.jar;C:\Users\Admin\.m2\repository\org\hdrhistogram\HdrHistogram\2.2.2\HdrHistogram-2.2.2.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-registry-prometheus\1.17.1\micrometer-registry-prometheus-1.17.1.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-core\1.7.0\prometheus-metrics-core-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-model\1.7.0\prometheus-metrics-model-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-config\1.7.0\prometheus-metrics-config-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-tracer-common\1.7.0\prometheus-metrics-tracer-common-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-exposition-formats\1.7.0\prometheus-metrics-exposition-formats-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-exposition-textformats\1.7.0\prometheus-metrics-exposition-textformats-1.7.0.jar;C:\Users\Admin\.m2\repository\org\flywaydb\flyway-core\12.4.0\flyway-core-12.4.0.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-test\4.1.1\spring-boot-starter-test-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-test\4.1.1\spring-boot-test-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-test-autoconfigure\4.1.1\spring-boot-test-autoconfigure-4.1.1.jar;C:\Users\Admin\.m2\repository\com\jayway\jsonpath\json-path\2.10.0\json-path-2.10.0.jar;C:\Users\Admin\.m2\repository\jakarta\xml\bind\jakarta.xml.bind-api\4.0.5\jakarta.xml.bind-api-4.0.5.jar;C:\Users\Admin\.m2\repository\jakarta\activation\jakarta.activation-api\2.1.4\jakarta.activation-api-2.1.4.jar;C:\Users\Admin\.m2\repository\net\minidev\json-smart\2.6.0\json-smart-2.6.0.jar;C:\Users\Admin\.m2\repository\net\minidev\accessors-smart\2.6.0\accessors-smart-2.6.0.jar;C:\Users\Admin\.m2\repository\org\ow2\asm\asm\9.7.1\asm-9.7.1.jar;C:\Users\Admin\.m2\repository\org\assertj\assertj-core\3.27.7\assertj-core-3.27.7.jar;C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy\1.18.11\byte-buddy-1.18.11.jar;C:\Users\Admin\.m2\repository\org\awaitility\awaitility\4.3.0\awaitility-4.3.0.jar;C:\Users\Admin\.m2\repository\org\hamcrest\hamcrest\3.0\hamcrest-3.0.jar;C:\Users\Admin\.m2\repository\org\junit\jupiter\junit-jupiter\6.0.3\junit-jupiter-6.0.3.jar;C:\Users\Admin\.m2\repository\org\junit\jupiter\junit-jupiter-api\6.0.3\junit-jupiter-api-6.0.3.jar;C:\Users\Admin\.m2\repository\org\opentest4j\opentest4j\1.3.0\opentest4j-1.3.0.jar;C:\Users\Admin\.m2\repository\org\junit\platform\junit-platform-commons\6.0.3\junit-platform-commons-6.0.3.jar;C:\Users\Admin\.m2\repository\org\apiguardian\apiguardian-api\1.1.2\apiguardian-api-1.1.2.jar;C:\Users\Admin\.m2\repository\org\junit\jupiter\junit-jupiter-params\6.0.3\junit-jupiter-params-6.0.3.jar;C:\Users\Admin\.m2\repository\org\junit\jupiter\junit-jupiter-engine\6.0.3\junit-jupiter-engine-6.0.3.jar;C:\Users\Admin\.m2\repository\org\junit\platform\junit-platform-engine\6.0.3\junit-platform-engine-6.0.3.jar;C:\Users\Admin\.m2\repository\org\mockito\mockito-core\5.23.0\mockito-core-5.23.0.jar;C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.18.11\byte-buddy-agent-1.18.11.jar;C:\Users\Admin\.m2\repository\org\objenesis\objenesis\3.3\objenesis-3.3.jar;C:\Users\Admin\.m2\repository\org\mockito\mockito-junit-jupiter\5.23.0\mockito-junit-jupiter-5.23.0.jar;C:\Users\Admin\.m2\repository\org\skyscreamer\jsonassert\1.5.3\jsonassert-1.5.3.jar;C:\Users\Admin\.m2\repository\com\vaadin\external\google\android-json\0.0.20131108.vaadin1\android-json-0.0.20131108.vaadin1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-core\7.0.9\spring-core-7.0.9.jar;C:\Users\Admin\.m2\repository\commons-logging\commons-logging\1.3.6\commons-logging-1.3.6.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-test\7.0.9\spring-test-7.0.9.jar;C:\Users\Admin\.m2\repository\org\xmlunit\xmlunit-core\2.11.0\xmlunit-core-2.11.0.jar;C:\Users\Admin\.m2\repository\com\h2database\h2\2.4.240\h2-2.4.240.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit-junit5\1.5.1\archunit-junit5-1.5.1.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit-junit5-api\1.5.1\archunit-junit5-api-1.5.1.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit\1.5.1\archunit-1.5.1.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit-junit5-engine\1.5.1\archunit-junit5-engine-1.5.1.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit-junit5-engine-api\1.5.1\archunit-junit5-engine-api-1.5.1.jar;"/>
+    <property name="java.vm.vendor" value="Eclipse Adoptium"/>
+    <property name="sun.arch.data.model" value="64"/>
+    <property name="user.variant" value=""/>
+    <property name="java.vendor.url" value="https://adoptium.net/"/>
+    <property name="user.timezone" value="Asia/Shanghai"/>
+    <property name="os.name" value="Windows 11"/>
+    <property name="java.vm.specification.version" value="21"/>
+    <property name="sun.java.launcher" value="SUN_STANDARD"/>
+    <property name="user.country" value="CN"/>
+    <property name="sun.boot.library.path" value="C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot\bin"/>
+    <property name="sun.java.command" value="C:\Users\Admin\AppData\Local\Temp\surefire3647526577487751001\surefirebooter-20261106032216848_3.jar C:\Users\Admin\AppData\Local\Temp\surefire3647526577487751001 2026-11-06T03-22-16_741-jvmRun1 surefire-20261106032216848_1tmp surefire_0-20261106032216848_2tmp"/>
+    <property name="v2.reactor.root" value="server-v2"/>
+    <property name="jdk.debug" value="release"/>
+    <property name="surefire.test.class.path" value="C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\target\test-classes;C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\target\classes;C:\Users\Admin\.m2\repository\com\feige\v2\feige-kernel\2.0.0\feige-kernel-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-contracts\2.0.0\feige-contracts-2.0.0.jar;C:\Users\Admin\.m2\repository\jakarta\validation\jakarta.validation-api\3.1.1\jakarta.validation-api-3.1.1.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-identity\2.0.0\feige-identity-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-content\2.0.0\feige-content-2.0.0.jar;C:\Users\Admin\.m2\repository\org\slf4j\slf4j-api\2.0.18\slf4j-api-2.0.18.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-social\2.0.0\feige-social-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-commerce\2.0.0\feige-commerce-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-money\2.0.0\feige-money-2.0.0.jar;C:\Users\Admin\.m2\repository\com\feige\v2\feige-platform\2.0.0\feige-platform-2.0.0.jar;C:\Users\Admin\.m2\repository\tools\jackson\core\jackson-databind\3.1.5\jackson-databind-3.1.5.jar;C:\Users\Admin\.m2\repository\com\fasterxml\jackson\core\jackson-annotations\2.21\jackson-annotations-2.21.jar;C:\Users\Admin\.m2\repository\tools\jackson\core\jackson-core\3.1.5\jackson-core-3.1.5.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-webmvc\4.1.1\spring-boot-starter-webmvc-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter\4.1.1\spring-boot-starter-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-logging\4.1.1\spring-boot-starter-logging-4.1.1.jar;C:\Users\Admin\.m2\repository\ch\qos\logback\logback-classic\1.5.38\logback-classic-1.5.38.jar;C:\Users\Admin\.m2\repository\ch\qos\logback\logback-core\1.5.38\logback-core-1.5.38.jar;C:\Users\Admin\.m2\repository\org\apache\logging\log4j\log4j-to-slf4j\2.25.5\log4j-to-slf4j-2.25.5.jar;C:\Users\Admin\.m2\repository\org\apache\logging\log4j\log4j-api\2.25.5\log4j-api-2.25.5.jar;C:\Users\Admin\.m2\repository\org\slf4j\jul-to-slf4j\2.0.18\jul-to-slf4j-2.0.18.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-autoconfigure\4.1.1\spring-boot-autoconfigure-4.1.1.jar;C:\Users\Admin\.m2\repository\jakarta\annotation\jakarta.annotation-api\3.0.0\jakarta.annotation-api-3.0.0.jar;C:\Users\Admin\.m2\repository\org\yaml\snakeyaml\2.6\snakeyaml-2.6.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-jackson\4.1.1\spring-boot-starter-jackson-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-jackson\4.1.1\spring-boot-jackson-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-tomcat\4.1.1\spring-boot-starter-tomcat-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-tomcat-runtime\4.1.1\spring-boot-starter-tomcat-runtime-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-web-server\4.1.1\spring-boot-web-server-4.1.1.jar;C:\Users\Admin\.m2\repository\org\apache\tomcat\embed\tomcat-embed-core\11.0.27\tomcat-embed-core-11.0.27.jar;C:\Users\Admin\.m2\repository\org\apache\tomcat\embed\tomcat-embed-websocket\11.0.27\tomcat-embed-websocket-11.0.27.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-tomcat\4.1.1\spring-boot-tomcat-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-http-converter\4.1.1\spring-boot-http-converter-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-web\7.0.9\spring-web-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-webmvc\4.1.1\spring-boot-webmvc-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-servlet\4.1.1\spring-boot-servlet-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-webmvc\7.0.9\spring-webmvc-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-flyway\4.1.1\spring-boot-flyway-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot\4.1.1\spring-boot-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-context\7.0.9\spring-context-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-jdbc\4.1.1\spring-boot-jdbc-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-sql\4.1.1\spring-boot-sql-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-transaction\4.1.1\spring-boot-transaction-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-persistence\4.1.1\spring-boot-persistence-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-tx\7.0.9\spring-tx-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-jdbc\7.0.9\spring-jdbc-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-health\4.1.1\spring-boot-health-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-security\4.1.1\spring-boot-security-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\security\spring-security-config\7.1.1\spring-security-config-7.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\security\spring-security-core\7.1.1\spring-security-core-7.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\security\spring-security-crypto\7.1.1\spring-security-crypto-7.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-beans\7.0.9\spring-beans-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\security\spring-security-web\7.1.1\spring-security-web-7.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-expression\7.0.9\spring-expression-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-validation\4.1.1\spring-boot-starter-validation-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-validation\4.1.1\spring-boot-validation-4.1.1.jar;C:\Users\Admin\.m2\repository\org\apache\tomcat\embed\tomcat-embed-el\11.0.27\tomcat-embed-el-11.0.27.jar;C:\Users\Admin\.m2\repository\org\hibernate\validator\hibernate-validator\9.1.3.Final\hibernate-validator-9.1.3.Final.jar;C:\Users\Admin\.m2\repository\org\jboss\logging\jboss-logging\3.6.3.Final\jboss-logging-3.6.3.Final.jar;C:\Users\Admin\.m2\repository\com\fasterxml\classmate\1.7.3\classmate-1.7.3.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-security\4.1.1\spring-boot-starter-security-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-aop\7.0.9\spring-aop-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-websocket\4.1.1\spring-boot-starter-websocket-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-websocket\4.1.1\spring-boot-websocket-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-messaging\7.0.9\spring-messaging-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-websocket\7.0.9\spring-websocket-7.0.9.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-actuator\4.1.1\spring-boot-starter-actuator-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-micrometer-metrics\4.1.1\spring-boot-starter-micrometer-metrics-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-micrometer-metrics\4.1.1\spring-boot-micrometer-metrics-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-micrometer-observation\4.1.1\spring-boot-micrometer-observation-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-actuator-autoconfigure\4.1.1\spring-boot-actuator-autoconfigure-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-actuator\4.1.1\spring-boot-actuator-4.1.1.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-observation\1.17.1\micrometer-observation-1.17.1.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-jakarta9\1.17.1\micrometer-jakarta9-1.17.1.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-core\1.17.1\micrometer-core-1.17.1.jar;C:\Users\Admin\.m2\repository\org\jspecify\jspecify\1.0.1\jspecify-1.0.1.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-commons\1.17.1\micrometer-commons-1.17.1.jar;C:\Users\Admin\.m2\repository\org\hdrhistogram\HdrHistogram\2.2.2\HdrHistogram-2.2.2.jar;C:\Users\Admin\.m2\repository\io\micrometer\micrometer-registry-prometheus\1.17.1\micrometer-registry-prometheus-1.17.1.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-core\1.7.0\prometheus-metrics-core-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-model\1.7.0\prometheus-metrics-model-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-config\1.7.0\prometheus-metrics-config-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-tracer-common\1.7.0\prometheus-metrics-tracer-common-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-exposition-formats\1.7.0\prometheus-metrics-exposition-formats-1.7.0.jar;C:\Users\Admin\.m2\repository\io\prometheus\prometheus-metrics-exposition-textformats\1.7.0\prometheus-metrics-exposition-textformats-1.7.0.jar;C:\Users\Admin\.m2\repository\org\flywaydb\flyway-core\12.4.0\flyway-core-12.4.0.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-starter-test\4.1.1\spring-boot-starter-test-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-test\4.1.1\spring-boot-test-4.1.1.jar;C:\Users\Admin\.m2\repository\org\springframework\boot\spring-boot-test-autoconfigure\4.1.1\spring-boot-test-autoconfigure-4.1.1.jar;C:\Users\Admin\.m2\repository\com\jayway\jsonpath\json-path\2.10.0\json-path-2.10.0.jar;C:\Users\Admin\.m2\repository\jakarta\xml\bind\jakarta.xml.bind-api\4.0.5\jakarta.xml.bind-api-4.0.5.jar;C:\Users\Admin\.m2\repository\jakarta\activation\jakarta.activation-api\2.1.4\jakarta.activation-api-2.1.4.jar;C:\Users\Admin\.m2\repository\net\minidev\json-smart\2.6.0\json-smart-2.6.0.jar;C:\Users\Admin\.m2\repository\net\minidev\accessors-smart\2.6.0\accessors-smart-2.6.0.jar;C:\Users\Admin\.m2\repository\org\ow2\asm\asm\9.7.1\asm-9.7.1.jar;C:\Users\Admin\.m2\repository\org\assertj\assertj-core\3.27.7\assertj-core-3.27.7.jar;C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy\1.18.11\byte-buddy-1.18.11.jar;C:\Users\Admin\.m2\repository\org\awaitility\awaitility\4.3.0\awaitility-4.3.0.jar;C:\Users\Admin\.m2\repository\org\hamcrest\hamcrest\3.0\hamcrest-3.0.jar;C:\Users\Admin\.m2\repository\org\junit\jupiter\junit-jupiter\6.0.3\junit-jupiter-6.0.3.jar;C:\Users\Admin\.m2\repository\org\junit\jupiter\junit-jupiter-api\6.0.3\junit-jupiter-api-6.0.3.jar;C:\Users\Admin\.m2\repository\org\opentest4j\opentest4j\1.3.0\opentest4j-1.3.0.jar;C:\Users\Admin\.m2\repository\org\junit\platform\junit-platform-commons\6.0.3\junit-platform-commons-6.0.3.jar;C:\Users\Admin\.m2\repository\org\apiguardian\apiguardian-api\1.1.2\apiguardian-api-1.1.2.jar;C:\Users\Admin\.m2\repository\org\junit\jupiter\junit-jupiter-params\6.0.3\junit-jupiter-params-6.0.3.jar;C:\Users\Admin\.m2\repository\org\junit\jupiter\junit-jupiter-engine\6.0.3\junit-jupiter-engine-6.0.3.jar;C:\Users\Admin\.m2\repository\org\junit\platform\junit-platform-engine\6.0.3\junit-platform-engine-6.0.3.jar;C:\Users\Admin\.m2\repository\org\mockito\mockito-core\5.23.0\mockito-core-5.23.0.jar;C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.18.11\byte-buddy-agent-1.18.11.jar;C:\Users\Admin\.m2\repository\org\objenesis\objenesis\3.3\objenesis-3.3.jar;C:\Users\Admin\.m2\repository\org\mockito\mockito-junit-jupiter\5.23.0\mockito-junit-jupiter-5.23.0.jar;C:\Users\Admin\.m2\repository\org\skyscreamer\jsonassert\1.5.3\jsonassert-1.5.3.jar;C:\Users\Admin\.m2\repository\com\vaadin\external\google\android-json\0.0.20131108.vaadin1\android-json-0.0.20131108.vaadin1.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-core\7.0.9\spring-core-7.0.9.jar;C:\Users\Admin\.m2\repository\commons-logging\commons-logging\1.3.6\commons-logging-1.3.6.jar;C:\Users\Admin\.m2\repository\org\springframework\spring-test\7.0.9\spring-test-7.0.9.jar;C:\Users\Admin\.m2\repository\org\xmlunit\xmlunit-core\2.11.0\xmlunit-core-2.11.0.jar;C:\Users\Admin\.m2\repository\com\h2database\h2\2.4.240\h2-2.4.240.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit-junit5\1.5.1\archunit-junit5-1.5.1.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit-junit5-api\1.5.1\archunit-junit5-api-1.5.1.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit\1.5.1\archunit-1.5.1.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit-junit5-engine\1.5.1\archunit-junit5-engine-1.5.1.jar;C:\Users\Admin\.m2\repository\com\tngtech\archunit\archunit-junit5-engine-api\1.5.1\archunit-junit5-engine-api-1.5.1.jar;"/>
+    <property name="sun.cpu.endian" value="little"/>
+    <property name="user.home" value="C:\Users\Admin"/>
+    <property name="user.language" value="zh"/>
+    <property name="java.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.version.date" value="2026-04-21"/>
+    <property name="java.home" value="C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot"/>
+    <property name="jacoco.skip" value="true"/>
+    <property name="file.separator" value="\"/>
+    <property name="basedir" value="C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web"/>
+    <property name="java.vm.compressedOopsMode" value="Zero based"/>
+    <property name="line.separator" value="&#10;"/>
+    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.specification.name" value="Java Platform API Specification"/>
+    <property name="surefire.real.class.path" value="C:\Users\Admin\AppData\Local\Temp\surefire3647526577487751001\surefirebooter-20261106032216848_3.jar"/>
+    <property name="user.script" value=""/>
+    <property name="polyglot.engine.WarnInterpreterOnly" value="false"/>
+    <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+    <property name="java.runtime.version" value="21.0.11+10-LTS"/>
+    <property name="user.name" value="肥哥食堂"/>
+    <property name="stdout.encoding" value="GBK"/>
+    <property name="path.separator" value=";"/>
+    <property name="os.version" value="10.0"/>
+    <property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+    <property name="file.encoding" value="UTF-8"/>
+    <property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+    <property name="java.vendor.version" value="Temurin-21.0.11+10"/>
+    <property name="localRepository" value="C:\Users\Admin\.m2\repository"/>
+    <property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+    <property name="java.io.tmpdir" value="C:\Users\Admin\AppData\Local\Temp\"/>
+    <property name="java.version" value="21.0.11"/>
+    <property name="user.dir" value="C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web"/>
+    <property name="os.arch" value="amd64"/>
+    <property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+    <property name="sun.os.patch.level" value=""/>
+    <property name="native.encoding" value="GBK"/>
+    <property name="java.library.path" value="C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot\bin;C:\WINDOWS\Sun\Java\bin;C:\WINDOWS\system32;C:\WINDOWS;C:\Users\Admin\.qoder-cn\bin;C:\Users\Admin\.qoder-cn\plugins\cache\qoderapp-bundler\qoder-context\1.0.91.b22f2d0a\bin;C:\Users\Admin\nodejs-v22;C:\Users\Admin\nodejs-v22;C:\Users\Admin\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\local\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\bin;C:\Users\Admin\bin;C:\Users\Admin\.qoder-cn\bin;C:\Program Files\Git\cmd;C:\Program Files\nodejs;C:\Users\Admin\AppData\Roaming\npm;C:\Users\Admin\AppData\Local\pnpm;C:\WINDOWS\System32;C:\WINDOWS;C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot\bin;C:\Program Files\Microsoft\jdk-17.0.19.10-hotspot\bin;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\dotnet;C:\Program Files\NVIDIA Corporation\NVIDIA App\NvDLISR;C:\Program Files\nodejs;C:\Program Files (x86)\NVIDIA Corporation\PhysX\Common;C:\Program Files (x86)\Tencent\微信web开发者工具;C:\Program Files\Docker\Docker\resources\bin;C:\Users\Admin\AppData\Local\Programs\Python\Python312\Scripts;C:\Users\Admin\AppData\Local\Programs\Python\Python312;C:\Users\Admin\AppData\Local\Programs\Python\Launcher;C:\Users\Admin\AppData\Local\Microsoft\WindowsApps;C:\adb\platform-tools;C:\tools\apache-maven-3.9.16\bin;D:\Qcoder\QoderCN\bin;C:\Users\Admin\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.1-full_build\bin;D:\Qcoder\Qoder CN IDE\bin;C:\Program Files\Git\usr\bin\vendor_perl;C:\Program Files\Git\usr\bin\core_perl;."/>
+    <property name="java.vm.info" value="mixed mode, sharing"/>
+    <property name="stderr.encoding" value="GBK"/>
+    <property name="java.vendor" value="Eclipse Adoptium"/>
+    <property name="java.vm.version" value="21.0.11+10-LTS"/>
+    <property name="sun.io.unicode.encoding" value="UnicodeLittle"/>
+    <property name="java.class.version" value="65.0"/>
+  </properties>
+  <testcase name="serviceZoneRiderClearsRestriction" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.64">
+    <system-out><![CDATA[03:22:22.879 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:22.879 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:22.879 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="ridersRejectStateOutsideRegistry" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.016">
+    <system-out><![CDATA[03:22:22.907 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:22.907 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:22.907 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:22.908 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=VALIDATION_FAILED path=/api/v2/admin/errand/riders detail=subject riders 的 state 取值只能是 [PENDING, ACTIVE, SUSPENDED, DENIED]，收到 NONE
+]]></system-out>
+  </testcase>
+  <testcase name="configPublishAndBoard" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.093">
+    <system-out><![CDATA[03:22:22.921 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:22.921 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:22.921 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="serviceZoneRiderRejectsOverlongName" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.018">
+    <system-out><![CDATA[03:22:23.016 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.016 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.016 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="resolvePostCompletionDisputeRoutesToPostSale" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.024">
+    <system-out><![CDATA[03:22:23.034 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.034 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.034 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="qualifyRiderAuditsAndApplies" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.018">
+    <system-out><![CDATA[03:22:23.056 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.056 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.056 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="adjudicationRoutesRequireAdminRole" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.026">
+    <system-out><![CDATA[03:22:23.076 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.076 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.076 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.081 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/dispute/resolve detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.083 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/post-completion-dispute/resolve detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.086 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/risk detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.091 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/rider-default detail=管理端接口需要管理角色，当前角色: STUDENT
+]]></system-out>
+  </testcase>
+  <testcase name="configDraftValidation" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.029">
+    <system-out><![CDATA[03:22:23.104 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.104 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.104 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.120 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ERRAND_EVIDENCE_POLICY_VIOLATED path=/api/v2/admin/errand/config/drafts detail=DISABLED 证据策略不得同时要求最少张数
+]]></system-out>
+  </testcase>
+  <testcase name="denyRiderAuditsAndApplies" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.015">
+    <system-out><![CDATA[03:22:23.131 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.131 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.131 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="resolveAppealAuditsOnceAndKeepsSingleWinner" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.034">
+    <system-out><![CDATA[03:22:23.147 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.147 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.147 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.166 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=CONFLICT path=/api/v2/admin/errand/risk-appeals/01a1ad29-8a2d-7000-9594-fa5e70e2848f/resolve detail=该申诉已被裁决（当前 UPHELD），并发裁决单胜
+03:22:23.172 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=VALIDATION_FAILED path=/api/v2/admin/errand/risk-appeals detail=status 取值非法: NOT_A_STATUS
+]]></system-out>
+  </testcase>
+  <testcase name="approveRiderAuditsAndApplies" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.021">
+    <system-out><![CDATA[03:22:23.186 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.186 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.188 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 2 ms
+]]></system-out>
+  </testcase>
+  <testcase name="resolveDisputeRequiresApproval" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.017">
+    <system-out><![CDATA[03:22:23.205 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.205 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.205 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.209 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ADMIN_ACTION_REQUIRES_APPROVAL path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/dispute/resolve detail=重置收货码必须携带审批单 approvalId，二次确认缺位不得执行
+]]></system-out>
+  </testcase>
+  <testcase name="closeSlaTaskAuditsOnceAndConflictsOnReplay" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.032">
+    <system-out><![CDATA[03:22:23.224 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.224 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.224 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.244 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=CONFLICT path=/api/v2/admin/errand/sla-tasks/01a1ad29-8a7f-7000-869d-a785e8988b95/close detail=只有 OPEN 任务可以关闭（当前 DONE）
+]]></system-out>
+  </testcase>
+  <testcase name="listUsesTokenTenantAndPassesFilters" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.109">
+    <system-out><![CDATA[03:22:23.256 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.256 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.256 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="approveRiderWorksWithoutApprovalAfterD2" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.016">
+    <system-out><![CDATA[03:22:23.365 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.365 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.365 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="configScheduledPublishAndCancel" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.037">
+    <system-out><![CDATA[03:22:23.380 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.380 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.380 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="qualifyRiderWorksWithoutApprovalAfterD2" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.015">
+    <system-out><![CDATA[03:22:23.417 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.417 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.417 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="routesRequireAdminRole" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.012">
+    <system-out><![CDATA[03:22:23.432 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.432 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.432 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.434 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/orders detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.435 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8 detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.436 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/rescue-queue detail=管理端接口需要管理角色，当前角色: STUDENT
+]]></system-out>
+  </testcase>
+  <testcase name="riderAdminRoutesRequireAdminRole" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.03">
+    <system-out><![CDATA[03:22:23.445 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.445 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.446 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.449 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/riders/01a1ad29-86ad-7001-aabe-f3a086d735ca/approve detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.454 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/riders/01a1ad29-86ad-7001-aabe-f3a086d735ca/suspend detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.456 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/riders/01a1ad29-86ad-7001-aabe-f3a086d735ca/deny detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.464 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/riders/01a1ad29-86ad-7001-aabe-f3a086d735ca/service-window detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.466 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/riders/01a1ad29-86ad-7001-aabe-f3a086d735ca/service-zone detail=管理端接口需要管理角色，当前角色: STUDENT
+]]></system-out>
+  </testcase>
+  <testcase name="denyRiderWorksWithoutApprovalAfterD2" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.013">
+    <system-out><![CDATA[03:22:23.476 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.476 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.476 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="serviceWindowRiderRejectsOutOfRangeMinute" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.014">
+    <system-out><![CDATA[03:22:23.491 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.491 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.491 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="serviceWindowRiderAuditsAndApplies" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.021">
+    <system-out><![CDATA[03:22:23.510 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.511 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.511 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="slaAndAppealRoutesRequireAdminRole" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.027">
+    <system-out><![CDATA[03:22:23.527 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.527 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.528 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 1 ms
+03:22:23.529 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/sla-tasks detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.539 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/sla-tasks detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.541 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/risk-appeals detail=管理端接口需要管理角色，当前角色: STUDENT
+03:22:23.546 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=ACCESS_DENIED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/risk-appeals detail=管理端接口需要管理角色，当前角色: STUDENT
+]]></system-out>
+  </testcase>
+  <testcase name="rescueQueuePassesTenantAndReason" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.013">
+    <system-out><![CDATA[03:22:23.556 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.556 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.556 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="adminContactRequiresReason" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.015">
+    <system-out><![CDATA[03:22:23.569 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.569 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.569 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="createSlaTaskIsIdempotentPerOrderAndKind" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.017">
+    <system-out><![CDATA[03:22:23.585 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.585 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.585 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="serviceWindowRiderWorksWithoutApprovalAfterD2" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.012">
+    <system-out><![CDATA[03:22:23.601 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.601 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.601 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="markRiskParsesVocabularyAndRejectsOutOfDomain" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.018">
+    <system-out><![CDATA[03:22:23.614 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.615 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.615 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.622 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=VALIDATION_FAILED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/risk detail=risk 取值非法: NOT_A_LEVEL
+]]></system-out>
+  </testcase>
+  <testcase name="suspendRiderPassesSuspensionUntil" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.015">
+    <system-out><![CDATA[03:22:23.634 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.634 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.634 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="adminContactWritesAuditAndReturnsPhone" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.015">
+    <system-out><![CDATA[03:22:23.649 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.649 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.649 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="listRejectsUnknownVocabulary" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.013">
+    <system-out><![CDATA[03:22:23.666 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.666 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.666 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.668 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=VALIDATION_FAILED path=/api/v2/admin/errand/orders detail=state 取值非法: NOT_A_STATE
+]]></system-out>
+  </testcase>
+  <testcase name="serviceZoneRiderWorksWithoutApprovalAfterD2" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.013">
+    <system-out><![CDATA[03:22:23.678 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.678 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.678 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="qualifyRiderRejectsUnknownLevel" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.015">
+    <system-out><![CDATA[03:22:23.691 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.691 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.691 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="receiptResetWorksWithoutApprovalAfterD2" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.017">
+    <system-out><![CDATA[03:22:23.706 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.706 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.706 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="declareRiderDefaultPassesCommandAndAudits" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.015">
+    <system-out><![CDATA[03:22:23.723 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.723 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.723 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="createSlaTaskRejectsBadInput" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.026">
+    <system-out><![CDATA[03:22:23.739 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.739 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.739 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.743 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=VALIDATION_FAILED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/sla-tasks detail=kind 取值非法: NOT_A_KIND
+03:22:23.747 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=VALIDATION_FAILED path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/sla-tasks detail=配置写操作必须携带 Idempotency-Key 头
+]]></system-out>
+  </testcase>
+  <testcase name="detailAggregatesAllFacts" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.035">
+    <system-out><![CDATA[03:22:23.767 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.767 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.767 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="fileAppealIsOnePerOrder" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.022">
+    <system-out><![CDATA[03:22:23.803 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.803 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.803 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.811 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=CONFLICT path=/api/v2/admin/errand/orders/01a1ad29-86ad-7000-9918-6c52174ab0e8/risk-appeals detail=该订单已有申诉记录（一单一申诉，翻案后不得重复申诉）
+]]></system-out>
+  </testcase>
+  <testcase name="serviceZoneRiderAuditsAndApplies" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.018">
+    <system-out><![CDATA[03:22:23.828 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.828 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.828 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="ridersWithoutStatePassesNullPredicate" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.023">
+    <system-out><![CDATA[03:22:23.845 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.845 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.845 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="ridersFilterPassesRegisteredStateThrough" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.055">
+    <system-out><![CDATA[03:22:23.868 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.868 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.868 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="resolveDisputePassesCommandAndAudits" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.016">
+    <system-out><![CDATA[03:22:23.924 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.924 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.924 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+  <testcase name="listSlaTasksOrdersByDueAtAndPages" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.026">
+    <system-out><![CDATA[03:22:23.938 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.938 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.938 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+03:22:23.956 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 请求被拒 code=VALIDATION_FAILED path=/api/v2/admin/errand/sla-tasks detail=layer 取值非法: NOT_A_LAYER
+]]></system-out>
+  </testcase>
+  <testcase name="receiptResetAppliesAndAudits" classname="后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置" time="0.013">
+    <system-out><![CDATA[03:22:23.964 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+03:22:23.966 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+03:22:23.966 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+]]></system-out>
+  </testcase>
+</testsuite>

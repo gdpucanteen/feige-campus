@@ -75,16 +75,14 @@ public final class AdminAuditService {
      * （2026-10-12 全维度审查修正：此处原写"没有 {@code state} 筛选参数，'只查被拒的'还做不到"，
      * 与契约和读侧实现都相反；这类"登记说没有、实际有"的注释会劝退使用者，已按代码校正。）
      *
-     * <p><b>{@code requiresApproval} 只标在资金类动作上，这是按契约定的而不是按"看着严重"定的</b>：
-     * 全仓契约请求体里只有一个审批引用字段（{@code openapi.yaml} 全文 {@code approvalId} 命中 1 处、
-     * {@code approval_ref} 0 处，就是 {@code AdminOrderActionRequest} 那个），管理端订单动作路由在进入
-     * 领域前就用 {@code V2AdminOrderController#requireApproval} 校它并抛
-     * {@code ADMIN_ACTION_REQUIRES_APPROVAL}。认证审核/撤销、访问策略变更这些身份类动作的请求体里没有
-     * 任何审批字段可填，把它们标成 {@code true} 等于要求客户端发一个不存在的字段——动作已经在领域里生效，
-     * 回执却是 {@code ADMIN_ACTION_REQUIRES_APPROVAL}，而且因为异常在 {@link #record} 里抛，
-     * <b>这一次强操作连审计行都不会留下</b>，正是本类要消灭的那一格。
-     * 身份侧的真实闸门是 MFA 二次因子（{@code StudentVerificationApplicationService#review/revoke}
-     * 调 {@code adminMfa.requireSecondFactor(HighRiskAction.STUDENT_VERIFICATION_*)}）+ 必填理由。
+     * <p><b>{@code requiresApproval} 只标在"审批中心真的能建单、执行侧真的会消费"的资金类动作上</b>
+     * （D2，PM 2026-11-03）：{@code requiresApproval=true} 的集合必须逐字等于
+     * {@code V2AdminApprovalController.ApprovalAction}，且每个动作的入口都经
+     * {@code ApprovalApplicationService.execute} 校验/消费审批单。非资金与"审批中心无法表达的目标"
+     * （骑手/配置/风险标记/收货码重置、无生产调用方的余额调整）一律为 false，改用
+     * 权限 + 理由 + 审计（必要时 MFA）——"要求审批但无法建单"比没有审批更坏，会让运营误以为
+     * 存在双人复核。此前 20 个 true 里只有 7 个真的能建单，另外 13 个只校验 approvalId 非空
+     * （随机 UUID 即可冒充），已按本口径收敛为 9 个真审批动作。
      */
     public enum SensitiveAction {
 
@@ -92,8 +90,8 @@ public final class AdminAuditService {
         FORCE_REFUND(true),
         /** 担保资金放款 */
         ESCROW_RELEASE(true),
-        /** 人工余额调整 */
-        BALANCE_ADJUST(true),
+        /** 人工余额调整（当前无生产调用方；D2 删除假审批标记，接线时再单独立项） */
+        BALANCE_ADJUST(false),
         /** 管理员强制完成订单 */
         ORDER_FORCE_COMPLETE(true),
         /** 管理员强制取消订单 */
@@ -205,13 +203,13 @@ public final class AdminAuditService {
         /** 管理员敏感查看跑腿订单联系方式（真实手机号；理由必填，响应不含收货码） */
         ERRAND_CONTACT_VIEW(false),
         /** 管理员重置跑腿收货码（旧码作废，新明文只经发布者端点可见） */
-        RECEIPT_CODE_RESET(true),
+        RECEIPT_CODE_RESET(false),
         /** 管理员敏感查看用户跑腿档案（用户维度的骑手状态/订单计数/最近订单聚合；理由必填） */
         ERRAND_PROFILE_VIEW(false),
         /** 管理员发布跑腿履约配置版本（DRAFT→PUBLISHED，旧版本置 SUPERSEDED；审批引用必带） */
-        CONFIG_PUBLISH(true),
+        CONFIG_PUBLISH(false),
         /** 管理员回滚跑腿履约配置到历史版本（回滚即新发布，不覆盖旧行；审批引用必带） */
-        CONFIG_ROLLBACK(true),
+        CONFIG_ROLLBACK(false),
         /** 管理员撤销跑腿配置的定时生效（SCHEDULED→SUPERSEDED；当前发布不受影响，审批引用不强制——
          *  撤销只是让"尚未生效的变更"作废，不改变任何已生效行为） */
         CONFIG_SCHEDULE_CANCEL(false),
@@ -222,32 +220,32 @@ public final class AdminAuditService {
         /** 管理员裁决跑腿待确认期异议 / 售后期争议（upholdUser 决定是否支持用户；结论即审计理由，审批引用必带） */
         ERRAND_DISPUTE_RESOLVE(true),
         /** 管理员登记跑腿订单风险等级（中高风险阻断自动完结；原因即审计理由，审批引用必带） */
-        ERRAND_RISK_MARK(true),
+        ERRAND_RISK_MARK(false),
         /** 管理员判定骑手违约回退（订单过期 + 用户全额退款 + 对骑手投递扣款；原因即审计理由，审批引用必带） */
         ERRAND_RIDER_DEFAULT(true),
         /** 管理员审批骑手资质（落 approved_at/approved_by，待审 → 可接单；重复审批 409，审批引用必带） */
-        ERRAND_RIDER_APPROVE(true),
+        ERRAND_RIDER_APPROVE(false),
         /** 管理员停用 / 解除停用骑手（suspendedUntil 为空即解除；原因即审计理由，审批引用必带） */
-        ERRAND_RIDER_SUSPEND(true),
+        ERRAND_RIDER_SUSPEND(false),
         /** 管理员驳回骑手资质（落 denied_at/denied_by/denied_reason，待审 → 已驳回；重复驳回 409，审批引用必带） */
-        ERRAND_RIDER_DENY(true),
+        ERRAND_RIDER_DENY(false),
         /**
          * 管理员调整骑手资质等级（P1-13：BASIC/VERIFIED/PRO，与订单 requiredRiderTier 同一尺度）。
          * 这一列此前恒为 BASIC，导致 requiredRiderTier>=2 的订单永久无人可接；调整直接改变
          * "谁能接哪类单"，因此按敏感动作记账，审批引用必带。
          */
-        ERRAND_RIDER_QUALIFY(true),
+        ERRAND_RIDER_QUALIFY(false),
         /**
          * 管理员配置骑手可服务时段（P3-29：active_from/active_to）。这两列此前零写入口、恒为 NULL，
          * 时段判定恒真；配置后直接决定"骑手哪些时刻能接单"，按敏感动作记账，审批引用必带。
          */
-        ERRAND_RIDER_SERVICE_WINDOW(true),
+        ERRAND_RIDER_SERVICE_WINDOW(false),
         /**
          * 管理员配置骑手可服务校园区域（P3-29：allowed_zone）。这一列此前零写入口且零判定读者，
          * "骑手可服务校园"的限制根本没有实现；配置后直接决定"骑手能接哪些校园的单"，
          * 按敏感动作记账，审批引用必带。
          */
-        ERRAND_RIDER_SERVICE_ZONE(true),
+        ERRAND_RIDER_SERVICE_ZONE(false),
         /**
          * 管理端查看骑手证件照片（S1：审批盲审修复）。证件照含身份证/学生证等 PII，
          * 每次查看都必须留痕——签名 URL 短时效、对象仍在媒体上下文 ACL 管控下。

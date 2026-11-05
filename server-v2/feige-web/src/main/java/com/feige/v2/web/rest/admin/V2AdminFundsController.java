@@ -1,6 +1,9 @@
 package com.feige.v2.web.rest.admin;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -106,6 +109,26 @@ public class V2AdminFundsController {
     public CompensationCaseView compensationCase(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.moneyOperator(request);
         return caseViewOf(reconciliation.requireCaseInTenant(actor.tenantId(), parseId(id)));
+    }
+
+    /**
+     * 红冲候选原始事件（P0-05）：工单差异主体在本校账本里真实落过的业务事件。
+     * 管理端只能从这些候选中选择原事件，不允许自由输入；服务端另有租户 + 归属双校验。
+     */
+    @GetMapping("/compensation-cases/{id}/original-events")
+    public CompensationOriginalEvents compensationOriginalEvents(@PathVariable String id,
+                                                                 HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.moneyOperator(request);
+        PublicId caseId = parseId(id);
+        List<LedgerEntry> entries = reconciliation.originalEventsOfCase(actor.tenantId(), caseId);
+        Map<String, CompensationOriginalEvent> byEvent = new LinkedHashMap<>();
+        for (LedgerEntry entry : entries) {
+            byEvent.putIfAbsent(entry.businessEventId(), new CompensationOriginalEvent(entry.businessEventId(),
+                    AdminStateVocabulary.requireEmitted("AdminFundsLedgerEntry.sourceType",
+                            entry.sourceType().name(), entry.entryId()),
+                    entry.amount().minor(), entry.amount().currency(), entry.occurredAt()));
+        }
+        return new CompensationOriginalEvents(List.copyOf(byEvent.values()));
     }
 
     /** 裁决：只改工单状态；需要资金修正时再调 reverse。 */
@@ -220,6 +243,15 @@ public class V2AdminFundsController {
     /** 契约 {@code AdminCompensationCaseListResponse}。 */
     public record CompensationCasePage(java.util.List<CompensationCaseView> items, String nextCursor,
                                        boolean hasMore) {
+    }
+
+    /** 契约 {@code AdminCompensationOriginalEvent}：工单差异主体在账本里真实落过的业务事件。 */
+    public record CompensationOriginalEvent(String businessEventId, String sourceType, Long amountMinor,
+                                            String currency, Instant occurredAt) {
+    }
+
+    /** 契约 {@code AdminCompensationOriginalEventListResponse}。 */
+    public record CompensationOriginalEvents(List<CompensationOriginalEvent> items) {
     }
 
     /** 契约 {@code AdminCompensationCaseResolveRequest}。 */

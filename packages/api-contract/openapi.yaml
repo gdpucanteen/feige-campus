@@ -5633,9 +5633,11 @@ paths:
       tags: [money]
       summary: 自助提现能力
       description: |
-        前端进入提现页时先读本端点：enabled=false 时入口应前置禁用并展示原因，
+        前端进入提现页时先读本端点：enabled=false 时入口应前置隐藏并展示原因，
         不要让用户填完金额、点确认后才收到 503。申请端点本身仍 fail-closed：
         enabled=false 时 POST /withdrawals 必然拒绝。
+        D1（2026-11-03）：自助提现首发关闭——本端点恒返回 enabled=false，
+        reason=SELF_WITHDRAWAL_DISABLED，与 POST 的拒绝同源同口径；提现走管理员后台人工处理。
       responses:
         '200':
           description: 能力状态
@@ -15574,8 +15576,8 @@ components:
       required: [enabled]
       additionalProperties: false
       properties:
-        enabled: { type: boolean, description: 自助提现出款轨道是否已装配 }
-        reason: { type: string, maxLength: 128, description: enabled=false 时的机器可读原因 }
+        enabled: { type: boolean, description: 自助提现当前是否可用（D1 首发关闭：恒 false） }
+        reason: { type: string, maxLength: 128, description: enabled=false 时的机器可读原因（D1：SELF_WITHDRAWAL_DISABLED） }
     WithdrawalOrder:
       type: object
       required: [id, amountMinor, currency, status, createdAt]
@@ -16606,10 +16608,12 @@ components:
     AdminApprovalAction:
       type: string
       enum: [FORCE_REFUND, ESCROW_RELEASE, ORDER_FORCE_COMPLETE, ORDER_FORCE_CANCEL, ORDER_CLOSE,
-             ARBITRATION_RULE, ARBITRATION_EXECUTE]
+             ARBITRATION_RULE, ARBITRATION_EXECUTE, ERRAND_DISPUTE_RESOLVE, ERRAND_RIDER_DEFAULT]
       description: |
-        可审批的订单强操作动作码，与 operation_audit.action 同一词表（AdminAuditService.SensitiveAction）。
-        申请时的动作码必须与执行 POST /api/v2/admin/orders 时的动作一致，否则审批单不可用。
+        可审批的订单强操作动作码，与 operation_audit.action 同一词表（AdminAuditService.SensitiveAction），
+        与 requiresApproval=true 的集合逐字相等（D2）。
+        申请时的动作码必须与执行侧（POST /admin/orders 或跑腿争议裁决/违约回退）的动作一致，
+        否则审批单不可用。
     AdminApprovalTargetType:
       type: string
       enum: [SECONDHAND_ORDER, ERRAND_ORDER]
@@ -16924,10 +16928,10 @@ components:
       type: object
       required: [reason]
       additionalProperties: false
-      description: 管理员重置收货码请求（V4 第二批）；reason 进入操作审计。
+      description: 管理员重置收货码请求（V4 第二批）；reason 进入操作审计；D2 后 approvalId 为可选审计备注。
       properties:
         reason: { type: string, minLength: 2, maxLength: 500, description: 重置理由（审计必填，与 AdminAuditService 最小理由长度一致） }
-        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        approvalId: { $ref: '#/components/schemas/UuidV7', description: 可选审批引用（记录用，不再作为执行闸门） }
     AdminErrandContactViewRequest:
       type: object
       required: [userId, reason]
@@ -17050,7 +17054,7 @@ components:
       type: object
       required: [reason]
       additionalProperties: false
-      description: 骑手驳回请求（P0-1）；approvalId 缺失 = 无审批引用的驳回一律 400（审计强制）。
+      description: 骑手驳回请求（P0-1）；D2 后 approvalId 为可选审计备注（非资金动作不设假审批闸）。
       properties:
         approvalId: { $ref: '#/components/schemas/UuidV7' }
         reason: { type: string, minLength: 2, maxLength: 500, description: 驳回理由（审计必填） }
@@ -17060,7 +17064,7 @@ components:
       additionalProperties: false
       description: |
         骑手资质等级调整请求（P1-13）。level 与订单 requiredRiderTier 同一尺度；
-        approvalId 缺失 = 无审批引用的等级调整一律 400（审计强制）。
+        D2 后 approvalId 为可选审计备注（非资金动作不设假审批闸）。
       properties:
         level:
           type: string
@@ -17515,26 +17519,26 @@ components:
         changeReason: { type: string, minLength: 2, maxLength: 500, description: 变更理由（审计必填） }
     ErrandConfigPublishRequest:
       type: object
-      required: [approvalId]
       additionalProperties: false
       description: |
-        发布配置草稿请求（V4 第三批；V98 加定时生效）；approvalId 是二次确认审批单。
+        发布配置草稿请求（V4 第三批；V98 加定时生效）。
+        D2 后 approvalId 为可选审计备注（配置发布目标不在审批中心的订单目标族内，不再设假审批闸）。
         effectiveAt 缺省 = 立即生效（原 PUBLISHED/SCHEDULED 活行全部退位）；未来时刻 = 定时生效
         （落 SCHEDULED，当前 PUBLISHED 保持生效到点，由调度器到点切换；过去时刻 422）。
       properties:
-        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        approvalId: { $ref: '#/components/schemas/UuidV7', description: 可选审批引用（记录用） }
         effectiveAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     ErrandConfigRollbackRequest:
       type: object
-      required: [toVersion, changeReason, approvalId]
+      required: [toVersion, changeReason]
       additionalProperties: false
       description: |
         配置回滚请求（V4 第三批）：回滚 = 以 toVersion 指向的历史 payload 发布新版本、不覆盖旧行；
-        changeReason 写明回滚动机进入审计。
+        changeReason 写明回滚动机进入审计。D2 后 approvalId 为可选审计备注。
       properties:
         toVersion: { type: integer, minimum: 1, description: 回滚目标历史版本号 }
         changeReason: { type: string, minLength: 2, maxLength: 500, description: 回滚理由（审计必填） }
-        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        approvalId: { $ref: '#/components/schemas/UuidV7', description: 可选审批引用（记录用） }
     Board:
       type: object
       required: [id, name, state, sortIndex]

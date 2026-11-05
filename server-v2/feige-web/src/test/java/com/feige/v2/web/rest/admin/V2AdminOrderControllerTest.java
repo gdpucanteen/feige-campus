@@ -62,6 +62,7 @@ class V2AdminOrderControllerTest {
     private V2AdminEndpointHarness.RecordingAudit audit;
     private V2AdminEndpointHarness.RecordingDenials denials;
     private ApprovalApplicationService approvals;
+    private com.feige.v2.identity.application.AdminMfaService adminMfa;
     private MockMvc mvc;
 
     @BeforeEach
@@ -78,10 +79,12 @@ class V2AdminOrderControllerTest {
         approvals = mock(ApprovalApplicationService.class);
         doAnswer(invocation -> ((java.util.function.Supplier<?>) invocation.getArgument(3)).get())
                 .when(approvals).execute(any(), any(), any(), any());
+        // P1-05：二次因子门禁由 AdminMfaService 自己的用例钉住；控制器测试只验证它被调用且不阻断。
+        adminMfa = mock(com.feige.v2.identity.application.AdminMfaService.class);
         mvc = V2AdminEndpointHarness.mvc(
                 new V2AdminOrderController(trades, errands, schedule, directMessages, directMessageAdminRead,
                         V2AdminEndpointHarness.adminAudit(audit),
-                        denials, approvals,
+                        denials, approvals, adminMfa,
                         com.feige.v2.kernel.time.TimeProvider.fixed(V2AdminEndpointHarness.T0)),
                 V2AdminEndpointHarness.tenants());
     }
@@ -125,6 +128,24 @@ class V2AdminOrderControllerTest {
                 .as("完整来源 IP 属 PII，入表的只能是 /24 前缀")
                 .isEqualTo("127.0.0.0/24");
         org.assertj.core.api.Assertions.assertThat(entry.tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("P1-05：订单强操作先过 MFA 二次因子（ORDER_FUNDS_ACTION，验证码取 X-MFA-Code 头）")
+    void orderActionRequiresSecondFactor() throws Exception {
+        when(trades.releaseEscrow(any(), any())).thenReturn(submission(Outcome.ACCEPTED));
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("X-MFA-Code", "123456")
+                        .contentType("application/json")
+                        .content(orderJson("SECONDHAND", "FORCE_RELEASE_ESCROW", null)))
+                .andExpect(status().isOk());
+
+        org.mockito.Mockito.verify(adminMfa).requireSecondFactor(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(com.feige.v2.identity.domain.HighRiskAction.ORDER_FUNDS_ACTION),
+                org.mockito.ArgumentMatchers.eq("123456"));
     }
 
     @Test

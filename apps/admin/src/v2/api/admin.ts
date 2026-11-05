@@ -171,11 +171,14 @@ export const ADMIN_PATHS = {
   adminWithdrawals: '/api/v2/admin/withdrawals',
   adminWithdrawalComplete: (id: string) => `/api/v2/admin/withdrawals/${id}/complete`,
   adminWithdrawalReject: (id: string) => `/api/v2/admin/withdrawals/${id}/reject`,
+  adminWithdrawalPayoutSucceeded: (id: string) => `/api/v2/admin/withdrawals/${id}/payout-succeeded`,
+  adminWithdrawalPayoutFailed: (id: string) => `/api/v2/admin/withdrawals/${id}/payout-failed`,
   // 资金流水（本校全账本分录）：只读，sourceType/direction 服务端筛选
   adminFundsLedger: '/api/v2/admin/funds/ledger',
   // 补偿/差异工单：列表、裁决、人工红冲，以及退款重试/释放
   adminCompensationCases: '/api/v2/admin/funds/compensation-cases',
   adminCompensationCase: (id: string) => `/api/v2/admin/funds/compensation-cases/${id}`,
+  adminCompensationOriginalEvents: (id: string) => `/api/v2/admin/funds/compensation-cases/${id}/original-events`,
   adminCompensationResolve: (id: string) => `/api/v2/admin/funds/compensation-cases/${id}/resolve`,
   adminCompensationReverse: (id: string) => `/api/v2/admin/funds/compensation-cases/${id}/reverse`,
   adminRefundRetry: (id: string) => `/api/v2/admin/funds/refunds/${id}/retry`,
@@ -1012,8 +1015,10 @@ export function batchModerateContents(body: Schemas['AdminContentBatchActionRequ
 }
 
 /** 强制退款/放款：缺 approvalId 时服务端返回 409 ADMIN_ACTION_REQUIRES_APPROVAL，客户端不做静默重试。 */
-export function actOnOrder(body: Schemas['AdminOrderActionRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
-  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.orders, body, { skipRetry: true, ...options })
+export function actOnOrder(body: Schemas['AdminOrderActionRequest'], otpCode?: string,
+                           options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.orders, body,
+    mfaRequestOptions(otpCode, { skipRetry: true, ...options }))
 }
 
 export function createBoard(body: Schemas['BoardCreateRequest'], options?: RequestOptions): Promise<Schemas['Board']> {
@@ -1621,6 +1626,15 @@ export function reverseAdminCompensationCase(
   return apiClient.post<void>(ADMIN_PATHS.adminCompensationReverse(id), body, { skipRetry: true })
 }
 
+/** 红冲候选原始事件（P0-05）：只返回工单差异主体在本校账本里真实落过的业务事件。 */
+export function listAdminCompensationOriginalEvents(
+  id: string,
+  options?: RequestOptions,
+): Promise<Schemas['AdminCompensationOriginalEventListResponse']> {
+  return apiClient.get<Schemas['AdminCompensationOriginalEventListResponse']>(
+    ADMIN_PATHS.adminCompensationOriginalEvents(id), undefined, { skipCache: true, ...options })
+}
+
 /** 退款人工重试（与 worker 同路径；204，明细另读退款详情）。 */
 export function retryAdminRefund(id: string): Promise<void> {
   return apiClient.post<void>(ADMIN_PATHS.adminRefundRetry(id), undefined, { skipRetry: true })
@@ -1638,17 +1652,31 @@ export function releaseAdminRefundReservation(
  * 放款（POST /admin/withdrawals/{id}/complete）：解冻槽位出款给用户，领域内 CAS；
  * reason 必填并双轨落审计（operation_audit + 资金侧结算审计）。只有 PENDING 可动，终态再动 409。
  */
-export function completeAdminWithdrawal(id: string, reason: string,
+export function completeAdminWithdrawal(id: string, reason: string, otpCode?: string,
                                         options?: RequestOptions): Promise<AdminWithdrawalView> {
   return apiClient.post<AdminWithdrawalView>(ADMIN_PATHS.adminWithdrawalComplete(id), { reason },
-    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+    mfaRequestOptions(otpCode, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }))
 }
 
 /** 驳回（POST /admin/withdrawals/{id}/reject）：解冻回用户可用余额（不出款）；理由必填，双轨落审计。 */
-export function rejectAdminWithdrawal(id: string, reason: string,
+export function rejectAdminWithdrawal(id: string, reason: string, otpCode?: string,
                                       options?: RequestOptions): Promise<AdminWithdrawalView> {
   return apiClient.post<AdminWithdrawalView>(ADMIN_PATHS.adminWithdrawalReject(id), { reason },
-    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+    mfaRequestOptions(otpCode, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }))
+}
+
+/** 确认渠道出款到账（POST /admin/withdrawals/{id}/payout-succeeded）：P0-04 收敛出口，只落账不再外呼。 */
+export function confirmAdminWithdrawalPayoutSucceeded(id: string, reason: string, otpCode?: string,
+                                                      options?: RequestOptions): Promise<AdminWithdrawalView> {
+  return apiClient.post<AdminWithdrawalView>(ADMIN_PATHS.adminWithdrawalPayoutSucceeded(id), { reason },
+    mfaRequestOptions(otpCode, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }))
+}
+
+/** 确认渠道出款失败（POST /admin/withdrawals/{id}/payout-failed）：P0-04 唯一解冻出口，理由必填。 */
+export function confirmAdminWithdrawalPayoutFailed(id: string, reason: string, otpCode?: string,
+                                                   options?: RequestOptions): Promise<AdminWithdrawalView> {
+  return apiClient.post<AdminWithdrawalView>(ADMIN_PATHS.adminWithdrawalPayoutFailed(id), { reason },
+    mfaRequestOptions(otpCode, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }))
 }
 
 // ---------- V82：本地敏感词库（发布链路的本地兜底过滤） ----------

@@ -3232,6 +3232,7 @@
         "reasonPlaceholder": "2~200 字符：本次调整的依据",
         "reasonTooShort": "变更理由至少 2 个字符",
         "noChanges": "没有实际改动，无需保存",
+        "conflictRefreshed": "检测到他人已先保存，本地基线已刷新；请核对后重新提交（未保存改动已保留）",
         "save": "保存设置",
         "saved": "已保存",
         "groupFlood": "防注水与机审",
@@ -3450,7 +3451,9 @@
         "actionForceCancel": "强制取消",
         "actionClose": "关闭订单",
         "actionArbitrate": "仲裁裁决",
-        "actionEnforce": "执行裁决"
+        "actionEnforce": "执行裁决",
+        "actionErrandDisputeResolve": "跑腿争议裁决",
+        "actionErrandRiderDefault": "骑手违约回退"
       },
       "orders": {
         "viewDetail": "详情",
@@ -5726,7 +5729,8 @@
       "displayed-as": "对外展示为：{name}",
       "publish-hint": "随机昵称与头像，本帖内保持一致",
       "publish-hint-2": "平台与治理路径仍可实名追溯",
-      "comment-hint": "随机昵称与头像，本帖内保持一致"
+      "comment-hint": "随机昵称与头像，本帖内保持一致",
+      "party-poll-unavailable": "组局与投票不支持匿名发布（线下安全与公示口径）"
     },
     "common": {
       "loading": "加载中…",

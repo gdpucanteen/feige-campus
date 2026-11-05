@@ -398,6 +398,19 @@ public final class Content {
             this.submittedAt = time.now();
             this.reviewDueAt = this.submittedAt.plus(REVIEW_SLA);
         }
+        if (type.requiresReview() && (status == ContentStatus.HIDDEN || status == ContentStatus.ARCHIVED)
+                && this.review != null) {
+            // P1-1：下架/归档件上的旧 APPROVED 结论对应的是被替换前的正文。不清结论，
+            // unhide 的"有 APPROVED 即直发"捷径（论坛 P1-8 口径）会把未重审的新正文直接公开
+            // ——HIDDEN→作者改写→RESTORE 绕过机审+人工双闸。清空后 unhide 自然落回
+            // UNDER_REVIEW，ARCHIVED→DRAFT 再提交也因无结论进队列。状态保持不变：下架件
+            // 是否恢复由版主 RESTORE 决定，不得因作者编辑自动回到审核流或公开态。
+            this.review = null;
+            this.publishAt = null;
+            this.machineDecision = null;
+            this.machineScannedAt = null;
+            this.machineReason = null;
+        }
         touch(time);
         return this;
     }

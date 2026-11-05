@@ -152,6 +152,14 @@ public class LedgerApplicationService {
         return entries.isEmpty() ? Optional.empty() : Optional.of(LedgerPosting.ofStored(businessEventId, entries));
     }
 
+    /**
+     * 按来源事实读取分录（补偿工单候选原始事件，P0-05）：租户谓词由仓储层强制，
+     * 只可能返回本校账本里真实存在的来源事实。
+     */
+    public List<LedgerEntry> entriesBySource(long tenantId, PublicId sourceId) {
+        return ledger.findEntriesBySource(tenantId, sourceId);
+    }
+
     public LedgerAccount account(PublicId accountId) {
         return ledger.requireAccount(accountId);
     }

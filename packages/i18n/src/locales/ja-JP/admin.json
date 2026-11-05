@@ -2269,7 +2269,9 @@
         "actionForceCancel": "強制キャンセル",
         "actionClose": "注文クローズ",
         "actionArbitrate": "仲裁判断",
-        "actionEnforce": "判断の執行"
+        "actionEnforce": "判断の執行",
+        "actionErrandDisputeResolve": "代行紛争の裁定",
+        "actionErrandRiderDefault": "配達員の債務不履行返金"
       },
       "orders": {
         "viewDetail": "詳細",
@@ -3112,6 +3114,7 @@
         "reasonPlaceholder": "2〜200 文字：今回の変更根拠",
         "reasonTooShort": "変更理由は 2 文字以上必要です",
         "noChanges": "変更がためないため保存の必要はありません",
+        "conflictRefreshed": "他の管理者が先に保存しました。ローカルの基準を更新しました。確認のうえ再提出してください（未保存の変更は保持されます）。",
         "save": "設定を保存",
         "saved": "保存しました",
         "groupFlood": "スパム防止 & 機械審査",

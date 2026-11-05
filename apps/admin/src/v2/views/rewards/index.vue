@@ -5,14 +5,14 @@
         <div class="v2-rewards__bar">
           <span class="v2-rewards__title">{{ t('admin.v2.rewards.title') }}</span>
           <el-radio-group v-model="tab" data-testid="reward-tab">
-            <el-radio-button value="catalog">{{ t('admin.v2.rewards.tabCatalog') }}</el-radio-button>
-            <el-radio-button value="redemptions">{{ t('admin.v2.rewards.tabRedemptions') }}</el-radio-button>
+            <el-radio-button v-if="canCatalog" value="catalog">{{ t('admin.v2.rewards.tabCatalog') }}</el-radio-button>
+            <el-radio-button v-if="canRedemptions" value="redemptions">{{ t('admin.v2.rewards.tabRedemptions') }}</el-radio-button>
           </el-radio-group>
         </div>
       </template>
 
       <!-- 目录管理 -->
-      <template v-if="tab === 'catalog'">
+      <template v-if="tab === 'catalog' && canCatalog">
         <p class="v2-rewards__note">{{ t('admin.v2.rewards.note') }}</p>
         <div class="v2-rewards__toolbar">
           <el-select v-model="catalogState" clearable :placeholder="t('admin.v2.common.allStates')"
@@ -80,8 +80,8 @@
         </el-table>
       </template>
 
-      <!-- 兑换与核销 -->
-      <template v-else>
+      <!-- 兑换与核销（P1-08：独立键 growth.redemptions；无权时整个 tab 不可见） -->
+      <template v-else-if="tab === 'redemptions' && canRedemptions">
         <p class="v2-rewards__note">{{ t('admin.v2.rewards.noteRedemptions') }}</p>
 
         <div class="v2-rewards__fulfill" data-testid="reward-fulfill-form">
@@ -215,7 +215,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -226,8 +226,13 @@ import {
 import { REWARD_REDEMPTION_STATE_DOMAIN, REWARD_STATE_DOMAIN, formatRfc3339 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import { usePermissions } from '../../shared/permissions'
 
 const { t } = useI18n()
+const permissions = usePermissions()
+/** P1-08：目录与核销是两把独立权限键；tab 可见性必须与接口强制键一致。 */
+const canCatalog = computed(() => permissions.has('growth.rewards'))
+const canRedemptions = computed(() => permissions.has('growth.redemptions'))
 
 const tab = ref<'catalog' | 'redemptions'>('catalog')
 
@@ -494,16 +499,21 @@ async function cancel(row: AdminRewardRedemptionEntry) {
   }
 }
 
-onMounted(() => {
-  void loadCatalog()
-  void list.reload()
+onMounted(async () => {
+  // 权限未知时 has() fail-open：先等键落地，再决定默认 tab 与加载哪一路，避免无权 tab 打 403。
+  await permissions.reloadPermissions()
+  if (!canCatalog.value && canRedemptions.value) {
+    tab.value = 'redemptions'
+  }
+  if (canCatalog.value) void loadCatalog()
+  if (canRedemptions.value) void list.reload()
 })
 
 defineExpose({
   tab, catalogRows, catalogState, catalogBusy, catalogError, loadCatalog, rewardStateText,
   redemptionStateText, redemptionState, list, fulfillForm, fulfillBusy, fulfill, cancel,
   formVisible, formMode, form, formError, formBusy, openCreate, openEdit, submitForm, toggleShelf,
-  windowText, soldOut, numberOf, stockNumber,
+  windowText, soldOut, numberOf, stockNumber, canCatalog, canRedemptions,
 })
 </script>
 

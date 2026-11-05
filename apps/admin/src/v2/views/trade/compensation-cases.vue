@@ -90,6 +90,37 @@
         </div>
       </template>
     </el-card>
+
+    <!-- P0-05：红冲原事件只能从"该工单差异主体在本校账本里真实落过的事件"中选择，不允许自由输入 -->
+    <el-dialog v-model="reverseVisible" :title="t('admin.v2.compensation.actionReverse')" width="600px"
+               :close-on-click-modal="false">
+      <el-descriptions :column="1" border size="small">
+        <el-descriptions-item :label="t('admin.v2.compensation.colSubject')">
+          {{ reverseRow?.subjectType }} · {{ reverseRow?.subjectId }}
+        </el-descriptions-item>
+      </el-descriptions>
+      <el-form label-position="top" class="v2-comp__reverse-form">
+        <el-form-item :label="t('admin.v2.compensation.colOriginalEvent')">
+          <el-select v-model="reverseOriginal" class="v2-comp__reverse-control">
+            <el-option
+              v-for="event in reverseCandidates"
+              :key="event.businessEventId"
+              :value="event.businessEventId"
+              :label="`${event.businessEventId} · ${event.sourceType} · ${formatMoneyMinor(event.amountMinor, event.currency)}`"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.compensation.colReason')">
+          <el-input v-model="reverseReason" type="textarea" :rows="3" maxlength="512" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="reversing" @click="reverseVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="danger" :disabled="reversing || !reverseOriginal" @click="confirmReverse">
+          {{ t('admin.v2.compensation.confirmReverse') }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -105,6 +136,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listAdminCompensationCases,
+  listAdminCompensationOriginalEvents,
   releaseAdminRefundReservation,
   resolveAdminCompensationCase,
   retryAdminRefund,
@@ -116,6 +148,9 @@ import { generateIdempotencyKey } from '../../api/client'
 import { COMPENSATION_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import type { components } from '@api-schema'
+
+type OriginalEvent = components['schemas']['AdminCompensationOriginalEvent']
 
 const { t } = useI18n()
 const STATES = COMPENSATION_STATE_DOMAIN
@@ -175,24 +210,60 @@ async function resolve(row: AdminCompensationCase, approved: boolean): Promise<v
   await list.reload()
 }
 
+// ---------------------------------------------------------------- P0-05 人工红冲（候选事件选择）
+
+const reverseVisible = ref(false)
+const reverseRow = ref<AdminCompensationCase | null>(null)
+const reverseCandidates = ref<OriginalEvent[]>([])
+const reverseOriginal = ref('')
+const reverseReason = ref('')
+const reversing = ref(false)
+
+/** 打开红冲：先向服务端取"该主体在本校账本里真实落过的事件"；无候选直接拒绝。 */
 async function reverse(row: AdminCompensationCase): Promise<void> {
-  const original = await prompt(t('admin.v2.compensation.reverseOriginalPrompt'),
-    t('admin.v2.compensation.actionReverse'))
-  if (!original) return
-  const reason = await prompt(t('admin.v2.compensation.reverseReasonPrompt'),
-    t('admin.v2.compensation.actionReverse'))
-  if (!reason) return
-  const outcome = await list.runAction(() => reverseAdminCompensationCase(row.id, {
-    originalBusinessEventId: original,
-    reversalBusinessEventId: `admin-reversal:${generateIdempotencyKey()}`,
-    reason,
-  }))
-  if (!outcome.ok) {
-    ElMessage.error(describeActionFailure(outcome.cause))
+  if (!isOpen(row)) return
+  try {
+    const response = await listAdminCompensationOriginalEvents(row.id)
+    reverseCandidates.value = response.items ?? []
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
     return
   }
-  ElMessage.success(t('admin.v2.compensation.reverseDone'))
-  await list.reload()
+  if (reverseCandidates.value.length === 0) {
+    ElMessage.warning(t('admin.v2.compensation.noOriginalEvents'))
+    return
+  }
+  reverseRow.value = row
+  reverseOriginal.value = reverseCandidates.value[0].businessEventId
+  reverseReason.value = ''
+  reverseVisible.value = true
+}
+
+async function confirmReverse(): Promise<void> {
+  const row = reverseRow.value
+  if (!row || reversing.value || !reverseOriginal.value) return
+  const reason = reverseReason.value.trim()
+  if (reason.length < 2 || reason.length > 512) {
+    ElMessage.warning(t('admin.v2.compensation.noteRequired'))
+    return
+  }
+  reversing.value = true
+  try {
+    const outcome = await list.runAction(() => reverseAdminCompensationCase(row.id, {
+      originalBusinessEventId: reverseOriginal.value,
+      reversalBusinessEventId: `admin-reversal:${generateIdempotencyKey()}`,
+      reason,
+    }))
+    if (!outcome.ok) {
+      ElMessage.error(describeActionFailure(outcome.cause))
+      return
+    }
+    reverseVisible.value = false
+    ElMessage.success(t('admin.v2.compensation.reverseDone'))
+    await list.reload()
+  } finally {
+    reversing.value = false
+  }
 }
 
 async function retryRefund(row: AdminCompensationCase): Promise<void> {
@@ -227,7 +298,24 @@ function refresh(): void {
   void list.reload()
 }
 
-defineExpose({ list, stateFilter, refresh, resolve, reverse, retryRefund, releaseRefund, isOpen, stateTag, asRow })
+defineExpose({
+  list,
+  stateFilter,
+  refresh,
+  resolve,
+  reverse,
+  confirmReverse,
+  retryRefund,
+  releaseRefund,
+  isOpen,
+  stateTag,
+  asRow,
+  reverseVisible,
+  reverseOriginal,
+  reverseReason,
+  reverseCandidates,
+  reversing,
+})
 
 onMounted(() => {
   void list.reload()
@@ -266,6 +354,12 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   padding-top: 12px;
+}
+.v2-comp__reverse-form {
+  margin-top: 12px;
+}
+.v2-comp__reverse-control {
+  width: 100%;
 }
 .v2-comp__code {
   font-family: var(--el-font-family-mono, 'SFMono-Regular', Consolas, monospace);

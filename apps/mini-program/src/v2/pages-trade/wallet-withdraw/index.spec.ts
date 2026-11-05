@@ -47,7 +47,7 @@ beforeEach(() => {
 describe('v2 提现申请表单', () => {
   it('提现能力未接通：CTA 禁用，submit 不发请求，展示原因', async () => {
     moneyApi.getWithdrawalCapability.mockResolvedValue({
-      enabled: false, reason: 'SELF_WITHDRAWAL_PAYOUT_NOT_CONFIGURED',
+      enabled: false, reason: 'SELF_WITHDRAWAL_DISABLED',
     })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { yuan: string; onSubmit: () => Promise<void>; canSubmit: boolean }
@@ -55,7 +55,7 @@ describe('v2 提现申请表单', () => {
     expect(vm.canSubmit).toBe(false)
     await vm.onSubmit()
     expect(moneyApi.createWithdrawal).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('自助提现出款渠道未接通')
+    expect(wrapper.text()).toContain('自助提现暂不可用')
     wrapper.unmount()
   })
 
@@ -122,7 +122,7 @@ describe('v2 提现申请表单', () => {
     await vm.onSubmit()
     await flushPromises()
     expect(moneyApi.createWithdrawal).toHaveBeenCalledWith({ amountMinor: 1000, currency: 'CNY' }, expect.anything())
-    expect(vm.hint).toContain('出款渠道未接通')
+    expect(vm.hint).toContain('暂不可用')
     expect(vm.hintError).toBe(true)
     wrapper.unmount()
   })

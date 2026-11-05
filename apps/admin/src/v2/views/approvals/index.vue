@@ -281,6 +281,10 @@ function approvalActionText(value: string): string {
       return t('admin.v2.approvals.actionArbitrate')
     case 'ARBITRATION_EXECUTE':
       return t('admin.v2.approvals.actionEnforce')
+    case 'ERRAND_DISPUTE_RESOLVE':
+      return t('admin.v2.approvals.actionErrandDisputeResolve')
+    case 'ERRAND_RIDER_DEFAULT':
+      return t('admin.v2.approvals.actionErrandRiderDefault')
     default:
       return value
   }

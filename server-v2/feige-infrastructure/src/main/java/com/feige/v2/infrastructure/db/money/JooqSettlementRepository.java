@@ -77,11 +77,15 @@ public final class JooqSettlementRepository implements SettlementRepository {
     private static final Field<byte[]> OPERATOR_ID = field(name("settlement_record", "operator_id"), byte[].class);
     private static final Field<String> FAILURE_REASON =
             field(name("settlement_record", "failure_reason"), String.class);
+    private static final Field<String> CHANNEL_REF =
+            field(name("settlement_record", "channel_ref"), String.class);
+    private static final Field<java.time.LocalDateTime> CHANNEL_ACCEPTED_AT =
+            field(name("settlement_record", "channel_accepted_at"), java.time.LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("settlement_record", "version"), Long.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT, BUSINESS_EVENT_ID, KIND, UNIQUE_SUFFIX, AGGREGATE_TYPE,
             AGGREGATE_ID, PAYER_ACCOUNT_ID, PAYEE_ACCOUNT_ID, AMOUNT_MINOR, CURRENCY, STATE, OPERATOR_ID, TRACE_ID,
-            REQUESTED_AT, APPLIED_AT, FAILURE_REASON, VERSION};
+            REQUESTED_AT, APPLIED_AT, FAILURE_REASON, CHANNEL_REF, CHANNEL_ACCEPTED_AT, VERSION};
 
     private final DSLContext dsl;
     private final CursorCodec cursors;
@@ -216,6 +220,8 @@ public final class JooqSettlementRepository implements SettlementRepository {
                     .set(REQUESTED_AT, utc(record.requestedAt()))
                     .set(APPLIED_AT, utc(record.settledAt()))
                     .set(FAILURE_REASON, record.failureReason())
+                    .set(CHANNEL_REF, record.channelRef())
+                    .set(CHANNEL_ACCEPTED_AT, utc(record.channelAcceptedAt()))
                     .set(VERSION, record.version())
                     .execute();
         } catch (RuntimeException ex) {
@@ -237,6 +243,9 @@ public final class JooqSettlementRepository implements SettlementRepository {
                 .set(APPLIED_AT, utc(record.settledAt()))
                 // 失败/驳回原因必须随状态一起落库：合同里的 reviewNote 与后台队列都读这一格。
                 .set(FAILURE_REASON, record.failureReason())
+                // 渠道受理事实（P0-04）：状态与受理证据同一条 UPDATE，避免"状态已变、受理丢失"。
+                .set(CHANNEL_REF, record.channelRef())
+                .set(CHANNEL_ACCEPTED_AT, utc(record.channelAcceptedAt()))
                 .set(VERSION, expectedVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(record.settlementId().uuid())))
                 .and(VERSION.eq(expectedVersion))
@@ -285,6 +294,8 @@ public final class JooqSettlementRepository implements SettlementRepository {
                 requireInstant(row.get(REQUESTED_AT), "requested_at", "结算记录", settlementId),
                 instant(row.get(APPLIED_AT)),
                 row.get(FAILURE_REASON),
+                row.get(CHANNEL_REF),
+                instant(row.get(CHANNEL_ACCEPTED_AT)),
                 requireColumn(row.get(VERSION), "version", "结算记录", settlementId));
     }
 

@@ -563,15 +563,17 @@ describe('v2 钱包页 · 提现入口与账单筛选（2026-10-28）', () => {
     wrapper.unmount()
   })
 
-  it('提现能力未接通：入口禁用，点击不导航并展示原因', async () => {
+  it('提现能力未接通：入口隐藏（不留必 503 的假入口），点击不导航并展示原因', async () => {
     moneyApi.getWithdrawalCapability.mockResolvedValue({
-      enabled: false, reason: 'SELF_WITHDRAWAL_PAYOUT_NOT_CONFIGURED',
+      enabled: false, reason: 'SELF_WITHDRAWAL_DISABLED',
     })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { goWithdraw: () => void }
     vm.goWithdraw()
     expect(taro.navigateTo).not.toHaveBeenCalledWith({ url: '/v2/pages-trade/wallet-withdraw/index' })
-    expect(wrapper.text()).toContain('自助提现出款渠道未接通')
+    expect(wrapper.text()).toContain('自助提现暂不可用')
+    // 只剩"提现记录"一个入口；提现申请入口不渲染（D1 首发关闭）
+    expect(wrapper.findAll('.v2-wallet__action')).toHaveLength(1)
     wrapper.unmount()
   })
 

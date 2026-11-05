@@ -18,6 +18,7 @@ import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.SettlementCommandPort.Outcome;
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.domain.HighRiskAction;
 import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -33,6 +34,7 @@ import com.feige.v2.platform.schedule.ScheduleApplicationService.TermImportComma
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.port.DirectMessageAdminReadPort;
 import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.security.V2Requests;
 import com.feige.v2.web.rest.V2Wire;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -86,7 +88,11 @@ public class V2AdminOrderController {
      * 且动作/目标/金额三格与本请求一致的有效审批单；执行成功后同一事务内把单据消费掉。
      */
     private final ApprovalApplicationService approvals;
+    /** P1-05：订单资金强操作必须过管理员二次因子（与提现放款同一把门禁）。 */
+    private final com.feige.v2.identity.application.AdminMfaService adminMfa;
     private final TimeProvider time;
+
+    private static final String MFA_HEADER = "X-MFA-Code";
 
     public V2AdminOrderController(TradeApplicationService trades, ErrandApplicationService errands,
                                   ScheduleApplicationService schedule,
@@ -94,6 +100,7 @@ public class V2AdminOrderController {
                                   DirectMessageAdminReadPort directMessageAdminRead,
                                   AdminAuditService adminAudit,
                                   AuditTrailPort auditTrail, ApprovalApplicationService approvals,
+                                  com.feige.v2.identity.application.AdminMfaService adminMfa,
                                   TimeProvider time) {
         this.trades = trades;
         this.errands = errands;
@@ -104,6 +111,7 @@ public class V2AdminOrderController {
         this.adminAudit = adminAudit;
         this.auditTrail = java.util.Objects.requireNonNull(auditTrail, "auditTrail");
         this.approvals = java.util.Objects.requireNonNull(approvals, "approvals");
+        this.adminMfa = java.util.Objects.requireNonNull(adminMfa, "adminMfa");
         this.time = java.util.Objects.requireNonNull(time, "time");
     }
 
@@ -129,6 +137,9 @@ public class V2AdminOrderController {
             if (body.action() == null) {
                 throw ErrorCode.VALIDATION_FAILED.of("action 不能为空");
             }
+            // P1-05：订单资金强操作先过 MFA，再走审批单消费（审批 + 二次因子双闸，顺序固定）。
+            adminMfa.requireSecondFactor(operator, V2Requests.context(request),
+                    HighRiskAction.ORDER_FUNDS_ACTION, request.getHeader(MFA_HEADER));
             // 审批单消费与业务动作同一工作单元：动作失败回滚时审批单不会被烧掉，
             // 并发执行只有一笔 CAS 成功（另一笔连同领域写一起回滚）。
             return approvals.execute(operator, requireApproval(body), requirementOf(body),

@@ -157,9 +157,13 @@ public class SettlementApplicationService {
                 SettlementRecord locked = settlements.findByBusinessEventForUpdate(command.businessEventId())
                         .orElseThrow(() -> ErrorCode.SETTLEMENT_NOT_ELIGIBLE
                                 .of("提现 " + command.aggregateId() + " 没有结算记录，拒绝放款"));
-                if (locked.state() != SettlementRecord.State.PENDING) {
+                // 渠道受理后状态已离开 PENDING（P0-04）：放款/对账确认仍消费同一冻结槽位，
+                // 只有真正终态（SETTLED/FAILED/REVERSED）才拒绝。
+                if (locked.state() != SettlementRecord.State.PENDING
+                        && locked.state() != SettlementRecord.State.PAYOUT_ACCEPTED
+                        && locked.state() != SettlementRecord.State.STUCK) {
                     throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("提现 " + command.aggregateId() + " 状态 "
-                            + locked.state() + " 不可放款（只有 PENDING 可以放款）");
+                            + locked.state() + " 不可放款（只有 PENDING/PAYOUT_ACCEPTED/STUCK 可以放款）");
                 }
                 return settleInTx(command, operatorId, customerSlot, false);
             });

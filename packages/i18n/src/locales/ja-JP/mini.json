@@ -5,7 +5,8 @@
       "displayed-as": "公開表示名：{name}",
       "publish-hint": "ランダムなニックネームとアイコン（投稿内で一致）",
       "publish-hint-2": "プラットフォームおよびガバナンス経由では実名を追跡できます",
-      "comment-hint": "ランダムなニックネームとアイコン（投稿内で一致）"
+      "comment-hint": "ランダムなニックネームとアイコン（投稿内で一致）",
+      "party-poll-unavailable": "オフ会・投票は匿名投稿できません（安全と公開のポリシー）"
     },
     "common": {
       "loading": "Loading…",
@@ -614,7 +615,9 @@
       "phonePlaceholder": "Account phone number",
       "realNamePlaceholder": "Full name on the account",
       "newPasswordPlaceholder": "New password (at least 8 characters)",
-      "credentialNewPlaceholder": "Set password (at least 8 characters)"
+      "credentialNewPlaceholder": "Set password (at least 8 characters)",
+      "consentPrefix": "以下を読み、同意しました：",
+      "consentUnchecked": "登録前にすべての規約を読み、同意にチェックしてください"
     },
     "listingPublish": {
       "editingTitle": "Editing an on-sale listing",
@@ -2521,7 +2524,7 @@
         "badAmount": "金額の形式が正しくありません：小数点2桁以内・0より大きい金額",
         "tooSmall": "最小出金額は 1 元です",
         "exceedsBalance": "出金額は利用可能残高を超えられません",
-        "channelNotOpen": "セルフ出金の振込チャネル未接続。管理者に連絡して受取口座を登録してください",
+        "channelNotOpen": "セルフ出金は現在ご利用いただけません（初回リリースでは未提供）。出金が必要な場合は管理者にご連絡ください。",
         "submitFailed": "出金申請に失敗しました。後でもう一度お試しください"
       }
     },
@@ -2626,7 +2629,18 @@
       "inviteeAllDone": "今日のタスクはすべて完了",
       "inviteeTodo": "未達成：{names}",
       "taskJoin": "、",
-      "taskUnclaimed": "報酬受取待ち"
+      "taskUnclaimed": "報酬受取待ち",
+      "boardTitle": "紹介ランキング",
+      "boardWindow": {
+        "WEEK": "直7日間",
+        "MONTH": "直30日間",
+        "ALL": "総合"
+      },
+      "boardCount": "{count} 人",
+      "boardEmpty": "この期間に紹介が成功した人はまだいません。最初のクラスメイトを誘ってみましょう",
+      "boardMyRank": "私の順位：{rank} 位 · 紹介 {count} 人",
+      "boardMyNone": "この期間はまだ紹介が成功していないため、順位はありません",
+      "boardLoadFailed": "ランキングの読み込みに失敗しました"
     },
     "tasks": {
       "title": "今日のタスク",
@@ -2682,66 +2696,66 @@
         "CANCELLED": "取り消し済み"
       }
     },
-  "adminOrders": {
-    "title": "管理者注文",
-    "noAccessTitle": "アクセス権がありません",
-    "noAccessBody": "このページは管理者専用です。現在のアカウントに管理ロールがないため、PC 管理コンソールから対応してください。",
-    "filterState": "状態で絞り込み",
-    "filterAll": "すべての状態",
-    "empty": "注文はありません",
-    "refundedLabel": "返金済み",
-    "dispose": "対応",
-    "action": {
-      "FORCE_REFUND": "強制返金",
-      "FORCE_RELEASE_ESCROW": "入金実行",
-      "FORCE_COMPLETE": "強制完了",
-      "FORCE_CANCEL": "強制キャンセル",
-      "CLOSE": "注文を閉じる"
-    },
-    "form": {
-      "title": "注文対応",
-      "approvalLabel": "承認チケット（必須）",
-      "approvalHint": "強制操作にはレビュー済みの承認チケットが必要です（4アイ原則。サーバー側で欠落すると 409）。下の一覧からこの注文に使えるチケットを選ぶか、チケット ID を貼り付けてください。",
-      "approvalEmpty": "この注文に使える承認チケットがありません：先に PC の承認センターで申請・レビューしてください",
-      "approvalManual": "承認チケット ID を手入力",
-"approvalRequired": "先に承認チケット ID を入力してください（サーバーの強制操作に必須です）",
-      "approvalNoAmount": "金額なし",
-      "approvalAmountMismatch": "承認チケットの金額が送信する金額と一致しません。選び直してください（サーバー側も拒否します）",
-      "reasonLabel": "操作理由（必須、監査に記録）",
-      "reasonPlaceholder": "2〜500 文字：対応根拠と証憑番号",
-      "reasonTooShort": "操作理由は 2 文字以上で入力してください（監査ログに記録されます）",
-      "reasonTooLong": "操作理由は 500 文字以内で入力してください",
-      "amountLabel": "返金額（セント、必須）",
-      "amountHint": "整数セント。注文の返金可能残高を超えないでください",
-      "amountNotInteger": "返金額は整数セントで入力してください",
-      "amountNotPositive": "返金額は 0 より大きい必要があります",
-      "amountExceedsOrder": "返金額は注文金額 {total} を超えられません",
-      "confirm": "実行する",
-      "submitting": "送信中…"
-    },
-    "receipt": {
-      "applied": "受け付けました（{state}）",
-      "noOp": "サーバーは変更不要と判断しました（冪等な再送信または精算済み）",
-      "rejected": "資金側で拒否されました：{detail}"
-    },
-    "state": {
-      "CREATED": "支払い待ち",
-      "RESERVED": "仮確保",
-      "PAID": "支払い済み",
-      "SHIPPED": "発送済み",
-      "COMPLETED": "完了",
-      "CANCELLED": "取消済み",
-      "CLOSED": "終了",
-      "UNPAID": "未支払い",
-      "ACCEPTED": "受注済み",
-      "PICKED_UP": "受取り済み",
-      "DELIVERED_AWAITING_CONFIRMATION": "受取確認待ち",
-      "COMPLETED_MANUAL": "受取コードで完了",
-      "COMPLETED_AUTO": "システム自動完了",
-      "COMPLETED_ADMIN": "管理者が手動で完了",
-      "DISPUTED": "異議対応中",
-      "POST_COMPLETION_DISPUTE": "完了後異議"
+    "adminOrders": {
+      "title": "管理者注文",
+      "noAccessTitle": "アクセス権がありません",
+      "noAccessBody": "このページは管理者専用です。現在のアカウントに管理ロールがないため、PC 管理コンソールから対応してください。",
+      "filterState": "状態で絞り込み",
+      "filterAll": "すべての状態",
+      "empty": "注文はありません",
+      "refundedLabel": "返金済み",
+      "dispose": "対応",
+      "action": {
+        "FORCE_REFUND": "強制返金",
+        "FORCE_RELEASE_ESCROW": "入金実行",
+        "FORCE_COMPLETE": "強制完了",
+        "FORCE_CANCEL": "強制キャンセル",
+        "CLOSE": "注文を閉じる"
+      },
+      "form": {
+        "title": "注文対応",
+        "approvalLabel": "承認チケット（必須）",
+        "approvalHint": "強制操作にはレビュー済みの承認チケットが必要です（4アイ原則。サーバー側で欠落すると 409）。下の一覧からこの注文に使えるチケットを選ぶか、チケット ID を貼り付けてください。",
+        "approvalEmpty": "この注文に使える承認チケットがありません：先に PC の承認センターで申請・レビューしてください",
+        "approvalManual": "承認チケット ID を手入力",
+        "approvalRequired": "先に承認チケット ID を入力してください（サーバーの強制操作に必須です）",
+        "approvalNoAmount": "金額なし",
+        "approvalAmountMismatch": "承認チケットの金額が送信する金額と一致しません。選び直してください（サーバー側も拒否します）",
+        "reasonLabel": "操作理由（必須、監査に記録）",
+        "reasonPlaceholder": "2〜500 文字：対応根拠と証憑番号",
+        "reasonTooShort": "操作理由は 2 文字以上で入力してください（監査ログに記録されます）",
+        "reasonTooLong": "操作理由は 500 文字以内で入力してください",
+        "amountLabel": "返金額（セント、必須）",
+        "amountHint": "整数セント。注文の返金可能残高を超えないでください",
+        "amountNotInteger": "返金額は整数セントで入力してください",
+        "amountNotPositive": "返金額は 0 より大きい必要があります",
+        "amountExceedsOrder": "返金額は注文金額 {total} を超えられません",
+        "confirm": "実行する",
+        "submitting": "送信中…"
+      },
+      "receipt": {
+        "applied": "受け付けました（{state}）",
+        "noOp": "サーバーは変更不要と判断しました（冪等な再送信または精算済み）",
+        "rejected": "資金側で拒否されました：{detail}"
+      },
+      "state": {
+        "CREATED": "支払い待ち",
+        "RESERVED": "仮確保",
+        "PAID": "支払い済み",
+        "SHIPPED": "発送済み",
+        "COMPLETED": "完了",
+        "CANCELLED": "取消済み",
+        "CLOSED": "終了",
+        "UNPAID": "未支払い",
+        "ACCEPTED": "受注済み",
+        "PICKED_UP": "受取り済み",
+        "DELIVERED_AWAITING_CONFIRMATION": "受取確認待ち",
+        "COMPLETED_MANUAL": "受取コードで完了",
+        "COMPLETED_AUTO": "システム自動完了",
+        "COMPLETED_ADMIN": "管理者が手動で完了",
+        "DISPUTED": "異議対応中",
+        "POST_COMPLETION_DISPUTE": "完了後異議"
+      }
     }
-  }
   }
 }

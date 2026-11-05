@@ -45,13 +45,24 @@ public class V2AdminErrandRiskController {
     private final ErrandApplicationService errands;
     private final com.feige.v2.commerce.application.ErrandSlaTaskService slaTasks;
     private final AdminAuditService adminAudit;
+    /** P1-03/04：两个真实出资金的跑腿动作（争议裁决/违约回退）经审批中心校验并消费审批单。 */
+    private final com.feige.v2.platform.operation.ApprovalApplicationService approvals;
 
     public V2AdminErrandRiskController(ErrandApplicationService errands,
                                        com.feige.v2.commerce.application.ErrandSlaTaskService slaTasks,
-                                       AdminAuditService adminAudit) {
+                                       AdminAuditService adminAudit,
+                                       com.feige.v2.platform.operation.ApprovalApplicationService approvals) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.slaTasks = Objects.requireNonNull(slaTasks, "slaTasks");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
+        this.approvals = Objects.requireNonNull(approvals, "approvals");
+    }
+
+    /** 资金类跑腿动作的审批要求：动作码与 SensitiveAction 同源，目标固定为订单表，金额由领域派生（不预填）。 */
+    private static com.feige.v2.platform.operation.ApprovalApplicationService.ApprovalRequirement
+            orderApproval(String action, PublicId orderId) {
+        return new com.feige.v2.platform.operation.ApprovalApplicationService.ApprovalRequirement(
+                action, "errand_order", orderId, null, null);
     }
 
     // ------------------------------------------------------------------ 分层 SLA 救援任务（6.2）
@@ -190,18 +201,21 @@ public class V2AdminErrandRiskController {
         requireIdempotency(request);
         PublicId orderId = requireId(id);
         String approvalRef = requireApprovalRef(body.approvalId());
-        errands.resolveDispute(new ErrandApplicationService.ResolveDispute(admin.tenantId(), orderId,
-                body.upholdUser(), body.resolutionNote(), approvalRef, body.reason(),
-                TraceIdFilter.of(request)), admin);
-        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_DISPUTE_RESOLVE,
-                "errand_order", orderId, body.reason(), approvalRef, null,
-                "kind=AWAITING_CONFIRMATION upholdUser=" + body.upholdUser(),
-                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new AdminActionReceipt(orderId.value(), "ERRAND_DISPUTE_RESOLVE",
-                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
-                entry.id().value(), V2Wire.tenant(admin.tenantId()),
-                body.upholdUser() ? "已支持用户，订单终止并派生全额退款" : "已维持原判，订单继续自动完结",
-                entry.occurredAt());
+        // P1-04：审批单必须真实存在、已复核、动作/目标匹配且未被使用；执行与消费同事务。
+        return approvals.execute(admin, body.approvalId(), orderApproval("ERRAND_DISPUTE_RESOLVE", orderId), () -> {
+            errands.resolveDispute(new ErrandApplicationService.ResolveDispute(admin.tenantId(), orderId,
+                    body.upholdUser(), body.resolutionNote(), approvalRef, body.reason(),
+                    TraceIdFilter.of(request)), admin);
+            var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_DISPUTE_RESOLVE,
+                    "errand_order", orderId, body.reason(), approvalRef, null,
+                    "kind=AWAITING_CONFIRMATION upholdUser=" + body.upholdUser(),
+                    V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+            return new AdminActionReceipt(orderId.value(), "ERRAND_DISPUTE_RESOLVE",
+                    AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
+                    entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                    body.upholdUser() ? "已支持用户，订单终止并派生全额退款" : "已维持原判，订单继续自动完结",
+                    entry.occurredAt());
+        });
     }
 
     /**
@@ -216,17 +230,19 @@ public class V2AdminErrandRiskController {
         requireIdempotency(request);
         PublicId orderId = requireId(id);
         String approvalRef = requireApprovalRef(body.approvalId());
-        errands.resolvePostCompletionDispute(new ErrandApplicationService.ResolveDispute(admin.tenantId(),
-                orderId, body.upholdUser(), body.resolutionNote(), approvalRef, body.reason(),
-                TraceIdFilter.of(request)), admin);
-        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_DISPUTE_RESOLVE,
-                "errand_order", orderId, body.reason(), approvalRef, null,
-                "kind=POST_SALE upholdUser=" + body.upholdUser(),
-                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new AdminActionReceipt(orderId.value(), "ERRAND_DISPUTE_RESOLVE",
-                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
-                entry.id().value(), V2Wire.tenant(admin.tenantId()),
-                body.upholdUser() ? "已支持用户，派生全额退款" : "已维持原判", entry.occurredAt());
+        return approvals.execute(admin, body.approvalId(), orderApproval("ERRAND_DISPUTE_RESOLVE", orderId), () -> {
+            errands.resolvePostCompletionDispute(new ErrandApplicationService.ResolveDispute(admin.tenantId(),
+                    orderId, body.upholdUser(), body.resolutionNote(), approvalRef, body.reason(),
+                    TraceIdFilter.of(request)), admin);
+            var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_DISPUTE_RESOLVE,
+                    "errand_order", orderId, body.reason(), approvalRef, null,
+                    "kind=POST_SALE upholdUser=" + body.upholdUser(),
+                    V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+            return new AdminActionReceipt(orderId.value(), "ERRAND_DISPUTE_RESOLVE",
+                    AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
+                    entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                    body.upholdUser() ? "已支持用户，派生全额退款" : "已维持原判", entry.occurredAt());
+        });
     }
 
     /**
@@ -240,7 +256,8 @@ public class V2AdminErrandRiskController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId orderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
+        // D2：风险标记是非资金动作，不再要求审批引用；权限 + 理由 + 审计即可，approvalId 仅作可选备注。
+        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
         ErrandRiskLevel risk = requireEnumValue("risk", body.risk(), ErrandRiskLevel.class);
         errands.markRisk(new ErrandApplicationService.MarkRisk(admin.tenantId(), orderId, risk, approvalRef,
                 body.reason(), TraceIdFilter.of(request)), admin);
@@ -266,15 +283,17 @@ public class V2AdminErrandRiskController {
         requireIdempotency(request);
         PublicId orderId = requireId(id);
         String approvalRef = requireApprovalRef(body.approvalId());
-        errands.declareRiderDefault(new ErrandApplicationService.DeclareRiderDefault(admin.tenantId(), orderId,
-                approvalRef, body.reason(), TraceIdFilter.of(request)), admin);
-        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_DEFAULT,
-                "errand_order", orderId, body.reason(), approvalRef, null, "action=RIDER_DEFAULT",
-                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new AdminActionReceipt(orderId.value(), "ERRAND_RIDER_DEFAULT",
-                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
-                entry.id().value(), V2Wire.tenant(admin.tenantId()),
-                "骑手违约已判定，退款与扣款命令已投递", entry.occurredAt());
+        return approvals.execute(admin, body.approvalId(), orderApproval("ERRAND_RIDER_DEFAULT", orderId), () -> {
+            errands.declareRiderDefault(new ErrandApplicationService.DeclareRiderDefault(admin.tenantId(), orderId,
+                    approvalRef, body.reason(), TraceIdFilter.of(request)), admin);
+            var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_DEFAULT,
+                    "errand_order", orderId, body.reason(), approvalRef, null, "action=RIDER_DEFAULT",
+                    V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+            return new AdminActionReceipt(orderId.value(), "ERRAND_RIDER_DEFAULT",
+                    AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
+                    entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                    "骑手违约已判定，退款与扣款命令已投递", entry.occurredAt());
+        });
     }
 
     // ------------------------------------------------------------------ 6.2/6.4 契约形状（请求）

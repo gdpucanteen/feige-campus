@@ -176,6 +176,15 @@ public final class InMemoryPorts {
         }
 
         @Override
+        public synchronized List<LedgerEntry> findEntriesBySource(long tenantId, PublicId sourceId) {
+            return allEntries.stream()
+                    .filter(entry -> entry.tenantId() == tenantId && entry.sourceId().equals(sourceId))
+                    .sorted(Comparator.comparing(LedgerEntry::occurredAt)
+                            .thenComparing(LedgerEntry::entryId, PublicId::compare))
+                    .toList();
+        }
+
+        @Override
         public synchronized Map<AccountSlot, LedgerBalance> balancesOf(Collection<AccountSlot> slots) {
             Map<AccountSlot, LedgerBalance> result = new LinkedHashMap<>();
             for (AccountSlot slot : slots) {

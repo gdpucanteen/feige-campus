@@ -128,6 +128,9 @@ public final class Conversation {
      */
     public Conversation acceptRequest(PublicId participantId, Instant now) {
         requireParticipant(participantId);
+        // P1-09：请求态是"接收方是否放行"的决定，发起方不能自己接受自己发出的请求
+        // （否则 3 条上限可被发起方自行解除）。接收方回复即接受走同一路径，方向在此天然成立。
+        requireReceiver(participantId, "接受");
         pendingRequest = false;
         touch(now);
         return this;

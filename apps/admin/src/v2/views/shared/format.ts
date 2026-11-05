@@ -545,10 +545,11 @@ export const ORDER_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
 export const APPROVAL_STATE_DOMAIN: readonly AdminSchemas['AdminApprovalState'][] = [
   'PENDING', 'APPROVED', 'REJECTED', 'EXECUTED', 'EXPIRED',
 ]
-/** 可审批的订单强操作（V129，契约 AdminApprovalAction）：与审计动作目录同词表。 */
+/** 可审批的订单强操作（V129，契约 AdminApprovalAction）：与审计动作目录同词表。
+ * P1-03/D2：跑腿争议裁决与骑手违约回退也是真资金动作，纳入可建单集合。 */
 export const APPROVAL_ACTION_DOMAIN: readonly AdminSchemas['AdminApprovalAction'][] = [
   'FORCE_REFUND', 'ESCROW_RELEASE', 'ORDER_FORCE_COMPLETE', 'ORDER_FORCE_CANCEL', 'ORDER_CLOSE',
-  'ARBITRATION_RULE', 'ARBITRATION_EXECUTE',
+  'ARBITRATION_RULE', 'ARBITRATION_EXECUTE', 'ERRAND_DISPUTE_RESOLVE', 'ERRAND_RIDER_DEFAULT',
 ]
 
 /** 积分奖励目录上下架（V135，契约 AdminRewardState）：在架在前，即下拉显示顺序。 */
@@ -902,13 +903,17 @@ export const COMPENSATION_STATE_DOMAIN: readonly AdminSchemas['CompensationCaseS
 ]
 
 export const WITHDRAWAL_STATE_DOMAIN: readonly AdminSchemas['AdminWithdrawalState'][] = [
-  'PENDING', 'SETTLED', 'FAILED', 'REVERSED',
+  'PENDING', 'PAYOUT_ACCEPTED', 'STUCK', 'SETTLED', 'FAILED', 'REVERSED',
 ]
 
 /** 提现单状态标签键：下拉与状态列共用一张表（键集由 WITHDRAWAL_STATE_DOMAIN 的类型钉住）。
- * FAILED 在管理端队列里的语义就是"驳回"（解冻回可用余额，不出款）；REVERSED 是出款后的红冲。 */
+ * PENDING = 待放款/可驳回；PAYOUT_ACCEPTED = 渠道已受理待对账（冻结保持，P0-04）；
+ * STUCK = 受理后无终态转人工核实（冻结保持）；FAILED 在管理端队列里的语义就是"驳回/确认失败"
+ * （解冻回可用余额，不出款）；REVERSED 是出款后的红冲。 */
 export const WITHDRAWAL_STATE_KEY: Record<AdminSchemas['AdminWithdrawalState'], string> = {
   PENDING: 'admin.v2.domain.withdrawalState.PENDING',
+  PAYOUT_ACCEPTED: 'admin.v2.domain.withdrawalState.PAYOUT_ACCEPTED',
+  STUCK: 'admin.v2.domain.withdrawalState.STUCK',
   SETTLED: 'admin.v2.domain.withdrawalState.SETTLED',
   FAILED: 'admin.v2.domain.withdrawalState.FAILED',
   REVERSED: 'admin.v2.domain.withdrawalState.REVERSED',

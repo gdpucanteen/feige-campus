@@ -25,9 +25,10 @@
       <view v-else-if="walletError" class="v2-wallet__balance-error">{{ walletError }}</view>
       <view v-else class="v2-wallet__balance-empty">{{ t('mini.wallet.notOpened') }}</view>
     </view>
-    <!-- 提现/记录入口：区别于充值 CTA 的次级操作；提现申请当前 fail-closed 503 -->
+    <!-- 提现/记录入口：区别于充值 CTA 的次级操作。D1（首发关闭）：
+         capability=false 时隐藏提现入口，只保留记录查看；文案说明暂不可用，不做出必 503 的假入口。 -->
     <view class="v2-wallet__actions">
-      <view class="v2-wallet__action feige-press" :class="{ 'v2-wallet__action--disabled': withdrawState !== 'enabled' }" @tap="goWithdraw">
+      <view v-if="withdrawState === 'enabled'" class="v2-wallet__action feige-press" @tap="goWithdraw">
         <view class="feige-i feige-i-wallet-gray v2-wallet__action-icon" />
         <text class="v2-wallet__action-label">{{ t('mini.wallet.withdrawCta') }}</text>
       </view>

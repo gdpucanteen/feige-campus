@@ -253,7 +253,7 @@ public final class MoneyDurableJobWorker {
         WalletApplicationService.PayoutReconcileDecision decision =
                 wallets.reconcileAcceptedPayout(job.subjectId(), null);
         return switch (decision.status()) {
-            case RELEASED_ON_TIMEOUT, ALREADY_TERMINAL -> new Finished();
+            case RELEASED_ON_TIMEOUT, MARKED_STUCK, ALREADY_TERMINAL -> new Finished();
             case NOT_DUE_YET -> new Retry("出款受理后仍在对账超时窗内，渠道终态未回",
                     decision.recheckAfter());
         };

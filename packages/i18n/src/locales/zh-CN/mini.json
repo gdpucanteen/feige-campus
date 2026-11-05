@@ -5,7 +5,8 @@
       "displayed-as": "对外展示为：{name}",
       "publish-hint": "随机昵称与头像，本帖内保持一致",
       "publish-hint-2": "平台与治理路径仍可实名追溯",
-      "comment-hint": "随机昵称与头像，本帖内保持一致"
+      "comment-hint": "随机昵称与头像，本帖内保持一致",
+      "party-poll-unavailable": "组局与投票不支持匿名发布（线下安全与公示口径）"
     },
     "common": {
       "loading": "加载中…",
@@ -614,7 +615,9 @@
       "phonePlaceholder": "账号手机号",
       "realNamePlaceholder": "账号登记的全名",
       "newPasswordPlaceholder": "新密码（至少 8 位）",
-      "credentialNewPlaceholder": "设置登录口令（至少 8 位）"
+      "credentialNewPlaceholder": "设置登录口令（至少 8 位）",
+      "consentPrefix": "我已阅读并同意",
+      "consentUnchecked": "请先阅读并勾选同意全部协议，再提交注册"
     },
     "listingPublish": {
       "editingTitle": "正在编辑在售商品",
@@ -2521,7 +2524,7 @@
         "badAmount": "金额格式不对：最多两位小数，且必须大于 0",
         "tooSmall": "单笔提现最低 1 元",
         "exceedsBalance": "提现金额不能超过可用余额",
-        "channelNotOpen": "自助提现出款渠道未接通，请联系管理员在后台登记收款方式",
+        "channelNotOpen": "自助提现暂不可用（首发未开放），如需提现请联系管理员在后台人工处理",
         "submitFailed": "提现申请失败，请稍后重试"
       }
     },
@@ -2626,7 +2629,18 @@
       "inviteeAllDone": "今日任务全部完成",
       "inviteeTodo": "还差：{names}",
       "taskJoin": "、",
-      "taskUnclaimed": "待领奖"
+      "taskUnclaimed": "待领奖",
+      "boardTitle": "邀请排行榜",
+      "boardWindow": {
+        "WEEK": "近7天",
+        "MONTH": "近30天",
+        "ALL": "总榜"
+      },
+      "boardCount": "{count} 人",
+      "boardEmpty": "这个窗口还没有人邀请成功，邀请第一位同学上榜",
+      "boardMyRank": "我的名次：第 {rank} 名 · 邀请 {count} 人",
+      "boardMyNone": "这个窗口你还没有邀请成功，暂无名次",
+      "boardLoadFailed": "排行榜加载失败"
     },
     "tasks": {
       "title": "今日任务",
@@ -2682,66 +2696,66 @@
         "CANCELLED": "已撤销"
       }
     },
-  "adminOrders": {
-    "title": "管理员订单",
-    "noAccessTitle": "无权访问",
-    "noAccessBody": "该页面仅对管理员开放。当前账号没有管理角色，请使用 PC 管理后台处置订单。",
-    "filterState": "状态筛选",
-    "filterAll": "全部状态",
-    "empty": "暂无订单",
-    "refundedLabel": "已退",
-    "dispose": "处置",
-    "action": {
-      "FORCE_REFUND": "强制退款",
-      "FORCE_RELEASE_ESCROW": "放款",
-      "FORCE_COMPLETE": "强制完成",
-      "FORCE_CANCEL": "强制取消",
-      "CLOSE": "关单"
-    },
-    "form": {
-      "title": "订单处置",
-      "approvalLabel": "审批单（必填）",
-      "approvalHint": "强操作必须携带已复核的审批单（四眼原则，服务端缺位即 409）。下面是本单可用的审批单，也可手工粘贴审批单 ID。",
-      "approvalEmpty": "本单暂无可用审批单：请先在 PC 审批中心申请并复核",
-      "approvalManual": "手工填写审批单 ID",
-"approvalRequired": "请先填写审批单 ID（服务端强操作必填）",
-      "approvalNoAmount": "无金额",
-      "approvalAmountMismatch": "审批单金额与本次提交金额不一致，请重新选择（服务端执行时也会拒绝）",
-      "reasonLabel": "操作理由（必填，进审计）",
-      "reasonPlaceholder": "2~500 字：处置依据与凭证编号",
-      "reasonTooShort": "操作理由至少 2 个字符（进审计日志）",
-      "reasonTooLong": "操作理由不能超过 500 字符",
-      "amountLabel": "退款金额（分，必填）",
-      "amountHint": "整数分，不得超过订单可退余额",
-      "amountNotInteger": "退款金额必须是整数分",
-      "amountNotPositive": "退款金额必须大于 0",
-      "amountExceedsOrder": "退款金额不得超过订单金额 {total}",
-      "confirm": "确认执行",
-      "submitting": "提交中…"
-    },
-    "receipt": {
-      "applied": "已执行（{state}）",
-      "noOp": "服务端判定无需变更（同键重放或已结算）",
-      "rejected": "资金侧拒绝：{detail}"
-    },
-    "state": {
-      "CREATED": "待支付",
-      "RESERVED": "已占单",
-      "PAID": "已支付",
-      "SHIPPED": "已发货",
-      "COMPLETED": "已完成",
-      "CANCELLED": "已取消",
-      "CLOSED": "已关闭",
-      "UNPAID": "未支付",
-      "ACCEPTED": "已接单",
-      "PICKED_UP": "已取货",
-      "DELIVERED_AWAITING_CONFIRMATION": "待确认收货",
-      "COMPLETED_MANUAL": "骑手收货码完成",
-      "COMPLETED_AUTO": "系统自动完结",
-      "COMPLETED_ADMIN": "管理员人工完结",
-      "DISPUTED": "异议处理中",
-      "POST_COMPLETION_DISPUTE": "售后处理中"
+    "adminOrders": {
+      "title": "管理员订单",
+      "noAccessTitle": "无权访问",
+      "noAccessBody": "该页面仅对管理员开放。当前账号没有管理角色，请使用 PC 管理后台处置订单。",
+      "filterState": "状态筛选",
+      "filterAll": "全部状态",
+      "empty": "暂无订单",
+      "refundedLabel": "已退",
+      "dispose": "处置",
+      "action": {
+        "FORCE_REFUND": "强制退款",
+        "FORCE_RELEASE_ESCROW": "放款",
+        "FORCE_COMPLETE": "强制完成",
+        "FORCE_CANCEL": "强制取消",
+        "CLOSE": "关单"
+      },
+      "form": {
+        "title": "订单处置",
+        "approvalLabel": "审批单（必填）",
+        "approvalHint": "强操作必须携带已复核的审批单（四眼原则，服务端缺位即 409）。下面是本单可用的审批单，也可手工粘贴审批单 ID。",
+        "approvalEmpty": "本单暂无可用审批单：请先在 PC 审批中心申请并复核",
+        "approvalManual": "手工填写审批单 ID",
+        "approvalRequired": "请先填写审批单 ID（服务端强操作必填）",
+        "approvalNoAmount": "无金额",
+        "approvalAmountMismatch": "审批单金额与本次提交金额不一致，请重新选择（服务端执行时也会拒绝）",
+        "reasonLabel": "操作理由（必填，进审计）",
+        "reasonPlaceholder": "2~500 字：处置依据与凭证编号",
+        "reasonTooShort": "操作理由至少 2 个字符（进审计日志）",
+        "reasonTooLong": "操作理由不能超过 500 字符",
+        "amountLabel": "退款金额（分，必填）",
+        "amountHint": "整数分，不得超过订单可退余额",
+        "amountNotInteger": "退款金额必须是整数分",
+        "amountNotPositive": "退款金额必须大于 0",
+        "amountExceedsOrder": "退款金额不得超过订单金额 {total}",
+        "confirm": "确认执行",
+        "submitting": "提交中…"
+      },
+      "receipt": {
+        "applied": "已执行（{state}）",
+        "noOp": "服务端判定无需变更（同键重放或已结算）",
+        "rejected": "资金侧拒绝：{detail}"
+      },
+      "state": {
+        "CREATED": "待支付",
+        "RESERVED": "已占单",
+        "PAID": "已支付",
+        "SHIPPED": "已发货",
+        "COMPLETED": "已完成",
+        "CANCELLED": "已取消",
+        "CLOSED": "已关闭",
+        "UNPAID": "未支付",
+        "ACCEPTED": "已接单",
+        "PICKED_UP": "已取货",
+        "DELIVERED_AWAITING_CONFIRMATION": "待确认收货",
+        "COMPLETED_MANUAL": "骑手收货码完成",
+        "COMPLETED_AUTO": "系统自动完结",
+        "COMPLETED_ADMIN": "管理员人工完结",
+        "DISPUTED": "异议处理中",
+        "POST_COMPLETION_DISPUTE": "售后处理中"
+      }
     }
-  }
   }
 }

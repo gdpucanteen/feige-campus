@@ -120,8 +120,10 @@ public final class AdminPermissionCatalog {
             new Option("roles.assign", "给账号分配角色")));
 
     public static final Group GROUP_MINIAPP = new Group("miniapp", "小程序运营", List.of(
-            new Option("miniapp.editor", "页面装修编辑器"),
-            new Option("miniapp.pages", "页面发布"),
+            new Option("miniapp.editor", "页面装修编辑器与发布"),
+            // P1-06：miniapp.pages 只代表"可读页面列表"（拦截器 GET /admin/pages 的 alt key），
+            // 发布/详情/修订均需 miniapp.editor；不再作为"页面发布岗"独立授权。
+            new Option("miniapp.pages", "页面列表只读（发布需页面装修编辑器权限）"),
             new Option("miniapp.announcements", "公告管理"),
             new Option("miniapp.activities", "活动管理"),
             new Option("miniapp.courses", "课程管理"),

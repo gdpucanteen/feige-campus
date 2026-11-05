@@ -130,10 +130,12 @@ public class V2AdminApprovalController {
     public record ApprovalSummaryView(long pendingCount) {
     }
 
-    /** 可审批的订单动作码：与 {@code AdminAuditService.SensitiveAction} 中 requiresApproval=true 的订单族逐字对齐。 */
+    /** 可审批的订单动作码：与 {@code AdminAuditService.SensitiveAction} 中 requiresApproval=true 的动作逐字对齐。 */
     public enum ApprovalAction {
         FORCE_REFUND, ESCROW_RELEASE, ORDER_FORCE_COMPLETE, ORDER_FORCE_CANCEL, ORDER_CLOSE,
-        ARBITRATION_RULE, ARBITRATION_EXECUTE;
+        ARBITRATION_RULE, ARBITRATION_EXECUTE,
+        // P1-03/D2：两个真实出资金的跑腿动作也必须能建单（目标同为 errand_order）。
+        ERRAND_DISPUTE_RESOLVE, ERRAND_RIDER_DEFAULT;
 
         public String actionCode() {
             return name();
