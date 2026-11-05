@@ -423,18 +423,35 @@ public abstract class V2EndToEndFixture {
         }
     }
 
-    /** 注册（契约形状：phone/nickname/credential/homeSchoolId）；不承诺登录态。 */
+    /** 注册（契约形状：phone/nickname/credential/homeSchoolId + V-20 consents）；不承诺登录态。 */
     protected JsonNode register(String phone, long schoolId) {
         seedSchool(schoolId, "肥哥示范大学" + schoolId);
+        seedPublishedAgreements();
         Response response = post("/api/v2/auth/register", null, newKey("reg"), body()
                 .put("phone", phone)
                 .put("nickname", "E2E 学生")
                 .put("credential", PASSWORD)
-                .put("homeSchoolId", String.valueOf(schoolId)));
+                .put("homeSchoolId", String.valueOf(schoolId))
+                .set("consents", tools.jackson.databind.node.JsonNodeFactory.instance.arrayNode()
+                        .add(body().put("docKey", "USER_AGREEMENT").put("version", E2E_AGREEMENT_VERSION))
+                        .add(body().put("docKey", "PRIVACY_POLICY").put("version", E2E_AGREEMENT_VERSION))));
         if (response.status() != 201) {
             throw new IllegalStateException("注册失败 " + phone + ": " + response.status() + " " + response.body());
         }
         return response.body();
+    }
+
+    /** E2E 台架的协议发布版本：种子三份协议是 DRAFT，注册同意校验需要 PUBLISHED 行。 */
+    static final String E2E_AGREEMENT_VERSION = "v1.0";
+
+    /**
+     * 把注册必同意的两份协议发布到 {@link #E2E_AGREEMENT_VERSION}（幂等）：V109 种子是 DRAFT，
+     * V-20 起注册校验「提交版本 = 当前 PUBLISHED 版本」，不发布则一切注册链路的 E2E 都 400。
+     */
+    protected void seedPublishedAgreements() {
+        jdbc.update("UPDATE agreement_document SET status='PUBLISHED', version=?, updated_at=UTC_TIMESTAMP(6) "
+                + "WHERE doc_key IN ('USER_AGREEMENT','PRIVACY_POLICY') AND (status<>'PUBLISHED' OR version<>?)",
+                E2E_AGREEMENT_VERSION, E2E_AGREEMENT_VERSION);
     }
 
     /** 登录并拿到会话；设备两件套是契约必填项（同设备才能刷新）。 */

@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import com.feige.v2.identity.application.IdentityApplicationService;
+import com.feige.v2.identity.fakes.ConsentFakes;
 import com.feige.v2.identity.port.WechatBindingRepository;
 import com.feige.v2.identity.port.WechatGateway;
 import com.feige.v2.kernel.error.V2Exception;
@@ -129,7 +130,8 @@ class WechatSessionLoginTest {
 
         var first = harness.services.identity().wechatSession(
                 new IdentityApplicationService.WechatSessionCommand(
-                        "code-reg", "phone-code-1", "device-wechat-03", "fp-wechat-03"),
+                        "code-reg", "phone-code-1", "device-wechat-03", "fp-wechat-03",
+                        ConsentFakes.registrationConsents()),
                 harness.trace("wechat"));
         assertThat(first.state()).isEqualTo("REGISTER");
         PublicId accountId = first.login().accountId();
@@ -256,7 +258,8 @@ class WechatSessionLoginTest {
 
         var session = harness.services.identity().wechatSession(
                 new IdentityApplicationService.WechatSessionCommand(
-                        "code-new-plus86", "phone-code-new-plus86", "device-wechat-10", "fp-wechat-10"),
+                        "code-new-plus86", "phone-code-new-plus86", "device-wechat-10", "fp-wechat-10",
+                        ConsentFakes.registrationConsents()),
                 harness.trace("wechat"));
 
         assertThat(session.state()).isEqualTo("REGISTER");
@@ -265,5 +268,22 @@ class WechatSessionLoginTest {
         assertThatThrownBy(() -> harness.register("13800002222", 1L))
                 .isInstanceOf(V2Exception.class)
                 .hasMessageContaining("登录名已被占用");
+    }
+
+    @Test
+    @DisplayName("新客缺同意清单（V-20）：如实 400，不建号不绑定（微信链路与账密注册同一同意门槛）")
+    void newUserWithoutConsentsIsRejected() {
+        IdentityHarness harness = IdentityHarness.create();
+        harness.seedSchool(1L);
+        FakeBindings bindings = new FakeBindings();
+        harness.services.identity().setWechatLoginChannel(new FakeGateway(), bindings, 1L);
+
+        assertThatThrownBy(() -> harness.services.identity().wechatSession(
+                new IdentityApplicationService.WechatSessionCommand(
+                        "code-no-consent", "phone-code-no-consent", "device-wechat-12", "fp-wechat-12"),
+                harness.trace("wechat")))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("缺少协议同意信息");
+        assertThat(bindings.findByOpenid("openid-code-no-consent")).isEmpty();
     }
 }

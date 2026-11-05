@@ -5369,6 +5369,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/agreements/consents-required": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 注册流程必须同意的协议清单及其当前 PUBLISHED 版本（V-20；免登录）
+         * @description 匿名可调：注册页进入注册态时拉取，渲染协议勾选区（name + url 跳转正文页）并缓存
+         *     version，注册时随 consents 原样提交。只列 USER_AGREEMENT 与 PRIVACY_POLICY 两条；
+         *     某条未发布（DRAFT/OFFLINE）时该条目缺席——此时注册链路服务端也会按版本不符拒绝，
+         *     客户端如实在页面呈现空态即可，不伪造版本。有界清单（键集服务端封死，一次拉全、不翻页）。
+         */
+        get: operations["listConsentsRequired"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/account/consents": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的协议同意记录（V-20）
+         * @description 当前账号的全部同意事实（user_consent 按 account_id 取，不随当前租户收窄——同意是账号级
+         *     事实，注销与合规举证都以账号为单位）。按同意时间倒序；同一 docKey 多版本各行其是，
+         *     最后一行即当前生效同意。有界清单（键集与版本数都封死，一次拉全、不翻页）。
+         */
+        get: operations["listMyConsents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/consents": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 记录一条协议同意（版本升级后的再同意；登录态）
+         * @description 协议版本升级后，客户端弹出"协议已更新"时调用。docKey 必须属于可同意键集
+         *     （USER_AGREEMENT / PRIVACY_POLICY / RIDER_AGREEMENT），version 必须等于该协议当前
+         *     PUBLISHED 版本，否则 400（明细到条目）。幂等靠唯一键 uk_user_consent
+         *     (account_id, doc_key, doc_version)：重复提交同一版本不报错，200 回读已落的那一行
+         *     （首次同意时刻原样保留，不刷新）。同意事实落当前租户名下。
+         */
+        post: operations["recordConsent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/announcements": {
         parameters: {
             query?: never;
@@ -10080,6 +10158,32 @@ export interface components {
             /** @description 登录口令，服务端 BCrypt */
             credential: string;
             homeSchoolId: components["schemas"]["TenantId"];
+            /** @description 注册即同意的协议清单（V-20 同意闭环，PIPL 13/14 条）。服务端逐条校验 docKey 存在且 version=当前 PUBLISHED 版本；不符 400——旧客户端与新后端不兼容属发布协调项（当前无真实用户）。 服务端另要求清单必须覆盖 USER_AGREEMENT 与 PRIVACY_POLICY 两条（400 明细到条目）。 版本取值来自 GET /api/v2/agreements/consents-required，客户端不得自造。 */
+            consents: components["schemas"]["ConsentInput"][];
+        };
+        /** @description 一次协议同意（V-20）：docKey + 本次同意的协议版本号，版本必须等于服务端当前 PUBLISHED 版本。 */
+        ConsentInput: {
+            /** @description 协议键（注册必含 USER_AGREEMENT / PRIVACY_POLICY） */
+            docKey: string;
+            /** @description 同意的协议版本号（与 /agreements/consents-required 下发的一致） */
+            version: string;
+        };
+        /** @description 一条用户同意记录（user_consent 行，只增不改）：同一 docKey+version 只记首次同意，撞唯一键的再次提交幂等返回原行。 */
+        ConsentRecord: {
+            docKey: string;
+            version: string;
+            /** @description 首次同意时刻（举证用） */
+            consentedAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /** @description 注册流程必须展示并征得同意的协议及其当前 PUBLISHED 版本；客户端据此渲染勾选区并随注册提交。协议未发布（DRAFT/OFFLINE）时该条目不出现。 */
+        ConsentRequiredDocument: {
+            docKey: string;
+            /** @description 当前 PUBLISHED 版本号 */
+            version: string;
+            /** @description 协议展示名（agreement_document.title） */
+            name: string;
+            /** @description 协议正文页路径（小程序 /v2/pages/agreement/index?docKey=...；H5 由路由壳解析同一参数） */
+            url: string;
         };
         /** @description 微信无感登陆请求：jsCode 来自 wx.login（单次有效）；phoneCode 来自微信手机号授权按钮，仅新客注册时随重发请求携带。 */
         AuthWechatSessionRequest: {
@@ -26240,6 +26344,83 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    listConsentsRequired: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 必须同意的协议及当前 PUBLISHED 版本 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentRequiredDocument"][];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listMyConsents: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 同意记录（倒序） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentRecord"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    recordConsent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentInput"];
+            };
+        };
+        responses: {
+            /** @description 已落的同意记录（重复提交回读原行） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentRecord"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     listAnnouncements: {

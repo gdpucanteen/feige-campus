@@ -12,6 +12,7 @@ import com.feige.v2.identity.domain.LoginLockPolicy;
 import com.feige.v2.identity.domain.LoginLockPolicySource;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.ConsentRepository;
 import com.feige.v2.identity.port.CredentialRepository;
 import com.feige.v2.identity.port.DeviceSessionRepository;
 import com.feige.v2.identity.port.IdempotentRequestLog;
@@ -19,6 +20,7 @@ import com.feige.v2.identity.port.LoginAuditPort;
 import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
+import com.feige.v2.identity.port.PublishedAgreementQueryPort;
 import com.feige.v2.identity.port.SchoolRepository;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.identity.port.TokenIssuer;
@@ -72,6 +74,11 @@ final class IdentityServiceSupport {
     /** 门面注入的同一个工作单元实例；服务只在写阶段经 {@link #inTransaction} 借它开一层边界。 */
     final UnitOfWork unitOfWork;
 
+    /** 协议「当前已发布版本」查询端口（V-20）：注册/再同意校验 version 与 agreement_document 对齐。 */
+    final PublishedAgreementQueryPort publishedAgreements;
+    /** 用户同意事实仓储（V-20）：注册三步写同事务内落 consent。 */
+    final ConsentRepository consents;
+
     /** 微信通道（装配根后置注入）：gateway/bindings 缺一即渠道不可用，fail-closed 503。 */
     volatile WechatGateway wechatGateway;
     volatile WechatBindingRepository wechatBindings;
@@ -112,7 +119,9 @@ final class IdentityServiceSupport {
                            DomainEventFactory ids,
                            IdentityPolicy policy,
                            TimeProvider time,
-                           UnitOfWork unitOfWork) {
+                           UnitOfWork unitOfWork,
+                           PublishedAgreementQueryPort publishedAgreements,
+                           ConsentRepository consents) {
         this.accounts = Objects.requireNonNull(accounts, "accounts");
         this.credentials = Objects.requireNonNull(credentials, "credentials");
         this.memberships = Objects.requireNonNull(memberships, "memberships");
@@ -130,6 +139,10 @@ final class IdentityServiceSupport {
         this.policy = Objects.requireNonNull(policy, "policy");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        // V-20 同意闭环：两个端口都是注册硬依赖——缺装配在组装期就炸（fail-fast），
+        // 不允许"没接 consent 仓储就静默跳过同意校验"。
+        this.publishedAgreements = Objects.requireNonNull(publishedAgreements, "publishedAgreements");
+        this.consents = Objects.requireNonNull(consents, "consents");
     }
 
     // ------------------------------------------------------------------ 后置注入（门面转发）

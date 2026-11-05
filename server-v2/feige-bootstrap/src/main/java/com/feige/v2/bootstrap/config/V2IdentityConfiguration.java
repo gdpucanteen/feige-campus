@@ -306,10 +306,41 @@ public class V2IdentityConfiguration {
                                                    AuditTrailPort audit,
                                                    IdempotentRequestLog idempotency,
                                                    DomainEventPublisher events,
-                                                   TimeProvider time) {
+                                                   TimeProvider time,
+                                                   com.feige.v2.identity.port.PublishedAgreementQueryPort publishedAgreements,
+                                                   com.feige.v2.identity.port.ConsentRepository consents) {
         return new IdentityConfiguration.PortBundle(accounts, credentials, deviceSessions, studentVerifications,
                 schools, accessPolicies, memberships, passwordHasher, passwordVerifier, tokenIssuer, tokenVerifier,
-                hmacIndexer, evidence, otp, audit, idempotency, events, time);
+                hmacIndexer, evidence, otp, audit, idempotency, events, time, publishedAgreements, consents);
+    }
+
+    /**
+     * 协议「当前已发布版本」只读适配器（V-20 同意闭环）：identity 侧端口的跨上下文实现
+     * （读 platform 的 agreement_document，只回 PUBLISHED；先例 JooqAuthorQueryAdapter）。
+     */
+    @Bean
+    com.feige.v2.identity.port.PublishedAgreementQueryPort publishedAgreementQueryPort(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqPublishedAgreementAdapter(dsl);
+    }
+
+    /** 用户同意事实仓储（V-20，user_consent）：注册三步写同事务内落 consent，幂等靠 uk_user_consent。 */
+    @Bean
+    com.feige.v2.identity.port.ConsentRepository consentRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqConsentRepository(dsl);
+    }
+
+    /**
+     * 用户协议同意用例（V-20）：登录态再同意（POST /consents）与我的同意记录（GET /account/consents）。
+     * 注册链路的同意校验/落库不经过本服务开边界（见 ConsentApplicationService 类注释）。
+     */
+    @Bean
+    com.feige.v2.identity.application.ConsentApplicationService consentApplicationService(
+            com.feige.v2.identity.port.ConsentRepository consents,
+            com.feige.v2.identity.port.PublishedAgreementQueryPort publishedAgreements,
+            UnitOfWork unitOfWork,
+            TimeProvider time) {
+        return new com.feige.v2.identity.application.ConsentApplicationService(consents, publishedAgreements,
+                unitOfWork, time);
     }
 
     @Bean

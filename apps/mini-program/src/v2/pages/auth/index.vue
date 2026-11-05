@@ -223,6 +223,24 @@
             <text class="v2-auth__campus-retry feige-press" @tap="reloadCampuses">{{ t('mini.tpl.retry-loading-campuses') }}</text>
           </template>
         </template>
+        <!-- V-20 同意闭环：版本由 GET /agreements/consents-required 下发（客户端不得自造），
+             勾选是「已阅读同意」的确认 UI，提交时按服务端下发的版本原样随 consents 上行。 -->
+        <view v-if="mode === 'register'" class="v2-auth__consents">
+          <text v-if="consentsState === 'loading'" class="v2-auth__campus-hint">{{ t('mini.tpl.loading-campus-list') }}</text>
+          <template v-else>
+            <view
+              v-for="doc in consentsRequired"
+              :key="doc.docKey"
+              class="v2-auth__consent-row"
+            >
+              <view class="v2-auth__consent-check feige-press" @tap="toggleConsent(doc.docKey)">
+                <text class="v2-auth__consent-box" :class="{ 'v2-auth__consent-box--on': agreedDocs[doc.docKey] }">{{ agreedDocs[doc.docKey] ? '✓' : '' }}</text>
+                <text class="v2-auth__consent-label">{{ t('mini.auth.consentPrefix') }}</text>
+              </view>
+              <text class="v2-auth__consent-link feige-press" @tap="openAgreement(doc.url)">{{ doc.name }}</text>
+            </view>
+          </template>
+        </view>
         <button
           v-if="mode === 'register'"
           class="v2-auth__primary feige-press"
@@ -342,13 +360,14 @@ import {
   myVerification,
   passwordResetChallenge,
   passwordResetConfirm,
+  listConsentsRequired,
   register,
   reissueVerificationEvidenceUploadUrl,
   submitVerification,
   uploadVerificationEvidenceBytes,
   type PasswordResetChallenge,
 } from '../../services/api/identity'
-import type { CurrentUser, StudentVerification } from '../../services/api/identity'
+import type { CurrentUser, StudentVerification, ConsentRequiredDocument } from '../../services/api/identity'
 import { guessMimeType, putBytesToUploadUrl, readFileBytes } from '../../services/api/media'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { applyRestrictionFromServer, restrictionFromProfile } from '../shared/account-restriction'
@@ -475,7 +494,7 @@ function switchMode(next: 'login' | 'register' | 'recover'): void {
   recoverNewPassword.value = ''
   void loadCaptcha()
   if (next === 'recover') void loadRecoverCaptcha()
-  if (next === 'register') void loadCampuses()
+  if (next === 'register') { void loadCampuses(); void loadConsentsRequired() }
 }
 
 async function loadRecoverCaptcha(): Promise<void> {
@@ -685,8 +704,42 @@ const canRegister = computed(() =>
   && regForm.value.credential.length >= 8
   && schoolIdReady.value)
 
+// ── V-20 同意闭环：进注册态懒拉 consents-required（与校区列表同批）；勾选本地确认，
+//    提交按服务端下发版本原样组装 consents——未全部勾选本地拦截（合规不静默）。
+const consentsRequired = ref<ConsentRequiredDocument[]>([])
+const consentsState = ref<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
+const agreedDocs = ref<Record<string, boolean>>({})
+
+async function loadConsentsRequired(): Promise<void> {
+  consentsState.value = 'loading'
+  try {
+    consentsRequired.value = await listConsentsRequired()
+    consentsState.value = 'ready'
+  } catch {
+    consentsState.value = 'unavailable'
+  }
+}
+
+function toggleConsent(docKey: string): void {
+  agreedDocs.value = { ...agreedDocs.value, [docKey]: !agreedDocs.value[docKey] }
+}
+
+function openAgreement(url: string): void {
+  void Taro.navigateTo({ url }).catch(() => undefined)
+}
+
+function consentsAllAgreed(): boolean {
+  return consentsRequired.value.length > 0
+    && consentsRequired.value.every((doc) => agreedDocs.value[doc.docKey] === true)
+}
+
 async function handleRegister(): Promise<void> {
   if (!canRegister.value || registering.value) return
+  if (!consentsAllAgreed()) {
+    registerOk.value = false
+    registerFeedback.value = t('mini.auth.consentUnchecked')
+    return
+  }
   // 契约事实：AuthRegisterRequest.homeSchoolId 是 TenantId（string）。手填路径按原始十进制
   // 字符串直传——过 Number() 会让 >2^53 的 ID 在 JS 侧静默失真（服务端注释同口径）；
   // 列表路径的 tenantId 与手填路径同为 TenantId 线格式，两条路都原样直传，不做数字往返。
@@ -707,6 +760,8 @@ async function handleRegister(): Promise<void> {
       nickname: regForm.value.nickname.trim(),
       credential: regForm.value.credential,
       homeSchoolId: chosenSchoolId,
+      // V-20：按服务端下发的版本原样提交（客户端不得自造版本）
+      consents: consentsRequired.value.map((doc) => ({ docKey: doc.docKey, version: doc.version })),
     }, { skipRetry: true })
     registerOk.value = true
     registerFeedback.value = t('mini.tpl.signed-up-please-sign-in')
@@ -1298,5 +1353,18 @@ onMounted(() => {
   &__campus-hint { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
   &__campus-unavailable { color: var(--feige-danger); }
   &__campus-retry { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+
+  // V-20 同意闭环
+  &__consents { display: flex; flex-direction: column; gap: 12rpx; padding: 8rpx 0; }
+  &__consent-row { display: flex; align-items: flex-start; gap: 12rpx; }
+  &__consent-check { display: flex; align-items: center; gap: 10rpx; }
+  &__consent-box {
+    width: 34rpx; height: 34rpx; border-radius: 8rpx; border: 2rpx solid var(--feige-text-tertiary);
+    display: flex; align-items: center; justify-content: center;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: #fff;
+  }
+  &__consent-box--on { background: var(--feige-primary); border-color: var(--feige-primary); }
+  &__consent-label { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__consent-link { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); text-decoration: underline; }
 }
 </style>

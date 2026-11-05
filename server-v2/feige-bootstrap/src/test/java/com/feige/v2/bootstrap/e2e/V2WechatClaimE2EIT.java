@@ -138,6 +138,7 @@ class V2WechatClaimE2EIT extends V2EndToEndFixture {
         // 无感建号落的是 feige.v2.identity.wechat.default-school-id（未配时=1），
         // 而台架的常规学校是 7301/7302：这一行同时钉住"默认校必须真实存在，否则新客 404"。
         seedSchool(1L, "微信无感建号默认校");
+        seedPublishedAgreements();
         AUTHORIZED_PHONE.set(newPhone());
         long accountsBefore = accounts();
 
@@ -147,13 +148,35 @@ class V2WechatClaimE2EIT extends V2EndToEndFixture {
         assertThat(accounts()).as("新客必须真的建出账号").isEqualTo(accountsBefore + 1);
     }
 
+    @Test
+    @DisplayName("新客建号缺 consents（V-20）：如实 400，账号不落行（微信链路与账密注册同一同意门槛）")
+    void brandNewPhoneWithoutConsentsIsRejected() {
+        seedSchool(1L, "微信无感建号默认校");
+        seedPublishedAgreements();
+        AUTHORIZED_PHONE.set(newPhone());
+        long accountsBefore = accounts();
+
+        Response session = post("/api/v2/auth/wechat/session", null, newKey("wx"), body()
+                .put("jsCode", "js-no-consent")
+                .put("phoneCode", "phone-code-4")
+                .put("deviceId", "device-wx-05")
+                .put("deviceFingerprint", "fp-device-wx-05"));
+        assertThat(session.status()).as("缺同意清单必须 400：%s", session.body()).isEqualTo(400);
+        assertThat(session.body().path("code").asText()).isEqualTo("VALIDATION_FAILED");
+        assertThat(accounts()).as("同意缺失不得建号").isEqualTo(accountsBefore);
+    }
+
     private Response wechatSession(String jsCode, String phoneCode, String deviceId) {
         ObjectNode payload = body()
                 .put("jsCode", jsCode)
                 .put("deviceId", deviceId)
                 .put("deviceFingerprint", "fp-" + deviceId);
         if (phoneCode != null) {
+            // phoneCode 只出现在新客建号链路（REGISTER）：V-20 起同请求必须携带同意清单。
             payload.put("phoneCode", phoneCode);
+            payload.set("consents", tools.jackson.databind.node.JsonNodeFactory.instance.arrayNode()
+                    .add(body().put("docKey", "USER_AGREEMENT").put("version", E2E_AGREEMENT_VERSION))
+                    .add(body().put("docKey", "PRIVACY_POLICY").put("version", E2E_AGREEMENT_VERSION)));
         }
         return post("/api/v2/auth/wechat/session", null, newKey("wx"), payload);
     }

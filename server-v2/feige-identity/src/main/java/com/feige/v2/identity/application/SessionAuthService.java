@@ -107,13 +107,27 @@ final class SessionAuthService {
                     wechatIssueFor(claimed.tenantId(), claimed.accountId(), cmd, ctx.traceId()), "LOGIN");
         }
         var created = registerCall.apply(new RegisterCommand(phone, randomSecret(),
-                "微信用户_" + openid.substring(openid.length() - 4), support.wechatDefaultSchoolId), ctx);
+                "微信用户_" + openid.substring(openid.length() - 4), support.wechatDefaultSchoolId,
+                requireRegistrationConsents(cmd)), ctx);
         support.wechatBindings.insert(created.homeSchoolId(), created.accountId(), openid);
         support.audit.record(new AuditTrailPort.AuditFact(created.accountId(), ActorRole.STUDENT,
                 created.homeSchoolId(), "identity.wechat.bind", "wechat_binding", openid,
                 "微信无感注册并绑定 openid", support.time.now(), ctx.traceId(), AuditTrailPort.Outcome.ALLOWED));
         return new WechatSessionResult(wechatIssueFor(created.homeSchoolId(), created.accountId(),
                 cmd, ctx.traceId()), "REGISTER");
+    }
+
+    /**
+     * 微信新客注册分支的同意门槛（V-20）：与账密注册同一张清单要求，逐条校验在
+     * {@code RegistrationService#registerInTx} 里做；这里只挡"完全没带"——老客直登
+     * 不经过本方法，不受影响。
+     */
+    private static List<ConsentInput> requireRegistrationConsents(WechatSessionCommand cmd) {
+        if (cmd.consents() == null || cmd.consents().isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of(
+                    "缺少协议同意信息：新用户注册必须同意用户服务协议与隐私政策（consents）");
+        }
+        return cmd.consents();
     }
 
     /**

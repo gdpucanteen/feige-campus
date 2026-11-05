@@ -37,6 +37,7 @@ const { taro, identity, mediaApi, campusApi, growthApi } = vi.hoisted(() => ({
     getCaptcha: vi.fn(),
     passwordResetChallenge: vi.fn(),
     passwordResetConfirm: vi.fn(),
+    listConsentsRequired: vi.fn(),
   },
   mediaApi: {
     readFileBytes: vi.fn(),
@@ -265,6 +266,11 @@ describe('v2 登录/学生认证页', () => {
 
   it('注册成功 → 反馈引导登录、回登录模式并预填手机号，不签发令牌', async () => {
     identity.register.mockResolvedValue({ accountId: 'acc-1', nickname: '新同学', tenantId: '1' })
+    // V-20 同意闭环：服务端下发版本清单，两份都勾选后注册 payload 必须原样携带 consents
+    identity.listConsentsRequired.mockResolvedValue([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+    ])
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       mode: string
@@ -276,6 +282,7 @@ describe('v2 登录/学生认证页', () => {
       identifier: string
       switchMode: (m: 'login' | 'register' | 'recover') => void
       selectCampus: (tenantId: string) => void
+      toggleConsent: (docKey: string) => void
       handleRegister: () => Promise<void>
     }
     vm.switchMode('register')
@@ -283,10 +290,16 @@ describe('v2 登录/学生认证页', () => {
     vm.regForm = { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join('') }
     vm.selectCampus('1')
     expect(vm.selectedSchoolId).toBe('1')
+    vm.toggleConsent('USER_AGREEMENT')
+    vm.toggleConsent('PRIVACY_POLICY')
     await vm.handleRegister()
     await flushPromises()
     expect(identity.register).toHaveBeenCalledWith(
-      { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '1' },
+      { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '1',
+        consents: [
+          { docKey: 'USER_AGREEMENT', version: 'v3.0' },
+          { docKey: 'PRIVACY_POLICY', version: 'v2.1' },
+        ] },
       expect.anything(),
     )
     expect(vm.registerOk).toBe(true)
@@ -295,6 +308,40 @@ describe('v2 登录/学生认证页', () => {
     expect(vm.identifier).toBe('13800002003')
     // 成功后选校一并清空
     expect(vm.selectedSchoolId).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('V-20 未勾选全部协议 → 本地拦截不发请求，提示阅读同意', async () => {
+    identity.listConsentsRequired.mockResolvedValue([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+    ])
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mode: string
+      regForm: { phone: string; nickname: string; credential: string }
+      switchMode: (m: 'login' | 'register' | 'recover') => void
+      selectCampus: (tenantId: string) => void
+      toggleConsent: (docKey: string) => void
+      handleRegister: () => Promise<void>
+      registerFeedback: string
+      registerOk: boolean
+    }
+    vm.switchMode('register')
+    await flushPromises()
+    vm.regForm = { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join('') }
+    vm.selectCampus('1')
+    // 一条都没勾
+    await vm.handleRegister()
+    await flushPromises()
+    expect(identity.register).not.toHaveBeenCalled()
+    expect(vm.registerOk).toBe(false)
+    expect(vm.registerFeedback).toContain('同意')
+    // 只勾一条仍拦
+    vm.toggleConsent('USER_AGREEMENT')
+    await vm.handleRegister()
+    await flushPromises()
+    expect(identity.register).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -309,12 +356,19 @@ describe('v2 登录/学生认证页', () => {
       identifier: string
       switchMode: (m: 'login' | 'register' | 'recover') => void
       selectCampus: (tenantId: string) => void
+      toggleConsent: (docKey: string) => void
       handleRegister: () => Promise<void>
     }
+    identity.listConsentsRequired.mockResolvedValue([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+    ])
     vm.switchMode('register')
     await flushPromises()
     vm.regForm = { phone: '13800002001', nickname: '重复', credential: ['Feige', 'Demo'].join('') }
     vm.selectCampus('1')
+    vm.toggleConsent('USER_AGREEMENT')
+    vm.toggleConsent('PRIVACY_POLICY')
     await vm.handleRegister()
     await flushPromises()
     expect(vm.registerOk).toBe(false)
@@ -700,6 +754,7 @@ describe('v2 注册选校：公开校区列表 + 就近建议', () => {
     canRegister: boolean
     switchMode: (m: 'login' | 'register' | 'recover') => void
     selectCampus: (tenantId: string) => void
+    toggleConsent: (docKey: string) => void
     handleNearestCampus: () => Promise<void>
     handleRegister: () => Promise<void>
   }
@@ -716,6 +771,10 @@ describe('v2 注册选校：公开校区列表 + 就近建议', () => {
   it('列表不可用手填回退：homeSchoolId 按原始十进制字符串直传，>2^53 不失真', async () => {
     campusApi.listPublicCampuses.mockResolvedValue({ items: [] })
     identity.register.mockResolvedValue({ accountId: 'acc-big', status: 'ACTIVE' })
+    identity.listConsentsRequired.mockResolvedValue([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+    ])
     const { wrapper, vm } = await mountRegisterPage()
     const v = vm as unknown as RegisterVm & {
       campusesState: string
@@ -731,6 +790,8 @@ describe('v2 注册选校：公开校区列表 + 就近建议', () => {
     // 超过 Number安全整数的学校 ID：必须原样字符串下发，不走 Number() 往返
     const bigId = '9007199254740993'
     v.manualSchoolId = bigId
+    v.toggleConsent('USER_AGREEMENT')
+    v.toggleConsent('PRIVACY_POLICY')
     await v.handleRegister()
     await flushPromises()
     const payload = identity.register.mock.calls[0][0] as { homeSchoolId: string }
@@ -739,6 +800,10 @@ describe('v2 注册选校：公开校区列表 + 就近建议', () => {
   })
 
   it('进入注册态即拉公开校区列表：chip 渲染校名，单选后选中态上屏并喂给 homeSchoolId', async () => {
+    identity.listConsentsRequired.mockResolvedValue([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+    ])
     const { wrapper, vm } = await mountRegisterPage()
     expect(campusApi.listPublicCampuses).toHaveBeenCalledTimes(1)
     expect(vm.campusesState).toBe('ready')
@@ -757,11 +822,17 @@ describe('v2 注册选校：公开校区列表 + 就近建议', () => {
     expect(chips[0].classes()).toContain('v2-auth__campus-chip--active')
     expect(chips[1].classes()).not.toContain('v2-auth__campus-chip--active')
     identity.register.mockResolvedValue({ accountId: 'acc-2', nickname: '新同学', tenantId: '2' })
+    vm.toggleConsent('USER_AGREEMENT')
+    vm.toggleConsent('PRIVACY_POLICY')
     await vm.handleRegister()
     await flushPromises()
     // 契约事实：homeSchoolId 是 TenantId（string），数字选中值按十进制字符串下发
     expect(identity.register).toHaveBeenCalledWith(
-      { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '2' },
+      { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '2',
+        consents: [
+          { docKey: 'USER_AGREEMENT', version: 'v3.0' },
+          { docKey: 'PRIVACY_POLICY', version: 'v2.1' },
+        ] },
       expect.anything(),
     )
     wrapper.unmount()
@@ -817,6 +888,10 @@ describe('v2 注册选校：公开校区列表 + 就近建议', () => {
 
   it('校区列表拉取失败 → 「列表不可用」回退手填编号，注册仍可提交', async () => {
     campusApi.listPublicCampuses.mockRejectedValue(new Error('网络中断'))
+    identity.listConsentsRequired.mockResolvedValue([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+    ])
     const { wrapper, vm } = await mountRegisterPage()
     expect(vm.campusesState).toBe('unavailable')
     expect(wrapper.text()).toContain('列表不可用')
@@ -824,10 +899,16 @@ describe('v2 注册选校：公开校区列表 + 就近建议', () => {
     vm.manualSchoolId = '7'
     expect(vm.canRegister).toBe(true)
     identity.register.mockResolvedValue({ accountId: 'acc-3', nickname: '新同学', tenantId: '7' })
+    vm.toggleConsent('USER_AGREEMENT')
+    vm.toggleConsent('PRIVACY_POLICY')
     await vm.handleRegister()
     await flushPromises()
     expect(identity.register).toHaveBeenCalledWith(
-      { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '7' },
+      { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '7',
+        consents: [
+          { docKey: 'USER_AGREEMENT', version: 'v3.0' },
+          { docKey: 'PRIVACY_POLICY', version: 'v2.1' },
+        ] },
       expect.anything(),
     )
     wrapper.unmount()

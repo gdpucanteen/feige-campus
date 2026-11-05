@@ -12,6 +12,7 @@ import com.feige.v2.identity.application.RequestContext;
 import com.feige.v2.identity.config.IdentityConfiguration;
 import com.feige.v2.identity.domain.Credential;
 import com.feige.v2.identity.domain.School;
+import com.feige.v2.identity.fakes.ConsentFakes;
 import com.feige.v2.identity.fakes.InMemoryRepositories;
 import com.feige.v2.identity.fakes.RecordingPorts;
 import com.feige.v2.identity.fakes.StubSecurityPorts;
@@ -127,6 +128,7 @@ class RegistrationAtomicityTest {
         final InMemoryRepositories.IdempotencyLog idempotency = new InMemoryRepositories.IdempotencyLog();
         final RecordingPorts.Audits audit = new RecordingPorts.Audits();
         final RecordingUnitOfWork unitOfWork = new RecordingUnitOfWork();
+        final ConsentFakes.InMemoryConsents consents = new ConsentFakes.InMemoryConsents();
         final IdentityConfiguration.IdentityServices services;
 
         Stack(CredentialRepository credentialsOverride) {
@@ -145,7 +147,8 @@ class RegistrationAtomicityTest {
                             hasher, verifier, tokenIssuer, tokenVerifier,
                             new StubSecurityPorts.HmacIndexers(), new RecordingPorts.Evidences(),
                             new StubSecurityPorts.Otps(), audit, idempotency,
-                            new RecordingPorts.Events(), clock),
+                            new RecordingPorts.Events(), clock,
+                            new ConsentFakes.StubPublishedAgreements(), consents),
                     LoginStateRepository.inMemory(), unitOfWork);
         }
 
@@ -166,7 +169,7 @@ class RegistrationAtomicityTest {
                         + ",membership=" + stack.memberships.size()));
 
         IdentityApplicationService.RegistrationResult result = stack.services.identity().register(
-                new RegisterCommand("atomic", PASSWORD, "原子注册", SCHOOL_A),
+                new RegisterCommand("atomic", PASSWORD, "原子注册", SCHOOL_A, ConsentFakes.registrationConsents()),
                 RequestContext.of("trace-register"));
 
         assertThat(stack.unitOfWork.begun).as("整个注册只开一个工作单元").isEqualTo(1);
@@ -189,7 +192,7 @@ class RegistrationAtomicityTest {
         stack.seedSchool();
 
         assertRejected(ErrorCode.CONFLICT, () -> stack.services.identity().register(
-                new RegisterCommand("dupe", PASSWORD, "重复注册", SCHOOL_A),
+                new RegisterCommand("dupe", PASSWORD, "重复注册", SCHOOL_A, ConsentFakes.registrationConsents()),
                 RequestContext.of("trace-dupe")));
 
         assertThat(stack.unitOfWork.begun).isEqualTo(1);
@@ -211,10 +214,10 @@ class RegistrationAtomicityTest {
         stack.seedSchool();
 
         var winner = stack.services.identity().register(
-                new RegisterCommand("raced", PASSWORD, "竞态胜出方", SCHOOL_A),
+                new RegisterCommand("raced", PASSWORD, "竞态胜出方", SCHOOL_A, ConsentFakes.registrationConsents()),
                 RequestContext.of("trace-race-1"));
         assertRejected(ErrorCode.CONFLICT, () -> stack.services.identity().register(
-                new RegisterCommand("raced", PASSWORD, "竞态落败方", SCHOOL_A),
+                new RegisterCommand("raced", PASSWORD, "竞态落败方", SCHOOL_A, ConsentFakes.registrationConsents()),
                 RequestContext.of("trace-race-2")));
 
         assertThat(stack.accounts.size()).as("恰好一个账号存在").isEqualTo(1);

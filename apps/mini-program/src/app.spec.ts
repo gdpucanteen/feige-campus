@@ -12,7 +12,7 @@ function navDefaultsOf(file: string, marker: string): Array<{ key: string; path:
   return [...block.matchAll(/key:\s*'([^']+)'[\s\S]*?path:\s*'([^']+)'/g)].map((m) => ({ key: m[1]!, path: m[2]! }))
 }
 
-const { mockApp, mockTaro, mockApiClient } = vi.hoisted(() => ({
+const { mockApp, mockTaro, mockApiClient, realtimeMock } = vi.hoisted(() => ({
   mockApp: {
     use: vi.fn(),
     component: null as unknown,
@@ -31,7 +31,16 @@ const { mockApp, mockTaro, mockApiClient } = vi.hoisted(() => ({
     onClientUpgrade: vi.fn(),
     onWriteFrozen: vi.fn(),
     // R-15 第三刀：app 入口订阅 token 生命周期（登录/刷新/登出 → session store）
-    onTokensLifecycle: vi.fn(() => () => undefined),
+    onTokensLifecycle: vi.fn((_event: string) => () => undefined),
+    // session store 的 syncFromStorage 只经这一个口子读令牌；下面真的触发 tokens 回调，
+    // 少了这个导出会在模块解析后第一次调用时炸。
+    currentAccessToken: vi.fn(() => ''),
+  },
+  // #59：app 入口现在持有通知实时通道；替身用来断言"登录即连 / 登出即停"。
+  realtimeMock: {
+    startRealtimeNotifications: vi.fn(),
+    stopRealtimeNotifications: vi.fn(),
+    onRealtimeNotification: vi.fn(() => vi.fn()),
   },
 }))
 
@@ -40,7 +49,12 @@ vi.mock('vue', async (importOriginal) => {
   return { ...actual, createApp: (component: unknown) => { mockApp.component = component; return mockApp } }
 })
 vi.mock('@tarojs/taro', () => ({ default: mockTaro }))
-vi.mock('./v2/services/api/client', () => ({ apiClient: mockApiClient, onTokensLifecycle: mockApiClient.onTokensLifecycle }))
+vi.mock('./v2/services/api/client', () => ({
+  apiClient: mockApiClient,
+  onTokensLifecycle: mockApiClient.onTokensLifecycle,
+  currentAccessToken: mockApiClient.currentAccessToken,
+}))
+vi.mock('./v2/services/realtime-notify', () => realtimeMock)
 
 describe('app entry', () => {
   beforeEach(() => { vi.clearAllMocks(); vi.resetModules() })
@@ -72,6 +86,19 @@ describe('app entry', () => {
     const unauthorizedHandler = mockApiClient.onUnauthorized.mock.calls[0]?.[0] as () => void
     unauthorizedHandler()
     expect(mockTaro.reLaunch).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+
+    // #59：通知实时通道由应用层持有 —— 冷启动就试连（storage 里可能已有令牌），
+    // 之后登录/刷新即连、登出/会话死亡即停。通道本身在未登录时不连也不排重连，
+    // 所以这里"试连"不是"必定拨号"。
+    expect(realtimeMock.startRealtimeNotifications).toHaveBeenCalled()
+    const tokensHandler = mockApiClient.onTokensLifecycle.mock.calls[0]?.[0] as unknown as (event: string) => void
+    realtimeMock.startRealtimeNotifications.mockClear()
+    realtimeMock.stopRealtimeNotifications.mockClear()
+    tokensHandler('saved')
+    expect(realtimeMock.startRealtimeNotifications).toHaveBeenCalledTimes(1)
+    expect(realtimeMock.stopRealtimeNotifications).not.toHaveBeenCalled()
+    tokensHandler('cleared')
+    expect(realtimeMock.stopRealtimeNotifications).toHaveBeenCalledTimes(1)
   })
 
   // P3-1：iOS Safari 地址栏伸缩会改变可视高度，`100vh` 是**最大**视口高度 ⇒ 底部被截。

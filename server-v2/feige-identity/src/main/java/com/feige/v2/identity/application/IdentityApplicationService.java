@@ -17,6 +17,7 @@ import com.feige.v2.identity.domain.RevocationReason;
 import com.feige.v2.identity.domain.School;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.ConsentRepository;
 import com.feige.v2.identity.port.CredentialRepository;
 import com.feige.v2.identity.port.DeviceSessionRepository;
 import com.feige.v2.identity.port.IdempotentRequestLog;
@@ -24,6 +25,7 @@ import com.feige.v2.identity.port.LoginAuditPort;
 import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
+import com.feige.v2.identity.port.PublishedAgreementQueryPort;
 import com.feige.v2.identity.port.SchoolRepository;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.identity.port.TokenIssuer;
@@ -92,7 +94,9 @@ public class IdentityApplicationService {
                                       AdminMfaService adminMfa,
                                       DomainEventFactory ids,
                                       IdentityPolicy policy,
-                                      TimeProvider time) {
+                                      TimeProvider time,
+                                      PublishedAgreementQueryPort publishedAgreements,
+                                      ConsentRepository consents) {
         // 校验顺序与原构造器逐项一致（异常信息不变），再由支持类持有依赖。
         Objects.requireNonNull(accounts, "accounts");
         Objects.requireNonNull(credentials, "credentials");
@@ -111,9 +115,13 @@ public class IdentityApplicationService {
         Objects.requireNonNull(ids, "ids");
         Objects.requireNonNull(policy, "policy");
         Objects.requireNonNull(time, "time");
+        // V-20 同意闭环（PIPL 13/14）：注册必须同事务落同意事实——两个端口是注册硬依赖，
+        // 未装配在组装期即抛 NPE fail-fast，绝不出现"同意校验被静默跳过"。
+        Objects.requireNonNull(publishedAgreements, "publishedAgreements");
+        Objects.requireNonNull(consents, "consents");
         this.support = new IdentityServiceSupport(accounts, credentials, memberships, schools, sessions,
                 loginStates, hasher, verifier, tokens, tokenIssuer, audit, idempotency, adminMfa, ids, policy, time,
-                this.unitOfWork);
+                this.unitOfWork, publishedAgreements, consents);
         this.registration = new RegistrationService(support);
         this.sessionAuth = new SessionAuthService(support, this::register);
         this.adminOps = new AdminIdentityOpsService(support);
@@ -303,14 +311,26 @@ public class IdentityApplicationService {
 
     // ------------------------------------------------------------------ records（公开模型，位置迁移不改字段）
 
+    /**
+     * 微信无感登陆命令。{@code consents} 仅 REGISTER 分支（新客建号）必填——老客直登不需要；
+     * 新客缺同意清单由 {@code SessionAuthService} 显式 400（与账密注册同一同意门槛，绝不
+     * 在微信链路静默建无同意记录的账号）。
+     */
     public record WechatSessionCommand(String jsCode, String phoneCode, String deviceId,
-                                       String deviceFingerprint) {
+                                       String deviceFingerprint, List<ConsentInput> consents) {
 
         public WechatSessionCommand {
             DomainGuard.requireText(jsCode, ErrorCode.VALIDATION_FAILED, "jsCode");
             DomainGuard.requireText(deviceId, ErrorCode.VALIDATION_FAILED, "deviceId");
             DomainGuard.requireText(deviceFingerprint, ErrorCode.VALIDATION_FAILED, "deviceFingerprint");
             phoneCode = phoneCode == null || phoneCode.isBlank() ? null : phoneCode;
+            consents = consents == null ? null : List.copyOf(consents);
+        }
+
+        /** 兼容旧调用（老客直登/存量测试）：无同意清单；新客注册分支会显式拒绝。 */
+        public WechatSessionCommand(String jsCode, String phoneCode, String deviceId,
+                                    String deviceFingerprint) {
+            this(jsCode, phoneCode, deviceId, deviceFingerprint, null);
         }
     }
 
@@ -380,13 +400,35 @@ public class IdentityApplicationService {
                                 Instant registeredAt, Instant lastActiveAt, boolean mutedNow) {
     }
 
-    public record RegisterCommand(String identifier, String password, String displayName, long homeSchoolId) {
+    /**
+     * 注册命令（V-20 起 {@code consents} 必填）：同意清单由 {@code RegistrationService} 在注册
+     * 事务内按 {@link ConsentRules} 逐条校验（docKey 词表 + 版本=当前 PUBLISHED 版本 + 必须覆盖
+     * USER_AGREEMENT 与 PRIVACY_POLICY），不符 400 明细到条目并回滚整个注册。
+     */
+    public record RegisterCommand(String identifier, String password, String displayName, long homeSchoolId,
+                                  List<ConsentInput> consents) {
+
+        public RegisterCommand {
+            Objects.requireNonNull(consents, "consents");
+            consents = List.copyOf(consents);
+        }
+
+        /** 兼容旧调用（无同意清单）：仅存量测试/内部装配用；生产注册必须携带 consents。 */
+        public RegisterCommand(String identifier, String password, String displayName, long homeSchoolId) {
+            this(identifier, password, displayName, homeSchoolId, List.of());
+        }
 
         /** 幂等指纹：排除口令本身，保留可区分请求体的字段；精确比较，不做哈希（碰撞会误返回首次结果）。 */
         public String fingerprint() {
+            String consentFingerprint = consents.stream()
+                    .map(consent -> consent.docKey() + "@" + consent.version())
+                    .sorted()
+                    .reduce((left, right) -> left + "," + right)
+                    .orElse("");
             return "identifier=" + Credential.normalize(identifier)
                     + ";displayName=" + (displayName == null ? "" : displayName.trim())
-                    + ";homeSchoolId=" + homeSchoolId;
+                    + ";homeSchoolId=" + homeSchoolId
+                    + ";consents=" + consentFingerprint;
         }
     }
 

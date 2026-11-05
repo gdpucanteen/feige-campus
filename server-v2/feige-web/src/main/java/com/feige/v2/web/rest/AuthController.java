@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.application.ConsentInput;
 import com.feige.v2.identity.application.IdentityApplicationService;
 import com.feige.v2.identity.application.IdentityApplicationService.ChangePasswordCommand;
 import com.feige.v2.identity.application.IdentityApplicationService.DeviceSessionView;
@@ -28,6 +29,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.web.security.V2Principal;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -97,15 +99,25 @@ public class AuthController {
      *
      * <p>注册不签发令牌（契约 201 是 {@code AuthRegistrationResult}）；
      * {@code homeSchoolId} 走 TenantId 线格式（十进制字符串），因为 BIGINT 过 2^53 会在 JS 侧静默失真。
+     * {@code consents} 必填（V-20 同意闭环）：逐条校验在 identity 侧 {@code registerInTx} 内完成，
+     * 版本必须等于当前 PUBLISHED 版本（400 明细到条目）——版本取值来自
+     * GET /api/v2/agreements/consents-required。
      */
     public record RegisterRequest(@NotBlank @Size(max = 32) String phone,
                                   @NotBlank @Size(max = 32) String nickname,
                                   @NotBlank @Size(min = 8, max = 64) String credential,
-                                  @NotBlank @Size(max = 20) String homeSchoolId) {
+                                  @NotBlank @Size(max = 20) String homeSchoolId,
+                                  @NotNull @Size(max = 5) @Valid List<ConsentItem> consents) {
 
         RegisterCommand toCommand() {
-            return new RegisterCommand(phone, credential, nickname, tenantIdOf(homeSchoolId));
+            return new RegisterCommand(phone, credential, nickname, tenantIdOf(homeSchoolId),
+                    consents.stream().map(item -> new ConsentInput(item.docKey(), item.version())).toList());
         }
+    }
+
+    /** 契约 {@code ConsentInput}（注册与微信会话两条注册链路共用同一形状）。 */
+    public record ConsentItem(@NotBlank @Size(max = 64) String docKey,
+                              @NotBlank @Size(max = 32) String version) {
     }
 
     /**
@@ -283,16 +295,23 @@ public class AuthController {
         return WechatSessionView.of(outcome);
     }
 
-    /** 契约 {@code AuthWechatSessionRequest}：phoneCode 仅新客注册时随重发请求携带。 */
+    /**
+     * 契约 {@code AuthWechatSessionRequest}：phoneCode 仅新客注册时随重发请求携带；
+     * {@code consents} 同样仅 REGISTER 分支必填（V-20：老客直登不需要，新客缺清单 400——
+     * 微信链路与账密注册同一同意门槛，绝不静默建无同意记录的账号）。
+     */
     public record WechatSessionRequest(
             @NotBlank @Size(max = 512) String jsCode,
             @Size(max = 512) String phoneCode,
             @NotBlank @Size(max = 128) String deviceId,
-            @NotBlank @Size(max = 128) String deviceFingerprint) {
+            @NotBlank @Size(max = 128) String deviceFingerprint,
+            @Size(max = 5) @Valid List<ConsentItem> consents) {
 
         IdentityApplicationService.WechatSessionCommand toCommand() {
             return new IdentityApplicationService.WechatSessionCommand(
-                    jsCode, phoneCode, deviceId, deviceFingerprint);
+                    jsCode, phoneCode, deviceId, deviceFingerprint,
+                    consents == null ? null
+                            : consents.stream().map(item -> new ConsentInput(item.docKey(), item.version())).toList());
         }
     }
 

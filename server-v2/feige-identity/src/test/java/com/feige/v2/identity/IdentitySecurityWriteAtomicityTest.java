@@ -89,7 +89,7 @@ class IdentitySecurityWriteAtomicityTest {
                     bundle.schools(), bundle.accessPolicies(), bundle.memberships(), bundle.passwordHasher(),
                     bundle.passwordVerifier(), bundle.tokenIssuer(), decoratedVerifier, bundle.hmacIndexer(),
                     bundle.evidence(), bundle.otp(), decoratedAudit, bundle.idempotency(), bundle.events(),
-                    bundle.time());
+                    bundle.time(), bundle.publishedAgreements(), bundle.consents());
         });
         // 参与回滚的内存状态：账号、凭据、会话、审计行、access 黑名单。
         unitOfWork.participate(harness.accountStore)

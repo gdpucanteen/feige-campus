@@ -10,6 +10,7 @@ import type { components } from '@api-schema'
 type Schemas = components['schemas']
 export type AuthTokens = Schemas['AuthTokens']
 export type AuthRegistrationResult = Schemas['AuthRegistrationResult']
+export type ConsentRequiredDocument = Schemas['ConsentRequiredDocument']
 export type CurrentUser = Schemas['CurrentUser']
 export type StudentVerification = Schemas['StudentVerification']
 /** 重签后的一次性认证材料上传位（URL 短时效，过期后可再次重签）。 */
@@ -40,6 +41,7 @@ export const IDENTITY_PATHS = {
   wechatSession: '/api/v2/auth/wechat/session',
   me: '/api/v2/auth/me',
   captcha: '/api/v2/auth/captcha',
+  consentsRequired: '/api/v2/agreements/consents-required',
   securityQuestions: '/api/v2/auth/security-questions',
   // 照契约纯字面量登记（check-contract-sync 的 A 侧只解析字面量与表项）；
   // password-reset 是资源名，不是凭据字段（与 admin 侧同形字面量同口径）。
@@ -83,6 +85,11 @@ export async function wechatSession(jsCode: string, phoneCode?: string,
 }
 
 /** 注册只建立账号，不签发令牌（契约 201 = AuthRegistrationResult）；调用方随后必须再 login 一次。 */
+/** 注册流程必须同意的协议清单（V-20，匿名可调）：版本从这里取，客户端不得自造。 */
+export function listConsentsRequired(options?: RequestOptions): Promise<ConsentRequiredDocument[]> {
+  return apiClient.get<ConsentRequiredDocument[]>(IDENTITY_PATHS.consentsRequired, undefined, { anonymous: true, ...options })
+}
+
 export function register(input: Schemas['AuthRegisterRequest'], options?: RequestOptions): Promise<AuthRegistrationResult> {
   return apiClient.post<AuthRegistrationResult>(IDENTITY_PATHS.register, input, { anonymous: true, ...options })
 }

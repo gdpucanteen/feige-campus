@@ -292,6 +292,11 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-10-28 小程序码生成（海报/分享；未配置微信凭据 503 fail-closed）
   '/api/v2/mini-program/wxacode': ['get'],
   '/api/v2/media': ['post'],
+  // V-20 同意闭环：注册页拉取必同意协议及当前 PUBLISHED 版本（免登录，有界清单）
+  '/api/v2/agreements/consents-required': ['get'],
+  // V-20 同意闭环：我的同意记录（举证）/ 版本升级后再同意（幂等靠 uk_user_consent）
+  '/api/v2/account/consents': ['get'],
+  '/api/v2/consents': ['post'],
   // 我的积分/签到（信用分已随 V115 下线，改为好评率 GET /users/{id}/rating）
   '/api/v2/me/points': ['get'],
   '/api/v2/me/points/log': ['get'],
@@ -302,6 +307,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/invites/redeem': ['post'],
   // V137 被邀请人任务进度：推广者只读视图（invite 页进度区块消费）
   '/api/v2/invites/me/invitees': ['get'],
+  // V140 邀请排行榜：本校成绩榜（invite 页榜单区块消费，只读）
   '/api/v2/invites/leaderboard': ['get'],
   // V134 每日任务：今日进度 / 领取奖励
   '/api/v2/tasks/today': ['get'],
@@ -602,6 +608,9 @@ const UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS = {
   redeemInviteCode: 'Lifetime one redemption per invitee enforced by uk_invite_invitee; replay of the same code returns the first result, a different code conflicts with 409; no request key consumed.',
   // V134 每日任务领取：uk_task_claim(account, task, claim_date) 兜底一天一次，重放返回首次奖励值。
   claimGrowthTaskReward: 'One claim per account+task+campus day enforced by uk_task_claim; replay returns the first reward without awarding again; no request key consumed.',
+  // V-20 同意闭环：再同意由 uk_user_consent(account_id, doc_key, doc_version) 裁决——
+  // 重复提交同一版本 200 回读已落的那一行（首次同意时刻不刷新），端点不消费请求键。
+  recordConsent: 'Re-consent dedup is enforced by uk_user_consent (account, docKey, docVersion): replaying the same version returns the existing row with its original consentedAt; no request key consumed.',
 } as const
 /**
  * 切换窗口的两条只读判据（封闭豁免清单，下面三处都做了**双向**断言，不许悄悄扩表或留过期豁免）。
@@ -621,6 +630,9 @@ const CUTOVER_PROBE_OPERATIONS = ['healthReady', 'healthMigrations']
  *  响应只有校区 ID/名称/坐标，没有任何账号或业务数据；服务端缺省公开集见 V2GatewayProperties。 */
 const PUBLIC_OPERATIONS = ['getPublishedAgreement', 'authRegister', 'authLogin', 'authWechatSession', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback',
     'listPublicCampuses', 'submitAccountAppeal',
+    // V-20 同意闭环：注册页在拿到令牌前就要渲染协议勾选区并缓存版本（与 getPublishedAgreement 同因），
+    // 响应只有协议键/版本/名称/正文页路径，没有任何账号或业务数据。
+    'listConsentsRequired',
     // V137 平台客服联系方式：帮助页「微信客服」入口的引导性读口，匿名可达
     // （响应只有二维码媒体 UUID 与公告两项，没有任何账号或业务数据）。
     'getContactSupport',
@@ -693,7 +705,8 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   'components/schemas/NavConfigPayload',
   // 2026-10-31 M2-2 订阅模板配置：kind 词表由通知渠道配置封死（maxItems 32），一次拉全、不翻页。
   'components/schemas/NotificationSubscribeConfigResponse',
-  // P0-05：单张工单差异主体的红冲候选事件（个位数，裁决表单选项集，不翻页）。
+  // 2026-11-03 P0-05：红冲候选 = 单张工单差异主体在账本里落过的业务事件，以个位数计，
+  // 是裁决表单的选项集而非数据列表；服务端 maxItems 50 兜底，一次拉全、不翻页。
   'components/schemas/AdminCompensationOriginalEventListResponse',
   // V109 底部导航客户端下发体：同上——配置下发（含短时效图标 URL 换发口径），槽位硬上限 5。
   'components/schemas/NavConfigClient',
@@ -1010,10 +1023,11 @@ describe('V2 路由表', () => {
     // 2026-10-31 V135 积分商城 +9（C 端目录/我的兑换/兑换三口 + 管理端目录读写、兑换列表、核销、撤销）：441 → 450。
     // 2026-11-01 V137 平台客服联系方式 +3（admin GET/PUT contact-config + client GET contact-support）：450 → 453。
     // 2026-11-01 V137 被邀请人任务进度 +1（GET /invites/me/invitees，推广者只读视图）：453 → 454。
-    // 2026-11-02 V140 邀请排行榜 +1（GET /invites/leaderboard）：454 → 455。
-    // 2026-11-03 P0-04 出款受理收敛 +2（payout-succeeded / payout-failed）：455 → 457。
-    // 2026-11-03 P0-05 红冲候选事件 +1（compensation-cases/{id}/original-events）：457 → 458。
-    expect(TABLE_OPERATIONS.length).toBe(458)
+    // 2026-11-02 V140 邀请排行榜 +1（GET /invites/leaderboard，本校成绩榜）：454 → 455。
+    // 2026-11-03 P0-04 出款受理收敛 +2（POST payout-succeeded / payout-failed）：455 → 457。
+    // 2026-11-03 P0-05 红冲候选事件 +1（GET compensation-cases/{id}/original-events）：457 → 458。
+    // V-20 同意闭环 +3（GET agreements/consents-required 免登录、GET account/consents、POST consents）：458 → 461。
+    expect(TABLE_OPERATIONS.length).toBe(461)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1188,8 +1202,9 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-31 V133 邀请码兑换 +1（InviteRedeemRequest）：162 → 163。
     // 2026-10-31 V135 积分商城管理端 +4（建目录/改目录/核销/撤销请求体；C 端兑换是无请求体的幂等动作）：163 → 167。
     // 2026-11-01 V137 平台客服联系方式 +1（PUT /admin/contact-config，AdminContactConfigUpdateRequest）：167 → 168。
-    // 2026-11-03 P0-04 出款受理收敛 +2（AdminWithdrawalActionRequest）：168 → 170。
-    expect(requestBodies.length).toBe(170)
+    // 2026-11-03 P0-04 出款受理收敛 +2（确认到账/确认失败，均 AdminWithdrawalActionRequest）：168 → 170。
+    // V-20 同意闭环 +1（POST /consents 版本升级后再同意，ConsentInput）：170 → 171。
+    expect(requestBodies.length).toBe(171)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -1382,8 +1397,9 @@ describe('写操作幂等键', () => {
     // 2026-10-31 V134 每日任务 +1 写（领取）：235 → 236。
     // 2026-10-31 V135 积分商城 +5 写（兑换 / 建目录 / 改目录 PATCH / 核销 / 撤销，均强制 Idempotency-Key）：236 → 241。
     // 2026-11-01 V137 平台客服联系方式 +1 写（PUT /admin/contact-config，强制 Idempotency-Key）：241 → 242。
-    // 2026-11-03 P0-04 出款受理收敛 +2 写（payout-succeeded / payout-failed）：242 → 244。
-    expect(TABLE_WRITE_COUNT).toBe(244)
+    // 2026-11-03 P0-04 出款受理收敛 +2 写（payout-succeeded / payout-failed，均强制 Idempotency-Key）：242 → 244。
+    // V-20 同意闭环 +1 写（POST /consents 版本升级后再同意，幂等靠 uk_user_consent）：244 → 245。
+    expect(TABLE_WRITE_COUNT).toBe(245)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1402,7 +1418,7 @@ describe('写操作幂等键', () => {
     const derived = writes.filter((view) => typeof view.operation['x-idempotency-source'] === 'string')
     expect(derived.map((view) => view.operationId).sort()).toEqual([...DERIVED_IDEMPOTENCY_OPERATIONS].sort())
     expect(Object.keys(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS)).toEqual(
-        ['rateSecondhandOrder', 'errandRateOrder', 'errandUrgeOrder', 'signUpForActivity', 'cancelMyActivitySignup', 'adminCheckInActivitySignup', 'ensureMyInviteCode', 'redeemInviteCode', 'claimGrowthTaskReward'])
+        ['rateSecondhandOrder', 'errandRateOrder', 'errandUrgeOrder', 'signUpForActivity', 'cancelMyActivitySignup', 'adminCheckInActivitySignup', 'ensureMyInviteCode', 'redeemInviteCode', 'claimGrowthTaskReward', 'recordConsent'])
     expect(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS.rateSecondhandOrder.trim().length).toBeGreaterThan(30)
     for (const view of writes) {
       if (Object.hasOwn(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS, view.operationId)) continue
@@ -1636,7 +1652,8 @@ describe('客户端版本与安全面', () => {
     // 2026-10-31 审批侧栏角标 +1（GET /admin/approvals/summary），185 → 186。
     // 2026-10-31 V135 积分商城管理端 +6（目录 GET/POST、目录 PATCH、兑换列表、核销、撤销），186 → 192。
     // 2026-11-01 V137 平台客服联系方式 +2 管理端操作（GET/PUT /admin/contact-config），192 → 194。
-    // 2026-11-03 P0-04 +2、P0-05 +1 管理端操作：194 → 197。
+    // 2026-11-03 P0-04 出款受理收敛 +2 管理端操作（payout-succeeded / payout-failed），194 → 196。
+    // 2026-11-03 P0-05 红冲候选事件 +1 管理端操作（original-events），196 → 197。
     expect(TABLE_ADMIN_COUNT).toBe(197)
   })
 })

@@ -22,6 +22,7 @@ import com.feige.v2.identity.domain.LoginLockPolicy;
 import com.feige.v2.identity.domain.School;
 import com.feige.v2.identity.domain.SchoolStatus;
 import com.feige.v2.identity.domain.TenantMembership;
+import com.feige.v2.identity.fakes.ConsentFakes;
 import com.feige.v2.identity.fakes.InMemoryRepositories;
 import com.feige.v2.identity.fakes.RecordingPorts;
 import com.feige.v2.identity.fakes.StubSecurityPorts;
@@ -73,6 +74,11 @@ public final class IdentityHarness {
     /** 登录安全审计（login_audit 的内存版）：断言每次登录尝试落结构化事实、异常标记正确。 */
     public final LoginAuditPort.InMemory loginAudit = new LoginAuditPort.InMemory();
 
+    /** V-20 同意闭环：内存版同意仓储与「当前已发布版本」查询端口（版本可调，注册/再同意用例共用）。 */
+    public final ConsentFakes.InMemoryConsents consentStore = new ConsentFakes.InMemoryConsents();
+    public final ConsentFakes.StubPublishedAgreements publishedAgreements =
+            new ConsentFakes.StubPublishedAgreements();
+
     public final IdentityConfiguration configuration;
     public final IdentityConfiguration.IdentityServices services;
 
@@ -104,7 +110,7 @@ public final class IdentityHarness {
         IdentityConfiguration.PortBundle ports = new IdentityConfiguration.PortBundle(
                 accountStore, credentialStore, sessionStore, verificationStore, schoolStore, policyStore,
                 membershipStore, hasher, verifier, tokenIssuer, tokenVerifier, hmacIndexer, evidence, otp,
-                audit, idempotencyLog, events, clock);
+                audit, idempotencyLog, events, clock, publishedAgreements, consentStore);
         if (portDecorator != null) {
             ports = java.util.Objects.requireNonNull(portDecorator.apply(ports), "decorated ports");
         }
@@ -144,9 +150,17 @@ public final class IdentityHarness {
                 memberSwitchPolicy, clock.now()));
     }
 
+    /** 注册（V-20 起携带默认同意清单：两条必同意协议 + 测试台默认版本）。 */
     public RegistrationResult register(String identifier, long homeSchoolId) {
         return services.identity().register(new IdentityApplicationService.RegisterCommand(identifier, PASSWORD,
-                "同学" + identifier, homeSchoolId), trace("register"));
+                "同学" + identifier, homeSchoolId, ConsentFakes.registrationConsents()), trace("register"));
+    }
+
+    /** 注册 + 显式同意清单：同意校验用例的入口（缺失/版本不符由单测直接构造命令验证）。 */
+    public RegistrationResult registerWithConsents(String identifier, long homeSchoolId,
+                                                   java.util.List<com.feige.v2.identity.application.ConsentInput> consents) {
+        return services.identity().register(new IdentityApplicationService.RegisterCommand(identifier, PASSWORD,
+                "同学" + identifier, homeSchoolId, consents), trace("register-consents"));
     }
 
     public LoginResult login(String identifier) {
