@@ -285,6 +285,7 @@ class PaymentCallbackWiringTest {
         @Override public void aiUsageCharged(String outcome) { }
         @Override public void wsDeliveryDropped(String reason) { }
         @Override public void wsRelayCrossInstance(String outcome) { }
+        @Override public void mediaMachineReview(String outcome) { }
     }
 
     /**
