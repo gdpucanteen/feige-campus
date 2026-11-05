@@ -33,7 +33,9 @@
 - `check-contract-sync.mjs`：本卡路由已消费；仅剩 V-20 既有 3 项缺口（非本卡）。
 - `check-committed-tree-imports.mjs --ref HEAD`：exit=1，缺失 21 处（Java 16／前端 5）；
   与父提交 `8187998c` 读数完全一致（该闸在父提交即红），全部是 V-20 同意/隐私授权未入链的定义，
-  本卡未改变扫描面。
+  本卡未改变扫描面。进一步干净树复核：定义侧共 8 个源文件未跟踪（闸外还有同包 `ConsentRules`），
+  另有 2 处接线已修改未提交；clean HEAD `mvn -pl feige-identity -am compile` 首批 11 错。
+  逐项清单见台账 §四。
 
 ## 未验证
 
