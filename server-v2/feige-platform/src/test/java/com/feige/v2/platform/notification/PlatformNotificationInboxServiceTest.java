@@ -92,6 +92,18 @@ class PlatformNotificationInboxServiceTest {
         verify(facts).markAllInboxRead(RECIPIENT, TENANT, T0);
     }
 
+    @Test
+    @DisplayName("unreadCounts：按 kind 派生类目聚合，四类恒在且同类别名相加（P2-10）")
+    void aggregatesUnreadCountsByCategory() {
+        when(facts.unreadInboxCountsByKind(RECIPIENT, TENANT)).thenReturn(java.util.Map.of(
+                "TRADE_ORDER", 2L, "ERRAND_ACCEPTED", 3L, "RIDER_CERT", 1L));
+
+        java.util.Map<String, Long> counts = service.unreadCounts(RECIPIENT, TENANT);
+
+        assertThat(counts).containsExactlyInAnyOrderEntriesOf(java.util.Map.of(
+                "TRADE", 5L, "SYSTEM", 0L, "VERIFICATION", 1L, "REMINDER", 0L));
+    }
+
     private static NotificationFact fact(String kind, String title) {
         return new NotificationFact(PublicId.random(), TENANT, RECIPIENT,
                 "actor:" + kind + ":" + PublicId.random().value(), kind, title, "正文",

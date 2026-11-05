@@ -133,6 +133,26 @@ class V2NotificationControllerTest {
     }
 
     @Test
+    @DisplayName("GET /notifications/unread-counts：社交 + 平台两源合并、九类恒在、total 为合计（P2-10）")
+    void mergesUnreadCountsFromBothSources() throws Exception {
+        when(notifications.unreadCountsByCategory(any(), anyLong())).thenReturn(java.util.Map.of(
+                "COMMENT", 2L, "REPLY", 0L, "REACTION", 0L, "FOLLOW", 0L, "DM", 0L, "SYSTEM", 1L));
+        when(inbox.unreadCounts(any(), anyLong())).thenReturn(java.util.Map.of(
+                "SYSTEM", 3L, "TRADE", 4L, "VERIFICATION", 0L, "REMINDER", 0L));
+
+        mvc.perform(get("/api/v2/notifications/unread-counts").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.counts.COMMENT").value(2))
+                .andExpect(jsonPath("$.counts.REPLY").value(0))
+                // 同名 SYSTEM 两源相加，不是覆盖
+                .andExpect(jsonPath("$.counts.SYSTEM").value(4))
+                .andExpect(jsonPath("$.counts.TRADE").value(4))
+                .andExpect(jsonPath("$.counts.VERIFICATION").value(0))
+                .andExpect(jsonPath("$.counts.REMINDER").value(0))
+                .andExpect(jsonPath("$.total").value(10));
+    }
+
+    @Test
     @DisplayName("GET /notifications：视图没有的事实（body/eventId）不拼出来；targetType/targetId/contentId 按事实投影")
     void omitsFactsTheDomainViewDoesNotHold() throws Exception {
         when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))

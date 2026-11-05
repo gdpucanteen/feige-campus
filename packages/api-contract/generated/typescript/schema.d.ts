@@ -2008,6 +2008,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/notifications/unread-counts": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 通知未读数（P2-10：按类目聚合，社交 + 平台两源合并）
+         * @description 返回九个类目的未读数（COMMENT/REPLY/REACTION/FOLLOW/DM/SYSTEM/TRADE/VERIFICATION/REMINDER）
+         *     与总数。社交源按 action 聚合、平台源按 kind 派生类目聚合，两者口径与各自列表端点一致；
+         *     类目恒在（无未读为 0），客户端据此在类目胶囊上显示角标。
+         */
+        get: operations["listNotificationUnreadCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/notifications/platform": {
         parameters: {
             query?: never;
@@ -10127,6 +10152,18 @@ export interface components {
         ErrandCompletionMethod: "RIDER_RECEIPT_CODE" | "SYSTEM_AUTO_CONFIRM" | "ADMIN_MANUAL";
         /** @enum {string} */
         NotificationCategory: "COMMENT" | "REPLY" | "REACTION" | "FOLLOW" | "DM" | "SYSTEM" | "TRADE" | "VERIFICATION" | "REMINDER";
+        /** @description 按类目的未读数（P2-10）。counts 恒含九个类目键，无未读为 0。 */
+        NotificationUnreadCounts: {
+            /** @description category → 未读数（键取自 NotificationCategory） */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description 九类未读之和
+             */
+            total: number;
+        };
         /** @description 链路追踪 ID，与日志/审计同一份 */
         TraceId: string;
         /** @description 脱敏手机号，服务端产出，前端不得二次拼接 */
@@ -20720,6 +20757,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listNotificationUnreadCounts: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 各类目未读数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationUnreadCounts"];
                 };
             };
             401: components["responses"]["Unauthorized"];

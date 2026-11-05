@@ -141,6 +141,26 @@ class NotificationApplicationServiceTest {
     }
 
     @Test
+    @DisplayName("未读数按类目聚合：六个社交类目恒在，同动作归并到同一类目（P2-10）")
+    void unreadCountsAreGroupedByCategory() {
+        PublicId contentId = SocialFixtures.id("c0");
+        world.notificationService.issue(likeIssuance(SocialFixtures.CONTENT_OWNER,
+                SocialFixtures.VERIFIED_COMMENTER, contentId, "react:g1:like:c0"));
+        world.notificationService.issue(likeIssuance(SocialFixtures.CONTENT_OWNER,
+                SocialFixtures.UNVERIFIED_READER, contentId, "react:g2:like:c0"));
+
+        java.util.Map<String, Long> counts = world.notificationService
+                .unreadCountsByCategory(SocialFixtures.CONTENT_OWNER, SocialFixtures.SCHOOL_A);
+
+        assertThat(counts).containsOnlyKeys("COMMENT", "REPLY", "REACTION", "FOLLOW", "DM", "SYSTEM");
+        assertThat(counts.get("REACTION")).isEqualTo(2L);
+        assertThat(counts.get("COMMENT")).isZero();
+        assertThat(counts.values().stream().mapToLong(Long::longValue).sum())
+                .as("类目合计必须等于全量未读数").isEqualTo(
+                        world.notificationService.unreadCount(world.ownerViewer(), SocialFixtures.SCHOOL_A));
+    }
+
+    @Test
     @DisplayName("已读再标已读返回同一事实（readAt 不刷新），未读数不重复扣减")
     void markingReadTwiceKeepsTheFirstTimestamp() {
         PublicId notificationId = world.notificationService.issue(likeIssuance(SocialFixtures.CONTENT_OWNER,
@@ -177,6 +197,13 @@ class NotificationApplicationServiceTest {
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        // 聚合用的逆映射必须与正向白名单互逆：每个动作都能从自己的类目找回
+        for (Notification.NotificationAction action : Notification.NotificationAction.values()) {
+            assertThat(NotificationApplicationService.actionsOfCategory(
+                    NotificationApplicationService.categoryOfAction(action)))
+                    .as("动作 %s 的类目逆映射", action)
+                    .contains(action);
+        }
     }
 
     @Test

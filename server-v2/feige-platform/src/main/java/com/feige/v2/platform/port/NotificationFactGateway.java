@@ -57,6 +57,12 @@ public interface NotificationFactGateway {
         throw new UnsupportedOperationException("unreadInboxCount is not implemented by " + getClass().getSimpleName());
     }
 
+    /** 按 kind 分组的未读数（P2-10）：分类在应用层由 kind 派生，一次 GROUP BY 取齐。 */
+    default java.util.Map<String, Long> unreadInboxCountsByKind(PublicId recipientId, long tenantId) {
+        throw new UnsupportedOperationException(
+                "unreadInboxCountsByKind is not implemented by " + getClass().getSimpleName());
+    }
+
     /** 置读单条平台事实；不存在/不属于该收件人时返回 empty（调用方按 404 收口）。 */
     default Optional<NotificationFact> markInboxRead(PublicId notificationId, PublicId recipientId,
                                                      long tenantId, Instant readAt) {

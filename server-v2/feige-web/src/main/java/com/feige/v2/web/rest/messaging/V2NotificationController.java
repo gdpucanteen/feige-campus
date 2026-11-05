@@ -76,6 +76,17 @@ public class V2NotificationController {
         this.inbox = inbox;
     }
 
+    @GetMapping("/unread-counts")
+    public NotificationUnreadCounts unreadCounts(HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        java.util.Map<String, Long> counts = new java.util.LinkedHashMap<>(
+                notifications.unreadCountsByCategory(actor.actorId(), actor.tenantId()));
+        inbox.unreadCounts(actor.actorId(), actor.tenantId())
+                .forEach((category, count) -> counts.merge(category, count, Long::sum));
+        long total = counts.values().stream().mapToLong(Long::longValue).sum();
+        return new NotificationUnreadCounts(counts, total);
+    }
+
     @GetMapping
     public NotificationListResponse list(@RequestParam(required = false) String cursor,
                                          @RequestParam(defaultValue = "20") int limit,
@@ -121,7 +132,7 @@ public class V2NotificationController {
             openReactionByTarget.put(key, new Notification(open.id(), open.category(),
                     open.title(), List.copyOf(actorIds), open.targetType(), open.targetId(),
                     open.contentId(), open.snippet(), open.mediaId(), open.read(), open.createdAt(), null,
-                    open.route()));
+                    open.route(), open.outcome(), open.decisionReason()));
         }
         flushOpenReaction(openReactionByTarget, merged);
         return List.copyOf(merged);
@@ -155,6 +166,10 @@ public class V2NotificationController {
                                            Long unreadCount) {
     }
 
+    /** 契约 {@code NotificationUnreadCounts}：category → 未读数（九个类目恒在，未命中为 0）。 */
+    public record NotificationUnreadCounts(java.util.Map<String, Long> counts, long total) {
+    }
+
     /**
      * 契约 {@code Notification}（投影领域视图确实持有的事实）。
      *
@@ -163,11 +178,15 @@ public class V2NotificationController {
      * 客户端跳内容详情用 {@code contentId}、锚到具体楼层用 {@code targetId}，两者职责不同，
      * 不做改名合并。{@code snippet}/{@code mediaId} 是承载内容的正文摘要与首图（Threads 活动
      * 行"动作句 + 灰色预览 + 缩略图"三件套），标题自 2026-10-08 批次起只承载动作句。
+     *
+     * <p>{@code outcome}/{@code decisionReason} 是举报裁决结论与理由摘要（PMX-P1-12）：领域按
+     * 通知自己的事件键回读举报行得到，交付面只搬运、不判定；平台通知（{@code NotificationFact}）
+     * 没有这个事实源，两格恒缺席。
      */
     public record Notification(String id, NotificationCategory category, String title, List<String> actorIds,
                                String targetType, String targetId, String contentId, String snippet,
                                String mediaId, boolean read, Instant createdAt, List<NotificationActor> actors,
-                               String route) {
+                               String route, String outcome, String decisionReason) {
     }
 
     /** 契约 {@code NotificationActor}：公开展示别名（匿名内容为稳定别名），不含真实身份。 */
@@ -234,7 +253,9 @@ public class V2NotificationController {
                 NotificationCategory.valueOf(PlatformNotificationInboxService.categoryOf(fact.kind())),
                 fact.title() == null ? fact.kind() : fact.title(), null,
                 fact.targetType(), fact.targetId() == null ? null : fact.targetId().value(), null,
-                fact.body(), null, fact.readAt() != null, fact.createdAt(), null, fact.route());
+                fact.body(), null, fact.readAt() != null, fact.createdAt(), null, fact.route(),
+                // 举报结论两格只属于社交侧的举报结果通知：平台事实没有这个真源，恒缺席而不是给一个空串。
+                null, null);
     }
 
     // ------------------------------------------------------------------ 私有
@@ -246,7 +267,8 @@ public class V2NotificationController {
                 view.targetId() == null ? null : view.targetId().value(),
                 view.contentId() == null ? null : view.contentId().value(),
                 view.snippet(), view.mediaId() == null ? null : view.mediaId().value(),
-                view.read(), view.createdAt(), null, null);
+                view.read(), view.createdAt(), null, view.route(),
+                view.outcome() == null ? null : view.outcome().name(), view.decisionReason());
     }
 
     /**
@@ -313,7 +335,7 @@ public class V2NotificationController {
         }
         return new Notification(item.id(), item.category(), item.title(), item.actorIds(),
                 item.targetType(), item.targetId(), item.contentId(), item.snippet(), item.mediaId(),
-                item.read(), item.createdAt(), actors, item.route());
+                item.read(), item.createdAt(), actors, item.route(), item.outcome(), item.decisionReason());
     }
 
     /**

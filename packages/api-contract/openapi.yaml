@@ -2420,6 +2420,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/NotificationListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v2/notifications/unread-counts:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listNotificationUnreadCounts
+      tags: [social]
+      summary: 通知未读数（P2-10：按类目聚合，社交 + 平台两源合并）
+      description: |
+        返回九个类目的未读数（COMMENT/REPLY/REACTION/FOLLOW/DM/SYSTEM/TRADE/VERIFICATION/REMINDER）
+        与总数。社交源按 action 聚合、平台源按 kind 派生类目聚合，两者口径与各自列表端点一致；
+        类目恒在（无未读为 0），客户端据此在类目胶囊上显示角标。
+      responses:
+        '200':
+          description: 各类目未读数
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationUnreadCounts' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v2/notifications/platform:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -11997,6 +12015,17 @@ components:
     NotificationCategory:
       type: string
       enum: [COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER]
+    NotificationUnreadCounts:
+      type: object
+      required: [counts, total]
+      additionalProperties: false
+      description: 按类目的未读数（P2-10）。counts 恒含九个类目键，无未读为 0。
+      properties:
+        counts:
+          type: object
+          additionalProperties: { type: integer, format: int64, minimum: 0 }
+          description: category → 未读数（键取自 NotificationCategory）
+        total: { type: integer, format: int64, minimum: 0, description: 九类未读之和 }
     TraceId:
       type: string
       maxLength: 64

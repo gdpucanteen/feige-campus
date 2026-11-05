@@ -1154,6 +1154,17 @@ public final class SocialFixtures {
         }
 
         @Override
+        public java.util.Map<Notification.NotificationAction, Long> unreadCountsByAction(PublicId recipientId,
+                                                                                          long tenantId) {
+            java.util.Map<Notification.NotificationAction, Long> counts =
+                    new java.util.EnumMap<>(Notification.NotificationAction.class);
+            byId.values().stream()
+                    .filter(n -> n.recipientId().equals(recipientId) && n.tenantId() == tenantId && !n.read())
+                    .forEach(n -> counts.merge(n.action(), 1L, Long::sum));
+            return counts;
+        }
+
+        @Override
         public void markRead(PublicId notificationId, Notification read) {
             byId.put(notificationId.value(), read);
             byScope.put(read.scopedIdempotencyKey(), read);

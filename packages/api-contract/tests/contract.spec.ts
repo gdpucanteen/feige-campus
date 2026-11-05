@@ -116,6 +116,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/dm/messages/{id}/read': ['put'],
   '/api/v2/dm/messages/forward': ['post'],
   '/api/v2/notifications': ['get'],
+  // 2026-11-03 P2-10 未读数按类目（社交六类 + 平台四类合并，total 为两类合计）
+  '/api/v2/notifications/unread-counts': ['get'],
   // 2026-10-31 平台通知收件箱（交易/审核/运营事实，与社交通知读模型分源）
   '/api/v2/notifications/platform': ['get'],
   '/api/v2/notifications/platform/read-all': ['put'],
@@ -654,7 +656,12 @@ const FORBIDDEN_SCHEMA_PAGINATION_FIELDS = FORBIDDEN_PAGINATION_FIELDS.filter((n
  * 允许在响应 schema 暴露 `total` 的封闭清单（`allObjectSchemas` 的组件全路径）。
  * 双向断言：清单外出现 `total` 即失败；清单内的 schema 一旦不再回 `total`，登记也必须一并删掉。
  */
-const TOTAL_COUNT_SCHEMA_EXEMPTIONS = ['components/schemas/FollowListResponse']
+const TOTAL_COUNT_SCHEMA_EXEMPTIONS = [
+  'components/schemas/FollowListResponse',
+  // 2026-11-03 P2-10 通知未读数聚合：total 是九个类目未读之和（全局计数，不是分页总条数），
+  // 端点无游标、无翻页，客户端工具栏直接显示该值。
+  'components/schemas/NotificationUnreadCounts',
+]
 const UUID_V7_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 const ERROR_ENVELOPE_FIELDS = ['code', 'details', 'httpStatus', 'message', 'number', 'retryable', 'traceId']
 /** 供应商历史报文豁免 RFC3339 规则（原样接收，适配器负责转换）。 */
@@ -1027,7 +1034,8 @@ describe('V2 路由表', () => {
     // 2026-11-03 P0-04 出款受理收敛 +2（POST payout-succeeded / payout-failed）：455 → 457。
     // 2026-11-03 P0-05 红冲候选事件 +1（GET compensation-cases/{id}/original-events）：457 → 458。
     // V-20 同意闭环 +3（GET agreements/consents-required 免登录、GET account/consents、POST consents）：458 → 461。
-    expect(TABLE_OPERATIONS.length).toBe(461)
+    // 2026-11-03 P2-10 通知未读数按类目 +1（GET /notifications/unread-counts）：461 → 462。
+    expect(TABLE_OPERATIONS.length).toBe(462)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {

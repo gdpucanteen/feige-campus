@@ -193,6 +193,31 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     }
 
     @Override
+    public java.util.Map<Notification.NotificationAction, Long> unreadCountsByAction(PublicId recipientId,
+                                                                                      long tenantId) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        java.util.Map<Notification.NotificationAction, Long> counts =
+                new java.util.EnumMap<>(Notification.NotificationAction.class);
+        dsl.select(KIND, org.jooq.impl.DSL.count())
+                .from(NOTIFICATION)
+                .where(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(IS_SOCIAL_ACTION_ROW)
+                .and(READ_AT.isNull())
+                .groupBy(KIND)
+                .fetch(row -> {
+                    try {
+                        counts.put(Notification.NotificationAction.valueOf(row.value1()),
+                                row.value2().longValue());
+                    } catch (IllegalArgumentException unknownAction) {
+                        // 词表外的历史 kind 不参与分类计数（列表仍可见但不在已知类目里）。
+                    }
+                    return null;
+                });
+        return counts;
+    }
+
+    @Override
     public void markRead(PublicId notificationId, Notification read) {
         Objects.requireNonNull(read, "read");
         int affected = dsl.update(NOTIFICATION)

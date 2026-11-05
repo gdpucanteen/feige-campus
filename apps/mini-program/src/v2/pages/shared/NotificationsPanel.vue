@@ -38,6 +38,10 @@
             @tap="switchCategory(chip.value)"
           >
             <text>{{ chip.label }}</text>
+            <text
+              v-if="chip.value && categoryUnread[chip.value] > 0"
+              class="v2-notify__chip-badge"
+            >{{ categoryUnread[chip.value] > 99 ? '99+' : categoryUnread[chip.value] }}</text>
           </view>
         </view>
       </scroll-view>
@@ -136,6 +140,7 @@ import Taro from '@tarojs/taro'
 import { mapWithConcurrency } from '../../shared/concurrency'
 import {
   getMediaDownloadUrl,
+  getNotificationUnreadCounts,
   listNotifications,
   listPlatformNotifications,
   markAllNotificationsRead,
@@ -180,6 +185,9 @@ const unreadOnly = ref(false)
 const markingIds = new Set<string>()
 const markingAll = ref(false)
 const serverUnreadCount = ref<number | null>(null)
+// P2-10：按类目未读数（服务端合并社交 + 平台两源）。拉取失败时保持空对象，
+// 胶囊不显示角标；不拿列表当前页的局部统计冒充类目总数。
+const categoryUnread = ref<Record<string, number>>({})
 
 /**
  * 收件箱有两个事实源：
@@ -300,9 +308,11 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   const social = socialCategory()
   const platform = platformCategory()
   try {
-    const [socialResult, platformResult] = await Promise.allSettled([
+    const [socialResult, platformResult, countsResult] = await Promise.allSettled([
       social === null ? Promise.resolve(null) : listNotifications(listQuery()),
       platform === null ? Promise.resolve(null) : listPlatformNotifications(platformQuery()),
+      // 类目未读数与当前筛选无关（一次拿九类），失败只影响角标，不影响列表本身。
+      getNotificationUnreadCounts(),
     ])
     if (generation !== listGeneration) return
     // 社交流是主列表：失败必须让用户看到重试；平台流失败只降级平台部分，不拖垮社交列表。
@@ -321,10 +331,17 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     platformHasMore.value = Boolean(platformPage?.hasMore && platformPage.nextCursor !== null)
     const socialCount = typeof page?.unreadCount === 'number' ? page.unreadCount : null
     const platformCount = typeof platformPage?.unreadCount === 'number' ? platformPage.unreadCount : null
-    // 社交流活跃但服务端没给总数时，不能拿平台流的 0 冒充总数：本地统计两项合并结果。
-    serverUnreadCount.value = social === null
-      ? platformCount
-      : (socialCount === null ? null : socialCount + (platformCount ?? 0))
+    // P2-10：聚合端点给了全量总数（两源九类）就直接用它；拉取失败才退回原来的
+    // “列表响应 unreadCount” 口径（社交源缺总数时标“已加载范围”，不拿 0 冒充）。
+    const aggregated = countsResult.status === 'fulfilled' ? countsResult.value : null
+    if (aggregated) {
+      categoryUnread.value = { ...aggregated.counts }
+    }
+    serverUnreadCount.value = aggregated
+      ? aggregated.total
+      : (social === null
+        ? platformCount
+        : (socialCount === null ? null : socialCount + (platformCount ?? 0)))
     // P1-11：本页过滤为空但仍有下一页时，不能进 empty（否则 loadMore 的 success 前置条件
     // 永远不成立，低频类目首屏空 = 死路）。保持 success，让底部"加载更多"可点。
     state.value = sortedItems.value.length > 0 || anyHasMore.value ? 'success' : 'empty'
@@ -387,6 +404,11 @@ async function markRead(item: Notification): Promise<void> {
     const target = list.find((candidate) => candidate.id === item.id)
     if (target) target.read = updated.read ?? true
     if (serverUnreadCount.value !== null) serverUnreadCount.value = Math.max(0, serverUnreadCount.value - 1)
+    const category = item.category
+    const categoryCount = categoryUnread.value[category]
+    if (typeof categoryCount === 'number' && categoryCount > 0) {
+      categoryUnread.value = { ...categoryUnread.value, [category]: categoryCount - 1 }
+    }
   } catch {
     // 标记已读失败：静默保留未读态，不弹 toast（页面即将跳转，弹窗会在跳转后才出现，体验差）
   } finally {
@@ -541,6 +563,17 @@ async function toggleFollow(item: Notification): Promise<void> {
 }
 
 /**
+ * 重新拉取按类目未读数（全部已读后回填服务端真值；失败保持上一份已知读数，不伪造 0）。
+ */
+async function refreshUnreadCounts(): Promise<void> {
+  try {
+    const result = await getNotificationUnreadCounts()
+    categoryUnread.value = { ...result.counts }
+    serverUnreadCount.value = result.total
+  } catch { /* 角标回填失败只影响角标，不打断列表操作 */ }
+}
+
+/**
  * 全部已读（论坛 P3-8/Phase 1）：走服务端 PUT /notifications/read-all，
  * 以返回的 markedCount 为准扣减未读数；失败 toast，未读数不动（事实不提前翻转）。
  */
@@ -558,6 +591,7 @@ async function markAll(): Promise<void> {
     }
     items.value = items.value.map((item) => ({ ...item, read: true }))
     platformItems.value = platformItems.value.map((item) => ({ ...item, read: true }))
+    void refreshUnreadCounts()
     if (unreadOnly.value) await load()
     Taro.showToast({ title: t('mini.tpl.p1-marked-read', { p1: marked }), icon: 'none' })
   } catch (cause) {
@@ -575,6 +609,7 @@ defineExpose({
   unreadOnly,
   unreadCount,
   serverUnreadCount,
+  categoryUnread,
   hasMore,
   platformHasMore,
   loadingMore,
@@ -654,6 +689,13 @@ onBeforeUnmount(() => {
     background: var(--feige-surface-muted); border: 2rpx solid transparent;
     text { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
     &--on { background: var(--feige-text); border-color: var(--feige-text); text { color: var(--feige-bg); } }
+  }
+  /* P2-10：类目未读角标；激活反色胶囊上仍用危险色保证对比 */
+  &__chip-badge {
+    margin-left: 8rpx; padding: 0 10rpx; border-radius: var(--feige-radius-full);
+    min-width: 30rpx; text-align: center;
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); line-height: 32rpx; font-weight: 700;
+    color: #fff; background: var(--feige-danger);
   }
   &__list { display: flex; flex-direction: column; }
   &__item {

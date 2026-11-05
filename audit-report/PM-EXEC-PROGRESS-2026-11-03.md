@@ -46,6 +46,7 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 | 项 | 结果 |
 |---|---|
 | 后端模块单测（本批改动面） | money **134/134**、platform **410/410**、web **1079/1079**（均为完整模块，非子集） |
+| 后端模块单测（P2-10 改动面，2026-11-06） | social **177/177**、platform **411/411**、web **1080/1080**（完整模块；全 reactor 因并行会话内容测试编译红未复跑） |
 | 后端全量单测（V-20 落链后复跑） | **3972 / 0 failures / 0 errors / 0 skipped**，11 模块 BUILD SUCCESS |
 | 契约测试 | **202 / 202** |
 | 管理端全量 `pnpm -C apps/admin test` | **1320 / 1320** |
@@ -68,6 +69,13 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。
+- **2026-11-06 工作树新增编译红（并行会话）**：`StudentContentVisibilityTest` 的未提交用例引用
+  不存在的 `ReaderCase.VERIFIED`（枚举里只有 `VERIFIED_SAME_SCHOOL` / `VERIFIED_OTHER_SCHOOL`），
+  `feige-content` 测试编译失败，全 reactor `-am test` 当前不可跑。P2-10 以
+  `-Dmaven.test.skip=true install` 安装主件后按模块取证；合并前需该泳道修正，否则 CI 全量会红。
+- **HEAD 提交树的一处红（本批已补）**：`6d647e86` 只落了 `V2NotificationControllerTest` 的
+  `outcome/decisionReason` 断言，未落控制器实现，HEAD 上该用例应红；P2-10 提交的控制器文件
+  带上这段接线，并在本批复跑 18/18 绿。
 
 ## 五、建议下一批
 
@@ -87,6 +95,7 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 | P2-07 AppID/隐私/域名 | 阻塞于外部资产 | `touristappid` 仍为占位；需 PM 提供真实 appid 并在微信后台配置域名/隐私指引后才能真机发布 |
 | P2-08 tracing/集中日志 | 登记为缺口 | 无 OTel/Loki；排障以 Prometheus/Grafana/结构化日志（traceId/tenantId）为准，不宣称分布式 tracing |
 | P2-09 运行时 OpenAPI | 决定不加 springdoc | 生产不暴露运行时契约端点；联调口径以 `packages/api-contract/openapi.yaml` 为准 |
-| P2-10 通知未读数按类目 | 延后 | 当前为“服务端总数 + 已加载范围本地统计”并在 UI 标注口径；按类目计数需新增端点后单独做 |
+| P2-10 通知未读数按类目 | **已收口（2026-11-06）** | 新增 `GET /api/v2/notifications/unread-counts`：社交（GROUP BY action）+ 平台（GROUP BY kind）两源在服务端合并，九类恒在、`total` 为合计；小程序类目胶囊显示角标（>99 显示 99+），点开未读/全部已读后更新。聚合失败只牺牲角标，列表照常。读数见 §三与 `audit-evidence/20261103-pmx-p2-10/` |
 
 > P2 均为完善度项：不影响 P0/P1 的缺陷判定，但 P2-01/03/04/06 的“隐藏/删假控件”已消除假入口；其余为明确不承诺或外部阻塞。
+> P2-10 的提交同时补齐 HEAD 缺失的 P1-12 交付层接线（`outcome/decisionReason`），原 HEAD 红已复绿。

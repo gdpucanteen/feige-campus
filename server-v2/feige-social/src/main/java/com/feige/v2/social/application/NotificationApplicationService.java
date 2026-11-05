@@ -372,6 +372,33 @@ public final class NotificationApplicationService {
         return notifications.unreadCount(viewer.actorId(), tenantId);
     }
 
+    /**
+     * 社交未读按类目聚合（P2-10）：一次 GROUP BY action，再按与 {@link #actionsOfCategory} 互逆的
+     * 映射归档；六个社交类目恒在（未命中补 0），平台四类目由控制器合并。
+     */
+    public java.util.Map<String, Long> unreadCountsByCategory(PublicId recipientId, long tenantId) {
+        java.util.Objects.requireNonNull(recipientId, "recipientId");
+        java.util.Map<String, Long> counts = new java.util.LinkedHashMap<>();
+        for (String category : java.util.List.of("COMMENT", "REPLY", "REACTION", "FOLLOW", "DM", "SYSTEM")) {
+            counts.put(category, 0L);
+        }
+        notifications.unreadCountsByAction(recipientId, tenantId)
+                .forEach((action, count) -> counts.merge(categoryOfAction(action), count, Long::sum));
+        return counts;
+    }
+
+    /** 动作 → 契约类目（与 {@link #actionsOfCategory} 同一张表的逆映射）。 */
+    public static String categoryOfAction(Notification.NotificationAction action) {
+        return switch (action) {
+            case COMMENT -> "COMMENT";
+            case REPLY -> "REPLY";
+            case LIKE, COLLECT, REPOST -> "REACTION";
+            case FOLLOW -> "FOLLOW";
+            case DIRECT_MESSAGE -> "DM";
+            case SYSTEM, REPORT, MENTION -> "SYSTEM";
+        };
+    }
+
     public void markRead(SocialCommandContext ctx, PublicId notificationId) {
         Notification notification = load(notificationId);
         if (!notification.recipientId().equals(ctx.actorId())) {

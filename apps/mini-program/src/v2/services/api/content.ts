@@ -68,6 +68,7 @@ export const CONTENT_PATHS = {
   dmRead: (id: string) => `/api/v2/dm/messages/${seg(id)}/read`,
   dmForward: '/api/v2/dm/messages/forward',
   notifications: '/api/v2/notifications',
+  notificationUnreadCounts: '/api/v2/notifications/unread-counts',
   notificationRead: (id: string) => `/api/v2/notifications/${seg(id)}/read`,
   notificationReadAll: '/api/v2/notifications/read-all',
   platformNotifications: '/api/v2/notifications/platform',
@@ -451,6 +452,13 @@ export function forwardDmMessage(body: Schemas['DmMessageForwardRequest'], optio
 
 export function listNotifications(query: { cursor?: string; limit?: number; unreadOnly?: boolean; category?: string } = {}): Promise<CursorPage<Notification>> {
   return apiClient.page<Notification>(CONTENT_PATHS.notifications, query as QueryParams)
+}
+
+export type NotificationUnreadCounts = Schemas['NotificationUnreadCounts']
+
+/** 未读数按类目（P2-10）：社交 + 平台两源在服务端合并，九个类目恒在、无未读为 0。 */
+export function getNotificationUnreadCounts(options?: RequestOptions): Promise<NotificationUnreadCounts> {
+  return apiClient.get<NotificationUnreadCounts>(CONTENT_PATHS.notificationUnreadCounts, undefined, options)
 }
 
 export function markNotificationRead(notificationId: string, options?: RequestOptions): Promise<Notification> {

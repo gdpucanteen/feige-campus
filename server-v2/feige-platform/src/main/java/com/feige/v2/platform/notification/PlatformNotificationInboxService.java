@@ -66,6 +66,22 @@ public final class PlatformNotificationInboxService {
         return facts.unreadInboxCount(recipientId, tenantId);
     }
 
+    /**
+     * 按类目聚合未读（P2-10）：kind → 类目在应用层派生（与列表同一 {@link #categoryOf} 口径），
+     * SQL 只做一次 GROUP BY kind；四个类目恒在，未命中的补 0。
+     */
+    public java.util.Map<String, Long> unreadCounts(PublicId recipientId, long tenantId) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        java.util.Map<String, Long> counts = new java.util.LinkedHashMap<>();
+        for (String category : List.of(CATEGORY_TRADE, CATEGORY_SYSTEM, CATEGORY_VERIFICATION,
+                CATEGORY_REMINDER)) {
+            counts.put(category, 0L);
+        }
+        facts.unreadInboxCountsByKind(recipientId, tenantId)
+                .forEach((kind, count) -> counts.merge(categoryOf(kind), count, Long::sum));
+        return counts;
+    }
+
     public Optional<NotificationFact> markRead(PublicId notificationId, PublicId recipientId, long tenantId) {
         return facts.markInboxRead(notificationId, recipientId, tenantId, time.now());
     }

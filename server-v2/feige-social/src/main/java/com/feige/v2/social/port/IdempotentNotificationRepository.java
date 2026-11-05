@@ -32,6 +32,9 @@ public interface IdempotentNotificationRepository {
 
     long unreadCount(PublicId recipientId, long tenantId);
 
+    /** 按动作分组的未读数（P2-10）：一次 GROUP BY，不按类目逐条扫表。 */
+    java.util.Map<Notification.NotificationAction, Long> unreadCountsByAction(PublicId recipientId, long tenantId);
+
     void markRead(PublicId notificationId, Notification read);
 
     int markAllRead(PublicId recipientId, long tenantId, java.time.Instant readAt);

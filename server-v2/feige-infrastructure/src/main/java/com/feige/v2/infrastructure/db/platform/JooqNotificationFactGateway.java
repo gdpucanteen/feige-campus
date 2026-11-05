@@ -254,6 +254,24 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
     }
 
     @Override
+    public java.util.Map<String, Long> unreadInboxCountsByKind(PublicId recipientId, long tenantId) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        java.util.Map<String, Long> counts = new java.util.LinkedHashMap<>();
+        dsl.select(KIND, org.jooq.impl.DSL.count())
+                .from(NOTIFICATION)
+                .where(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(INBOX_ROW)
+                .and(READ_AT.isNull())
+                .groupBy(KIND)
+                .fetch(row -> {
+                    counts.put(row.value1(), row.value2().longValue());
+                    return null;
+                });
+        return counts;
+    }
+
+    @Override
     public Optional<NotificationFact> markInboxRead(PublicId notificationId, PublicId recipientId,
                                                     long tenantId, Instant readAt) {
         Objects.requireNonNull(notificationId, "notificationId");

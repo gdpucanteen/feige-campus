@@ -10,6 +10,7 @@ const { contentApi } = vi.hoisted(() => ({
   contentApi: {
     listNotifications: vi.fn(),
     listPlatformNotifications: vi.fn(),
+    getNotificationUnreadCounts: vi.fn(),
     markNotificationRead: vi.fn(),
     markAllNotificationsRead: vi.fn(),
     markPlatformNotificationRead: vi.fn(),
@@ -57,6 +58,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   contentApi.listNotifications.mockResolvedValue(platformPage([], false, null))
   contentApi.listPlatformNotifications.mockResolvedValue(platformPage([], false, null))
+  contentApi.getNotificationUnreadCounts.mockResolvedValue({ counts: {}, total: 0 })
 })
 
 describe('通知面板（P1-11 类目空页 + hasMore）', () => {
@@ -100,6 +102,64 @@ describe('通知面板（P1-11 类目空页 + hasMore）', () => {
     await wrapper.vm.loadMore()
     await flushPromises()
     expect(wrapper.vm.state).toBe('empty')
+    wrapper.unmount()
+  })
+})
+
+/**
+ * P2-10：未读数按类目。角标数字必须来自聚合端点（社交 + 平台两源、九类恒在），
+ * 不能拿当前页的局部统计冒充；聚合失败只牺牲角标，列表照常可用。
+ */
+describe('通知面板按类目未读角标（P2-10）', () => {
+  const COUNTS = {
+    COMMENT: 2, REPLY: 1, REACTION: 0, FOLLOW: 0, DM: 0,
+    SYSTEM: 3, TRADE: 4, VERIFICATION: 0, REMINDER: 0,
+  }
+
+  it('胶囊只给有未读的类目挂角标，工具栏总数用聚合值', async () => {
+    contentApi.getNotificationUnreadCounts.mockResolvedValue({ counts: COUNTS, total: 10 })
+    const wrapper = await mountPanel()
+
+    const badges = wrapper.findAll('.v2-notify__chip-badge').map((node) => node.text())
+    expect(badges.sort()).toEqual(['1', '2', '3', '4'])
+    expect(wrapper.vm.unreadCount).toBe(10)
+    wrapper.unmount()
+  })
+
+  it('点开一条未读后，该类目角标与总数各减一', async () => {
+    contentApi.getNotificationUnreadCounts.mockResolvedValue({ counts: COUNTS, total: 10 })
+    contentApi.listNotifications.mockResolvedValue({
+      items: [{ id: 'n-comment', category: 'COMMENT', title: '有人评论', createdAt: '2026-11-03T01:00:00Z', read: false }],
+      hasMore: false,
+      nextCursor: null,
+      unreadCount: 3,
+    })
+    contentApi.markNotificationRead.mockResolvedValue({ id: 'n-comment', read: true })
+    const wrapper = await mountPanel()
+
+    await wrapper.vm.markRead(wrapper.vm.items[0])
+    await flushPromises()
+
+    expect(wrapper.vm.categoryUnread.COMMENT).toBe(1)
+    expect(wrapper.vm.unreadCount).toBe(9)
+    const badges = wrapper.findAll('.v2-notify__chip-badge').map((node) => node.text())
+    expect(badges.sort()).toEqual(['1', '1', '3', '4'])
+    wrapper.unmount()
+  })
+
+  it('聚合端点失败：列表照常成功，角标不显示，总数退回列表响应口径', async () => {
+    contentApi.getNotificationUnreadCounts.mockRejectedValue(new Error('counts down'))
+    contentApi.listNotifications.mockResolvedValue({
+      items: [{ id: 'n-1', category: 'COMMENT', title: '有人评论', createdAt: '2026-11-03T01:00:00Z', read: false }],
+      hasMore: false,
+      nextCursor: null,
+      unreadCount: 5,
+    })
+    const wrapper = await mountPanel()
+
+    expect(wrapper.vm.state).toBe('success')
+    expect(wrapper.findAll('.v2-notify__chip-badge')).toHaveLength(0)
+    expect(wrapper.vm.unreadCount).toBe(5)
     wrapper.unmount()
   })
 })
