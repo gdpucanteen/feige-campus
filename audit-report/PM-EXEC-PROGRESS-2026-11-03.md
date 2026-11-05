@@ -66,6 +66,11 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - **共享工作树存量红（非本批引入）**：V-20 同意闭环已于 `3ccdc51d` 落链，全量单测恢复 3972 绿；
   但 `check-contract-sync` 仍有 3 项其自身缺口——`GET /account/consents`、`POST /consents`
   无前端调用、`AuthWechatSessionRequest.consents` 未进契约。需该泳道自行收口，不能由本批代签。
+- **自足性闸在 HEAD 上是红的（非本卡引入）**：`check-committed-tree-imports --ref HEAD` 在
+  `8187998c` 与本卡提交后读数相同——**缺失 21 处（Java 16／前端 5）**，全部是 V-20 同意/隐私授权
+  尚未入链的定义（`PublishedAgreementSnapshot`、`ConsentApplicationService`/`ConsentInput`/
+  `PublishedAgreementQueryPort`、`JooqPublishedAgreementAdapter`、`PrivacyAuthorizationSheet.vue`、
+  `privacy-authorize.ts`）；本卡未改变扫描面。干净检出/CI 从零构建会在解析期崩，合并前必须由该泳道补齐。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。

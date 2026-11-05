@@ -31,6 +31,9 @@
 - 前端：`NotificationsPanel.spec.ts` **7/7**；`pnpm -C apps/mini-program type-check` 通过。
 - 契约：`pnpm -C packages/api-contract test` **202/202**（含操作数 461 → 462）。
 - `check-contract-sync.mjs`：本卡路由已消费；仅剩 V-20 既有 3 项缺口（非本卡）。
+- `check-committed-tree-imports.mjs --ref HEAD`：exit=1，缺失 21 处（Java 16／前端 5）；
+  与父提交 `8187998c` 读数完全一致（该闸在父提交即红），全部是 V-20 同意/隐私授权未入链的定义，
+  本卡未改变扫描面。
 
 ## 未验证
 
