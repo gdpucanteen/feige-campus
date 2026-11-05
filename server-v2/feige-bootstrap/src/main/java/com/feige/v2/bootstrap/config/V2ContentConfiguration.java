@@ -173,12 +173,18 @@ public class V2ContentConfiguration {
      * 媒体访问的真实实现：{@code feige.v2.storage.enabled=true} 时生效。只读 {@code media_object}
      * 的持久化事实（归属/可用态/图片 MIME），不需要对象存储连通性——能用它的前提是媒体上传链路
      * 已通（同一开关），否则库里根本没有 APPROVED 行可挂载。
+     *
+     * <p>删帖级联的退休（{@code retireAfterContentDeletion}）转调媒体应用服务：保留期
+     * （{@code retention_until = now + MediaPolicy.retentionPeriod()}）的真源在媒体侧，
+     * {@code media_object} 上没有策略列，适配器自己算就是造第二个真源。
      */
     @Bean
     @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
             prefix = "feige.v2.storage", name = "enabled", havingValue = "true")
-    MediaAccessPort jooqMediaAccessPort(DSLContext dsl) {
-        return new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl);
+    MediaAccessPort jooqMediaAccessPort(DSLContext dsl,
+                                        com.feige.v2.platform.media.MediaApplicationService media) {
+        return new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl,
+                media::retireAfterContentDeletion);
     }
 
     /**
