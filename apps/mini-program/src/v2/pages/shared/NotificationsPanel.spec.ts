@@ -20,6 +20,18 @@ const { contentApi } = vi.hoisted(() => ({
 }))
 
 vi.mock('../../services/api/content', () => contentApi)
+type FrameHandler = (n: { notificationId: string; kind?: string; route?: string }) => void
+const { realtime, unsubscribeSpy } = vi.hoisted(() => {
+  const unsubscribeSpy = vi.fn()
+  return {
+    unsubscribeSpy,
+    realtime: {
+      startRealtimeNotifications: vi.fn(),
+      onRealtimeNotification: vi.fn((_handler: FrameHandler) => unsubscribeSpy),
+    },
+  }
+})
+vi.mock('../../services/realtime-notify', () => realtime)
 vi.mock('../../i18n', () => ({
   useMiniI18n: () => ({ t: (key: string) => key }),
   t: (key: string) => key,
@@ -89,5 +101,48 @@ describe('通知面板（P1-11 类目空页 + hasMore）', () => {
     await flushPromises()
     expect(wrapper.vm.state).toBe('empty')
     wrapper.unmount()
+  })
+})
+
+/**
+ * #55：通知实时帧的消费端。服务端一直把通知扇进那条 socket（负载里就有 route），
+ * 但全仓没人读 ⇒ 面板只能等下一次进页/下拉。这里钉住"帧到即回源"这条新行为与合并窗——
+ * 不钉的话，通道接通了也没人消费，缺陷原样存在。
+ */
+describe('通知面板接上实时帧（#55）', () => {
+  it('挂载即启动通道并订阅；卸载时退订句柄可调用（不留没人收的 socket 回调）', async () => {
+    vi.useRealTimers()
+    const wrapper = await mountPanel()
+    expect(realtime.startRealtimeNotifications).toHaveBeenCalledTimes(1)
+    expect(realtime.onRealtimeNotification).toHaveBeenCalledTimes(1)
+    expect(typeof realtime.onRealtimeNotification.mock.calls[0][0]).toBe('function')
+    expect(unsubscribeSpy).not.toHaveBeenCalled()
+    wrapper.unmount()
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('帧到之后合并窗内只回源一次（连号通知不得打出一串列表请求）', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountPanel()
+      expect(contentApi.listNotifications).toHaveBeenCalledTimes(1)
+      const onFrame = realtime.onRealtimeNotification.mock.calls[0][0]
+
+      onFrame({ notificationId: 'n-1', kind: 'REPORT_OUTCOME', route: '/v2/pages/reports/index' })
+      onFrame({ notificationId: 'n-2', kind: 'FOLLOW', route: '' })
+      // 合并窗未到：一次请求都不该发出去
+      expect(contentApi.listNotifications).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(800)
+      await flushPromises()
+      expect(contentApi.listNotifications).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(5_000)
+      await flushPromises()
+      expect(contentApi.listNotifications).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

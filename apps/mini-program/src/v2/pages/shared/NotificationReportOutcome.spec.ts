@@ -29,6 +29,12 @@ const { contentApi, taro } = vi.hoisted(() => ({
 }))
 
 vi.mock('../../services/api/content', () => contentApi)
+// 面板自 #55 起挂了一条实时通知通道；本用例只判举报结果的渲染与跳转，
+// 通道在这里必须挡掉——它默认实现会去读 Taro.storage，而本文件的 taro 桩只给了导航与提示。
+vi.mock('../../services/realtime-notify', () => ({
+  startRealtimeNotifications: vi.fn(),
+  onRealtimeNotification: vi.fn(() => vi.fn()),
+}))
 vi.mock('../../i18n', () => ({
   useMiniI18n: () => ({ t: (key: string) => key }),
   t: (key: string) => key,

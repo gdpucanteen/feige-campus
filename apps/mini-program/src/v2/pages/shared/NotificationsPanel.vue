@@ -131,7 +131,7 @@
  *  - 原"私信入口行"已移除：dm-list 本就是 tabBar 页，notifyTo 打不开 tab 页（weapp 限制），
  *    且 Threads /activity 也没有私信入口。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { mapWithConcurrency } from '../../shared/concurrency'
 import {
@@ -148,6 +148,7 @@ import {
 import { errorTextOf, relativeTimeCn as relativeTimeOf, describePageError, type PageErrorKind, type PagePhase } from './page-utils'
 import FeigeErrorPhase from './FeigeErrorPhase.vue'
 import { contentDetailPath } from './content-status'
+import { onRealtimeNotification, startRealtimeNotifications } from '../../services/realtime-notify'
 import { useMiniI18n } from '../../i18n'
 
 const { t } = useMiniI18n()
@@ -394,8 +395,14 @@ async function markRead(item: Notification): Promise<void> {
 }
 
 /**
- * 后端 route 字段归一化（V111：WS 站内推送负载已带 route；REST 列表自 PMX-P1-12 起
- * 社交通知也在举报结果行上带 /v2/pages/reports/index）。
+ * 后端 route 字段归一化（REST 列表自 PMX-P1-12 起在举报结果通知上带 /v2/pages/reports/index）。
+ * WS 扇出帧里其实**有** route（`RedisWsNotificationChannelAdapter.toJson` 就写了这个键），
+ * 但这条帧在本项目没有任何消费方：小程序唯一的 socket 消费者是私信页，而通知帧与聊天帧**同一个
+ * `type: "chat.message"`**（服务端两种推送都走 `V2RealtimeJson.chatPush`），私信页按
+ * `message.conversationId === 当前会话` 过滤 ⇒ 通知帧没有 conversationId，在那一条判据上被静默丢掉。
+ * 所以实时推送此前只是"服务端往 Redis 多写一条"，结论与路由要等下一次 GET /notifications 才拿得到。
+ * #55 的缺口是这条链没有消费端，不是负载缺字段——消费端落在
+ * `services/realtime-notify.ts`（按 `message.notificationId` 识别，不看 type），现读与定性见台账 §103.7。
  * 后端 route 是微信订阅消息落地页路径，形如 `/pages/errand/order-detail/index?id=...`，
  * 与 V2 实际路由（/v2/pages-trade/**）不一致，这里做前缀映射到 V2 真页面；
  * 已经是 `/v2/` 前缀的直接信任。无法映射的 route 不用，回退到按类目派生。
@@ -584,8 +591,34 @@ defineExpose({
   categoryLabel,
 })
 
+let unsubscribeRealtime: (() => void) | null = null
+let realtimeTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 帧到 → 合并一次回源：连号通知只拉一次列表，不改任何读口径。 */
+function scheduleRealtimeRefresh(): void {
+  if (realtimeTimer !== null) return
+  realtimeTimer = setTimeout(() => {
+    realtimeTimer = null
+    void load()
+  }, 800)
+}
+
 onMounted(() => {
   void load()
+  // #55：通知实时帧的消费端。服务端早就把 kind/title/body/route 扇进那条 socket，
+  // 此前全仓没人读 ⇒ 面板只能等下一次进页或下拉才见新结论。帧到即回源，800ms 合并窗
+  // 只防"连号通知打出一串请求"，不改变列表口径（回源走的还是原来那条 REST）。
+  startRealtimeNotifications()
+  unsubscribeRealtime = onRealtimeNotification(scheduleRealtimeRefresh)
+})
+
+onBeforeUnmount(() => {
+  if (realtimeTimer !== null) {
+    clearTimeout(realtimeTimer)
+    realtimeTimer = null
+  }
+  unsubscribeRealtime?.()
+  unsubscribeRealtime = null
 })
 </script>
 
