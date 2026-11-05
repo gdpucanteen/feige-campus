@@ -15,7 +15,14 @@ type ActionSheetOptions = {
   fail: () => void
 }
 
-const { taro, apiClient, shell, pullRefresh, contentApi, identityApi } = vi.hoisted(() => ({
+/**
+ * #59 之后 app.ts 自己持有通知实时通道：这里必须把通道换成可控替身，
+ * 否则真实现会去读被 mock 掉的 client（里面没有 currentAccessToken）。
+ * handlers 必须每轮复位——resetModules 之后旧模块的闭包还挂在这个数组上，
+ * 不清就是"给已经不存在的 DOM 刷红点"，还会把请求数算进本轮。
+ */
+const { taro, apiClient, shell, pullRefresh, contentApi, identityApi, realtime } = vi.hoisted(() => {
+  const bag = {
   taro: {
     reLaunch: vi.fn(() => Promise.resolve()),
     onError: vi.fn(),
@@ -30,7 +37,28 @@ const { taro, apiClient, shell, pullRefresh, contentApi, identityApi } = vi.hois
   pullRefresh: vi.fn(),
   contentApi: { listNotifications: vi.fn() },
   identityApi: { me: vi.fn() },
-}))
+  }
+  const realtime = {
+    handlers: [] as Array<(n: { notificationId: string }) => void>,
+    startRealtimeNotifications: vi.fn(),
+    stopRealtimeNotifications: vi.fn(),
+    onRealtimeNotification: vi.fn((handler: (n: { notificationId: string }) => void) => {
+      realtime.handlers.push(handler)
+      return () => {
+        const index = realtime.handlers.indexOf(handler)
+        if (index >= 0) realtime.handlers.splice(index, 1)
+      }
+    }),
+    /** 模拟一帧到达（所有当前订阅者都收到）。 */
+    emit(notification: { notificationId: string }): void {
+      for (const handler of [...realtime.handlers]) handler(notification)
+    },
+    reset(): void {
+      realtime.handlers.length = 0
+    },
+  }
+  return { ...bag, realtime }
+})
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('./v2/services/api/client', () => ({ apiClient, onTokensLifecycle: apiClient.onTokensLifecycle }))
@@ -39,6 +67,7 @@ vi.mock('./v2/shared/shell-events', () => ({
 }))
 vi.mock('./v2/shared/pull-refresh-gesture', () => ({ installH5PullRefresh: pullRefresh }))
 vi.mock('./v2/services/api/content', () => contentApi)
+vi.mock('./v2/services/realtime-notify', () => realtime)
 vi.mock('./v2/services/api/identity', () => identityApi)
 
 // 环境兼容：本机 Node 26 的全局 localStorage 与 jsdom window 组合下可能缺失
@@ -78,6 +107,7 @@ beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
   shell.handler = null
+  realtime.reset()
   process.env.TARO_ENV = 'h5'
   document.body.innerHTML = ''
   document.body.className = ''
@@ -481,6 +511,33 @@ describe('app.ts H5 外壳 · 未读红点（refreshNotifBadge）', () => {
     fireShell('theme')
     await Promise.resolve()
     expect(contentApi.listNotifications).toHaveBeenCalledTimes(1)
+  })
+
+  it('#59：实时帧到达即重画红点，绕过 60 秒节流', async () => {
+    contentApi.listNotifications.mockResolvedValue({ items: [], hasMore: false, nextCursor: null, unreadCount: 0 })
+    setHash('#/v2/pages/feed/index')
+    await importApp()
+    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(1))
+    // 先确认订阅者真的挂上了：否则下面的超时是「没人收帧」而不是「红点没刷」。
+    expect(realtime.handlers.length).toBeGreaterThan(0)
+    expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).toBe('none')
+
+    // 时钟不推进：窗口内的第二发请求只能由 force=true 的帧触发。
+    contentApi.listNotifications.mockResolvedValue({ items: [], hasMore: false, nextCursor: null, unreadCount: 5 })
+    realtime.emit({ notificationId: 'n-1' })
+    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(2))
+    expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).toBe('block')
+  })
+
+  it('#59 对照：帧到达但服务端说没有未读，红点仍不亮', async () => {
+    contentApi.listNotifications.mockResolvedValue({ items: [], hasMore: false, nextCursor: null, unreadCount: 0 })
+    setHash('#/v2/pages/feed/index')
+    await importApp()
+    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(1))
+    realtime.emit({ notificationId: 'n-1' })
+    // 刷新的判据是 unreadCount，不是"收到帧"这件事本身——否则已读后的任何一帧都会点亮。
+    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(2))
+    expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).not.toBe('block')
   })
 })
 

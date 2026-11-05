@@ -28,6 +28,8 @@ import { apiClient, onTokensLifecycle } from './v2/services/api/client'
 import { appPinia } from './v2/stores/pinia'
 // R-15 第三刀：token 生命周期（登录/401 刷新成功 saved、登出/会话死亡 cleared）→ session store 内存态。
 import { syncSessionWithTokensEvent } from './v2/stores/session'
+import { onRealtimeNotification, startRealtimeNotifications, stopRealtimeNotifications } from './v2/services/realtime-notify'
+import { refreshWeappNotifDot } from './v2/shared/tabbar-badge'
 
 initMiniI18n()
 initTheme()
@@ -55,12 +57,26 @@ const pullNavConfig = () => {
 }
 onTokensLifecycle?.((event) => {
   syncSessionWithTokensEvent(event)
+  // #59：实时通知通道跟着会话走。登录/刷新成功即连（通道自己会读新令牌），
+  // 登出或会话死亡即停手——留一条已失效令牌的 socket 只会不断 401 重连。
+  if (event === 'saved') startRealtimeNotifications()
+  else stopRealtimeNotifications()
   if (event === 'saved') pullNavConfig()
 })
 
 // 底部导航配置（V107）：启动即拉服务端全局底栏（items≤5 + 全局样式），换签后写 storage，
 // 供 weapp 原生 custom-tab-bar 与 H5 外壳渲染；拉取失败（离线/未登录）静默回落本地默认。
 pullNavConfig()
+
+// #59：通知实时通道由应用层持有（此前只有通知面板挂载时才连，离开面板即退订）。
+// 冷启动时令牌可能已在 storage 里，这里直接 start：没令牌它自己就不连，不排空转的重连。
+// 帧到的动作两端各一份但口径相同：weapp 写自定义 tabBar 的 notifDot，H5 由外壳即时重绘。
+startRealtimeNotifications()
+if (process.env.TARO_ENV === 'weapp') {
+  onRealtimeNotification(() => {
+    void refreshWeappNotifDot()
+  })
+}
 
 // 全局兜底：渲染异常与未处理拒绝进错误缓冲（上报等 telemetry 契约）；
 // 页面不存在回到首页，不再白屏。
@@ -336,6 +352,10 @@ if (process.env.TARO_ENV === 'h5') {
       }
     })()
   }
+
+  // #59：通知实时帧到达即重画未读红点（force=true 绕过 60s 节流）。
+  // 面板自身还有一份订阅：那份刷的是列表，这份刷的是角标，两者不是同一件事。
+  onRealtimeNotification(() => refreshNotifBadge(true))
 
   // 全局样式落地（V107）：背景色/高度随配置；页面高度扣减用 --feige-nav-height（渲染后的真实高度）。
   // 上边框（borderStyle）：black=深色分隔线、white=浅色分隔线、none=无分隔线（对标微信 tabBar borderStyle）。

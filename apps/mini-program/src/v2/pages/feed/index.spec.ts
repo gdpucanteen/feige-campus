@@ -9,7 +9,7 @@ import { NetworkError, V2ApiError } from '../../services/api/client'
 import { resetReactionKindSettings } from '../shared/reaction-kinds'
 import { forgetFeedScroll } from '../shared/feed-scroll-memory'
 
-const { taro, contentApi } = vi.hoisted(() => ({
+const { taro, contentApi, badge } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -42,7 +42,12 @@ const { taro, contentApi } = vi.hoisted(() => ({
     reportContent: vi.fn(),
     listFavoriteFolders: vi.fn(),
   },
+  // #59：刷红点的动作本体已抽到 shared/tabbar-badge.ts，页面只剩"何时触发"这一半，
+  // 用替身把动作钉成可数的调用。
+  badge: { refreshWeappNotifDot: vi.fn(() => Promise.resolve(false)) },
 }))
+
+vi.mock('../../shared/tabbar-badge', () => badge)
 
 vi.mock('@tarojs/taro', () => ({
   default: { ...taro, stopPullDownRefresh: taro.stopPullDownRefresh, pageScrollTo: taro.pageScrollTo },
@@ -973,6 +978,47 @@ describe('v2 首页瀑布流：下拉刷新绕过读缓存（P2-8）', () => {
     await flushPromises()
     expect(contentApi.feedPager.mock.calls.every((call) => call[1] === undefined)).toBe(true)
     wrapper.unmount()
+  })
+
+  // #59 之后"刷红点"这个动作本体在 shared/tabbar-badge.ts（实时帧与这里的轮询共用一份），
+  // 页面这一侧只剩触发条件：weapp + 已登录 + 60 秒窗口外。漏掉任一条都是一次注定 401 的
+  // 请求，或一次"切回 tab 就重复拉未读"的抖动，所以逐条钉住。
+  it('weapp 未读红点：登录态 + 60 秒节流；未登录一次都不请求', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    // 环境变量是本用例唯一的"全局态"，断言中途红也必须还原——否则后面每个用例
+    // 都跑在 weapp 分支上，第一红因会被 collateral 淹掉。
+    const envBefore = process.env.TARO_ENV
+    process.env.TARO_ENV = 'weapp'
+    taro.getStorageSync.mockImplementation((key: string) => (key === 'v2_access_token' ? 'tok-1' : ''))
+    const wrapper = await mountPage()
+    const fire = () => {
+      for (const call of taro.useDidShow.mock.calls) {
+        if (typeof call[0] === 'function') (call[0] as () => void)()
+      }
+    }
+    try {
+      fire()
+      expect(badge.refreshWeappNotifDot).toHaveBeenCalledTimes(1)
+      // 窗口内再切回来：不重复请求
+      fire()
+      expect(badge.refreshWeappNotifDot).toHaveBeenCalledTimes(1)
+
+      const realNow = Date.now()
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(realNow + 61_000)
+      fire()
+      nowSpy.mockRestore()
+      expect(badge.refreshWeappNotifDot).toHaveBeenCalledTimes(2)
+
+      // 登出（storage 里没有令牌）：即便窗口已过也不再请求，避免一次注定 401 的请求
+      taro.getStorageSync.mockReturnValue('')
+      const nowLater = vi.spyOn(Date, 'now').mockReturnValue(realNow + 122_000)
+      fire()
+      nowLater.mockRestore()
+      expect(badge.refreshWeappNotifDot).toHaveBeenCalledTimes(2)
+    } finally {
+      process.env.TARO_ENV = envBefore
+      wrapper.unmount()
+    }
   })
 })
 

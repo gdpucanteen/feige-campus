@@ -31,6 +31,12 @@ vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('./v2/shared/theme', () => theme)
 vi.mock('./v2/shared/crash-buffer', () => crash)
 vi.mock('./v2/services/api/client', () => clientApi)
+// #59：app 入口持有实时通知通道；本文件只判失败面，通道必须是替身（真实现会去读未 mock 的令牌）。
+vi.mock('./v2/services/realtime-notify', () => ({
+  startRealtimeNotifications: vi.fn(),
+  stopRealtimeNotifications: vi.fn(),
+  onRealtimeNotification: vi.fn(() => vi.fn()),
+}))
 vi.mock('./app.scss', () => ({}))
 // 入口现在还引入 i18n 运行时（需要 vue 的 ref）；这里只替换 createApp，其余 vue 导出保持真实实现。
 vi.mock('vue', async (importOriginal) => {

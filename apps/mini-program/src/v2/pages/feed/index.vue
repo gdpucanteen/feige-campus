@@ -384,7 +384,7 @@ import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import Taro, { useDidShow, usePageScroll, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
 // qrcode（~35KB min）仅在分享海报时按需动态 import，不进 feed 主包 chunk。
-import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getMediaDownloadUrls, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
+import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getMediaDownloadUrls, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import { V2ApiError, type CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 // R-15 第二刀：登录态只读消费 session store（不写 storage、不改变数据获取逻辑）。
@@ -426,6 +426,7 @@ import {
 } from '../../shared/poster/poster-shared'
 import { downloadH5Poster, saveWeappCanvasPoster } from '../../shared/poster/poster-save'
 import { resolvePosterQrSource } from '../../shared/poster/poster-qr'
+import { refreshWeappNotifDot } from '../../shared/tabbar-badge'
 import {
   adminBanUser,
   adminDeleteContent,
@@ -1495,6 +1496,8 @@ useDidShow(() => {
 })
 // 通知未读红点（weapp 自定义 tabBar）：60 秒节流拉一次未读数，红点状态写回 tabBar 组件
 // （组件纯展示、不带请求逻辑——API base/令牌都在应用层，红点口径与 H5 一致：有未读即亮）
+// 动作本体抽到 shared/tabbar-badge.ts：#59 之后"轮询到点"与"实时帧到达"是同一个动作的两个触发器，
+// 复制两份迟早让红点在两处口径之间分叉。
 let notifDotAt = 0
 useDidShow(() => {
   if (process.env.TARO_ENV !== 'weapp') return
@@ -1505,17 +1508,7 @@ useDidShow(() => {
   const now = Date.now()
   if (now - notifDotAt < 60000) return
   notifDotAt = now
-  void (async () => {
-    try {
-      const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
-      const tabBar = page?.getTabBar?.()
-      if (!tabBar) return
-      const pageData = await listNotifications({ limit: 1 })
-      tabBar.setData?.({ notifDot: (pageData.unreadCount ?? 0) > 0 })
-    } catch {
-      // 未登录/离线：不显示红点（不伪装已核实）
-    }
-  })()
+  void refreshWeappNotifDot()
 })
 useDidShow(() => {
   // 静默刷新不动用 fresh：这里只做"不过夜"的兜底，读缓存的 5 秒 TTL 本身就是它的新鲜度上界；
