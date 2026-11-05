@@ -46,13 +46,13 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 | 项 | 结果 |
 |---|---|
 | 后端模块单测（本批改动面） | money **134/134**、platform **410/410**、web **1079/1079**（均为完整模块，非子集） |
-| 后端全量单测 | **当前不可判定**：并行会话的 consent WIP（`JooqConsentRepositoryTest` ClassCastException）使全量泳道红；本批提交前最后一次全量绿为 3899/3899（consent WIP 落盘前），不得拿旧读数冒充当前全量绿 |
-| 契约测试（提交后 HEAD，detached worktree） | **202 / 202** |
+| 后端全量单测（V-20 落链后复跑） | **3972 / 0 failures / 0 errors / 0 skipped**，11 模块 BUILD SUCCESS |
+| 契约测试 | **202 / 202** |
 | 管理端全量 `pnpm -C apps/admin test` | **1320 / 1320** |
-| 小程序全量 `pnpm -C apps/mini-program test` | **1955 / 1955** |
+| 小程序全量 `pnpm -C apps/mini-program test` | **1987 / 1987**（V-20 注册页用例并入后） |
 | admin `vue-tsc --noEmit` | 通过 |
-| 静态门禁 10 个（A–H + runtime） | 全部 EXIT=0（contract-sync 另见“共享工作树存量红”） |
-| 迁移/目录 | 工作树 144 迁移 / 144 回滚；HEAD 链 V1..V143 连续且各有回滚；160 表 / 孤儿 0 |
+| 静态门禁（9 个 .mjs + runtime） | 9 个全 EXIT=0；`check-contract-sync` 仍有 **3 项 V-20 同意闭环缺口**（非本批） |
+| 迁移/目录 | 工作树 144 / 144、HEAD 链 V1..V144 连续且各有回滚；161 表 / 孤儿 0 |
 | 真库 IT（本批次新增/复跑） | P0-01 2/2、P0-04 2/2、P0-05 9/9、P1-10 1/1 |
 
 ## 四、未验证 / 风险
@@ -62,8 +62,9 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - P0-02/P0-03 与 P1-01/P1-02 由并行会话负责，本台账不替对方签收；合并前需复跑全量。
   2026-11-06 只读复跑其 commerce WIP：38/38 绿（E1），但代码仍未落链、无 P0-02/03 真库 IT。
 - P1-10 的匿名化按小时调度：保留期到期后存在最长约 1 小时 + 批处理的释放延迟；对外文案不得承诺秒级重注册。
-- **共享工作树存量红（非本批引入）**：并行会话的 V-20 同意闭环未完成（consent 契约/控制器未落链、
-  `JooqConsentRepositoryTest` 红）；本批提交已过滤掉 consent 契约 hunk，未夹带对方文件。
+- **共享工作树存量红（非本批引入）**：V-20 同意闭环已于 `3ccdc51d` 落链，全量单测恢复 3972 绿；
+  但 `check-contract-sync` 仍有 3 项其自身缺口——`GET /account/consents`、`POST /consents`
+  无前端调用、`AuthWechatSessionRequest.consents` 未进契约。需该泳道自行收口，不能由本批代签。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。
