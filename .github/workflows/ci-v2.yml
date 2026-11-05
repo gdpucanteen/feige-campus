@@ -128,7 +128,10 @@ jobs:
       # 而干净检出、CI 从零构建、单独 cherry-pick 在解析期就崩。判据坐标只能是 git ls-tree <ref>。
       # 本轮接入时 HEAD 就是红的（identity 两型 + platform 一个端口从未入链），这是真读数，
       # 不是门禁误报；修复由各流各补一笔，补完这条自然转绿。
-      - name: 提交树 import 自足性（链上引用的每个本地类型都必须在同一棵树上）
+      # §113 起同一把尺子加了三条前端判据（S5 apps/** 的 import/require/@import、S6 别名按各自
+      # 工程目录现读且不许跨工程合表、S7 前端空转闸）：接入当轮读数 Java 16 处 + 前端 5 处，
+      # 两侧都已在台账 §113 按名字归到 V-20 / V-21 两条泳道，仍然不是误报。
+      - name: 提交树 import 自足性（链上引用的每个本地类型都必须在同一棵树上，Java 与前端两面）
         run: node scripts/v2/check-committed-tree-imports.mjs
       - name: 提交树自足性门禁自身的判别力自证
         run: node scripts/v2/check-committed-tree-imports.mjs --selftest

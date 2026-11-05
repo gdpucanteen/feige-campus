@@ -21,10 +21,19 @@
  *     只认末段大写字母的那版实现把 85 条成员导入读成了断链（实测假红，量具自己先红）。
  *  S4 空转闸：跟踪面 0、`.java` 面 0、说明符 0、本地解析成功 0 —— 任一命中都是"不可用"，
  *     退出码 2，不允许与"缺失 0 处"共用一个读数。
+ *  S5 前端面（本轮新增）：`apps/**` 里的 `import … from '…'`、`import '…'`、`require('…')`、
+ *     scss 的 `@import '…'` 用同一把尺子量。缺陷形状与 Java 侧一字不差，而 Java 尺子根本看不见它——
+ *     台账 §112.5 的第一发实测就是 `app.ts` 与四只页面引用的隐私弹层组件从未入链。
+ *  S6 别名从**被审那棵树自己的**配置现读，且**每张表只管辖自己目录下的文件**：两个前端工程都定义
+ *     `'@'`，合成一张表时后读的把先读的顶掉，实测把管理端 52 处 `@/test/mount-helper` 判成断链
+ *     （链上那只文件一直在）。反向排序更糟：mini 的真断链会被解析进 admin 树而静默放绿。
+ *  S7 前端空转闸：扫描面 0 / 说明符 0 / 解析成功 0 / 给了 `--web-config` 却读出 0 个键 ⇒ 退出码 2。
+ *     注释行整行退出判据，行尾注释先切再抽说明符（散文里的反引号会伪造出一条名叫 `/` 的"引用"）。
  *
  * 用法：
  *   node scripts/v2/check-committed-tree-imports.mjs --selftest
  *   node scripts/v2/check-committed-tree-imports.mjs [--ref <rev> [--scope <dir>] [--prefix <pkg>]] [--json]
+ *                                                    [--no-web] [--web-scope <dir>] [--web-config <树上路径>] [--web-ext <a,b,c>]
  * 退出码：0 = 无缺失；1 = 有缺失；2 = 不可用（参数/仓库/git 崩或解析器空转）。
  *
  * 注意 1 退出码的读法：本门禁默认审 `HEAD`。审历史 ref 时"工作树未跟踪同名候选"那一行只是提示
@@ -42,6 +51,27 @@ import { fileURLToPath } from 'node:url';
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DEF_SCOPES = ['server-v2'];
 const DEF_PREFIX = 'com.feige.';
+
+/**
+ * S5 前端引用面（同一把尺子打到 apps/ 上）：`.vue/.ts/.tsx/.js/.jsx/.mjs/.scss/.css` 里的
+ * `import … from '…'`、`import '…'`、`require('…')`、scss 的 `@import '…'`。
+ * 缺陷形状与 Java 侧一字不差：页面已 add、它 import 的共享组件还躺在工作树里没 add。
+ * 台账 §112.5 实测的第一发就是这一族——`app.ts:9` 与四只页面引用的隐私弹层组件从未入链，
+ * 而 Java 尺子量不到它（`.java` 面里根本没有这条引用）。
+ */
+const DEF_WEB_SCOPES = ['apps/mini-program/src', 'apps/mini-program/custom-tab-bar', 'apps/admin/src'];
+const DEF_WEB_CONFIGS = ['apps/admin/vite.config.ts', 'apps/mini-program/config/index.ts'];
+/** 省略扩展名的补全表：`.d.ts` 必须在表里（生成的类型声明也是链上文件，漏这档会整批假缺失）。 */
+const DEF_WEB_EXT = ['', '.ts', '.d.ts', '.tsx', '.vue', '.js', '.mjs', '.cjs', '.json', '.scss', '.css'];
+const WEB_TYPES = /\.(vue|ts|tsx|js|jsx|mjs|scss|css)$/;
+/**
+ * POSIX ERE（不是 JS 正则）：`git grep -E` 吃 `(?:…)` 会直接 status 128。
+ * 三类都得抓：`from '…'` / `require('…')`、副作用式 `import '…'`、scss 的 `@import '…'`。
+ */
+const WEB_GREP_ERE = "(from|require)[[:space:]]*\\(?[[:space:]]*[\"'`]"
+    + "|^import[[:space:]]+[\"'`]"
+    + "|@import[[:space:]]*(\\([^)]*\\)[[:space:]]*)?[\"'`]";
+
 /**
  * 引用面 = import 行 + 就地写全限定名的代码行（`new com.feige.v2.x.Y(...)`、
  * `com.feige.v2.x.Y.class`、方法参数声明里的 FQN）。只 grep import 行时，装配层用全限定名
@@ -54,7 +84,8 @@ function refEre(prefix) {
 }
 
 function parseArgs(argv) {
-    const o = { ref: 'HEAD', scopes: [], prefix: DEF_PREFIX, json: false };
+    const o = { ref: 'HEAD', scopes: [], prefix: DEF_PREFIX, json: false,
+        web: true, webScopes: [], webConfigs: [], webExt: [...DEF_WEB_EXT] };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         const val = () => {
@@ -66,9 +97,15 @@ function parseArgs(argv) {
         else if (a === '--scope') o.scopes.push(val());
         else if (a === '--prefix') o.prefix = val();
         else if (a === '--json') o.json = true;
+        else if (a === '--no-web') o.web = false;
+        else if (a === '--web-scope') o.webScopes.push(val());
+        else if (a === '--web-config') o.webConfigs.push(val());
+        else if (a === '--web-ext') o.webExt = val().split(',');
         else if (a.startsWith('--')) throw new Error(`未知选项 ${a}`);
     }
     if (o.scopes.length === 0) o.scopes = [...DEF_SCOPES];
+    if (o.web && o.webScopes.length === 0) o.webScopes = [...DEF_WEB_SCOPES];
+    if (o.web && o.webConfigs.length === 0) o.webConfigs = [...DEF_WEB_CONFIGS];
     if (a_isPrefixLike(o.prefix)) o.prefix = o.prefix.endsWith('.') ? o.prefix : `${o.prefix}.`;
     return o;
 }
@@ -185,6 +222,183 @@ function untrackedCandidates(git, misses) {
     return others.filter((p) => names.has(p.split('/').pop().replace(/\.java$/, '')));
 }
 
+// ==================== S5/S6/S7：前端引用面（同一把尺子，坐标仍是 git ls-tree） ====================
+
+/** `a/b/../c/index.ts` → `a/c/index.ts`（不碰文件系统：这只是说明符拼接，存在性由 tracked Set 判）。 */
+function pathJoin(...parts) {
+    const out = [];
+    for (const part of parts) {
+        if (!part) continue;
+        for (const seg of String(part).split('/')) {
+            if (seg === '' || seg === '.') continue;
+            if (seg === '..') { out.pop(); continue; }
+            out.push(seg);
+        }
+    }
+    return out.join('/');
+}
+function parentDir(p) {
+    const i = p.lastIndexOf('/');
+    return i < 0 ? '' : p.slice(0, i);
+}
+
+/**
+ * S6 别名从**被审那棵树自己的**配置现读，绝不读工作树那份：主树可能已经改过别名而链上那笔没有。
+ * 两种形状都认：Taro 的 `path.resolve(__dirname, …)` 与 Vite 的 `resolve(__dirname, …)`
+ * （管理端 vite.config.ts:29-31 就是后者——只认前者的那版实现读出 0 个键，`@/x` 会被误归
+ * "外部包"而永不判缺，正是静默假绿的形状）。
+ *
+ * **每张表绑在自己的配置目录上**，不能合成一张：两个前端工程都定义了 `'@'`
+ * （admin → apps/admin/src、mini → apps/mini-program/src），合成一张时后读的把先读的顶掉，
+ * 于是 admin 的 52 处 `@/test/mount-helper` 被判成断链（实测假红，链上那只文件一直在）。
+ * 反向排序同样致命——若顶掉的是 admin 那份，mini 的真断链就会被解析到 admin 树里而静默放绿。
+ * @returns Array<{dir: string, map: Record<string,string>}> 按目录深度降序，就近取第一张表
+ */
+function readWebAlias(git, ref, configs) {
+    const tables = [];
+    for (const config of configs) {
+        let src;
+        try {
+            src = git(['show', `${ref}:${config}`]);
+        } catch {
+            continue;
+        }
+        const block = src.match(/alias:\s*\{([\s\S]*?)\n\s{2,}\}/);
+        if (!block) continue;
+        const configDir = parentDir(config);
+        const map = {};
+        for (const m of block[1].matchAll(/['"]([^'"]+)['"]\s*:\s*(?:path\.)?resolve\(([^)]*)\)/g)) {
+            const segs = m[2].split(',').map((s) => s.trim());
+            if (segs[0] !== '__dirname') continue;
+            map[m[1]] = pathJoin(configDir, ...segs.slice(1).map((s) => s.replace(/^['"]|['"]$/g, '')));
+        }
+        if (Object.keys(map).length) tables.push({ dir: configDir, map });
+    }
+    return tables.sort((a, b) => b.dir.length - a.dir.length);
+}
+
+/** 取"管辖这只文件"的那张别名表：表目录是文件路径前缀里最深的那张（tables 已按深度降序）。 */
+function aliasTableFor(file, tables) {
+    return tables.find((t) => t.dir === '' || file.startsWith(`${t.dir}/`)) ?? null;
+}
+
+/** 一行里的前端本地说明符：from/require/import 与 scss 的 @import；相对与别名都算本地候选。 */
+function webSpecifiers(rawLine) {
+    // 行尾注释先切掉（只在 `//` 前有空白时切，`'https://a'` 这种串里的双斜杠不受影响）：
+    // 注释里的反引号散文会伪造说明符，实测把 `from`/`to` 那样的写法读成一条名叫 `/` 的引用。
+    const cut = rawLine.search(/\s\/\//);
+    const line = cut >= 0 ? rawLine.slice(0, cut) : rawLine;
+    const found = [];
+    for (const m of line.matchAll(/\b(?:from|require|import)\s*\(?\s*['"`]([^'"`]+)['"`]/g)) found.push(m[1]);
+    for (const m of line.matchAll(/@import\s+(?:\([^)]*\)\s*)?['"`]([^'"`]+)['"`]/g)) found.push(m[1]);
+    return [...new Set(found)];
+}
+
+/**
+ * 注释/文档行不参与判据。散文里的反引号会伪造出说明符：
+ * `* 时间窗：显式 \`from\`/\`to\` 优先` 这一行被 `from` + 反引号 + `/` + 反引号 抽成了一条
+ * 名为 `/` 的"引用"（实测假红一只，源文件是管理端 dashboard 的注释）。
+ * 代价是"注释掉的 import"也不算引用——那本来就不是引用。
+ */
+function isWebProseLine(line) {
+    const t = line.trim();
+    return /^(\/\/|\/\*|\*|-->|<!--|\*\/)/.test(t);
+}
+
+/**
+ * 省略扩展名补全 + 目录 index.*。`''` 那一档是"说明符写全了扩展名"，必须留在表首，
+ * 否则所有带扩展名的引用都会假报缺失（实测过同族翻车）。
+ */
+function resolveWebFile(base, tracked, exts) {
+    for (const e of exts) if (tracked.has(base + e)) return base + e;
+    for (const e of exts) if (e !== '' && tracked.has(`${base}/index${e}`)) return `${base}/index${e}`;
+    return null;
+}
+
+/** 返回链上路径 / 'external'（裸包名，不算缺失）/ null（判缺）。aliasTables 为空时按"无别名"处理。 */
+function resolveWebSpec(spec, fromFile, aliasTables, tracked, exts) {
+    if (spec.startsWith('.')) return resolveWebFile(pathJoin(parentDir(fromFile), spec), tracked, exts);
+    const table = aliasTableFor(fromFile, aliasTables);
+    if (table) {
+        const key = Object.keys(table.map).filter((k) => spec === k || spec.startsWith(`${k}/`))
+            .sort((a, b) => b.length - a.length)[0];
+        if (key !== undefined) return resolveWebFile(pathJoin(table.map[key], spec.slice(key.length)), tracked, exts);
+    }
+    // 绝对/`~` 开头的说明符既不是裸包名也没有本地锚点：判缺（webpack 的 ~ 前缀同理）
+    if (spec.startsWith('/') || spec.startsWith('~')) return null;
+    return 'external';
+}
+
+function auditWeb(o, git) {
+    const tracked = new Set(git(['ls-tree', '-r', '--name-only', o.ref]).split('\n').filter(Boolean));
+    const inScope = (f) => o.webScopes.some((s) => f.startsWith(`${s.replace(/\/$/, '')}/`));
+    const files = [...tracked].filter((f) => inScope(f) && WEB_TYPES.test(f));
+    const aliasTables = readWebAlias(git, o.ref, o.webConfigs);
+    let grep = '';
+    try {
+        grep = git(['grep', '-I', '-n', '-E', WEB_GREP_ERE, o.ref, '--', ...o.webScopes]);
+    } catch (err) {
+        // 零命中的退出码是 1（正常空面），其它非零是崩溃 ⇒ 只接 1
+        if (err.status !== 1) {
+            throw new Error(`git grep（前端面）失败（status ${err.status}）：${String(err.stderr || err.message).trim().slice(0, 240)}`);
+        }
+        grep = typeof err.stdout === 'string' ? err.stdout : '';
+    }
+    const seen = new Set();
+    const misses = [];
+    let resolved = 0;
+    let external = 0;
+    for (const line of grep.split('\n')) {
+        if (!line) continue;
+        const m = line.match(/^(.+?):(\d+):([\s\S]*)$/);
+        if (!m) continue;
+        const file = m[1].startsWith(`${o.ref}:`) ? m[1].slice(o.ref.length + 1) : m[1];
+        if (!inScope(file) || !WEB_TYPES.test(file)) continue;
+        if (isWebProseLine(m[3])) continue;
+        for (const spec of webSpecifiers(m[3])) {
+            const key = `${file}|${spec}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const r = resolveWebSpec(spec, file, aliasTables, tracked, o.webExt);
+            if (r === 'external') external++;
+            else if (r === null) misses.push({ file, line: Number(m[2]), spec });
+            else resolved++;
+        }
+    }
+    const aliasKeys = [...new Set(aliasTables.flatMap((t) => Object.keys(t.map)))];
+    return { tracked: tracked.size, webFiles: files.length, specs: seen.size, resolved, external,
+        misses, aliasKeys, aliasTables: aliasTables.map((t) => `${t.dir}: ${Object.keys(t.map).join('|')}`) };
+}
+
+/** S7 前端空转闸：任一形状命中都是"不可用"，绝不允许与"缺失 0 处"共用一个读数。 */
+function unusableWebReason(r, configsGiven) {
+    if (r.webFiles === 0) return '前端扫描面为 0 ⇒ 目录搬过或 ref 不存在';
+    if (r.specs === 0) return '一条前端本地说明符都没抓到 ⇒ 判据口径或仓库形状变了';
+    if (r.resolved === 0 && r.misses.length === 0) return '本地/别名解析成功 0 条 ⇒ 解析器没认路';
+    if (configsGiven.length && r.aliasKeys.length === 0) {
+        return `给了 --web-config（${configsGiven.join(',')}）却读出 0 个 alias ⇒ 配置形状变了，`
+            + "'@/x' 会被误归\"外部包\"而永不判缺";
+    }
+    return null;
+}
+
+/** 前端目标的未跟踪同名候选：按文件名（含扩展名与省略扩展名两种写法）匹配。 */
+function untrackedWebCandidates(git, misses) {
+    let others;
+    try {
+        others = git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean);
+    } catch {
+        return null;
+    }
+    const names = new Set();
+    for (const x of misses) {
+        const tail = x.spec.split('/').pop();
+        names.add(tail);
+        for (const e of DEF_WEB_EXT) if (e) names.add(tail + e);
+    }
+    return others.filter((p) => names.has(p.split('/').pop()));
+}
+
 function selftest() {
     const typeSet = new Set([
         'com.feige.v2.db.CommerceValues',
@@ -209,6 +423,61 @@ function selftest() {
         ['注释行不算引用（改名后的类不该把门禁红住）', refsOf(' * 见 com.feige.v2.a.Gone', DEF_PREFIX), []],
         ['纯包名（末段无大写）不算类型', refsOf('  log.warn("com.feige.v2.config 缺省");', DEF_PREFIX), []],
         ['非本地前缀的全限定名不算', refsOf('  new org.springframework.util.Assert();', DEF_PREFIX), []],
+        // ---------- S5/S6 前端解析器 ----------
+        ['前端：相对路径带扩展名命中',
+            resolveWebSpec('../shared/Widget.vue', 'apps/ui/src/pages/x/index.vue', [],
+                new Set(['apps/ui/src/pages/shared/Widget.vue']), DEF_WEB_EXT), 'apps/ui/src/pages/shared/Widget.vue'],
+        ['前端：省略扩展名要能命中 .vue',
+            resolveWebSpec('../shared/Widget', 'apps/ui/src/pages/x/index.vue', [],
+                new Set(['apps/ui/src/pages/shared/Widget.vue']), DEF_WEB_EXT), 'apps/ui/src/pages/shared/Widget.vue'],
+        ['前端：省略扩展名要能命中 .d.ts（生成的类型声明也是链上文件，漏这档会整批假缺失）',
+            resolveWebSpec('./schema', 'apps/ui/src/pages/x/index.vue', [],
+                new Set(['apps/ui/src/pages/x/schema.d.ts']), DEF_WEB_EXT), 'apps/ui/src/pages/x/schema.d.ts'],
+        ['前端：目录 index.* 命中',
+            resolveWebSpec('../list', 'apps/ui/src/pages/x/index.vue', [],
+                new Set(['apps/ui/src/pages/list/index.ts']), DEF_WEB_EXT), 'apps/ui/src/pages/list/index.ts'],
+        ['前端：别名命中（键在配置里是 resolve(__dirname, …) 形状）',
+            resolveWebSpec('@/services/api/content', 'apps/ui/src/pages/x/index.vue',
+                [{ dir: 'apps/ui', map: { '@': 'apps/ui/src' } }], new Set(['apps/ui/src/services/api/content.ts']), DEF_WEB_EXT),
+            'apps/ui/src/services/api/content.ts'],
+        ['前端：同一张表里长别名优先（@acme/core 不能被 @ 抢走）',
+            resolveWebSpec('@acme/core', 'apps/ui/src/pages/x/index.vue',
+                [{ dir: 'apps/ui', map: { '@': 'apps/ui/src', '@acme/core': 'packages/core/src/index.ts' } }],
+                new Set(['packages/core/src/index.ts', 'apps/ui/src/core.ts']), DEF_WEB_EXT), 'packages/core/src/index.ts'],
+        ['前端：目标不在链上必须判缺（null 才算有牙）',
+            resolveWebSpec('../shared/Gone', 'apps/ui/src/pages/x/index.vue', [],
+                new Set(['apps/ui/src/pages/shared/Widget.vue']), DEF_WEB_EXT), null],
+        ['前端：别名指向不存在的子路径必须判缺',
+            resolveWebSpec('@/services/api/nope', 'apps/ui/src/pages/x/index.vue', [{ dir: 'apps/ui', map: { '@': 'apps/ui/src' } }],
+                new Set(['apps/ui/src/services/api/content.ts']), DEF_WEB_EXT), null],
+        ['前端：裸包名归外部、不算缺失',
+            resolveWebSpec('@tarojs/taro', 'apps/ui/src/pages/x/index.vue', [], new Set(), DEF_WEB_EXT), 'external'],
+        ['前端：两张 @ 别名表各管各的工程（合成一张时后读的顶掉先读的，admin 的 @/x 会被解析进 mini 树）',
+            resolveWebSpec('@/test/mount-helper', 'apps/admin/src/v2/views/x.spec.ts',
+                [{ dir: 'apps/mini-program', map: { '@': 'apps/mini-program/src' } },
+                    { dir: 'apps/admin', map: { '@': 'apps/admin/src' } }],
+                new Set(['apps/admin/src/test/mount-helper.ts', 'apps/mini-program/src/v2/x.ts']), DEF_WEB_EXT),
+            'apps/admin/src/test/mount-helper.ts'],
+        ['前端：反向也要成立——mini 的文件不能被 admin 的表接走',
+            resolveWebSpec('@/test/mount-helper', 'apps/mini-program/src/v2/pages/x/index.vue',
+                [{ dir: 'apps/mini-program', map: { '@': 'apps/mini-program/src' } },
+                    { dir: 'apps/admin', map: { '@': 'apps/admin/src' } }],
+                new Set(['apps/admin/src/test/mount-helper.ts']), DEF_WEB_EXT), null],
+        ['前端：说明符抽取认 scss @import', webSpecifiers(`@import '../../shared/icons.scss';`).length > 0, true],
+        ['前端：说明符抽取认副作用 import', webSpecifiers(`import './shared/icons.scss'`).length > 0, true],
+        ['前端：说明符抽取认动态 import()', webSpecifiers(`const m = await import('./lazy/Panel.vue')`).length > 0, true],
+        // 注释行必须整行退出判据：散文里的反引号会伪造出说明符（实测在管理端 dashboard 的注释里
+        // 抽出一条名叫 `/` 的"引用"——`from` 后紧跟反引号、再一个 `/`、再一个反引号）。
+        ['前端：javadoc 式注释行不算引用（反引号散文伪造成 `/`）',
+            isWebProseLine(' * 时间窗：显式 `from`/`to` 优先'), true],
+        ['前端：行注释不算引用', isWebProseLine('// 见 ../shared/Gone.vue 的历史讨论'), true],
+        ['前端：HTML 注释不算引用', isWebProseLine('<!-- 模板见 ../shared/Gone.vue -->'), true],
+        ['前端：真 import 行不许被注释规则误杀',
+            isWebProseLine("import Widget from '../shared/Widget.vue'"), false],
+        ['前端：行尾注释里的引用照样算（前一半才是判据）',
+            webSpecifiers("import Gone from '../shared/Gone' // 见 `from`/`to`").join(','), '../shared/Gone'],
+        ['前端：切注释不许伤 URL（串里的 // 前面没有空白，不切）',
+            webSpecifiers("const u = 'https://a/b' // 见 `from`/`to`").join(','), ''],
     ];
     let red = 0;
     for (const [name, got, want] of cases) {
@@ -255,8 +524,53 @@ function selftest() {
         process.stdout.write(`${emptyOk ? 'PASS' : 'FAIL'} 空转闸：扫描面为空时必须判"不可用"（实得 ${JSON.stringify(emptyReason)}）\n`);
         const healthyOk = unusableReason(r2) === null;
         process.stdout.write(`${healthyOk ? 'PASS' : 'FAIL'} 空转闸不但能吃：补 add 后的健康树必须不被误判为不可用\n`);
-        const total = cases.length + 4;
-        const fails = red + (redOk ? 0 : 1) + (greenOk ? 0 : 1) + (emptyOk ? 0 : 1) + (healthyOk ? 0 : 1);
+
+        // ---------- S5/S6/S7 端到端双对照：前端面用同一把尺子 ----------
+        const ui = 'apps/ui/src';
+        const uiCfg = 'apps/ui/vite.config.ts';
+        mkdirSync(join(fx, `${ui}/pages/x`), { recursive: true });
+        mkdirSync(join(fx, `${ui}/pages/shared`), { recursive: true });
+        mkdirSync(join(fx, `${ui}/services/api`), { recursive: true });
+        writeFileSync(join(fx, `${ui}/pages/x/index.vue`),
+            `<script setup lang="ts">\n// 时间窗：显式 \`from\`/\`to\` 优先（这一行不许被读成一条名叫 / 的引用）\n`
+            + `import Widget from '../shared/Widget.vue'\n`
+            + `import { listNotifications } from '@/services/api/content'\nimport Taro from '@tarojs/taro'\n</script>\n`);
+        writeFileSync(join(fx, `${ui}/pages/shared/Widget.vue`), '<template><view /></template>\n');
+        writeFileSync(join(fx, `${ui}/services/api/content.ts`), 'export const listNotifications = () => null\n');
+        // 别名键写成 Vite 的 resolve(__dirname, …) 形状：只认 path.resolve 的那版实现在这里读出 0 键，
+        // 于是 '@/services/api/content' 被误归外部包 —— 永不判缺的静默假绿。
+        writeFileSync(join(fx, uiCfg),
+            "import { defineConfig } from 'vite'\nimport { resolve } from 'path'\n"
+            + "export default defineConfig({\n  resolve: {\n    alias: {\n      '@': resolve(__dirname, 'src'),\n    },\n  },\n})\n");
+        const webOpts = { ref: 'HEAD', webScopes: [ui], webConfigs: [uiCfg], webExt: DEF_WEB_EXT };
+        g(['add', `${ui}/pages/x/index.vue`, `${ui}/services/api/content.ts`, uiCfg]);
+        g(['-c', 'user.email=gate@local', '-c', 'user.name=gate', 'commit', '-qm', 'red: 页面入链、组件没入链']);
+        const w1 = auditWeb(webOpts, g);
+        const w1Misses = w1.misses.map((x) => x.spec).sort().join(',');
+        // 缺失必须恰好是那只没 add 的组件（别名那条要能解析成功，否则说明 alias 根本没读到）
+        const wRedOk = w1.misses.length === 1 && w1Misses === '../shared/Widget.vue'
+            && w1.aliasKeys.join(',') === '@' && w1.resolved === 1;
+        process.stdout.write(`${wRedOk ? 'PASS' : 'FAIL'} 前端红对照：只 add 页面时判缺 1 处且别名读出 '@'、解析成功 1`
+            + `（实得缺 ${w1.misses.length}/${w1Misses}｜alias [${w1.aliasKeys.join(',')}]｜解析 ${w1.resolved}）\n`);
+        g(['add', `${ui}/pages/shared/Widget.vue`]);
+        g(['-c', 'user.email=gate@local', '-c', 'user.name=gate', 'commit', '-qm', 'green: 补上组件']);
+        const w2 = auditWeb(webOpts, g);
+        const wGreenOk = w2.misses.length === 0 && w2.resolved === 2;
+        process.stdout.write(`${wGreenOk ? 'PASS' : 'FAIL'} 前端绿对照：补 add 后 0 缺失且解析成功 2（实得 ${w2.misses.length}/${w2.resolved}）\n`);
+        // S7 的牙：配置路径给错（形状变了/文件不在那棵树上）时必须判"不可用"，
+        // 因为那时 @/ 说明符会整批溜成"外部包"，缺失数恒 0。
+        const wBadCfg = auditWeb({ ...webOpts, webConfigs: ['apps/ui/alias.config.nope.ts'] }, g);
+        const wGuardReason = unusableWebReason(wBadCfg, ['apps/ui/alias.config.nope.ts']);
+        const wGuardOk = wGuardReason !== null && wBadCfg.misses.length === 0;
+        process.stdout.write(`${wGuardOk ? 'PASS' : 'FAIL'} 前端空转闸：给了 --web-config 却读出 0 个 alias 时必须判不可用`
+            + `（而不是"缺失 0 处"，实得 ${JSON.stringify(wGuardReason)}）\n`);
+        const wEmpty = auditWeb({ ...webOpts, webScopes: ['apps/nowhere/src'] }, g);
+        const wEmptyOk = unusableWebReason(wEmpty, []) !== null;
+        process.stdout.write(`${wEmptyOk ? 'PASS' : 'FAIL'} 前端空转闸：扫描面为空时必须判不可用\n`);
+
+        const total = cases.length + 8;
+        const fails = red + (redOk ? 0 : 1) + (greenOk ? 0 : 1) + (emptyOk ? 0 : 1) + (healthyOk ? 0 : 1)
+            + (wRedOk ? 0 : 1) + (wGreenOk ? 0 : 1) + (wGuardOk ? 0 : 1) + (wEmptyOk ? 0 : 1);
         process.stdout.write(`\n自证分母 ${total} 条，红 ${fails} 条\n`);
         return fails === 0;
     } finally {
@@ -277,8 +591,10 @@ try {
 
 const git = gitFactory(REPO);
 let r;
+let w = null;
 try {
     r = audit(opts, git);
+    if (opts.web) w = auditWeb(opts, git);
 } catch (err) {
     process.stdout.write(`不可用：${err.message}\n`);
     process.exit(2);
@@ -286,29 +602,57 @@ try {
 const head = `被审树 ${opts.ref}｜跟踪文件 ${r.tracked}｜扫描面 .java ${r.javaFiles}｜链上类型 ${r.types}｜`
     + `本地类型引用说明符 ${r.counted}（去重 ${r.specs}）｜解析成功 ${r.resolved}｜缺失 ${r.misses.length} 处\n`;
 process.stdout.write(head);
-const unusable = unusableReason(r);
+if (w) {
+    process.stdout.write(`前端面 ${opts.webScopes.join(',')}｜扫描文件 ${w.webFiles}｜说明符 ${w.specs}（去重）｜`
+        + `本地/别名解析成功 ${w.resolved}｜外部包 ${w.external}｜缺失 ${w.misses.length} 处｜`
+        + `alias 现读键 [${w.aliasKeys.join(', ')}]\n`);
+}
+const unusable = unusableReason(r) ?? (w ? unusableWebReason(w, opts.webConfigs) : null);
 if (unusable !== null) {
     process.stdout.write(`不可用：${unusable} —— 本次结论作废\n`);
     process.exit(2);
 }
 const groups = new Map();
 for (const m of r.misses) groups.set(m.fqn, (groups.get(m.fqn) ?? 0) + 1);
+const webGroups = new Map();
+for (const m of (w ? w.misses : [])) webGroups.set(m.spec, (webGroups.get(m.spec) ?? 0) + 1);
 if (opts.json) {
-    process.stdout.write(JSON.stringify({ ref: opts.ref, ...r, distinct: [...groups.keys()].sort() }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({
+        ref: opts.ref, ...r, distinct: [...groups.keys()].sort(),
+        web: w && { scopes: w.webScopes ?? opts.webScopes, webFiles: w.webFiles, specs: w.specs,
+            resolved: w.resolved, external: w.external, aliasKeys: w.aliasKeys,
+            misses: w.misses, distinct: [...webGroups.keys()].sort() },
+    }, null, 2) + '\n');
 } else {
     for (const m of r.misses) process.stdout.write(`MISS ${m.file}:${m.line} → '${m.fqn}'（该类型不在这棵树上）\n`);
+    for (const m of (w ? w.misses : [])) process.stdout.write(`MISS ${m.file}:${m.line} → '${m.spec}'（该目标不在这棵树上）\n`);
 }
-if (r.misses.length > 0) {
+const totalMisses = r.misses.length + (w ? w.misses.length : 0);
+if (totalMisses > 0) {
     process.stdout.write('--- 按类型去重（真正缺的定义）---\n');
     for (const [fqn, n] of [...groups].sort((a, b) => b[1] - a[1])) {
         process.stdout.write(`${String(n).padStart(6)} ${fqn}\n`);
+    }
+    if (webGroups.size) {
+        process.stdout.write('--- 按说明符去重（前端真正缺的目标）---\n');
+        for (const [spec, n] of [...webGroups].sort((a, b) => b[1] - a[1])) {
+            process.stdout.write(`${String(n).padStart(6)} ${spec}\n`);
+        }
     }
     const un = untrackedCandidates(git, r.misses);
     if (un === null) process.stdout.write('提示：读不到工作树未跟踪面，"本地为何全绿"要人工确认\n');
     else if (un.length) process.stdout.write(`工作树未跟踪同名候选 ${un.length} 个（未跟踪 ≠ 链上存在，这通常就是本地全绿的原因）：\n  ${un.slice(0, 20).join('\n  ')}\n`);
     else process.stdout.write('工作树未跟踪面里没有同名文件 ⇒ 不是"忘了 add"，是目标真不存在（改名/删没/需先生成）\n');
-    process.stdout.write(`\n缺失 ${r.misses.length} 处：干净检出、CI 从零构建、单独 cherry-pick 都会在解析期崩\n`);
+    if (w) {
+        const unWeb = untrackedWebCandidates(git, w.misses);
+        if (unWeb && unWeb.length) {
+            process.stdout.write(`前端未跟踪同名候选 ${unWeb.length} 个（引用侧已入链、定义侧还在工作树）：\n  ${unWeb.slice(0, 20).join('\n  ')}\n`);
+        } else if (unWeb) {
+            process.stdout.write('前端未跟踪面里没有同名文件 ⇒ 目标真不存在（改名/删没/需要先生成）\n');
+        }
+    }
+    process.stdout.write(`\n缺失 ${totalMisses} 处（Java ${r.misses.length}／前端 ${w ? w.misses.length : 0}）：干净检出、CI 从零构建、单独 cherry-pick 都会在解析期崩\n`);
     process.exit(1);
 }
-process.stdout.write('通过：链上每个本地 import 都能在同一棵树上解析到定义\n');
+process.stdout.write('通过：链上每个本地 import（Java 与前端）都能在同一棵树上解析到定义\n');
 process.exit(0);
