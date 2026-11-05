@@ -33,26 +33,6 @@
           </div>
         </el-form-item>
 
-        <el-form-item :label="t('admin.v2.feedSettings.labelWeightTime')">
-          <el-input-number v-model="weightTime" :min="0" :max="100" disabled />
-          <span class="v2-feed-settings__hint">{{ t('admin.v2.feedSettings.hintWeightTime') }}</span>
-        </el-form-item>
-
-        <el-form-item :label="t('admin.v2.feedSettings.labelWeightEngagement')">
-          <el-input-number v-model="weightEngagement" :min="0" :max="100" disabled />
-          <span class="v2-feed-settings__hint">{{ t('admin.v2.feedSettings.hintWeightEngagement') }}</span>
-        </el-form-item>
-
-        <el-form-item :label="t('admin.v2.feedSettings.labelWeightFollow')">
-          <el-input-number v-model="weightFollow" :min="0" :max="100" disabled />
-          <span class="v2-feed-settings__hint">{{ t('admin.v2.feedSettings.hintWeightFollow') }}</span>
-        </el-form-item>
-
-        <el-form-item :label="t('admin.v2.feedSettings.labelWeightFresh')">
-          <el-input-number v-model="weightFresh" :min="0" :max="100" disabled />
-          <span class="v2-feed-settings__hint">{{ t('admin.v2.feedSettings.hintWeightFresh') }}</span>
-        </el-form-item>
-
         <el-form-item :label="t('admin.v2.feedSettings.reasonLabel')">
           <el-input v-model="reason" type="textarea" :rows="2" maxlength="200"
                     :placeholder="t('admin.v2.feedSettings.reasonPlaceholder')" />
@@ -98,11 +78,8 @@ const values = ref<AdminForumSettings['values'] | null>(null)
 const modeDraft = ref<0 | 1 | 2>(1)
 const reason = ref('')
 
-// 权重无后端：仅本地展示，禁用且不参与保存。
-const weightTime = ref(40)
-const weightEngagement = ref(30)
-const weightFollow = ref(20)
-const weightFresh = ref(10)
+// P2-04：排序权重后端未登记——不再展示只读假权重（禁用控件+假数字本身就是"已生效"的错觉）。
+// 真正的权重能力落地时，先补齐配置键、算法与回读，再恢复 UI 与测试。
 
 const currentMode = computed(() => Number(values.value?.[MODE_KEY] ?? 1))
 const dirty = computed(() => values.value !== null && modeDraft.value !== currentMode.value)
@@ -147,7 +124,7 @@ async function save(): Promise<void> {
   }
 }
 
-defineExpose({ load, save, values, modeDraft, version, reason, dirty, weightTime, weightEngagement, weightFollow, weightFresh })
+defineExpose({ load, save, values, modeDraft, version, reason, dirty })
 
 onMounted(() => {
   void load()

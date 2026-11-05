@@ -54,9 +54,9 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
       { path: '/v2/boards', title: '板块列表', icon: 'Grid', i18nKey: 'admin.menu.boards', permission: 'forum.boards' },
       { path: '/v2/forum-settings', title: '论坛设置中心', icon: 'Setting', i18nKey: 'admin.menu.forumSettings', permission: 'forum.settings' },
       { path: '/v2/sensitive-words', title: '敏感词库', icon: 'Document', i18nKey: 'admin.menu.sensitiveWords', permission: 'forum.sensitive-words' },
-      // 广告位投放：与服务端 AdminPermissionInterceptor 的 `/admin/ad-slots**` 同键；
-      // 展示层与强制层必须用同一把钥匙，否则会出现"菜单可见、接口 403"。
-      { path: '/v2/ad-slots', title: '广告位投放', icon: 'DataAnalysis', i18nKey: 'admin.menu.adSlots', permission: 'miniapp.ad-slots' },
+      // P2-01（D7 延后并隐藏）：广告位只有后台 CRUD、C 端读取/曝光未实现，入口先隐藏；
+      // 页面与后端端点保留，恢复时连同权限键/路由一并恢复。
+      // { path: '/v2/ad-slots', title: '广告位投放', icon: 'DataAnalysis', i18nKey: 'admin.menu.adSlots', permission: 'miniapp.ad-slots' },
     ],
   },
   {
@@ -66,7 +66,8 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     icon: 'Van',
     children: [
       { path: '/v2/riders', title: '骑手列表', icon: 'User', i18nKey: 'admin.menu.riders', permission: 'errand.riders' },
-      { path: '/v2/riders/earnings', title: '骑手收益', icon: 'Money', permission: 'errand.riders' },
+      // P2-03（D7 延后并隐藏）：骑手收益明细端点/页面未落地，先隐藏入口，避免只读空页冒充已交付。
+      // { path: '/v2/riders/earnings', title: '骑手收益', icon: 'Money', permission: 'errand.riders' },
       { path: '/v2/errand', title: '跑腿工作台', icon: 'List', i18nKey: 'admin.menu.errand', permission: 'errand.orders' },
       // 2026-10-09 V4 第四/五批：SLA 救援任务与风险申诉同 errand.orders 权限域；区域挂在配置域（拦截器 zones** → errand.settings）
       { path: '/v2/errand/sla-tasks', title: '跑腿救援队列', icon: 'Warning', i18nKey: 'admin.menu.slaTasks', permission: 'errand.orders' },

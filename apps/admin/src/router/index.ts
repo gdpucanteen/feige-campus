@@ -118,12 +118,13 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/v2/views/forum/sensitive-words.vue'),
         meta: { title: '敏感词库', icon: 'Document', permission: 'forum.sensitive-words' },
       },
-      {
-        path: 'ad-slots',
-        name: 'V2AdSlots',
-        component: () => import('@/v2/views/operation/ad-slots.vue'),
-        meta: { title: '广告位投放', icon: 'DataAnalysis' },
-      },
+      // P2-01（D7 延后并隐藏）：C 端无消费端，后台入口不下发路由（页面保留待恢复）。
+      // {
+      //   path: 'ad-slots',
+      //   name: 'V2AdSlots',
+      //   component: () => import('@/v2/views/operation/ad-slots.vue'),
+      //   meta: { title: '广告位投放', icon: 'DataAnalysis' },
+      // },
       {
         path: 'topics',
         name: 'V2Topics',
@@ -185,13 +186,13 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/v2/views/riders/index.vue'),
         meta: { title: '骑手列表', icon: 'User', i18nKey: 'admin.menu.riders' },
       },
-      {
-        // 骑手收益查看（后台视角）：UI 骨架，等 admin 侧骑手收益端点落地后接线
-        path: 'riders/earnings',
-        name: 'V2RiderEarnings',
-        component: () => import('@/v2/views/riders/earnings.vue'),
-        meta: { title: '骑手收益', icon: 'Money' },
-      },
+      // P2-03（D7 延后并隐藏）：骑手收益明细端点未落地，路由先不下发。
+      // {
+      //   path: 'riders/earnings',
+      //   name: 'V2RiderEarnings',
+      //   component: () => import('@/v2/views/riders/earnings.vue'),
+      //   meta: { title: '骑手收益', icon: 'Money' },
+      // },
       {
         path: 'errand-settings',
         name: 'V2ErrandSettings',
