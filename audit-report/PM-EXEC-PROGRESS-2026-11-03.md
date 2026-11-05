@@ -2,7 +2,10 @@
 
 **依据**：[PM-FINAL-AUDIT-EXECUTION-PLAN-2026-11-03.md](PM-FINAL-AUDIT-EXECUTION-PLAN-2026-11-03.md)
 **开工基线**：`0ff6a057`（main；工作树含并行会话未提交改动，本批次只改本卡文件）
-**落链提交**：`7195082b`（97 文件，本卡批次；提交后 HEAD 契约 202/202、i18n 八道门禁通过）
+**落链提交**：`7195082b`（97 文件，本卡代码/测试/UI/证据；提交后 HEAD 契约 202/202、i18n 八道门禁通过）、
+`09002595`（P1-10 验收 IT）、`0e73380d`（P2 隐藏入口/删假权重）、`b2a69252`（台账附注）。
+**迁移归属更正**（共享树并发落链，内容本会话编写但由并行提交先行入库，sha256 已对账相同）：
+V141/U141 由 `86cd9925` 落链、V142/U142 由 `1013a80b` 落链；本会话提交不含 V14x 文件。
 **本批次状态**：P0 我负责的 3 张 + P1 12 张已收口（P1-12 为 HEAD 既有实现复核；P1-10 为 HEAD 既有机制 + 新增真库验收 IT）；P0-02/P0-03 与 P1-01/02 由并行会话负责；P2 已按“做/延后并隐藏/明确不承诺”给出逐项结论（见第六节）。
 
 > 口径：`DONE` = 代码 + 测试 + 证据目录；`VERIFIED-EXISTING` = HEAD 已实现，本批次只复核并留证；
@@ -13,8 +16,8 @@
 | 卡 | 状态 | 关键修复 | 读数 | 证据 |
 |---|---|---|---|---|
 | PMX-P0-01 定时帖编辑绕过重审 | DONE | `Content.editContent` 对“过审持有”的 UNDER_REVIEW 帖清 review/publishAt/机审结论并重置 SLA；`publishIfDue` 防御保留 | 单测 5/5；content 模块 187/187；真库 IT 2/2 | `audit-evidence/20261103-pmx-p0-01/` |
-| PMX-P0-02 跑腿售后重复裁决双退 | DELEGATED | 并行会话在 `ErrandOrder`/`ErrandDisputeService` 增加在途退款守卫 | 本会话未验收 | — |
-| PMX-P0-03 退款在途重投骑手收益 | DELEGATED | 并行会话在 `ErrandCompletionService` 收口 | 本会话未验收 | — |
+| PMX-P0-02 跑腿售后重复裁决双退 | DELEGATED（WIP 单测绿） | 并行会话在 `ErrandOrder`/`ErrandDisputeService` 增加在途退款守卫 | `ErrandV4FulfillmentFlowTest` 21/21、`ErrandSettlementIdempotencyTest` 17/17（只读复跑其 WIP，38/38）；未落链、无 P0-02 真库 IT，本会话不签收 | — |
+| PMX-P0-03 退款在途重投骑手收益 | DELEGATED（WIP 单测绿） | 并行会话在 `ErrandCompletionService` 收口 | 同上（38/38）；未落链、真库 IT 未补，本会话不签收 | — |
 | PMX-P0-04 真实出款双出 | DONE | 新增 V141 渠道受理列；`PAYOUT_ACCEPTED/STUCK` 状态；受理后禁止驳回/自动解冻；同步成功账本失败转 STUCK+补偿工单；新增确认到账/失败端点与 UI | money 134/134；真库 IT 2/2；契约 202/202；admin 相关 12/12 | `audit-evidence/20261103-pmx-p0-04/` |
 | PMX-P0-05 跨校资金红冲 | DONE | 红冲校验 `posting.tenantId == case.tenantId` + 每腿 `sourceId == case.subjectId`；红冲即结单；新增“候选原始事件”查询端点 + 管理端下拉选择 | money 134/134（含对账 11/11）；真库 IT 9/9；契约 202/202 | `audit-evidence/20261103-pmx-p0-05/` |
 
@@ -57,6 +60,7 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - **E3 全部未跑**：微信支付/商家转账沙箱、真实回调、双副本 WS、真机、恢复演练、告警送达。
   因此本批次只能支持“进入 RC 候选”，不能对外称“已修复/已完善”。
 - P0-02/P0-03 与 P1-01/P1-02 由并行会话负责，本台账不替对方签收；合并前需复跑全量。
+  2026-11-06 只读复跑其 commerce WIP：38/38 绿（E1），但代码仍未落链、无 P0-02/03 真库 IT。
 - P1-10 的匿名化按小时调度：保留期到期后存在最长约 1 小时 + 批处理的释放延迟；对外文案不得承诺秒级重注册。
 - **共享工作树存量红（非本批引入）**：并行会话的 V-20 同意闭环未完成（consent 契约/控制器未落链、
   `JooqConsentRepositoryTest` 红）；本批提交已过滤掉 consent 契约 hunk，未夹带对方文件。
