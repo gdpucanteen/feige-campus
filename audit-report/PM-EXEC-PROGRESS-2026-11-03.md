@@ -63,26 +63,22 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - P0-02/P0-03 与 P1-01/P1-02 由并行会话负责，本台账不替对方签收；合并前需复跑全量。
   2026-11-06 只读复跑其 commerce WIP：38/38 绿（E1），但代码仍未落链、无 P0-02/03 真库 IT。
 - P1-10 的匿名化按小时调度：保留期到期后存在最长约 1 小时 + 批处理的释放延迟；对外文案不得承诺秒级重注册。
-- **共享工作树存量红（非本批引入，2026-11-06 复核）**：V-20/V-21 只落了**引用侧**——迁移 V144、
-  `ConsentRecord`/`ConsentRepository`/`JooqConsentRepository`、两控制器、契约、mini 注册页与各引用点
-  已随 `3ccdc51d`/`8f5cd9ba` 提交，但**定义侧 8 个源文件仍在工作树未跟踪**：Java 6
-  （`PublishedAgreementSnapshot`、`ConsentApplicationService`、`ConsentInput`、`ConsentRules`、
-  `PublishedAgreementQueryPort`、`JooqPublishedAgreementAdapter`）+ 前端 2（`privacy-authorize.ts`、
-  `PrivacyAuthorizationSheet.vue`）；另有 3 个未跟踪测试与 2 处已修改未提交接线
-  （`IdentityConfiguration` 的 PortBundle/构造器、`V2AgreementPublicController` 的
-  `GET /agreements/consents-required`）。
-  - 干净 HEAD 编译实测：`mvn -pl feige-identity -am compile` → **BUILD FAILURE**，首批 11 错
-    （`PublishedAgreementQueryPort` ×5、`ConsentInput` ×3、`ConsentRules` ×1、构造器 arity ×1、
-    类型推断 ×1）；`ConsentRules` 是**同包引用，自足性闸的 import 口径看不见**，靠编译才抓到。
-  - 运行时：HEAD 契约已声明 `GET /agreements/consents-required`，HEAD 控制器却无该 handler，
-    该路径落入 `{docKey}` 返回 404；mini 注册页 `consentsRequired=[]` ⇒ `consentsAllAgreed()` 恒 false，
-    注册被本地拦截。
-  - 工作树此前的 3972 单测绿 / 202 契约绿都建立在“未跟踪定义在场”的前提上，**不能当作链上读数**；
-    合并/CI 前须由 V-20/V-21 泳道把上述定义、测试与接线一并落链。
+- **V-20/V-21 定义侧已补链，接线侧仍缺（2026-11-06 复核）**：迁移 V144、`ConsentRecord`/`ConsentRepository`/
+  `JooqConsentRepository`、两控制器、契约、mini 注册页与各引用点已随 `3ccdc51d`/`8f5cd9ba` 提交；
+  定义侧 8 个源文件（Java 6：`PublishedAgreementSnapshot`、`ConsentApplicationService`、`ConsentInput`、
+  `ConsentRules`、`PublishedAgreementQueryPort`、`JooqPublishedAgreementAdapter`；前端 2：
+  `privacy-authorize.ts`、`PrivacyAuthorizationSheet.vue`）与 3 个测试已由 **`85c9c002`** 补链，
+  11 个 blob 与工作树原字节逐一 sha256 对账一致。
+  - 补链后 `check-committed-tree-imports --ref HEAD`：**缺失 0 处（Java 0／前端 0），exit 0**。
+  - 干净 HEAD 编译仍剩 **1 错**：`IdentityConfiguration:85` 构造器 arity——`IdentityApplicationService`
+    已要求 `PublishedAgreementQueryPort` + `ConsentRepository` 两参，而 `IdentityConfiguration` 的装配修改
+    仍未提交；`V2AgreementPublicController` 的 `GET /agreements/consents-required` 同样未提交，
+    HEAD 上该路径仍落 `{docKey}` 返回 404，mini 注册页会因 `consentsAllAgreed()` 恒 false 被本地拦截。
+  - 已跑读数：`JooqPublishedAgreementAdapterTest` **3/3**；`privacy-authorize.spec.ts` +
+    `PrivacyAuthorizationSheet.spec.ts` **7/7**。
+  - 上述 2 处接线未在本批授权范围内，合并/CI 前仍需 V-20/V-21 泳道落链（或另行授权代落）。
   - `check-contract-sync` 另有 3 项 V-20 自身缺口：`GET /account/consents`、`POST /consents`
     无前端调用、`AuthWechatSessionRequest.consents` 未进契约。
-  - `check-committed-tree-imports --ref HEAD` 缺失 21 处（Java 16／前端 5），与父提交读数相同；
-    本卡未改变扫描面。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。

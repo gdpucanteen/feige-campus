@@ -36,6 +36,9 @@
   本卡未改变扫描面。进一步干净树复核：定义侧共 8 个源文件未跟踪（闸外还有同包 `ConsentRules`），
   另有 2 处接线已修改未提交；clean HEAD `mvn -pl feige-identity -am compile` 首批 11 错。
   逐项清单见台账 §四。
+- **同日后续（不在 P2-10 提交内）**：上述 8 个定义 + 3 个测试已由 `85c9c002` 补链，
+  自足性闸复跑为 **缺失 0（Java 0／前端 0）**；干净 HEAD 编译只剩 `IdentityConfiguration:85`
+  一处 arity（2 个接线文件仍未提交）。见台账 §四。
 
 ## 未验证
 
