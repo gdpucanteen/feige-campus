@@ -29,10 +29,10 @@
 
 ## 未验证 / 残余
 
-- **GR-02 残留（`88583890` 后）**：`PartyNotificationPort` / `BoardAccessPort` 已入链，
-  `check-committed-tree-imports --ref HEAD` 缺失 0。但干净全 reactor 编译仍卡在：
-  content 的组局关闭成员（`PartyRepository`/`Content`/`ContentPartyState`/`JooqPartyRepository`/
-  `InMemoryPartyRepository`，未提交）与 social 的楼中楼回复（`Comment.reply` 全参 /
-  `SocialConfiguration`，未提交）。均为并行会话在建特性，本批不代签。
+- **链上编译缺口已修复（`62dd76274` + `0ff291b56`）**：`88583890` 补入两个端口后，继续补入
+  组局关闭、楼中楼回复、耐久任务指标、审批提醒的定义与 12 个夹具/IT 适配。
+  干净 HEAD 全 reactor `test-compile` **BUILD SUCCESS**；自足性闸缺失 0；干净树单测
+  kernel 36 / contracts 11 / content 185 / social 174 / platform 410 全绿。
+  `check-contract-sync` 仍有 26 项红，全部来自并行 errand 配置 WIP（工作树未提交），不含 consents。
 - 真机/微信开发者工具未跑：微信注册同意 UI 与设置页再同意为真机人工项。
 - 后端 consent 真库 IT 未新增：V-20 的注册/再同意仍以单测与契约检查为证。

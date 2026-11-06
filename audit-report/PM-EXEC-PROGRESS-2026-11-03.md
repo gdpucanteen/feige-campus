@@ -76,17 +76,19 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - **CP-04 money 替身已补（`64040adf`）**：`PaymentCallbackWiringTest.CountingMetrics` 实现
   `mediaMachineReview`；干净树 `mvn -pl feige-money -am -DskipTests test-compile` **BUILD SUCCESS**，
   该用例 **6/6** 绿。
-- **GR-02 定义侧补链（`88583890`）与剩余成员缺口**：`PartyNotificationPort` / `BoardAccessPort` 已入链，
-  `check-committed-tree-imports --ref HEAD` **缺失 0（exit 0）**；`0d13fef6` 已补 `PlatformValues` 两成员。
-  但干净 HEAD 全 reactor `test-compile` 仍红，且缺口越过 import 闸的可判面：
-  - `feige-content`：`ContentApplicationService` 需要 `PartyRepository.close/closedAt/CLOSED`、
-    `Content.persistedTitleForStorage()`、`ContentPartyState.closedAt/closed()`——定义在并行会话未提交的
-    `PartyRepository`(+23)、`Content`(+5)、`ContentPartyState`(+13) 及配套 `JooqPartyRepository`(+30)、
-    `InMemoryPartyRepository`(+59，测试) 中，属组局关闭特性。
-  - `feige-social`：已提交的 `CommentApplicationService`（`ac9114f8`）调用未提交的
-    `Comment.reply(全参)`/`replyToAccountId` 与 `SocialConfiguration` 新构造，属楼中楼回复特性
-    （`Comment` +50 行等）。
-  这 7+ 个文件是行为特性而非纯定义，未擅自代落；需对应泳道提交后才能全 reactor 编译绿。
+- **链上编译缺口已修复（2026-11-06，`62dd76274` + `0ff291b56`）**：在 `88583890` 补入
+  `PartyNotificationPort`/`BoardAccessPort` 之后，继续把“已提交引用侧、定义仍在工作树”的切片补链：
+  组局关闭（`PartyRepository.close/closedAt/CLOSED`、`ContentPartyState.closedAt/closed()`、
+  `Content.persistedTitleForStorage()` + Jooq/InMemory 实现）、楼中楼回复（`Comment.reply(全参)`/
+  `replyToAccountId` + `SocialConfiguration`）、耐久任务指标（`JooqDurableJobRepository#setMetrics`）、
+  审批提醒（`ApprovalApplicationService` 追加 `ApprovalReminderPort`）；另 12 个夹具/IT 适配
+  V-20 两端口、评论阻断器与审批提醒端口（identity 四个真库 IT 是 V-20 落链时漏改）。
+  - 干净 HEAD `mvn -pl feige-bootstrap -am -DskipTests test-compile` → **BUILD SUCCESS**（首次恢复）。
+  - `check-committed-tree-imports --ref HEAD`：**缺失 0（Java 0／前端 0），exit 0**。
+  - 干净树单测：kernel **36**、contracts **11**、content **185**、social **174**、platform **410**，全绿。
+  - `check-contract-sync` 仍有 26 项红，全部来自并行 errand 配置 WIP（`V2AdminErrandConfigController`
+    工作树未提交），不含 consents；`ContentStatsQuery`/`ContentViewPort` 等并行 WIP 未入链，但不在
+    已提交代码的引用面内，不影响干净编译。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。
