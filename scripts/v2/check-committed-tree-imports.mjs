@@ -38,11 +38,20 @@
  *     不管声明形状对不对——量具宁可少报，也不能把 CI 冻在一个假红上（§102.9 那版"只认末段大写"
  *     把 85 条成员导入读成断链，就是假红反噬判据的前例）。宿主顶层声明带 extends/implements 时
  *     非继承不可排除，只记"存疑"不记红：本轮实测 20 只静态导入宿主 0 只带父类型，这一档今天不豁免任何东西。
+ *  S9 简单名档（本轮新增）：第三种写法——`import com.feige.x.C;` 之后用**简单名**调成员
+ *     （`C.m(...)`、`C.CONST`）。本仓的主流写法恰恰是这一形：§115.6 那 10 条"找不到符号"里有 4 条
+ *     走简单名（`MoneyValues:77/82` 与 `JooqCommerceNotifier:148/152` 调 `DuplicateKeys`/`CommerceValues`），
+ *     而 S8 两档只认写明全限定名的形状，对它完全看不见。名字解析只认两个确定性来源：该文件自己的
+ *     `import com.feige.*;` 表、以及它的同包类型。判定用 `(?<![\w.])` 排除"写明全限定名的尾部"——
+ *     不排除时本仓两枚同名不同类型的 `PaymentState` 会互相顶包（实测 HEAD 上唯一那一发假红就是这么来的；
+ *     尾部归 S8 的 inplace 档管，那里按 FQN 剥后缀，锚的是对的那只）。
+ *     进门禁的资格是现量的：同一把尺子打在 HEAD ⇒ 1077 组宿主|成员、判红 **0**；
+ *     打在 `c8ebcb7e`（卡 #45 定义侧未补链那一轮）⇒ 恰好 3 发，三条都是当时的真断链。
  *
  * 用法：
  *   node scripts/v2/check-committed-tree-imports.mjs --selftest
  *   node scripts/v2/check-committed-tree-imports.mjs [--ref <rev> [--scope <dir>] [--prefix <pkg>]] [--json]
- *                                                    [--no-web] [--no-static-members]
+ *                                                    [--no-web] [--no-static-members] [--no-simple-members]
  *                                                    [--web-scope <dir>] [--web-config <树上路径>] [--web-ext <a,b,c>]
  * 退出码：0 = 无缺失；1 = 有缺失；2 = 不可用（参数/仓库/git 崩或解析器空转）。
  *
@@ -96,7 +105,7 @@ function refEre(prefix) {
 
 function parseArgs(argv) {
     const o = { ref: 'HEAD', scopes: [], prefix: DEF_PREFIX, json: false,
-        web: true, members: true, webScopes: [], webConfigs: [], webExt: [...DEF_WEB_EXT] };
+        web: true, members: true, simple: true, webScopes: [], webConfigs: [], webExt: [...DEF_WEB_EXT] };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         const val = () => {
@@ -110,6 +119,7 @@ function parseArgs(argv) {
         else if (a === '--json') o.json = true;
         else if (a === '--no-web') o.web = false;
         else if (a === '--no-static-members') o.members = false;
+        else if (a === '--no-simple-members') o.simple = false;
         else if (a === '--web-scope') o.webScopes.push(val());
         else if (a === '--web-config') o.webConfigs.push(val());
         else if (a === '--web-ext') o.webExt = val().split(',');
@@ -278,6 +288,25 @@ function memberIsJdkSynthetic(name, src, hostName) {
 }
 
 /**
+ * 宿主字节读取器：S8（写明全限定名两档）与 S9（简单名档）共用一份缓存，
+ * 否则同一只宿主文件会被 `git show` 两遍（实测 S8 读 218 只、S9 读 334 只，重叠很大）。
+ */
+function makeBytes(o, git) {
+    const cache = new Map();
+    const unread = [];
+    const bytesOf = (path) => {
+        if (!cache.has(path)) {
+            let src = null;
+            try { src = git(['show', `${o.ref}:${path}`]); } catch { src = null }
+            if (src === null) { unread.push(path); src = '' }
+            cache.set(path, src);
+        }
+        return cache.get(path);
+    };
+    return { bytesOf, unread, hostsRead: () => cache.size };
+}
+
+/**
  * S8：把「宿主之后的成员段」拿去链上那份宿主文件字节里验一次。判红只用"名字压根不出现"这一档——
  * 这是"定义侧那次改动没落链"的独有签名，且不会因继承/声明写法差异而假红。
  * 宿主自己不在链上的情况直接跳过：S2/S3 已经在那条上报过了。
@@ -291,18 +320,9 @@ function memberIsJdkSynthetic(name, src, hostName) {
  *    就地这一档不是可选项：§115 实测 `DuplicateKeys.conflictsOn` 链上 5 只文件 10 处调用、
  *    定义却不在链上，全部写成就地全限定名——只查 import static 对这 10 处完全看不见。
  */
-function auditMembers(o, git, memberRefs, typePath) {
-    const cache = new Map();
-    const unread = [];
-    const bytesOf = (path) => {
-        if (!cache.has(path)) {
-            let src = null;
-            try { src = git(['show', `${o.ref}:${path}`]); } catch { src = null; }
-            if (src === null) { unread.push(path); src = ''; }
-            cache.set(path, src);
-        }
-        return cache.get(path);
-    }
+function auditMembers(o, git, memberRefs, typePath, shared) {
+    const bytes = shared ?? makeBytes(o, git);
+    const { bytesOf } = bytes;
     const seen = new Set();
     const misses = [];
     const doubtful = [];
@@ -336,10 +356,114 @@ function auditMembers(o, git, memberRefs, typePath) {
             (inherited ? doubtful : misses).push({ file: r.file, line: r.line, fqn: r.fqn, host, member: name, origin: r.origin });
         }
     }
-    return { combos, refs: memberRefs.length, hostsRead: cache.size, unread, misses, doubtful };
+    return { combos, refs: memberRefs.length, hostsRead: bytes.hostsRead(), unread: bytes.unread, misses, doubtful };
 }
 
-/** S8 的空转闸：这一档没吃到东西时，"成员缺失 0 处"不能读成"成员都自足"。 */
+/**
+ * S9：第三种写法——`import com.feige.x.C;` 之后用**简单名**调成员（`C.m(...)`、`C.CONST`）。
+ * 这一形在本仓是主流写法，而 S8 两档都只认写明全限定名，`DuplicateKeys.conflictsOn` 那 4 处
+ * "找不到符号"就是从这里漏出去的（台账 §115.6：`MoneyValues:77/82`、`JooqCommerceNotifier:148/152`）。
+ *
+ * 名字解析只用两个来源，都确定性：该文件自己的 `import com.feige.*;` 表，以及它的 package 同名类型。
+ * 三条硬口径（每条都是实测出来的假红源，不是推测）：
+ *  1. **尾部不算**：`(?<![\w.])` 挡掉 `com.feige.v2.e.PaymentState.CREATED` 这类写明全限定名的尾部。
+ *     不挡时本仓同名不同类型会互相顶包——实测 HEAD 上唯一那一发红就是这么来的
+ *     （`commerce.domain.support.PaymentState` 的 import 顶掉了 `money.domain.payment` 的全限定名）。
+ *     尾部归 S8 的 inplace 档管，那里按 FQN 剥后缀，锚的是对的那只。
+ *  2. 只判点号右边第一段（同 inplace 的理由：再往右就跨类型了）。
+ *  3. JDK 合成成员与"宿主带父类型"两条豁免与 S8 完全共用，不另立口径。
+ * 假红率的实测：HEAD 上 1077 组宿主|成员 ⇒ 判红 0；同一把尺子打在 `c8ebcb7e`（#45 定义侧未补链）
+ * ⇒ 恰好 3 发，全是当时的真断链。这两个数就是它进门禁的资格证明。
+ */
+function auditSimpleMembers(o, git, typePath, shared) {
+    const bytes = shared ?? makeBytes(o, git);
+    const { bytesOf } = bytes;
+    const inScope = (p) => o.scopes.some((s) => p.startsWith(`${s}/`));
+    // 现读被审那棵树自己的 import 表：绝不读工作树那份（口径必须与被审 ref 一致）。
+    let imp = '';
+    try {
+        imp = git(['grep', '-I', '-n', '-E', `^import ${o.prefix.replace(/[.]/g, '\\.')}[A-Za-z0-9_.]+;`,
+            o.ref, '--', ...o.scopes.map((s) => `${s}/**/*.java`)]);
+    } catch (err) {
+        if (err.status !== 1) throw new Error(`git grep（import 表面）失败（status ${err.status}）：${String(err.stderr || err.message).trim().slice(0, 240)}`);
+        imp = typeof err.stdout === 'string' ? err.stdout : '';
+    }
+    const importsByFile = new Map();
+    for (const line of imp.split('\n')) {
+        const m = line.match(/^(.+?):(\d+):([\s\S]*)$/)
+        if (!m) continue;
+        const f = m[1].startsWith(`${o.ref}:`) ? m[1].slice(o.ref.length + 1) : m[1];
+        const fq = m[3].match(/^\s*import\s+([\w.]+)\s*;$/)
+        if (!fq || !typePath.has(fq[1])) continue;
+        if (!importsByFile.has(f)) importsByFile.set(f, new Map());
+        importsByFile.get(f).set(fq[1].split('.').pop(), fq[1]);
+    }
+    let cand = '';
+    try {
+        cand = git(['grep', '-I', '-n', '-E', SIMPLE_NAME_ERE, o.ref, '--', ...o.scopes.map((s) => `${s}/**/*.java`)]);
+    } catch (err) {
+        if (err.status !== 1) throw new Error(`git grep（简单名面）失败（status ${err.status}）：${String(err.stderr || err.message).trim().slice(0, 240)}`);
+        cand = typeof err.stdout === 'string' ? err.stdout : '';
+    }
+    const seen = new Set();
+    const misses = [];
+    const doubtful = [];
+    let lines = 0, resolved = 0, skipped = 0, exempt = 0, combos = 0;
+    for (const line of cand.split('\n')) {
+        if (!line) continue;
+        const m = line.match(/^(.+?):(\d+):([\s\S]*)$/)
+        if (!m) continue;
+        const f = m[1].startsWith(`${o.ref}:`) ? m[1].slice(o.ref.length + 1) : m[1];
+        if (!inScope(f) || !f.endsWith('.java')) continue;
+        const raw = m[3];
+        const t = raw.trim();
+        if (/^(\/\/|\*|\/\*|#)/.test(t) || /^import[\s(]/.test(t) || /^package\s/.test(t)) continue;
+        const fqnSelf = fqnOf(f);
+        if (fqnSelf === null) continue;
+        lines++;
+        const myPkg = fqnSelf.slice(0, fqnSelf.lastIndexOf('.'));
+        const map = importsByFile.get(f);
+        for (const pair of simpleNameRefs(raw)) {
+            let host = null;
+            if (map && map.has(pair.simple)) host = map.get(pair.simple);
+            else if (typePath.has(`${myPkg}.${pair.simple}`)) host = `${myPkg}.${pair.simple}`;
+            if (host === null) { skipped++; continue }
+            resolved++;
+            const key = `${host}|${pair.member}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const srcs = typePath.get(host).map(bytesOf);
+            if (srcs.some((s) => memberIsJdkSynthetic(pair.member, s, pair.simple))) { exempt++; continue }
+            combos++;
+            if (srcs.some((s) => new RegExp(`\\b${pair.member}\\b`).test(s))) continue;
+            const inherited = srcs.some((s) => hostHasSupertype(s, pair.simple));
+            (inherited ? doubtful : misses).push({ file: f, line: Number(m[2]), host, member: pair.member,
+                simple: pair.simple, shape: pair.shape, origin: 'simplename' });
+        }
+    }
+    return { lines, resolved, skipped, exempt, combos, filesWithImports: importsByFile.size,
+        hostsRead: bytes.hostsRead(), unread: bytes.unread, misses, doubtful };
+}
+
+/**
+ * POSIX ERE 只能告诉我们"这一行值得切一遍"（`git grep -E` 不支持 lookbehind），
+ * 真正的逐段抽取在 JS 侧带 `(?<![\w.])` 做——那条断言是这一档的命门，见 S9 注释第 1 条。
+ */
+const SIMPLE_NAME_ERE = "[A-Z][A-Za-z0-9_]*\\.[a-z][A-Za-z0-9_]*\\(|[A-Z][A-Za-z0-9_]*\\.[A-Z][A-Z0-9_]{2,}";
+function simpleNameRefs(raw) {
+    const out = [];
+    const seenLocal = new Set();
+    for (const mm of raw.matchAll(/(?<![\w.])([A-Z][A-Za-z0-9_]*)\.([a-z][A-Za-z0-9_]*)\(/g)) out.push([mm[1], mm[2], 'call']);
+    for (const mm of raw.matchAll(/(?<![\w.])([A-Z][A-Za-z0-9_]*)\.([A-Z][A-Z0-9_]{2,})(?![A-Za-z0-9_])/g)) out.push([mm[1], mm[2], 'const']);
+    return out.filter(([s, m]) => {
+        const k = `${s}|${m}`;
+        if (seenLocal.has(k)) return false;
+        seenLocal.add(k);
+        return true;
+    }).map(([simple, member, shape]) => ({ simple, member, shape }));
+}
+
+/** S8/S9 的空转闸：这两档没吃到东西时，"成员缺失 0 处"不能读成"成员都自足"。 */
 function unusableMemberReason(m) {
     if (m.refs === 0) return '一条"类型 + 成员"形状的本地引用都没吃到 ⇒ 成员档没有分母';
     if (m.combos === 0) return '宿主都在链上却没有一个成员被校验 ⇒ 剥后缀没锚到宿主';
@@ -347,6 +471,17 @@ function unusableMemberReason(m) {
     if (m.unread.length > 0) return `宿主字节读不出来（链上有路径却 show 不到）：${m.unread.slice(0, 3).join(',')}`;
     return null;
 }
+
+/** S9 的空转闸：简单名面比成员面更容易"看着绿其实是瞎的"，四条各管一种空转。 */
+function unusableSimpleReason(s) {
+    if (s.lines === 0) return '一条候选行都没抓到 ⇒ 简单名判据的 grep 口径或仓库形状变了';
+    if (s.filesWithImports === 0) return '链上读出 0 张本地 import 表 ⇒ 所有简单名都会解析不出来，缺失数恒 0';
+    if (s.resolved === 0) return '一个简单名都没解析到链上类型 ⇒ 符号表没接通，这一档等于没跑';
+    if (s.combos === 0) return `候选 ${s.lines} 行、解析 ${s.resolved} 处却零组进分母 ⇒ 豁免把判据吃光了`;
+    if (s.unread.length > 0) return `宿主字节读不出来：${s.unread.slice(0, 3).join(',')}`;
+    return null;
+}
+
 
 /**
  * "本地为什么全绿"的坐标：S8 报的成员缺失，宿主文件本身在链上，所以差异只能来自
@@ -598,6 +733,23 @@ function selftest() {
             memberIsJdkSynthetic('values', 'public class State { static int[] values() { return null; } }', 'State'), false],
         ['枚举里真没落链的成员不许被豁免顺手放过',
             memberIsJdkSynthetic('ghost', 'public enum State { ON, OFF; }', 'State'), false],
+        // ---------- S9 简单名抽取 ----------
+        ['简单名：import 形的方法调用抽出来',
+            simpleNameRefs('  return DuplicateKeys.conflictsOn(ex, "uk_board_code");')
+                .map((x) => `${x.simple}.${x.member}/${x.shape}`).join(','), 'DuplicateKeys.conflictsOn/call'],
+        ['简单名：全大写常量形也抽出来',
+            simpleNameRefs('  int v = PaymentState.CREATED;').map((x) => `${x.simple}.${x.member}/${x.shape}`).join(','),
+            'PaymentState.CREATED/const'],
+        // 这一条钉的是 S9 的命门：写全的 FQN 尾部若被切出来，本仓两枚同名不同类型的 PaymentState
+        // 会互相顶包（实测 HEAD 上唯一那一发红就是这么来的）。
+        ['简单名：写明全限定名的尾部必须不算（交给 S8 的 inplace 档按 FQN 锚）',
+            simpleNameRefs('  x = com.feige.v2.money.domain.payment.PaymentState.CREATED;').length, 0],
+        ['简单名：链式跨类型只算第一段',
+            simpleNameRefs('  y = Holder.inner().deep();').map((x) => x.member).join(','), 'inner'],
+        ['简单名：同一行同名同成员去重（分母不重复计）',
+            simpleNameRefs('  z = Shared.utc() + Shared.utc();').length, 1],
+        ['简单名：this/super 这类小写前缀不算类型名',
+            simpleNameRefs('  w = this.sharedConst;').length, 0],
         ['非本地前缀不算', importOf('import java.util.List;').startsWith(DEF_PREFIX), false],
         ['src/test 也算类型面', fqnOf('server-v2/feige-x/src/test/java/com/feige/v2/a/IT.java'), 'com.feige.v2.a.IT'],
         ['非 java 文件不算', fqnOf('server-v2/feige-x/pom.xml'), null],
@@ -758,7 +910,12 @@ function selftest() {
         // 只有把成员名拿去宿主那份链上字节里查一次才露出来——台账 §115 实测到的 PlatformValues 正是这一形。
         const preStaticRef = g(['rev-parse', 'HEAD']).trim();
         const memOpts = { ref: 'HEAD', scopes: DEF_SCOPES, prefix: DEF_PREFIX };
-        const memAt = (git2) => { const r = audit(memOpts, git2); return { r, m: auditMembers(memOpts, git2, r.memberRefs, r.typePath) }; };
+        const memAt = (git2) => {
+            const rr = audit(memOpts, git2);
+            const bytes = makeBytes(memOpts, git2);
+            return { r: rr, m: auditMembers(memOpts, git2, rr.memberRefs, rr.typePath, bytes),
+                s: auditSimpleMembers(memOpts, git2, rr.typePath, bytes) };
+        };
         writeFileSync(join(fx, dir, 'Consumer.java'),
             'package com.feige.v2.a;\nimport com.feige.v2.b.Shared;\n'
             + 'import static com.feige.v2.b.Shared.utc;\npublic class Consumer { Shared s; int v = utc(); }\n');
@@ -853,6 +1010,61 @@ function selftest() {
         process.stdout.write(`${mEnumOk ? 'PASS' : 'FAIL'} S8 枚举豁免只对合成成员开：values 不进分母、同文件里 ghost 照样判缺`
             + `（实得缺 ${mEnum.misses.length}／${enumMissNames}｜组合 ${mEnum.combos}，基线 ${mFixed.combos}+2）\n`);
 
+        // ---------- S9 端到端双对照：简单名那一形（本仓主流写法，S8 完全看不见） ----------
+        const dz = 'server-v2/feige-z/src/main/java/com/feige/v2/d';
+        const ev = 'server-v2/feige-w/src/main/java/com/feige/v2/e';
+        const bp = 'server-v2/feige-v/src/main/java/com/feige/v2/b';
+        for (const d of [dz, ev, bp]) mkdirSync(join(fx, d), { recursive: true });
+        // ① 走 import 的简单名；② 走同包的简单名；③ 同名不同类型的**全限定名尾部**——
+        // 三条放同一笔里，是因为第三条正是前两条的假红源：写全的 `com.feige.v2.e.Shared.presentInOther()`
+        // 若被切成 `Shared.presentInOther` 再拿本文件的 import 表解析，就会去查 b 那只 Shared 并报假红
+        //（实测 HEAD 上唯一那一发红就是这个形状，两枚 PaymentState 互相顶包）。
+        writeFileSync(join(fx, ev, 'Shared.java'),
+            'package com.feige.v2.e;\npublic class Shared { static int presentInOther() { return 9; } }\n');
+        writeFileSync(join(fx, dz, 'UsesImport.java'),
+            'package com.feige.v2.d;\nimport com.feige.v2.b.Shared;\npublic class UsesImport { int v = Shared.ghostSimple(); }\n');
+        writeFileSync(join(fx, dz, 'UsesTail.java'),
+            'package com.feige.v2.d;\nimport com.feige.v2.b.Shared;\n'
+            + 'public class UsesTail { int v = com.feige.v2.e.Shared.presentInOther(); }\n');
+        writeFileSync(join(fx, bp, 'SamePkgUser.java'),
+            'package com.feige.v2.b;\npublic class SamePkgUser { int v = Shared.samePkgGhost(); }\n');
+        g(['add', dz, ev, bp]);
+        g(['-c', 'user.email=gate@local', '-c', 'user.name=gate', 'commit', '-qm', 'red: 简单名两形没落链']);
+        const a9 = memAt(g);
+        const sNames = a9.s.misses.map((x) => `${x.host}#${x.member}`).sort().join(',');
+        const sRedOk = sNames === 'com.feige.v2.b.Shared#ghostSimple,com.feige.v2.b.Shared#samePkgGhost'
+            && a9.s.misses.every((x) => x.origin === 'simplename') && a9.s.doubtful.length === 0;
+        process.stdout.write(`${sRedOk ? 'PASS' : 'FAIL'} S9 红对照：import 形与同包形各判一发，写明全限定的尾部不算`
+            + `（实得 ${a9.s.misses.length}／${sNames}｜存疑 ${a9.s.doubtful.length}）\n`);
+        const sTailClean = !a9.s.misses.concat(a9.m.misses).some((x) => x.member === 'presentInOther')
+            && a9.s.resolved > 0 && a9.s.filesWithImports > 0;
+        process.stdout.write(`${sTailClean ? 'PASS' : 'FAIL'} S9 尾部顶包对照：e 那枚 presentInOther 在场，两档都不许红它`
+            + `（实得解析 ${a9.s.resolved} 处｜有 import 表 ${a9.s.filesWithImports} 只文件）\n`);
+        const sNotDup = a9.r.misses.length === 0 && a9.s.skipped >= 0;
+        process.stdout.write(`${sNotDup ? 'PASS' : 'FAIL'} S9 不是 S2/S3 的重复：同一棵树上类型档仍 0 缺失`
+            + `（宿主与 import 都在链上，实得类型档缺 ${a9.r.misses.length}）\n`);
+        writeFileSync(join(fx, deep, 'Shared.java'),
+            'package com.feige.v2.b;\npublic class Shared { static int utc() { return 1; }'
+            + ' static int maybeLater() { return 2; } static int laterStillMissing() { return 3; }'
+            + ' static int ghostSimple() { return 4; } static int samePkgGhost() { return 5; } }\n');
+        g(['add', `${deep}/Shared.java`]);
+        g(['-c', 'user.email=gate@local', '-c', 'user.name=gate', 'commit', '-qm', 'green: 补上简单名两枚']);
+        const sFixed = memAt(g).s;
+        // 分母就该是 2：UsesTail 那条是写明全限定名的尾部（S9 不收，S8 的 inplace 档收），
+        // UsesChild/State 那几只文件里没有"简单名.成员"的调用形。写 >=4 是我自己数错了形状，不是判据漏了。
+        const sFixedOk = sFixed.misses.length === 0 && sFixed.combos === 2 && sFixed.resolved === 2;
+        process.stdout.write(`${sFixedOk ? 'PASS' : 'FAIL'} S9 补链后必须转绿（实得缺 ${sFixed.misses.length}／组合 ${sFixed.combos}）\n`);
+        // S9 的空转闸：解析不出任何简单名时（符号表没接通），"缺失 0 处"必须读成不可用。
+        const preOpts9 = { ...memOpts, ref: preStaticRef };
+        const rPre9 = audit(preOpts9, g);
+        const sEmpty = auditSimpleMembers(preOpts9, g, rPre9.typePath);
+        const sEmptyReason = unusableSimpleReason(sEmpty);
+        const sEmptyOk = sEmpty.misses.length === 0 && sEmptyReason !== null;
+        process.stdout.write(`${sEmptyOk ? 'PASS' : 'FAIL'} S9 空转闸：没有简单名面时必须判不可用`
+            + `（而不是"缺失 0 处"，实得 ${JSON.stringify(sEmptyReason)}）\n`);
+        const sHealthyReason = unusableSimpleReason(memAt(g).s);
+        process.stdout.write(`${sHealthyReason === null ? 'PASS' : 'FAIL'} S9 空转闸不但能吃：补链后的健康树不许被误判为不可用\n`);
+
         // S8 的空转闸：没有"类型+成员"面（就地 new 与无成员导入不算分母）的那笔提交上，
         // "成员缺失 0 处"不能读成"成员都自足"。
         const preOpts = { ...memOpts, ref: preStaticRef };
@@ -863,11 +1075,13 @@ function selftest() {
         process.stdout.write(`${mEmptyOk ? 'PASS' : 'FAIL'} S8 空转闸：没有成员面时必须判不可用`
             + `（而不是"成员缺失 0 处"，实得 ${JSON.stringify(mEmptyReason)}）\n`);
 
-        const total = cases.length + 15;
+        const total = cases.length + 22;
         const fails = red + (redOk ? 0 : 1) + (greenOk ? 0 : 1) + (emptyOk ? 0 : 1) + (healthyOk ? 0 : 1)
             + (wRedOk ? 0 : 1) + (wGreenOk ? 0 : 1) + (wGuardOk ? 0 : 1) + (wEmptyOk ? 0 : 1)
             + (mGreenOk ? 0 : 1) + (mRedOk ? 0 : 1) + (blindByS3 ? 0 : 1) + (mInplaceOk ? 0 : 1)
-            + (mFixedOk ? 0 : 1) + (mInhOk ? 0 : 1) + (mEnumOk ? 0 : 1) + (mEmptyOk ? 0 : 1);
+            + (mFixedOk ? 0 : 1) + (mInhOk ? 0 : 1) + (mEnumOk ? 0 : 1) + (mEmptyOk ? 0 : 1)
+            + (sRedOk ? 0 : 1) + (sTailClean ? 0 : 1) + (sNotDup ? 0 : 1) + (sFixedOk ? 0 : 1)
+            + (sEmptyOk ? 0 : 1) + (sHealthyReason === null ? 0 : 1);
         process.stdout.write(`\n自证分母 ${total} 条，红 ${fails} 条\n`);
         return fails === 0;
     } finally {
@@ -890,10 +1104,14 @@ const git = gitFactory(REPO);
 let r;
 let w = null;
 let mem = null;
+let sim = null;
 try {
     r = audit(opts, git);
     if (opts.web) w = auditWeb(opts, git);
-    if (opts.members) mem = auditMembers(opts, git, r.memberRefs, r.typePath);
+    // S8 与 S9 共用一份宿主字节缓存（实测重叠很大：S8 读 218 只宿主、S9 读 334 只）。
+    const bytes = makeBytes(opts, git);
+    if (opts.members) mem = auditMembers(opts, git, r.memberRefs, r.typePath, bytes);
+    if (opts.simple) sim = auditSimpleMembers(opts, git, r.typePath, bytes);
 } catch (err) {
     process.stdout.write(`不可用：${err.message}\n`);
     process.exit(2);
@@ -911,8 +1129,14 @@ if (mem) {
         + `宿主字节读了 ${mem.hostsRead} 只｜去重后 宿主|成员 ${mem.combos} 组｜成员不在宿主文件里 ${mem.misses.length} 处｜`
         + `存疑（宿主带父类型，继承不可排除，不判红）${mem.doubtful.length} 组\n`);
 }
+if (sim) {
+    process.stdout.write(`简单名面（S9）｜候选行 ${sim.lines}｜解析到链上类型 ${sim.resolved}（解析不出 ${sim.skipped}）｜`
+        + `有本地 import 表的文件 ${sim.filesWithImports} 只｜JDK 合成豁免 ${sim.exempt}｜`
+        + `去重后 宿主|成员 ${sim.combos} 组｜成员不在宿主文件里 ${sim.misses.length} 处｜`
+        + `存疑 ${sim.doubtful.length} 组\n`);
+}
 const unusable = unusableReason(r) ?? (w ? unusableWebReason(w, opts.webConfigs) : null)
-    ?? (mem ? unusableMemberReason(mem) : null);
+    ?? (mem ? unusableMemberReason(mem) : null) ?? (sim ? unusableSimpleReason(sim) : null);
 if (unusable !== null) {
     process.stdout.write(`不可用：${unusable} —— 本次结论作废\n`);
     process.exit(2);
@@ -922,12 +1146,16 @@ for (const m of r.misses) groups.set(m.fqn, (groups.get(m.fqn) ?? 0) + 1);
 const webGroups = new Map();
 for (const m of (w ? w.misses : [])) webGroups.set(m.spec, (webGroups.get(m.spec) ?? 0) + 1);
 const memberMisses = mem ? mem.misses : [];
+const simpleMisses = sim ? sim.misses : [];
 if (opts.json) {
     const { memberRefs, typePath, ...javaFace } = r;
     process.stdout.write(JSON.stringify({
         ref: opts.ref, ...javaFace, distinct: [...groups.keys()].sort(),
         members: mem && { refs: mem.refs, hostsRead: mem.hostsRead, combos: mem.combos,
             unread: mem.unread, misses: mem.misses, doubtful: mem.doubtful },
+        simple: sim && { lines: sim.lines, resolved: sim.resolved, skipped: sim.skipped,
+            filesWithImports: sim.filesWithImports, exempt: sim.exempt, combos: sim.combos,
+            misses: sim.misses, doubtful: sim.doubtful },
         web: w && { scopes: w.webScopes ?? opts.webScopes, webFiles: w.webFiles, specs: w.specs,
             resolved: w.resolved, external: w.external, aliasKeys: w.aliasKeys,
             misses: w.misses, distinct: [...webGroups.keys()].sort() },
@@ -939,12 +1167,20 @@ if (opts.json) {
         process.stdout.write(`MISS ${m.file}:${m.line} → '${m.fqn}'`
             + `（宿主 ${m.host} 在链上，但成员 '${m.member}' 在那份宿主文件里不出现）\n`);
     }
+    for (const m of simpleMisses) {
+        process.stdout.write(`MISS ${m.file}:${m.line} → '${m.simple}.${m.member}'`
+            + `（S9 简单名形：宿主 ${m.host} 与它的 import 都在链上，但成员 '${m.member}' 在那份宿主文件里不出现）\n`);
+    }
     for (const m of (mem ? mem.doubtful : [])) {
         process.stdout.write(`存疑 ${m.file}:${m.line} → '${m.fqn}'：宿主 ${m.host} 有父类型，`
             + `成员可能继承而来 ⇒ 本档不判红（只有编译能定）\n`);
     }
+    for (const m of (sim ? sim.doubtful : [])) {
+        process.stdout.write(`存疑 ${m.file}:${m.line} → '${m.simple}.${m.member}'：宿主 ${m.host} 有父类型，`
+            + '成员可能继承而来 ⇒ 本档不判红\n');
+    }
 }
-const totalMisses = r.misses.length + (w ? w.misses.length : 0) + memberMisses.length;
+const totalMisses = r.misses.length + (w ? w.misses.length : 0) + memberMisses.length + simpleMisses.length;
 if (totalMisses > 0) {
     process.stdout.write('--- 按类型去重（真正缺的定义）---\n');
     for (const [fqn, n] of [...groups].sort((a, b) => b[1] - a[1])) {
@@ -956,15 +1192,15 @@ if (totalMisses > 0) {
             process.stdout.write(`${String(n).padStart(6)} ${spec}\n`);
         }
     }
-    if (memberMisses.length) {
+    if (memberMisses.length + simpleMisses.length > 0) {
         process.stdout.write('--- 成员缺失（宿主入链、成员没入链）---\n');
         const byHost = new Map();
-        for (const m of memberMisses) {
+        for (const m of memberMisses.concat(simpleMisses)) {
             const k = `${m.host}\t${m.member}`;
             byHost.set(k, (byHost.get(k) ?? 0) + 1);
         }
         for (const [k, n] of [...byHost].sort()) process.stdout.write(`${String(n).padStart(6)} ${k.replace('\t', '  ← 成员 ')}\n`);
-        const hosts = [...new Set(memberMisses.map((m) => m.host))];
+        const hosts = [...new Set(memberMisses.concat(simpleMisses).map((m) => m.host))];
         const dirty = dirtyHosts(git, r.typePath, hosts);
         if (dirty === null) process.stdout.write('提示：读不到工作树状态，"本地为何全绿"要人工确认\n');
         else if (dirty.length) {
@@ -986,9 +1222,9 @@ if (totalMisses > 0) {
         }
     }
     process.stdout.write(`\n缺失 ${totalMisses} 处（Java 类型 ${r.misses.length}／前端 ${w ? w.misses.length : 0}`
-        + `／成员 ${memberMisses.length}${mem ? '' : '，S8 已关'}）：`
+        + `／成员 ${memberMisses.length}／简单名 ${simpleMisses.length}${mem ? '' : '，S8 已关'}）：`
         + '干净检出、CI 从零构建、单独 cherry-pick 都会在解析期崩\n');
     process.exit(1);
 }
-process.stdout.write(`通过：链上每个本地引用（Java 类型${w ? ' 与前端' : ''}${mem ? ' 与成员' : ''}）都能在同一棵树上解析到定义\n`);
+process.stdout.write(`通过：链上每个本地引用（Java 类型${w ? ' 与前端' : ''}${mem ? ' 与成员' : ''}${sim ? ' 与简单名成员' : ''}）都能在同一棵树上解析到定义\n`);
 process.exit(0);
