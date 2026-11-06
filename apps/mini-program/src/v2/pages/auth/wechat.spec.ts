@@ -40,6 +40,7 @@ const { taro, identity, client, V2ApiErrorStub } = vi.hoisted(() => {
       submitVerification: vi.fn(),
       reissueVerificationEvidenceUploadUrl: vi.fn(),
       myVerification: vi.fn(),
+      listConsentsRequired: vi.fn(),
       IDENTITY_PATHS: { wechatSession: '/api/v2/auth/wechat/session' },
     },
     client: {
@@ -74,14 +75,22 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 type AuthVm = {
   state: string
   wechatNeedPhone: boolean
+  errorText: string
   silentWechatLogin: () => Promise<void>
   onWechatPhone: (event: { detail?: { code?: string } }) => Promise<void>
+  toggleConsent: (docKey: string) => void
 }
+
+const CONSENT_DOCS = [
+  { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+  { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+]
 
 describe('认证页 · 微信无感登陆分支（V56）', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     taro.getStorageSync.mockReturnValue('')
+    identity.listConsentsRequired.mockResolvedValue(CONSENT_DOCS)
   })
 
   it('NEED_PHONE：wechatNeedPhone 置位（亮手机号授权按钮），表单仍可用', async () => {
@@ -99,18 +108,31 @@ describe('认证页 · 微信无感登陆分支（V56）', () => {
     wrapper.unmount()
   })
 
-  it('手机号授权回调：fresh jsCode + phoneCode 重发，令牌落库进会话', async () => {
+  it('手机号授权回调：fresh jsCode + phoneCode 重发，令牌落库进会话（携同意清单）', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as AuthVm
     identity.me.mockResolvedValue({ userId: 'u-9', displayName: '小澈' })
-    identity.wechatSession.mockResolvedValue({
-      accessToken: 'at', refreshToken: 'rt', tokenType: 'Bearer', expiresInSeconds: 900,
-      tenantId: '1', tenantVersion: 1, session: { sessionId: 's-1', status: 'ACTIVE' }, state: 'REGISTER',
-    })
+    identity.wechatSession
+      .mockRejectedValueOnce(new V2ApiErrorStub({
+        code: 'AUTH_WECHAT_NEED_PHONE', httpStatus: 409,
+        message: '微信新客需授权手机号完成注册',
+      }))
+      .mockResolvedValue({
+        accessToken: 'at', refreshToken: 'rt', tokenType: 'Bearer', expiresInSeconds: 900,
+        tenantId: '1', tenantVersion: 1, session: { sessionId: 's-1', status: 'ACTIVE' }, state: 'REGISTER',
+      })
     taro.login.mockResolvedValue({ code: 'wx-code-2' })
+    // 新客分支：NEED_PHONE 拉起同意清单，勾选全部后授权手机号
+    await vm.silentWechatLogin()
+    await flushPromises()
+    vm.toggleConsent('USER_AGREEMENT')
+    vm.toggleConsent('PRIVACY_POLICY')
     await vm.onWechatPhone({ detail: { code: 'phone-code-9' } })
     await flushPromises()
-    expect(identity.wechatSession).toHaveBeenCalledWith('wx-code-2', 'phone-code-9', { skipRetry: true })
+    expect(identity.wechatSession).toHaveBeenLastCalledWith('wx-code-2', 'phone-code-9', { skipRetry: true }, [
+      { docKey: 'USER_AGREEMENT', version: 'v3.0' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1' },
+    ])
     expect(vm.state).toBe('success')
   })
 

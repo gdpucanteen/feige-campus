@@ -190,6 +190,52 @@
         </view>
       </view>
 
+      <!-- 协议同意记录（V-20）：已同意版本一览；当前 PUBLISHED 版本未同意时可就地再同意 -->
+      <view class="v2-settings__card">
+        <view class="v2-settings__card-heading">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__card-title">{{ t('mini.settings.consentTitle') }}</text>
+            <text class="v2-settings__option-hint">{{ t('mini.settings.consentHint') }}</text>
+          </view>
+        </view>
+        <text v-if="consentState === 'loading'" class="v2-settings__option-hint">{{ t('mini.common.loading') }}</text>
+        <text
+          v-else-if="consentState === 'error'"
+          class="v2-settings__consent-error feige-press"
+          @tap="loadConsents"
+        >{{ consentError }} {{ t('mini.tpl.tap-to-retry') }}</text>
+        <template v-else>
+          <view v-for="doc in requiredConsents" :key="doc.docKey" class="v2-settings__option">
+            <view class="v2-settings__option-main">
+              <text class="v2-settings__option-label">{{ doc.name }}</text>
+              <text class="v2-settings__option-hint">
+                {{ t('mini.settings.consentVersion', { version: doc.version, status: isConsented(doc) ? t('mini.settings.consentAgreed') : t('mini.settings.consentNotAgreed') }) }}
+              </text>
+            </view>
+            <view
+              v-if="!isConsented(doc)"
+              class="v2-settings__consent-action feige-press"
+              :class="{ 'v2-settings__consent-action--busy': consentBusyDoc === doc.docKey }"
+              @tap="agreeConsent(doc)"
+            >
+              <text>{{ consentBusyDoc === doc.docKey ? t('mini.tpl.saving') : t('mini.settings.consentAction') }}</text>
+            </view>
+            <view v-else class="feige-i feige-i-check-indigo v2-settings__check" />
+          </view>
+          <text v-if="myConsents.length === 0" class="v2-settings__option-hint">{{ t('mini.settings.consentEmpty') }}</text>
+          <view
+            v-for="record in myConsents"
+            :key="`${record.docKey}@${record.version}`"
+            class="v2-settings__option"
+          >
+            <view class="v2-settings__option-main">
+              <text class="v2-settings__option-label">{{ record.docKey }} · {{ record.version }}</text>
+              <text class="v2-settings__option-hint">{{ formatDateTime(record.consentedAt) }}</text>
+            </view>
+          </view>
+        </template>
+      </view>
+
       <!-- ══════ 底部壳（低代码可配区） start ══════ -->
       <button class="v2-settings__save feige-press" :disabled="phase === 'submitting'" @tap="save">
         {{ phase === 'submitting' ? t('mini.tpl.saving') : t('mini.tpl.save-settings') }}
@@ -218,7 +264,17 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { getProfilePrivacy, logout, updateProfilePrivacy, deleteAccount } from '../../services/api/identity'
+import {
+  getProfilePrivacy,
+  logout,
+  updateProfilePrivacy,
+  deleteAccount,
+  listConsentsRequired,
+  listMyConsents,
+  recordConsent,
+  type ConsentRecord,
+  type ConsentRequiredDocument,
+} from '../../services/api/identity'
 import { getNotificationPreferences, updateNotificationPreferences, type NotificationPreferenceKind } from '../../services/api/content'
 import { apiClient, createTaroTokenStore } from '../../services/api/client'
 // R-15 第三刀：登出后 reset session（与 auth 页同口径；token 清理由既有 token store 封装负责）。
@@ -400,6 +456,53 @@ function fillFromServer(value: Partial<PrivacyForm> & Record<string, unknown>): 
   form.showCampusBadge = value.showCampusBadge ?? true
 }
 
+// ---------- 协议同意记录（V-20）：账号级事实 + 版本升级后再同意 ----------
+
+const consentState = ref<'idle' | 'loading' | 'error' | 'ready'>('idle')
+const consentError = ref('')
+const myConsents = ref<ConsentRecord[]>([])
+const requiredConsents = ref<ConsentRequiredDocument[]>([])
+/** 正在提交再同意的 docKey（同一时刻只允许一条，防连点重复 POST）。 */
+const consentBusyDoc = ref('')
+
+async function loadConsents(): Promise<void> {
+  consentState.value = 'loading'
+  consentError.value = ''
+  try {
+    const [records, required] = await Promise.all([listMyConsents(), listConsentsRequired()])
+    myConsents.value = records
+    requiredConsents.value = required
+    consentState.value = 'ready'
+  } catch (cause) {
+    consentError.value = errorTextOf(cause, t('mini.settings.consentError'))
+    consentState.value = 'error'
+  }
+}
+
+/** 该协议当前已同意的版本（列表按同意时间倒序，第一条即最新）。 */
+function consentedVersionOf(docKey: string): string | null {
+  return myConsents.value.find((record) => record.docKey === docKey)?.version ?? null
+}
+
+function isConsented(doc: ConsentRequiredDocument): boolean {
+  return consentedVersionOf(doc.docKey) === doc.version
+}
+
+/** 版本升级后再同意：以服务端当前 PUBLISHED 版本提交，成功后回源刷新记录。 */
+async function agreeConsent(doc: ConsentRequiredDocument): Promise<void> {
+  if (consentBusyDoc.value !== '') return
+  consentBusyDoc.value = doc.docKey
+  try {
+    await recordConsent({ docKey: doc.docKey, version: doc.version })
+    void Taro.showToast({ title: t('mini.settings.consentSaved'), icon: 'success' })
+    await loadConsents()
+  } catch (cause) {
+    void Taro.showToast({ title: errorTextOf(cause, t('mini.settings.consentError')), icon: 'none' })
+  } finally {
+    consentBusyDoc.value = ''
+  }
+}
+
 // ---------- 法律与账号：跳转协议展示页（V109 公开读接口） ----------
 
 /**
@@ -529,6 +632,15 @@ defineExpose({
   load,
   loadPreferences,
   toggleNotificationKind,
+  consentState,
+  consentError,
+  myConsents,
+  requiredConsents,
+  consentBusyDoc,
+  loadConsents,
+  agreeConsent,
+  consentedVersionOf,
+  isConsented,
   save,
 })
 
@@ -537,6 +649,7 @@ onMounted(() => {
   sessionStore.syncFromStorage()
   void load()
   void loadPreferences()
+  void loadConsents()
 })
 </script>
 
@@ -577,6 +690,16 @@ onMounted(() => {
   &__option-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__option-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__check { width: 32rpx; height: 32rpx; flex-shrink: 0; }
+  /* V-20 再同意按钮：小胶囊；提交中降透明度并挡住连点（逻辑侧另有 consentBusyDoc 闸） */
+  &__consent-action {
+    flex-shrink: 0;
+    padding: 10rpx 26rpx;
+    border-radius: var(--feige-radius-full);
+    background: var(--feige-primary-soft);
+    text { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-primary); }
+    &--busy { opacity: 0.6; }
+  }
+  &__consent-error { display: block; padding: 8rpx 0; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__chevron { width: 32rpx; height: 32rpx; flex-shrink: 0; color: var(--feige-text-secondary); }
   &__theme-options { display: flex; gap: 16rpx; margin-top: 8rpx; }
   &__theme-option {

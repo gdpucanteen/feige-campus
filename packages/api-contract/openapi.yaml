@@ -12148,6 +12148,15 @@ components:
         phoneCode: { type: string, maxLength: 512, description: 手机号授权码（open-type=getPhoneNumber）；仅新客注册时携带，老客传入会被忽略 }
         deviceId: { type: string, minLength: 8, maxLength: 128, description: 客户端稳定设备标识（与 /auth/login 同义） }
         deviceFingerprint: { type: string, minLength: 8, maxLength: 128, description: 设备指纹（与 /auth/login 同义） }
+        consents:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/ConsentInput' }
+          description: >-
+            新客注册（state=REGISTER）必须携带的同意清单（V-20）：服务端要求覆盖
+            USER_AGREEMENT 与 PRIVACY_POLICY，且 version 必须等于当前 PUBLISHED 版本；
+            缺清单或不符 400。老客直登可省略。版本取值来自
+            GET /api/v2/agreements/consents-required，客户端不得自造。
     AuthWechatSessionResponse:
       type: object
       required: [accessToken, refreshToken, tokenType, expiresInSeconds, tenantId, tenantVersion, session, state]

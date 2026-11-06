@@ -617,7 +617,8 @@
       "newPasswordPlaceholder": "新密碼（至少 8 位）",
       "credentialNewPlaceholder": "設定登入口令（至少 8 位）",
       "consentPrefix": "我已閱讀並同意",
-      "consentUnchecked": "請先閱讀並勾選同意全部協議，再提交註冊"
+      "consentUnchecked": "請先閱讀並勾選同意全部協議，再提交註冊",
+      "consentUnavailable": "協議清單載入失敗，暫時無法完成註冊"
     },
     "listingPublish": {
       "editingTitle": "正在編輯在售商品",
@@ -742,7 +743,16 @@
       "deleteAccountCancel": "取消",
       "deleteAccountSuccess": "帳號已註銷",
       "deleteAccountFailedTitle": "註銷失敗",
-      "deleteAccountFailedFallback": "網路異常，請稍後重試"
+      "deleteAccountFailedFallback": "網路異常，請稍後重試",
+      "consentTitle": "協議同意記錄",
+      "consentHint": "查看已同意的協議版本；協議更新後需重新同意",
+      "consentVersion": "目前版本 {version} · {status}",
+      "consentAgreed": "已同意",
+      "consentNotAgreed": "待同意",
+      "consentAction": "同意",
+      "consentEmpty": "暫無同意記錄",
+      "consentError": "同意記錄載入失敗",
+      "consentSaved": "已同意最新版本"
     },
     "agreement": {
       "loading": "載入中…",

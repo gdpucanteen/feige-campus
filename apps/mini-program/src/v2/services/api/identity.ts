@@ -11,6 +11,8 @@ type Schemas = components['schemas']
 export type AuthTokens = Schemas['AuthTokens']
 export type AuthRegistrationResult = Schemas['AuthRegistrationResult']
 export type ConsentRequiredDocument = Schemas['ConsentRequiredDocument']
+export type ConsentInput = Schemas['ConsentInput']
+export type ConsentRecord = Schemas['ConsentRecord']
 export type CurrentUser = Schemas['CurrentUser']
 export type StudentVerification = Schemas['StudentVerification']
 /** 重签后的一次性认证材料上传位（URL 短时效，过期后可再次重签）。 */
@@ -42,6 +44,8 @@ export const IDENTITY_PATHS = {
   me: '/api/v2/auth/me',
   captcha: '/api/v2/auth/captcha',
   consentsRequired: '/api/v2/agreements/consents-required',
+  myConsents: '/api/v2/account/consents',
+  recordConsent: '/api/v2/consents',
   securityQuestions: '/api/v2/auth/security-questions',
   // 照契约纯字面量登记（check-contract-sync 的 A 侧只解析字面量与表项）；
   // password-reset 是资源名，不是凭据字段（与 admin 侧同形字面量同口径）。
@@ -74,11 +78,19 @@ export function login(input: LoginInput, options?: RequestOptions): Promise<Auth
  * wx.login 后携双码重发（REGISTER）。渠道未配置 503 如实上抛。
  */
 export async function wechatSession(jsCode: string, phoneCode?: string,
-                                    options?: RequestOptions): Promise<AuthTokens> {
+                                    options?: RequestOptions,
+                                    consents?: ConsentInput[]): Promise<AuthTokens> {
   const device = defaultDeviceIdentity()
   const response = await apiClient.post<Schemas['AuthWechatSessionResponse'] & AuthTokens>(
     IDENTITY_PATHS.wechatSession,
-    { jsCode, phoneCode: phoneCode ?? null, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
+    {
+      jsCode,
+      phoneCode: phoneCode ?? null,
+      deviceId: device.deviceId(),
+      deviceFingerprint: device.deviceFingerprint(),
+      // 老客直登 / 未征集同意时不带该键；新客注册必须带（服务端缺清单 400）
+      ...(consents && consents.length > 0 ? { consents } : {}),
+    },
     { anonymous: true, skipRetry: true, ...options })
   // 平铺响应即 AuthTokens 形状（accessToken/refreshToken/…），state 供调用方区分新客
   return response as AuthTokens
@@ -88,6 +100,16 @@ export async function wechatSession(jsCode: string, phoneCode?: string,
 /** 注册流程必须同意的协议清单（V-20，匿名可调）：版本从这里取，客户端不得自造。 */
 export function listConsentsRequired(options?: RequestOptions): Promise<ConsentRequiredDocument[]> {
   return apiClient.get<ConsentRequiredDocument[]>(IDENTITY_PATHS.consentsRequired, undefined, { anonymous: true, ...options })
+}
+
+/** 我的同意记录（账号级，按同意时间倒序）：设置页展示已同意的版本与时刻。 */
+export function listMyConsents(options?: RequestOptions): Promise<ConsentRecord[]> {
+  return apiClient.get<ConsentRecord[]>(IDENTITY_PATHS.myConsents, undefined, options)
+}
+
+/** 版本升级后的再同意：docKey + 当前 PUBLISHED 版本；重复提交幂等返回首次记录。 */
+export function recordConsent(input: ConsentInput, options?: RequestOptions): Promise<ConsentRecord> {
+  return apiClient.post<ConsentRecord>(IDENTITY_PATHS.recordConsent, input, options)
 }
 
 export function register(input: Schemas['AuthRegisterRequest'], options?: RequestOptions): Promise<AuthRegistrationResult> {

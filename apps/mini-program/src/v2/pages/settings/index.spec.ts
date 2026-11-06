@@ -19,6 +19,9 @@ const { taro, identityApi, contentApi } = vi.hoisted(() => ({
   identityApi: {
     getProfilePrivacy: vi.fn(),
     updateProfilePrivacy: vi.fn(),
+    listConsentsRequired: vi.fn(),
+    listMyConsents: vi.fn(),
+    recordConsent: vi.fn(),
   },
   contentApi: {
     getNotificationPreferences: vi.fn(),
@@ -61,6 +64,8 @@ beforeEach(() => {
     updatedAt: '2026-09-20T09:30:00Z',
   }))
   contentApi.getNotificationPreferences.mockResolvedValue({ mutedKinds: [] })
+  identityApi.listConsentsRequired.mockResolvedValue([])
+  identityApi.listMyConsents.mockResolvedValue([])
   contentApi.updateNotificationPreferences.mockImplementation(async (body: { mutedKinds: string[] }) => ({
     mutedKinds: [...body.mutedKinds].sort(),
   }))
@@ -236,6 +241,36 @@ describe('v2 隐私设置页', () => {
     expect(locale.value).toBe('en-US')
     // 切回中文，避免污染同文件后续用例
     setLocale('zh-CN')
+    wrapper.unmount()
+  })
+
+  it('协议同意记录（V-20）：展示待同意版本；点同意提交当前版本并回源刷新', async () => {
+    identityApi.listConsentsRequired.mockResolvedValue([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+    ])
+    identityApi.listMyConsents.mockResolvedValueOnce([])
+    identityApi.recordConsent.mockResolvedValue({
+      docKey: 'USER_AGREEMENT', version: 'v3.0', consentedAt: '2026-11-06T00:00:00Z',
+    })
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('协议同意记录')
+    expect(wrapper.text()).toContain('待同意')
+    expect(wrapper.text()).toContain('暂无同意记录')
+    const actions = wrapper.findAll('.v2-settings__consent-action')
+    expect(actions).toHaveLength(2)
+
+    // 提交成功后回源：最新记录覆盖 USER_AGREEMENT 的当前版本
+    identityApi.listMyConsents.mockResolvedValueOnce([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', consentedAt: '2026-11-06T00:00:00Z' },
+    ])
+    await actions[0].trigger('tap')
+    await flushPromises()
+
+    expect(identityApi.recordConsent).toHaveBeenCalledWith({ docKey: 'USER_AGREEMENT', version: 'v3.0' })
+    expect(identityApi.listMyConsents).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('已同意')
     wrapper.unmount()
   })
 

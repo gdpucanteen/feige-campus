@@ -617,7 +617,8 @@
             "newPasswordPlaceholder": "New password (at least 8 characters)",
             "credentialNewPlaceholder": "Set password (at least 8 characters)",
             "consentPrefix": "以下を読み、同意しました：",
-            "consentUnchecked": "登録前にすべての規約を読み、同意にチェックしてください"
+            "consentUnchecked": "登録前にすべての規約を読み、同意にチェックしてください",
+            "consentUnavailable": "規約一覧の読み込みに失敗したため、登録できません"
         },
         "listingPublish": {
             "editingTitle": "Editing an on-sale listing",
@@ -742,7 +743,16 @@
             "deleteAccountCancel": "キャンセル",
             "deleteAccountSuccess": "アカウントを削除しました",
             "deleteAccountFailedTitle": "削除に失敗しました",
-            "deleteAccountFailedFallback": "ネットワークエラーです。後でお試しください"
+            "deleteAccountFailedFallback": "ネットワークエラーです。後でお試しください",
+            "consentTitle": "同意記録",
+            "consentHint": "同意済みの規約バージョンを確認できます。改定後は再同意が必要です",
+            "consentVersion": "現行バージョン {version} · {status}",
+            "consentAgreed": "同意済み",
+            "consentNotAgreed": "未同意",
+            "consentAction": "同意する",
+            "consentEmpty": "同意記録はありません",
+            "consentError": "同意記録の読み込みに失敗しました",
+            "consentSaved": "最新バージョンに同意しました"
         },
         "agreement": {
             "loading": "読み込み中…",

@@ -24,6 +24,7 @@ const { taro, identity, mediaApi, campusApi, growthApi } = vi.hoisted(() => ({
     reLaunch: vi.fn(() => Promise.resolve()),
     chooseMedia: vi.fn(),
     getLocation: vi.fn(),
+    login: vi.fn(),
   },
   identity: {
     IDENTITY_PATHS: { me: '/api/v2/auth/me' },
@@ -32,6 +33,7 @@ const { taro, identity, mediaApi, campusApi, growthApi } = vi.hoisted(() => ({
     me: vi.fn(),
     myVerification: vi.fn(),
     register: vi.fn(),
+    wechatSession: vi.fn(),
     submitVerification: vi.fn(),
     reissueVerificationEvidenceUploadUrl: vi.fn(),
     getCaptcha: vi.fn(),
@@ -342,6 +344,66 @@ describe('v2 登录/学生认证页', () => {
     await vm.handleRegister()
     await flushPromises()
     expect(identity.register).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('微信新客 NEED_PHONE → 拉协议清单；未勾选不发 session 注册请求（V-20 微信同门槛）', async () => {
+    taro.login.mockResolvedValue({ code: 'wx-code-1' })
+    identity.wechatSession.mockRejectedValueOnce(apiError('AUTH_WECHAT_NEED_PHONE', '需授权手机号', 409))
+    identity.listConsentsRequired.mockResolvedValue([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+    ])
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      silentWechatLogin: () => Promise<void>
+      onWechatPhone: (e: { detail?: { code?: string } }) => Promise<void>
+      wechatNeedPhone: boolean
+      errorText: string
+    }
+    await vm.silentWechatLogin()
+    await flushPromises()
+    expect(vm.wechatNeedPhone).toBe(true)
+    expect(identity.listConsentsRequired).toHaveBeenCalled()
+
+    await vm.onWechatPhone({ detail: { code: 'phone-code-1' } })
+    await flushPromises()
+    // 只有 NEED_PHONE 那一次；未勾选不得发起注册重发
+    expect(identity.wechatSession).toHaveBeenCalledTimes(1)
+    expect(vm.errorText).toBe('请先阅读并勾选同意全部协议，再提交注册')
+    wrapper.unmount()
+  })
+
+  it('微信新客勾选全部协议 → session 请求携带服务端下发的 consents（V-20）', async () => {
+    taro.login.mockResolvedValue({ code: 'wx-code-1' })
+    identity.wechatSession
+      .mockRejectedValueOnce(apiError('AUTH_WECHAT_NEED_PHONE', '需授权手机号', 409))
+      .mockResolvedValueOnce(TOKENS)
+    identity.me.mockResolvedValue({
+      userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED',
+      tenantId: 't-1', tenantName: '肥哥大学',
+    })
+    identity.listConsentsRequired.mockResolvedValue([
+      { docKey: 'USER_AGREEMENT', version: 'v3.0', name: '用户服务协议', url: '/v2/pages/agreement/index?docKey=USER_AGREEMENT' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
+    ])
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      silentWechatLogin: () => Promise<void>
+      onWechatPhone: (e: { detail?: { code?: string } }) => Promise<void>
+      toggleConsent: (docKey: string) => void
+    }
+    await vm.silentWechatLogin()
+    await flushPromises()
+    vm.toggleConsent('USER_AGREEMENT')
+    vm.toggleConsent('PRIVACY_POLICY')
+    await vm.onWechatPhone({ detail: { code: 'phone-code-1' } })
+    await flushPromises()
+
+    expect(identity.wechatSession).toHaveBeenLastCalledWith('wx-code-1', 'phone-code-1', expect.anything(), [
+      { docKey: 'USER_AGREEMENT', version: 'v3.0' },
+      { docKey: 'PRIVACY_POLICY', version: 'v2.1' },
+    ])
     wrapper.unmount()
   })
 

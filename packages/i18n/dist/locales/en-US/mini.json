@@ -617,7 +617,8 @@
             "newPasswordPlaceholder": "New password (at least 8 characters)",
             "credentialNewPlaceholder": "Set password (at least 8 characters)",
             "consentPrefix": "I have read and agree to the",
-            "consentUnchecked": "Please read and agree to all agreements before signing up"
+            "consentUnchecked": "Please read and agree to all agreements before signing up",
+            "consentUnavailable": "Failed to load agreements; registration is temporarily unavailable"
         },
         "listingPublish": {
             "editingTitle": "Editing an on-sale listing",
@@ -742,7 +743,16 @@
             "deleteAccountCancel": "Cancel",
             "deleteAccountSuccess": "Account deleted",
             "deleteAccountFailedTitle": "Deletion failed",
-            "deleteAccountFailedFallback": "Network error, please try again later"
+            "deleteAccountFailedFallback": "Network error, please try again later",
+            "consentTitle": "Consent records",
+            "consentHint": "Review the agreement versions you have accepted; updates require re-consent",
+            "consentVersion": "Current version {version} · {status}",
+            "consentAgreed": "Accepted",
+            "consentNotAgreed": "Pending",
+            "consentAction": "Accept",
+            "consentEmpty": "No consent records yet",
+            "consentError": "Failed to load consent records",
+            "consentSaved": "Latest version accepted"
         },
         "agreement": {
             "loading": "Loading…",

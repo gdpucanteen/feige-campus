@@ -225,8 +225,9 @@
         </template>
         <!-- V-20 同意闭环：版本由 GET /agreements/consents-required 下发（客户端不得自造），
              勾选是「已阅读同意」的确认 UI，提交时按服务端下发的版本原样随 consents 上行。 -->
-        <view v-if="mode === 'register'" class="v2-auth__consents">
+        <view v-if="mode === 'register' || wechatNeedPhone" class="v2-auth__consents">
           <text v-if="consentsState === 'loading'" class="v2-auth__campus-hint">{{ t('mini.tpl.loading-campus-list') }}</text>
+          <text v-else-if="consentsState === 'unavailable'" class="v2-auth__campus-hint v2-auth__error">{{ t('mini.auth.consentUnavailable') }}</text>
           <template v-else>
             <view
               v-for="doc in consentsRequired"
@@ -1057,6 +1058,8 @@ async function silentWechatLogin(): Promise<void> {
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.code === 'AUTH_WECHAT_NEED_PHONE') {
       wechatNeedPhone.value = true
+      // 微信新客注册同样受同意门槛约束（服务端缺 consents 400）：随手机号授权一起征集。
+      void loadConsentsRequired()
       return
     }
     // weapp 端没有账密兜底：渠道故障（未配 appid 的 503、网络失败）静默吞掉只会留下一张
@@ -1073,8 +1076,18 @@ async function onWechatPhone(e: { detail?: { code?: string } }): Promise<void> {
   wechatBusy.value = true
   errorText.value = ''
   try {
+    // 微信授权手机号即注册新账号：与账密注册同一同意门槛，未全部勾选不发请求。
+    if (consentsState.value !== 'ready') {
+      errorText.value = t('mini.auth.consentUnavailable')
+      return
+    }
+    if (!consentsAllAgreed()) {
+      errorText.value = t('mini.auth.consentUnchecked')
+      return
+    }
     const loginResult = await Taro.login()
-    const tokens: AuthTokens = await wechatSession(loginResult.code, phoneCode, { skipRetry: true })
+    const consents = consentsRequired.value.map((doc) => ({ docKey: doc.docKey, version: doc.version }))
+    const tokens: AuthTokens = await wechatSession(loginResult.code, phoneCode, { skipRetry: true }, consents)
     tokenStore.saveTokens(tokens)
     sessionStore.syncFromStorage()
     suppressAutoLogin = false

@@ -23,6 +23,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
   contentApi: {
     listNotifications: vi.fn(),
     listPlatformNotifications: vi.fn(),
+    getNotificationUnreadCounts: vi.fn(),
     markNotificationRead: vi.fn(),
     markPlatformNotificationRead: vi.fn(),
     markAllNotificationsRead: vi.fn(),
@@ -69,6 +70,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
   contentApi.listPlatformNotifications.mockResolvedValue(page([]))
+  // P2-10 聚合端点在本文件挡掉：这些用例钉的是列表信封口径（unreadCount 缺失/非法时退回本地统计），
+  // 聚合成功后 total 会覆盖该口径，与本文件的判据冲突；角标行为由 NotificationsPanel.spec 钉。
+  contentApi.getNotificationUnreadCounts.mockRejectedValue(new Error('counts unavailable'))
   contentApi.markPlatformNotificationRead.mockResolvedValue(notification('p-1', { read: true }))
   contentApi.markAllPlatformNotificationsRead.mockResolvedValue({ markedCount: 0 })
 })

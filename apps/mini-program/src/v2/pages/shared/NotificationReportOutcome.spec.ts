@@ -15,6 +15,7 @@ const { contentApi, taro } = vi.hoisted(() => ({
   contentApi: {
     listNotifications: vi.fn(),
     listPlatformNotifications: vi.fn(),
+    getNotificationUnreadCounts: vi.fn(),
     markNotificationRead: vi.fn(),
     markAllNotificationsRead: vi.fn(),
     markPlatformNotificationRead: vi.fn(),
@@ -63,6 +64,8 @@ function reportNotification(overrides: Record<string, unknown>) {
 async function mountPanel(items: unknown[]) {
   contentApi.listNotifications.mockResolvedValue(socialPage(items))
   contentApi.listPlatformNotifications.mockResolvedValue(socialPage([]))
+  // P2-10 聚合端点挡掉：本文件只判举报结论/路由渲染，角标口径另由 NotificationsPanel.spec 钉。
+  contentApi.getNotificationUnreadCounts.mockRejectedValue(new Error('counts unavailable'))
   const wrapper = mount(NotificationsPanel)
   await flushPromises()
   return wrapper

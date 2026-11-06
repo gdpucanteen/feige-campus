@@ -10232,6 +10232,8 @@ export interface components {
             deviceId: string;
             /** @description 设备指纹（与 /auth/login 同义） */
             deviceFingerprint: string;
+            /** @description 新客注册（state=REGISTER）必须携带的同意清单（V-20）：服务端要求覆盖 USER_AGREEMENT 与 PRIVACY_POLICY，且 version 必须等于当前 PUBLISHED 版本； 缺清单或不符 400。老客直登可省略。版本取值来自 GET /api/v2/agreements/consents-required，客户端不得自造。 */
+            consents?: components["schemas"]["ConsentInput"][];
         };
         /** @description tokens 形状与 /auth/login 完全一致（平铺），外加 state 标记。 */
         AuthWechatSessionResponse: {
