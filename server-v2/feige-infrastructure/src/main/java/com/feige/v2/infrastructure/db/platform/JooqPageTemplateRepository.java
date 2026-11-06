@@ -1,7 +1,8 @@
 package com.feige.v2.infrastructure.db.platform;
 
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
-import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictsOn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
@@ -146,11 +147,11 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            if (duplicateKeyDetail(ex).contains(UK_PAGE_SLUG)) {
+            if (conflictsOn(ex, UK_PAGE_SLUG)) {
                 // 同校 slug 已存在：业务级"已占用"语义
                 return false;
             }
-            throw ErrorCode.CONFLICT.of("页面模板 id 冲突: " + duplicateKeyDetail(ex));
+            throw ErrorCode.CONFLICT.of("页面模板 id 冲突: " + conflictKey(ex));
         }
         return true;
     }
@@ -192,11 +193,11 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            if (duplicateKeyDetail(ex).contains(UK_PAGE_REVISION)) {
+            if (conflictsOn(ex, UK_PAGE_REVISION)) {
                 // 同一修订号已存在：append-only 语义下就是"不可覆写"
                 return false;
             }
-            throw ErrorCode.CONFLICT.of("页面修订 id 冲突: " + duplicateKeyDetail(ex));
+            throw ErrorCode.CONFLICT.of("页面修订 id 冲突: " + conflictKey(ex));
         }
         return true;
     }
@@ -268,7 +269,7 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
                 }
             }
             throw ErrorCode.CONFLICT.of("发布记录写入冲突（同模板存在进行中的发布单且无法归档，或发布 id 被复用）: "
-                    + duplicateKeyDetail(ex));
+                    + conflictKey(ex));
         }
         return true;
     }

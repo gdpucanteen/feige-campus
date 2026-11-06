@@ -1,7 +1,8 @@
 package com.feige.v2.infrastructure.db.platform;
 
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
-import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictsOn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
@@ -108,12 +109,12 @@ public final class JooqModerationQueueRepository implements ModerationQueueRepos
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            if (duplicateKeyDetail(ex).contains(UK_MODERATION_OPEN)) {
+            if (conflictsOn(ex, UK_MODERATION_OPEN)) {
                 return false;
             }
             // PRIMARY 冲突 = 条目 id 被复用，是调用方 bug，不能伪装成"已在队列中"
             throw ErrorCode.CONFLICT.of("审核条目 " + item.id() + " 主键重复："
-                    + duplicateKeyDetail(ex));
+                    + conflictKey(ex));
         }
         return true;
     }

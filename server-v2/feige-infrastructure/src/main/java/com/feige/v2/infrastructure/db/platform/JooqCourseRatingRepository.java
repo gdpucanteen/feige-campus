@@ -1,7 +1,8 @@
 package com.feige.v2.infrastructure.db.platform;
 
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
-import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictsOn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
@@ -124,11 +125,11 @@ public final class JooqCourseRatingRepository implements CourseRatingRepository 
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            if (duplicateKeyDetail(ex).contains(UK_RATING)) {
+            if (conflictsOn(ex, UK_RATING)) {
                 // 一人一课一条：并发评价的唯一键裁决，调用方应拒绝而不是覆盖
                 return false;
             }
-            throw ErrorCode.CONFLICT.of("评价 id 冲突: " + duplicateKeyDetail(ex));
+            throw ErrorCode.CONFLICT.of("评价 id 冲突: " + conflictKey(ex));
         }
         return true;
     }

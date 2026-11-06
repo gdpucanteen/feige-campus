@@ -1,7 +1,8 @@
 package com.feige.v2.infrastructure.db.platform;
 
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
-import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictsOn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
@@ -50,6 +51,9 @@ import org.jooq.Table;
  * </ul>
  */
 public final class JooqFeedbackTicketRepository implements FeedbackTicketRepository {
+
+    /** 提交幂等键（同租户同账号同键只一条）：撞它才是"重放返回首次结果"，撞别的键不是。 */
+    private static final String UK_FEEDBACK_IDEM = "uk_feedback_idem";
 
     private static final Table<?> TICKET = table(name("feedback_ticket"));
     private static final Field<byte[]> ID = field(name("id"), byte[].class);
@@ -110,7 +114,7 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                 throw ex;
             }
             // 表上只有 PRIMARY 唯一键：冲突只能是反馈 id 被复用（调用方 bug），不翻译成"已存在"
-            throw ErrorCode.CONFLICT.of("反馈工单 id 冲突: " + duplicateKeyDetail(ex));
+            throw ErrorCode.CONFLICT.of("反馈工单 id 冲突: " + conflictKey(ex));
         }
         return true;
     }
@@ -146,13 +150,12 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            String detail = duplicateKeyDetail(ex);
             // uk_feedback_idem 冲突 = 同键重放：返回既有工单，让上层"重放返回首次结果"。
             // PRIMARY 冲突仍是 id 被复用的调用方 bug，不翻译成"已存在"。
-            if (detail != null && detail.contains("uk_feedback_idem")) {
+            if (conflictsOn(ex, UK_FEEDBACK_IDEM)) {
                 return findIdempotent(ticket.tenantId(), ticket.accountId(), idempotencyKey);
             }
-            throw ErrorCode.CONFLICT.of("反馈工单 id 冲突: " + detail);
+            throw ErrorCode.CONFLICT.of("反馈工单 id 冲突: " + conflictKey(ex));
         }
     }
 

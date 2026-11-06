@@ -43,6 +43,9 @@ import org.jooq.Table;
  */
 public final class JooqRefundOrderRepository implements RefundOrderRepository {
 
+    /** 在途退款唯一索引（V53 生成列）：1062 点名它才是"并发受理被闸门拒绝"，不是任意重复键。 */
+    private static final String UK_REFUND_INFLIGHT = "uk_refund_inflight";
+
     private static final Table<?> REFUND = table(name("refund_order"));
 
     private static final Field<byte[]> ID = field(name("refund_order", "id"), byte[].class);
@@ -149,13 +152,15 @@ public final class JooqRefundOrderRepository implements RefundOrderRepository {
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            if (MoneyValues.duplicateKeyDetail(ex).contains("uk_refund_inflight")) {
+            // 只认数据库点名的裸键名：这张表 20 列，jOOQ 消息里 SQL 前缀就把 detail() 的
+            // 300 字符窗口吃光，contains 文案匹配在这张表上恒为假（夹具改成同形后现红，§97）。
+            if (MoneyValues.conflictsOn(ex, UK_REFUND_INFLIGHT)) {
                 // 在途唯一（D-B15-004）：并发受理的输家在 DB 层被生成列唯一索引拒绝——
                 // 与受理层在途闸门同一语义、同一错误码，客户端动作一致（带新幂等键稍后重试）。
                 throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED.of("订单已有在途退款（并发受理被在途唯一约束拒绝）");
             }
             throw ErrorCode.CONFLICT.of("退款单 " + refund.refundId() + " 已存在："
-                    + MoneyValues.duplicateKeyDetail(ex));
+                    + MoneyValues.conflictKey(ex));
         }
         return refund;
     }

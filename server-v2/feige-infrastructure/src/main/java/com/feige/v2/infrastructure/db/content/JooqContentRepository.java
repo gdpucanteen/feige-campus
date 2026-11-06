@@ -1,7 +1,7 @@
 package com.feige.v2.infrastructure.db.content;
 
 import static com.feige.v2.infrastructure.db.content.ContentValues.bytes;
-import static com.feige.v2.infrastructure.db.content.ContentValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.content.ContentValues.conflictKey;
 import static com.feige.v2.infrastructure.db.content.ContentValues.encodeCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.enumOf;
 import static com.feige.v2.infrastructure.db.content.ContentValues.id;
@@ -300,7 +300,7 @@ public final class JooqContentRepository implements ContentRepository {
                 throw ex;
             }
             throw ErrorCode.CONFLICT.of("内容 " + record.id() + " 已存在："
-                    + duplicateKeyDetail(ex));
+                    + conflictKey(ex));
         }
         rewriteJoins(record);
     }

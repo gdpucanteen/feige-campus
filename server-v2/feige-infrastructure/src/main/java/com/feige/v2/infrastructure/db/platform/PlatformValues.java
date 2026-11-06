@@ -115,6 +115,16 @@ final class PlatformValues {
         return com.feige.v2.infrastructure.db.DuplicateKeys.detail(failure);
     }
 
+    /** 唯一键冲突的分类只认数据库点名的裸键名（不许用被截断的文案猜），见 {@code DuplicateKeys#conflictsOn}。 */
+    static boolean conflictsOn(Throwable failure, String indexName) {
+        return com.feige.v2.infrastructure.db.DuplicateKeys.conflictsOn(failure, indexName);
+    }
+
+    /** 给人看的"撞了哪把键"：优先数据库点名的表限定键名，点不到才退回被截断的文案。 */
+    static String conflictKey(Throwable failure) {
+        return com.feige.v2.infrastructure.db.DuplicateKeys.conflictKey(failure);
+    }
+
     /** LIKE 关键词转义：用户输入里的 {@code % _ \\} 必须按字面匹配，不能变成通配符注入。 */
     static String likeContains(String keyword) {
         String escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");

@@ -385,7 +385,8 @@ final class ContentValues {
         return DuplicateKeys.isDuplicateKey(failure);
     }
 
-    static String duplicateKeyDetail(Throwable failure) {
-        return DuplicateKeys.detail(failure);
+    /** 给人看的"撞了哪把键"：优先数据库点名的表限定键名，点不到才退回被截断的文案。 */
+    static String conflictKey(Throwable failure) {
+        return DuplicateKeys.conflictKey(failure);
     }
 }

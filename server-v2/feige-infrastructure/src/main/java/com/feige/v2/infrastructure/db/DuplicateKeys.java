@@ -74,6 +74,93 @@ public final class DuplicateKeys {
 
     private static final int MYSQL_DUPLICATE_ENTRY = 1062;
 
+    /**
+     * 数据库点名的**裸**索引名（{@code notification.uk_notification_dedupe} 取
+     * {@code uk_notification_dedupe}），取不到返回 null。
+     *
+     * <p>为什么不能沿用 {@link #detail(Throwable)} 做这个判定：jOOQ 的
+     * {@code DataAccessException} 消息形如 {@code SQL [insert into ...(..., ?, ?)]; Duplicate entry '…'
+     * for key 'tbl.uk_x'}——前面那段 SQL 文本就把 300 字符的截断窗口吃光了，尾部点名的索引名根本
+     * 进不了 {@code detail()} 的返回值。于是"这张表撞的是哪把键"在长 INSERT 上恒为未知，
+     * 去重键冲突会被误判成主键冲突并抛出 CONFLICT（真库 IT 现读，见 HANDOFF §96.4）。
+     *
+     * <p>这里不受窗口限制：整条 cause 链上找 {@code for key '} 的捕获组，只看数据库自己点名的那把键。
+     */
+    public static String conflictingIndexName(Throwable failure) {
+        String qualified = qualifiedIndexName(failure);
+        if (qualified == null) {
+            return null;
+        }
+        int dot = qualified.lastIndexOf('.');
+        return dot < 0 ? qualified : qualified.substring(dot + 1);
+    }
+
+    /**
+     * 数据库点名的**表限定**索引名（{@code credential.PRIMARY}、{@code notification.uk_x}），取不到返回 null。
+     *
+     * <p>与裸名分开的理由只有一个：写进给人看的错误文案时，"哪张表的哪把键"比光一个
+     * {@code PRIMARY} 有用得多——同一次失败里表名是免费的，排障时省掉一轮猜测。
+     */
+    public static String qualifiedIndexName(Throwable failure) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            String name = indexOf(current.getMessage());
+            if (name != null) {
+                return name;
+            }
+            if (current.getCause() == current) {
+                break;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 排障文案里的"撞了哪把键"：优先数据库自己点名的表限定键名（不受截断窗口影响），
+     * 点不到才退回 {@link #detail(Throwable)}。
+     */
+    public static String conflictKey(Throwable failure) {
+        String qualified = qualifiedIndexName(failure);
+        return qualified != null ? qualified : detail(failure);
+    }
+
+    /**
+     * "这次失败撞的到底是不是这把键"——分类的唯一入口。
+     *
+     * <p>不许再用 {@code detail(failure).contains(uk)} 做这个判断：{@link #detail(Throwable)} 是给
+     * 人看的排障文案，有 300 字符窗口，而 jOOQ 把整段 SQL 放在消息开头、MySQL 的
+     * {@code for key 'tbl.uk_x'} 点名在尾部。列多的那张表（本仓的资金/通知/审核仓储都是 15～25 列
+     * 的 INSERT）前缀就把窗口吃光了，返回值里根本没有键名 ⇒ {@code contains} 恒为假 ⇒
+     * 本该幂等命中的重复投递被翻成 CONFLICT。反过来，"撞了别的键却被判成命中"也是同一处判据的失效，
+     * 只是方向相反、更难发现（该抛的没抛）。
+     *
+     * <p>这里先取数据库自己点名的裸键名（不受窗口限制）；只有在整条 cause 链都没点名时
+     * （换驱动、别的包装类）才退回文案匹配——退回的是"读得到的那段"，判据不比原来宽。
+     */
+    public static boolean conflictsOn(Throwable failure, String indexName) {
+        String named = conflictingIndexName(failure);
+        if (named != null) {
+            return named.equals(indexName);
+        }
+        return detail(failure).contains(indexName);
+    }
+
+    private static String indexOf(String message) {
+        if (message == null) {
+            return null;
+        }
+        int marker = message.indexOf("for key '");
+        if (marker < 0) {
+            return null;
+        }
+        int start = marker + "for key '".length();
+        int end = message.indexOf('\'', start);
+        if (end <= start) {
+            return null;
+        }
+        // 原样返回表限定名：拆裸名是调用方的事（conflictingIndexName），文案要的正是带表名的这一串
+        return message.substring(start, end);
+    }
+
     private static boolean containsDuplicateEntry(String message) {
         return message != null && (message.contains("Duplicate entry") || message.contains("Duplicate key name"));
     }

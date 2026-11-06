@@ -1,7 +1,8 @@
 package com.feige.v2.infrastructure.db.platform;
 
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
-import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.conflictsOn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.pageOf;
@@ -33,6 +34,9 @@ import org.jooq.Table;
  * 的冲突在端口层翻译成 {@code insert=false}，由应用层决定给客户端的措辞。
  */
 public final class JooqBoardRepository implements BoardRepository {
+
+    /** 同校板块代码唯一（V7 建表）：撞它是"代码已占用"，撞 PRIMARY 是 id 被复用。 */
+    private static final String UK_BOARD_CODE = "uk_board_code";
 
     private static final Table<?> BOARD = table(name("board"));
     private static final Field<byte[]> ID = field(name("id"), byte[].class);
@@ -73,12 +77,11 @@ public final class JooqBoardRepository implements BoardRepository {
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            String detail = duplicateKeyDetail(ex);
             // uk_board_code 冲突 = 应用层的 insert=false 语义；主键冲突才是真异常
-            if (detail != null && detail.contains("uk_board_code")) {
+            if (conflictsOn(ex, UK_BOARD_CODE)) {
                 return false;
             }
-            throw ErrorCode.CONFLICT.of("板块 id 冲突: " + detail);
+            throw ErrorCode.CONFLICT.of("板块 id 冲突: " + conflictKey(ex));
         }
         return true;
     }
