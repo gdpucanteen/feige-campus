@@ -28,8 +28,10 @@ public interface PartyRepository {
     /**
      * 报名。
      *
-     * @return JOINED = 新报名；REJOINED = 退出后重新激活；ALREADY_JOINED = 重复报名（幂等空操作）；
-     *         FULL = 满员（条件 UPDATE 竞争失败）；DEADLINE_PASSED = 报名已截止
+     * @return JOINED = 新报名；REJOINED = 退出后重新激活；ALREADY_JOINED = 重复报名（幂等空操作，
+     *         含截止后重发——已入局的人不该被弱网重试卡成"报名已截止"的假失败）；
+     *         FULL = 满员（条件 UPDATE 竞争失败）；DEADLINE_PASSED = 报名已截止；
+     *         CLOSED = 组织者已关闭报名
      */
     JoinOutcome join(long tenantId, PublicId contentId, PublicId accountId, Instant now);
 
@@ -39,6 +41,13 @@ public interface PartyRepository {
      * @return QUIT = 本次退出；ALREADY_QUIT = 重复退出（幂等空操作）；NOT_A_MEMBER = 从未报名
      */
     QuitOutcome quit(long tenantId, PublicId contentId, PublicId accountId, Instant now);
+
+    /**
+     * 组织者关闭报名（P0-4/8）：CAS {@code closed_at IS NULL}，关闭是终态事实（幂等空操作）。
+     *
+     * @return true = 本次关闭生效；false = 已被关闭（并发/重放）
+     */
+    boolean close(long tenantId, PublicId contentId, Instant now);
 
     /** 当前有效报名人数（withdrawn_at IS NULL）。 */
     long countActive(long tenantId, PublicId contentId);
@@ -50,7 +59,11 @@ public interface PartyRepository {
     List<Member> findMembers(long tenantId, PublicId contentId);
 
     /** 组局行的存储投影：{@code signedUpCount} 是条件 UPDATE 维护后的当前值。 */
-    record PartyRow(PublicId contentId, PartyFacts facts, int signedUpCount) {
+    record PartyRow(PublicId contentId, PartyFacts facts, int signedUpCount, Instant closedAt) {
+
+        public PartyRow(PublicId contentId, PartyFacts facts, int signedUpCount) {
+            this(contentId, facts, signedUpCount, null);
+        }
     }
 
     /** 成员行的存储投影：{@code withdrawnAt} 非 null = 已退出（保留行供重新激活）。 */
@@ -62,7 +75,9 @@ public interface PartyRepository {
     }
 
     enum JoinOutcome {
-        JOINED, REJOINED, ALREADY_JOINED, FULL, DEADLINE_PASSED
+        JOINED, REJOINED, ALREADY_JOINED, FULL, DEADLINE_PASSED,
+        /** 组织者已关闭报名（P0-4/8）：join 恒拒绝，quit 与名册不受影响。 */
+        CLOSED
     }
 
     enum QuitOutcome {

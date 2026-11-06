@@ -683,6 +683,11 @@ public final class Content {
         return body;
     }
 
+    /** 待持久化的标题：与 {@link #persistedBodyForStorage()} 同一命名口径（写存储侧读取）。 */
+    public String persistedTitleForStorage() {
+        return title;
+    }
+
     public String persistedRepostNoteForStorage() {
         return repostNote;
     }

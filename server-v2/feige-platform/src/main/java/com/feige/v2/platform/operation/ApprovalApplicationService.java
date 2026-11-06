@@ -5,6 +5,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -26,6 +29,8 @@ import com.feige.v2.platform.port.ApprovalRepository;
  */
 public class ApprovalApplicationService {
 
+    private static final Logger log = LoggerFactory.getLogger(ApprovalApplicationService.class);
+
     private static final int MAX_PAGE_SIZE = 100;
     /**
      * 审批目标只承认订单两表：这是执行侧唯一会来消费审批单的业务面。
@@ -37,13 +42,32 @@ public class ApprovalApplicationService {
     private final AdminAuditService adminAudit;
     private final UnitOfWork unitOfWork;
     private final TimeProvider time;
+    private final ApprovalReminderPort reminders;
 
     public ApprovalApplicationService(ApprovalRepository approvals, AdminAuditService adminAudit,
-                                      UnitOfWork unitOfWork, TimeProvider time) {
+                                      UnitOfWork unitOfWork, TimeProvider time,
+                                      ApprovalReminderPort reminders) {
         this.approvals = Objects.requireNonNull(approvals, "approvals");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
+        // 必填而不是可选：允许缺省成一个空实现，等于允许装配时漏挂提醒而没有任何读数。
+        this.reminders = Objects.requireNonNull(reminders, "reminders");
+    }
+
+    /**
+     * 提醒是旁路：投递失败（收件人解析、渠道、序列化都行）只留一条不含 PII 的 WARN，
+     * 绝不让一次已经提交的审批写入反过来变成 500，也不静默吞——否则"提醒没发出去"
+     * 在复盘里没有任何痕迹。待复核的真相仍是 {@code countPending} 与侧栏角标。
+     */
+    private void remindAfterCommit(ApprovalRequest request, ApprovalReminderPort.Reason reason,
+                                   List<PublicId> alreadyReviewed) {
+        try {
+            reminders.notifyReviewers(request, reason, alreadyReviewed);
+        } catch (RuntimeException ex) {
+            log.warn("审批复核提醒投递失败（旁路已隔离）reason={} tenantId={} approvalId={}",
+                    reason, request.tenantId(), request.id(), ex);
+        }
     }
 
     public record CreateApprovalCommand(String action, String targetType, PublicId targetId, Long amountMinor,
@@ -72,7 +96,7 @@ public class ApprovalApplicationService {
                     + (command.targetType() == null ? "null" : command.targetType()));
         }
         Instant now = time.now();
-        return unitOfWork.inTransaction(() -> {
+        ApprovalView created = unitOfWork.inTransaction(() -> {
             ApprovalRequest request = ApprovalRequest.request(PublicId.random(), tenant.tenantId(),
                     sensitive.actionCode(), command.targetType(), command.targetId(),
                     command.amountMinor(), command.currency(), command.reason(),
@@ -83,6 +107,10 @@ public class ApprovalApplicationService {
                     summary(request), rawIp, traceId);
             return new ApprovalView(request, List.of());
         });
+        // 提交之后才提醒：写在事务里会让"通知落库失败"回滚掉一次合法的审批申请，
+        // 而事务里发通知还会让提醒先于提交可见——别的复核人可能收到一条查不到的单。
+        remindAfterCommit(created.request(), ApprovalReminderPort.Reason.ARRIVAL, List.of());
+        return created;
     }
 
     /** 侧栏角标：只数未过期的 PENDING，与概况卡片的 pendingApprovalCount 同一口径。 */
@@ -120,7 +148,7 @@ public class ApprovalApplicationService {
         Objects.requireNonNull(approvalId, "approvalId");
         Objects.requireNonNull(decision, "decision");
         Instant now = time.now();
-        return unitOfWork.inTransaction(() -> {
+        ApprovalView decided = unitOfWork.inTransaction(() -> {
             ApprovalRequest current = approvals.find(tenant.tenantId(), approvalId)
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("审批单不存在或不属于当前学校"));
             ApprovalRequest next = current.decide(decision, tenant.actorId(), now);
@@ -142,6 +170,15 @@ public class ApprovalApplicationService {
                     rawIp, traceId);
             return new ApprovalView(next, approvals.decisions(tenant.tenantId(), approvalId));
         });
+        // 还差一票才提醒：投出首票后单子仍是 PENDING（双人复核门槛见
+        // {@code ApprovalRequest.DUAL_APPROVAL_THRESHOLD_MINOR}），第二票只能由另一个人投；
+        // 驳回/凑满票都到这里为止，不再催。
+        ApprovalRequest after = decided.request();
+        if (after.state() == ApprovalRequest.State.PENDING && after.approvedCount() > 0) {
+            remindAfterCommit(after, ApprovalReminderPort.Reason.SECOND_VOTE,
+                    decided.decisions().stream().map(ApprovalDecision::actorId).toList());
+        }
+        return decided;
     }
 
     /**

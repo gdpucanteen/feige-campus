@@ -42,6 +42,12 @@ public final class Comment {
     private final VerificationStatus authorVerification;
     private final PublicId parentId;
     private final PublicId rootId;
+    /**
+     * 被@的回复作者（P0-3，2026-11-06）：回复一条回复时记录目标回复的作者——通知发给他
+     * 而不是楼层作者；直接回复顶层楼层时为 null（REPLY 通知回退楼层作者，历史口径）。
+     * 列 {@code content_comment.reply_to_account_id} 从建表起就存在，此前恒写 NULL。
+     */
+    private final PublicId replyToAccountId;
     private final Instant createdAt;
 
     private String body;
@@ -56,7 +62,8 @@ public final class Comment {
     private Comment(PublicId id, PublicId contentId, long tenantId, PublicId authorId, boolean anonymous,
                     PublicId pseudonymId, String anonAlias, String anonAvatarKey,
                     VerificationStatus authorVerification, PublicId parentId,
-                    PublicId rootId, String body, CommentStatus status, Instant createdAt, Instant updatedAt,
+                    PublicId rootId, PublicId replyToAccountId, String body, CommentStatus status,
+                    Instant createdAt, Instant updatedAt,
                     Instant deletedAt, int replyCount, long lockVersion, List<PublicId> mediaIds) {
         this.id = Objects.requireNonNull(id, "id");
         this.contentId = Objects.requireNonNull(contentId, "contentId");
@@ -64,6 +71,7 @@ public final class Comment {
         this.authorVerification = Objects.requireNonNull(authorVerification, "authorVerification");
         this.parentId = parentId;
         this.rootId = Objects.requireNonNull(rootId, "rootId");
+        this.replyToAccountId = replyToAccountId;
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
         if (tenantId < 0) {
             throw new V2Exception(ErrorCode.VALIDATION_FAILED, "评论租户非法");
@@ -128,8 +136,8 @@ public final class Comment {
                                PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                Instant createdAt, List<PublicId> mediaIds, String anonAlias, String anonAvatarKey) {
         return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, anonAlias, anonAvatarKey,
-                authorVerification, null, id, body, CommentStatus.VISIBLE, createdAt, createdAt, null, 0, 1L,
-                mediaIds);
+                authorVerification, null, id, null, body, CommentStatus.VISIBLE, createdAt, createdAt, null, 0,
+                1L, mediaIds);
     }
 
     /**
@@ -157,12 +165,25 @@ public final class Comment {
     public static Comment reply(Comment parent, PublicId id, PublicId authorId, boolean anonymous,
                                 PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                 Instant createdAt, List<PublicId> mediaIds, String anonAlias, String anonAvatarKey) {
+        return reply(parent, id, authorId, anonymous, pseudonymId, authorVerification, body, createdAt,
+                mediaIds, anonAlias, anonAvatarKey, null);
+    }
+
+    /**
+     * 楼中楼回复（P0-3 全参）：{@code replyToAccountId} 是被@回复的作者——回复一条回复时
+     * 记录他（通知发给他）；回复顶层楼层本身传 null。目标必须在该楼层下，由应用服务校验。
+     */
+    public static Comment reply(Comment parent, PublicId id, PublicId authorId, boolean anonymous,
+                                PublicId pseudonymId, VerificationStatus authorVerification, String body,
+                                Instant createdAt, List<PublicId> mediaIds, String anonAlias, String anonAvatarKey,
+                                PublicId replyToAccountId) {
         Objects.requireNonNull(parent, "parent");
         if (parent.parentId() != null) {
             throw ErrorCode.VALIDATION_FAILED.of("楼中楼只支持两层，请回复顶层评论");
         }
         return new Comment(id, parent.contentId, parent.tenantId, authorId, anonymous, pseudonymId, anonAlias,
-                anonAvatarKey, authorVerification, parent.id, parent.rootId, body, CommentStatus.VISIBLE, createdAt,
+                anonAvatarKey, authorVerification, parent.id, parent.rootId, replyToAccountId, body,
+                CommentStatus.VISIBLE, createdAt,
                 createdAt, null, 0, 1L, mediaIds);
     }
 
@@ -195,9 +216,26 @@ public final class Comment {
                                   VerificationStatus authorVerification, PublicId parentId, PublicId rootId,
                                   String body, CommentStatus status, Instant createdAt, Instant updatedAt,
                                   Instant deletedAt, int replyCount, long lockVersion, List<PublicId> mediaIds) {
+        return restore(id, contentId, tenantId, authorId, anonymous, pseudonymId, anonAlias, anonAvatarKey,
+                authorVerification, parentId, rootId, null, body, status, createdAt, updatedAt, deletedAt,
+                replyCount, lockVersion, mediaIds);
+    }
+
+    /** 仓储重建（P0-3 全参，2026-11-06）：历史行 replyToAccountId=NULL 如实还原。 */
+    public static Comment restore(PublicId id, PublicId contentId, long tenantId, PublicId authorId,
+                                  boolean anonymous, PublicId pseudonymId, String anonAlias, String anonAvatarKey,
+                                  VerificationStatus authorVerification, PublicId parentId, PublicId rootId,
+                                  PublicId replyToAccountId, String body, CommentStatus status, Instant createdAt,
+                                  Instant updatedAt, Instant deletedAt, int replyCount, long lockVersion,
+                                  List<PublicId> mediaIds) {
         return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, anonAlias, anonAvatarKey,
-                authorVerification, parentId, rootId, body, status, createdAt, updatedAt, deletedAt, replyCount,
-                lockVersion, mediaIds);
+                authorVerification, parentId, rootId, replyToAccountId, body, status, createdAt, updatedAt,
+                deletedAt, replyCount, lockVersion, mediaIds);
+    }
+
+    /** 被@的回复作者（P0-3）；null = 直接回复顶层楼层。 */
+    public PublicId replyToAccountId() {
+        return replyToAccountId;
     }
 
     /** 配图引用（只读，顺序即展示顺序；空表 = 无配图）。 */

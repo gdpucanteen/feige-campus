@@ -40,6 +40,7 @@ public final class JooqPartyRepository implements PartyRepository {
     private static final Field<LocalDateTime> SIGNUP_DEADLINE_AT =
             field(name("signup_deadline_at"), LocalDateTime.class);
     private static final Field<Integer> SIGNED_UP_COUNT = field(name("signed_up_count"), Integer.class);
+    private static final Field<LocalDateTime> CLOSED_AT = field(name("closed_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
     private static final Field<byte[]> ACCOUNT_ID = field(name("account_id"), byte[].class);
     private static final Field<LocalDateTime> JOINED_AT = field(name("joined_at"), LocalDateTime.class);
@@ -68,7 +69,7 @@ public final class JooqPartyRepository implements PartyRepository {
 
     @Override
     public Optional<PartyRow> find(long tenantId, PublicId contentId) {
-        return dsl.select(PARTY_AT, SIGNUP_DEADLINE_AT, LOCATION, CAPACITY, SIGNED_UP_COUNT)
+        return dsl.select(PARTY_AT, SIGNUP_DEADLINE_AT, LOCATION, CAPACITY, SIGNED_UP_COUNT, CLOSED_AT)
                 .from(DSL.table(name("content_party")))
                 .where(TENANT_ID.eq(tenantId))
                 .and(CONTENT_ID.eq(UuidBytes.toBytes(contentId.uuid())))
@@ -78,7 +79,8 @@ public final class JooqPartyRepository implements PartyRepository {
                                 row.get(SIGNUP_DEADLINE_AT) == null ? null : toInstant(row.get(SIGNUP_DEADLINE_AT)),
                                 row.get(LOCATION, String.class),
                                 row.get(CAPACITY, Integer.class)),
-                        row.get(SIGNED_UP_COUNT, Integer.class)));
+                        row.get(SIGNED_UP_COUNT, Integer.class),
+                        row.get(CLOSED_AT) == null ? null : toInstant(row.get(CLOSED_AT))));
     }
 
     @Override
@@ -87,7 +89,7 @@ public final class JooqPartyRepository implements PartyRepository {
             return List.of();
         }
         List<byte[]> ids = contentIds.stream().map(id -> UuidBytes.toBytes(id.uuid())).toList();
-        return dsl.select(CONTENT_ID, PARTY_AT, SIGNUP_DEADLINE_AT, LOCATION, CAPACITY, SIGNED_UP_COUNT)
+        return dsl.select(CONTENT_ID, PARTY_AT, SIGNUP_DEADLINE_AT, LOCATION, CAPACITY, SIGNED_UP_COUNT, CLOSED_AT)
                 .from(DSL.table(name("content_party")))
                 .where(TENANT_ID.eq(tenantId))
                 .and(CONTENT_ID.in(ids))
@@ -99,7 +101,8 @@ public final class JooqPartyRepository implements PartyRepository {
                                     row.get(SIGNUP_DEADLINE_AT) == null ? null : toInstant(row.get(SIGNUP_DEADLINE_AT)),
                                     row.get(LOCATION, String.class),
                                     row.get(CAPACITY, Integer.class)),
-                            row.get(SIGNED_UP_COUNT, Integer.class));
+                            row.get(SIGNED_UP_COUNT, Integer.class),
+                            row.get(CLOSED_AT) == null ? null : toInstant(row.get(CLOSED_AT)));
                 });
     }
 
@@ -109,14 +112,21 @@ public final class JooqPartyRepository implements PartyRepository {
         byte[] account = UuidBytes.toBytes(accountId.uuid());
         PartyRow row = find(tenantId, contentId).orElseThrow(() ->
                 ErrorCode.RESOURCE_NOT_FOUND.of("组局事实不存在: " + contentId));
+        // 组织者关闭后 join 恒拒绝（P0-4/8）：关闭是报名通道的终态事实，优先级高于截止。
+        if (row.closedAt() != null) {
+            return JoinOutcome.CLOSED;
+        }
+        // 已入局的人重发报名 = 幂等空操作（P1：契约承诺"重复报名幂等返回当前报名数"），
+        // 不该被弱网重试卡成"报名已截止"的假失败——幂等检查先于截止检查。
+        Optional<Member> preExisting = findMember(tenantId, contentId, accountId);
+        if (preExisting.isPresent() && preExisting.get().active()) {
+            return JoinOutcome.ALREADY_JOINED;
+        }
         if (!now.isBefore(row.facts().effectiveDeadline())) {
             return JoinOutcome.DEADLINE_PASSED;
         }
         Optional<Member> existing = findMember(tenantId, contentId, accountId);
         boolean rejoin = existing.isPresent() && !existing.get().active();
-        if (existing.isPresent() && existing.get().active()) {
-            return JoinOutcome.ALREADY_JOINED;
-        }
         // 先占成员行：新报名 INSERT（撞主键 = 同账号并发，回到幂等出口，容量计数尚未触碰）；
         // 退出后再报名 = 条件重新激活（仅当行确实处于 withdrawn 态）。
         if (existing.isEmpty()) {
@@ -187,6 +197,19 @@ public final class JooqPartyRepository implements PartyRepository {
                 .and(TENANT_ID.eq(tenantId))
                 .execute();
         return QuitOutcome.QUIT;
+    }
+
+    @Override
+    public boolean close(long tenantId, PublicId contentId, Instant now) {
+        // CAS closed_at IS NULL：关闭是终态事实，并发/重放只有一方生效（幂等空操作）。
+        int closed = dsl.update(DSL.table(name("content_party")))
+                .set(CLOSED_AT, toLocal(now))
+                .set(VERSION, VERSION.add(1))
+                .where(CONTENT_ID.eq(UuidBytes.toBytes(contentId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(CLOSED_AT.isNull())
+                .execute();
+        return closed == 1;
     }
 
     @Override

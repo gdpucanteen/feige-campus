@@ -23,6 +23,7 @@ import java.util.Optional;
 
 import com.feige.v2.platform.jobs.DurableJob;
 import com.feige.v2.platform.port.DurableJobRepository;
+import com.feige.v2.kernel.observability.V2Metrics;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -44,7 +45,10 @@ import org.jooq.Table;
  *       租约字段的入口，构造器造不出"RUNNING 且租约已过期"的领域对象；这里以 READY 参与本轮
  *       抢占，真实状态由 CAS UPDATE 的谓词保证（行仍是过期 RUNNING 才会写成功）。</li>
  *   <li><b>登记走显式 1062</b>：{@code uk_job_business_key (job_type, business_key)} 冲突返回
- *       {@code false}（同一业务动作的重复提交），其余错误照抛，绝不用 INSERT IGNORE 掩盖。</li>
+ *       {@code false}（同一业务动作的重复提交），其余错误照抛，绝不用 INSERT IGNORE 掩盖。
+ *       例外（O-03）：既有行已 FAILED 时按同键复活为 READY（预算归零、清租约/错误）并返回
+ *       {@code true}——否则终态行永久占键，后续同类任务静默消失；真复活打
+ *       {@code durableJobRevived} 计数器。</li>
  * </ul>
  *
  * <p>形状差：{@code DurableJob} 不携带 tenant/payload/trace/created 时刻，对应列写 NULL/默认值，
@@ -90,10 +94,17 @@ public final class JooqDurableJobRepository implements DurableJobRepository {
 
     private final DSLContext dsl;
     private final Clock clock;
+    /** 观测面（O-03）：FAILED 终态行被同键排期复活即重试预算归零重发，这一事实必须有计数器。 */
+    private V2Metrics metrics = V2Metrics.noop();
 
     public JooqDurableJobRepository(DSLContext dsl, Clock clock) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    /** 观测端口注入；缺省 {@link V2Metrics#noop()}，业务行为不受影响。 */
+    public void setMetrics(V2Metrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     @Override
@@ -127,7 +138,29 @@ public final class JooqDurableJobRepository implements DurableJobRepository {
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            return false;
+            // 撞 (job_type, business_key) 唯一键不等于"这次排期被幂等吸收"：既有行停在 FAILED
+            // （重试预算耗尽）时它是死行，固定业务键的任务从此永远排不进去——通知/媒体重投静默
+            // 蒸发（O-03）。与 money 侧 {@link com.feige.v2.infrastructure.db.money.JooqMoneyDurableJobRepository}
+            // 同一套终态复活：只复活 FAILED；READY/RUNNING/RETRY 仍按幂等语义拒收（重投已在队列），
+            // BLOCKED 需人工介入、SUCCEEDED 表示上次执行已成功结单，都不自动复活。
+            int revived = dsl.update(DURABLE_JOB)
+                    .set(STATE, DurableJob.State.READY.name())
+                    .set(RUN_AFTER, utc(job.runAfter()))
+                    .set(ATTEMPTS, 0)
+                    .set(LEASE_OWNER, (String) null)
+                    .set(LEASE_UNTIL, (LocalDateTime) null)
+                    .set(LAST_ERROR, (String) null)
+                    .set(FINISHED_AT, (LocalDateTime) null)
+                    .set(UPDATED_AT, utc(now))
+                    .where(JOB_TYPE.eq(job.jobType()))
+                    .and(BUSINESS_KEY.eq(job.businessKey()))
+                    .and(STATE.eq(DurableJob.State.FAILED.name()))
+                    .execute();
+            if (revived == 1) {
+                // 真复活（更新到行）才计数：0 行 = 并发下已被别人处理，预算没有重置。
+                metrics.durableJobRevived(job.jobType());
+            }
+            return revived == 1;
         }
         return true;
     }

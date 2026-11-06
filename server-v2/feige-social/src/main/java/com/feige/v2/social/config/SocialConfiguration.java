@@ -83,9 +83,12 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
         // （未接线时它退回历史口径「系统通知」，而不是整个通知链起不来）；共用同一个举报仓储实例，
         // 端口只暴露读（ReportOutcomeQueryPort），渲染侧拿不到写能力。
         notifications.setReportOutcomes(new ReportOutcomeQuery(ports.reports()));
+        // 拉黑（V55）：评论面守卫（P2-10）与私信守卫共用同一实例——先于 commentService 组装。
+        UserBlockApplicationService userBlocks = new UserBlockApplicationService(ports.userBlocks(),
+                ports.actors(), ports.time());
         CommentApplicationService comments = new CommentApplicationService(ports.comments(), ports.contentAccess(),
                 ports.actors(), ports.idempotency(), notifications, ports.commentMedia(), settings, ports.time(),
-                unitOfWork);
+                unitOfWork, userBlocks);
         ReactionApplicationService reactions = new ReactionApplicationService(ports.reactions(), ports.comments(),
                 ports.contentAccess(), ports.actors(), ports.listingVisibility(), notifications,
                 ports.time(), unitOfWork);
@@ -101,9 +104,8 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
         // 一个只有读写、没有执行点的设置等于把"不接受私信"写成客户端可改的展示文案。
         ProfilePrivacyApplicationService privacySettings = new ProfilePrivacyApplicationService(
                 ports.profilePrivacy(), ports.follows());
-        // 拉黑（V55）在私信之前组装：发送链开头做双向静默守卫（任何写之前拒绝）
-        UserBlockApplicationService userBlocks = new UserBlockApplicationService(ports.userBlocks(),
-                ports.actors(), ports.time());
+        // 拉黑（V55）在私信之前组装：发送链开头做双向静默守卫（任何写之前拒绝）；
+        // 实例已在其守卫面（评论面 P2-10 + 私信面）共用，此处不再重复构造
         UserRestrictApplicationService userRestricts = new UserRestrictApplicationService(ports.userRestricts(),
                 ports.actors(), ports.time());
         DirectMessageApplicationService messages = new DirectMessageApplicationService(ports.conversations(),

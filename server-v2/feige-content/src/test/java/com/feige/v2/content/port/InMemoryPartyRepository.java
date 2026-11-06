@@ -9,10 +9,19 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.feige.v2.content.domain.PartyFacts;
-import com.feige.v2.content.port.PartyRepository;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 
-/** 组局事实的进程内桩：同语义实现 join 的容量/截止裁决，供应用服务边界测试。 */
+/**
+ * 组局事实的进程内桩：同语义实现 join 的容量/截止/关闭裁决，供应用服务边界测试。
+ *
+ * <p>审查整改（2026-11-06）：与生产 {@code JooqPartyRepository} 语义对齐——
+ * (1) 缺组局行如实 {@code RESOURCE_NOT_FOUND}（此前假桩返回 FULL/409，测不到 404 分支）；
+ * (2) 截止边界与生产同谓词 {@code !now.isBefore(deadline)}（恰在截止点拒绝）；
+ * (3) 移除 {@code System.out.println} 调试残留；
+ * (4) 已入局者重发报名先于截止检查返回幂等（与生产一致）；
+ * (5) 关闭事实（{@code closedAt}）与 {@link #close} 支持。
+ */
 public final class InMemoryPartyRepository implements PartyRepository {
 
     /** 可变行：facts 不可变，成员列表与计数随 join/quit 演进。 */
@@ -21,6 +30,7 @@ public final class InMemoryPartyRepository implements PartyRepository {
         public final PartyFacts facts;
         public final List<Member> members = new ArrayList<>();
         public int signedUpCount;
+        public Instant closedAt;
 
         Row(PublicId contentId, PartyFacts facts) {
             this.contentId = contentId;
@@ -48,13 +58,13 @@ public final class InMemoryPartyRepository implements PartyRepository {
     public Optional<PartyRow> find(long tenantId, PublicId contentId) {
         Row row = rows.get(contentId);
         return row == null ? Optional.empty()
-                : Optional.of(new PartyRow(contentId, row.facts, row.signedUpCount));
+                : Optional.of(new PartyRow(contentId, row.facts, row.signedUpCount, row.closedAt));
     }
 
     @Override
     public List<PartyRow> findByContentIds(long tenantId, List<PublicId> contentIds) {
         return contentIds.stream().map(rows::get).filter(Objects::nonNull)
-                .map(row -> new PartyRow(row.contentId, row.facts, row.signedUpCount))
+                .map(row -> new PartyRow(row.contentId, row.facts, row.signedUpCount, row.closedAt))
                 .toList();
     }
 
@@ -62,22 +72,24 @@ public final class InMemoryPartyRepository implements PartyRepository {
     public JoinOutcome join(long tenantId, PublicId contentId, PublicId accountId, Instant now) {
         Row row = rows.get(contentId);
         if (row == null) {
-            return JoinOutcome.FULL;
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("组局事实不存在: " + contentId);
         }
-        Instant deadline = row.facts.signupDeadlineAt() != null
-                ? row.facts.signupDeadlineAt()
-                : row.facts.partyAt();
-        System.out.println("DEBUG-JOIN deadline=" + deadline + " now=" + now);
-        if (deadline != null && now.isAfter(deadline)) {
+        if (row.closedAt != null) {
+            return JoinOutcome.CLOSED;
+        }
+        // 幂等先于截止：已入局的人重发报名不因弱网被卡成"已截止"（与生产同序）。
+        Optional<Member> preExisting = row.members.stream()
+                .filter(member -> member.accountId().equals(accountId)).findFirst();
+        if (preExisting.isPresent() && preExisting.get().active()) {
+            return JoinOutcome.ALREADY_JOINED;
+        }
+        Instant deadline = row.facts.effectiveDeadline();
+        if (!now.isBefore(deadline)) {
             return JoinOutcome.DEADLINE_PASSED;
         }
-        Optional<Member> mine = row.members.stream()
-                .filter(member -> member.accountId().equals(accountId)).findFirst();
-        if (mine.isPresent()) {
-            if (mine.get().active()) {
-                return JoinOutcome.ALREADY_JOINED;
-            }
-            row.members.remove(mine.get());
+        if (preExisting.isPresent()) {
+            // 退出后再报名：条件重新激活。
+            row.members.remove(preExisting.get());
             row.members.add(new Member(accountId, now, null));
             row.signedUpCount += 1;
             return JoinOutcome.REJOINED;
@@ -109,6 +121,19 @@ public final class InMemoryPartyRepository implements PartyRepository {
         row.members.add(new Member(accountId, mine.get().joinedAt(), now));
         row.signedUpCount = Math.max(0, row.signedUpCount - 1);
         return QuitOutcome.QUIT;
+    }
+
+    @Override
+    public boolean close(long tenantId, PublicId contentId, Instant now) {
+        Row row = rows.get(contentId);
+        if (row == null) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("组局事实不存在: " + contentId);
+        }
+        if (row.closedAt != null) {
+            return false;
+        }
+        row.closedAt = now;
+        return true;
     }
 
     @Override
