@@ -35,6 +35,9 @@
   自足性闸（含 S8/S9）缺失 0；干净 HEAD `check-contract-sync` **0 项差异**
   （V140 邀请排行榜按“后端先交付、mini 榜单页未接入”登记，页面接入后删除）。
   共享工作树会因未提交的 `growth.ts` 封装报 STALE_ALLOWLIST，属预期正向消费提示。
-- **Docker 未启动**：Testcontainers 真库 IT 本轮未执行；E3 外部证据仍全部未跑。
+- **真库 IT（Docker 29.8.0，干净 HEAD）**：本轮适配过的 7 个 Testcontainers IT **40/40 绿**——
+  IdentityVerticalSliceIT 8、LoginLockoutVerticalSliceIT 3、V2AdminRbacVerticalIT 9、
+  RegisterAtomicityVerticalSliceIT 3、ApprovalCenterIT 7、NotificationOutboxIdentityIT 7、
+  SocialCommentRollbackIT 3。E3 外部证据（微信沙箱/真实回调/双副本 WS/真机/恢复演练/告警送达）仍未跑。
 - 真机/微信开发者工具未跑：微信注册同意 UI 与设置页再同意为真机人工项。
 - 后端 consent 真库 IT 未新增：V-20 的注册/再同意仍以单测与契约检查为证。

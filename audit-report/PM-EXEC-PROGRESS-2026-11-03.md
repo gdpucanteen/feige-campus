@@ -89,8 +89,10 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
     mini 榜单页未接入”登记进 CONTRACT_ONLY；页面接入后须删除登记）。
   - 共享工作树当前会因未提交的 `growth.ts` 榜单封装报 **STALE_ALLOWLIST**——这正是正向消费出现后
     强制清理登记的判据，不是链上红；该封装带页面落链时一并删除登记。
-- **Docker 未启动**：本轮未跑 Testcontainers 真库 IT（identity 四个 IT 等已适配但未执行）；
-  E3 外部证据仍全部未跑。
+- **真库 IT（2026-11-06，干净 HEAD + Docker 29.8.0）**：本轮适配过的 7 个 Testcontainers IT
+  **40/40 绿**——IdentityVerticalSliceIT 8、LoginLockoutVerticalSliceIT 3、V2AdminRbacVerticalIT 9、
+  RegisterAtomicityVerticalSliceIT 3、ApprovalCenterIT 7、NotificationOutboxIdentityIT 7、
+  SocialCommentRollbackIT 3。E3 外部证据（微信沙箱/真实回调/双副本 WS/真机/恢复演练/告警送达）仍未跑。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。
