@@ -91,7 +91,35 @@ public final class JooqGrowthRepository implements GrowthRepository {
     public void applyPointsDelta(PublicId accountId, long delta, String reason, String refType) {
         byte[] accountBytes = UuidBytes.toBytes(accountId.uuid());
         LocalDateTime now = now();
+        // 业务事件键（V-01/GR-02）：正分且 refType 是业务事实定位（含 ':'）时组装，供
+        // uk_points_business_event 库层幂等；签到/任务/管理调整/OFFSET 对冲行为 NULL 不受键约束。
+        String businessEvent = delta > 0 && refType != null && refType.indexOf(':') >= 0
+                ? reason + ":" + refType
+                : null;
         unitOfWork.inTransaction(() -> {
+            // 流水先插：业务事件行撞 uk = 同一事实已发过分（事件重放/双写），本次整单静默跳过
+            // （汇总行不动，返回后调用方端口适配器照常吞掉——幂等吸收不是失败）。非业务行
+            // （键 NULL）不受约束照常落。
+            int inserted;
+            var logInsert = dsl.insertInto(USER_POINTS_LOG)
+                    .set(LOG_ID, UuidBytes.toBytes(PublicId.random().uuid()))
+                    .set(LOG_ACCOUNT_ID, accountBytes)
+                    .set(LOG_DELTA, (int) delta)
+                    .set(LOG_REASON, reason)
+                    .set(LOG_REF_TYPE, refType)
+                    .set(LOG_CREATED_AT, now);
+            if (businessEvent != null) {
+                logInsert = logInsert.set(field(name("user_points_log", "business_event"), String.class),
+                        businessEvent);
+            }
+            inserted = logInsert.onDuplicateKeyUpdate()
+                    .set(LOG_ID, LOG_ID)
+                    .execute();
+            if (businessEvent != null && inserted == 0) {
+                // 撞 uk_points_business_event：同一业务事实的第二笔正分请求被库层吸收——
+                // 不动汇总行（否则重放会把 total 加两次），调用方拿到的仍是"成功"。
+                return null;
+            }
             // 汇总行 upsert：存在则累加，不存在则以 delta 为初值（首次加分）。
             dsl.insertInto(USER_POINTS)
                     .set(POINTS_ACCOUNT_ID, accountBytes)
@@ -100,15 +128,6 @@ public final class JooqGrowthRepository implements GrowthRepository {
                     .onDuplicateKeyUpdate()
                     .set(POINTS_TOTAL, POINTS_TOTAL.add(delta))
                     .set(POINTS_UPDATED_AT, now)
-                    .execute();
-            // 流水追加（append-only）。
-            dsl.insertInto(USER_POINTS_LOG)
-                    .set(LOG_ID, UuidBytes.toBytes(PublicId.random().uuid()))
-                    .set(LOG_ACCOUNT_ID, accountBytes)
-                    .set(LOG_DELTA, (int) delta)
-                    .set(LOG_REASON, reason)
-                    .set(LOG_REF_TYPE, refType)
-                    .set(LOG_CREATED_AT, now)
                     .execute();
             return null;
         });
