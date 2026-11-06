@@ -26,9 +26,11 @@ import com.feige.v2.infrastructure.db.JooqTokenRevocationStore;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
 import com.feige.v2.infrastructure.db.OutboxRepositoryJooq;
 import com.feige.v2.infrastructure.db.identity.JooqAccountRepository;
+import com.feige.v2.infrastructure.db.identity.JooqConsentRepository;
 import com.feige.v2.infrastructure.db.identity.JooqCredentialRepository;
 import com.feige.v2.infrastructure.db.identity.JooqDeviceSessionRepository;
 import com.feige.v2.infrastructure.db.identity.JooqLoginStateRepository;
+import com.feige.v2.infrastructure.db.identity.JooqPublishedAgreementAdapter;
 import com.feige.v2.infrastructure.db.identity.JooqSchoolAccessPolicyRepository;
 import com.feige.v2.infrastructure.db.identity.JooqSchoolRepository;
 import com.feige.v2.infrastructure.db.identity.JooqStudentVerificationRepository;
@@ -119,6 +121,8 @@ class RegisterAtomicityVerticalSliceIT {
                         Instant.now()));
         new JooqSchoolAccessPolicyRepository(dsl).insert(
                 com.feige.v2.identity.domain.SchoolAccessPolicy.initial(SCHOOL, Instant.now()));
+        // V-20 同意闭环：种子协议是 DRAFT，注册校验只认 PUBLISHED——发布到 IT 版本。
+        publishAgreements();
 
         ports = new PortBundle(
                 new JooqAccountRepository(dsl, cipher),
@@ -135,8 +139,26 @@ class RegisterAtomicityVerticalSliceIT {
                 new JooqAuditTrail(dsl, cipher),
                 new JooqIdempotentRequestLog(dsl, cipher, Duration.ofDays(7)),
                 new OutboxAppenders.ForIdentity(appender),
-                time);
+                time,
+                new JooqPublishedAgreementAdapter(dsl),
+                new JooqConsentRepository(dsl));
         configuration = IdentityConfiguration.defaults();
+    }
+
+    /** IT 的协议发布版本：注册同意校验「提交版本 = 当前 PUBLISHED 版本」。 */
+    static final String IT_AGREEMENT_VERSION = "v1.0";
+
+    /** 把注册必同意的两份协议发布到 IT 版本（幂等；V109 种子是 DRAFT，同意校验只认 PUBLISHED）。 */
+    private void publishAgreements() {
+        jdbc.update("UPDATE agreement_document SET status='PUBLISHED', version=?, updated_at=UTC_TIMESTAMP(6) "
+                + "WHERE doc_key IN ('USER_AGREEMENT','PRIVACY_POLICY')", IT_AGREEMENT_VERSION);
+    }
+
+    /** V-20 注册同意清单（两条必同意协议 + IT 版本）。 */
+    private static java.util.List<com.feige.v2.identity.application.ConsentInput> itConsents() {
+        return java.util.List.of(
+                new com.feige.v2.identity.application.ConsentInput("USER_AGREEMENT", IT_AGREEMENT_VERSION),
+                new com.feige.v2.identity.application.ConsentInput("PRIVACY_POLICY", IT_AGREEMENT_VERSION));
     }
 
     /**
@@ -168,13 +190,14 @@ class RegisterAtomicityVerticalSliceIT {
         long accountsBefore = count("account");
         long credentialsBefore = count("credential");
         long membershipsBefore = count("tenant_membership");
+        long consentsBefore = count("user_consent");
 
         IdentityApplicationService identity = configuration
                 .compose(ports, new JooqLoginStateRepository(dsl), new ExplodingBeforeCommit(new JooqUnitOfWork(dsl)))
                 .identity();
 
         assertThatThrownBy(() -> identity.register(
-                new RegisterCommand("atomic-boom", PASSWORD, "崩溃注册", SCHOOL),
+                new RegisterCommand("atomic-boom", PASSWORD, "崩溃注册", SCHOOL, itConsents()),
                 RequestContext.of("trace-boom")))
                 .as("异常必须原样穿透到调用方")
                 .isInstanceOf(IllegalStateException.class)
@@ -183,6 +206,8 @@ class RegisterAtomicityVerticalSliceIT {
         assertThat(count("account") - accountsBefore).as("account 行必须随事务回滚").isZero();
         assertThat(count("credential") - credentialsBefore).as("credential 行必须随事务回滚").isZero();
         assertThat(count("tenant_membership") - membershipsBefore).as("membership 行必须随事务回滚").isZero();
+        // V-20：同意事实与三步写同事务——崩溃同样不得留下无主同意行（否则举证链指向不存在的账号）。
+        assertThat(count("user_consent") - consentsBefore).as("user_consent 行必须随事务回滚").isZero();
     }
 
     @Test
@@ -194,12 +219,12 @@ class RegisterAtomicityVerticalSliceIT {
 
         IdentityApplicationService identity = normalIdentity();
 
-        identity.register(new RegisterCommand("atomic-dupe", PASSWORD, "首次注册", SCHOOL),
+        identity.register(new RegisterCommand("atomic-dupe", PASSWORD, "首次注册", SCHOOL, itConsents()),
                 RequestContext.of("trace-dupe-1"));
         assertThat(count("account") - accountsBefore).isEqualTo(1);
 
         assertThatThrownBy(() -> identity.register(
-                new RegisterCommand("atomic-dupe", PASSWORD, "重复注册", SCHOOL),
+                new RegisterCommand("atomic-dupe", PASSWORD, "重复注册", SCHOOL, itConsents()),
                 RequestContext.of("trace-dupe-2")))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
@@ -230,7 +255,7 @@ class RegisterAtomicityVerticalSliceIT {
                     start.await();
                     try {
                         identity.register(
-                                new RegisterCommand("atomic-race", PASSWORD, "并发注册-" + which, SCHOOL),
+                                new RegisterCommand("atomic-race", PASSWORD, "并发注册-" + which, SCHOOL, itConsents()),
                                 RequestContext.of("trace-race-" + which));
                         return Boolean.TRUE;
                     } catch (V2Exception ex) {

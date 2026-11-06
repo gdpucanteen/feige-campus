@@ -84,7 +84,10 @@ class ApprovalCenterIT {
         time = TimeProvider.mutable(T0);
         approvals = new ApprovalApplicationService(new JooqApprovalRepository(dsl),
                 new AdminAuditService(new JooqOperationAuditGateway(dsl, new AesGcmCipher(CIPHER_KEY)), time),
-                unitOfWork, time);
+                unitOfWork, time,
+                // 本 IT 的主题是审批裁决（分级/四眼/单次执行），提醒链路由
+                // ApprovalReminderNotificationIT 单独端到端验，这里挂空实现避免串题。
+                (request, reason, alreadyReviewed) -> { });
     }
 
     @BeforeEach

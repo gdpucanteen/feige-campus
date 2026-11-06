@@ -38,6 +38,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.UserBlockApplicationService;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FollowApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService;
@@ -105,6 +106,8 @@ class NotificationOutboxIdentityIT {
     private static final PublicId PEER = PublicId.random();
 
     private static JdbcTemplate jdbc;
+    /** 真库 jOOQ 句柄：装配用它，PMX-P1-12 的按聚合回读断言也用它（不留第二个连接池）。 */
+    private static org.jooq.DSLContext dsl;
     private static OutboxAppenders.Appender appender;
     private static NotificationApplicationService notifications;
     private static DirectMessageApplicationService directMessages;
@@ -126,8 +129,9 @@ class NotificationOutboxIdentityIT {
         jooqConfiguration.setTransactionProvider(new org.jooq.impl.ThreadLocalTransactionProvider(
                 jooqConfiguration.connectionProvider()));
         jooqConfiguration.set(SQLDialect.MYSQL);
-        org.jooq.DSLContext dsl = DSL.using(jooqConfiguration);
-        UnitOfWork unitOfWork = new JooqUnitOfWork(dsl);
+        org.jooq.DSLContext configured = DSL.using(jooqConfiguration);
+        dsl = configured;
+        UnitOfWork unitOfWork = new JooqUnitOfWork(configured);
         TimeProvider time = TimeProvider.system();
         var cipher = new AesGcmCipher(CIPHER_KEY);
         // 关键区别：这里的事件发布器是真的落 outbox 的，不是 event -> {}。
@@ -159,7 +163,8 @@ class NotificationOutboxIdentityIT {
                 Duration.ofDays(7));
         comments = new CommentApplicationService(commentRows, access(), actors(), idempotency, notifications,
                 new com.feige.v2.infrastructure.db.social.JooqCommentMediaAdapter(new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl)),
-                () -> SocialOperationSettings.productionDefaults(), time, unitOfWork);
+                () -> SocialOperationSettings.productionDefaults(), time, unitOfWork,
+                new UserBlockApplicationService(new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl), actors(), time));
         reactions = new ReactionApplicationService(new JooqReactionRepository(dsl), commentRows, access(),
                 actors(), (tenantId, listingId) -> true, notifications,
                 time, unitOfWork);
@@ -268,6 +273,36 @@ class NotificationOutboxIdentityIT {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("禁止从业务字段拼接");
         assertThat(issuedEventIds()).as("非法事件连信封都构造不出来，不会多出半行").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("举报结果通知：route 落进 V111 真列、按聚合回读，重放不多落行（PMX-P1-12）")
+    void reportOutcomeRouteRoundTripsThroughRealColumn() {
+        PublicId reporter = PublicId.random();
+        PublicId reportId = PublicId.random();
+        PublicId reportedComment = PublicId.random();
+        String businessKey = "report:outcome:" + reportId.value();
+        NotificationApplicationService.Issuance outcome = new NotificationApplicationService.Issuance(
+                reporter, null, Notification.NotificationAction.SYSTEM,
+                Notification.NotificationTargetType.COMMENT, reportedComment, null, TENANT, businessKey,
+                null, null, null, "/v2/pages/reports/index");
+
+        NotificationApplicationService.Receipt created = notifications.issue(outcome);
+        assertThat(created.created()).as("第一次裁决扇出应真的落库").isTrue();
+
+        // 列名/列宽只有真库说得清：mock 连接证的是 SQL 形状，这里证 notification.route 真的收得下这条路由。
+        assertThat(jdbc.queryForObject("SELECT route FROM notification WHERE event_id = ?", String.class,
+                businessKey)).isEqualTo("/v2/pages/reports/index");
+
+        // 读路径按聚合还原（渲染侧要从 notification.route 取到它才能下发给客户端）
+        Notification restored = new JooqNotificationRepository(dsl).findById(
+                created.notification().notificationId()).orElseThrow();
+        assertThat(restored.route()).as("route 随聚合回读，不是只写得进读不出").isEqualTo("/v2/pages/reports/index");
+
+        NotificationApplicationService.Receipt replay = notifications.issue(outcome);
+        assertThat(replay.outcome()).isEqualTo(NotificationApplicationService.Receipt.Outcome.REPLAY);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE event_id = ?", Integer.class,
+                businessKey)).as("一次裁决只扇出一条：幂等键吸收重放").isEqualTo(1);
     }
 
     // ------------------------------------------------------------------ 断言辅助

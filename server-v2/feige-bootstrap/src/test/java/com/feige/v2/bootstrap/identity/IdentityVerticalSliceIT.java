@@ -119,7 +119,9 @@ class IdentityVerticalSliceIT {
                 new JooqAuditTrail(dsl, cipher),
                 new JooqIdempotentRequestLog(dsl, cipher, Duration.ofDays(7)),
                 identityEvents = new OutboxAppenders.ForIdentity(appender),
-                time);
+                time,
+                new com.feige.v2.infrastructure.db.identity.JooqPublishedAgreementAdapter(dsl),
+                new com.feige.v2.infrastructure.db.identity.JooqConsentRepository(dsl));
         services = IdentityConfiguration.defaults().compose(ports);
     }
 
@@ -131,6 +133,10 @@ class IdentityVerticalSliceIT {
                 null, Instant.now()));
         new JooqSchoolAccessPolicyRepository(dsl).insert(
                 com.feige.v2.identity.domain.SchoolAccessPolicy.initial(SCHOOL, Instant.now()));
+        // V-20 同意闭环：注册校验「提交版本 = 当前 PUBLISHED 版本」——发布两份必同意协议到测试版本。
+        dsl.execute(org.jooq.impl.DSL.sql(
+                "UPDATE agreement_document SET status='PUBLISHED', version='v1.0', updated_at=UTC_TIMESTAMP(6) "
+                        + "WHERE doc_key IN ('USER_AGREEMENT','PRIVACY_POLICY')"));
     }
 
     @Test
@@ -314,7 +320,10 @@ class IdentityVerticalSliceIT {
     // ---------------------------------------------------------------- 工具
 
     private IdentityApplicationService.RegistrationResult register(String identifier) {
-        return services.identity().register(new RegisterCommand(identifier, PASSWORD, "测试同学", SCHOOL),
+        return services.identity().register(new RegisterCommand(identifier, PASSWORD, "测试同学", SCHOOL,
+                        java.util.List.of(
+                                new com.feige.v2.identity.application.ConsentInput("USER_AGREEMENT", "v1.0"),
+                                new com.feige.v2.identity.application.ConsentInput("PRIVACY_POLICY", "v1.0"))),
                 RequestContext.of("trace-register-" + identifier));
     }
 

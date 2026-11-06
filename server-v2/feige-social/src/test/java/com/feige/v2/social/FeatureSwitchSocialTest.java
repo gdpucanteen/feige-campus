@@ -35,7 +35,8 @@ class FeatureSwitchSocialTest {
 
         CommentApplicationService commentService = new CommentApplicationService(world.comments,
                 world.contentAccess, world.actors, world.idempotency, world.notificationService,
-                (tenantId, actorId, mediaIds) -> { }, live::get, world.time, UnitOfWork.passthrough());
+                (tenantId, actorId, mediaIds) -> { }, live::get, world.time, UnitOfWork.passthrough(),
+                world.userBlockService);
 
         DirectMessageApplicationService dmService = new DirectMessageApplicationService(world.conversations,
                 world.messages, world.contentAccess, world.contentSummaries, world.realtime, world.actors,

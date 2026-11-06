@@ -130,7 +130,9 @@ class V2AdminRbacVerticalIT {
                 new JooqAuditTrail(dsl, cipher),
                 new JooqIdempotentRequestLog(dsl, cipher, Duration.ofDays(7)),
                 new OutboxAppenders.ForIdentity(appender),
-                time);
+                time,
+                new com.feige.v2.infrastructure.db.identity.JooqPublishedAgreementAdapter(dsl),
+                new com.feige.v2.infrastructure.db.identity.JooqConsentRepository(dsl));
         identity = IdentityConfiguration.defaults().compose(ports);
 
         roleStore = new JooqAdminRoleRepository(dsl);
@@ -142,12 +144,12 @@ class V2AdminRbacVerticalIT {
         // 一名校级管理员 + 一名被指派者（真账号行，成员 join 的昵称才有事实）。
         // 账号 ID 直接取注册结果（登录名是 HMAC 索引列，测试没必要绕道反查）。
         var adminRegistration = identity.identity().register(
-                new RegisterCommand("13800007401", PASSWORD, "管理员甲", SCHOOL),
+                new RegisterCommand("13800007401", PASSWORD, "管理员甲", SCHOOL, itConsents()),
                 com.feige.v2.identity.application.RequestContext.of("it-seed"));
         schoolAdmin = new ActiveTenant(adminRegistration.accountId(), SCHOOL, SCHOOL,
                 ActorRole.SCHOOL_ADMIN, 1L, null);
         var memberRegistration = identity.identity().register(
-                new RegisterCommand("13800007402", PASSWORD, "成员乙", SCHOOL),
+                new RegisterCommand("13800007402", PASSWORD, "成员乙", SCHOOL, itConsents()),
                 com.feige.v2.identity.application.RequestContext.of("it-seed"));
         holderId = memberRegistration.accountId();
     }
@@ -158,12 +160,23 @@ class V2AdminRbacVerticalIT {
                         null, Instant.now()));
         new JooqSchoolAccessPolicyRepository(dsl).insert(
                 com.feige.v2.identity.domain.SchoolAccessPolicy.initial(SCHOOL, Instant.now()));
+        // V-20 同意闭环：注册校验只认 PUBLISHED 版本——发布两份必同意协议到测试版本。
+        dsl.execute(org.jooq.impl.DSL.sql(
+                "UPDATE agreement_document SET status='PUBLISHED', version='v1.0', updated_at=UTC_TIMESTAMP(6) "
+                        + "WHERE doc_key IN ('USER_AGREEMENT','PRIVACY_POLICY')"));
+    }
+
+    /** V-20 注册同意清单（两条必同意协议 + 测试版本）。 */
+    private static java.util.List<com.feige.v2.identity.application.ConsentInput> itConsents() {
+        return java.util.List.of(
+                new com.feige.v2.identity.application.ConsentInput("USER_AGREEMENT", "v1.0"),
+                new com.feige.v2.identity.application.ConsentInput("PRIVACY_POLICY", "v1.0"));
     }
 
     /** 注册一名本校成员并返回账号 ID（真账号行，成员 join 的昵称才有事实）。 */
     private PublicId registerMember(String phone, String displayName) {
         var registration = identity.identity().register(
-                new RegisterCommand(phone, PASSWORD, displayName, SCHOOL),
+                new RegisterCommand(phone, PASSWORD, displayName, SCHOOL, itConsents()),
                 com.feige.v2.identity.application.RequestContext.of("it-member"));
         return registration.accountId();
     }

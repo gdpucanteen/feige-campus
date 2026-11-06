@@ -18,7 +18,6 @@ import com.feige.v2.platform.port.AnnouncementRepository;
 import com.feige.v2.platform.port.ContentAccessGateway;
 import com.feige.v2.platform.port.DomainEventPublisher;
 import com.feige.v2.platform.port.FeedbackTicketRepository;
-import com.feige.v2.platform.port.StatsCounterGateway;
 import com.feige.v2.platform.port.V2PlatformTestFakes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -87,8 +86,7 @@ class OperationAuditTrailTest {
         when(access.currentPolicyVersion(anyLong())).thenReturn(1L);
         audit = new V2PlatformTestFakes.FakeAudit();
         service = new OperationApplicationService(announcements, adSlots, feedback,
-                mock(StatsCounterGateway.class), access, audit, mock(DomainEventPublisher.class),
-                TimeProvider.fixed(T0));
+                access, audit, mock(DomainEventPublisher.class), TimeProvider.fixed(T0));
     }
 
     @Test

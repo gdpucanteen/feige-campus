@@ -45,15 +45,32 @@ class ApprovalApplicationServiceTest {
     private InMemoryApprovals repo;
     private V2PlatformTestFakes.FakeAudit audit;
     private TimeProvider.MutableTimeProvider time;
+    private RecordingReminders reminders;
     private ApprovalApplicationService service;
+
+    /** 记录型提醒端口：断言"何时提醒、提醒谁"要有读数，而不是靠真通知服务。 */
+    private static final class RecordingReminders implements ApprovalReminderPort {
+        private final List<String> calls = new ArrayList<>();
+        private RuntimeException failure;
+
+        @Override
+        public void notifyReviewers(ApprovalRequest request, Reason reason, List<PublicId> alreadyReviewed) {
+            calls.add(reason + "|" + request.id().value() + "|" + request.approvedCount() + "/"
+                    + request.requiredApprovals() + "|" + alreadyReviewed.size());
+            if (failure != null) {
+                throw failure;
+            }
+        }
+    }
 
     @BeforeEach
     void setUp() {
         repo = new InMemoryApprovals();
         audit = new V2PlatformTestFakes.FakeAudit();
         time = TimeProvider.mutable(T0);
+        reminders = new RecordingReminders();
         service = new ApprovalApplicationService(repo, new AdminAuditService(audit, time),
-                UnitOfWork.passthrough(), time);
+                UnitOfWork.passthrough(), time, reminders);
     }
 
     @Test
@@ -99,7 +116,70 @@ class ApprovalApplicationServiceTest {
     }
 
     @Test
-    @DisplayName("双人复核：两票通过后可执行一次；第二次执行被拒且业务动作不再发生")
+    @DisplayName("审批到达提醒：申请提交后一发 ARRIVAL；提醒投递失败不改写审批结果")
+    void arrivalReminderFiresOnceAndIsBypassIsolated() {
+        service.create(admin(REQUESTER), command("FORCE_REFUND", TARGET, 50_000L, "CNY", "买家投诉"),
+                "10.1.2.3", "trace-1");
+        assertThat(reminders.calls).hasSize(1);
+        assertThat(reminders.calls.get(0)).startsWith("ARRIVAL|").endsWith("|0/1|0");
+
+        // 旁路语义：通知实现炸了也不能把一次已经提交的审批变成 500，更不能回滚。
+        reminders.failure = new IllegalStateException("通知服务不可用");
+        ApprovalApplicationService.ApprovalView second = service.create(admin(REQUESTER),
+                command("FORCE_REFUND", TARGET, 60_000L, "CNY", "第二张单"), "10.1.2.3", "trace-2");
+        assertThat(repo.rows).hasSize(2);
+        assertThat(repo.rows.get(second.request().id()).state()).isEqualTo(ApprovalRequest.State.PENDING);
+        assertThat(reminders.calls).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("提醒只在提交之后发：申请被服务端拒绝时一条都不发（不发查不到的单）")
+    void noReminderWhenCreateIsRejected() {
+        // 动作码不在敏感动作登记表里 ⇒ requireApprovalAction 先拒（command() 固定 targetType，
+        // 拿"目标类型不在白名单"做非法输入是打不中的：那一格根本不会被这条用例触到）
+        assertThatThrownBy(() -> service.create(admin(REQUESTER),
+                command("NOT_AN_APPROVAL_ACTION", TARGET, 50_000L, "CNY", "不该被受理"), "10.1.2.3", "trace-1"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThat(repo.rows).isEmpty();
+        assertThat(reminders.calls).isEmpty();
+    }
+
+    @Test
+    @DisplayName("双人复核首票催 SECOND_VOTE 并排除已投票人；单票通过或驳回都不再催")
+    void secondVoteReminderOnlyWhileStillPending() {
+        ApprovalApplicationService.ApprovalView dual = service.create(admin(REQUESTER),
+                command("FORCE_REFUND", TARGET, 150_000L, "CNY", "大额退款"), "10.1.2.3", "trace-1");
+        PublicId approvalId = dual.request().id();
+
+        service.decide(admin(REVIEWER_A), approvalId, ApprovalRequest.Decision.APPROVE, "同意", "10.1.2.4",
+                "trace-2");
+        // 尾格 = 已投票人数量：首票人刚投完，不该再被催一遍"还差一票"
+        assertThat(reminders.calls.get(reminders.calls.size() - 1))
+                .startsWith("SECOND_VOTE|").endsWith("|1/2|1");
+
+        service.decide(admin(REVIEWER_B), approvalId, ApprovalRequest.Decision.APPROVE, "复核无误",
+                "10.1.2.5", "trace-3");
+        // 凑满票后状态离开 PENDING：不再多发一发（这格红就红在多发）
+        assertThat(reminders.calls).hasSize(2);
+
+        int before = reminders.calls.size();
+        ApprovalApplicationService.ApprovalView single = service.create(admin(REQUESTER),
+                command("FORCE_REFUND", TARGET, 50_000L, "CNY", "小额一票即可"), "10.1.2.6", "trace-4");
+        service.decide(admin(REVIEWER_A), single.request().id(), ApprovalRequest.Decision.APPROVE, "同意",
+                "10.1.2.6", "trace-5");
+        assertThat(reminders.calls).hasSize(before + 1);
+        assertThat(reminders.calls.get(before)).startsWith("ARRIVAL|").endsWith("|0/1|0");
+
+        // 驳回同样不催：状态已终结，只应有"到达"那一发
+        int beforeReject = reminders.calls.size();
+        ApprovalApplicationService.ApprovalView doomed = service.create(admin(REQUESTER),
+                command("FORCE_REFUND", TARGET, 150_000L, "CNY", "证据不足"), "10.1.2.7", "trace-6");
+        service.decide(admin(REVIEWER_A), doomed.request().id(), ApprovalRequest.Decision.REJECT, "证据不足",
+                "10.1.2.7", "trace-7");
+        assertThat(reminders.calls).hasSize(beforeReject + 1);
+        assertThat(reminders.calls.get(beforeReject)).startsWith("ARRIVAL|").endsWith("|0/2|0");
+    }
+
     void dualApprovalThenSingleExecution() {
         ApprovalApplicationService.ApprovalView created = service.create(admin(REQUESTER),
                 command("FORCE_REFUND", TARGET, 150_000L, "CNY", "大额退款需双人复核"), "10.1.2.3", "trace-1");

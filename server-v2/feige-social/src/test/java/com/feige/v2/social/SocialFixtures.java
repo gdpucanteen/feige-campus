@@ -174,11 +174,12 @@ public final class SocialFixtures {
             // 与 SocialConfiguration.compose 同款装配（PMX-P1-12）：台架也走"通知渲染回读举报行"，
             // 否则台架绿而生产装配漏接这一根线是两种不同的行为。
             this.notificationService.setReportOutcomes(new ReportOutcomeQuery(reports));
+            this.userBlockService = new UserBlockApplicationService(userBlocks, actors, time);
             this.commentService = new CommentApplicationService(comments, contentAccess, actors, idempotency,
                     notificationService,
                     // 配图闸的测试台实现：放行（存在/归属判定由 jOOQ 适配器与交付面测试覆盖，
                     // 领域面这里只验收"引用冻结进聚合并随视图出栈"）
-                    (tenantId, actorId, mediaIds) -> { }, settingsSupplier, time, UnitOfWork.passthrough());
+                    (tenantId, actorId, mediaIds) -> { }, settingsSupplier, time, UnitOfWork.passthrough(), userBlockService);
             this.reactionService = new ReactionApplicationService(reactions, comments, contentAccess,
                     actors, (tenantId, listingId) -> true, notificationService, time,
                     UnitOfWork.passthrough());
@@ -191,7 +192,6 @@ public final class SocialFixtures {
             this.followService = new FollowApplicationService(follows, privacy, profilePrivacy, actors,
                     notificationService, time, UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
-            this.userBlockService = new UserBlockApplicationService(userBlocks, actors, time);
             this.restrictService = new UserRestrictApplicationService(restricts, actors, time);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
                     contentSummaries, realtime, actors, notificationService, events, settingsSupplier, time,

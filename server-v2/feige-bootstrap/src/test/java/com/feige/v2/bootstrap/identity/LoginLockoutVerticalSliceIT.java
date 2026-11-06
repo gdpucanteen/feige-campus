@@ -116,6 +116,10 @@ class LoginLockoutVerticalSliceIT {
                         Instant.now()));
         new JooqSchoolAccessPolicyRepository(dsl).insert(
                 com.feige.v2.identity.domain.SchoolAccessPolicy.initial(SCHOOL, Instant.now()));
+        // V-20 同意闭环：注册校验只认 PUBLISHED 版本——发布两份必同意协议到测试版本。
+        dsl.execute(org.jooq.impl.DSL.sql(
+                "UPDATE agreement_document SET status='PUBLISHED', version='v1.0', updated_at=UTC_TIMESTAMP(6) "
+                        + "WHERE doc_key IN ('USER_AGREEMENT','PRIVACY_POLICY')"));
 
         UnitOfWork unitOfWork = new JooqUnitOfWork(dsl);
         var ports = new PortBundle(
@@ -132,7 +136,9 @@ class LoginLockoutVerticalSliceIT {
                 new JooqAuditTrail(dsl, cipher),
                 new JooqIdempotentRequestLog(dsl, cipher, Duration.ofDays(7)),
                 new OutboxAppenders.ForIdentity(appender),
-                time);
+                time,
+                new com.feige.v2.infrastructure.db.identity.JooqPublishedAgreementAdapter(dsl),
+                new com.feige.v2.infrastructure.db.identity.JooqConsentRepository(dsl));
         services = IdentityConfiguration.defaults()
                 .withLoginLock(new LoginLockPolicy(MAX_ATTEMPTS, LOCK_FOR))
                 .compose(ports, new JooqLoginStateRepository(dsl), unitOfWork);
@@ -251,7 +257,10 @@ class LoginLockoutVerticalSliceIT {
     /** 注册并返回 account_id 的 BINARY(16) 形态：principal_login_state 的主键就是它。 */
     private byte[] register(String identifier) {
         var result = services.identity().register(
-                new RegisterCommand(identifier, PASSWORD, "锁定测试同学", SCHOOL),
+                new RegisterCommand(identifier, PASSWORD, "锁定测试同学", SCHOOL,
+                        java.util.List.of(
+                                new com.feige.v2.identity.application.ConsentInput("USER_AGREEMENT", "v1.0"),
+                                new com.feige.v2.identity.application.ConsentInput("PRIVACY_POLICY", "v1.0"))),
                 RequestContext.of("trace-register-" + identifier));
         return UuidBytes.toBytes(result.accountId().uuid());
     }

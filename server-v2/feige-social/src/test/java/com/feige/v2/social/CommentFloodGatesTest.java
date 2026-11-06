@@ -18,6 +18,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.social.application.CommentApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.UserBlockApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.port.SensitiveWordScanPort;
@@ -54,7 +55,8 @@ class CommentFloodGatesTest {
                 (tenantId, recipientId, action) -> false, settingsRef::get, world.time);
         CommentApplicationService service = new CommentApplicationService(world.comments, world.contentAccess,
                 world.actors, world.idempotency, notifications,
-                (tenantId, actorId, mediaIds) -> { }, settingsRef::get, world.time, UnitOfWork.passthrough());
+                (tenantId, actorId, mediaIds) -> { }, settingsRef::get, world.time, UnitOfWork.passthrough(),
+                new UserBlockApplicationService(world.userBlocks, world.actors, world.time));
         service.setSensitiveWordScanPort(scanPortRef.get());
         return service;
     }

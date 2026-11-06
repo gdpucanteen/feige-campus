@@ -23,6 +23,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.UserBlockApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.config.SocialOperationSettings;
@@ -163,7 +164,8 @@ class SocialCommentRollbackIT {
         return new CommentApplicationService(comments, access(), actors(), idempotency,
                 notificationService,
                 new com.feige.v2.infrastructure.db.social.JooqCommentMediaAdapter(new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl)),
-                () -> SocialOperationSettings.productionDefaults(), TimeProvider.system(), unitOfWork);
+                () -> SocialOperationSettings.productionDefaults(), TimeProvider.system(), unitOfWork,
+                new UserBlockApplicationService(new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl), actors(), TimeProvider.system()));
     }
 
     private void seedParent(PublicId contentId, PublicId parentId) {
