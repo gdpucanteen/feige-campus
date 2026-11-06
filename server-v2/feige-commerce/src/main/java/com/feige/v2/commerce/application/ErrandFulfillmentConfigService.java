@@ -12,6 +12,7 @@ import java.util.Optional;
 import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
 import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
 import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
+import com.feige.v2.commerce.domain.errand.ErrandOperationSettings;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigRow;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigStatus;
@@ -38,8 +39,10 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  *       立即发布/回滚会把 PUBLISHED 与 SCHEDULED 一起退位——新发布覆盖待生效，单租户不变量是
  *       「至多一条 PUBLISHED + 至多一条 SCHEDULED」；SCHEDULED 到点由调度 worker 经
  *       {@link #activateDueConfigs} 原子切换；</li>
- *   <li>历史订单永远用订单行上的快照（V37 列）；配置中心只影响新订单的快照来源；
- *       费用区间只在下单时对当前发布配置做闸门校验，不进订单快照。</li>
+ *   <li>历史订单永远用订单行上的快照（V37/V147 列）；配置中心只影响新订单的快照来源；
+ *       费用区间只在下单时对当前发布配置做闸门校验，不进订单快照；</li>
+ *   <li>运营参数（V147，{@link ErrandOperationSettings}）分两类：接单/取货/送达窗口与抽成/违约比例
+ *       决定在途单的期限和钱，下单冻结；其余是当下动作的闸门，发布即生效。</li>
  * </ul>
  */
 public class ErrandFulfillmentConfigService {
@@ -64,20 +67,42 @@ public class ErrandFulfillmentConfigService {
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
-    /** 配置负载（与契约 {@code ErrandFulfillmentConfigPayload} 逐字段对应）。 */
+    /**
+     * 配置负载（与契约 {@code ErrandFulfillmentConfigPayload} 逐字段对应；{@code operations} 是 V147
+     * 运营参数组，契约里平铺）。
+     */
     public record ConfigPayload(String pickupEvidenceReq, int pickupEvidenceMin, int pickupEvidenceMax,
                                 String deliveryEvidenceReq, int deliveryEvidenceMin, int deliveryEvidenceMax,
                                 int phoneVisibleMinutes, int autoCompleteHours, int receiptCodeMaxAttempts,
                                 int evidenceRetentionDays, int postSaleWindowDays, boolean riskExempt,
                                 long minFeeMinor, long maxFeeMinor,
                                 int quoteBaseFeeMinor, int quotePerKmFeeMinor,
-                                int urgeCooldownMinutes) {
+                                int urgeCooldownMinutes,
+                                ErrandOperationSettings operations) {
 
         /** 契约 {@code feeAmountMinor.maximum}（V2 平台口径上限，P2-15）：配置上限不得越过它。 */
         public static final long FEE_MINOR_PLATFORM_MAX = 10_000_000L;
 
         /** 建议价公式版本（V100 静态系数版）：起步价含首公里，超出部分按计费公里线性加价。 */
         public static final String QUOTE_FORMULA_VERSION = "V1";
+
+        public ConfigPayload {
+            Objects.requireNonNull(operations, "operations");
+        }
+
+        /** 不声明运营参数的负载：运营参数组取 {@link ErrandOperationSettings#DEFAULTS}。 */
+        public ConfigPayload(String pickupEvidenceReq, int pickupEvidenceMin, int pickupEvidenceMax,
+                             String deliveryEvidenceReq, int deliveryEvidenceMin, int deliveryEvidenceMax,
+                             int phoneVisibleMinutes, int autoCompleteHours, int receiptCodeMaxAttempts,
+                             int evidenceRetentionDays, int postSaleWindowDays, boolean riskExempt,
+                             long minFeeMinor, long maxFeeMinor,
+                             int quoteBaseFeeMinor, int quotePerKmFeeMinor,
+                             int urgeCooldownMinutes) {
+            this(pickupEvidenceReq, pickupEvidenceMin, pickupEvidenceMax, deliveryEvidenceReq, deliveryEvidenceMin,
+                    deliveryEvidenceMax, phoneVisibleMinutes, autoCompleteHours, receiptCodeMaxAttempts,
+                    evidenceRetentionDays, postSaleWindowDays, riskExempt, minFeeMinor, maxFeeMinor,
+                    quoteBaseFeeMinor, quotePerKmFeeMinor, urgeCooldownMinutes, ErrandOperationSettings.DEFAULTS);
+        }
 
         ErrandEvidencePolicy pickupPolicy() {
             return policyOf(pickupEvidenceReq, pickupEvidenceMin, pickupEvidenceMax);
@@ -145,7 +170,9 @@ public class ErrandFulfillmentConfigService {
             try {
                 return new ErrandFulfillmentPolicy(policyVersion, pickupPolicy(), deliveryPolicy(),
                         phoneVisibleMinutes, autoCompleteHours, receiptCodeMaxAttempts, evidenceRetentionDays,
-                        postSaleWindowDays, riskExempt);
+                        postSaleWindowDays, riskExempt, operations.acceptWindowMinutes(),
+                        operations.pickupWindowMinutes(), operations.deliveryWindowMinutes(),
+                        operations.platformCommissionBps(), operations.effectiveRiderDefaultBps());
             } catch (V2Exception malformed) {
                 if (malformed.errorCode() == ErrorCode.VALIDATION_FAILED) {
                     // 配置的依赖违规不是"请求格式错"而是"策略不合法"：契约把它钉在 422
@@ -164,7 +191,14 @@ public class ErrandFulfillmentConfigService {
                     + '|' + evidenceRetentionDays + '|' + postSaleWindowDays + '|' + riskExempt
                     + '|' + minFeeMinor + '|' + maxFeeMinor
                     + '|' + quoteBaseFeeMinor + '|' + quotePerKmFeeMinor
-                    + '|' + urgeCooldownMinutes;
+                    + '|' + urgeCooldownMinutes
+                    + '|' + operations.acceptWindowMinutes() + '|' + operations.pickupWindowMinutes()
+                    + '|' + operations.deliveryWindowMinutes() + '|' + operations.platformCommissionBps()
+                    + '|' + operations.riderDefaultBps() + '|' + operations.riderDefaultEnabled()
+                    + '|' + operations.riderDailyQuota() + '|' + operations.riderMaxDistanceMeters()
+                    + '|' + operations.receiptCodeLockMinutes() + '|' + operations.receiptRegenerateCooldownSeconds()
+                    + '|' + operations.locationStaleMinutes() + '|' + operations.locationJumpMeters()
+                    + '|' + operations.urgeMaxPerOrder() + '|' + operations.itemValueCeilingMinor();
         }
     }
 
@@ -191,7 +225,7 @@ public class ErrandFulfillmentConfigService {
                     payload.evidenceRetentionDays(), payload.postSaleWindowDays(), payload.riskExempt(),
                     payload.minFeeMinor(), payload.maxFeeMinor(), null,
                     payload.quoteBaseFeeMinor(), payload.quotePerKmFeeMinor(),
-                    payload.urgeCooldownMinutes(),
+                    payload.urgeCooldownMinutes(), payload.operations(),
                     requireReason(changeReason), author, null, sha256(payload.canonical()), now, null, 1L);
             Invariant.check(configs.insert(row), ErrorCode.CONFLICT, "配置草稿落库冲突，请重试");
             return viewOf(row);
@@ -242,7 +276,7 @@ public class ErrandFulfillmentConfigService {
                     draft.evidenceRetentionDays(), draft.postSaleWindowDays(), draft.riskExempt(),
                     draft.minFeeMinor(), draft.maxFeeMinor(), scheduled ? effectiveAt : null,
                     draft.quoteBaseFeeMinor(), draft.quotePerKmFeeMinor(),
-                    draft.urgeCooldownMinutes(),
+                    draft.urgeCooldownMinutes(), draft.operations(),
                     draft.changeReason(), draft.createdBy(), approver, draft.checksum(), draft.createdAt(),
                     scheduled ? null : now, draft.rowVersion() + 1);
             Invariant.check(configs.compareAndSet(publishedRow, draft.rowVersion()),
@@ -280,7 +314,7 @@ public class ErrandFulfillmentConfigService {
                     target.evidenceRetentionDays(), target.postSaleWindowDays(), target.riskExempt(),
                     target.minFeeMinor(), target.maxFeeMinor(), null,
                     target.quoteBaseFeeMinor(), target.quotePerKmFeeMinor(),
-                    target.urgeCooldownMinutes(),
+                    target.urgeCooldownMinutes(), target.operations(),
                     requireReason(changeReason), approver, approver, target.checksum(), now, now, 1L);
             Invariant.check(configs.insert(rolled), ErrorCode.CONFLICT, "回滚版本落库冲突，请重试");
             return viewOf(rolled);
@@ -357,6 +391,15 @@ public class ErrandFulfillmentConfigService {
     }
 
     /**
+     * 当前发布行的运营参数（V147）：动作时闸门（配额/距离/收货码/定位/催单次数/价值声明上限）读这里。
+     * 无发布行回内置缺省（= V147 之前的硬编码口径），闸门读不到配置时行为不变、不额外拒绝——
+     * "未发布不能发单"是下单入口的事，不在这里重复裁决。
+     */
+    public ErrandOperationSettings operationsOf(long tenantId) {
+        return configs.findPublished(tenantId).map(ConfigRow::operations).orElse(ErrandOperationSettings.DEFAULTS);
+    }
+
+    /**
      * 悬赏建议价视图（契约 {@code ErrandQuoteView} 逐字段对应）。
      *
      * <p>{@code etaMinutes} 是发布页时效预估（V1 公式：接单取件 10 分钟 + 校园骑行 200 米/分钟
@@ -364,7 +407,8 @@ public class ErrandFulfillmentConfigService {
      * 因此不走配置中心（策略参数进配置的铁律只约束影响资金与履约行为的值）。
      */
     public record QuoteView(long suggestedFeeMinor, long minFeeMinor, long maxFeeMinor,
-                            int distanceKmBilled, String formulaVersion, int etaMinutes) {
+                            int distanceKmBilled, String formulaVersion, int etaMinutes,
+                            long itemValueCeilingMinor) {
     }
 
     /**
@@ -381,7 +425,7 @@ public class ErrandFulfillmentConfigService {
             int etaMinutes = (int) Math.ceil(rawMinutes / 5.0) * 5;
             return new QuoteView(payload.suggestedFeeMinor(billedKm, bounds),
                     bounds.minFeeMinor(), bounds.maxFeeMinor(), billedKm,
-                    ConfigPayload.QUOTE_FORMULA_VERSION, etaMinutes);
+                    ConfigPayload.QUOTE_FORMULA_VERSION, etaMinutes, row.operations().itemValueCeilingMinor());
         });
     }
 
@@ -428,7 +472,7 @@ public class ErrandFulfillmentConfigService {
                 src.evidenceRetentionDays(), src.postSaleWindowDays(), src.riskExempt(),
                 src.minFeeMinor(), src.maxFeeMinor(), src.effectiveAt(),
                 src.quoteBaseFeeMinor(), src.quotePerKmFeeMinor(),
-                src.urgeCooldownMinutes(),
+                src.urgeCooldownMinutes(), src.operations(),
                 src.changeReason(), src.createdBy(), src.approvedBy(), src.checksum(),
                 src.createdAt(), publishedAt, rowVersion);
     }
@@ -440,7 +484,7 @@ public class ErrandFulfillmentConfigService {
                 row.evidenceRetentionDays(), row.postSaleWindowDays(), row.riskExempt(),
                 row.minFeeMinor(), row.maxFeeMinor(),
                 row.quoteBaseFeeMinor(), row.quotePerKmFeeMinor(),
-                row.urgeCooldownMinutes());
+                row.urgeCooldownMinutes(), row.operations());
     }
 
     private ConfigView viewOf(ConfigRow row) {

@@ -54,7 +54,8 @@ public final class SocialNotificationEventHandler {
      * social 侧枚举是封闭集合，出现白名单之外的取值即契约漂移 → 死信。
      */
     private static final Set<String> KNOWN_ACTIONS = Set.of("COMMENT", "REPLY", "LIKE", "COLLECT", "REPOST",
-            "FOLLOW", "REPORT", "MENTION", "DIRECT_MESSAGE", "SYSTEM");
+            "FOLLOW", "REPORT", "MENTION", "DIRECT_MESSAGE", "SYSTEM",
+            "PARTY_JOIN", "PARTY_QUIT");
 
     /**
      * 走微信订阅消息渠道的动作白名单（E1）：评论/回复/举报结果。
@@ -170,6 +171,9 @@ public final class SocialNotificationEventHandler {
             case "MENTION" -> "有同学在内容中提到了你";
             case "DIRECT_MESSAGE" -> "你收到一条新的私信";
             case "SYSTEM" -> "系统通知";
+            // 组局（并行批次 V145 content_party_close）：报名/退出通知走站内信面
+            case "PARTY_JOIN" -> "有同学加入了你的组局";
+            case "PARTY_QUIT" -> "有同学退出了你的组局";
             default -> throw new IllegalStateException("动作已过白名单校验，不应到达此处: " + action);
         };
     }

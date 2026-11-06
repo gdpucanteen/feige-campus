@@ -55,7 +55,9 @@ class JooqCommentRepositoryTest {
     private static final Field<Long> CONTENT_VERIFICATION_SCHOOL =
             field(name("author_verification_school_id"), Long.class);
 
-    private static final Field<?>[] ROW = {ID, TENANT_ID, CONTENT_ID, PARENT_ID, ROOT_ID, AUTHOR_ID, BODY, ANONYMOUS,
+    // 与 JooqCommentRepository.COLUMNS 同序：P0-3 的 reply_to_account_id 插在 AUTHOR_ID 后。
+    private static final Field<?>[] ROW = {ID, TENANT_ID, CONTENT_ID, PARENT_ID, ROOT_ID, AUTHOR_ID,
+            field(name("reply_to_account_id"), byte[].class), BODY, ANONYMOUS,
             PSEUDONYM, ANON_ALIAS, ANON_AVATAR_KEY, VERIFICATION, STATE, CREATED_AT, DELETED_AT, VERSION, REPLY_COUNT};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -87,16 +89,18 @@ class JooqCommentRepositoryTest {
         assertThat(db.lastSql().toLowerCase(Locale.ROOT)).startsWith("insert into `content_comment`");
         Object[] bindings = db.lastBindings();
         assertThat(bindings[0]).isEqualTo(UuidBytes.toBytes(comment.id().uuid()));
-        assertThat(bindings[7]).isEqualTo(false);
-        assertThat(bindings[9]).isEqualTo("VERIFIED");
-        assertThat(bindings[10]).isEqualTo("PUBLISHED");
-        assertThat(bindings[11]).isEqualTo(UTC_T0);
-        assertThat(bindings[13]).isEqualTo(1L);
-        assertThat(bindings[14]).as("非匿名评论 persona 两列为 NULL").isNull();
+        // P0-3：reply_to_account_id 插在 AUTHOR_ID 之后（下标 6），正文密文随之后移到 7
+        assertThat(bindings[6]).as("reply_to_account_id（顶层回复为 NULL）").isNull();
+        assertThat(bindings[8]).isEqualTo(false);
+        assertThat(bindings[10]).isEqualTo("VERIFIED");
+        assertThat(bindings[11]).isEqualTo("PUBLISHED");
+        assertThat(bindings[12]).isEqualTo(UTC_T0);
+        assertThat(bindings[14]).isEqualTo(1L);
         assertThat(bindings[15]).as("非匿名评论 persona 两列为 NULL").isNull();
-        assertThat(bindings[16]).as("继承内容行的 policy_version").isEqualTo(9L);
-        assertThat(bindings[17]).as("继承内容行的认证学校").isEqualTo(7301L);
-        assertThat((byte[]) bindings[6]).as("正文必须以密文落库")
+        assertThat(bindings[16]).as("非匿名评论 persona 两列为 NULL").isNull();
+        assertThat(bindings[17]).as("继承内容行的 policy_version").isEqualTo(9L);
+        assertThat(bindings[18]).as("继承内容行的认证学校").isEqualTo(7301L);
+        assertThat((byte[]) bindings[7]).as("正文必须以密文落库")
                 .isNotEqualTo(comment.persistedBodyForStorage().getBytes(StandardCharsets.UTF_8));
     }
 
@@ -137,8 +141,9 @@ class JooqCommentRepositoryTest {
         Object[] bindings = db.lastBindings();
         assertThat(bindings[3]).isEqualTo(UuidBytes.toBytes(parent.id().uuid()));
         assertThat(bindings[4]).isEqualTo(UuidBytes.toBytes(parent.id().uuid()));
-        assertThat(bindings[7]).isEqualTo(true);
-        assertThat(bindings[8]).isEqualTo(UuidBytes.toBytes(reply.pseudonymId().uuid()));
+        assertThat(bindings[6]).as("回复顶层楼层：reply_to_account_id 为 NULL").isNull();
+        assertThat(bindings[8]).isEqualTo(true);
+        assertThat(bindings[9]).isEqualTo(UuidBytes.toBytes(reply.pseudonymId().uuid()));
     }
 
     @Test
@@ -169,7 +174,7 @@ class JooqCommentRepositoryTest {
         byte[] body = CIPHER.encrypt("映射正文", JooqCommentRepository.bodyAad(commentId));
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(commentId.uuid()), 7301L,
                 UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
-                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, null, null, "VERIFIED", "HIDDEN",
+                UuidBytes.toBytes(PublicId.random().uuid()), null, body, false, null, null, null, "VERIFIED", "HIDDEN",
                 UTC_T0, null, 4L, 7});
 
         Comment restored = repository.findById(commentId).orElseThrow();
@@ -188,7 +193,7 @@ class JooqCommentRepositoryTest {
         byte[] body = CIPHER.encrypt("正文", JooqCommentRepository.bodyAad(commentId));
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(commentId.uuid()), 1L,
                 UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
-                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, null, null, "VERIFIED", "MYSTERY",
+                UuidBytes.toBytes(PublicId.random().uuid()), null, body, false, null, null, null, "VERIFIED", "MYSTERY",
                 UTC_T0, null, 1L, 0});
 
         assertThatExceptionOfType(V2Exception.class)
@@ -279,7 +284,7 @@ class JooqCommentRepositoryTest {
         byte[] body = CIPHER.encrypt("正文", JooqCommentRepository.bodyAad(commentId));
         return new Object[] {UuidBytes.toBytes(commentId.uuid()), 7301L,
                 UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
-                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, null, null, "VERIFIED", "PUBLISHED",
+                UuidBytes.toBytes(PublicId.random().uuid()), null, body, false, null, null, null, "VERIFIED", "PUBLISHED",
                 UTC_T0, null, 1L, replyCount};
     }
 
