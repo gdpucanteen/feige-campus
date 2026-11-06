@@ -63,28 +63,31 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - P0-02/P0-03 与 P1-01/P1-02 由并行会话负责，本台账不替对方签收；合并前需复跑全量。
   2026-11-06 只读复跑其 commerce WIP：38/38 绿（E1），但代码仍未落链、无 P0-02/03 真库 IT。
 - P1-10 的匿名化按小时调度：保留期到期后存在最长约 1 小时 + 批处理的释放延迟；对外文案不得承诺秒级重注册。
-- **V-20/V-21 已补链（2026-11-06）；全 reactor 测试编译仍被 money 存量红挡住**：
-  定义侧 8 个源文件 + 3 个测试随 **`85c9c002`**，接线侧 2 个文件（`IdentityConfiguration` 两端口装配、
-  `V2AgreementPublicController` 的 `GET /agreements/consents-required`）随 **`b4f4c59f`** 落链；
-  两批共 13 个文件与工作树原字节逐一 sha256 对账一致（tracked 文件按 CRLF 归一后一致）。
-  - `check-committed-tree-imports --ref HEAD`：**缺失 0（Java 0／前端 0），exit 0**（补链前 21 处）。
-  - 干净 HEAD：`mvn -pl feige-identity -am test` → **232/232 绿**（含 ConsentApplicationServiceTest、
-    RegistrationConsentTest），identity 主/测试源码均编译通过；`GET /agreements/consents-required`
-    已有实现（仅编译级，尚无控制器测试/真库 IT）。
-  - 干净 HEAD `mvn -pl feige-bootstrap -am -DskipTests test-compile` 仍在 **money** 失败：
-    `PaymentCallbackWiringTest.CountingMetrics` 未实现 `V2Metrics.mediaMachineReview(String)`。
-    归因：该替身最后修改 `bcb75cec`，抽象方法由 `9f481bec`（CP-04）加入；后者是前者后代、
-    二者均早于本批两个提交，`b4f4c59f` 未触碰 money/kernel——**链上存量红，不是 V-20 缺口**，
-    需 CP-04 泳道补替身方法后才能全 reactor 测试编译。
-  - `check-contract-sync` 仍有 3 项 V-20 自身缺口：`GET /account/consents`、`POST /consents`
-    无前端调用、`AuthWechatSessionRequest.consents` 未进契约。
+- **V-20/V-21 已收口（2026-11-06）**：定义侧 8 个源文件 + 3 个测试（`85c9c002`）、接线侧 2 个文件
+  （`b4f4c59f`）、契约与小程序消费面（`0fe861d9`）全部入链。
+  - `check-contract-sync` 的 3 项 V-20 缺口全部消失：`GET /account/consents`、`POST /consents`
+    已在设置页真实消费（同意记录 + 版本升级再同意）；`AuthWechatSessionRequest.consents` 已进契约，
+    微信新客注册在 NEED_PHONE 时必须先勾选协议（此前缺清单必 400，链路实际不可用）。
+  - 读数：契约 **202/202**；小程序全量 **1994/1994**；`vue-tsc` 通过；i18n 全量检查通过；
+    干净 HEAD `mvn -pl feige-identity -am test` **232/232**。
+  - 当前 `check-contract-sync` 的 26 项红全部来自并行 errand 配置 WIP（`V2AdminErrandConfigController`
+    工作树未提交：14 × BODY_FIELD、3+3 × CLIENT_UNBOUND、3 × BACKEND_UNDOCUMENTED、
+    2 × EMIT_ROW_NO_SHAPE、1 × RESPONSE_DRIFT），不含 consents。
+- **CP-04 money 替身已补（`64040adf`）**：`PaymentCallbackWiringTest.CountingMetrics` 实现
+  `mediaMachineReview`；干净树 `mvn -pl feige-money -am -DskipTests test-compile` **BUILD SUCCESS**，
+  该用例 **6/6** 绿。
+- **新链缺口（并行 GR-02，`ac9114f8`）**：`ContentApplicationService` 已入链却引用未跟踪的
+  `PartyNotificationPort` / `BoardAccessPort`，并调用工作树未提交的
+  `PlatformValues.conflictKey` / `conflictsOn`。干净 HEAD 全 reactor `test-compile` 在 `feige-content`
+  失败（首批 10+ 处找不到符号）；`check-committed-tree-imports --ref HEAD` 缺失 4
+  （Java 类型 2／成员 2），父提交 `ac9114f8` 读数相同。全 reactor 测试编译仍红，需 GR-02 泳道补齐。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。
-- **2026-11-06 工作树新增编译红（并行会话）**：`StudentContentVisibilityTest` 的未提交用例引用
+- **2026-11-06 工作树编译红（并行会话 WIP）**：`StudentContentVisibilityTest` 的未提交用例引用
   不存在的 `ReaderCase.VERIFIED`（枚举里只有 `VERIFIED_SAME_SCHOOL` / `VERIFIED_OTHER_SCHOOL`），
-  `feige-content` 测试编译失败，全 reactor `-am test` 当前不可跑。P2-10 以
-  `-Dmaven.test.skip=true install` 安装主件后按模块取证；合并前需该泳道修正，否则 CI 全量会红。
+  共享工作树的全 reactor 测试编译会被它挡住；该文件未入链（干净树不受影响，但干净树另被
+  GR-02 的内容端口缺口挡住，见上）。合并前需该泳道修正。
 - **HEAD 提交树的一处红（本批已补）**：`6d647e86` 只落了 `V2NotificationControllerTest` 的
   `outcome/decisionReason` 断言，未落控制器实现，HEAD 上该用例应红；P2-10 提交的控制器文件
   带上这段接线，并在本批复跑 18/18 绿。
