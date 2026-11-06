@@ -208,9 +208,9 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   // 论坛治理闭环（2026-09-30）：管理端举报裁决页已落地（apps/admin/src/v2/views/report-review），
   // 此前两条"前端接入排期"豁免随之删除——页面真实消费，走 A/B 正常对账。
   ['GET /api/v2/admin/review-notifications/stream', 'SSE 长连（管理端控制台人工审核推送）：前端经 fetch+ReadableStream 订阅并手解 event 帧，带不了 apiClient 的 JSON 收发形状，A 段调用扫描天然看不见（V82）'],
-  // 课程与评课（CT-A2，2026-10-18）：后端 + 契约 + 聚合重算已闭环，学生端此前无任何课程出口，
-  // 所以这五条是"先把入口开出来"——页面随小程序课程模块接入后按本表惯例逐条删除，
-  // STALE_ALLOWLIST 会在前端真正接上时反过来强制删除。
+  // V140 本校邀请排行榜（2026-11-06）：后端 + 契约已交付（前 20 行、myRank=0 表示本窗口无名次），
+  // mini 榜单页尚未接入；页面接入后按本表惯例删除登记（STALE_ALLOWLIST 会强制清理）。
+  ['GET /api/v2/invites/leaderboard', 'V140 邀请排行榜：后端 + 契约已交付，mini 榜单页尚未接入；服务端固定前 20 行、myRank=0 表示本窗口无名次。页面接入后删除本登记'],
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */
