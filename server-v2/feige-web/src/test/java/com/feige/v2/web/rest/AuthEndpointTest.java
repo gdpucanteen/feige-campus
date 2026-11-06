@@ -119,7 +119,9 @@ class AuthEndpointTest {
                         .header("Idempotency-Key", "auth-register-0001")
                         .content("""
                                 {"phone":"+8613800001111","nickname":"小明","credential":"Passw0rd-2026",
-                                 "homeSchoolId":"101"}"""))
+                                 "homeSchoolId":"101",
+                                 "consents":[{"docKey":"USER_AGREEMENT","version":"v1.0"},
+                                             {"docKey":"PRIVACY_POLICY","version":"v1.0"}]}"""))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.accountId").value(ACTOR.value()))
                 .andExpect(jsonPath("$.nickname").value("小明"))
@@ -130,6 +132,25 @@ class AuthEndpointTest {
         ArgumentCaptor<RegisterCommand> command = ArgumentCaptor.forClass(RegisterCommand.class);
         verify(identity).register(command.capture(), any());
         org.assertj.core.api.Assertions.assertThat(command.getValue().homeSchoolId()).isEqualTo(101L);
+        // V-20 同意闭环：契约的 consents 原样进命令（版本校验在 identity 侧 registerInTx 内做）。
+        org.assertj.core.api.Assertions.assertThat(command.getValue().consents())
+                .extracting(com.feige.v2.identity.application.ConsentInput::docKey,
+                            com.feige.v2.identity.application.ConsentInput::version)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("USER_AGREEMENT", "v1.0"),
+                                 org.assertj.core.groups.Tuple.tuple("PRIVACY_POLICY", "v1.0"));
+    }
+
+    @Test
+    @DisplayName("POST /auth/register：缺 consents（V-20 必填）按契约判 400")
+    void registerRejectsMissingConsents() throws Exception {
+        mvc.perform(post("/api/v2/auth/register").contentType("application/json")
+                        .header("Idempotency-Key", "auth-register-0004")
+                        .content("""
+                                {"phone":"+8613800001111","nickname":"小明","credential":"Passw0rd-2026",
+                                 "homeSchoolId":"101"}"""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(identity);
     }
 
     @Test

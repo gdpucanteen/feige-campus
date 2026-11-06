@@ -34,9 +34,12 @@ class JooqSettlementRepositoryTest {
 
     private static final long TENANT = 3301L;
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
+    // 与 JooqSettlementRepository.COLUMNS 同序（LED-02：SELECT 扩 channel_ref/channel_accepted_at 两列，
+    // RecordingDatabase 按位置取值，夹具必须随列清单同步）。
     private static final Field<?>[] COLUMNS = columns("id", "tenant_id", "business_event_id", "kind", "unique_suffix",
             "aggregate_type", "aggregate_id", "payer_account_id", "payee_account_id", "amount_minor", "currency",
-            "state", "operator_id", "trace_id", "requested_at", "applied_at", "failure_reason", "version");
+            "state", "operator_id", "trace_id", "requested_at", "applied_at", "failure_reason",
+            "channel_ref", "channel_accepted_at", "version");
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final CursorCodec cursors = new CursorCodec(
@@ -113,7 +116,8 @@ class JooqSettlementRepositoryTest {
                 UuidBytes.toBytes(orderId.uuid()), null, UuidBytes.toBytes(PublicId.random().uuid()),
                 2500L, "CNY", "SETTLED", null, "trace-s",
                 java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC),
-                java.time.LocalDateTime.ofInstant(T0.plusSeconds(30), java.time.ZoneOffset.UTC), "用户撤销", 1L});
+                java.time.LocalDateTime.ofInstant(T0.plusSeconds(30), java.time.ZoneOffset.UTC), "用户撤销",
+                null, null, 1L});
 
         SettlementRecord restored = repository.findById(settlementId).orElseThrow();
 
@@ -203,12 +207,13 @@ class JooqSettlementRepositoryTest {
         return Arrays.stream(names).map(name -> field(name(name), Object.class)).toArray(Field<?>[]::new);
     }
 
-    /** 一行提现结算记录：列顺序与 {@link #COLUMNS} 一致。 */
+    /** 一行提现结算记录：列顺序与 {@link #COLUMNS} 一致（含 LED-02 扩的 channel 两列）。 */
     private static Object[] withdrawalRow(PublicId settlementId, PublicId payerAccountId) {
         java.time.LocalDateTime requestedAt = java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC);
         return new Object[] {UuidBytes.toBytes(settlementId.uuid()), TENANT,
                 "withdrawal:" + settlementId + ":payout", "WITHDRAWAL", "WITHDRAWAL", "withdrawal",
                 UuidBytes.toBytes(settlementId.uuid()), UuidBytes.toBytes(payerAccountId.uuid()), null,
-                8800L, "CNY", "SETTLED", null, "trace-w", requestedAt, requestedAt, null, 1L};
+                8800L, "CNY", "SETTLED", null, "trace-w", requestedAt, requestedAt, null,
+                null, null, 1L};
     }
 }

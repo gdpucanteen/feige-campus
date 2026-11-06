@@ -81,14 +81,22 @@ class JooqDurableJobRepositoryTest {
     }
 
     @Test
-    @DisplayName("appendIfAbsent：uk_job_business_key 的 1062 = 重复提交返回 false，其余错误照抛")
+    @DisplayName("appendIfAbsent：1062 后按既有行状态分派——非 FAILED 幂等拒收、FAILED 复活，其余错误照抛")
     void appendDuplicateOnlyOnBusinessKey() {
         assertThat(repository.appendIfAbsent(readyJob())).isTrue();
         assertThat(db.lastSql()).startsWithIgnoringCase("insert into `durable_job`");
         assertThat(db.lastBindings()).contains("ES_REBUILD", "content-index", "READY");
 
+        // 撞键 + 既有行不在 FAILED（如 READY/RUNNING/RETRY/BLOCKED/SUCCEEDED）：复活 UPDATE 0 行
+        // ⇒ 幂等拒收（重投已在队列 / BLOCKED 需人工 / 已结单），O-03 语义的一半。
         db.enqueueDuplicateKey("uk_job_business_key");
+        db.enqueueUpdateCount(0);
         assertThat(repository.appendIfAbsent(readyJob())).isFalse();
+
+        // 撞键 + 既有行 FAILED：复活为 READY（预算归零）⇒ 排期成功（O-03 终态行不再永久占键）。
+        db.enqueueDuplicateKey("uk_job_business_key");
+        db.enqueueUpdateCount(1);
+        assertThat(repository.appendIfAbsent(readyJob())).isTrue();
 
         db.enqueueFailure(new IllegalStateException("boom"));
         assertThatThrownBy(() -> repository.appendIfAbsent(readyJob()))
