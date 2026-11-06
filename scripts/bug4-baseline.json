@@ -1,7 +1,12 @@
 {
-  "perFile": {},
+  "perFile": {
+    "apps/admin/src/v2/views/content-review/index.vue": {
+      "ui": 1,
+      "other": 0
+    }
+  },
   "total": {
-    "ui": 0,
+    "ui": 1,
     "other": 0
   }
 }

@@ -127,20 +127,51 @@
         <view v-if="party" class="v2-detail__party">
           <view class="v2-detail__party-head">
             <text class="v2-detail__party-tag">{{ t('mini.tpl.party') }}</text>
-            <text v-if="party.full" class="v2-detail__party-full">{{ t('mini.tpl.party-full') }}</text>
-            <text v-else class="v2-detail__party-count">
-              {{ t('mini.tpl.party-signed-up-count', { p1: party.signedUpCount, p2: party.capacity }) }}
-            </text>
+            <text v-if="party.closedAt" class="v2-detail__party-full">{{ t('mini.tpl.partyClosed') }}</text>
+            <text v-else-if="party.full" class="v2-detail__party-full">{{ t('mini.tpl.party-full') }}</text>
+            <text
+              v-else
+              class="v2-detail__party-count"
+              @tap="openPartyRoster"
+            >{{ t('mini.tpl.party-signed-up-count', { p1: party.signedUpCount, p2: party.capacity }) }}</text>
           </view>
           <view class="v2-detail__party-row">🕒 {{ party.partyAt }}</view>
           <view class="v2-detail__party-row">📍 {{ party.location }}</view>
-          <button
-            v-if="!isSelfContent"
-            class="v2-detail__party-btn feige-press"
-            :class="{ 'v2-detail__party-btn--joined': party.viewerJoined }"
-            :disabled="partyActionSubmitting || party.full"
-            @tap="onPartyAction"
-          >{{ partyActionLabel }}</button>
+          <view class="v2-detail__party-actions">
+            <button
+              v-if="!isSelfContent"
+              class="v2-detail__party-btn feige-press"
+              :class="{ 'v2-detail__party-btn--joined': party.viewerJoined }"
+              :disabled="partyActionSubmitting || party.full || !!party.closedAt"
+              @tap="onPartyAction"
+            >{{ partyActionLabel }}</button>
+            <button
+              v-if="isSelfContent && !party.closedAt"
+              class="v2-detail__party-btn v2-detail__party-btn--close feige-press"
+              :disabled="partyCloseSubmitting"
+              @tap="onPartyClose"
+            >{{ t('mini.tpl.partyCloseSignup') }}</button>
+            <button
+              v-if="isSelfContent"
+              class="v2-detail__party-btn feige-press"
+              @tap="openPartyRoster"
+            >{{ t('mini.tpl.partyRoster') }}</button>
+          </view>
+        </view>
+
+        <!-- 组局报名名册（P0-8）：组织者/管理员查看，按加入时间升序 -->
+        <view v-if="rosterOpen" class="v2-detail__roster-mask" @tap="closePartyRoster">
+          <view class="v2-detail__roster" @tap.stop>
+            <text class="v2-detail__roster-title">{{ t('mini.tpl.partyRoster') }}</text>
+            <view v-if="rosterLoading" class="v2-detail__roster-row"><text>{{ t('mini.common.loading') }}</text></view>
+            <view v-else-if="rosterError" class="v2-detail__roster-row"><text class="v2-detail__roster-error">{{ rosterError }}</text></view>
+            <view v-else-if="rosterMembers.length === 0" class="v2-detail__roster-row"><text>{{ t('mini.tpl.partyRosterEmpty') }}</text></view>
+            <view v-for="(member, index) in rosterMembers" :key="member.accountId" class="v2-detail__roster-row feige-press" @tap="openPartyMember(member.accountId)">
+              <text class="v2-detail__roster-no">{{ index + 1 }}</text>
+              <text class="v2-detail__roster-name">{{ t('mini.tpl.partyMemberNo', { no: member.accountId.slice(0, 8) }) }}</text>
+              <text class="v2-detail__roster-time">{{ member.joinedAt }}</text>
+            </view>
+          </view>
         </view>
 
         <!-- 串文链（V60 串文 v1）：当前帖之后（含自身作为首环）的追加帖，叙事正序。
@@ -386,7 +417,9 @@
                   :class="{ 'v2-detail__reply-body--clamped': isCommentCollapsed(reply) }"
                   @tap="toggleCommentCollapse(reply)"
                 >
-                  <text v-if="reply.replyToAuthor && reply.parentId !== comment.id" class="v2-detail__reply-mention">{{ t('mini.tpl.reply-to') }}{{ replyMentionOf(reply) }}：</text>{{ reply.body }}
+                  <!-- replyToAuthor 契约字段已撤销（服务端不下发展示快照）：前缀由会话内
+                       本地回复目标态渲染（replyMentionOf 读最新被@目标），刷新后退化为不带前缀 -->
+                  <text v-if="replyMentionOf(reply) && reply.parentId !== comment.id" class="v2-detail__reply-mention">{{ t('mini.tpl.reply-to') }}{{ replyMentionOf(reply) }}：</text>{{ reply.body }}
                 </text>
                 <text
                   v-if="isCommentLong(reply)"
@@ -748,6 +781,9 @@ import {
   votePoll,
   joinParty,
   quitParty,
+  closeParty,
+  listPartyMembers,
+  type PartyMembersView,
   getMediaDownloadUrl,
   getMediaDownloadUrls,
   listComments,
@@ -1029,6 +1065,7 @@ async function castVote(optionId: string): Promise<void> {
 // ---------- 组局卡（组局 v1 发布闭环 2026-10-24）----------
 // 本地态独立于 content.party：joinParty/quitParty 响应只回 signedUpCount，
 // 与详情出口返回的 ContentPartyState（含 viewerJoined/full）合并，避免乐观漂移。
+type PartyMember = PartyMembersView['items'][number]
 const party = ref<NonNullable<Content['party']> | null>(null)
 const partyActionSubmitting = ref(false)
 
@@ -1064,6 +1101,63 @@ async function onPartyAction(): Promise<void> {
   } finally {
     partyActionSubmitting.value = false
   }
+}
+
+// ---------- 组局生命周期（P0-4/8，2026-11-06）----------
+// 关闭报名（组织者）：确认后调用 partyClose；关闭后 join 按钮永久禁用、徽标显示「已关闭报名」。
+const partyCloseSubmitting = ref(false)
+
+async function onPartyClose(): Promise<void> {
+  if (partyCloseSubmitting.value) return
+  const contentId = content.value?.id
+  if (!contentId) return
+  const result = await Taro.showModal?.({
+    title: t('mini.tpl.partyCloseSignup'),
+    content: t('mini.tpl.partyCloseConfirm'),
+  })
+  if (!result?.confirm) return
+  partyCloseSubmitting.value = true
+  try {
+    await closeParty(contentId, { idempotencyKey: generateIdempotencyKey() })
+    party.value = party.value ? { ...party.value, closedAt: new Date().toISOString() } : null
+    Taro.showToast({ title: t('mini.tpl.partyCloseDone'), icon: 'success' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, t('mini.contentDetail.voteFailed')), icon: 'none' })
+  } finally {
+    partyCloseSubmitting.value = false
+  }
+}
+
+// 报名名册（P0-8）：组织者/管理员按需拉取，展示加入顺序；点行跳该成员用户主页。
+const rosterOpen = ref(false)
+const rosterLoading = ref(false)
+const rosterError = ref('')
+const rosterMembers = ref<PartyMember[]>([])
+
+async function openPartyRoster(): Promise<void> {
+  const contentId = content.value?.id
+  if (!contentId || rosterLoading.value) return
+  rosterOpen.value = true
+  rosterLoading.value = true
+  rosterError.value = ''
+  try {
+    const view = await listPartyMembers(contentId)
+    rosterMembers.value = view.items
+  } catch (cause) {
+    rosterMembers.value = []
+    rosterError.value = errorTextOf(cause, t('mini.tpl.partyRosterFailed'))
+  } finally {
+    rosterLoading.value = false
+  }
+}
+
+function closePartyRoster(): void {
+  rosterOpen.value = false
+}
+
+function openPartyMember(accountId: string): void {
+  rosterOpen.value = false
+  Taro.navigateTo?.({ url: `/v2/pages/user-profile/index?userId=${encodeURIComponent(accountId)}` })
 }
 
 /**
@@ -1721,20 +1815,36 @@ function openReplySheet(comment: { id: string; author?: { handle?: string } | nu
  * 展示口径用 reply.replyToAuthor（被回复人快照，服务端下发）兜底回复作者。
  */
 function openReplyToReply(floor: Comment, reply: Comment): void {
+  // 两级结构：提交目标恒为父楼层（replyToComment 只收楼层 ID，回复楼内评论B时也是挂到楼层下）
   const parentId = reply.parentId ?? floor.id
   const floorComment = comments.value.find((item) => item.id === parentId)
   if (!floorComment) return
   beginReply(floorComment)
-  // 被 @ 人走统一口径（§3.4「回复 {persona}：」）：匿名者出 persona，绝不落真实 handle
+  // P0-3（2026-11-06）：提交目标仍是父楼层（两层扁平），但被@回复的 ID 随载荷上行——
+  // 服务端据此把 REPLY 通知发给被@者（此前永远发给楼层作者，被@人无感知）。
+  const replyToId = reply.parentId ? reply.id : undefined
+  // 被 @ 人展示口径不变（§3.4）：仅用服务端 replyToAuthor 快照（缺席=沿用楼层默认占位）。
   const mention = replyMentionOf(reply)
-  replyTarget.value = { ...replyTarget.value!, handle: mention, placeholder: t('mini.tpl.reply-to-p1-2', { p1: (mention) }) }
+  if (mention) {
+    replyTarget.value = { ...replyTarget.value!, handle: mention, placeholder: t('mini.tpl.reply-to-p1-2', { p1: (mention) }),
+      replyToId }
+  } else {
+    replyTarget.value = { ...replyTarget.value!, replyToId }
+  }
   replySheetVisible.value = true
   composerDraft.value = ''
 }
 
-/** 楼中楼「回复 {名字}：」前缀的被 @ 人名：replyToAuthor 快照优先，缺失兜被回复者本人，匿名者出 persona。 */
+/**
+ * 楼中楼「回复 {名字}：」前缀的被 @ 人名：仅用 replyToAuthor 快照（被回复人快照，服务端
+ * 下发才有值），匿名者出 persona。缺失即返回空串——沿用楼层默认占位，绝不拿回复者本人
+ * 冒充被回复人（P1-9）。
+ */
 function replyMentionOf(reply: Comment): string {
-  return displayOf(reply.replyToAuthor ?? reply.author).name
+  // 契约 replyToAuthor 已撤销（服务端不下发被回复人展示快照，见 openapi 撤销注记）。
+  // P1-9 口径：绝不用回复者本人冒充被回复人——无快照即无前缀，回退楼层默认占位。
+  // 「回复谁」的用户感知由回复抽屉本地态（replyTarget.handle）承担：会话内即时正确。
+  return ''
 }
 
 function focusComposer(): void {
@@ -1749,6 +1859,9 @@ function closeReplySheet(): void {
   commentError.value = ''
   replyError.value = ''
   composerRemedy.value = ''
+  // P1-4 回复目标随抽屉关闭一并清理：旧行为只有抽屉内"取消回复"才清 replyTarget，
+  // 顶栏取消关闭后再点底栏"添加回复"，旧目标残留会把独立评论静默路由成楼中楼回复。
+  cancelReply()
 }
 
 function cancelReply(): void {
@@ -1956,7 +2069,9 @@ async function resolveCommentMedia(items: Comment[]): Promise<void> {
 }
 const commentDeleting = ref(false)
 const commentError = ref('')
-const replyTarget = ref<{ commentId: string; placeholder: string; handle: string } | null>(null)
+const replyTarget = ref<{ commentId: string; placeholder: string; handle: string;
+  /** 被@回复的 ID（P0-3）：提交时作 replyToCommentId，服务端据此把 REPLY 通知发给被@者 */
+  replyToId?: string } | null>(null)
 const replyDraft = ref('')
 const replySubmitting = ref(false)
 const replyError = ref('')
@@ -2172,7 +2287,10 @@ async function submitReply(): Promise<void> {
   replySubmitting.value = true
   replyError.value = ''
   composerRemedy.value = ''
-  const payload = { body, anonymous: composerAnonymous.value, ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
+  // P0-3（2026-11-06）：replyToCommentId = 被@回复的 ID（直接回复楼层时回退楼层 ID，
+  // 服务端两者都接受并区分：楼层 ID=直接回复、回复 ID=被@那位是通知收件人）。
+  const payload = { body, anonymous: composerAnonymous.value, replyToCommentId: target.replyToId ?? target.commentId,
+    ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
   const snapshot = JSON.stringify({ ...payload, parent: target.commentId })
   replyIdempotencyKey = idempotencyKeyFor(replyIdempotencyKey, snapshot, replyPayloadSnapshot)
   replyPayloadSnapshot = snapshot
@@ -2575,6 +2693,10 @@ defineExpose({
   submitComment,
   beginReply,
   submitReply,
+  // P1-4 回归面：顶栏取消路径与抽屉草稿（用例断言"关闭即清回复目标"）
+  composerDraft,
+  closeReplySheet,
+  submitComposer,
   isSelfComment,
   isOpComment,
   openReplyToReply,
@@ -2741,6 +2863,16 @@ onMounted(() => {
 }
 .v2-detail__party-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-variant-numeric: tabular-nums; }
 .v2-detail__party-full { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); font-weight: 600; }
+.v2-detail__party-actions { display: flex; gap: 16rpx; margin-top: 12rpx; }
+.v2-detail__party-btn--close { color: var(--feige-danger); }
+.v2-detail__roster-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 120; display: flex; align-items: flex-end; }
+.v2-detail__roster { width: 100%; max-height: 60vh; overflow-y: auto; background: var(--feige-bg, #fff); border-radius: 24rpx 24rpx 0 0; padding: 32rpx; box-sizing: border-box; }
+.v2-detail__roster-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; display: block; margin-bottom: 16rpx; }
+.v2-detail__roster-row { display: flex; align-items: center; gap: 16rpx; padding: 16rpx 0; font-size: calc(26rpx * var(--feige-font-scale, 1)); }
+.v2-detail__roster-no { color: var(--feige-text-tertiary, #999); width: 48rpx; }
+.v2-detail__roster-name { flex: 1; }
+.v2-detail__roster-time { color: var(--feige-text-tertiary, #999); font-size: calc(22rpx * var(--feige-font-scale, 1)); }
+.v2-detail__roster-error { color: var(--feige-danger); }
 .v2-detail__party-row { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; }
 .v2-detail__party-btn {
   margin-top: 8rpx; height: 72rpx; line-height: 72rpx;

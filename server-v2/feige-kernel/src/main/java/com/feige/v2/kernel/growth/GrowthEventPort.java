@@ -34,4 +34,21 @@ public interface GrowthEventPort {
      * @param refType   业务引用，形如 {@code content:<contentId>} / {@code errand:<orderId>}，便于溯源
      */
     void awardPoints(PublicId accountId, String reason, String refType);
+
+    /**
+     * 原事实是否发过正分（GR-02 对冲回收的前置判定，2026-11-06）：按 (账号, reason, refType)
+     * 精确查流水。default 返回 {@code false}——未装配成长能力的部署形态下，删除对冲自然缺席
+     * （与 awardPoints 的吞异常纪律同方向：附属能力缺席不改变主业务行为）。
+     */
+    default boolean hasAwardedPoints(PublicId accountId, String reason, String refType) {
+        return false;
+    }
+
+    /**
+     * 对冲回收（GR-02）：删除已发分内容时按原发分值发一笔负向流水（reason 追加 _OFFSET 后缀）。
+     * default 空实现——同上，附属能力缺席不改主业务。实现方必须在调 {@code awardPoints} 的
+     * 同一套吞异常纪律下工作。
+     */
+    default void revokeAwardedPoints(PublicId accountId, String reason, String refType) {
+    }
 }

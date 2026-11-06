@@ -196,6 +196,21 @@ public final class JooqGrowthRepository implements GrowthRepository {
         return total == null ? 0L : total;
     }
 
+    /** GR-02 对冲回收前置判定：按 (account, reason, refType) 精确等值数流水行。 */
+    @Override
+    public long countByRef(PublicId accountId, String reason, String refType) {
+        if (refType == null || refType.isBlank()) {
+            return 0L;
+        }
+        Long total = dsl.select(org.jooq.impl.DSL.count())
+                .from(USER_POINTS_LOG)
+                .where(LOG_ACCOUNT_ID.eq(UuidBytes.toBytes(accountId.uuid())))
+                .and(LOG_REASON.eq(reason))
+                .and(LOG_REF_TYPE.eq(refType))
+                .fetchOne(0, Long.class);
+        return total == null ? 0L : total;
+    }
+
     @Override
     public Optional<SignInRow> latestSignIn(PublicId accountId) {
         Record row = dsl.select(SIGN_DATE, SIGN_STREAK, SIGN_POINTS, SIGN_CREATED_AT)

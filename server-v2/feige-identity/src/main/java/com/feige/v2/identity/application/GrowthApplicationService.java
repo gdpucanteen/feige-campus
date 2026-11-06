@@ -37,6 +37,18 @@ public final class GrowthApplicationService {
     private static final int SIGN_IN_BASE_POINTS = 3;
     private static final int SIGN_IN_MAX_POINTS = 10;
 
+    /**
+     * UGC 类积分动作的每账号每校园自然日发放次数上限（GR-02 防刷，2026-11-06 定值）：
+     * 发帖 5、评论 10、点赞给出/被点赞各 20——正常用户远达不到，而「发一帖秒删」这类
+     * 循环刷分的单日净收益被钉在常量上限。跑腿完成/二手成交是低频高价值业务事实，不设封顶。
+     * 调参 = 改这里 + 对应单测锚点；走设置中心热键属后续增强（先以常量起步）。
+     */
+    private static final java.util.Map<PointReason, Integer> UGC_DAILY_CAPS = java.util.Map.of(
+            PointReason.POST, 5,
+            PointReason.COMMENT, 10,
+            PointReason.LIKE_GIVEN, 20,
+            PointReason.LIKE_RECEIVED, 20);
+
     private final GrowthRepository growth;
 
     /** 签到总开关（forum_setting reward.checkinEnabled）：缺省=允许（既有单测不注入行为不变）。 */
@@ -174,14 +186,56 @@ public final class GrowthApplicationService {
      * 业务点发放积分：发帖 / 评论 / 点赞 / 被点赞 / 跑腿完成 / 二手成交。
      *
      * <p>同一业务事实重复调用会重复加分——调用方必须保证在"事实首次成立"的那一次调用
-     * （例如订单完结事件只发一次），本服务不做业务幂等键。
+     * （例如订单完结事件只发一次），本服务不做业务幂等键
+     * （业务事件唯一键提案见类尾 GR-02 备注）。
+     *
+     * <p><b>UGC 类日封顶（GR-02）</b>：可刷的 UGC 动作（发帖/评论/点赞给出/被点赞）按
+     * {@link #UGC_DAILY_CAPS} 每账号每校园自然日封顶——达到上限后<b>静默不发</b>（事实照常成立，
+     * 只是不再发分；这是防刷产品语义而非失败，调用方无感知）。跑腿完成/二手成交是低频高价值
+     * 事实，不设封顶。
      */
     public void awardPoints(PublicId accountId, PointReason reason, String refType) {
         long delta = reason.delta();
         if (delta == 0) {
             return;
         }
+        Integer cap = UGC_DAILY_CAPS.get(reason);
+        if (cap != null && countActionsOn(accountId, List.of(reason), currentCampusDate()) >= cap) {
+            return;
+        }
         growth.applyPointsDelta(accountId, delta, reason.name(), refType);
+    }
+
+    /**
+     * 删除已发分内容时的对冲回收（GR-02）：按原发的分值发一笔负向流水
+     * （{@code <原reason>_OFFSET}，如 {@code POST_OFFSET}）。
+     *
+     * <p>双守卫都裁决在本方法内（调用方无需预检）：
+     * <ul>
+     *   <li>原事实行不存在（当时已触日封顶未得分）→ 不扣，防余额成负；</li>
+     *   <li>OFFSET 行已存在（重复回收）→ 幂等跳过。</li>
+     * </ul>
+     */
+    public void revokeAwardedPoints(PublicId accountId, PointReason originalReason, String refType) {
+        long delta = originalReason.delta();
+        if (delta == 0) {
+            return;
+        }
+        String offsetReason = originalReason.name() + "_OFFSET";
+        if (growth.countByRef(accountId, originalReason.name(), refType) == 0) {
+            return;
+        }
+        if (growth.countByRef(accountId, offsetReason, refType) > 0) {
+            return;
+        }
+        growth.applyPointsDelta(accountId, -delta, offsetReason, refType);
+    }
+
+    /**
+     * 原事实是否发过正分（GR-02 对冲回收的前置判定）：按 (账号, reason, refType) 精确查流水。
+     */
+    public boolean hasAwardedPoints(PublicId accountId, PointReason reason, String refType) {
+        return growth.countByRef(accountId, reason.name(), refType) > 0;
     }
 
     // ------------------------------------------------------------------ 管理端
@@ -237,6 +291,9 @@ public final class GrowthApplicationService {
     public enum PointReason {
         POST(5),
         COMMENT(2),
+        /** 删除已发分内容时的对冲回收（GR-02）：负向流水行，分值取原发 delta 的负值。 */
+        POST_OFFSET(0),
+        COMMENT_OFFSET(0),
         LIKE_GIVEN(1),
         LIKE_RECEIVED(1),
         ERRAND_COMPLETE(10),

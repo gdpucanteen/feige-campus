@@ -41,6 +41,7 @@ class FeatureSwitchCheckinTest {
             @Override public PointsLogPage listPointsLog(PublicId a, UUID c, int l) { return (PointsLogPage) fail(); }
             @Override public long countPointsLog(PublicId a, List<String> reasons, java.time.Instant f,
                                                  java.time.Instant t) { fail(); return 0L; }
+            @Override public long countByRef(PublicId a, String r, String ref) { return (long) fail(); }
             @Override public Optional<SignInRow> latestSignIn(PublicId a) { return (Optional<SignInRow>) fail(); }
             @Override public boolean insertSignIn(PublicId a, LocalDate d, int s, int p) { return (boolean) fail(); }
             @Override public List<SignInRow> recentSignIns(PublicId a, int l) { return (List<SignInRow>) fail(); }
@@ -72,6 +73,7 @@ class FeatureSwitchCheckinTest {
             }
             @Override public long countPointsLog(PublicId a, List<String> reasons, java.time.Instant f,
                                                  java.time.Instant t) { return 0L; }
+            @Override public long countByRef(PublicId a, String r, String ref) { return 0L; }
             @Override public Optional<SignInRow> latestSignIn(PublicId a) {
                 return Optional.of(new SignInRow(LocalDate.now().minusDays(1), 1, 1, LocalDateTime.now()));
             }

@@ -50,6 +50,12 @@ public interface GrowthRepository {
     long countPointsLog(PublicId accountId, java.util.List<String> reasons,
                         java.time.Instant fromInclusive, java.time.Instant toExclusive);
 
+    /**
+     * 数某账号在指定 (reason, refType) 上的流水行数（GR-02 对冲回收前置判定）：
+     * {@code refType} 是业务事实定位（如 {@code content:<uuid>}），精确等值匹配。
+     */
+    long countByRef(PublicId accountId, String reason, String refType);
+
     /** 最近一次签到行（含日期与连续天数）；从未签到返回 empty。 */
     Optional<SignInRow> latestSignIn(PublicId accountId);
 

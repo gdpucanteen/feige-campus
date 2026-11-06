@@ -666,6 +666,10 @@ class RewardRedemptionTest {
         }
 
         @Override
+        public long countByRef(PublicId accountId, String reason, String refType) {
+            return 0L;
+        }
+
         public Optional<SignInRow> latestSignIn(PublicId accountId) {
             return Optional.empty();
         }
