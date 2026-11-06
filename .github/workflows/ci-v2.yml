@@ -131,7 +131,12 @@ jobs:
       # §113 起同一把尺子加了三条前端判据（S5 apps/** 的 import/require/@import、S6 别名按各自
       # 工程目录现读且不许跨工程合表、S7 前端空转闸）：接入当轮读数 Java 16 处 + 前端 5 处，
       # 两侧都已在台账 §113 按名字归到 V-20 / V-21 两条泳道，仍然不是误报。
-      - name: 提交树 import 自足性（链上引用的每个本地类型都必须在同一棵树上，Java 与前端两面）
+      # §115 又加了一档成员判据（S8）：`import static C.m` 与就地 `C.m(...)` 的宿主在链上就算通过，
+      # 旧档看不见 m 那一段——实测链上 `PlatformValues.conflictKey/conflictsOn` 两枚方法就是这么漏的
+      # （引用侧 3 只文件已入链、定义还躺在工作树）。接入当轮读数 Java 类型 0／前端 0／成员 2，
+      # 那 2 处在台账 §115 点名归到 #45/#54 那一族。成员判据只认"名字在宿主字节里压根不出现"，
+      # 且枚举的 values/valueOf 等编译器合成成员一律豁免——不豁免时 HEAD 当场冒出 15 发假红。
+      - name: 提交树 import 自足性（链上引用的每个本地类型与静态成员都必须在同一棵树上）
         run: node scripts/v2/check-committed-tree-imports.mjs
       - name: 提交树自足性门禁自身的判别力自证
         run: node scripts/v2/check-committed-tree-imports.mjs --selftest
