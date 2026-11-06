@@ -76,19 +76,21 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - **CP-04 money 替身已补（`64040adf`）**：`PaymentCallbackWiringTest.CountingMetrics` 实现
   `mediaMachineReview`；干净树 `mvn -pl feige-money -am -DskipTests test-compile` **BUILD SUCCESS**，
   该用例 **6/6** 绿。
-- **链上编译缺口已修复（2026-11-06，`62dd76274` + `0ff291b56`）**：在 `88583890` 补入
-  `PartyNotificationPort`/`BoardAccessPort` 之后，继续把“已提交引用侧、定义仍在工作树”的切片补链：
-  组局关闭（`PartyRepository.close/closedAt/CLOSED`、`ContentPartyState.closedAt/closed()`、
-  `Content.persistedTitleForStorage()` + Jooq/InMemory 实现）、楼中楼回复（`Comment.reply(全参)`/
-  `replyToAccountId` + `SocialConfiguration`）、耐久任务指标（`JooqDurableJobRepository#setMetrics`）、
-  审批提醒（`ApprovalApplicationService` 追加 `ApprovalReminderPort`）；另 12 个夹具/IT 适配
-  V-20 两端口、评论阻断器与审批提醒端口（identity 四个真库 IT 是 V-20 落链时漏改）。
-  - 干净 HEAD `mvn -pl feige-bootstrap -am -DskipTests test-compile` → **BUILD SUCCESS**（首次恢复）。
-  - `check-committed-tree-imports --ref HEAD`：**缺失 0（Java 0／前端 0），exit 0**。
-  - 干净树单测：kernel **36**、contracts **11**、content **185**、social **174**、platform **410**，全绿。
-  - `check-contract-sync` 仍有 26 项红，全部来自并行 errand 配置 WIP（`V2AdminErrandConfigController`
-    工作树未提交），不含 consents；`ContentStatsQuery`/`ContentViewPort` 等并行 WIP 未入链，但不在
-    已提交代码的引用面内，不影响干净编译。
+- **链上编译已恢复（2026-11-06，`88583890` + `62dd76274` + `0ff291b56` + `9a4ea7609`）**：
+  补入被已提交代码引用、但定义/夹具仍在工作树的切片：V-20 两端口；组局关闭；楼中楼回复；
+  耐久任务指标；审批提醒；以及 4 个落链漏改的测试支撑（结算扩列夹具、DuplicateKeyFault、
+  耐久任务 FAILED 复活、V-20 注册 consents）。
+  - 干净 HEAD `mvn -pl feige-bootstrap -am -DskipTests test-compile` → **BUILD SUCCESS**。
+  - 干净 HEAD 全量单测 **3950 / 0 failures / 0 errors / 0 skipped**（11 模块：bootstrap 272、
+    commerce 382、content 185、contracts 11、identity 238、infrastructure 1032、kernel 36、
+    money 134、platform 410、social 174、web 1076）。
+  - `check-committed-tree-imports --ref HEAD`（含 S8 成员面、S9 简单名面）：**缺失 0，exit 0**。
+  - 干净 HEAD `check-contract-sync`：**0 项差异**（`4c7f0f0f` 把 V140 邀请排行榜按“后端先交付、
+    mini 榜单页未接入”登记进 CONTRACT_ONLY；页面接入后须删除登记）。
+  - 共享工作树当前会因未提交的 `growth.ts` 榜单封装报 **STALE_ALLOWLIST**——这正是正向消费出现后
+    强制清理登记的判据，不是链上红；该封装带页面落链时一并删除登记。
+- **Docker 未启动**：本轮未跑 Testcontainers 真库 IT（identity 四个 IT 等已适配但未执行）；
+  E3 外部证据仍全部未跑。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。

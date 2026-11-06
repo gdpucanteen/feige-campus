@@ -29,10 +29,12 @@
 
 ## 未验证 / 残余
 
-- **链上编译缺口已修复（`62dd76274` + `0ff291b56`）**：`88583890` 补入两个端口后，继续补入
-  组局关闭、楼中楼回复、耐久任务指标、审批提醒的定义与 12 个夹具/IT 适配。
-  干净 HEAD 全 reactor `test-compile` **BUILD SUCCESS**；自足性闸缺失 0；干净树单测
-  kernel 36 / contracts 11 / content 185 / social 174 / platform 410 全绿。
-  `check-contract-sync` 仍有 26 项红，全部来自并行 errand 配置 WIP（工作树未提交），不含 consents。
+- **链上编译已恢复（`62dd76274` + `0ff291b56` + `9a4ea7609`）**：`88583890` 补入两个端口后，
+  继续补入组局关闭、楼中楼回复、耐久任务指标、审批提醒的定义/夹具与 4 个落链漏改的测试支撑。
+  干净 HEAD 全 reactor `test-compile` **BUILD SUCCESS**；全量单测 **3950/0/0/0**（11 模块）；
+  自足性闸（含 S8/S9）缺失 0；干净 HEAD `check-contract-sync` **0 项差异**
+  （V140 邀请排行榜按“后端先交付、mini 榜单页未接入”登记，页面接入后删除）。
+  共享工作树会因未提交的 `growth.ts` 封装报 STALE_ALLOWLIST，属预期正向消费提示。
+- **Docker 未启动**：Testcontainers 真库 IT 本轮未执行；E3 外部证据仍全部未跑。
 - 真机/微信开发者工具未跑：微信注册同意 UI 与设置页再同意为真机人工项。
 - 后端 consent 真库 IT 未新增：V-20 的注册/再同意仍以单测与契约检查为证。
