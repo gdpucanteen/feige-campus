@@ -76,11 +76,17 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - **CP-04 money 替身已补（`64040adf`）**：`PaymentCallbackWiringTest.CountingMetrics` 实现
   `mediaMachineReview`；干净树 `mvn -pl feige-money -am -DskipTests test-compile` **BUILD SUCCESS**，
   该用例 **6/6** 绿。
-- **新链缺口（并行 GR-02，`ac9114f8`；`0d13fef6` 部分补链）**：`ContentApplicationService` 已入链却引用
-  未跟踪的 `PartyNotificationPort` / `BoardAccessPort`；`0d13fef6` 已补 `PlatformValues.conflictKey/conflictsOn`
-  成员，当前 `check-committed-tree-imports --ref HEAD` 只剩 **缺失 2（Java 类型 2／成员 0）**。
-  干净 HEAD 全 reactor `test-compile` 仍在 `feige-content` 失败（找不到上述两类型），
-  需 GR-02 泳道把这两个端口定义入链后才能全绿。
+- **GR-02 定义侧补链（`88583890`）与剩余成员缺口**：`PartyNotificationPort` / `BoardAccessPort` 已入链，
+  `check-committed-tree-imports --ref HEAD` **缺失 0（exit 0）**；`0d13fef6` 已补 `PlatformValues` 两成员。
+  但干净 HEAD 全 reactor `test-compile` 仍红，且缺口越过 import 闸的可判面：
+  - `feige-content`：`ContentApplicationService` 需要 `PartyRepository.close/closedAt/CLOSED`、
+    `Content.persistedTitleForStorage()`、`ContentPartyState.closedAt/closed()`——定义在并行会话未提交的
+    `PartyRepository`(+23)、`Content`(+5)、`ContentPartyState`(+13) 及配套 `JooqPartyRepository`(+30)、
+    `InMemoryPartyRepository`(+59，测试) 中，属组局关闭特性。
+  - `feige-social`：已提交的 `CommentApplicationService`（`ac9114f8`）调用未提交的
+    `Comment.reply(全参)`/`replyToAccountId` 与 `SocialConfiguration` 新构造，属楼中楼回复特性
+    （`Comment` +50 行等）。
+  这 7+ 个文件是行为特性而非纯定义，未擅自代落；需对应泳道提交后才能全 reactor 编译绿。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。
