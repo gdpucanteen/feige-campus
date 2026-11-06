@@ -1051,6 +1051,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/contents/{id}/party/close": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 关闭组局报名（组局生命周期 P0-4/8）
+         * @description 仅组织者（作者本人）可关闭自己组局的报名通道；同校管理员亦可代为关闭。关闭是报名侧的
+         *     终态事实（幂等空操作）：关闭后 partyJoin 恒 409，partyQuit 与名册读取不受影响，
+         *     帖子本身与已入局成员不变。
+         */
+        post: operations["partyClose"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/contents/{id}/party/members": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 组局报名名册（组局生命周期 P0-8）
+         * @description 仅组织者与同校管理员可读：按加入时间升序返回有效报名成员（account ID + 加入时刻）。
+         *     名册是组局内部事实，普通成员/游客不可枚举（防骚扰拉群）。
+         */
+        get: operations["partyMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/reports/mine": {
         parameters: {
             query?: never;
@@ -3841,6 +3896,33 @@ export interface paths {
          * @description 交易完成后互评（买家/卖家各一次，唯一键兜底；重复提交 409）。
          */
         post: operations["rateSecondhandOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/secondhand/comments/{id}/delete": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 删除商品留言（P0-5 治理闭环）
+         * @description 同校管理员删除违规商品留言：软删（读者侧即刻不可见），重复删除幂等 204；
+         *     理由必填（审计口径，与商品审核 adminDelist 同规则）。
+         */
+        post: operations["adminDeleteListingComment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7099,6 +7181,11 @@ export interface paths {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 管理端强操作二次因子（2026-11-06 契约化）：订单强操作走此头；用户禁言/内容审核等
+                 *     走请求体 otpCode 字段——同一二次因子两条传输通道并存，按端点以本参数或 body 字段为准。
+                 */
+                "X-MFA-Code"?: components["parameters"]["MfaCode"];
             };
             path?: never;
             cookie?: never;
@@ -10151,7 +10238,7 @@ export interface components {
          */
         ErrandCompletionMethod: "RIDER_RECEIPT_CODE" | "SYSTEM_AUTO_CONFIRM" | "ADMIN_MANUAL";
         /** @enum {string} */
-        NotificationCategory: "COMMENT" | "REPLY" | "REACTION" | "FOLLOW" | "DM" | "SYSTEM" | "TRADE" | "VERIFICATION" | "REMINDER";
+        NotificationCategory: "COMMENT" | "REPLY" | "REACTION" | "FOLLOW" | "DM" | "SYSTEM" | "TRADE" | "VERIFICATION" | "REMINDER" | "PARTY";
         /** @description 按类目的未读数（P2-10）。counts 恒含九个类目键，无未读为 0。 */
         NotificationUnreadCounts: {
             /** @description category → 未读数（键取自 NotificationCategory） */
@@ -10629,6 +10716,11 @@ export interface components {
             masked?: boolean;
             disabled?: boolean;
         };
+        /**
+         * @description 详情五格计数。viewCount 是 PV（每秒幂等粒度）；viewerCount/newViewerCount 是
+         *     浏览用户维度（V148，2026-11-06）：UV 一人一行去重、新用户按 UTC 当日窗口；
+         *     缺席 = 旧读出口，客户端必须容忍缺席并按"未知"降级，不得按必填写死取值。
+         */
         ContentStats: {
             /** Format: int64 */
             viewCount?: number;
@@ -10640,6 +10732,16 @@ export interface components {
             repostCount?: number;
             /** Format: int64 */
             favoriteCount?: number;
+            /**
+             * Format: int64
+             * @description 独立浏览用户数（UV，一人反复看算一个）；缺席 = 旧读出口
+             */
+            viewerCount?: number;
+            /**
+             * Format: int64
+             * @description UTC 当日首次浏览该内容的用户数；缺席 = 旧读出口
+             */
+            newViewerCount?: number;
         };
         Content: {
             id: components["schemas"]["UuidV7"];
@@ -10724,6 +10826,11 @@ export interface components {
             location: string;
             capacity: number;
             signedUpCount: number;
+            /**
+             * @description 组局关闭时刻（P0-4/8，2026-11-06）；缺席 = 报名开放。关闭后 partyJoin 恒 409，
+             *     退出与名册不受影响。事实由组织者 partyClose 固化。
+             */
+            closedAt?: components["schemas"]["DateTimeRfc3339"];
             /** @description 当前读者是否已报名（未登录恒缺席） */
             viewerJoined?: boolean;
             /** @description 是否已满员；仅详情/写回执出口出现 */
@@ -10746,6 +10853,18 @@ export interface components {
         PartyActionReceipt: {
             /** @description 动作后的当前有效报名数 */
             signedUpCount: number;
+        };
+        PartyMembersView: {
+            /** @description 有效报名成员（按加入时间升序，上限 = 容量 500） */
+            items: components["schemas"]["PartyMember"][];
+        };
+        PartyMember: {
+            /**
+             * Format: uuid
+             * @description 报名人账号 ID（跳用户主页/私信）
+             */
+            accountId: string;
+            joinedAt: components["schemas"]["DateTimeRfc3339"];
         };
         /**
          * @description 作者中心真实内容状态（feige-content ContentStatus）。不能复用公开读路径的 ContentState——那套词汇把 UNDER_REVIEW 折成 PENDING_REVIEW、HIDDEN 折成 FOLDED，作者无法区分草稿与审核中、下架与折叠。
@@ -11014,7 +11133,6 @@ export interface components {
             contentId: components["schemas"]["UuidV7"];
             parentId?: components["schemas"]["UuidV7"];
             rootCommentId?: components["schemas"]["UuidV7"];
-            replyToAuthor?: components["schemas"]["AuthorSnapshotPublic"];
             author?: components["schemas"]["AuthorSnapshotPublic"];
             body: string;
             mediaIds?: components["schemas"]["UuidV7"][];
@@ -11909,6 +12027,16 @@ export interface components {
              * @description 想要人数（公开计数）；列表与详情均携带
              */
             wantCount?: number;
+            /**
+             * Format: int64
+             * @description 独立浏览用户数（UV，一人反复看算一个）；仅详情出口出现，缺席 = 旧出口
+             */
+            viewerCount?: number;
+            /**
+             * Format: int64
+             * @description UTC 当日首次浏览该商品的用户数；仅详情出口出现
+             */
+            newViewerCount?: number;
             createdAt: components["schemas"]["DateTimeRfc3339"];
             updatedAt?: components["schemas"]["DateTimeRfc3339"];
         };
@@ -12636,6 +12764,7 @@ export interface components {
         /**
          * @description 悬赏建议价（V100）：静态系数公式 V1 的结果，仅供发布页引导；suggestedFeeMinor 已夹在
          *     本校费用区间 [minFeeMinor, maxFeeMinor] 内。金额一律整数分，币种恒 CNY。
+         *     V147 起同时下发本校价值声明上限，发布页据此提示与本地校验（服务端下单时同口径强制）。
          */
         ErrandQuoteView: {
             /** @description 建议跑腿费（分） */
@@ -12652,6 +12781,8 @@ export interface components {
             etaMinutes: number;
             /** @enum {string} */
             currency: "CNY";
+            /** @description 本校物品价值声明上限（分，V147）；0 = 本校不收价值声明 */
+            itemValueCeilingMinor: number;
         };
         /**
          * @description 跑腿订单评价提交（P0-1）：星级 1-5 必填；标签取服务端封闭词表（按评价人视角分组，
@@ -12780,7 +12911,7 @@ export interface components {
             itemDescription?: string;
             /**
              * Format: int64
-             * @description 价值声明（分，CNY，选填）；仅作丢损参考，平台不提供保价，超过 ¥5000 的物品请勿委托
+             * @description 价值声明（分，CNY，选填）；仅作丢损参考，平台不提供保价；不得超过本校上限（GET /errand/quote 的 itemValueCeilingMinor，缺省 ¥5000，V147 起按校配置），越界 400 VALIDATION_FAILED
              */
             itemValueMinor?: number;
             /**
@@ -13776,6 +13907,16 @@ export interface components {
             auditLogId: components["schemas"]["UuidV7"];
             revealedAt: components["schemas"]["DateTimeRfc3339"];
         };
+        /** @description 管理端组局读态（P0-6）：与 C 端 ContentPartyState 同事实，无 viewer 维度。 */
+        AdminPartyFactsView: {
+            partyAt: components["schemas"]["DateTimeRfc3339"];
+            signupDeadlineAt?: components["schemas"]["DateTimeRfc3339"];
+            location: string;
+            capacity: number;
+            signedUpCount: number;
+            /** @description 组局关闭时刻；缺席 = 报名开放 */
+            closedAt?: components["schemas"]["DateTimeRfc3339"];
+        };
         /** @description 面向授权管理员的审核详情。 */
         AdminContentDetail: {
             id: components["schemas"]["UuidV7"];
@@ -13802,6 +13943,8 @@ export interface components {
             publishedAt?: components["schemas"]["DateTimeRfc3339"];
             pinned: boolean;
             collapsed: boolean;
+            /** @description 组局帖的审核事实（P0-6，2026-11-06）；非组局帖缺席 */
+            party?: components["schemas"]["AdminPartyFactsView"];
         };
         /** @description Moderation preview of a reported comment; body decrypted for the adjudicator (论坛 B1.5 盲裁收口). */
         AdminCommentDetail: {
@@ -15230,11 +15373,14 @@ export interface components {
             withdrawals: components["schemas"]["AdminWithdrawalRecord"][];
         };
         /**
-         * @description 跑腿履约配置开关全集（V4 第三批十二格 + V98 费用区间两格），整存整取：不支持局部更新，
-         *     草稿/版本一律携带完整 payload。
+         * @description 跑腿履约配置开关全集（V4 第三批十二格 + V98 费用区间两格 + V147 运营参数十四格），整存整取：
+         *     不支持局部更新，草稿/版本一律携带完整 payload。
          *     证据组语义：REQUIRED=按 min/max 强制张数；OPTIONAL=允许自愿提交；DISABLED=关闭该阶段证据。
          *     费用区间语义：V98 起跑腿费起送价/上限按校配置（发布行整存整取），下单时服务端按当前
          *     发布行闸门校验；取值域 1~10000000 分且 min<=max，违规 422（ERRAND_FEE_POLICY_VIOLATED）。
+         *     运营参数语义（V147）：接单/取货/送达时限与抽成/违约比例**下单冻结**进订单快照，改配置只影响新订单；
+         *     配额/距离/收货码锁定与冷却/定位阈值/催单次数/价值声明上限**动作时读取**，发布即生效。
+         *     缺省值等于 V147 之前的硬编码口径（2h/2h/4h、3%、1%、20 单、5km、30min、120s、3min、150m、不限、¥5000）。
          */
         ErrandFulfillmentConfigPayload: {
             /**
@@ -15283,6 +15429,34 @@ export interface components {
             quotePerKmFeeMinor: number;
             /** @description 催单冷却窗（分钟）；0 = 禁用催单 */
             urgeCooldownMinutes: number;
+            /** @description 付款后等待接单时长（分钟，下单冻结）；超时无人接单自动取消并全额退款 */
+            acceptWindowMinutes: number;
+            /** @description 接单后取货时限（分钟，下单冻结）；超时判骑手违约回退 */
+            pickupWindowMinutes: number;
+            /** @description 取货后送达时限（分钟，下单冻结）；超时开 CRITICAL 救援任务 */
+            deliveryWindowMinutes: number;
+            /** @description 平台从跑腿费抽成（万分点，下单冻结；骑手净收益向下取整到分） */
+            platformCommissionBps: number;
+            /** @description 骑手违约扣款比例（万分点，下单冻结；向上取整到分） */
+            riderDefaultBps: number;
+            /** @description 是否对违约骑手扣款；false 时快照比例记 0，违约照常回退退款 */
+            riderDefaultEnabled: boolean;
+            /** @description 骑手当日接单配额（接单时读取） */
+            riderDailyQuota: number;
+            /** @description 骑手可接配送距离上限（米，接单时读取） */
+            riderMaxDistanceMeters: number;
+            /** @description 收货码错误达上限后的锁定时长（分钟） */
+            receiptCodeLockMinutes: number;
+            /** @description 收货码重生成冷却（秒） */
+            receiptRegenerateCooldownSeconds: number;
+            /** @description 多久没有新定位标记骑手失联（分钟） */
+            locationStaleMinutes: number;
+            /** @description 相邻定位点超过该距离标记跳点（米） */
+            locationJumpMeters: number;
+            /** @description 每单催单次数上限；0 = 不限（禁用催单用 urgeCooldownMinutes=0） */
+            urgeMaxPerOrder: number;
+            /** @description 物品价值声明本校上限（分，下单时校验）；0 = 本校不收价值声明 */
+            itemValueCeilingMinor: number;
         };
         /**
          * @description 履约配置版本视图（V4 第三批）。version 对 PUBLISHED/SUPERSEDED 行是发布版本号（从 1 递增），
@@ -15327,9 +15501,9 @@ export interface components {
             history: components["schemas"]["ErrandFulfillmentConfigView"][];
         };
         /**
-         * @description 新建履约配置草稿请求（V4 第三批；V98 加费用区间两格）：payload 的全部开关字段与 changeReason
-         *     同层平铺、不嵌套包装。
-         *     十四个开关字段的取值域与依赖规则与 ErrandFulfillmentConfigPayload 逐字一致——两处必须同步改。
+         * @description 新建履约配置草稿请求（V4 第三批；V98 加费用区间两格；V147 加运营参数十四格）：payload 的全部开关字段
+         *     与 changeReason 同层平铺、不嵌套包装。
+         *     开关字段的取值域与依赖规则与 ErrandFulfillmentConfigPayload 逐字一致——两处必须同步改。
          */
         ErrandConfigDraftRequest: {
             /**
@@ -15374,6 +15548,34 @@ export interface components {
             quotePerKmFeeMinor: number;
             /** @description 催单冷却窗（分钟）；0 = 禁用催单 */
             urgeCooldownMinutes: number;
+            /** @description 付款后等待接单时长（分钟，下单冻结） */
+            acceptWindowMinutes: number;
+            /** @description 接单后取货时限（分钟，下单冻结） */
+            pickupWindowMinutes: number;
+            /** @description 取货后送达时限（分钟，下单冻结） */
+            deliveryWindowMinutes: number;
+            /** @description 平台从跑腿费抽成（万分点，下单冻结） */
+            platformCommissionBps: number;
+            /** @description 骑手违约扣款比例（万分点，下单冻结） */
+            riderDefaultBps: number;
+            /** @description 是否对违约骑手扣款；false 时快照比例记 0 */
+            riderDefaultEnabled: boolean;
+            /** @description 骑手当日接单配额 */
+            riderDailyQuota: number;
+            /** @description 骑手可接配送距离上限（米） */
+            riderMaxDistanceMeters: number;
+            /** @description 收货码锁定时长（分钟） */
+            receiptCodeLockMinutes: number;
+            /** @description 收货码重生成冷却（秒） */
+            receiptRegenerateCooldownSeconds: number;
+            /** @description 定位失联阈值（分钟） */
+            locationStaleMinutes: number;
+            /** @description 定位跳点阈值（米） */
+            locationJumpMeters: number;
+            /** @description 每单催单次数上限；0 = 不限 */
+            urgeMaxPerOrder: number;
+            /** @description 物品价值声明本校上限（分）；0 = 本校不收价值声明 */
+            itemValueCeilingMinor: number;
             /** @description 变更理由（审计必填） */
             changeReason: string;
         };
@@ -17021,6 +17223,11 @@ export interface components {
         IdempotencyKey: string;
         /** @description 仅供应商回调路由使用：正常由适配器从供应商通知 ID 派生，压测/演练时可显式提供。 */
         IdempotencyKeyOptional: string;
+        /**
+         * @description 管理端强操作二次因子（2026-11-06 契约化）：订单强操作走此头；用户禁言/内容审核等
+         *     走请求体 otpCode 字段——同一二次因子两条传输通道并存，按端点以本参数或 body 字段为准。
+         */
+        MfaCode: string;
         /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
         Cursor: string;
         /** @description 单页条数 */
@@ -18964,6 +19171,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PartyActionReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    partyClose: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 关闭后的组局报名数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartyActionReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    partyMembers: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 名册（按加入时间升序） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartyMembersView"];
                 };
             };
             400: components["responses"]["ValidationError"];
@@ -22403,7 +22681,20 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description BUYER=全额退款给买家；SELLER=放款给卖家；PLATFORM=驳回申请
+                     * @enum {string}
+                     */
+                    judgement: "BUYER" | "SELLER" | "PLATFORM";
+                    reason: string;
+                    /** @description 审批引用（可选，落审计） */
+                    approvalRef?: string;
+                };
+            };
+        };
         responses: {
             /** @description 裁决结果 */
             200: {
@@ -22415,7 +22706,18 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description 重复裁决被状态机拒绝 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listUserListings: {
@@ -24002,6 +24304,51 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    adminDeleteListingComment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 删除成功（含已删幂等重放） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getSecondhandGlobalSettings: {
@@ -29164,6 +29511,11 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 管理端强操作二次因子（2026-11-06 契约化）：订单强操作走此头；用户禁言/内容审核等
+                 *     走请求体 otpCode 字段——同一二次因子两条传输通道并存，按端点以本参数或 body 字段为准。
+                 */
+                "X-MFA-Code"?: components["parameters"]["MfaCode"];
             };
             path?: never;
             cookie?: never;
@@ -29189,6 +29541,11 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 管理端强操作二次因子（2026-11-06 契约化）：订单强操作走此头；用户禁言/内容审核等
+                 *     走请求体 otpCode 字段——同一二次因子两条传输通道并存，按端点以本参数或 body 字段为准。
+                 */
+                "X-MFA-Code"?: components["parameters"]["MfaCode"];
                 /**
                  * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
                  *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：

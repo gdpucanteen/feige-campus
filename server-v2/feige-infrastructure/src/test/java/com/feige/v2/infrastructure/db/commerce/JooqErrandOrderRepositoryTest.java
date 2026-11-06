@@ -44,7 +44,10 @@ import static org.jooq.impl.DSL.name;
  */
 class JooqErrandOrderRepositoryTest {
 
-    /** 与仓储投影一致的显式列清单（V74：36 基础列 + 25 履约列 + 8 完成事实列 = 69；物品三列随 V74 落库）。 */
+    /**
+     * 与仓储投影一致的显式列清单（V74：36 基础列 + 25 履约列 + 8 完成事实列 = 69；物品三列随 V74 落库；
+     * V147 快照五列在仓储投影与本清单里都追加在尾部——模拟结果集按位次对齐，追加不挪动既有夹具下标）。
+     */
     private static final Field<?>[] ROW = {
             field(name("id"), byte[].class),
             field(name("tenant_id"), Long.class),
@@ -114,7 +117,12 @@ class JooqErrandOrderRepositoryTest {
             field(name("fact_order_version"), Long.class),
             field(name("fact_evidence_summary"), String.class),
             field(name("fact_job_id"), String.class),
-            field(name("fact_backfilled"), Boolean.class)};
+            field(name("fact_backfilled"), Boolean.class),
+            field(name("accept_window_minutes"), Integer.class),
+            field(name("pickup_window_minutes"), Integer.class),
+            field(name("delivery_window_minutes"), Integer.class),
+            field(name("platform_commission_bps"), Integer.class),
+            field(name("rider_default_bps"), Integer.class)};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -143,7 +151,7 @@ class JooqErrandOrderRepositoryTest {
                 .contains("`deliver_to_point`").contains("`rider_debit_minor`")
                 .contains("`policy_version`").contains("`auto_complete_hours`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(59);
+        assertThat(bindings).hasSize(64);
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat(bindings[2]).isEqualTo("ER-1001-20260919-00000001");
         assertThat(bindings[5]).isEqualTo(UuidBytes.toBytes(CAMPUS.uuid()));
@@ -168,6 +176,8 @@ class JooqErrandOrderRepositoryTest {
         assertThat(bindings[52]).isEqualTo("LOW");
         assertThat(bindings[53]).as("非取消态不带关闭原因").isNull();
         assertThat(bindings[54]).isEqualTo("NONE");
+        // V147 快照五列追加在尾部：接单/取货/送达窗口 + 抽成 + 违约比例随开单冻结
+        assertThat(Arrays.copyOfRange(bindings, 59, 64)).containsExactly(120, 120, 240, 300, 100);
     }
 
     @Test
@@ -341,20 +351,37 @@ class JooqErrandOrderRepositoryTest {
     }
 
     @Test
-    @DisplayName("无人接单扫描：PAID + rider_id IS NULL + paid_at <= ?，游标落 id > ?，limit+1 判 hasMore")
-    void paidUnacceptedScanBindsPredicateAndCursor() {
+    @DisplayName("无人接单扫描（V147）：PAID + rider_id IS NULL + paid_at <= now - 本单快照接单窗口（按行算），"
+            + "游标落 id > ?，limit+1 判 hasMore")
+    void acceptanceOverdueScanBindsPredicateAndCursor() {
         PublicId second = PublicId.random();
         db.enqueueRows(ROW, paidUnacceptedRow(PublicId.random()), paidUnacceptedRow(second),
                 paidUnacceptedRow(PublicId.random()));
 
-        CursorPage<ErrandOrder> page = repository.findPaidUnacceptedBefore(T0, null, 2);
+        CursorPage<ErrandOrder> page = repository.findAcceptanceOverdue(T0, null, 2);
 
         assertThat(db.wherePart()).contains("`order_state` = ?").contains("`rider_id` is null")
-                .contains("`paid_at` <= ?");
+                .contains("`paid_at` <= date_sub(?, interval").contains("`accept_window_minutes` minute)");
         assertThat(db.lastSql()).doesNotContainIgnoringCase("offset");
         assertThat(page.items()).hasSize(2);
+        assertThat(page.items().get(0).policy().acceptWindowMinutes())
+                .as("快照窗口从行上读回，不取任何全局常量").isEqualTo(V4_POLICY.acceptWindowMinutes());
         assertThat(page.hasMore()).isTrue();
         assertThat(page.nextCursor()).isEqualTo(second.value());
+    }
+
+    @Test
+    @DisplayName("取货/送达超时扫描（V147）：截止按本单快照窗口逐行计算，不再接受统一截止时刻")
+    void pickupAndDeliveryOverdueScansUsePerRowWindows() {
+        repository.findPickupOverdue(T0, null, 5);
+        assertThat(db.wherePart()).contains("`order_state` = ?").contains("`rider_id` is not null")
+                .contains("`accepted_at` <= date_sub(?, interval").contains("`pickup_window_minutes` minute)");
+        assertThat(Arrays.asList(db.lastBindings())).contains("ACCEPTED");
+
+        repository.findDeliveryOverdue(T0, null, 5);
+        assertThat(db.wherePart()).contains("`order_state` = ?").contains("`rider_id` is not null")
+                .contains("`picked_up_at` <= date_sub(?, interval").contains("`delivery_window_minutes` minute)");
+        assertThat(Arrays.asList(db.lastBindings())).contains("PICKED_UP");
     }
 
     @Test
@@ -545,5 +572,19 @@ class JooqErrandOrderRepositoryTest {
         for (int index = 61; index < ROW.length; index++) {
             row[index] = null;
         }
+        row[columnIndex("accept_window_minutes")] = V4_POLICY.acceptWindowMinutes();
+        row[columnIndex("pickup_window_minutes")] = V4_POLICY.pickupWindowMinutes();
+        row[columnIndex("delivery_window_minutes")] = V4_POLICY.deliveryWindowMinutes();
+        row[columnIndex("platform_commission_bps")] = V4_POLICY.platformCommissionBps();
+        row[columnIndex("rider_default_bps")] = V4_POLICY.riderDefaultBps();
+    }
+
+    private static int columnIndex(String column) {
+        for (int index = 0; index < ROW.length; index++) {
+            if (ROW[index].getName().equals(column)) {
+                return index;
+            }
+        }
+        throw new IllegalArgumentException("夹具列清单里没有 " + column);
     }
 }

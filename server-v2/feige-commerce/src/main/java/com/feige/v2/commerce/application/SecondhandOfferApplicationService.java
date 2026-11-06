@@ -5,10 +5,14 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOffer;
+import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOfferRepository;
+import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -22,23 +26,39 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  *
  * <p>有效期采用惰性收敛：每次读写前把本租户到期的 PENDING/ACCEPTED 批量置 EXPIRED，
  * 不让过期报价出现在列表里；接受后的有效期重设为接受时刻 + 2h。
+ *
+ * <p>准入三闸（审查 P0-2，2026-11-06）：商品必须在售（{@code ON_SALE}）、买家必须已通过
+ * 学生认证、写动作必须消费 {@code Idempotency-Key}（占键/业务/complete 同事务，
+ * 重放口径与 {@code placeOrderInTx} 一致——同键同体重放返回首次事实，同键不同体
+ * {@code IDEMPOTENT_KEY_REUSED}）。
  */
 public class SecondhandOfferApplicationService {
 
     private static final int MAX_PAGE_SIZE = 100;
 
+    private static final String ACTION_CREATE = "secondhand.offer.create";
+    private static final String ACTION_ACCEPT = "secondhand.offer.accept";
+    private static final String ACTION_REJECT = "secondhand.offer.reject";
+    private static final String ACTION_CANCEL = "secondhand.offer.cancel";
+
     private final SecondhandOfferRepository offers;
     private final SecondhandListingRepository listings;
     private final SecondhandListingApplicationService listingService;
+    private final StudentVerificationSnapshotPort verifications;
+    private final IdempotentCommandRepository idempotency;
     private final UnitOfWork unitOfWork;
     private final TimeProvider time;
 
     public SecondhandOfferApplicationService(SecondhandOfferRepository offers, SecondhandListingRepository listings,
                                              SecondhandListingApplicationService listingService,
+                                             StudentVerificationSnapshotPort verifications,
+                                             IdempotentCommandRepository idempotency,
                                              UnitOfWork unitOfWork, TimeProvider time) {
         this.offers = Objects.requireNonNull(offers, "offers");
         this.listings = Objects.requireNonNull(listings, "listings");
         this.listingService = Objects.requireNonNull(listingService, "listingService");
+        this.verifications = Objects.requireNonNull(verifications, "verifications");
+        this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
     }
@@ -50,19 +70,36 @@ public class SecondhandOfferApplicationService {
     }
 
     /**
-     * 买家还价：商品必须在售且不是自己的；金额必须低于商品价；一人一商品只能有一张有效报价。
+     * 买家还价：商品必须在售且不是自己的；金额必须低于商品价；买家必须已认证；
+     * 一人一商品只能有一张有效报价；同键同体重放返回首次报价。
      */
     public OfferView makeOffer(ActiveTenant buyer, PublicId listingId, long amountMinor, String currency,
-                               String message) {
+                               String message, IdempotencyKey key) {
         Objects.requireNonNull(buyer, "buyer");
         Objects.requireNonNull(listingId, "listingId");
+        Objects.requireNonNull(key, "key");
         Instant now = time.now();
+        String scopedKey = key.scopedTo(buyer.actorId(), ACTION_CREATE);
+        String fingerprint = RequestFingerprint.of(listingId, amountMinor, currency, message);
         return unitOfWork.inTransaction(() -> {
+            Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
+            if (existing.isPresent()) {
+                Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
+                        "同一幂等键的还价仍在执行中，请以同一键重试");
+                RequestFingerprint.requireSame(existing.get(), fingerprint);
+                return view(requireOffer(buyer.tenantId(), existing.get().resultId()));
+            }
             offers.expireStale(buyer.tenantId(), now);
             SecondhandListing listing = listingService.detail(buyer, listingId);
+            // 闸一（P0-2）：还价是对"可买的现在"的出价；LOCKED/SOLD 上积累的报价没有交易意义，
+            // 与 want 用例同一口径（"只有 ON_SALE 可以想要"）。
+            Invariant.check(listing.state() == SecondhandListing.State.ON_SALE, ErrorCode.CONFLICT,
+                    "只有正在出售的商品可以还价，当前状态: " + listing.state());
             if (listing.sellerId().equals(buyer.actorId())) {
                 throw ErrorCode.VALIDATION_FAILED.of("不能对自己的商品还价");
             }
+            // 闸二（P0-2）：议价是购买链路的准入动作，与下单同一认证口径。
+            SecondhandCertificationGuard.requireCertifiedBuyer(verifications, buyer, "making an offer");
             if (amountMinor <= 0) {
                 throw ErrorCode.VALIDATION_FAILED.of("还价金额必须为正（最小货币单位分）");
             }
@@ -78,11 +115,19 @@ public class SecondhandOfferApplicationService {
             if (offers.findActive(buyer.tenantId(), listingId, buyer.actorId()).isPresent()) {
                 throw ErrorCode.CONFLICT.of("你对该商品已有进行中的还价，请先撤销或等待过期");
             }
-            SecondhandOffer offer = SecondhandOffer.request(PublicId.random(), buyer.tenantId(), listingId,
+            // 闸三（P0-2）：占键先行（resultId 预生成），业务失败靠同事务回滚清占位，
+            // 崩溃后同键重放指向同一条报价。
+            PublicId offerId = PublicId.random();
+            if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, buyer.actorId(),
+                    buyer.tenantId(), ACTION_CREATE, offerId, now, null, fingerprint))) {
+                throw ErrorCode.CONFLICT.of("同一幂等键的还价仍在执行中，请以同一键重试");
+            }
+            SecondhandOffer offer = SecondhandOffer.request(offerId, buyer.tenantId(), listingId,
                     buyer.actorId(), listing.sellerId(), Money.ofMinor(amountMinor, normalizedCurrency), message, now);
             if (!offers.insert(offer)) {
                 throw ErrorCode.CONFLICT.of("你对该商品已有进行中的还价，请先撤销或等待过期");
             }
+            idempotency.complete(scopedKey, offerId, now);
             return new OfferView(offer, listing.title(), listing.price());
         });
     }
@@ -94,24 +139,39 @@ public class SecondhandOfferApplicationService {
         return requireOffer(actor.tenantId(), offerId);
     }
 
-    public OfferView accept(ActiveTenant seller, PublicId offerId) {
-        return decide(seller, offerId, true);
+    public OfferView accept(ActiveTenant seller, PublicId offerId, IdempotencyKey key) {
+        return decide(seller, offerId, true, ACTION_ACCEPT, key);
     }
 
-    public OfferView reject(ActiveTenant seller, PublicId offerId) {
-        return decide(seller, offerId, false);
+    public OfferView reject(ActiveTenant seller, PublicId offerId, IdempotencyKey key) {
+        return decide(seller, offerId, false, ACTION_REJECT, key);
     }
 
-    public OfferView cancel(ActiveTenant buyer, PublicId offerId) {
+    public OfferView cancel(ActiveTenant buyer, PublicId offerId, IdempotencyKey key) {
         Objects.requireNonNull(buyer, "buyer");
         Objects.requireNonNull(offerId, "offerId");
+        Objects.requireNonNull(key, "key");
+        String scopedKey = key.scopedTo(buyer.actorId(), ACTION_CANCEL);
+        String fingerprint = RequestFingerprint.of(offerId);
         Instant now = time.now();
         return unitOfWork.inTransaction(() -> {
+            Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
+            if (existing.isPresent()) {
+                Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
+                        "同一幂等键的撤销仍在执行中，请以同一键重试");
+                RequestFingerprint.requireSame(existing.get(), fingerprint);
+                return view(requireOffer(buyer.tenantId(), existing.get().resultId()));
+            }
             SecondhandOffer current = requireOffer(buyer.tenantId(), offerId);
             SecondhandOffer next = current.cancel(buyer.actorId(), now);
             if (!offers.update(next, current.version(), SecondhandOffer.State.PENDING)) {
                 throw ErrorCode.CONFLICT.of("还价已被处理，请刷新后重试");
             }
+            if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, buyer.actorId(),
+                    buyer.tenantId(), ACTION_CANCEL, offerId, now, null, fingerprint))) {
+                throw ErrorCode.CONFLICT.of("同一幂等键的撤销仍在执行中，请以同一键重试");
+            }
+            idempotency.complete(scopedKey, offerId, now);
             return view(next);
         });
     }
@@ -167,17 +227,33 @@ public class SecondhandOfferApplicationService {
         consume(offer, orderId, time.now());
     }
 
-    private OfferView decide(ActiveTenant seller, PublicId offerId, boolean accept) {
+    private OfferView decide(ActiveTenant seller, PublicId offerId, boolean accept, String action,
+                             IdempotencyKey key) {
         Objects.requireNonNull(seller, "seller");
         Objects.requireNonNull(offerId, "offerId");
+        Objects.requireNonNull(key, "key");
+        String scopedKey = key.scopedTo(seller.actorId(), action);
+        String fingerprint = RequestFingerprint.of(offerId);
         Instant now = time.now();
         return unitOfWork.inTransaction(() -> {
+            Optional<IdempotentCommandRepository.Claim> replay = idempotency.lookup(scopedKey);
+            if (replay.isPresent()) {
+                Invariant.check(replay.get().completed(), ErrorCode.CONFLICT,
+                        "同一幂等键的操作仍在执行中，请以同一键重试");
+                RequestFingerprint.requireSame(replay.get(), fingerprint);
+                return view(requireOffer(seller.tenantId(), replay.get().resultId()));
+            }
             SecondhandOffer current = requireOffer(seller.tenantId(), offerId);
             SecondhandOffer next = accept ? current.accept(seller.actorId(), now)
                     : current.reject(seller.actorId(), now);
             if (!offers.update(next, current.version(), SecondhandOffer.State.PENDING)) {
                 throw ErrorCode.CONFLICT.of("还价已被处理，请刷新后重试");
             }
+            if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, seller.actorId(),
+                    seller.tenantId(), action, offerId, now, null, fingerprint))) {
+                throw ErrorCode.CONFLICT.of("同一幂等键的操作仍在执行中，请以同一键重试");
+            }
+            idempotency.complete(scopedKey, offerId, now);
             return view(next);
         });
     }

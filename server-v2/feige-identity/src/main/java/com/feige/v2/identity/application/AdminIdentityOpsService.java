@@ -225,6 +225,14 @@ final class AdminIdentityOpsService {
                 "不能对自己的账号执行" + verb);
         Account target = support.accounts.findById(targetAccountId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标账号不存在"));
+        // 已注销（DELETED）账号是匿名化墓碑（CP-03）：PII 已被 tombstone 覆写，任何管理处置
+        // （凭据重置/封禁/禁言/会话吊销）都会把真实数据重新烙回墓碑——匿名化承诺就此失效。
+        // 登录本身已被 status 拦死，墓碑不需要也不会接受任何管理动作。
+        if (target.status() == AccountStatus.DELETED) {
+            support.audit.deny(admin, auditAction, "account", targetAccountId.value(),
+                    "目标账号已注销并完成匿名化（墓碑），管理处置被拒", now, ctx.traceId());
+            throw ErrorCode.CONFLICT.of("目标账号已注销，不可执行" + verb);
+        }
         if (!admin.isPlatformAdmin() && target.tenantId() != admin.tenantId()) {
             support.audit.deny(admin, auditAction, "account", targetAccountId.value(),
                     "跨校" + verb + "需平台管理员", now, ctx.traceId());
