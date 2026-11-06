@@ -29,10 +29,10 @@
 
 ## 未验证 / 残余
 
-- **并行 GR-02 的新链缺口（`ac9114f8`，非本批引入）**：`ContentApplicationService` 已入链却引用
-  未跟踪的 `PartyNotificationPort` / `BoardAccessPort`，并调用工作树未提交的
-  `PlatformValues.conflictKey` / `conflictsOn`。干净 HEAD 全 reactor `test-compile` 在 `feige-content`
-  失败；`check-committed-tree-imports --ref HEAD` 缺失 4（Java 类型 2／成员 2），父提交读数相同。
-  需 GR-02 泳道补齐定义后才能全绿。
+- **并行 GR-02 的新链缺口（`ac9114f8`，非本批引入；`0d13fef6` 已部分补链）**：`ContentApplicationService`
+  已入链却引用未跟踪的 `PartyNotificationPort` / `BoardAccessPort`（`0d13fef6` 已补
+  `PlatformValues.conflictKey/conflictsOn` 成员）。当前 `check-committed-tree-imports --ref HEAD`
+  缺失 2（Java 类型 2／成员 0）；干净 HEAD 全 reactor `test-compile` 在 `feige-content` 失败。
+  需 GR-02 泳道把两个端口定义入链后才能全绿。
 - 真机/微信开发者工具未跑：微信注册同意 UI 与设置页再同意为真机人工项。
 - 后端 consent 真库 IT 未新增：V-20 的注册/再同意仍以单测与契约检查为证。
