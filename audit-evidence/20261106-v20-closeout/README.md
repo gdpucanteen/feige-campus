@@ -38,6 +38,10 @@
 - **真库 IT（Docker 29.8.0，干净 HEAD）**：本轮适配过的 7 个 Testcontainers IT **40/40 绿**——
   IdentityVerticalSliceIT 8、LoginLockoutVerticalSliceIT 3、V2AdminRbacVerticalIT 9、
   RegisterAtomicityVerticalSliceIT 3、ApprovalCenterIT 7、NotificationOutboxIdentityIT 7、
-  SocialCommentRollbackIT 3。E3 外部证据（微信沙箱/真实回调/双副本 WS/真机/恢复演练/告警送达）仍未跑。
+  SocialCommentRollbackIT 3。
+- **恢复演练（2026-11-06，干净 HEAD + Docker 29.8.0）**：`recovery-drill.mjs` **45/45 断言、exit 0、
+  classification=VERIFIED**（迁移 150 / 基表 162 / 全量产物 62230 字节 / RabbitMQ 队列 21）；
+  原始证据 `audit-evidence/recovery/20261106T170839Z/`。E3 其余外部项（微信沙箱/真实回调/
+  双副本 WS/真机/告警送达）仍未跑。
 - 真机/微信开发者工具未跑：微信注册同意 UI 与设置页再同意为真机人工项。
 - 后端 consent 真库 IT 未新增：V-20 的注册/再同意仍以单测与契约检查为证。
