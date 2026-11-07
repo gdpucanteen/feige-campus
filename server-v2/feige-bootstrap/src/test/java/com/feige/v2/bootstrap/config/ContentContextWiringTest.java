@@ -15,10 +15,13 @@ import com.feige.v2.content.port.SearchIndexPort;
 import com.feige.v2.infrastructure.cache.UnconfiguredContentCacheAdapter;
 import com.feige.v2.infrastructure.event.OutboxAppenders;
 import com.feige.v2.infrastructure.search.MySqlMirrorSearchIndexAdapter;
+import com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter;
+import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.port.SearchMirrorStore;
 import com.feige.v2.infrastructure.storage.UnconfiguredMediaAccessAdapter;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.convert.ApplicationConversionService;
@@ -60,6 +63,15 @@ class ContentContextWiringTest {
         org.jooq.DSLContext dsl() {
             // 装配期只构造适配器，不触库；替身满足构造参数即可
             return org.mockito.Mockito.mock(org.jooq.DSLContext.class);
+        }
+
+        /**
+         * 媒体应用服务：生产由媒体上下文提供；本测试只验转调边，用替身接住
+         * {@code retireAfterContentDeletion} 的调用（真实现由 {@code MediaApplicationTest} 覆盖）。
+         */
+        @Bean
+        MediaApplicationService mediaApplicationService() {
+            return org.mockito.Mockito.mock(MediaApplicationService.class);
         }
 
         @Bean
@@ -178,6 +190,38 @@ class ContentContextWiringTest {
                     .isInstanceOf(OutboxAppenders.ForContent.class);
             assertThat(context.getBean(ContentConfiguration.PortBundle.class).events())
                     .isSameAs(context.getBean(com.feige.v2.content.port.DomainEventPublisher.class));
+        });
+    }
+
+    /**
+     * 卡 #53 的装配半：内容侧"删帖→退休"级联已由 {@code ContentLifecycleTest#deleteCascadesMediaRetirement}
+     * 钉住，缺的是<b>生产装配里这只端口到底有没有接媒体上下文</b>。{@code JooqMediaAccessAdapter}
+     * 的单参构造默认 {@code Retirement.NONE}（沉默不退休），接线回退时编译、上下文刷新、内容侧单测
+     * 全都照绿——只有"调一次端口，看媒体服务有没有被调到"能抓住它。
+     */
+    @Test
+    @DisplayName("storage.enabled=true：删帖退休必须转调 MediaApplicationService，而不是沉默不退休")
+    void deletionRetirementForwardsToMediaServiceWhenStorageEnabled() {
+        runner().withPropertyValues("feige.v2.storage.enabled=true").run(context -> {
+            assertThat(context).hasNotFailed();
+            MediaAccessPort media = context.getBean(MediaAccessPort.class);
+            assertThat(media).isInstanceOf(JooqMediaAccessAdapter.class);
+            // 内容服务消费的是 PortBundle 里这只端口：它若被换成别的 bean，"删帖转调"在装配期就断了
+            assertThat(context.getBean(ContentConfiguration.PortBundle.class).media()).isSameAs(media);
+
+            MediaApplicationService platform = context.getBean(MediaApplicationService.class);
+            org.mockito.Mockito.clearInvocations(platform);
+
+            long tenantId = 7001L;
+            PublicId contentId = PublicId.random();
+            PublicId mediaId = PublicId.random();
+            media.retireAfterContentDeletion(tenantId, contentId, java.util.List.of(
+                    new com.feige.v2.content.domain.MediaRef(
+                            new com.feige.v2.content.domain.MediaRef.PublicMediaId(mediaId.value()),
+                            com.feige.v2.content.domain.MediaRef.Kind.IMAGE, 1L, null)));
+
+            org.mockito.Mockito.verify(platform)
+                    .retireAfterContentDeletion(tenantId, mediaId, contentId);
         });
     }
 }
