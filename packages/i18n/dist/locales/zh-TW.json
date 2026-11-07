@@ -1683,7 +1683,47 @@
                 "labelFeeBounds": "費用區間（元）",
                 "feeBoundsInline": "最低 {minYuan} ~ 最高 {maxYuan} 元",
                 "descQuote": "計價規則",
-                "descFeeBounds": "費用區間"
+                "descFeeBounds": "費用區間",
+                "descWindows": "時效窗口",
+                "windowsInline": "接單等待 {accept} 分鐘 · 取貨 {pickup} 分鐘 · 送達 {delivery} 分鐘",
+                "descCommission": "抽成與違約",
+                "commissionInline": "平臺抽成 {pct}%",
+                "riderDefaultInline": "· 違約扣款 {pct}%",
+                "riderDefaultOff": "· 違約不扣款",
+                "descRiderLimits": "接單資格",
+                "riderLimitsInline": "每日最多 {quota} 單 · 最遠 {meters} 米",
+                "descReceiptOps": "收貨碼",
+                "receiptOpsInline": "錯滿鎖定 {lock} 分鐘 · 重新生成冷卻 {cooldown} 秒",
+                "descLocationOps": "騎手定位",
+                "locationOpsInline": "{stale} 分鐘無上報判失聯 · 相鄰兩點超過 {jump} 米判跳點",
+                "descLimits": "催單與價值聲明",
+                "urgeLimitInline": "每單最多催 {n} 次",
+                "urgeUnlimited": "催單不限次數",
+                "itemValueInline": "· 價值聲明不超過 ¥{yuan}",
+                "itemValueClosed": "· 不收價值聲明",
+                "draftBasedOn": "已以當前生效版本 v{version} 為底稿，只改需要調整的項即可",
+                "groupWindows": "時效窗口（下單凍結：僅影響之後的新訂單）",
+                "groupMoney": "抽成與違約（下單凍結：僅影響之後的新訂單）",
+                "groupRider": "接單資格（發佈即生效）",
+                "groupReceipt": "收貨碼（發佈即生效）",
+                "groupLocation": "騎手定位（發佈即生效）",
+                "groupLimits": "催單與價值聲明（發佈即生效）",
+                "labelAcceptWindow": "接單等待時長（分鐘）",
+                "labelPickupWindow": "取貨時限（分鐘）",
+                "labelDeliveryWindow": "送達時限（分鐘）",
+                "labelCommission": "平臺抽成（%）",
+                "hintCommission": "騎手實得 = 跑腿費 − 抽成（不足 1 分的部分捨去）",
+                "labelRiderDefaultEnabled": "違約扣款",
+                "labelRiderDefault": "違約扣款比例（%）",
+                "labelRiderQuota": "騎手每日接單上限",
+                "labelRiderDistance": "最遠配送距離（米）",
+                "labelReceiptLock": "收貨碼鎖定時長（分鐘）",
+                "labelReceiptCooldown": "收貨碼重新生成冷卻（秒）",
+                "labelLocationStale": "失聯判定（分鐘）",
+                "labelLocationJump": "跳點判定（米）",
+                "labelUrgeMax": "每單催單上限（0 = 不限）",
+                "labelItemValueCeiling": "價值聲明上限（元，0 = 不收）",
+                "hintItemValueCeiling": "平臺不提供保價：上限越高，丟件爭議涉及的金額越大"
             },
             "errandRiskAppeals": {
                 "title": "風險誤判申訴",
@@ -3162,7 +3202,11 @@
                 "realIdentityTitle": "真實身份（治理視角）",
                 "revealAuditNote": "每次揭示已自動落稽核（CONTENT_AUTHOR_REVEAL）；禁言/拉黑處置落 operation_audit。",
                 "sanctionTarget": "處置對象：{name}（帳號 {id}…）",
-                "sanctionApplied": "{action}已生效；{receipt}"
+                "sanctionApplied": "{action}已生效；{receipt}",
+                "commentDelete": "刪除評論",
+                "commentDeleteReason": "輸入刪除理由（必填，落審計）",
+                "commentDeleteDone": "評論已刪除",
+                "commentDeleteFailed": "刪除失敗，請稍後重試"
             },
             "reportReview": {
                 "title": "舉報裁決",
@@ -3232,6 +3276,7 @@
                 "reasonPlaceholder": "2~200 字元：本次調整的依據",
                 "reasonTooShort": "變更理由至少 2 個字元",
                 "noChanges": "沒有實際改動，無需儲存",
+                "conflictRefreshed": "檢測到他人已先保存，本地基線已刷新；請核對後重新提交（未保存改動已保留）",
                 "save": "儲存設定",
                 "saved": "已儲存",
                 "groupFlood": "防注水與機審",
@@ -3450,7 +3495,9 @@
                 "actionForceCancel": "強行取消",
                 "actionClose": "關閉訂單",
                 "actionArbitrate": "仲裁裁決",
-                "actionEnforce": "執行裁決"
+                "actionEnforce": "執行裁決",
+                "actionErrandDisputeResolve": "跑腿爭議裁決",
+                "actionErrandRiderDefault": "騎手違約回退"
             },
             "orders": {
                 "viewDetail": "詳情",
@@ -3480,6 +3527,9 @@
                 "colParties": "買家 / 賣家 / 騎手",
                 "dialogOrder": "訂單",
                 "labelApprovalId": "審批單 ID（必填）",
+                "labelOtpCode": "MFA 驗證碼（必填）",
+                "otpPlaceholder": "6 位動態碼：訂單資金強操作強制二次因子",
+                "otpRequired": "請輸入 MFA 驗證碼（資金強操作強制二次因子）",
                 "approvalPlaceholder": "二次確認審批單（UUIDv7）；缺位服務端不執行",
                 "approvalHint": "下拉只列本單、本動作且已通過複核的審批單；沒有可選項時先去審批中心發起申請。",
                 "approvalCreate": "去審批中心",
@@ -5258,6 +5308,8 @@
             },
             "withdrawals": {
                 "confirmAction": "確認{action}",
+                "mfaPlaceholder": "MFA 驗證碼：資金裁決強制二次因子",
+                "mfaRequired": "請輸入 MFA 驗證碼（資金裁決強制二次因子）",
                 "title": "提現隊列",
                 "noteTitle": "提現單來自用戶錢包凍結槽位；放款=出款給用戶，駁回=解凍回可用餘額。全部動作落 operation_audit 與資金側審計雙軌。",
                 "note": "只有待處理（PENDING）的提現單可以放款/駁回；渠道受理後（已受理待對帳/待人工核實）只能確認到帳或確認失敗——受理≠到帳，凍結保持，確認失敗是唯一解凍出口。終態再動會被服務端 409，本頁就地刷新。裁決理由必填（2-512 字符），隨動作進操作審計與資金側結算審計。",
@@ -5721,7 +5773,8 @@
             "displayed-as": "對外展示為：{name}",
             "publish-hint": "隨機暱稱與頭像，本帖內保持一致",
             "publish-hint-2": "平臺與治理路徑仍可實名追溯",
-            "comment-hint": "隨機暱稱與頭像，本帖內保持一致"
+            "comment-hint": "隨機暱稱與頭像，本帖內保持一致",
+            "party-poll-unavailable": "組局與投票不支援匿名發布（線下安全與公示口徑）"
         },
         "common": {
             "loading": "載入中…",
@@ -6035,7 +6088,9 @@
             "positiveRate": "好評率 {rate}%",
             "moreFromSeller": "賣家在售",
             "youMayLike": "猜你喜歡",
-            "inPersonPickup": "面交/自取"
+            "inPersonPickup": "面交/自取",
+            "viewerCountLine": "{count} 人看過",
+            "newViewerCountLine": " · 今日新增 {count} 人"
         },
         "wallet": {
             "title": "錢包",
@@ -6330,7 +6385,10 @@
             "phonePlaceholder": "賬號手機號",
             "realNamePlaceholder": "賬號登記的全名",
             "newPasswordPlaceholder": "新密碼（至少 8 位）",
-            "credentialNewPlaceholder": "設定登入口令（至少 8 位）"
+            "credentialNewPlaceholder": "設定登入口令（至少 8 位）",
+            "consentPrefix": "我已閱讀並同意",
+            "consentUnchecked": "請先閱讀並勾選同意全部協議，再提交註冊",
+            "consentUnavailable": "協議清單載入失敗，暫時無法完成註冊"
         },
         "listingPublish": {
             "editingTitle": "正在編輯在售商品",
@@ -6455,7 +6513,16 @@
             "deleteAccountCancel": "取消",
             "deleteAccountSuccess": "帳號已註銷",
             "deleteAccountFailedTitle": "註銷失敗",
-            "deleteAccountFailedFallback": "網路異常，請稍後重試"
+            "deleteAccountFailedFallback": "網路異常，請稍後重試",
+            "consentTitle": "協議同意記錄",
+            "consentHint": "查看已同意的協議版本；協議更新後需重新同意",
+            "consentVersion": "目前版本 {version} · {status}",
+            "consentAgreed": "已同意",
+            "consentNotAgreed": "待同意",
+            "consentAction": "同意",
+            "consentEmpty": "暫無同意記錄",
+            "consentError": "同意記錄載入失敗",
+            "consentSaved": "已同意最新版本"
         },
         "agreement": {
             "loading": "載入中…",
@@ -8126,7 +8193,20 @@
             "order-timeline-empty": "尚無狀態記錄",
             "order-timeline-error": "狀態軌跡載入失敗",
             "make-offer": "還價",
-            "received-offers": "收到的還價"
+            "received-offers": "收到的還價",
+            "declared-value-cannot-exceed-p1": "價值宣告不得超過 ¥{p1}（貴重物品請勿委託配送）",
+            "declared-value-not-accepted": "本校未開放物品價值宣告，請留空後重試",
+            "rating-required": "請先完成全部四項評分",
+            "partyClosed": "已關閉報名",
+            "partyCloseSignup": "關閉報名",
+            "partyCloseConfirm": "關閉後其他人不能再報名，已報名成員不受影響。確定關閉？",
+            "partyCloseDone": "已關閉報名",
+            "partyRoster": "報名名冊",
+            "partyRosterEmpty": "還沒有人報名",
+            "partyRosterFailed": "名冊加載失敗",
+            "partyMemberNo": "同學 {no}",
+            "viewersLine": "{count} 人看過",
+            "newViewersLine": " · 今日新增 {count} 人"
         },
         "errandRating": {
             "title": "雙向評價（完結後 7 天內）",
@@ -8237,7 +8317,7 @@
                 "badAmount": "金額格式錯誤：最多兩位小數，且必須大於 0",
                 "tooSmall": "單筆提現最低 1 元",
                 "exceedsBalance": "提現金額不能超過可用餘額",
-                "channelNotOpen": "自助提現出款管道未接通，請聯絡管理員在後臺登記收款方式",
+                "channelNotOpen": "自助提現暫不可用（首發未開放），如需提現請聯絡管理員在後臺人工處理",
                 "submitFailed": "提現申請失敗，請稍後再試"
             }
         },

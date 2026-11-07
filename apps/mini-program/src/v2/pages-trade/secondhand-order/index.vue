@@ -389,7 +389,7 @@
                 @tap="refundFormOf(order.id).reason = reason.value"
               >{{ reason.label }}</text>
             </view>
-            <input v-model="refundFormOf(order.id).detail" class="v2-sh-order__input" :placeholder="t('mini.tpl.additional-notes-optional')" />
+            <input v-model="refundFormOf(order.id).detail" class="v2-sh-order__input" maxlength="200" :placeholder="t('mini.tpl.additional-notes-optional')" />
             <button
               class="v2-sh-order__ghost"
               :disabled="pendingOrderId !== ''"
@@ -424,7 +424,7 @@
               :placeholder="t('mini.tpl.tracking-number-required-for-delivery')"
             />
             <text v-if="shipFormOf(order.id).mode !== 'EXPRESS' && order.pickupAddress" class="v2-sh-order__pickup-hint">{{ t('mini.tpl.buyer-pickup') }}{{ order.pickupAddress }}</text>
-            <input v-model="shipFormOf(order.id).note" class="v2-sh-order__input" :placeholder="t('mini.tpl.shipping-note-optional')" />
+            <input v-model="shipFormOf(order.id).note" class="v2-sh-order__input" maxlength="120" :placeholder="t('mini.tpl.shipping-note-optional')" />
             <button class="v2-sh-order__primary" :disabled="pendingOrderId !== ''" @tap="handleShip(order)">
               {{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.tpl.confirm-shipment') }}
             </button>
@@ -457,7 +457,7 @@
                 @tap="arbFormOf(order.id).claimType = claim.value"
               >{{ claim.label }}</text>
             </view>
-            <input v-model="arbFormOf(order.id).description" class="v2-sh-order__input" :placeholder="t('mini.tpl.arbitration-description-required')" />
+            <input v-model="arbFormOf(order.id).description" class="v2-sh-order__input" maxlength="500" :placeholder="t('mini.tpl.arbitration-description-required')" />
             <button class="v2-sh-order__ghost" :disabled="pendingOrderId !== ''" @tap="handleArbitration(order)">
               {{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.tpl.start-arbitration') }}
             </button>
@@ -498,7 +498,7 @@
                   v-for="star in 5"
                   :key="star"
                   class="v2-sh-order__star"
-                  :class="{ 'v2-sh-order__star--active': ratingFormOf(order.id).score >= star * 20 }"
+                  :class="{ 'v2-sh-order__star--active': (ratingFormOf(order.id).score ?? 0) >= star * 20 }"
                   @tap="setOverallRating(order.id, star)"
                 >★</text>
               </view>
@@ -648,7 +648,7 @@
                 <text class="v2-sh-order__action-heart">⚑</text>
                 <text>{{ t('mini.common.report') }}</text>
               </view>
-              <view v-if="viewingListing.state === 'ON_SALE' && !myOffer"
+              <view v-if="viewingListing.state === 'ON_SALE' && !hasActiveOffer"
                     class="v2-sh-order__action-pill" @tap="openOfferSheet">
                 <text class="v2-sh-order__action-heart">¥</text>
                 <text>{{ t('mini.tpl.make-offer') }}</text>
@@ -659,14 +659,16 @@
                 @tap="handleInquire"
               >{{ wantPending ? t('mini.secondhandV2.wantConnecting') : t('mini.secondhandV2.wantThis') }}</button>
             </view>
-            <view v-if="myOffer" class="v2-sh-order__offer-status">
-              <text v-if="myOffer.state === 'PENDING'" class="v2-sh-order__offer-status-text">
-                {{ t('mini.secondhandV2.offerPending', { amount: priceText(myOffer.amountMinor) }) }}
+            <!-- P0-1 修复（2026-11-06）：状态条只认有效态（PENDING/ACCEPTED）——此前对一切非
+                 PENDING 状态渲染"报价已通过"，取消/拒绝/过期被显示成已通过，向买家展示假事实 -->
+            <view v-if="hasActiveOffer" class="v2-sh-order__offer-status">
+              <text v-if="myOffer?.state === 'PENDING'" class="v2-sh-order__offer-status-text">
+                {{ t('mini.secondhandV2.offerPending', { amount: priceText(myOffer?.amountMinor ?? 0) }) }}
               </text>
               <text v-else class="v2-sh-order__offer-status-text v2-sh-order__offer-status-text--accepted">
-                {{ t('mini.secondhandV2.offerAccepted', { amount: priceText(myOffer.amountMinor) }) }}
+                {{ t('mini.secondhandV2.offerAccepted', { amount: priceText(myOffer?.amountMinor ?? 0) }) }}
               </text>
-              <button v-if="myOffer.state === 'PENDING'" class="v2-sh-order__offer-cancel"
+              <button v-if="myOffer?.state === 'PENDING'" class="v2-sh-order__offer-cancel"
                       @tap="cancelMyOffer">{{ t('mini.secondhandV2.offerCancel') }}</button>
             </view>
           </view>
@@ -1018,7 +1020,7 @@
                   v-for="star in 5"
                   :key="star"
                   class="v2-sh-order__star"
-                  :class="{ 'v2-sh-order__star--active': ratingFormOf(activeOrder.id).score >= star * 20 }"
+                  :class="{ 'v2-sh-order__star--active': (ratingFormOf(activeOrder.id).score ?? 0) >= star * 20 }"
                   @tap="setOverallRating(activeOrder.id, star)"
                 >★</text>
               </view>
@@ -1198,7 +1200,7 @@ import { requestSubscribe } from '../../shared/subscribe'
  *  - 契约无"买家取消未支付订单"端点，未支付订单的退出路径是等待超时关单（服务端责任）；
  *  - 动作可操作性全部来自服务端返回的订单状态（state/escrowReleased/refundId），客户端不做本地裁决。
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import Taro, { useShareAppMessage } from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { dedupeToast } from '../../shared/toast'
@@ -1390,7 +1392,7 @@ const activeTab = ref<TabKey>('DISCOVER')
 const topbarTitle = computed(() => {
   if (view.value === 'listing') return t('mini.tpl.product-detail')
   const tab = TABS.find((t) => t.key === activeTab.value)
-  return tab?.label === t('mini.tpl.discover') ? t('mini.tpl.secondhand-market') : (tab?.label ?? t('mini.tpl.secondhand-orders'))
+  return tab?.key === 'DISCOVER' ? t('mini.tpl.secondhand-market') : (tab?.label ?? t('mini.tpl.secondhand-orders'))
 })
 
 /** 页内返回箭头：栈可退则退回，兜底回首页，不困用户。 */
@@ -1466,14 +1468,27 @@ const effectiveOrderPriceMinor = computed(() => acceptedOffer.value?.amountMinor
 const effectiveOrderCurrency = computed(() => acceptedOffer.value?.currency
   ?? viewingListing.value?.currency ?? 'CNY')
 
+/**
+ * 当前商品的还价状态条是否成立（P0-1 修复）：只认服务端仍有效（PENDING/ACCEPTED）的报价——
+ * 取消/拒绝/过期不属于有效还价，不再渲染也不挡再报价入口。
+ */
+const hasActiveOffer = computed(() =>
+  myOffer.value !== null
+  && (myOffer.value.state === 'PENDING' || myOffer.value.state === 'ACCEPTED'))
+
 /** 当前商品的有效还价（买家视角）与待处理报价（卖家视角）；失败静默，不影响商品详情。 */
 async function loadListingOffers(listing: SecondhandListing): Promise<void> {
   myOffer.value = null
   receivedOffers.value = []
   try {
-    const mine = await listMySecondhandOffers({ limit: 50 })
-    myOffer.value = mine.items.find((offer) => offer.listingId === listing.id
-      && (offer.state === 'PENDING' || offer.state === 'ACCEPTED')) ?? null
+    // P1（2026-11-06）：按状态分别取前 100 条——此前只取无过滤前 50 条，报价多的买家
+    // 我方 PENDING/ACCEPTED 报价可能落在窗口外，误判"无报价"并放行重复报价。
+    const pending = await listMySecondhandOffers({ state: 'PENDING', limit: 100 })
+    myOffer.value = pending.items.find((offer) => offer.listingId === listing.id) ?? null
+    if (myOffer.value === null) {
+      const accepted = await listMySecondhandOffers({ state: 'ACCEPTED', limit: 100 })
+      myOffer.value = accepted.items.find((offer) => offer.listingId === listing.id) ?? null
+    }
   } catch {
     myOffer.value = null
   }
@@ -1527,7 +1542,12 @@ async function submitOffer(): Promise<void> {
 async function cancelMyOffer(): Promise<void> {
   if (!myOffer.value) return
   try {
-    myOffer.value = await cancelSecondhandOffer(myOffer.value.id)
+    const cancelled = await cancelSecondhandOffer(myOffer.value.id)
+    // P0-1 修复（2026-11-06）：撤销是终态事实，把 CANCELLED 写回 myOffer 曾让状态条
+    // 渲染"报价已通过"且再报价入口永久消失。撤销成功 = 本商品无有效还价：清空状态条、
+    // 恢复再报价入口；服务端事实（CANCELLED）以 toast 口径反馈。
+    void cancelled
+    myOffer.value = null
     Taro.showToast({ title: t('mini.secondhandV2.offerCancelled'), icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')), icon: 'none' })
@@ -2236,10 +2256,10 @@ const rejectForms = reactive<Record<string, RejectFormState>>({})
 type RatingSide = 'BUYER' | 'SELLER'
 type RatingUiState = 'loading' | 'idle' | 'submitting' | 'success' | 'error'
 interface RatingFormState {
-  score: number
-  communication: number
-  itemAccuracy: number
-  handoff: number
+  score: number | null
+  communication: number | null
+  itemAccuracy: number | null
+  handoff: number | null
   comment: string
 }
 const ratingForms = reactive<Record<string, RatingFormState>>({})
@@ -2323,7 +2343,9 @@ function appendRatingTag(orderId: string, tag: string): void {
 function ratingFormOf(orderId: string): RatingFormState {
   const key = ratingKey(orderId)
   if (!ratingForms[key]) {
-    ratingForms[key] = { score: 100, communication: 100, itemAccuracy: 100, handoff: 100, comment: '' }
+    // P1 修复（2026-11-06）：四维不再默认 100 分——一键盲提满分好评稀释评价公信力；
+    // 默认空值 + 提交前必填校验。
+    ratingForms[key] = { score: null, communication: null, itemAccuracy: null, handoff: null, comment: '' }
   }
   return ratingForms[key]
 }
@@ -2417,7 +2439,13 @@ async function handleRate(order: SecondhandOrder): Promise<void> {
   if (ratingStates[key] === 'submitting' || ratingStates[key] === 'success') return
   const form = ratingFormOf(order.id)
   const dimensions = [form.score, form.communication, form.itemAccuracy, form.handoff]
-  if (dimensions.some((value) => !Number.isInteger(value) || value < 0 || value > 100)) {
+  if (dimensions.some((value) => value === null)) {
+    ratingStates[key] = 'error'
+    ratingErrors[key] = t('mini.tpl.rating-required')
+    return
+  }
+  const scores = dimensions as number[]
+  if (scores.some((value) => !Number.isInteger(value) || value < 0 || value > 100)) {
     ratingStates[key] = 'error'
     ratingErrors[key] = t('mini.tpl.rating-must-be-an-integer-0-100')
     return
@@ -2431,10 +2459,10 @@ async function handleRate(order: SecondhandOrder): Promise<void> {
   ratingErrors[key] = ''
   try {
     const rating = await rateSecondhandOrder(order.id, {
-      score: form.score,
-      communication: form.communication,
-      itemAccuracy: form.itemAccuracy,
-      handoff: form.handoff,
+      score: scores[0],
+      communication: scores[1],
+      itemAccuracy: scores[2],
+      handoff: scores[3],
       ...(form.comment.trim() ? { comment: form.comment.trim() } : {}),
     }, { skipRetry: true })
     ratingFacts[key] = rating
@@ -2561,9 +2589,21 @@ function refundAmountTextOf(order: SecondhandOrder): string {
  * 自动确认收货倒计时提示（2026-10-25 PM 审查 B）：仅 SHIPPED 态且契约下发 autoConfirmDeadlineAt 时显示。
  * 计算剩余天数/小时；逾期或已终态不显示（服务端会自动推进，前端只如实提示剩余时间）。
  */
-function autoConfirmHintOf(order: SecondhandOrder): string {
+// P2 修复（2026-11-07）：倒计时心跳——hints 在渲染时求值一次后不再衰减，页面停留
+        // 时"剩 X 天/分钟"会变陈旧。30s 心跳驱动模板重算（errand-order 同款节奏）。
+        const minuteTick = ref(0)
+        let minuteTimer: ReturnType<typeof setInterval> | null = null
+        onMounted(() => {
+          minuteTimer = setInterval(() => { minuteTick.value += 1 }, 30_000)
+        })
+        onUnmounted(() => {
+          if (minuteTimer !== null) clearInterval(minuteTimer)
+        })
+
+        function autoConfirmHintOf(order: SecondhandOrder): string {
   const deadline = (order as { autoConfirmDeadlineAt?: string | null }).autoConfirmDeadlineAt
   if (!deadline || order.state !== 'SHIPPED') return ''
+  void minuteTick.value // 心跳依赖：tick 变化驱动模板重算本函数
   const ms = Date.parse(deadline) - Date.now()
   if (Number.isNaN(ms) || ms <= 0) return ''
   const days = Math.floor(ms / 86_400_000)
@@ -2579,6 +2619,7 @@ function autoConfirmHintOf(order: SecondhandOrder): string {
  */
 function refundDeadlineHintOf(order: SecondhandOrder): string {
   if (order.state !== 'REFUND_REQUESTED' || !order.refundDecisionDeadlineAt) return ''
+  void minuteTick.value // 心跳依赖
   const ms = Date.parse(order.refundDecisionDeadlineAt) - Date.now()
   if (Number.isNaN(ms) || ms <= 0) return ''
   const minutes = Math.max(1, Math.ceil(ms / 60_000))
@@ -2601,9 +2642,20 @@ function sellerVerified(listing: SecondhandListing): boolean {
   return listing.seller?.verification === 'VERIFIED'
 }
 
-/** 浏览量文案：契约 viewCount 存在且 >0 才展示（"N浏览"），缺失即隐藏不编造。 */
+/**
+ * 浏览量文案：PV（"N浏览"）+ UV 维度（V149，"M人看过·今日新增K"）。契约字段缺席即
+ * 隐藏不编造——UV 两格只有详情出口下发，列表/橱窗按旧口径只显示 PV。
+ */
 function viewCountTextOf(listing: SecondhandListing): string {
-  return typeof listing.viewCount === 'number' && listing.viewCount > 0 ? t('mini.secondhandOrder.viewCountLine', { count: listing.viewCount }) : ''
+  if (typeof listing.viewCount !== 'number' || listing.viewCount <= 0) return ''
+  let text = t('mini.secondhandOrder.viewCountLine', { count: listing.viewCount })
+  if (typeof listing.viewerCount === 'number' && listing.viewerCount > 0) {
+    text += ' · ' + t('mini.secondhandOrder.viewerCountLine', { count: listing.viewerCount })
+    if (typeof listing.newViewerCount === 'number' && listing.newViewerCount > 0) {
+      text += t('mini.secondhandOrder.newViewerCountLine', { count: listing.newViewerCount })
+    }
+  }
+  return text
 }
 
 /** 相对发布时间（复用全局 Threads 式中文口径），无法解析返回空串。 */
@@ -3848,6 +3900,9 @@ Taro.useDidShow(() => {
     didShowFirst = false
     return
   }
+  // P1 修复（2026-11-06）：已翻页（游标推进）后 onShow 全量重拉会把列表打回第一页、
+  // 丢滚动位置——跳过自动刷新，用户用下拉刷新取新数据（详情视图的原位刷新不受影响）。
+  if (listingsCursor.value !== null || ordersCursor.value !== null) return
   void load()
 })
 

@@ -142,7 +142,7 @@ import Taro from '@tarojs/taro'
 import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
 import { createErrandOrder, getErrandCampus, getErrandQuote } from '../../services/api/trade'
 import type { AddressBookEntry, ErrandOrder } from '../../services/api/trade'
-import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
+import { errorTextOf, formatDateTime, formatMoney, formatYuanMinor, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
 import { requestSubscribe } from '../../shared/subscribe'
@@ -370,8 +370,13 @@ function clearDraft(): void {
   Taro.removeStorageSync?.(DRAFT_STORAGE_KEY)
 }
 
+// P2 修复（2026-11-07）：落盘加 500ms 防抖（此前每键击直写 storage，注释自称"防抖"名不副实）
+let draftPersistTimer: ReturnType<typeof setTimeout> | null = null
 watch([pickUpPoint, deliverToPoint, itemType, itemDescription, itemValueYuanText, feeYuanText], () => {
-  Taro.setStorageSync?.(DRAFT_STORAGE_KEY, JSON.stringify(draftFields()))
+  if (draftPersistTimer !== null) clearTimeout(draftPersistTimer)
+  draftPersistTimer = setTimeout(() => {
+    Taro.setStorageSync?.(DRAFT_STORAGE_KEY, JSON.stringify(draftFields()))
+  }, 500)
 })
 
 // 发单时刻在进入页面时冻结：展示的"发单时间/要求送达时间"与提交的 serviceWindowStart/End
@@ -407,9 +412,11 @@ const requiredDeliveryText = computed(() => formatDateTime(windowEndAt(windowHou
 const itemValueMinor = computed<number | null>(() => {
   const text = itemValueYuanText.value.trim()
   if (!text) return null
-  const yuan = Number(text)
-  if (!Number.isFinite(yuan) || yuan < 0) return null
-  return Math.round(yuan * 100)
+  // P2 修复（2026-11-07）：此前 Number(yuan)*100 浮点换算，"12.345" 被静默截断成 1234 分；
+  // 改为字符串分段整数化（与 parseYuanToMinor 同口径；声明价值允许 0 元，故不用它本身）。
+  const matched = /^(0|[1-9]\d*)(?:\.(\d{1,2}))?$/.exec(text)
+  if (!matched) return null
+  return Number(matched[1]) * 100 + Number((matched[2] ?? '0').padEnd(2, '0'))
 })
 const feeMinor = computed<number | null>(() => parseYuanToMinor(feeYuanText.value))
 
@@ -424,6 +431,9 @@ const feeHint = computed(() => {
 // 服务端不可达/未发布策略时回退到前端静态档位参考价——显式降级，绝不阻塞发布主流程。
 const suggestedFeeText = ref('')
 const suggestedEtaText = ref('')
+// 本校价值声明上限（V147）：随报价下发；报价不可达时按缺省 ¥5000 校验（与后端缺省同口径，
+// 越界由服务端 400 兜底）。0 = 本校不收价值声明。
+const itemValueCeilingMinor = ref(500_000)
 
 async function refreshSuggestedFee(): Promise<void> {
   const fallback = (): string => {
@@ -433,8 +443,12 @@ async function refreshSuggestedFee(): Promise<void> {
   try {
     const quote = await getErrandQuote(distanceMeters.value)
     suggestedFeeText.value = t('mini.errandPublish.suggestedFee',
-      { amount: (quote.suggestedFeeMinor / 100).toFixed(2) })
+      // P2 修复（2026-11-07）：浮点除法换算退出金额链路
+      { amount: formatYuanMinor(quote.suggestedFeeMinor) })
     suggestedEtaText.value = t('mini.errandPublish.suggestedEta', { minutes: quote.etaMinutes })
+    if (quote.itemValueCeilingMinor !== undefined) {
+      itemValueCeilingMinor.value = quote.itemValueCeilingMinor
+    }
   } catch {
     suggestedFeeText.value = fallback()
     suggestedEtaText.value = ''
@@ -448,7 +462,13 @@ function validate(): string {
   if (!deliverToPoint.value.trim()) return t('mini.errandPublish.dropoffRequired')
   if (!itemType.value) return t('mini.errandPublish.itemTypeRequired')
   if (itemValueYuanText.value.trim() && itemValueMinor.value === null) return t('mini.tpl.declared-value-must-be-a-non-negative-amount')
-  if (itemValueMinor.value !== null && itemValueMinor.value > 500_000) return t('mini.tpl.declared-value-cannot-exceed-5000')
+  // 校级上限（V147，随报价下发）：0 = 本校不收价值声明；报价未到手时按缺省 ¥5000 先拦，服务端同口径兜底
+  if (itemValueMinor.value !== null && itemValueCeilingMinor.value === 0) {
+    return t('mini.tpl.declared-value-not-accepted')
+  }
+  if (itemValueMinor.value !== null && itemValueMinor.value > itemValueCeilingMinor.value) {
+    return t('mini.tpl.declared-value-cannot-exceed-p1', { p1: String(Math.round(itemValueCeilingMinor.value / 100)) })
+  }
   if (feeMinor.value === null) return t('mini.tpl.enter-a-valid-errand-fee-greater-than-0')
   if (feeMinor.value < MIN_FEE_YUAN * 100) return t('mini.tpl.errand-fee-below-minimum-p1', { p1: (MIN_FEE_YUAN) })
   if (feeMinor.value > MAX_FEE_YUAN * 100) return t('mini.tpl.errand-fee-cannot-exceed-p1', { p1: (MAX_FEE_YUAN) })

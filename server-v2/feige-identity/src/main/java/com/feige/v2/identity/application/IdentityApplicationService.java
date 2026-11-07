@@ -393,11 +393,18 @@ public class IdentityApplicationService {
         }
     }
 
-    /** 管理端账号详情投影：banned 复用 DISABLED 状态，不另设 banned 列。 */
+    /**
+     * 管理端账号详情投影：banned 复用 DISABLED 状态，不另设 banned 列。
+     *
+     * <p>{@code role} 是该校生效关系的角色名（无关系/无生效关系时为 {@code null}）：档案抽屉
+     * 从内容审核台等入口深链打开时拿不到用户列表行，角色只能由服务端按账号补，前端不再
+     * 拿"列表里恰好有这一行"当事实。
+     */
     public record AccountDetail(PublicId accountId, long tenantId, String displayName,
                                 boolean banned, String banReason,
                                 Instant mutedUntil, String muteReason,
-                                Instant registeredAt, Instant lastActiveAt, boolean mutedNow) {
+                                Instant registeredAt, Instant lastActiveAt, boolean mutedNow,
+                                String role) {
     }
 
     /**

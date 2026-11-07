@@ -147,6 +147,15 @@ export function formatMoney(amountMinor: number, currency = 'CNY'): string {
 }
 
 /**
+ * 金额展示（裸元串，无货币符号）：`*Minor` 整数（分）→ "12.00"。只做整数运算，
+ * 禁止浮点参与金额——模板已自带 ¥ 前缀、或 i18n 文案自带量词时用本函数。
+ */
+export function formatYuanMinor(amountMinor: number): string {
+  const abs = Math.abs(Math.trunc(amountMinor))
+  return `${Math.floor(abs / 100)}.${(abs % 100).toString().padStart(2, '0')}`
+}
+
+/**
  * 用户输入的"元"字符串 → `*Minor`（分）整数。按字符串分段取整数位与小数位，
  * 不做 `Number(yuan) * 100`——那是把浮点放进金额里，`1.005`、`2.675` 这类两位以上
  * 输入会被二进制浮点先舍成 `100.4999…`，与后端 `HALF_UP` 的口径差出一分。

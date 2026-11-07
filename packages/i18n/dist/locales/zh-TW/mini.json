@@ -320,7 +320,9 @@
             "positiveRate": "好評率 {rate}%",
             "moreFromSeller": "賣家在售",
             "youMayLike": "猜你喜歡",
-            "inPersonPickup": "面交/自取"
+            "inPersonPickup": "面交/自取",
+            "viewerCountLine": "{count} 人看過",
+            "newViewerCountLine": " · 今日新增 {count} 人"
         },
         "wallet": {
             "title": "錢包",
@@ -2423,7 +2425,20 @@
             "order-timeline-empty": "尚無狀態記錄",
             "order-timeline-error": "狀態軌跡載入失敗",
             "make-offer": "還價",
-            "received-offers": "收到的還價"
+            "received-offers": "收到的還價",
+            "declared-value-cannot-exceed-p1": "價值宣告不得超過 ¥{p1}（貴重物品請勿委託配送）",
+            "declared-value-not-accepted": "本校未開放物品價值宣告，請留空後重試",
+            "rating-required": "請先完成全部四項評分",
+            "partyClosed": "已關閉報名",
+            "partyCloseSignup": "關閉報名",
+            "partyCloseConfirm": "關閉後其他人不能再報名，已報名成員不受影響。確定關閉？",
+            "partyCloseDone": "已關閉報名",
+            "partyRoster": "報名名冊",
+            "partyRosterEmpty": "還沒有人報名",
+            "partyRosterFailed": "名冊加載失敗",
+            "partyMemberNo": "同學 {no}",
+            "viewersLine": "{count} 人看過",
+            "newViewersLine": " · 今日新增 {count} 人"
         },
         "errandRating": {
             "title": "雙向評價（完結後 7 天內）",
@@ -2517,7 +2532,7 @@
             "availableLabel": "可提現餘額",
             "inputPlaceholder": "輸入提現金額（元）",
             "all": "全部提現",
-            "minNote": "最低提現 1 元，單筆不超過可用餘額",
+            "minNote": "最低提現 {min} 元，單筆不超過可用餘額",
             "reviewNote": "提交後由管理員審核，審核通過後打款",
             "arrivalNote": "目前為線下/人工打款，暫不支援自動到帳",
             "cta": "確認提現",
@@ -2532,7 +2547,7 @@
             "notOpened": "尚未開通錢包，首筆儲值後可提現",
             "error": {
                 "badAmount": "金額格式錯誤：最多兩位小數，且必須大於 0",
-                "tooSmall": "單筆提現最低 1 元",
+                "tooSmall": "單筆提現最低 {min} 元",
                 "exceedsBalance": "提現金額不能超過可用餘額",
                 "channelNotOpen": "自助提現暫不可用（首發未開放），如需提現請聯絡管理員在後臺人工處理",
                 "submitFailed": "提現申請失敗，請稍後再試"

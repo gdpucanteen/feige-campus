@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const { trade, taro } = vi.hoisted(() => ({
-  taro: { navigateTo: vi.fn(), showToast: vi.fn() },
+  taro: { navigateTo: vi.fn(), showToast: vi.fn(), useDidShow: vi.fn() },
   trade: {
     listMySecondhandOffers: vi.fn(),
     listReceivedSecondhandOffers: vi.fn(),
@@ -12,7 +12,10 @@ const { trade, taro } = vi.hoisted(() => ({
   },
 }))
 vi.mock('../../services/api/trade', () => trade)
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({ default: taro,
+  // P1：页面新增 useDidShow 静默刷新（跨页返回收敛陈旧状态），测试桩补同名钩子
+  useDidShow: (fn: () => void) => { (taro as Record<string, unknown>).__didShow = fn },
+}))
 
 function offer(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -43,12 +46,12 @@ beforeEach(() => {
 describe('我的还价页（V131）', () => {
   it('默认我发出的；切换我收到的会重新拉取', async () => {
     const wrapper = await mountPage()
-    expect(trade.listMySecondhandOffers).toHaveBeenCalledWith({ limit: 50 })
+    expect(trade.listMySecondhandOffers).toHaveBeenCalledWith({ limit: 100 })
     expect(wrapper.text()).toContain('二手自行车')
 
     await (wrapper.vm as unknown as { switchTab: (tab: string) => void }).switchTab('RECEIVED')
     await flushPromises()
-    expect(trade.listReceivedSecondhandOffers).toHaveBeenCalledWith({ limit: 50 })
+    expect(trade.listReceivedSecondhandOffers).toHaveBeenCalledWith({ limit: 100 })
     wrapper.unmount()
   })
 

@@ -44,7 +44,8 @@
         </view>
 
         <view class="v2-my-posts__actions">
-          <button class="v2-my-posts__btn feige-press" @tap="openDetail(item)">{{ t('mini.myPosts.view') }}</button>
+          <!-- P2 修复（2026-11-07）：DRAFT 没有公开详情可看（跳详情 404/403）——不给入口 -->
+          <button v-if="item.status !== 'DRAFT'" class="v2-my-posts__btn feige-press" @tap="openDetail(item)">{{ t('mini.myPosts.view') }}</button>
           <button
             v-if="item.canResubmit"
             class="v2-my-posts__btn v2-my-posts__btn--primary feige-press"

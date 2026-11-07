@@ -7012,8 +7012,11 @@ export interface paths {
         };
         /**
          * 用户行为时间线
-         * @description 按 type 拉取该用户的帖子/跑腿/二手活动，按创建时间倒序游标翻页。
-         *     type=posts: 该用户发过的帖子；type=errand: 发过的单+接过的单；type=secondhand: 卖过的+买过的。
+         * @description 按 type 拉取该用户的行为，按创建时间倒序游标翻页。
+         *     type=posts: 该用户发过的帖子；type=errand: 发过的单+接过的单；type=secondhand: 卖过的+买过的；
+         *     type=comments: 该用户发过的评论（治理视角，正文原文，含被删/被折叠楼层）；
+         *     type=reports: 该用户发起的举报（含目标类型与目标 ID）；
+         *     type=points: 该用户的积分流水（append-only，reason 与分值变动）。
          */
         get: operations["adminUserTimeline"];
         put?: never;
@@ -7144,6 +7147,37 @@ export interface paths {
         put?: never;
         /** 解除拉黑 */
         post: operations["adminUnbanUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/users/{id}/verification/grant": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 管理员手动认证（线下窗口核验）
+         * @description 给从未提交过认证的账号补一条已通过的 OFFLINE_COUNTER 认证：学生带着学生证到办公室当面核验，
+         *     由校级管理员录入其学号并直接放行。与自助认证同构——同校、同一份策略版本、同一张认证表，
+         *     同样受"一人一条生效记录 / 学号唯一"约束，同样发 studentVerification.changed。
+         *     门禁与审核通过同档：SCHOOL_ADMIN 及以上 + MFA 二次因子 + 目标账号在本校 viewScope 内 +
+         *     学校已开启学生认证；已存在 PENDING/VERIFIED 记录时 409，学号被他人占用时 409。
+         *     审计：auth 审计记 verification.grant，管理端 operation_audit 记 VERIFICATION_GRANT。
+         */
+        post: operations["adminGrantUserVerification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10635,6 +10669,24 @@ export interface components {
             expectedVersion: number;
             /** @description 角色开启 MFA 时必填的一次性口令 */
             otpCode?: string;
+        };
+        /**
+         * @description 管理员手动认证的请求体。学号是线下核验到的原文，服务端只落 HMAC 索引与掩码，
+         *     与自助提交共用同一套冲突判定（同校同一学号只能绑一个账号）。
+         *     `reason` 必填且进两处审计：它回答的是"凭什么给他过"，事后撤销/追责时是唯一的人话。
+         */
+        AdminVerificationGrantRequest: {
+            /** @description 线下核验到的学号；落库只留 HMAC 索引与掩码 */
+            studentNumber: string;
+            /** @description 线下核验说明（进 auth 审计与 operation_audit） */
+            reason: string;
+            /** @description 角色开启 MFA 时必填的一次性口令 */
+            otpCode?: string;
+        };
+        AdminVerificationGrantResult: {
+            verificationId: components["schemas"]["UuidV7"];
+            status: components["schemas"]["VerificationStatus"];
+            studentNumberMasked?: string;
         };
         /**
          * @description 学校准入策略读视图。
@@ -14425,6 +14477,12 @@ export interface components {
             lastActiveAt?: components["schemas"]["DateTimeRfc3339"];
             /** @description 实时判定"晚于 now"，不回填历史 */
             mutedNow: boolean;
+            /** @description 该账号在本校生效关系上的角色名（STUDENT/SCHOOL_ADMIN 等）；普通学生账号没有关系行时缺省，不代表"无权限"以外的任何含义 */
+            role?: string;
+            /** @description 最近一条认证的状态枚举名（PENDING/VERIFIED/REJECTED/EXPIRED/REVOKED）；从未提交过认证时缺省，由前端显示"未认证" */
+            verification?: string;
+            /** @description 最近一条认证记录 ID；从未提交时缺省。管理员据此跳转认证审核详情 */
+            verificationId?: components["schemas"]["UuidV7"];
         };
         AdminUserMuteRequest: {
             reason: string;
@@ -15259,7 +15317,10 @@ export interface components {
         /**
          * @description 用户行为时间线：items 按创建时间倒序，hasMore/nextCursor 同判据（任一合并源还有后续行即有更多）。
          *     不同 type 返回不同字段子集：posts 有 excerpt/state/likeCount/commentCount；
-         *     errand 有 role/status/description/fee；secondhand 有 role/title/price/status。
+         *     errand 有 role/status/description/fee；secondhand 有 role/title/price/status；
+         *     comments 有 excerpt（正文摘要）/state/refId（所属内容）；
+         *     reports 有 excerpt（举报详情）/role（目标类型）/refId（举报目标）/state；
+         *     points 有 excerpt（reason +分值）/refId（来源对象）。
          */
         AdminUserTimeline: {
             /** @description 时间线条目 */
@@ -15299,6 +15360,11 @@ export interface components {
             price?: number;
             /** @description ON_SOLD/SOLD/DELETED（二手）或 PENDING/ACCEPTED/PICKED_UP/COMPLETED/CANCELLED（跑腿） */
             status?: string;
+            /**
+             * Format: uuid
+             * @description 关联对象引用（comments=所属内容；reports=举报目标；points=积分来源对象）
+             */
+            refId?: string;
         };
         AdminContentBatchActionRequest: {
             /** @enum {string} */
@@ -28154,6 +28220,8 @@ export interface operations {
                 /** @description 不传 = 全部；true = 只看成功；false = 只看失败。 */
                 success?: boolean;
                 anomalyOnly?: boolean;
+                /** @description 按账号 UUID 精确过滤（空=不限）。用户管理页深链用：account_id 列有 (account_id, occurred_at) 专用索引。 */
+                accountId?: string;
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
@@ -29215,7 +29283,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description 时间线类型 */
-                type?: "posts" | "errand" | "secondhand";
+                type?: "posts" | "errand" | "secondhand" | "comments" | "reports" | "points";
                 /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
@@ -29455,6 +29523,52 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    adminGrantUserVerification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminVerificationGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description 新建并已通过的认证记录（只回掩码学号） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVerificationGrantResult"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     adminContentBatchAction: {

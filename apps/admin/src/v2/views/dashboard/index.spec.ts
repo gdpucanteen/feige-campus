@@ -89,7 +89,7 @@ describe('数据看板（V79 改版）', () => {
     const to = new Date(String(query.to))
     expect(Math.round((to.getTime() - from.getTime()) / 86_400_000)).toBe(7)
     w.unmount()
-  }, 15_000)
+  })
 
   it('KPI 与待办队列渲染：六张队列卡带路径与数量，已超 SLA 单列', async () => {
     const w = await mountDashboard()
@@ -166,7 +166,7 @@ describe('数据看板（V79 改版）', () => {
     await flushPromises()
     expect(vm.screenMode).toBe(false)
     w.unmount()
-  }, 15_000)
+  })
 
   it('大屏 KPI：窗口内跑腿/二手订单合计从 series 扩展格 reduce', async () => {
     // 用落在当前 last7 窗口内的日期，确保补零序列包含这些点
@@ -192,5 +192,5 @@ describe('数据看板（V79 改版）', () => {
     expect(vm.windowSecondhandTotal).toBe(2)
     expect(vm.windowErrandTotal).toBe(3)
     w.unmount()
-  }, 15_000)
+  })
 })

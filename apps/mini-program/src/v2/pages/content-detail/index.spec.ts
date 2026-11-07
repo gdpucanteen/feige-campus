@@ -743,10 +743,37 @@ describe('v2 内容详情页', () => {
     expect(vm.replyTarget?.commentId).toBe('cm-1')
     vm.replyDraft = '回复内容'
     await vm.submitReply()
-    expect(contentApi.replyToComment).toHaveBeenCalledWith('cm-1', { body: '回复内容', anonymous: false },
-      expect.objectContaining({ idempotencyKey: expect.any(String) }))
+    expect(contentApi.replyToComment).toHaveBeenCalledWith('cm-1', {
+      body: '回复内容', anonymous: false, replyToCommentId: 'cm-1',
+    }, expect.objectContaining({ idempotencyKey: expect.any(String) }))
     expect(vm.replyTarget).toBeNull()
     expect(vm.replyError).toBe('')
+    wrapper.unmount()
+  })
+
+  it('P1-4 回归：顶栏取消关闭抽屉后回复目标一并清理——再提交走主评论流', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '第一条')], nextCursor: null, hasMore: false })
+    contentApi.createComment.mockResolvedValue({ id: 'cm-new', contentId: 'ct-1', body: '独立评论', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      replyTarget: { commentId: string } | null
+      composerDraft: string
+      beginReply: (comment: { id: string }) => void
+      closeReplySheet: () => void
+      submitComposer: () => Promise<void>
+    }
+    vm.beginReply(vm.comments[0])
+    expect(vm.replyTarget?.commentId).toBe('cm-1')
+    // 顶栏取消关闭抽屉：旧实现不清 replyTarget，残留目标会把后续独立评论路由成楼中楼回复
+    vm.closeReplySheet()
+    expect(vm.replyTarget).toBeNull()
+    vm.composerDraft = '独立评论'
+    await vm.submitComposer()
+    expect(contentApi.replyToComment).not.toHaveBeenCalled()
+    expect(contentApi.createComment).toHaveBeenCalledWith('ct-1',
+      expect.objectContaining({ body: '独立评论' }), expect.objectContaining({ idempotencyKey: expect.any(String) }))
     wrapper.unmount()
   })
 
@@ -866,8 +893,11 @@ describe('v2 内容详情页', () => {
     // 回复键：契约评论树两层，提交目标仍是父楼层 cm-1；@ 展示口径取被回复人快照
     vm.openReplyToReply(vm.comments[0], reply)
     expect(vm.replyTarget?.commentId).toBe('cm-1')
-    expect(vm.replyTarget?.handle).toBe('被回复人')
-    expect(vm.replyTarget?.placeholder).toContain('@被回复人')
+    // 契约 replyToAuthor 撤销后（服务端不下发被回复人快照）：@ 前缀回退楼层默认占位，
+    // P1-9 口径绝不拿回复者本人冒充被回复人；「回复谁」由提交载荷 replyToCommentId 承担。
+    // mock 里楼层 cm-1 作者恰好与回复者同名（都叫同学B），此处断言的是楼层作者占位。
+    expect(vm.replyTarget?.handle).toBe('同学B')
+    expect(vm.replyTarget?.placeholder).not.toContain('@被回复人')
     expect(vm.replySheetVisible).toBe(true)
     wrapper.unmount()
   })
@@ -2646,9 +2676,10 @@ describe('v2 内容详情页 · 评论/楼中楼 DOM 交互与折叠', () => {
     await replyActs[1]!.trigger('tap')
     await flushPromises()
     expect(vm.replyTarget?.commentId).toBe('cm-1')
-    expect(vm.replyTarget?.handle).toBe('被回复人')
+    expect(vm.replyTarget?.handle).toBe('同学B')
     expect(vm.replySheetVisible).toBe(true)
-    expect(wrapper.text()).toContain('回复 @被回复人')
+    // 契约 replyToAuthor 撤销后：抽屉占位回退楼层作者（同学B），不再渲染被回复人快照
+    expect(wrapper.text()).toContain('回复 @同学B')
 
     // 长按回复行 → 操作菜单（举报入口在回复上同样可达）
     await wrapper.find('.v2-detail__reply').trigger('longpress')

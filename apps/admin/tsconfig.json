@@ -24,7 +24,7 @@
     "forceConsistentCasingInFileNames": true,
     "noPropertyAccessFromIndexSignature": false
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue", "src/vite-env.d.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue", "src/vite-env.d.ts", "vitest.config.ts"],
   "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts", "src/test/**"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

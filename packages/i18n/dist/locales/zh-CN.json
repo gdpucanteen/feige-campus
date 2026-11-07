@@ -1683,7 +1683,47 @@
                 "labelFeeBounds": "费用区间（元）",
                 "feeBoundsInline": "最低 {minYuan} ~ 最高 {maxYuan} 元",
                 "descQuote": "计价规则",
-                "descFeeBounds": "费用区间"
+                "descFeeBounds": "费用区间",
+                "descWindows": "时效窗口",
+                "windowsInline": "接单等待 {accept} 分钟 · 取货 {pickup} 分钟 · 送达 {delivery} 分钟",
+                "descCommission": "抽成与违约",
+                "commissionInline": "平台抽成 {pct}%",
+                "riderDefaultInline": "· 违约扣款 {pct}%",
+                "riderDefaultOff": "· 违约不扣款",
+                "descRiderLimits": "接单资格",
+                "riderLimitsInline": "每日最多 {quota} 单 · 最远 {meters} 米",
+                "descReceiptOps": "收货码",
+                "receiptOpsInline": "错满锁定 {lock} 分钟 · 重新生成冷却 {cooldown} 秒",
+                "descLocationOps": "骑手定位",
+                "locationOpsInline": "{stale} 分钟无上报判失联 · 相邻两点超过 {jump} 米判跳点",
+                "descLimits": "催单与价值声明",
+                "urgeLimitInline": "每单最多催 {n} 次",
+                "urgeUnlimited": "催单不限次数",
+                "itemValueInline": "· 价值声明不超过 ¥{yuan}",
+                "itemValueClosed": "· 不收价值声明",
+                "draftBasedOn": "已以当前生效版本 v{version} 为底稿，只改需要调整的项即可",
+                "groupWindows": "时效窗口（下单冻结：仅影响之后的新订单）",
+                "groupMoney": "抽成与违约（下单冻结：仅影响之后的新订单）",
+                "groupRider": "接单资格（发布即生效）",
+                "groupReceipt": "收货码（发布即生效）",
+                "groupLocation": "骑手定位（发布即生效）",
+                "groupLimits": "催单与价值声明（发布即生效）",
+                "labelAcceptWindow": "接单等待时长（分钟）",
+                "labelPickupWindow": "取货时限（分钟）",
+                "labelDeliveryWindow": "送达时限（分钟）",
+                "labelCommission": "平台抽成（%）",
+                "hintCommission": "骑手实得 = 跑腿费 − 抽成（不足 1 分的部分舍去）",
+                "labelRiderDefaultEnabled": "违约扣款",
+                "labelRiderDefault": "违约扣款比例（%）",
+                "labelRiderQuota": "骑手每日接单上限",
+                "labelRiderDistance": "最远配送距离（米）",
+                "labelReceiptLock": "收货码锁定时长（分钟）",
+                "labelReceiptCooldown": "收货码重新生成冷却（秒）",
+                "labelLocationStale": "失联判定（分钟）",
+                "labelLocationJump": "跳点判定（米）",
+                "labelUrgeMax": "每单催单上限（0 = 不限）",
+                "labelItemValueCeiling": "价值声明上限（元，0 = 不收）",
+                "hintItemValueCeiling": "平台不提供保价：上限越高，丢件争议涉及的金额越大"
             },
             "errandRiskAppeals": {
                 "title": "风险误判申诉",
@@ -3162,7 +3202,11 @@
                 "realIdentityTitle": "真实身份（治理视角）",
                 "revealAuditNote": "每次揭示已自动落审计（CONTENT_AUTHOR_REVEAL）；禁言/拉黑处置落 operation_audit。",
                 "sanctionTarget": "处置对象：{name}（账号 {id}…）",
-                "sanctionApplied": "{action}已生效；{receipt}"
+                "sanctionApplied": "{action}已生效；{receipt}",
+                "commentDelete": "删除评论",
+                "commentDeleteReason": "输入删除理由（必填，落审计）",
+                "commentDeleteDone": "评论已删除",
+                "commentDeleteFailed": "删除失败，请稍后重试"
             },
             "reportReview": {
                 "title": "举报裁决",
@@ -3232,6 +3276,7 @@
                 "reasonPlaceholder": "2~200 字符：本次调整的依据",
                 "reasonTooShort": "变更理由至少 2 个字符",
                 "noChanges": "没有实际改动，无需保存",
+                "conflictRefreshed": "检测到他人已先保存，本地基线已刷新；请核对后重新提交（未保存改动已保留）",
                 "save": "保存设置",
                 "saved": "已保存",
                 "groupFlood": "防注水与机审",
@@ -3450,7 +3495,9 @@
                 "actionForceCancel": "强制取消",
                 "actionClose": "关闭订单",
                 "actionArbitrate": "仲裁裁决",
-                "actionEnforce": "执行裁决"
+                "actionEnforce": "执行裁决",
+                "actionErrandDisputeResolve": "跑腿争议裁决",
+                "actionErrandRiderDefault": "骑手违约回退"
             },
             "orders": {
                 "viewDetail": "详情",
@@ -3480,6 +3527,9 @@
                 "colParties": "买家 / 卖家 / 骑手",
                 "dialogOrder": "订单",
                 "labelApprovalId": "审批单 ID（必填）",
+                "labelOtpCode": "MFA 验证码（必填）",
+                "otpPlaceholder": "6 位动态码：订单资金强操作强制二次因子",
+                "otpRequired": "请输入 MFA 验证码（资金强操作强制二次因子）",
                 "approvalPlaceholder": "二次确认审批单（UUIDv7）；缺位服务端不执行",
                 "approvalHint": "下拉只列本单、本动作且已通过复核的审批单；没有可选项时先去审批中心发起申请。",
                 "approvalCreate": "去审批中心",
@@ -5258,6 +5308,8 @@
             },
             "withdrawals": {
                 "confirmAction": "确认{action}",
+                "mfaPlaceholder": "MFA 验证码：资金裁决强制二次因子",
+                "mfaRequired": "请输入 MFA 验证码（资金裁决强制二次因子）",
                 "title": "提现队列",
                 "noteTitle": "提现单来自用户钱包冻结槽位；放款=出款给用户，驳回=解冻回可用余额。全部动作落 operation_audit 与资金侧审计双轨。",
                 "note": "只有待处理（PENDING）的提现单可以放款/驳回；渠道受理后（已受理待对账/待人工核实）只能确认到账或确认失败——受理≠到账，冻结保持，确认失败是唯一解冻出口。终态再动会被服务端 409，本页就地刷新。裁决理由必填（2-512 字符），随动作进操作审计与资金侧结算审计。",
@@ -5721,7 +5773,8 @@
             "displayed-as": "对外展示为：{name}",
             "publish-hint": "随机昵称与头像，本帖内保持一致",
             "publish-hint-2": "平台与治理路径仍可实名追溯",
-            "comment-hint": "随机昵称与头像，本帖内保持一致"
+            "comment-hint": "随机昵称与头像，本帖内保持一致",
+            "party-poll-unavailable": "组局与投票不支持匿名发布（线下安全与公示口径）"
         },
         "common": {
             "loading": "加载中…",
@@ -6035,7 +6088,9 @@
             "positiveRate": "好评率 {rate}%",
             "moreFromSeller": "卖家在售",
             "youMayLike": "猜你喜欢",
-            "inPersonPickup": "面交/自提"
+            "inPersonPickup": "面交/自提",
+            "viewerCountLine": "{count} 人看过",
+            "newViewerCountLine": " · 今日新增 {count} 人"
         },
         "wallet": {
             "title": "钱包",
@@ -6330,7 +6385,10 @@
             "phonePlaceholder": "账号手机号",
             "realNamePlaceholder": "账号登记的全名",
             "newPasswordPlaceholder": "新密码（至少 8 位）",
-            "credentialNewPlaceholder": "设置登录口令（至少 8 位）"
+            "credentialNewPlaceholder": "设置登录口令（至少 8 位）",
+            "consentPrefix": "我已阅读并同意",
+            "consentUnchecked": "请先阅读并勾选同意全部协议，再提交注册",
+            "consentUnavailable": "协议清单加载失败，暂时无法完成注册"
         },
         "listingPublish": {
             "editingTitle": "正在编辑在售商品",
@@ -6455,7 +6513,16 @@
             "deleteAccountCancel": "取消",
             "deleteAccountSuccess": "账号已注销",
             "deleteAccountFailedTitle": "注销失败",
-            "deleteAccountFailedFallback": "网络异常，请稍后重试"
+            "deleteAccountFailedFallback": "网络异常，请稍后重试",
+            "consentTitle": "协议同意记录",
+            "consentHint": "查看已同意的协议版本；协议更新后需重新同意",
+            "consentVersion": "当前版本 {version} · {status}",
+            "consentAgreed": "已同意",
+            "consentNotAgreed": "待同意",
+            "consentAction": "同意",
+            "consentEmpty": "暂无同意记录",
+            "consentError": "同意记录加载失败",
+            "consentSaved": "已同意最新版本"
         },
         "agreement": {
             "loading": "加载中…",
@@ -8126,7 +8193,20 @@
             "order-timeline-empty": "暂无状态记录",
             "order-timeline-error": "状态轨迹加载失败",
             "make-offer": "还价",
-            "received-offers": "收到的还价"
+            "received-offers": "收到的还价",
+            "declared-value-cannot-exceed-p1": "价值声明不得超过 ¥{p1}（贵重物品请勿委托配送）",
+            "declared-value-not-accepted": "本校未开放物品价值声明，请留空后重试",
+            "rating-required": "请先完成全部四项评分",
+            "partyClosed": "已关闭报名",
+            "partyCloseSignup": "关闭报名",
+            "partyCloseConfirm": "关闭后其他人不能再报名，已报名成员不受影响。确定关闭？",
+            "partyCloseDone": "已关闭报名",
+            "partyRoster": "报名名册",
+            "partyRosterEmpty": "还没有人报名",
+            "partyRosterFailed": "名册加载失败",
+            "partyMemberNo": "同学 {no}",
+            "viewersLine": "{count} 人看过",
+            "newViewersLine": " · 今日新增 {count} 人"
         },
         "errandRating": {
             "title": "双向评价（完结后 7 天内）",
@@ -8237,7 +8317,7 @@
                 "badAmount": "金额格式不对：最多两位小数，且必须大于 0",
                 "tooSmall": "单笔提现最低 1 元",
                 "exceedsBalance": "提现金额不能超过可用余额",
-                "channelNotOpen": "自助提现出款渠道未接通，请联系管理员在后台登记收款方式",
+                "channelNotOpen": "自助提现暂不可用（首发未开放），如需提现请联系管理员在后台人工处理",
                 "submitFailed": "提现申请失败，请稍后重试"
             }
         },

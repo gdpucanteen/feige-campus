@@ -272,6 +272,7 @@
         <view class="v2-detail__stats">
           <text>{{ createdAtText }}</text>
           <text v-if="(content?.stats?.viewCount ?? 0) > 0">{{ formatCount(content?.stats?.viewCount) }} {{ t('mini.tpl.views') }}</text>
+          <text v-if="(content?.stats?.viewerCount ?? 0) > 0" class="v2-detail__meta-item">{{ t('mini.tpl.viewersLine', { count: content?.stats?.viewerCount ?? 0 }) }}<template v-if="(content?.stats?.newViewerCount ?? 0) > 0">{{ t('mini.tpl.newViewersLine', { count: content?.stats?.newViewerCount ?? 0 }) }}</template></text>
           <!-- 互动明细：作者本人点开看t('mini.tpl.who-liked')（非作者点击由服务端 403，如实 toast）；计数已在上方动作行 -->
           <text v-if="(content?.stats?.reactionCount ?? 0) > 0" class="v2-detail__stats-actors" @tap="openReactionActors">{{ t('mini.tpl.see-who-liked') }}</text>
         </view>
@@ -1840,7 +1841,7 @@ function openReplyToReply(floor: Comment, reply: Comment): void {
  * 下发才有值），匿名者出 persona。缺失即返回空串——沿用楼层默认占位，绝不拿回复者本人
  * 冒充被回复人（P1-9）。
  */
-function replyMentionOf(reply: Comment): string {
+function replyMentionOf(_reply: Comment): string {
   // 契约 replyToAuthor 已撤销（服务端不下发被回复人展示快照，见 openapi 撤销注记）。
   // P1-9 口径：绝不用回复者本人冒充被回复人——无快照即无前缀，回退楼层默认占位。
   // 「回复谁」的用户感知由回复抽屉本地态（replyTarget.handle）承担：会话内即时正确。
@@ -2263,11 +2264,14 @@ async function submitComment(): Promise<void> {
 }
 
 function beginReply(comment: Comment): void {
-  replyTarget.value = {
-    commentId: comment.id,
-    placeholder: t('mini.tpl.reply-to-p1-2', { p1: (comment.author?.handle ?? t('mini.tpl.anonymous-2')) }),
-    handle: comment.author?.handle ?? t('mini.tpl.anonymous-2'),
-  }
+  // P2 修复（2026-11-07）：回复目标条走 displayOf 统一口径（persona 优先），匿名楼层
+    // 不再可能漏出原始 handle（与 anonymous-display.ts「绝不回落真实 handle」约定一致）。
+    const replyDisplayName = displayOf(comment.author).name
+    replyTarget.value = {
+      commentId: comment.id,
+      placeholder: t('mini.tpl.reply-to-p1-2', { p1: replyDisplayName }),
+      handle: replyDisplayName,
+    }
   replyDraft.value = ''
   replyError.value = ''
   composerRemedy.value = ''

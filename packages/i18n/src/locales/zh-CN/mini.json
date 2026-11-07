@@ -320,7 +320,9 @@
       "positiveRate": "好评率 {rate}%",
       "moreFromSeller": "卖家在售",
       "youMayLike": "猜你喜欢",
-      "inPersonPickup": "面交/自提"
+      "inPersonPickup": "面交/自提",
+      "viewerCountLine": "{count} 人看过",
+      "newViewerCountLine": " · 今日新增 {count} 人"
     },
     "wallet": {
       "title": "钱包",
@@ -2423,7 +2425,20 @@
       "order-timeline-empty": "暂无状态记录",
       "order-timeline-error": "状态轨迹加载失败",
       "make-offer": "还价",
-      "received-offers": "收到的还价"
+      "received-offers": "收到的还价",
+      "declared-value-cannot-exceed-p1": "价值声明不得超过 ¥{p1}（贵重物品请勿委托配送）",
+      "declared-value-not-accepted": "本校未开放物品价值声明，请留空后重试",
+      "rating-required": "请先完成全部四项评分",
+      "partyClosed": "已关闭报名",
+      "partyCloseSignup": "关闭报名",
+      "partyCloseConfirm": "关闭后其他人不能再报名，已报名成员不受影响。确定关闭？",
+      "partyCloseDone": "已关闭报名",
+      "partyRoster": "报名名册",
+      "partyRosterEmpty": "还没有人报名",
+      "partyRosterFailed": "名册加载失败",
+      "partyMemberNo": "同学 {no}",
+      "viewersLine": "{count} 人看过",
+      "newViewersLine": " · 今日新增 {count} 人"
     },
     "errandRating": {
       "title": "双向评价（完结后 7 天内）",
@@ -2517,7 +2532,7 @@
       "availableLabel": "可提现余额",
       "inputPlaceholder": "输入提现金额（元）",
       "all": "全部提现",
-      "minNote": "最低提现 1 元，单笔不超过可用余额",
+      "minNote": "最低提现 {min} 元，单笔不超过可用余额",
       "reviewNote": "提交后由管理员审核，审核通过后打款",
       "arrivalNote": "当前为线下/人工打款，暂不支持自动到账",
       "cta": "确认提现",
@@ -2532,7 +2547,7 @@
       "notOpened": "尚未开通钱包，首笔充值后可提现",
       "error": {
         "badAmount": "金额格式不对：最多两位小数，且必须大于 0",
-        "tooSmall": "单笔提现最低 1 元",
+        "tooSmall": "单笔提现最低 {min} 元",
         "exceedsBalance": "提现金额不能超过可用余额",
         "channelNotOpen": "自助提现暂不可用（首发未开放），如需提现请联系管理员在后台人工处理",
         "submitFailed": "提现申请失败，请稍后重试"

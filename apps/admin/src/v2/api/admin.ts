@@ -309,6 +309,12 @@ export type AdminCommentDetail = Schemas['AdminCommentDetail']
 export function getAdminComment(commentId: string, options?: RequestOptions): Promise<AdminCommentDetail> {
   return apiClient.get<AdminCommentDetail>(ADMIN_PATHS.adminComment(commentId), undefined, options)
 }
+/** 管理员删除评论（P0-7 接线，2026-11-06）：走 hideByModeration，理由必填、幂等。 */
+export function adminDeleteComment(commentId: string, reason: string,
+                                   options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.adminComment(commentId),
+    { reason }, options)
+}
 
 /** 论坛设置读取（B5）：values 键集 = 注册表，整数语义；version 乐观锁依据。 */
 export type AdminForumSettings = Schemas['AdminForumSettings']
@@ -529,6 +535,12 @@ export function reviewSecondhandListing(id: string, body: SecondhandListingRevie
 export function takedownSecondhandListing(id: string, body: Schemas['SecondhandListingTakedownRequest'],
                                           options?: RequestOptions): Promise<Schemas['SecondhandListing']> {
   return apiClient.post<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListingTakedown(id), body, options)
+}
+
+/** 删除商品留言（P0-5 治理闭环，2026-11-06）：软删 + 理由必填 + 幂等 204。 */
+export function adminDeleteListingComment(id: string, reason: string, options?: RequestOptions): Promise<void> {
+  return apiClient.post<void>(`/api/v2/admin/secondhand/comments/${encodeURIComponent(id)}/delete`,
+    { reason }, options)
 }
 
 /** 佣金对账列表（GET /fee-snapshots，V2 PM 审查 C 新增）：分页明细 + 平台收入合计。 */
@@ -959,9 +971,9 @@ export function unblacklistUser(userId: string, body: { reason: string; otpCode?
 }
 
 // ---------- 用户档案详情（GET /admin/users/{id}） ----------
-// 后端 V2AdminModerationController#adminUserDetail 返回封禁/禁言标记、原因、注册与最后活跃时间。
-// 该只读投影尚未登记进 OpenAPI（check-contract-sync 仍报 BACKEND_UNDOCUMENTED），本地按后端
-// record 形状声明；契约补列后可整体收窄回 Schemas。
+// 后端 V2AdminModerationController#adminUserDetail 返回封禁/禁言标记、原因、角色、认证状态、
+// 注册与最后活跃时间。契约 AdminUserDetail 已登记；这里保留本地窄接口，因为后端可选字段按
+// Jackson NON_NULL 省略，本地按"缺省即无事实"消费，而不是把 null 当默认值。
 
 /** 管理员视角的用户档案详情（与后端 AdminUserDetail record 同形）。 */
 export interface AdminUserDetailView {
@@ -975,12 +987,32 @@ export interface AdminUserDetailView {
   registeredAt: string
   lastActiveAt: string | null
   mutedNow: boolean
+  /** 本校生效关系上的角色名；普通学生账号没有关系行时缺省。 */
+  role?: string | null
+  /** 最近一条认证的状态枚举名；从未提交过认证时缺省。 */
+  verification?: string | null
+  /** 最近一条认证记录 ID；从未提交时缺省。 */
+  verificationId?: string | null
 }
 
 /** 档案抽屉打开时拉取：封禁/禁言横幅的事实源。敏感读取不做缓存，每次进抽屉都重取。 */
 export function getAdminUserDetail(userId: string, options?: RequestOptions): Promise<AdminUserDetailView> {
   return apiClient.get<AdminUserDetailView>(`/api/v2/admin/users/${userId}`, undefined,
     { skipCache: true, ...options })
+}
+
+// ---------- 管理员手动认证（POST /admin/users/{id}/verification/grant） ----------
+// 线下窗口场景：学生带学生证当面核验后，校级管理员直接落一条已通过的 OFFLINE_COUNTER。
+// 与自助认证共用同一份冲突判定（一人一条生效记录 / 同校学号唯一），因此重复点击的第二次会 409。
+
+export type AdminVerificationGrantResult = Schemas['AdminVerificationGrantResult']
+
+/** 手动认证：学号只随请求上行，响应回掩码；成功后刷新档案详情即可看到新状态。 */
+export function grantAdminUserVerification(userId: string,
+                                           body: { studentNumber: string; reason: string; otpCode?: string },
+                                           options?: RequestOptions): Promise<AdminVerificationGrantResult> {
+  return apiClient.post<AdminVerificationGrantResult>(`/api/v2/admin/users/${userId}/verification/grant`, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
 // ---------- 用户行为时间线（GET /admin/users/{id}/timeline，契约 adminUserTimeline） ----------
@@ -1730,6 +1762,8 @@ export type AdminLoginLogRow = Schemas['AdminLoginLogView']
 export interface AdminLoginLogQuery {
   success?: boolean
   anomalyOnly?: boolean
+  /** 按账号 UUID 精确过滤（2026-11-08，契约同步新增查询参数）。 */
+  accountId?: string
 }
 
 export const ADMIN_PATHS_SECURITY = {

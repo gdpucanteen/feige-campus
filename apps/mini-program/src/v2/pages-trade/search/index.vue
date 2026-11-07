@@ -692,7 +692,8 @@ function errandServiceLabel(serviceType: ErrandOrder['serviceType']): string {
 }
 
 function openErrandOrder(orderId: string): void {
-  if (orderId) void Taro.navigateTo({ url: `/v2/pages-trade/errand-order/index?orderId=${orderId}` })
+  // P1 修复（2026-11-06）：errand-order 只读 ?id=（此前发 ?orderId= 永远进不了详情）
+  if (orderId) void Taro.navigateTo({ url: `/v2/pages-trade/errand-order/index?id=${encodeURIComponent(orderId)}` })
 }
 
 /** 浏览进行中跑腿单（真实端点 listOpenErrandOrders，无关键词）。 */

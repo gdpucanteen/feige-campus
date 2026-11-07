@@ -147,6 +147,9 @@
             :placeholder="t('mini.adminOrders.form.amountHint')"
             placeholder-class="v2-ado__form-input-ph"
           />
+          <!-- P2 修复（2026-11-07）：输入框量纲是整数分、预填整单分值，管理员极易把量纲
+               当成元（输入 299 实为 ¥2.99）——下方实时换算成元，填错量纲一眼可见。 -->
+          <text v-if="amountPreviewText" class="v2-ado__form-preview">{{ amountPreviewText }}</text>
         </template>
 
         <text v-if="formError" class="v2-ado__form-error">{{ formError }}</text>
@@ -200,7 +203,7 @@ import {
   type AdminOrderState,
 } from '../../services/api/admin'
 import type { components } from '@api-schema'
-import { errorTextOf, formatDateTime, formatMoney, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { errorTextOf, formatDateTime, formatMoney, formatYuanMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeActionSheet from '../../pages/shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../../pages/shared/FeigeBottomSheet.vue'
@@ -424,6 +427,16 @@ function approvalOptionLabel(option: AdminApproval): string {
   return `${option.id.slice(0, 8)}… · ${amount} · ${option.requestedBy.slice(0, 8)}…`
 }
 
+/**
+ * FORCE_REFUND 金额实时换算预览（P2 修复，2026-11-07）：输入量纲是整数分，
+ * 填成元的量纲会差 100 倍——输入合法时下方实时展示换算结果。
+ */
+const amountPreviewText = computed(() => {
+  const rawInput = amountInput.value.trim()
+  if (!/^\d+$/.test(rawInput)) return ''
+  return t('mini.adminOrders.form.amountPreview', { yuan: formatYuanMinor(Number(rawInput)) })
+})
+
 /** 整数分校验（契约 MoneyMinor 不收浮点分；与 PC 端 parseAmountMinor 同口径）。 */
 const INTEGER_MINOR = /^\d+$/
 
@@ -630,6 +643,7 @@ defineExpose({
 .v2-ado__form-textarea { width: 100%; box-sizing: border-box; min-height: 140rpx; padding: 18rpx 22rpx; border-radius: var(--feige-radius-lg); background: var(--feige-surface-muted); font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
 .v2-ado__form-input-ph { color: var(--feige-text-tertiary); }
 .v2-ado__form-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); line-height: 1.5; word-break: break-all; }
+.v2-ado__form-preview { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary, #666); line-height: 1.5; }
 .v2-ado__form-confirm { margin-top: 6rpx; height: 84rpx; line-height: 84rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: var(--feige-accent-contrast, #fff); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
 .v2-ado__form-confirm--danger { background: var(--feige-danger); }
 .v2-ado__form-confirm[disabled] { opacity: 0.6; }

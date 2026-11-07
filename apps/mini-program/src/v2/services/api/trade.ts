@@ -507,7 +507,7 @@ export function reportListing(listingId: string, body: Schemas['ReportCreateRequ
   return apiClient.post<Schemas['ReportReceipt']>(TRADE_PATHS.listingReport(listingId), body, options)
 }
 
-/** 商品留言列表（时间倒序游标分页）。 */
+/** 商品留言列表（游标分页；按 ID 升序 = 时间正序旧→新，与服务端仓储端口口径一致）。 */
 export function listListingComments(listingId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListingComment>> {
   return apiClient.page<SecondhandListingComment>(TRADE_PATHS.listingComments(listingId), query as QueryParams)
 }

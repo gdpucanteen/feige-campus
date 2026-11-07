@@ -1154,7 +1154,8 @@ describe('v2 发帖：草稿信封（F2 任务 3）', () => {
     vm.form.kind = 'POLL'
     vm.form.title = '投票标题'
     vm.form.body = '投票正文'
-    vm.form.anonymous = true
+    // P1-2：POLL 不支持匿名，watcher 自动关闭（旧用例直改 form.anonymous=true 的组合已不合法）
+    vm.form.anonymous = false
     vm.selectedTopicIds = ['tp-1', 'tp-2']
     vm.pollOptionInputs = ['选项甲', '选项乙', '选项丙']
     // 未来时刻：落盘只保留尚未到点的定时
@@ -1164,12 +1165,34 @@ describe('v2 发帖：草稿信封（F2 任务 3）', () => {
 
     const saved = lastSavedDraft()
     expect(saved.form).toMatchObject({
-      kind: 'POLL', title: '投票标题', body: '投票正文', anonymous: true,
+      kind: 'POLL', title: '投票标题', body: '投票正文', anonymous: false,
     })
     // 只存正文的话，重进页面话题/投票/定时全没了——草稿看着恢复了一半
     expect(saved.topicIds).toEqual(['tp-1', 'tp-2'])
     expect(saved.pollOptions).toEqual(['选项甲', '选项乙', '选项丙'])
     expect(typeof saved.scheduledAt).toBe('string')
+    wrapper.unmount()
+  })
+
+  it('P1-2 匿名互斥：切到组局/投票自动关匿名，开关不可用', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      form: { kind: string; anonymous: boolean }
+      anonymousAllowed: boolean
+      toggleAnonymous: () => void
+      selectKind: (kind: string) => void
+    }
+    vm.form.anonymous = true
+    expect(vm.anonymousAllowed).toBe(true)
+    vm.selectKind('POLL')
+    await wrapper.vm.$nextTick()
+    // watcher 自动关闭匿名；开关行转为不可用
+    expect(vm.form.anonymous).toBe(false)
+    expect(vm.anonymousAllowed).toBe(false)
+    // 守卫式切换：不可用时点击不再翻转
+    vm.toggleAnonymous()
+    await wrapper.vm.$nextTick()
+    expect(vm.form.anonymous).toBe(false)
     wrapper.unmount()
   })
 

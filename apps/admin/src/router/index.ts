@@ -186,13 +186,22 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/v2/views/riders/index.vue'),
         meta: { title: '骑手列表', icon: 'User', i18nKey: 'admin.menu.riders' },
       },
-      // P2-03（D7 延后并隐藏）：骑手收益明细端点未落地，路由先不下发。
-      // {
-      //   path: 'riders/earnings',
-      //   name: 'V2RiderEarnings',
-      //   component: () => import('@/v2/views/riders/earnings.vue'),
-      //   meta: { title: '骑手收益', icon: 'Money' },
-      // },
+      {
+        // P2-03 收口：骑手收益明细端点（GET /admin/errand/riders/{id}/earnings）已落地并被页面调用，
+        // 原隐藏理由失效；入口恢复下发（菜单在 menu.ts 同步恢复）。
+        path: 'riders/earnings',
+        name: 'V2RiderEarnings',
+        component: () => import('@/v2/views/riders/earnings.vue'),
+        meta: { title: '骑手收益', icon: 'Money', permission: 'errand.riders' },
+      },
+      {
+        // 平台通知收件箱：管理员**本人账号**收到的平台事实（安全告警/审批结论/交易与审核回执）。
+        // 消费的是既有用户侧收件箱端点，没有管理端专用读路径——同一份 notification_fact 只留一个口径。
+        path: 'notifications',
+        name: 'V2PlatformNotifications',
+        component: () => import('@/v2/views/notifications/index.vue'),
+        meta: { title: '通知收件箱', icon: 'ChatDotRound', permission: 'miniapp.notifications' },
+      },
       {
         path: 'errand-settings',
         name: 'V2ErrandSettings',

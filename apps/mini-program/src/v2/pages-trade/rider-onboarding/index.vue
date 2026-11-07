@@ -242,7 +242,7 @@ import { getMyRiderEligibility, getMyRiderProfile, getMyRiderEarnings, submitMyR
 import { getPublicAgreement } from '../../services/api/campus'
 import type { RiderEligibility, RiderProfile, ErrandRiderEarningsView } from '../../services/api/trade'
 import type { components } from '@api-schema'
-import { errorTextOf, formatDateTime, describePageError, type PageErrorKind } from '../../pages/shared/page-utils'
+import { errorTextOf, formatDateTime, describePageError, formatYuanMinor, type PageErrorKind } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -779,7 +779,8 @@ onMounted(() => {
 /** 收益看板（P1）：分→元展示（两位小数）；金额为结算口径（未结算单计 0）。 */
 const earnings = ref<ErrandRiderEarningsView | null>(null)
 function earningsYuan(minor: number): string {
-  return (minor / 100).toFixed(2)
+  // P2 修复（2026-11-07）：浮点除法换算退出金额链路
+  return formatYuanMinor(minor)
 }
 
 /** 收益看板卡 → 骑手收益页（明细/提现记录/可提现余额）。 */

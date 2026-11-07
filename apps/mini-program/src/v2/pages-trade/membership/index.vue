@@ -170,7 +170,14 @@ function formatYuan(minor: number | undefined): string {
 
 function formatDate(value: string | undefined): string {
   if (!value) return '-'
-  return value.slice(0, 10)
+  // P2 修复（2026-11-06）：slice(0,10) 截的是 UTC 日期——东八区凌晨（UTC 前一天 16:00 后）
+  // 到期日会显示成前一天。按本地时区格式化。
+  const at = new Date(value)
+  if (Number.isNaN(at.getTime())) return value.slice(0, 10)
+  const y = at.getFullYear()
+  const m = String(at.getMonth() + 1).padStart(2, '0')
+  const d = String(at.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
 }
 
 async function purchase(): Promise<void> {

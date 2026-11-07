@@ -130,6 +130,9 @@ beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
   process.env.TARO_ENV = 'weapp'
+  // clearAllMocks 只清调用记录、不清 mockImplementation，而有用例会把 dpr 改成缺省值。
+  // 每个用例开局显式钉回 pixelRatio 3，别一个用例的持久实现泄漏到下一个用例的期望里。
+  taro.getSystemInfoSync.mockImplementation(() => ({ pixelRatio: 3 }))
   taro.getStorageSync.mockReturnValue('')
   contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
   contentApi.getMediaDownloadUrls.mockResolvedValue({ urls: {}, rejected: [] })
@@ -178,8 +181,12 @@ describe('v2 首页瀑布流 · weapp 分支', () => {
     // 2x2 矩阵全真：4 次格子填充 + 1 次白底 + 品牌/作者/正文若干
     expect(ctx.fillRect.mock.calls.length).toBeGreaterThanOrEqual(5)
 
-    // dpr 缺省：pixelRatio 缺失时回落 2
-    taro.getSystemInfoSync.mockReturnValueOnce({} as never)
+    // dpr 缺省：pixelRatio 缺失时回落 2。
+    // 这里不能用 mockReturnValueOnce：同一个替身还有第二个消费者
+    // （services/api/device.ts:100 → client.ts:605 建客户端时取设备指纹），
+    // Once 会把值交给「下一个调用者」，全量并发跑时先到的那次建设备指纹就把回落值吃掉了，
+    // 海报于是读回 pixelRatio 3，断言红在 1800/1200 上。改成整段持续的返回值，与调用顺序无关。
+    taro.getSystemInfoSync.mockImplementation(() => ({}) as never)
     await wrapper.find('.v2-feed__share-btn').trigger('tap')
     await flushPromises()
     await vi.waitFor(() => expect(canvasNode.width).toBe(1200), { timeout: 5_000 })

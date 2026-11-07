@@ -49,7 +49,7 @@ import { listBrowseHistory, clearBrowseHistory, getListing } from '../../service
 import type { SecondhandListing } from '../../services/api/trade'
 import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
-import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { errorTextOf, describePageError, formatYuanMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -78,7 +78,8 @@ let loadGeneration = 0
 
 function yuanOf(minor: number | undefined): string {
   if (!minor || minor <= 0) return '0.00'
-  return (minor / 100).toFixed(2)
+  // P2 修复（2026-11-07）：浮点除法换算退出金额链路
+  return formatYuanMinor(minor)
 }
 
 function coverUrl(row: HistoryRow): string {

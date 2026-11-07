@@ -34,6 +34,13 @@ const publishedView = {
     evidenceRetentionDays: 180, postSaleWindowDays: 7, riskExempt: false,
     minFeeMinor: 200, maxFeeMinor: 10000000, currency: 'CNY' as const,
     quoteBaseFeeMinor: 300, quotePerKmFeeMinor: 100, urgeCooldownMinutes: 30,
+    // V147 运营参数十四格（看板展示 + 新建草稿的底稿）
+    acceptWindowMinutes: 90, pickupWindowMinutes: 120, deliveryWindowMinutes: 240,
+    platformCommissionBps: 500, riderDefaultBps: 100, riderDefaultEnabled: false,
+    riderDailyQuota: 8, riderMaxDistanceMeters: 3000,
+    receiptCodeLockMinutes: 15, receiptRegenerateCooldownSeconds: 60,
+    locationStaleMinutes: 5, locationJumpMeters: 300,
+    urgeMaxPerOrder: 3, itemValueCeilingMinor: 200000,
   },
   changeReason: 'v2 发布', createdBy: '018f0000-0000-7000-8000-0000000000b1',
   approvedBy: '018f0000-0000-7000-8000-0000000000b2', checksum: 'ab'.repeat(32),
@@ -154,6 +161,63 @@ describe('跑腿配置中心（V2）', () => {
         minFeeMinor: 200, maxFeeMinor: 10000000, currency: 'CNY',
         quoteBaseFeeMinor: 300, quotePerKmFeeMinor: 100 }),
     )
+  })
+
+  it('V147 新建草稿以当前生效版本为底稿：十四格继承发布行，不被打回内置缺省', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openDraft()
+    expect(wrapper.vm.draftBaseVersion).toBe(2)
+    // 抽成/违约/催单/价值声明等全部继承 v2 发布行，而不是 draftForm 的内置缺省
+    expect(wrapper.vm.draftForm.platformCommissionBps).toBe(500)
+    expect(wrapper.vm.draftForm.riderDefaultEnabled).toBe(false)
+    expect(wrapper.vm.draftForm.riderDailyQuota).toBe(8)
+    expect(wrapper.vm.draftForm.urgeMaxPerOrder).toBe(3)
+    expect(wrapper.vm.draftForm.itemValueCeilingMinor).toBe(200000)
+    expect(wrapper.vm.draftForm.changeReason).toBe('')
+    // 换算格：万分点 ↔ 百分比、分 ↔ 元
+    expect(wrapper.vm.commissionPercent).toBe(5)
+    expect(wrapper.vm.riderDefaultPercent).toBe(1)
+    expect(wrapper.vm.itemValueCeilingYuan).toBe(2000)
+    // 无发布行时退回内置缺省底稿
+    mockAdminApi.getErrandConfig.mockResolvedValue(board({ published: null }) as never)
+    await wrapper.vm.reload()
+    wrapper.vm.openDraft()
+    expect(wrapper.vm.draftBaseVersion).toBeNull()
+    expect(wrapper.vm.draftForm.platformCommissionBps).toBe(300)
+  })
+
+  it('V147 运营参数随草稿请求整存整取：改一格、其余继承', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openDraft()
+    wrapper.vm.draftForm.locationStaleMinutes = 10
+    wrapper.vm.draftForm.changeReason = '失联阈值放宽到 10 分钟'
+    mockAdminApi.createErrandConfigDraft.mockResolvedValue(publishedView as never)
+    await wrapper.vm.submitDraft()
+    expect(mockAdminApi.createErrandConfigDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        locationStaleMinutes: 10,
+        acceptWindowMinutes: 90,
+        pickupWindowMinutes: 120,
+        deliveryWindowMinutes: 240,
+        platformCommissionBps: 500,
+        riderDefaultBps: 100,
+        riderDefaultEnabled: false,
+        riderDailyQuota: 8,
+        riderMaxDistanceMeters: 3000,
+        receiptCodeLockMinutes: 15,
+        receiptRegenerateCooldownSeconds: 60,
+        locationJumpMeters: 300,
+        urgeMaxPerOrder: 3,
+        itemValueCeilingMinor: 200000,
+      }),
+    )
+  })
+
+  it('V147 看板展示运营参数：bpsPercent 把万分点折成百分比文本', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.bpsPercent(300)).toBe('3')
+    expect(wrapper.vm.bpsPercent(250)).toBe('2.5')
+    expect(wrapper.vm.bpsPercent(1000)).toBe('10')
   })
 
   it('定时生效（V98）：选择未来时刻 → 发布请求携带 effectiveAt；未选时刻拦在前端', async () => {

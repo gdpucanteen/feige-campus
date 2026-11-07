@@ -524,15 +524,57 @@ public class V2AdminModerationController {
                 entry.id().value(), V2Wire.tenant(account.tenantId()), "已解除拉黑", entry.occurredAt());
     }
 
-    /** 账号详细状态：封禁/禁言标记、原因、注册与最后活跃时间。 */
+    /**
+     * 账号详细状态：封禁/禁言标记、原因、角色、认证状态、注册与最后活跃时间。
+     *
+     * <p>角色与认证状态是<b>按账号补的服务端事实</b>：档案抽屉从内容审核台的作者链接等入口
+     * 深链打开时，用户不一定在当前已加载的用户列表页里——此前前端只能拿列表行兜底，深链进来
+     * 就看到"档案未加载"。这里补上这两格后，任何入口打开的都是同一份档案。
+     *
+     * <p>认证读走 {@code adminLatestFor}：只返回掩码学号的治理读，且目标校必须落在
+     * 当前管理员的 viewScope 内（跨校越权在 identity 侧拒绝）。从未提交过认证时两格为
+     * {@code null}，由前端显示"未认证"——服务端不编造一个 UNVERIFIED 记录。
+     */
     @GetMapping("/users/{id}")
     public AdminUserDetail adminUserDetail(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
-        IdentityApplicationService.AccountDetail detail = identity.adminAccountDetail(admin, requireUserId(id));
+        PublicId userId = requireUserId(id);
+        IdentityApplicationService.AccountDetail detail = identity.adminAccountDetail(admin, userId);
+        var verification = profiles.adminLatestFor(admin, userId, detail.tenantId());
         return new AdminUserDetail(detail.accountId().value(), V2Wire.tenant(detail.tenantId()),
                 detail.displayName(), detail.banned(), detail.banReason(),
                 detail.mutedUntil(), detail.muteReason(), detail.registeredAt(), detail.lastActiveAt(),
-                detail.mutedNow());
+                detail.mutedNow(), detail.role(),
+                verification.map(v -> v.status().name()).orElse(null),
+                verification.map(v -> v.verificationId().value()).orElse(null));
+    }
+
+    // ------------------------------------------------------------------ 手动认证
+
+    /**
+     * 管理员手动认证（契约 {@code adminGrantUserVerification}）：
+     * 学生带学生证到办公室当面核验后，由校级管理员直接落一条已通过的 {@code OFFLINE_COUNTER}。
+     *
+     * <p>为什么不做成"先代提交再审核一次"：代提交会产生一条 PENDING，排队时限从提交那刻开始算，
+     * 而线下核验的结论在录入前就已经作出——多这一步只会让审核台多一条永远不需要审的记录。
+     * 因此这里一步落成 VERIFIED，同时把审核人（本管理员）与理由写进 {@code reviewedBy/reviewNote}，
+     * 事后撤销仍走同一套 revoke 用例。
+     */
+    @PostMapping("/users/{id}/verification/grant")
+    public VerificationGrantResult grantUserVerification(@PathVariable String id,
+                                                         @RequestBody @Valid VerificationGrantRequest body,
+                                                         HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId userId = requireUserId(id);
+        StudentVerification granted = profiles.grant(admin, V2Requests.context(request),
+                new StudentVerificationApplicationService.GrantCommand(userId,
+                        com.feige.v2.identity.domain.StudentNumber.of(body.studentNumber()),
+                        body.reason(), body.otpCode()));
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.VERIFICATION_GRANT, "student_verification",
+                granted.verificationId(), body.reason(), null, null, "认证状态 " + granted.status(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new VerificationGrantResult(granted.verificationId().value(), granted.status().name(),
+                granted.maskedStudentNumber());
     }
 
     // ------------------------------------------------------------------ 用户行为时间线
@@ -596,9 +638,11 @@ public class V2AdminModerationController {
 
     private TimelineResponse secondhandTimeline(long tenantId, PublicId userId, String cursor, int limit) {
         // 合并卖家商品 + 买家订单、按创建时刻倒序的编排收在应用服务里，这里只做呈现态映射。
+        // 标题不是可选配料：商品/订单行没有标题时，档案里的二手页只剩一行"—"，
+        // 管理员点进去也认不出是哪件东西（2026-11-07 补上，此前传的是 null）。
         var page = secondhandListings.adminUserTimeline(tenantId, userId, cursor, limit);
         List<TimelineItem> items = page.items().stream()
-                .map(r -> new TimelineItem(r.id(), null,
+                .map(r -> new TimelineItem(r.id(), timelineExcerpt(r.title(), 100),
                         "SELLER".equals(r.role()) ? mapListingState(r.state()) : mapTradeState(r.state()),
                         r.createdAt(), null, null, r.role(), r.price().decimal(), null, null, null, null))
                 .toList();
@@ -767,7 +811,17 @@ public class V2AdminModerationController {
     public record AdminUserDetail(String userId, String tenantId, String displayName,
                                   boolean banned, String banReason,
                                   Instant mutedUntil, String muteReason,
-                                  Instant registeredAt, Instant lastActiveAt, boolean mutedNow) {
+                                  Instant registeredAt, Instant lastActiveAt, boolean mutedNow,
+                                  String role, String verification, String verificationId) {
+    }
+
+    /** 手动认证请求体：学号原文不落审计、不回显；理由必填（回答"凭什么给他过"）。 */
+    public record VerificationGrantRequest(@NotBlank @Size(min = 4, max = 32) String studentNumber,
+                                           @NotBlank @Size(min = 2, max = 512) String reason,
+                                           String otpCode) {
+    }
+
+    public record VerificationGrantResult(String verificationId, String status, String studentNumberMasked) {
     }
 
     /**

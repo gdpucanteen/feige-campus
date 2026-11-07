@@ -293,6 +293,15 @@
                 <span class="v2-content-review__comment-time">{{ formatRfc3339(item.createdAt) || '—' }}</span>
               </div>
               <p class="v2-content-review__comment-body">{{ item.body }}</p>
+              <div v-if="item.status === 'VISIBLE'" class="v2-content-review__comment-actions">
+                <el-button size="small" type="danger" plain :loading="deletingCommentId === item.commentId"
+                           @click="onDeleteComment(item)">
+                  {{ t('admin.v2.contentReview.commentDelete') }}
+                </el-button>
+                <span v-if="deleteCommentError === item.commentId" class="v2-content-review__comment-del-error">
+                  {{ deleteCommentErrorText }}
+                </span>
+              </div>
             </div>
             <div v-if="commentsHasMore" class="v2-content-review__comments-more">
               <el-button size="small" :loading="commentsLoading" @click="loadMoreComments">
@@ -379,7 +388,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getAdminContent, listAdminContents, listAdminContentComments, moderateContent, batchModerateContents,
-  revealContentAuthorIdentity, muteUser, blacklistUser } from '../../api/admin'
+  revealContentAuthorIdentity, muteUser, blacklistUser, adminDeleteComment } from '../../api/admin'
 import type { AdminContentDetail, AdminCommentRow, AdminContentAuthorIdentity } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import { anonNameOr, anonymousAvatarSrc, isAnonAuthor } from '../shared/anonymous-display'
@@ -879,6 +888,33 @@ async function openBody(row: { contentId: string }): Promise<void> {
 // ---------- 治理视角评论列表（2026-10-24）：正文可审、评论同样可审 ----------
 
 const comments = ref<AdminCommentRow[]>([])
+// P0-7（2026-11-06）：审核员直接删除违规评论——此前契约+后端已交付 adminDeleteComment
+// 但本页只读，评论治理闭环缺最后一格（只能绕道举报裁决）。
+const deletingCommentId = ref('')
+const deleteCommentError = ref('')
+const deleteCommentErrorText = ref('')
+
+async function onDeleteComment(row: AdminCommentRow): Promise<void> {
+  if (deletingCommentId.value) return
+  const reason = window.prompt(t('admin.v2.contentReview.commentDeleteReason'))
+  if (reason === null) return
+  const trimmed = reason.trim()
+  if (!trimmed) return
+  deletingCommentId.value = row.commentId
+  deleteCommentError.value = ''
+  deleteCommentErrorText.value = ''
+  try {
+    await adminDeleteComment(row.commentId, trimmed)
+    row.status = 'DELETED'
+    row.body = '[评论已删除]'
+    ElMessage.success(t('admin.v2.contentReview.commentDeleteDone'))
+  } catch {
+    deleteCommentError.value = row.commentId
+    deleteCommentErrorText.value = t('admin.v2.contentReview.commentDeleteFailed')
+  } finally {
+    deletingCommentId.value = ''
+  }
+}
 const commentsLoading = ref(false)
 const commentsError = ref('')
 const commentsHasMore = ref(false)

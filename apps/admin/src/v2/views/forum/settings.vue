@@ -58,14 +58,15 @@
  * 变更理由必填（落 forum_setting.reason 行内审计）；保存后重启生效（compose-once 如实提示）。
  * 键的分组/文案在前端维护一份展示元数据——键名与取值域的真源仍是服务端注册表，
  * 前端只负责把这些整数框/开关摆好看。
- * 匿名发布开关（匿名功能 D11）：content.anonymousPostingEnabled 为 0/1 语义、注册表默认 1；
- * 服务端注册表键落地（WP-B4）之前 values 不含此键，本页按 defaultValue 展示，提交会被拒并原话上屏。
+ * 匿名发布开关（匿名功能 D11）：content.anonymousPostingEnabled 为 0/1 语义、注册表默认 1。
+ * 保存走服务端 merge（P1-10）补丁语义：前端只发 dirty 键，未提交键不会被重置。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { getForumSettings, updateForumSettings } from '../../api/admin'
 import type { AdminForumSettings } from '../../api/admin'
+import { V2ApiError } from '../../api/client'
 import { describeActionFailure } from '../shared/errors'
 
 const { t } = useI18n()
@@ -104,9 +105,8 @@ const CONTENT_KEYS: KeyMeta[] = [
   { key: 'content.searchExcerptCodePoints', label: 'admin.v2.forumSettings.excerpt', min: 16, max: 500, hint: '16~500' },
   { key: 'content.defaultShareTtlDays', label: 'admin.v2.forumSettings.shareTtl', min: 1, max: 90, hint: '1~90 d' },
   { key: 'content.commentPageSize', label: 'admin.v2.forumSettings.detailCommentPageSize', min: 1, max: 100, hint: '1~100' },
-  // 允许匿名发布（匿名功能 D11）：0/1 开关，注册表默认 1（开）——服务端键在 WP-B4 落地前，
-  // values 里不会有这一键：按 defaultValue=1 展示"开"，与注册表默认一致；此时关掉它提交会被
-  // 服务端按未登记键拒绝（400），错误原话上屏，不伪装成功。
+  // 匿名发布开关（匿名功能 D11）：0/1 开关，注册表默认 1（开）。键已在注册表落地，
+  // values 恒含此键；保存走服务端 merge（P1-10），未提交键不会被本次保存重置。
   { key: 'content.anonymousPostingEnabled', label: 'admin.v2.forumSettings.anonymousPosting', min: 0, max: 1,
     hint: t('admin.v2.forumSettings.anonymousPostingHint'), binary: true, defaultValue: 1 },
 ]
@@ -192,7 +192,22 @@ async function save(): Promise<void> {
     reason.value = ''
     ElMessage.success(`${t('admin.v2.forumSettings.saved')}（${t('admin.v2.forumSettings.version')} ${version.value}）；${t('admin.v2.forumSettings.effectiveNote')}`)
   } catch (cause) {
-    ElMessage.error(describeActionFailure(cause))
+    // P1-10：并发 409 后服务端版本已前进；不刷新基线，重试永远再撞 409。
+    // 保留草稿（未保存改动不丢），只刷新 values/version 基线，核对后可直接重试保存。
+    if (cause instanceof V2ApiError && cause.httpStatus === 409) {
+      try {
+        const data = await getForumSettings()
+        values.value = data.values
+        version.value = data.version
+      } catch {
+        // 基线刷新失败时不掩盖原 409：仍按普通失败上屏原话
+        ElMessage.error(describeActionFailure(cause))
+        return
+      }
+      ElMessage.warning(t('admin.v2.forumSettings.conflictRefreshed'))
+    } else {
+      ElMessage.error(describeActionFailure(cause))
+    }
   } finally {
     saving.value = false
   }

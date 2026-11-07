@@ -7,7 +7,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, moneyApi } = vi.hoisted(() => ({
+const { taro, moneyApi, contentApi } = vi.hoisted(() => ({
   taro: {
     navigateBack: vi.fn(() => Promise.resolve()),
     navigateTo: vi.fn(() => Promise.resolve()),
@@ -19,10 +19,14 @@ const { taro, moneyApi } = vi.hoisted(() => ({
     getWithdrawalCapability: vi.fn(),
     createWithdrawal: vi.fn(),
   },
+  contentApi: {
+    getForumSettingsClient: vi.fn(),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/money', () => moneyApi)
+vi.mock('../../services/api/content', () => contentApi)
 
 function wallet(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -42,6 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   moneyApi.getWallet.mockResolvedValue(wallet())
   moneyApi.getWithdrawalCapability.mockResolvedValue({ enabled: true })
+  contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
 })
 
 describe('v2 提现申请表单', () => {
@@ -56,6 +61,34 @@ describe('v2 提现申请表单', () => {
     await vm.onSubmit()
     expect(moneyApi.createWithdrawal).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('自助提现暂不可用')
+    wrapper.unmount()
+  })
+
+  it('门槛热读（money.withdrawalMinAmountMinor 下发）：低于下发门槛拒绝，达到即放行', async () => {
+    contentApi.getForumSettingsClient.mockResolvedValue({ values: { 'money.withdrawalMinAmountMinor': 500 } })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { yuan: string; onSubmit: () => Promise<void>; canSubmit: boolean }
+    vm.yuan = '3'
+    expect(vm.canSubmit).toBe(false)
+    await vm.onSubmit()
+    expect(moneyApi.createWithdrawal).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('单笔提现最低 5 元')
+    vm.yuan = '5'
+    moneyApi.createWithdrawal.mockResolvedValue({ id: 'wd-min', amountMinor: 500, currency: 'CNY', status: 'REQUESTED', createdAt: '2026-11-08T00:00:00Z' })
+    expect(vm.canSubmit).toBe(true)
+    await vm.onSubmit()
+    expect(moneyApi.createWithdrawal).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('设置拉取失败回退出厂 100：1 元可提，0.99 元拒', async () => {
+    contentApi.getForumSettingsClient.mockRejectedValue(new Error('network down'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { yuan: string; canSubmit: boolean }
+    vm.yuan = '0.99'
+    expect(vm.canSubmit).toBe(false)
+    vm.yuan = '1'
+    expect(vm.canSubmit).toBe(true)
     wrapper.unmount()
   })
 

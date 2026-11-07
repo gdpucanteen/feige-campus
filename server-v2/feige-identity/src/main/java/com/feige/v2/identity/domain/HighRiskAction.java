@@ -14,6 +14,8 @@ public enum HighRiskAction {
     STUDENT_VERIFICATION_REVIEW,
     /** 撤销已通过的学生认证。 */
     STUDENT_VERIFICATION_REVOKE,
+    /** 管理员手动认证（线下窗口核验后直接落一条已通过的认证，与审核通过同档高风险）。 */
+    STUDENT_VERIFICATION_GRANT,
     /** 封禁或解封账号。 */
     ACCOUNT_BAN,
     /** 禁言或解禁账号（只影响发内容，不影响登录；与封禁同口径要求二次因子）。 */

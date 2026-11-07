@@ -158,7 +158,7 @@ import { useMiniI18n } from '../../i18n'
 
 const { t } = useMiniI18n()
 
-// 枚举来源：schema NotificationCategory（COMMENT/REPLY/REACTION/FOLLOW/DM/SYSTEM/TRADE/VERIFICATION/REMINDER）
+// 枚举来源：schema NotificationCategory（COMMENT/REPLY/REACTION/FOLLOW/DM/SYSTEM/TRADE/VERIFICATION/REMINDER/PARTY）
 const CATEGORY_LABELS: Record<Notification['category'], string> = {
   get COMMENT() { return t('mini.enums.data.comment') },
   REPLY: t('mini.common.replyAction'),
@@ -169,6 +169,8 @@ const CATEGORY_LABELS: Record<Notification['category'], string> = {
   get TRADE() { return t('mini.enums.data.trade') },
   get VERIFICATION() { return t('mini.enums.data.verification') },
   get REMINDER() { return t('mini.enums.data.reminder') },
+  // 组局动作（P0-8）：有人报名/退出了你的组局，收件人=组织者
+  get PARTY() { return t('mini.tpl.party') },
 }
 
 const PAGE_SIZE = 20
@@ -455,6 +457,10 @@ function normalizedRoute(item: Notification): string {
 function derivedDestination(item: Notification): string {
   const targetId = item.targetId ?? ''
   if ((item.category === 'COMMENT' || item.category === 'REPLY') && item.contentId) {
+    return contentDetailPath(item.contentId)
+  }
+  // 组局通知（P0-8）：服务端已下发 /v2/ 路由；route 缺席时按承载帖兜底
+  if (item.category === 'PARTY' && item.contentId) {
     return contentDetailPath(item.contentId)
   }
   if (item.category === 'REACTION' && targetId) {

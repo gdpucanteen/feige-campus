@@ -258,6 +258,8 @@ describe('发布跑腿单页', () => {
     const first = await mountPage()
     await fillForm(first as unknown as VueWrapper<unknown>, '8')
     await flushPromises()
+    // P2 修复后（2026-11-07）：草稿落盘 500ms 防抖——等防抖窗口过去再断言写盘
+    await new Promise((resolve) => setTimeout(resolve, 600))
     expect(taro.setStorageSync).toHaveBeenCalled()
     const savedKey = taro.setStorageSync.mock.calls[0]?.[0] as string
     const saved = JSON.parse(taro.setStorageSync.mock.calls.at(-1)?.[1] as string) as Record<string, unknown>

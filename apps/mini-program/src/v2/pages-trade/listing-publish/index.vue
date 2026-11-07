@@ -461,7 +461,10 @@ const draftFields = (): ListingPublishDraft => ({
   priceYuan: priceYuan.value, originalPriceYuan: originalPriceYuan.value, category: category.value,
   contactPolicy: contactPolicy.value, tradeMode: tradeMode.value,
   anonymous: anonymous.value, tradeLocation: tradeLocation.value,
-  imagePaths: imagePaths.value, imageMediaIds: imageMediaIds.value,
+  // P2 修复（2026-11-07）：本地临时路径不落盘——重启后临时文件已失效，恢复出来是裂图。
+  // 只落 mediaIds（服务端事实）；未传完的项与 publish 页同口径：从空开始重新选图。
+  imagePaths: [],
+  imageMediaIds: imageMediaIds.value,
 })
 
 function restoreDraft(): boolean {
@@ -477,7 +480,8 @@ function restoreDraft(): boolean {
   tradeMode.value = draft.tradeMode
   anonymous.value = draft.anonymous
   tradeLocation.value = draft.tradeLocation
-  imagePaths.value = draft.imagePaths
+  // P2 修复（2026-11-07）：本地路径不还原；已传完（有 mediaId）的项以占位+done 态还原
+  imagePaths.value = draft.imageMediaIds.map(() => '')
   imageMediaIds.value = draft.imageMediaIds
   // 草稿里 mediaId 为空的是"未传完"的项：本次会话临时路径多半已失效，按失败态渲染（可点按重试），
   // 而不是挂一个永不结束的上传圈

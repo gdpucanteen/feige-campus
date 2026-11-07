@@ -135,9 +135,9 @@ describe('v2 论坛设置中心', () => {
     wrapper.unmount()
   })
 
-  it('乐观锁冲突：409 文案经 describeActionFailure 展示', async () => {
+  it('乐观锁冲突：409 后刷新基线（保留草稿）并提示重试', async () => {
     mockAdminApi.updateForumSettings.mockRejectedValue(new V2ApiError({
-      code: 'CONFLICT', number: 10_005, httpStatus: 409,
+      code: 'CONFLICT', number: 10_005, httpStatus:  409,
       message: '并发保存冲突', traceId: 't', retryable: false, details: {}, envelope: true,
     }))
     const wrapper = await mountPage()
@@ -146,7 +146,10 @@ describe('v2 论坛设置中心', () => {
     vm.draft['social.reportFoldThreshold'] = 8
     await vm.save()
     await flushPromises()
-    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('并发保存冲突'))
+    // 基线刷新：mount 一次 + 冲突刷新一次；草稿保留（8 仍是待提交值）
+    expect(mockAdminApi.getForumSettings).toHaveBeenCalledTimes(2)
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('基线已刷新'))
+    expect(vm.draft['social.reportFoldThreshold']).toBe(8)
     wrapper.unmount()
   })
 })

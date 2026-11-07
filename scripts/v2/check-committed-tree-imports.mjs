@@ -54,6 +54,7 @@
  *                                                    [--no-web] [--no-static-members] [--no-simple-members]
  *                                                    [--web-scope <dir>] [--web-config <树上路径>] [--web-ext <a,b,c>]
  * 退出码：0 = 无缺失；1 = 有缺失；2 = 不可用（参数/仓库/git 崩或解析器空转）。
+ *            **没有位置参数**：被审 ref 只认 `--ref <rev>`，裸写 rev 直接 exit 2（见 parseArgs 的 stray 闸）。
  *
  * 注意 1 退出码的读法：本门禁默认审 `HEAD`。审历史 ref 时"工作树未跟踪同名候选"那一行只是提示
  * （它反映**当前**工作树），不作为判据。
@@ -106,6 +107,7 @@ function refEre(prefix) {
 function parseArgs(argv) {
     const o = { ref: 'HEAD', scopes: [], prefix: DEF_PREFIX, json: false,
         web: true, members: true, simple: true, webScopes: [], webConfigs: [], webExt: [...DEF_WEB_EXT] };
+    const stray = [];
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         const val = () => {
@@ -124,7 +126,11 @@ function parseArgs(argv) {
         else if (a === '--web-config') o.webConfigs.push(val());
         else if (a === '--web-ext') o.webExt = val().split(',');
         else if (a.startsWith('--')) throw new Error(`未知选项 ${a}`);
+        else stray.push(a);
     }
+    // 本门禁没有位置参数：被审 ref 只能写成 --ref <rev>。裸写一个 rev 旧版会被静默吃掉并审 HEAD，
+    // 而 HEAD 与那棵历史树都干净时读数一模一样 ⇒ 用法错必须 exit 2，不许长得像"审计通过"。
+    if (stray.length) throw new Error(`多余的位置参数 [${stray.join(' ')}] ⇒ 本门禁只接选项，被审 ref 必须写成 --ref <rev>`);
     if (o.scopes.length === 0) o.scopes = [...DEF_SCOPES];
     if (o.web && o.webScopes.length === 0) o.webScopes = [...DEF_WEB_SCOPES];
     if (o.web && o.webConfigs.length === 0) o.webConfigs = [...DEF_WEB_CONFIGS];
@@ -133,6 +139,11 @@ function parseArgs(argv) {
 }
 function a_isPrefixLike(p) {
     return typeof p === 'string' && p.length > 0;
+}
+
+/** 自证用：把"必须抛错"的判据写成布尔值，否则抛错会把整个 selftest 打断。 */
+function throwsFn(fn) {
+    try { fn(); return false; } catch { return true; }
 }
 
 function gitFactory(cwd) {
@@ -815,6 +826,11 @@ function selftest() {
             webSpecifiers("import Gone from '../shared/Gone' // 见 `from`/`to`").join(','), '../shared/Gone'],
         ['前端：切注释不许伤 URL（串里的 // 前面没有空白，不切）',
             webSpecifiers("const u = 'https://a/b' // 见 `from`/`to`").join(','), ''],
+        // 用法面：把 rev 裸写在命令里当位置参数，旧版不报错也不生效——它审的还是 HEAD，而两棵树都干净时
+        // 读数逐字相同、exit 0。"以为在审历史 ref" 与 "实际审了 HEAD" 是两件事，工具不许含糊。
+        ['参数：裸写 rev 必须报错（不许静默降级成审 HEAD）', throwsFn(() => parseArgs(['0ff291b56'])), true],
+        ['参数：--ref <rev> 正向对照（报错闸不许把正确用法一起吃掉）', parseArgs(['--ref', '0ff291b56']).ref, '0ff291b56'],
+        ['参数：选项缺值同样必须报错', throwsFn(() => parseArgs(['--ref'])), true],
     ];
     let red = 0;
     for (const [name, got, want] of cases) {

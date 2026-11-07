@@ -43,6 +43,32 @@ describe('refresh-lease（跨标签刷新单飞）', () => {
     expect(await acquireRefreshLease()).toBe(true) // TTL 过：租约可被抢走
   })
 
+  it('P2-15 回归：Web Locks 可用时获取原子化——并发双抢只有一方持有', async () => {
+    // 模拟 Web Locks：把回调串行化（真实实现按抢锁顺序排队）
+    const seq = <T,>(body: () => Promise<T>): Promise<T> => body()
+    vi.stubGlobal('navigator', { locks: { request: vi.fn((name: string, cb: () => Promise<boolean>) => seq(cb)) } })
+
+    // tabId 由 Date.now+performance 派生——同毫秒会碰撞，用假时间步进区分各步身份
+    vi.useFakeTimers()
+    vi.setSystemTime(1750000000000)
+    const storageA = sessionStorage
+    await expect(acquireRefreshLease()).resolves.toBe(true)
+    // 换标签 B 身份（整体换 sessionStorage 存根 + 时间步进）：TTL 内他人持有 → false
+    vi.setSystemTime(1750000000000 + 1000)
+    vi.stubGlobal('sessionStorage', makeStorage())
+    await expect(acquireRefreshLease()).resolves.toBe(false)
+    // A 释放后 B 可抢：释放必须以持有者身份执行
+    vi.setSystemTime(1750000000000 + 2000)
+    vi.stubGlobal('sessionStorage', storageA)
+    releaseRefreshLease()
+    vi.setSystemTime(1750000000000 + 3000)
+    vi.stubGlobal('sessionStorage', makeStorage())
+    await expect(acquireRefreshLease()).resolves.toBe(true)
+    vi.useRealTimers()
+    expect(navigator.locks.request).toHaveBeenCalledWith('feige-refresh-lease', expect.any(Function))
+    vi.unstubAllGlobals()
+  })
+
   it('release 后租约可被他人获得', async () => {
     expect(await acquireRefreshLease()).toBe(true)
     releaseRefreshLease()

@@ -216,6 +216,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/secondhand/credit-score': ['get'],
   // 2026-09-30 到期处理预览（§8.8 提前通知）：会员到期/额度回落的影响清单
   '/api/v2/secondhand/membership/expiry-preview': ['get'],
+  '/api/v2/admin/secondhand/comments/{id}/delete': ['post'],
   '/api/v2/admin/secondhand/settings': ['get', 'put'],
   // 2026-09-30 二手闲置审核流：待审核队列（GET）+ 审核决策（POST）
   '/api/v2/admin/secondhand/listings': ['get'],
@@ -540,6 +541,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/ad-slots/{id}/pause': ['post'],
   '/api/v2/contents/{id}/party/join': ['post'],
   '/api/v2/contents/{id}/party/quit': ['post'],
+  '/api/v2/contents/{id}/party/close': ['post'],
+  '/api/v2/contents/{id}/party/members': ['get'],
   // 2026-10-15 补登（V88 安全管控：登录日志 + 安全策略 + IP 白名单）：契约与两端实现都在，此表漏登记。
   '/api/v2/admin/security/login-logs': ['get'],
   '/api/v2/admin/security/policy': ['get', 'put'],
@@ -685,6 +688,8 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   'components/schemas/ErrandIncomingHandoffList',
   // 2026-10-09 地址簿：每账号硬上限 50 条（服务端 QUOTA_EXCEEDED），列表一次拉全、不翻页。
   'components/schemas/AddressBookListResponse',
+  // 2026-11-06 组局报名名册（P0-8）：items 有界（上限=容量 maxItems 500），一次拉全、不翻页。
+  'components/schemas/PartyMembersView',
   // 2026-10-10 V72 权限目录分组：items 是 AdminPermissionCatalog 的固定词表（条数由代码封死，
   // 不随租户数据增长），角色编辑器一次拉全渲染勾选树，不翻页。
   'components/schemas/AdminPermissionGroup',
@@ -1035,7 +1040,7 @@ describe('V2 路由表', () => {
     // 2026-11-03 P0-05 红冲候选事件 +1（GET compensation-cases/{id}/original-events）：457 → 458。
     // V-20 同意闭环 +3（GET agreements/consents-required 免登录、GET account/consents、POST consents）：458 → 461。
     // 2026-11-03 P2-10 通知未读数按类目 +1（GET /notifications/unread-counts）：461 → 462。
-    expect(TABLE_OPERATIONS.length).toBe(462)
+    expect(TABLE_OPERATIONS.length).toBe(465)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1212,7 +1217,7 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-11-01 V137 平台客服联系方式 +1（PUT /admin/contact-config，AdminContactConfigUpdateRequest）：167 → 168。
     // 2026-11-03 P0-04 出款受理收敛 +2（确认到账/确认失败，均 AdminWithdrawalActionRequest）：168 → 170。
     // V-20 同意闭环 +1（POST /consents 版本升级后再同意，ConsentInput）：170 → 171。
-    expect(requestBodies.length).toBe(171)
+    expect(requestBodies.length).toBe(173)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -1407,7 +1412,7 @@ describe('写操作幂等键', () => {
     // 2026-11-01 V137 平台客服联系方式 +1 写（PUT /admin/contact-config，强制 Idempotency-Key）：241 → 242。
     // 2026-11-03 P0-04 出款受理收敛 +2 写（payout-succeeded / payout-failed，均强制 Idempotency-Key）：242 → 244。
     // V-20 同意闭环 +1 写（POST /consents 版本升级后再同意，幂等靠 uk_user_consent）：244 → 245。
-    expect(TABLE_WRITE_COUNT).toBe(245)
+    expect(TABLE_WRITE_COUNT).toBe(247)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1662,7 +1667,7 @@ describe('客户端版本与安全面', () => {
     // 2026-11-01 V137 平台客服联系方式 +2 管理端操作（GET/PUT /admin/contact-config），192 → 194。
     // 2026-11-03 P0-04 出款受理收敛 +2 管理端操作（payout-succeeded / payout-failed），194 → 196。
     // 2026-11-03 P0-05 红冲候选事件 +1 管理端操作（original-events），196 → 197。
-    expect(TABLE_ADMIN_COUNT).toBe(197)
+    expect(TABLE_ADMIN_COUNT).toBe(198)
   })
 })
 

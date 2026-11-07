@@ -21,6 +21,10 @@ export type InviteTierProgress = Schemas['InviteTierProgress']
 /** V137 被邀请人任务进度：推广者查看每位被邀请人"还差什么任务"。 */
 export type InviteeTaskProgress = Schemas['InviteeTaskProgress']
 export type InviteeProgressView = Schemas['InviteeProgressView']
+/** V140 邀请排行榜：窗口 + 榜单行 + 我的名次。 */
+export type InviteLeaderboardWindow = Schemas['InviteLeaderboardWindow']
+export type InviteLeaderboardRow = Schemas['InviteLeaderboardRow']
+export type InviteLeaderboard = Schemas['InviteLeaderboard']
 /** V134 每日任务：今日进度与领取结果。 */
 export type GrowthTaskCode = Schemas['GrowthTaskCode']
 export type GrowthTaskItem = Schemas['GrowthTaskItem']
@@ -54,6 +58,8 @@ export const GROWTH_PATHS = {
   inviteRedeem: '/api/v2/invites/redeem',
   // V137 被邀请人任务进度：推广者只读视图
   inviteeProgress: '/api/v2/invites/me/invitees',
+  // V140 邀请排行榜：本校成绩榜
+  inviteLeaderboard: '/api/v2/invites/leaderboard',
   // V134 每日任务：今日进度 / 领取
   tasksToday: '/api/v2/tasks/today',
   taskClaim: (code: string) => `/api/v2/tasks/${encodeURIComponent(code)}/claim`,
@@ -104,6 +110,16 @@ export function redeemInviteCode(code: string, options?: RequestOptions): Promis
  */
 export function getMyInviteeProgress(options?: RequestOptions): Promise<InviteeProgressView[]> {
   return apiClient.get<InviteeProgressView[]>(GROWTH_PATHS.inviteeProgress, undefined, options)
+}
+
+/**
+ * 本校邀请排行榜（V140，GET /invites/leaderboard）。
+ * range 对应契约查询参数 window（WEEK / MONTH / ALL，滚动窗口不是自然周）；
+ * 行数由服务端固定为前 20，客户端不能放大。myRank=0 表示本窗口还没邀请成功过、无名次。
+ */
+export function getInviteLeaderboard(range: InviteLeaderboardWindow,
+  options?: RequestOptions): Promise<InviteLeaderboard> {
+  return apiClient.get<InviteLeaderboard>(GROWTH_PATHS.inviteLeaderboard, { window: range }, options)
 }
 
 /** 今日任务与进度（GET /tasks/today）。 */

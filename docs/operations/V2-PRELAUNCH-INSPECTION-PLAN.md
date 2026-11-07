@@ -286,7 +286,7 @@ node scripts/v2/run-e2e-suite.mjs            # E2E 判据执行器（需 Docker�
 
 ## Phase 4 管理后台逐路由验收（AD 主责，QA 陪跑，约 3 天）
 
-> 以 `router/index.ts` 为准：login + `/v2` 下 26 路由。每路由通用项：权限守卫（未登录跳 login、越权菜单不可见）、列表页筛选/分页/排序、表单校验与提交反馈、批量操作二次确认、深色/浅色、i18n 切换无缺词（i18n-check.cjs）。
+> 以 `router/index.ts` 为准：login + `/v2` 下 26 路由。每路由通用项：权限守卫（未登录跳 login、越权菜单不可见）、列表页筛选/分页/排序、表单校验与提交反馈、批量操作二次确认、深色/浅色、i18n 切换无缺词（scripts/v2/i18n-check.cjs）。
 
 | 路由组 | 验收要点 | 联动 |
 |---|---|---|
@@ -316,7 +316,7 @@ node scripts/v2/run-e2e-suite.mjs            # E2E 判据执行器（需 Docker�
 | api-core | token 刷新并发去重、缓存按租户隔离（换号后读不到前号缓存）、去重键 TTL |
 | api-contract/lowcode（原 page-renderer-schema） | 校验器对非法 schema 全拒绝、预览通道数据结构一致 |
 | shared-types | 前后端类型抽样对拍（重点：金额、状态机枚举） |
-| i18n | 两语言键覆盖率 100%（i18n-check.cjs）、缺键回退策略 |
+| i18n | 两语言键覆盖率 100%（scripts/v2/i18n-check.cjs）、缺键回退策略 |
 | ui | 5 组件在 admin 全量路由扫描中无样式破损 |
 
 ---

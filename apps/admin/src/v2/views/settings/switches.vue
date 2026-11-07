@@ -24,6 +24,10 @@
             <el-switch v-model="draft[item.key]" :active-value="1" :inactive-value="0" />
             <span class="v2-switches__hint">{{ item.hint }}</span>
           </el-form-item>
+          <el-form-item v-for="n in group.numbers ?? []" :key="n.key" :label="n.label">
+            <el-input-number v-model="draft[n.key]" :min="n.min" :max="n.max" :step="n.step" :controls="false" class="v2-switches__num" />
+            <span class="v2-switches__hint">{{ n.hint }}</span>
+          </el-form-item>
         </div>
 
         <el-form-item :label="t('admin.v2.switches.reasonLabel')">
@@ -66,7 +70,18 @@ interface SwitchItem {
   hint: string
 }
 
-const groups = computed<Array<{ title: string; items: SwitchItem[] }>>(() => [
+/** 数值型设置项：el-input-number 直编 forum_setting 的 int 键（与开关同一 draft/values/dirty/save 流）。 */
+interface NumberItem {
+  key: string
+  label: string
+  hint: string
+  min: number
+  max: number
+  def: number
+  step: number
+}
+
+const groups = computed<Array<{ title: string; items: SwitchItem[]; numbers?: NumberItem[] }>>(() => [
   {
     title: t('admin.v2.switches.groupAccount'),
     items: [
@@ -88,6 +103,9 @@ const groups = computed<Array<{ title: string; items: SwitchItem[] }>>(() => [
       { key: 'content.postingEnabled', label: t('admin.v2.switches.posting'), hint: t('admin.v2.switches.postingHint') },
       { key: 'social.commentingEnabled', label: t('admin.v2.switches.commenting'), hint: t('admin.v2.switches.commentingHint') },
       { key: 'social.dmEnabled', label: t('admin.v2.switches.dm'), hint: t('admin.v2.switches.dmHint') },
+    ],
+    numbers: [
+      { key: 'content.reviewSlaHours', label: t('admin.v2.switches.reviewSlaHours'), hint: t('admin.v2.switches.reviewSlaHoursHint'), min: 1, max: 168, def: 4, step: 1 },
     ],
   },
   {
@@ -114,6 +132,10 @@ const groups = computed<Array<{ title: string; items: SwitchItem[] }>>(() => [
         hint: t('admin.v2.switches.errandAcceptHint'),
       },
     ],
+    numbers: [
+      { key: 'commerce.secondhandCommentCooldownSeconds', label: t('admin.v2.switches.shCommentCooldown'), hint: t('admin.v2.switches.shCommentCooldownHint'), min: 0, max: 3600, def: 30, step: 5 },
+      { key: 'commerce.secondhandCommentDailyLimit', label: t('admin.v2.switches.shCommentDailyLimit'), hint: t('admin.v2.switches.shCommentDailyLimitHint'), min: 0, max: 2000, def: 50, step: 5 },
+    ],
   },
   {
     title: t('admin.v2.switches.groupMoney'),
@@ -121,10 +143,33 @@ const groups = computed<Array<{ title: string; items: SwitchItem[] }>>(() => [
       { key: 'reward.checkinEnabled', label: t('admin.v2.switches.checkin'), hint: t('admin.v2.switches.checkinHint') },
       { key: 'money.withdrawalEnabled', label: t('admin.v2.switches.withdrawal'), hint: t('admin.v2.switches.withdrawalHint') },
     ],
+    numbers: [
+      { key: 'money.withdrawalMinAmountMinor', label: t('admin.v2.switches.withdrawalMinAmount'), hint: t('admin.v2.switches.withdrawalMinAmountHint'), min: 0, max: 10000000, def: 100, step: 100 },
+      { key: 'money.dualApprovalThresholdMinor', label: t('admin.v2.switches.dualApprovalThreshold'), hint: t('admin.v2.switches.dualApprovalHint'), min: 0, max: 100000000, def: 100000, step: 100 },
+      { key: 'growth.signInBasePoints', label: t('admin.v2.switches.signInBasePoints'), hint: t('admin.v2.switches.signInBasePointsHint'), min: 0, max: 100, def: 3, step: 1 },
+      { key: 'growth.signInMaxPoints', label: t('admin.v2.switches.signInMaxPoints'), hint: t('admin.v2.switches.signInMaxPointsHint'), min: 0, max: 1000, def: 10, step: 1 },
+      { key: 'growth.ugcPostDailyCap', label: t('admin.v2.switches.ugcPostDailyCap'), hint: t('admin.v2.switches.ugcPostDailyCapHint'), min: 0, max: 1000, def: 5, step: 1 },
+      { key: 'growth.ugcCommentDailyCap', label: t('admin.v2.switches.ugcCommentDailyCap'), hint: t('admin.v2.switches.ugcCommentDailyCapHint'), min: 0, max: 2000, def: 10, step: 1 },
+      { key: 'growth.ugcLikeGivenDailyCap', label: t('admin.v2.switches.ugcLikeGivenDailyCap'), hint: t('admin.v2.switches.ugcLikeGivenDailyCapHint'), min: 0, max: 2000, def: 20, step: 1 },
+      { key: 'growth.ugcLikeReceivedDailyCap', label: t('admin.v2.switches.ugcLikeReceivedDailyCap'), hint: t('admin.v2.switches.ugcLikeReceivedDailyCapHint'), min: 0, max: 2000, def: 20, step: 1 },
+    ],
   },
 ])
 
-const allKeys = groups.value.flatMap((g) => g.items.map((i) => i.key))
+const allKeys = groups.value.flatMap((g) => [
+  ...g.items.map((i) => i.key),
+  ...(g.numbers ?? []).map((n) => n.key),
+])
+
+/** 每键缺省值：开关档=1（关=0），数值档=注册表默认。load/dirty/save 统一取这里，不写死第二份缺省。 */
+const defaults = computed<Record<string, number>>(() => {
+  const map: Record<string, number> = {}
+  for (const g of groups.value) {
+    for (const i of g.items) map[i.key] = 1
+    for (const n of g.numbers ?? []) map[n.key] = n.def
+  }
+  return map
+})
 
 const loading = ref(false)
 const saving = ref(false)
@@ -135,7 +180,7 @@ const draft = reactive<Record<string, number>>({})
 
 const dirty = computed(() => {
   if (values.value === null) return false
-  return allKeys.some((k) => (Number(values.value?.[k] ?? 1)) !== (draft[k] ?? 1))
+  return allKeys.some((k) => (Number(values.value?.[k] ?? defaults.value[k])) !== (draft[k] ?? defaults.value[k]))
 })
 
 async function load(): Promise<void> {
@@ -145,7 +190,7 @@ async function load(): Promise<void> {
     values.value = data.values
     version.value = data.version
     for (const k of allKeys) {
-      draft[k] = Number(data.values?.[k] ?? 1) === 0 ? 0 : 1
+      draft[k] = Number(data.values?.[k] ?? defaults.value[k])
     }
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
@@ -165,7 +210,7 @@ async function save(): Promise<void> {
   try {
     const overrides: Record<string, number> = {}
     for (const k of allKeys) {
-      overrides[k] = draft[k] ?? 1
+      overrides[k] = draft[k] ?? defaults.value[k]
     }
     const saved = await updateForumSettings({
       expectedVersion: version.value,
@@ -208,6 +253,10 @@ onMounted(() => {
   font-weight: 600;
   color: var(--feige-text-primary, #1f2329);
 }
+.v2-switches__num {
+  width: 180px;
+}
+
 .v2-switches__hint {
   margin-left: 12px;
   color: var(--feige-text-secondary, #646a73);

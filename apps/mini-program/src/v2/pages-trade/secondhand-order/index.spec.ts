@@ -299,7 +299,8 @@ describe('v2 订单评价入口', () => {
     await vm.switchTab('BUYER')
     await flushPromises()
     const form = vm.ratingFormOf('so-star')
-    expect([form.score, form.communication, form.itemAccuracy, form.handoff]).toEqual([100, 100, 100, 100])
+    // P1 修复（2026-11-06）：四维不再默认满分，默认空值必填校验
+    expect([form.score, form.communication, form.itemAccuracy, form.handoff]).toEqual([null, null, null, null])
 
     vm.setOverallRating('so-star', 4)
     expect([form.score, form.communication, form.itemAccuracy, form.handoff]).toEqual([80, 80, 80, 80])
@@ -2532,9 +2533,12 @@ describe('v2 二手交易页 · 守卫与错误码分支', () => {
     await vm.handleRate({ id: 'so-other', state: 'PAID' })
     expect(trade.rateSecondhandOrder).not.toHaveBeenCalled()
 
-    // 评分越界（>100）
+    // 评分越界（>100）——先补齐四维过必填闸（P1 修复后空值先拦）
     const form = vm.ratingFormOf('so-rate')
     form.score = 120
+    form.communication = 90
+    form.itemAccuracy = 90
+    form.handoff = 90
     await vm.handleRate(vm.visibleOrders[0] ?? {})
     expect(vm.ratingStateOf('so-rate')).toBe('error')
     expect(vm.ratingErrorOf('so-rate')).toBe('评分必须是 0~100 的整数')

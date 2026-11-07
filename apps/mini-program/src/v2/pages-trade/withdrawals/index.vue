@@ -69,15 +69,19 @@ const moreError = ref('')
 const exhausted = ref(false)
 let pager: ReturnType<typeof withdrawalsPager> | null = null
 
+// P2 修复（2026-11-06）：未知状态不再一律渲染"已失败"——新状态词表加入时老客户端
+ // 会把中间态误标成终态。未知状态如实显示服务端原文 + 中性样式。
 function statusLabel(status: string): string {
   if (status === 'REQUESTED') return t('mini.withdrawals.status.REQUESTED')
   if (status === 'PAID') return t('mini.withdrawals.status.PAID')
-  return t('mini.withdrawals.status.FAILED')
+  if (status === 'FAILED') return t('mini.withdrawals.status.FAILED')
+  return status
 }
 function statusClass(status: string): string {
   if (status === 'REQUESTED') return 'v2-wds__badge--pending'
   if (status === 'PAID') return 'v2-wds__badge--paid'
-  return 'v2-wds__badge--failed'
+  if (status === 'FAILED') return 'v2-wds__badge--failed'
+  return 'v2-wds__badge--pending'
 }
 
 async function load(): Promise<void> {

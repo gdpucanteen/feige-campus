@@ -130,6 +130,8 @@ public final class AdminAuditService {
         VERIFICATION_REJECT(false),
         /** 认证撤销 */
         VERIFICATION_REVOKE(false),
+        /** 管理员手动认证（对从未提交申请的账号线下核验后直接通过） */
+        VERIFICATION_GRANT(false),
         /** 学校访问策略变更（影响全校学生的发布/浏览门槛） */
         SCHOOL_ACCESS_POLICY_CHANGE(false),
         /** 内容审核通过 */

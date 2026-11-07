@@ -107,7 +107,7 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
 | `assert-v2-only` | v2-purity、v2-frontend | — | `hits=0`（exempted=7 是显式豁免清单） |
 | `check-schema-catalog` | v2-purity | — | `problems=0` |
 | `check-contract-sync` | v2-purity | — | A 侧无断链；E 段"未判分"那 3 条不是绿灯也不是红灯；后端覆盖下限 289（2026-10-22 由 110 上调，只许涨不许跌） |
-| `check-sql-shape` | v2-purity | **同 job 另立一步跑 `--self-test`** | 0 违规（当前扫到 7 处 ODKU 站点、1 处自引用列） |
+| `check-sql-shape` | v2-purity | **同 job 另立一步跑 `--self-test`** | 0 违规（现读 15 处 ODKU 站点、3 处自引用列；R3/R4 侧 12 处唯一键分类点、98 个 DDL 唯一索引名） |
 | `check-v2-migrations` | v2-purity | 同上（9/9 条符合预期） | V1..V96 连续、回滚一对一、`ignored*=0`（2026-10-22 现读 96 V / 96 U） |
 | `check-baseline-table` | v2-purity | — | 表 7 行 × 9 列与 `03:19:36Z` 那份 JSON 逐格一致 |
 | `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（**15 条**场景全过；其中三条是"展品"——期望**无违规**，用来展示没有对应那条判据时长什么样；另三条是**参数闸自己**的判别力：打错字母 / 空格写法 / 环境错各一） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）+ `skipped=0`；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` + `skipped=0`（2026-10-18 收紧：原 W8-E2E-P0-3 / P0-8 两张卡已无 @Disabled，全仓 skipped=0） |

@@ -52,6 +52,39 @@
               baseYuan: (published.payload.quoteBaseFeeMinor / 100).toFixed(2),
               perKmYuan: (published.payload.quotePerKmFeeMinor / 100).toFixed(2) }) }}
           </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descWindows')">
+            {{ t('admin.v2.errandConfig.windowsInline', {
+              accept: published.payload.acceptWindowMinutes,
+              pickup: published.payload.pickupWindowMinutes,
+              delivery: published.payload.deliveryWindowMinutes }) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descCommission')">
+            {{ t('admin.v2.errandConfig.commissionInline', { pct: bpsPercent(published.payload.platformCommissionBps) }) }}
+            {{ published.payload.riderDefaultEnabled
+              ? t('admin.v2.errandConfig.riderDefaultInline', { pct: bpsPercent(published.payload.riderDefaultBps) })
+              : t('admin.v2.errandConfig.riderDefaultOff') }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descRiderLimits')">
+            {{ t('admin.v2.errandConfig.riderLimitsInline', {
+              quota: published.payload.riderDailyQuota, meters: published.payload.riderMaxDistanceMeters }) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descReceiptOps')">
+            {{ t('admin.v2.errandConfig.receiptOpsInline', {
+              lock: published.payload.receiptCodeLockMinutes,
+              cooldown: published.payload.receiptRegenerateCooldownSeconds }) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descLocationOps')">
+            {{ t('admin.v2.errandConfig.locationOpsInline', {
+              stale: published.payload.locationStaleMinutes, jump: published.payload.locationJumpMeters }) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descLimits')">
+            {{ published.payload.urgeMaxPerOrder > 0
+              ? t('admin.v2.errandConfig.urgeLimitInline', { n: published.payload.urgeMaxPerOrder })
+              : t('admin.v2.errandConfig.urgeUnlimited') }}
+            {{ published.payload.itemValueCeilingMinor > 0
+              ? t('admin.v2.errandConfig.itemValueInline', { yuan: (published.payload.itemValueCeilingMinor / 100).toFixed(0) })
+              : t('admin.v2.errandConfig.itemValueClosed') }}
+          </el-descriptions-item>
         </el-descriptions>
         <el-empty v-else :description="t('admin.v2.errandConfig.noPublished')" />
 
@@ -109,14 +142,16 @@
         <el-empty v-else :description="t('admin.v2.errandConfig.noHistory')" />
 
         <div class="v2-errand-config__actions">
-          <el-button type="primary" @click="draftOpen = true">{{ t('admin.v2.errandConfig.newDraft') }}</el-button>
+          <el-button type="primary" @click="openDraft">{{ t('admin.v2.errandConfig.newDraft') }}</el-button>
         </div>
       </template>
     </el-card>
 
-    <!-- 新建草稿：十二个开关 + 理由；依赖违规 422 时按服务端 message 提示 -->
-    <el-dialog v-model="draftOpen" :title="t('admin.v2.errandConfig.draftDialogTitle')" width="560px">
-      <el-form label-width="150px">
+    <!-- 新建草稿：以当前生效版本为底稿（整存整取，避免没改的格被打回缺省）+ 理由；依赖违规 422 时按服务端 message 提示 -->
+    <el-dialog v-model="draftOpen" :title="t('admin.v2.errandConfig.draftDialogTitle')" width="660px">
+      <el-alert v-if="draftBaseVersion !== null" class="v2-errand-config__base" type="info" :closable="false"
+                show-icon :title="t('admin.v2.errandConfig.draftBasedOn', { version: draftBaseVersion })" />
+      <el-form label-width="190px">
         <el-form-item :label="t('admin.v2.errandConfig.labelPickupEvidence')">
           <el-select v-model="draftForm.pickupEvidenceReq" style="width: 140px">
             <el-option v-for="value in EVIDENCE_REQ_OPTIONS" :key="value" :value="value" :label="value" />
@@ -160,9 +195,68 @@
         <el-form-item :label="t('admin.v2.errandConfig.labelQuotePerKm')">
           <el-input-number v-model="quotePerKmYuan" :min="0" :max="100000" :precision="2" :step="0.5" />
         </el-form-item>
+
+        <el-divider content-position="left">{{ t('admin.v2.errandConfig.groupWindows') }}</el-divider>
+        <el-form-item :label="t('admin.v2.errandConfig.labelAcceptWindow')">
+          <el-input-number v-model="draftForm.acceptWindowMinutes" :min="30" :max="2880" :step="30" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelPickupWindow')">
+          <el-input-number v-model="draftForm.pickupWindowMinutes" :min="15" :max="2880" :step="15" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelDeliveryWindow')">
+          <el-input-number v-model="draftForm.deliveryWindowMinutes" :min="30" :max="5760" :step="30" />
+        </el-form-item>
+
+        <el-divider content-position="left">{{ t('admin.v2.errandConfig.groupMoney') }}</el-divider>
+        <el-form-item :label="t('admin.v2.errandConfig.labelCommission')">
+          <el-input-number v-model="commissionPercent" :min="0" :max="10" :precision="2" :step="0.5" />
+          <div class="v2-errand-config__hint">{{ t('admin.v2.errandConfig.hintCommission') }}</div>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelRiderDefaultEnabled')">
+          <el-switch v-model="draftForm.riderDefaultEnabled" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelRiderDefault')">
+          <el-input-number v-model="riderDefaultPercent" :min="0" :max="10" :precision="2" :step="0.5"
+                           :disabled="!draftForm.riderDefaultEnabled" />
+        </el-form-item>
+
+        <el-divider content-position="left">{{ t('admin.v2.errandConfig.groupRider') }}</el-divider>
+        <el-form-item :label="t('admin.v2.errandConfig.labelRiderQuota')">
+          <el-input-number v-model="draftForm.riderDailyQuota" :min="1" :max="100" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelRiderDistance')">
+          <el-input-number v-model="draftForm.riderMaxDistanceMeters" :min="100" :max="50000" :step="500" />
+        </el-form-item>
+
+        <el-divider content-position="left">{{ t('admin.v2.errandConfig.groupReceipt') }}</el-divider>
+        <el-form-item :label="t('admin.v2.errandConfig.labelReceiptLock')">
+          <el-input-number v-model="draftForm.receiptCodeLockMinutes" :min="5" :max="240" :step="5" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelReceiptCooldown')">
+          <el-input-number v-model="draftForm.receiptRegenerateCooldownSeconds" :min="30" :max="3600" :step="30" />
+        </el-form-item>
+
+        <el-divider content-position="left">{{ t('admin.v2.errandConfig.groupLocation') }}</el-divider>
+        <el-form-item :label="t('admin.v2.errandConfig.labelLocationStale')">
+          <el-input-number v-model="draftForm.locationStaleMinutes" :min="1" :max="30" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelLocationJump')">
+          <el-input-number v-model="draftForm.locationJumpMeters" :min="50" :max="1000" :step="50" />
+        </el-form-item>
+
+        <el-divider content-position="left">{{ t('admin.v2.errandConfig.groupLimits') }}</el-divider>
         <el-form-item :label="t('admin.v2.errandConfig.labelUrgeCooldown')">
           <el-input-number v-model="draftForm.urgeCooldownMinutes" :min="0" :max="1440" :step="5" />
         </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelUrgeMax')">
+          <el-input-number v-model="draftForm.urgeMaxPerOrder" :min="0" :max="20" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.errandConfig.labelItemValueCeiling')">
+          <el-input-number v-model="itemValueCeilingYuan" :min="0" :max="100000" :precision="0" :step="500" />
+          <div class="v2-errand-config__hint">{{ t('admin.v2.errandConfig.hintItemValueCeiling') }}</div>
+        </el-form-item>
+
+        <el-divider />
         <el-form-item :label="t('admin.v2.errandConfig.labelChangeReason')">
           <el-input v-model="draftForm.changeReason" type="textarea" :rows="2" maxlength="500" />
         </el-form-item>
@@ -248,27 +342,85 @@ const drafts = ref<ConfigView[]>([])
 const history = ref<ConfigView[]>([])
 
 const draftOpen = ref(false)
-const draftForm = ref({
-  pickupEvidenceReq: 'REQUIRED' as EvidenceReq,
-  pickupEvidenceMin: 1,
-  pickupEvidenceMax: 3,
-  deliveryEvidenceReq: 'REQUIRED' as EvidenceReq,
-  deliveryEvidenceMin: 1,
-  deliveryEvidenceMax: 3,
-  phoneVisibleMinutes: 30,
-  autoCompleteHours: 48,
-  receiptCodeMaxAttempts: 5,
-  evidenceRetentionDays: 180,
-  postSaleWindowDays: 7,
-  riskExempt: false,
-  minFeeMinor: 200,
-  maxFeeMinor: 10000000,
-  currency: 'CNY' as const,
-  quoteBaseFeeMinor: 300,
-  quotePerKmFeeMinor: 100,
-  urgeCooldownMinutes: 30,
-  changeReason: '',
+
+/** 内置缺省底稿（V147 运营参数 = 上线前的硬编码口径，与后端 ErrandOperationSettings.DEFAULTS 逐字一致）。 */
+function defaultDraftForm() {
+  return {
+    pickupEvidenceReq: 'REQUIRED' as EvidenceReq,
+    pickupEvidenceMin: 1,
+    pickupEvidenceMax: 3,
+    deliveryEvidenceReq: 'REQUIRED' as EvidenceReq,
+    deliveryEvidenceMin: 1,
+    deliveryEvidenceMax: 3,
+    phoneVisibleMinutes: 30,
+    autoCompleteHours: 48,
+    receiptCodeMaxAttempts: 5,
+    evidenceRetentionDays: 180,
+    postSaleWindowDays: 7,
+    riskExempt: false,
+    minFeeMinor: 200,
+    maxFeeMinor: 10000000,
+    currency: 'CNY' as const,
+    quoteBaseFeeMinor: 300,
+    quotePerKmFeeMinor: 100,
+    urgeCooldownMinutes: 30,
+    acceptWindowMinutes: 120,
+    pickupWindowMinutes: 120,
+    deliveryWindowMinutes: 240,
+    platformCommissionBps: 300,
+    riderDefaultBps: 100,
+    riderDefaultEnabled: true,
+    riderDailyQuota: 20,
+    riderMaxDistanceMeters: 5000,
+    receiptCodeLockMinutes: 30,
+    receiptRegenerateCooldownSeconds: 120,
+    locationStaleMinutes: 3,
+    locationJumpMeters: 150,
+    urgeMaxPerOrder: 0,
+    itemValueCeilingMinor: 500000,
+    changeReason: '',
+  }
+}
+
+const draftForm = ref(defaultDraftForm())
+
+/**
+ * 新建草稿以当前生效版本为底稿：配置整存整取（32 格一起发布），从内置缺省起稿会把
+ * 管理员没动的格悄悄打回缺省。无发布行（本校从未发布）退回内置缺省。理由清空——
+ * 每一版的理由都必须是操作者本次的真实输入。
+ */
+const draftBaseVersion = ref<number | null>(null)
+function openDraft() {
+  const base = published.value
+  if (base) {
+    Object.assign(draftForm.value, base.payload, { changeReason: '' })
+    draftBaseVersion.value = base.version
+  } else {
+    Object.assign(draftForm.value, defaultDraftForm())
+    draftBaseVersion.value = null
+  }
+  draftOpen.value = true
+}
+
+// 抽成/违约比例按百分比展示（管理员口径），提交前折回万分点（契约口径：300 = 3%）。
+const commissionPercent = computed({
+  get: () => draftForm.value.platformCommissionBps / 100,
+  set: (v: number | null) => { draftForm.value.platformCommissionBps = Math.round((v ?? 0) * 100) },
 })
+const riderDefaultPercent = computed({
+  get: () => draftForm.value.riderDefaultBps / 100,
+  set: (v: number | null) => { draftForm.value.riderDefaultBps = Math.round((v ?? 0) * 100) },
+})
+// 价值声明上限按整元展示，提交前折回分（0 = 本校不收价值声明）。
+const itemValueCeilingYuan = computed({
+  get: () => draftForm.value.itemValueCeilingMinor / 100,
+  set: (v: number | null) => { draftForm.value.itemValueCeilingMinor = Math.round((v ?? 0) * 100) },
+})
+
+/** 万分点 → 百分比文本（300 → "3"、250 → "2.5"），只给看板展示用。 */
+function bpsPercent(bps: number): string {
+  return (bps / 100).toFixed(2).replace(/\.?0+$/, '')
+}
 
 // 费用区间表单用元展示（管理员口径），提交前折回分（Money 最小单位，与契约一致）。
 const minFeeYuan = computed({
@@ -447,7 +599,9 @@ defineExpose({
   phase, published, scheduled, drafts, history, draftForm, approvalOpen, approvalTitle,
   approvalIdInput, approvalReasonInput, rollbackMode, pendingPublishDraftId, pendingRollbackVersion,
   submitting, effectMode, effectiveAtDate, minFeeYuan, maxFeeYuan, quoteBaseYuan, quotePerKmYuan,
-  reload, submitDraft, openPublish, openRollback, submitApproval, cancelScheduled, evidenceText,
+  draftOpen, draftBaseVersion, commissionPercent, riderDefaultPercent, itemValueCeilingYuan,
+  reload, submitDraft, openDraft, openPublish, openRollback, submitApproval, cancelScheduled, evidenceText,
+  bpsPercent,
 })
 </script>
 
@@ -477,6 +631,16 @@ defineExpose({
 .v2-errand-config__fee-sep {
   margin: 0 8px;
   color: var(--el-text-color-secondary);
+}
+.v2-errand-config__hint {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+.v2-errand-config__base {
+  margin-bottom: 16px;
 }
 h4 {
   margin: 16px 0 8px;

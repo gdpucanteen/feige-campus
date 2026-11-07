@@ -33,7 +33,7 @@
 
     <!-- 说明 -->
     <view class="v2-withdraw__notes">
-      <text class="v2-withdraw__note">{{ t('mini.withdraw.minNote') }}</text>
+      <text class="v2-withdraw__note">{{ t('mini.withdraw.minNote', { min: minAmountYuanText }) }}</text>
       <text class="v2-withdraw__note">{{ t('mini.withdraw.reviewNote') }}</text>
       <text class="v2-withdraw__note">{{ t('mini.withdraw.arrivalNote') }}</text>
     </view>
@@ -66,6 +66,7 @@ import { useFontScale } from '../../shared/theme'
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import { createWithdrawal, getWallet, getWithdrawalCapability, type WalletAccount } from '../../services/api/money'
+import { getForumSettingsClient } from '../../services/api/content'
 import { generateIdempotencyKey } from '../../services/api/client'
 import { errorTextOf, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useMiniI18n } from '../../i18n'
@@ -88,7 +89,16 @@ const submitting = ref(false)
 const hint = ref('')
 const hintError = ref(false)
 
-const MINOR_MIN = 100 // minimum withdrawal: 1 yuan in minor units
+// 单笔提现最低金额（forum_setting money.withdrawalMinAmountMinor，client 下发）：
+// 拉取失败回退出厂 100（¥1）——服务端是权威裁决方，这里只是前置提示，不设防口径。
+const minAmountMinor = ref(100)
+/** 门槛的元展示（词条插值用）：去尾零；0=不限制时展示 0。 */
+const minAmountYuanText = computed(() => {
+  const s = (minAmountMinor.value / 100).toFixed(2)
+  if (s.endsWith('.00')) return s.slice(0, -3)
+  if (s.endsWith('0')) return s.slice(0, -1)
+  return s
+})
 
 const amountMinor = computed(() => parseYuanToMinor(yuan.value))
 
@@ -97,7 +107,7 @@ const canSubmit = computed(() => {
   if (!wallet.value || submitting.value) return false
   const minor = amountMinor.value
   if (minor === null) return false
-  if (minor < MINOR_MIN) return false
+  if (minor < minAmountMinor.value) return false
   return minor <= wallet.value.availableAmountMinor
 })
 
@@ -139,7 +149,7 @@ function fillAll(): void {
 function validate(): string | null {
   const minor = amountMinor.value
   if (minor === null) return t('mini.withdraw.error.badAmount')
-  if (minor < MINOR_MIN) return t('mini.withdraw.error.tooSmall')
+  if (minor < minAmountMinor.value) return t('mini.withdraw.error.tooSmall', { min: minAmountYuanText.value })
   if (wallet.value && minor > wallet.value.availableAmountMinor) return t('mini.withdraw.error.exceedsBalance')
   return null
 }
@@ -199,7 +209,21 @@ function goRecords(): void {
   Taro.navigateTo({ url: '/v2/pages-trade/withdrawals/index' }).catch(() => undefined)
 }
 
-onMounted(() => { void loadWallet(); void loadCapability() })
+/** 拉取 client 设置热读提现门槛：失败静默回退出厂 100（服务端是权威裁决方）。 */
+async function loadMinAmount(): Promise<void> {
+  try {
+    const settings = await getForumSettingsClient({ skipCache: true })
+    const raw = settings.values?.['money.withdrawalMinAmountMinor']
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      minAmountMinor.value = Math.floor(parsed)
+    }
+  } catch {
+    // 保持 fallback 100：网络/设置不可用不得阻断提现表单。
+  }
+}
+
+onMounted(() => { void loadWallet(); void loadCapability(); void loadMinAmount() })
 </script>
 
 <style lang="scss">

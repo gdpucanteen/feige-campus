@@ -179,7 +179,8 @@ class V2AdminModerationControllerTest {
         when(identity.adminAccountDetail(any(), eq(EXPOSED_AUTHOR)))
                 .thenReturn(new IdentityApplicationService.AccountDetail(EXPOSED_AUTHOR, 101L, "王小明",
                         false, null, null, null,
-                        Instant.parse("2026-03-01T00:00:00Z"), Instant.parse("2026-03-02T00:00:00Z"), false));
+                        Instant.parse("2026-03-01T00:00:00Z"), Instant.parse("2026-03-02T00:00:00Z"), false,
+                        null)); // 并行批次 AccountDetail +muteReason/+role 收口（2026-11-07）
         var verification = mock(com.feige.v2.identity.domain.StudentVerification.class);
         when(verification.maskedStudentNumber()).thenReturn("2023****1234");
         when(profiles.adminLatestFor(any(), eq(EXPOSED_AUTHOR), eq(101L))).thenReturn(java.util.Optional.of(verification));

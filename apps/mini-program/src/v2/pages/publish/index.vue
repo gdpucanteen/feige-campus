@@ -143,7 +143,7 @@
           v-if="emojiOpen"
           class="v2-publish__emoji-dock"
           @insert="(face) => (form.body += face)"
-          @backspace="form.body = form.body.slice(0, -1)"
+          @backspace="deleteBodyLastCodePoint"
         />
         <!-- 发布失败错误条（F2 任务 6）：保留编辑器不跳全屏错误页，红条 + 两个并列动作——
              「继续编辑」只收起提示（先把内容改完再发），「重试发布」同一份载荷再发一次
@@ -289,12 +289,13 @@
            投票选项不搬进来——它是 POLL 类型的**内容本体**（必填 2~4 项），藏进抽屉只会让
            必填项变成"找不到"；"回复权限"契约尚无字段，宁可不摆，也不能画一个收不下的开关。 -->
       <FeigeBottomSheet :visible="advancedOpen" raised :title="t('mini.publish.advancedTitle')" @close="advancedOpen = false">
-        <view class="v2-publish__adv-row feige-press" @tap="form.anonymous = !form.anonymous">
+        <view class="v2-publish__adv-row feige-press" :class="{ 'v2-publish__adv-row--disabled': !anonymousAllowed }" @tap="toggleAnonymous">
           <view class="v2-publish__adv-main">
             <text class="v2-publish__adv-label">{{ t('mini.publish.anonymousLabel') }}</text>
             <!-- hint 两条（§3.4）：①persona 规则（随机昵称头像、本帖内稳定）②责任边界（治理路径可实名追溯） -->
             <text class="v2-publish__adv-hint">{{ t('mini.anon.publish-hint') }}</text>
             <text class="v2-publish__adv-hint">{{ t('mini.anon.publish-hint-2') }}</text>
+            <text v-if="!anonymousAllowed" class="v2-publish__adv-hint">{{ t('mini.anon.party-poll-unavailable') }}</text>
           </view>
           <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
             <view v-if="form.anonymous" class="v2-publish__checkbox-check" />
@@ -607,6 +608,13 @@ const pollOptionInputs = ref<string[]>(['', ''])
 const PARTY_MIN_CAPACITY = 2
 const PARTY_MAX_CAPACITY = 500
 const PARTY_MAX_LOCATION = 128
+/** 退格按码点删（P2 修复 2026-11-07）：slice(0,-1) 会把 emoji 切成半个代理对。 */
+function deleteBodyLastCodePoint(): void {
+  const codePoints = Array.from(form.value.body)
+  codePoints.pop()
+  form.value.body = codePoints.join('')
+}
+
 const partyDate = ref('')
 const partyTime = ref('')
 const partyLocation = ref('')
@@ -674,6 +682,24 @@ function canAttachMediaForKind(kind: ContentKind): boolean {
   return kind === 'POST' || kind === 'QUESTION' || kind === 'PHOTO'
 }
 const canAttachMedia = computed(() => canAttachMediaForKind(form.value.kind))
+
+// P1-2 匿名互斥：组局（线下见面，组织者匿名=信任缺口）与投票（公示口径）不支持匿名发布。
+// 后端 ContentCommands.Publish 构造期同样 400；开关行在模板里按此呈禁用态。
+const anonymousAllowed = computed(() => form.value.kind !== 'PARTY' && form.value.kind !== 'POLL')
+
+// kind 变更为组局/投票时（无论来自类型切换、深链 ?kind=PARTY 还是草稿恢复）一律自动关闭
+// 匿名，使 UI 态、草稿态与载荷态同源收敛——toggle 与恢复路径不必各自补闸。
+watch(() => form.value.kind, (kind) => {
+  if ((kind === 'PARTY' || kind === 'POLL') && form.value.anonymous) form.value.anonymous = false
+})
+
+function toggleAnonymous(): void {
+  if (!anonymousAllowed.value) {
+    void Taro.showToast({ title: t('mini.anon.party-poll-unavailable'), icon: 'none' })
+    return
+  }
+  form.value.anonymous = !form.value.anonymous
+}
 const mediaUploading = computed(() => mediaItems.value.some((item) => item.status === 'uploading'))
 
 // ---------- 多图整体进度（2026-10-13 二轮）：单图转圈之外再给一条细进度条 "上传中 x/y" ----------
@@ -771,6 +797,8 @@ interface PublishDraftEnvelope {
   /** ISO 串：Date 过 JSON 会退化成字符串，恢复时必须显式 new Date() 还原 */
   scheduledAt: string | null
   threadRootId: string | null
+  /** 组局四件套快照（P0-1 修复，2026-11-06）：此前不存不还原，组局草稿恢复后时间/地点/人数全丢 */
+  party?: { partyDate: string; partyTime: string; partyLocation: string; partyCapacity: number } | null
 }
 
 /** 正文草稿落盘。防抖回调与「返回并保留草稿」的立即落盘**共用这一段**——
@@ -786,6 +814,13 @@ function writeFormDraft(): void {
       ? scheduledAt.value.toISOString()
       : null,
     threadRootId: threadRootId.value,
+    // 组局四件套（P0-1）：只存已选日期的快照，恢复时按 kind===PARTY 才还原；
+    // 组局时间也只存"仍未来"的快照——过期的组局恢复出来只会换来校验报错。
+    party: form.value.kind === 'PARTY' && partyDate.value && partyAt.value
+      && partyAt.value.getTime() > Date.now()
+      ? { partyDate: partyDate.value, partyTime: partyTime.value,
+          partyLocation: partyLocation.value, partyCapacity: partyCapacity.value }
+      : null,
   }
   if (draftStore.writeFormDraft(envelope)) flashDraftSaved()
 }
@@ -949,6 +984,22 @@ function applyDraftEnvelope(envelope: Record<string, unknown>): void {
 
   const rawRoot = envelope.threadRootId
   if (typeof rawRoot === 'string' && rawRoot.length > 0) threadRootId.value = rawRoot
+
+  // 组局四件套（P0-1 修复）：kind 仍为 PARTY 且快照的时间仍未来才还原——
+  // 放了很久的组局草稿时间已过去，还原出来只会换来"必须晚于当前时刻"的报错。
+  const rawParty = envelope.party as Partial<NonNullable<PublishDraftEnvelope['party']>> | null | undefined
+  if (form.value.kind === 'PARTY' && rawParty && typeof rawParty === 'object') {
+    if (typeof rawParty.partyDate === 'string') partyDate.value = rawParty.partyDate
+    if (typeof rawParty.partyTime === 'string') partyTime.value = rawParty.partyTime
+    if (typeof rawParty.partyLocation === 'string') partyLocation.value = rawParty.partyLocation
+    if (typeof rawParty.partyCapacity === 'number' && Number.isInteger(rawParty.partyCapacity)) {
+      partyCapacity.value = rawParty.partyCapacity
+    }
+    if (partyAt.value !== null && partyAt.value.getTime() <= Date.now()) {
+      partyDate.value = ''
+      partyTime.value = ''
+    }
+  }
 }
 
 function restoreDraft(): void {
@@ -1073,7 +1124,8 @@ function validate(): string {
       return t('mini.tpl.party-location-too-long', { p1: PARTY_MAX_LOCATION })
     }
     const capacity = Number(partyCapacity.value)
-    if (!Number.isFinite(capacity) || capacity < PARTY_MIN_CAPACITY || capacity > PARTY_MAX_CAPACITY) {
+    if (!Number.isInteger(capacity) || capacity < PARTY_MIN_CAPACITY || capacity > PARTY_MAX_CAPACITY) {
+      // P1（2026-11-06）：人数上限必须是整数——此前只查 Finite，10.5 可通过校验落到服务端 400
       return t('mini.tpl.party-capacity-range', { p1: PARTY_MIN_CAPACITY, p2: PARTY_MAX_CAPACITY })
     }
   }
@@ -1176,7 +1228,7 @@ async function handlePublish(): Promise<void> {
     const payload: ContentCreateInput = {
       kind: form.value.kind,
       body: form.value.body,
-      anonymous: form.value.anonymous,
+      anonymous: anonymousAllowed.value ? form.value.anonymous : false,
       visibility: form.value.visibility,
     }
     if (form.value.title.trim().length > 0) payload.title = form.value.title.trim()
@@ -1328,12 +1380,14 @@ function leaveComposer(): void {
   void Taro.switchTab({ url: '/v2/pages/feed/index' })
 }
 
-/** 是否已有未发布内容（正文/标题/图片/话题任一）：用于离开前二次确认。 */
+/** 是否已有未发布内容（正文/标题/图片/话题/组局/定时任一）：用于离开前二次确认。 */
 function hasComposeContent(): boolean {
   return form.value.body.trim().length > 0
     || form.value.title.trim().length > 0
     || mediaItems.value.length > 0
     || selectedTopicIds.value.length > 0
+    || scheduledAt.value !== null
+    || (form.value.kind === 'PARTY' && (partyDate.value !== '' || partyLocation.value.trim() !== ''))
 }
 
 // F2 任务 4：取消必须明确区分「返回并保留草稿」与「放弃草稿」——两种意图后果相反，
@@ -1396,6 +1450,9 @@ defineExpose({
   // F2 任务 1：高级选项（匿名/定时收拢处）与"有设置"高亮态
   advancedOpen,
   advancedActive,
+  // P1-2 匿名互斥：开关可用性 + 守卫式切换（用例断言 PARTY/POLL 下自动关匿名）
+  anonymousAllowed,
+  toggleAnonymous,
   openScheduleFromAdvanced,
   choosePublishImages,
   retryMediaItem,
@@ -1756,6 +1813,8 @@ defineExpose({
     &:active { background: var(--feige-surface-muted); }
     /* 只读行（如串文续写状态）：不响应按压，避免看着像能点却没反应 */
     &--static { &:active { background: transparent; } }
+    /* P1-2：匿名与组局/投票互斥时开关行呈禁用态（提示文案在行内） */
+    &--disabled { opacity: 0.55; &:active { background: transparent; } }
     &:last-child { border-bottom: none; }
   }
   &__adv-main { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }

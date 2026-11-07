@@ -63,7 +63,8 @@ import {
   acceptSecondhandOffer, cancelSecondhandOffer, listMySecondhandOffers, listReceivedSecondhandOffers,
   rejectSecondhandOffer, type SecondhandOffer,
 } from '../../services/api/trade'
-import { errorTextOf } from '../../pages/shared/page-utils'
+import { errorTextOf, formatYuanMinor } from '../../pages/shared/page-utils'
+import { dedupeToast } from '../../shared/toast'
 
 const { t } = useMiniI18n()
 
@@ -74,7 +75,8 @@ const phase = ref<'loading' | 'success' | 'error'>('loading')
 const busyId = ref('')
 
 function priceText(minor: number): string {
-  return (minor / 100).toFixed(2)
+  // P2 修复（2026-11-07）：浮点除法换算退出金额链路，统一走 page-utils 整数运算
+  return formatYuanMinor(minor)
 }
 
 function stateText(state: string): string {
@@ -84,9 +86,10 @@ function stateText(state: string): string {
 async function load(): Promise<void> {
   phase.value = 'loading'
   try {
+    // P1 修复（2026-11-06）：50→100（服务端页上限），降低报价多时 PENDING 落在窗口外的概率
     const page = tab.value === 'MINE'
-      ? await listMySecondhandOffers({ limit: 50 })
-      : await listReceivedSecondhandOffers({ limit: 50 })
+      ? await listMySecondhandOffers({ limit: 100 })
+      : await listReceivedSecondhandOffers({ limit: 100 })
     rows.value = page.items
     phase.value = 'success'
   } catch {
@@ -116,7 +119,7 @@ async function cancel(offer: SecondhandOffer): Promise<void> {
     rows.value = rows.value.map((item) => item.id === updated.id ? updated : item)
     Taro.showToast({ title: t('mini.secondhandV2.offerCancelled'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')), icon: 'none' })
+    dedupeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
   } finally {
     busyId.value = ''
   }
@@ -130,7 +133,7 @@ async function accept(offer: SecondhandOffer): Promise<void> {
     rows.value = rows.value.map((item) => item.id === updated.id ? updated : item)
     Taro.showToast({ title: t('mini.secondhandV2.offerAcceptedToast'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')), icon: 'none' })
+    dedupeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
   } finally {
     busyId.value = ''
   }
@@ -144,13 +147,24 @@ async function reject(offer: SecondhandOffer): Promise<void> {
     rows.value = rows.value.map((item) => item.id === updated.id ? updated : item)
     Taro.showToast({ title: t('mini.secondhandV2.offerRejectedToast'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')), icon: 'none' })
+    dedupeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
   } finally {
     busyId.value = ''
   }
 }
 
 onMounted(() => { void load() })
+
+// P1 修复（2026-11-06）：跨页返回时静默重拉——此前只在挂载时拉一次，
+// 支付/取消报价后返回本页看到的还是旧状态。
+Taro.useDidShow(() => {
+  if (didShowFirst) {
+    didShowFirst = false
+    return
+  }
+  void load()
+})
+let didShowFirst = true
 </script>
 
 <style scoped>

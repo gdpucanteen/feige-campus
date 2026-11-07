@@ -279,13 +279,15 @@ describe('v2 发布二手商品页', () => {
     taro.getStorageSync.mockReturnValue(JSON.stringify({
       title: 'draft item', description: 'clean', conditionLevel: 'GOOD', priceYuan: '8.5',
       category: 'daily', contactPolicy: 'DM_ONLY', anonymous: true,
-      imagePaths: ['wxfile://draft.jpg'], imageMediaIds: [''],
+      // P2 修复后（2026-11-07）：草稿不再存本地临时路径；旧草稿里的路径字段会被忽略，
+      // 已传完（有 mediaId）的项以占位 + done 态还原。
+      imagePaths: ['wxfile://draft.jpg'], imageMediaIds: ['m-1'],
     }))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as LpVm
     expect(vm.title).toBe('draft item')
     expect(vm.anonymous).toBe(true)
-    expect(vm.imagePaths).toEqual(['wxfile://draft.jpg'])
+    expect(vm.imagePaths).toEqual([''])
     vm.title = 'updated draft'
     await flushPromises()
     // 草稿落盘已改为 300ms 防抖（合并连续输入）：等待防抖窗口后断言最终一次写盘

@@ -20,6 +20,17 @@
             <el-radio-button value="success">{{ t('admin.v2.security.loginLogs.resultSuccess') }}</el-radio-button>
             <el-radio-button value="failed">{{ t('admin.v2.security.loginLogs.resultFailed') }}</el-radio-button>
           </el-radio-group>
+          <el-input
+            v-model="accountFilter"
+            class="v2-login-logs__account"
+            :placeholder="t('admin.v2.security.loginLogs.accountPlaceholder')"
+            :disabled="list.busy.value"
+            clearable
+            data-test="login-logs-account"
+            style="width: 320px"
+            @change="runQuery"
+            @clear="runQuery"
+          />
           <el-switch
             v-model="anomalyOnly"
             :disabled="list.busy.value"
@@ -139,11 +150,15 @@ const resultFilter = ref<ResultFilter>('all')
 
 const anomalyOnly = ref(false)
 
+/** 按账号 UUID 精确检索（2026-11-08）：空 = 不限；非法 UUID 由服务端 400 形验，页面不做前置校验。 */
+const accountFilter = ref('')
+
 const list = useCursorList<AdminLoginLogRow, AdminLoginLogQuery>({
   fetchPage: (query) => listAdminLoginLogs(query),
   filter: () => ({
     anomalyOnly: anomalyOnly.value || undefined,
     success: resultFilter.value === 'all' ? undefined : resultFilter.value === 'success',
+    accountId: accountFilter.value.trim() === '' ? undefined : accountFilter.value.trim(),
   }),
 })
 

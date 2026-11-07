@@ -66,8 +66,9 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     icon: 'Van',
     children: [
       { path: '/v2/riders', title: '骑手列表', icon: 'User', i18nKey: 'admin.menu.riders', permission: 'errand.riders' },
-      // P2-03（D7 延后并隐藏）：骑手收益明细端点/页面未落地，先隐藏入口，避免只读空页冒充已交付。
-      // { path: '/v2/riders/earnings', title: '骑手收益', icon: 'Money', permission: 'errand.riders' },
+      // P2-03 收口：骑手收益明细端点（GET /admin/errand/riders/{id}/earnings）已落地并被页面调用，
+      // 原隐藏理由（端点未落地）失效；入口恢复下发，与 router/index.ts 同步。
+      { path: '/v2/riders/earnings', title: '骑手收益', icon: 'Money', permission: 'errand.riders' },
       { path: '/v2/errand', title: '跑腿工作台', icon: 'List', i18nKey: 'admin.menu.errand', permission: 'errand.orders' },
       // 2026-10-09 V4 第四/五批：SLA 救援任务与风险申诉同 errand.orders 权限域；区域挂在配置域（拦截器 zones** → errand.settings）
       { path: '/v2/errand/sla-tasks', title: '跑腿救援队列', icon: 'Warning', i18nKey: 'admin.menu.slaTasks', permission: 'errand.orders' },

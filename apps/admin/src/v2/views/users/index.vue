@@ -220,6 +220,31 @@
       </template>
     </el-dialog>
 
+    <!-- 手动认证（线下窗口核验）：给从未提交过申请的账号直接落一条已通过的 OFFLINE_COUNTER。
+         与自助认证同闸：校级管理员 + MFA + 同校；已生效记录/学号冲突一律 409 如实提示。 -->
+    <el-dialog v-model="verifyVisible" :title="t('admin.v2.users.grantVerifyTitle')" width="520px">
+      <p v-if="verifyTarget" class="v2-users__dialog-fact">
+        {{ t('admin.v2.users.dialogAccount') }} {{ verifyTarget.userId }} · {{ maskedOrDash(verifyTarget.nickname) }} ·
+        {{ t('admin.v2.users.labelVerification') }} {{ verificationStatusText(verifyTarget.verification) }}
+      </p>
+      <el-form>
+        <el-form-item :label="t('admin.v2.users.labelStudentNumber')">
+          <el-input v-model="verifyStudentNumber" maxlength="32" :placeholder="t('admin.v2.users.studentNumberPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.orders.labelReason')">
+          <el-input v-model="verifyReason" type="textarea" :rows="3" maxlength="512" :placeholder="t('admin.v2.users.grantVerifyReasonPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.users.labelOtp')">
+          <el-input v-model="verifyOtpCode" maxlength="16" :placeholder="t('admin.v2.users.otpPlaceholder')" />
+        </el-form-item>
+      </el-form>
+      <p class="v2-users__dialog-note">{{ t('admin.v2.users.grantVerifyNote') }}</p>
+      <template #footer>
+        <el-button :disabled="verifySubmitting" @click="verifyVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="verifySubmitting" @click="confirmGrantVerify">{{ t('admin.v2.users.actionGrantVerify') }}</el-button>
+      </template>
+    </el-dialog>
+
     <!-- V112 成长画像只读弹窗：积分/等级/好评率/近期签到记录。 -->
     <el-dialog v-model="growthVisible" :title="t('admin.v2.users.growth')" width="520px">
       <p v-if="growthTarget" class="v2-users__dialog-fact">
@@ -288,9 +313,10 @@
       </template>
     </el-dialog>
 
-    <!-- 用户档案抽屉（V69）：内容审核台的作者链接落到这里；列表按页加载，
-         本页没有按 userId 直查的服务端路由，所以档案数据只在当前已加载行里找，
-         找不到就如实给出该 ID 与搜索提示，绝不编一份档案。 -->
+    <!-- 用户档案抽屉（V69）：内容审核台的作者链接落到这里。
+         档案行有两源：当前已加载列表行优先（字段最全），深链且本页没有该行时由
+         GET /admin/users/{id} 合成（昵称/角色/认证/注册时间/账号状态）。
+         两源都拿不到才提示"档案读取失败"，不再把深链做成死链。 -->
     <el-drawer v-model="detailVisible" :title="t('admin.v2.users.drawerTitle')" size="640px">
       <template v-if="detailUser">
         <!-- 顶部档案卡（2026-10-17）：头像 + 昵称/ID + 注册年限；禁言/拉黑横幅只在扩展字段下发时出现，不下发就不渲染。 -->
@@ -324,7 +350,15 @@
         <el-descriptions :column="1" border class="v2-users__profile-desc">
           <el-descriptions-item :label="t('admin.v2.users.labelPhone')">{{ maskedOrDash(detailUser.phone) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.common.colRole')">{{ actorRoleText(detailUser.role) }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.users.labelVerification')">{{ verificationStatusText(detailUser.verification) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.users.labelVerification')">
+            {{ verificationStatusText(detailUser.verification) }}
+            <!-- 未认证才给入口；已认证的账号走"撤销认证"（verification-review 页），不在这里重复放行。 -->
+            <el-button
+              v-if="canGrantVerification && detailUser.verification !== 'VERIFIED'"
+              size="small" type="primary" link :disabled="list.busy.value"
+              @click="openGrantVerify(detailUser)"
+            >{{ t('admin.v2.users.actionGrantVerify') }}</el-button>
+          </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.users.colRegisteredAt')">{{ formatRfc3339(detailUser.registeredAt) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.common.tenantShort')">{{ detailUser.tenantId }}</el-descriptions-item>
         </el-descriptions>
@@ -362,6 +396,7 @@
         </div>
         <p class="v2-users__note">{{ t('admin.v2.users.detailActionsNote') }}</p>
       </template>
+      <p v-else-if="detailLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
       <p v-else class="v2-users__note">
         {{ t('admin.v2.users.detailMissing', { userId: detailUserId }) }}
       </p>
@@ -426,6 +461,12 @@
             <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
               <template #default="{ row }">{{ formatRfc3339(asTimeline(row).createdAt) || '—' }}</template>
             </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colActions')" width="120" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" :disabled="timelineDetailLoading"
+                           @click="openErrandDetail(asTimeline(row))">{{ t('admin.v2.users.timelineViewOrder') }}</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </el-tab-pane>
         <el-tab-pane :label="t('admin.v2.users.timelineTabSecondhand')" name="secondhand">
@@ -444,6 +485,83 @@
             </el-table-column>
             <el-table-column :label="t('admin.v2.common.colState')" width="130">
               <template #default="{ row }">{{ timelineStateText('secondhand', asTimeline(row).status) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
+              <template #default="{ row }">{{ formatRfc3339(asTimeline(row).createdAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colActions')" width="120" fixed="right">
+              <template #default="{ row }">
+                <!-- 买过的行 id 是订单号，可直接打开订单工作台详情；卖出的行 id 是商品号，
+                     服务端目前没有商品详情读端点，这里不给一个点了必然 404 的假按钮。 -->
+                <el-button v-if="asTimeline(row).role === 'BUYER'" size="small"
+                           :disabled="timelineDetailLoading"
+                           @click="openSecondhandOrderDetail(asTimeline(row))">{{ t('admin.v2.users.timelineViewOrder') }}</el-button>
+                <span v-else class="v2-users__absent">—</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane :label="t('admin.v2.users.timelineTabComments')" name="comments">
+          <p v-if="commentsLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+          <p v-else-if="commentsError" class="v2-users__phase--error">{{ commentsError }}</p>
+          <el-empty v-else-if="commentsRows.length === 0" :description="t('admin.v2.users.timelineCommentsEmpty')" />
+          <el-table v-else :data="commentsRows" class="v2-users__posts-table">
+            <el-table-column :label="t('admin.v2.users.timelineCommentsBody')" min-width="220">
+              <template #default="{ row }">{{ maskedOrDash(asTimeline(row).excerpt) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colState')" width="110">
+              <template #default="{ row }">
+                <el-tag :type="contentStateTag(asTimeline(row).state)">{{ contentStateText(asTimeline(row).state) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
+              <template #default="{ row }">{{ formatRfc3339(asTimeline(row).createdAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colActions')" width="140" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" :disabled="postBodyLoading || !asTimeline(row).refId"
+                           @click="openTimelineContent(asTimeline(row))">{{ t('admin.v2.users.timelineViewSource') }}</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane :label="t('admin.v2.users.timelineTabReports')" name="reports">
+          <p v-if="reportsLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+          <p v-else-if="reportsError" class="v2-users__phase--error">{{ reportsError }}</p>
+          <el-empty v-else-if="reportsRows.length === 0" :description="t('admin.v2.users.timelineReportsEmpty')" />
+          <el-table v-else :data="reportsRows" class="v2-users__posts-table">
+            <el-table-column :label="t('admin.v2.users.timelineReportsDetail')" min-width="200">
+              <template #default="{ row }">{{ maskedOrDash(asTimeline(row).excerpt) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.timelineReportsTarget')" width="150">
+              <template #default="{ row }">{{ reportTargetText(asTimeline(row).role) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colState')" width="110">
+              <template #default="{ row }">{{ reportStateText(asTimeline(row).state) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
+              <template #default="{ row }">{{ formatRfc3339(asTimeline(row).createdAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colActions')" width="140" fixed="right">
+              <template #default="{ row }">
+                <!-- 目标不是内容（用户等）时没有正文可读：refId 承载 targetId，只有
+                     targetType=CONTENT 才把它当内容号打开，别的一律禁用按钮。 -->
+                <el-button size="small" :disabled="postBodyLoading || asTimeline(row).role !== 'CONTENT'"
+                           @click="openTimelineContent(asTimeline(row))">{{ t('admin.v2.users.timelineViewSource') }}</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane :label="t('admin.v2.users.timelineTabPoints')" name="points">
+          <p v-if="pointsLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+          <p v-else-if="pointsError" class="v2-users__phase--error">{{ pointsError }}</p>
+          <el-empty v-else-if="pointsRows.length === 0" :description="t('admin.v2.users.timelinePointsEmpty')" />
+          <el-table v-else :data="pointsRows" class="v2-users__posts-table">
+            <el-table-column :label="t('admin.v2.users.timelinePointsDelta')" width="110">
+              <template #default="{ row }">{{ pointsDeltaText(asTimeline(row).excerpt) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.timelinePointsReason')" min-width="160">
+              <template #default="{ row }">{{ pointsReasonText(asTimeline(row).excerpt) }}</template>
             </el-table-column>
             <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
               <template #default="{ row }">{{ formatRfc3339(asTimeline(row).createdAt) || '—' }}</template>
@@ -528,6 +646,32 @@
         <el-button :disabled="postBodyLoading" @click="postBodyVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 档案内的订单/任务详情：跑腿任务与二手买家订单都走管理端订单工作台的同一详情端点，
+         不另拼一份"看起来像详情"的摘要。卖家商品行没有商品详情读端点，故不提供按钮。 -->
+    <el-dialog v-model="timelineDetailVisible" :title="timelineDetailTitle" width="600px">
+      <p v-if="timelineDetailLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+      <p v-else-if="timelineDetailError" class="v2-users__phase--error">{{ timelineDetailError }}</p>
+      <template v-else>
+        <el-descriptions :column="1" border>
+          <el-descriptions-item v-for="fact in timelineDetailFacts" :key="fact.label" :label="fact.label">
+            {{ fact.value }}
+          </el-descriptions-item>
+        </el-descriptions>
+        <template v-if="timelineDetailMoves.length > 0">
+          <h4 class="v2-users__posts-title">{{ t('admin.v2.users.timelineMovesTitle') }}</h4>
+          <el-timeline>
+            <el-timeline-item v-for="(move, index) in timelineDetailMoves" :key="`${move.at}-${index}`"
+                              :timestamp="formatRfc3339(move.at) || '—'">
+              {{ move.text }}
+            </el-timeline-item>
+          </el-timeline>
+        </template>
+      </template>
+      <template #footer>
+        <el-button :disabled="timelineDetailLoading" @click="timelineDetailVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -556,8 +700,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { actOnUser, getAdminContent, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow, muteUser, unmuteUser, blacklistUser, unblacklistUser, getAdminUserDetail, listUserTimeline, listUserDmConversations, listUserDmMessages, type AdminTimelineItem, type AdminDmConversationView, type AdminDmMessageView, type AdminUserDetailView, getAdminUserGrowth, getUserRating } from '../../api/admin'
-import type { AdminContentDetail } from '../../api/admin'
+import { actOnUser, getAdminContent, getAdminOrderDetail, getAdminErrandOrder, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow, muteUser, unmuteUser, blacklistUser, unblacklistUser, getAdminUserDetail, grantAdminUserVerification, listUserTimeline, listUserDmConversations, listUserDmMessages, type AdminTimelineItem, type AdminDmConversationView, type AdminDmMessageView, type AdminUserDetailView, getAdminUserGrowth, getUserRating } from '../../api/admin'
+import type { AdminContentDetail, AdminErrandOrderDetail } from '../../api/admin'
 import { me } from '../../api/auth'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
 import {
@@ -568,9 +712,11 @@ import {
   contentKindText,
   contentStateTag,
   contentStateText,
+  formatMoneyMinor,
   formatRfc3339,
   isUuidV7,
   maskedOrDash,
+  orderStateText,
   verificationStatusText,
 } from '../shared/format'
 import type { TagType } from '../shared/format'
@@ -964,7 +1110,7 @@ async function confirmSanction(): Promise<void> {
 
   const otpCodeValue = sanctionOtpCode.value.trim()
   const body = { reason: text, ...(otpCodeValue !== '' ? { otpCode: otpCodeValue } : {}) }
-  // 桩函数在接通前必然 reject：失败提示如实说明"接口待接通"，绝不假装成功。
+  // 四条动作都已接真端点（禁止在客户端假装成功）：失败按服务端错误码如实提示。
   const call = sanctionKind.value === 'MUTE'
     ? () => muteUser(target.userId, { durationMinutes: sanctionDurationMinutes.value, ...body })
     : sanctionKind.value === 'UNMUTE'
@@ -986,14 +1132,97 @@ async function confirmSanction(): Promise<void> {
   if (detailUserId.value !== '') await loadUserDetail(detailUserId.value)
 }
 
+// ---------- 管理员手动认证（线下窗口核验） ----------
+
+const verifyVisible = ref(false)
+const verifyTarget = ref<UserRow | null>(null)
+const verifyStudentNumber = ref('')
+const verifyReason = ref('')
+const verifyOtpCode = ref('')
+const verifySubmitting = ref(false)
+/** 入口显隐：只有校级/平台管理员能手动认证（服务端同一谓词 schoolAdministrator()），
+ *  权限未知时保持 false——不给一个点了必然 403 的按钮。 */
+const canGrantVerification = ref(false)
+
+function openGrantVerify(row: UserRow): void {
+  verifyTarget.value = row
+  verifyStudentNumber.value = ''
+  verifyReason.value = ''
+  verifyOtpCode.value = ''
+  verifyVisible.value = true
+}
+
+async function confirmGrantVerify(): Promise<void> {
+  const target = verifyTarget.value
+  if (!target || verifySubmitting.value) return
+  const studentNumber = verifyStudentNumber.value.trim()
+  if (studentNumber.length < 4) {
+    ElMessage.warning(t('admin.v2.users.studentNumberTooShort'))
+    return
+  }
+  const reason = verifyReason.value.trim()
+  if (reason.length < 2) {
+    ElMessage.warning(t('admin.v2.users.reasonTooShort'))
+    return
+  }
+  if (reason.length > 512) {
+    ElMessage.warning(t('admin.v2.users.reasonTooLong'))
+    return
+  }
+  verifySubmitting.value = true
+  try {
+    const otp = verifyOtpCode.value.trim()
+    await grantAdminUserVerification(target.userId,
+      { studentNumber, reason, ...(otp !== '' ? { otpCode: otp } : {}) })
+    verifyVisible.value = false
+    verifyTarget.value = null
+    ElMessage.success(t('admin.v2.users.grantVerifyDone'))
+    await list.reload()
+    if (detailUserId.value !== '') await loadUserDetail(detailUserId.value)
+  } catch (cause) {
+    // 409 = 已有生效记录或学号被占；403 = 角色/MFA 不足。都按服务端原文提示，不吞成"成功"。
+    ElMessage.warning(describeActionFailure(cause))
+  } finally {
+    verifySubmitting.value = false
+  }
+}
+
 // ---------- 用户档案抽屉（V69）：承接内容审核台的作者深链 ----------
 
 const detailVisible = ref(false)
-/** 档案锚定的 userId：detailUser 永远从已加载行里现查，列表刷新后档案自动跟上最新事实。 */
+/** 档案锚定的 userId：行存在时行是首选事实源，行不存在的深链由 GET /admin/users/{id} 兜底。 */
 const detailUserId = ref('')
+/**
+ * 档案行。两个事实源、一条优先级：
+ * 1. 当前已加载的用户列表行（字段最全：手机号/内容数/角色）；
+ * 2. 深链进来、列表里没有这一行时，用服务端 {@code GET /admin/users/{id}} 的档案详情合成
+ *    一行（昵称/角色/认证状态/注册时间/账号状态）。此前这里只认列表行，从内容审核台
+ *    作者链接进来几乎必然落到"档案未加载"——那等于把深链做成了死链。
+ * 合成行没有手机号与内容数：那是列表投影独有的字段，界面如实显示"—"，不编造。
+ */
 const detailUser = computed<UserRow | null>(() => {
-  if (detailUserId.value === '') return null
-  return list.loaded.value.find((user) => user.userId === detailUserId.value) ?? null
+  const id = detailUserId.value
+  if (id === '') return null
+  const row = list.loaded.value.find((user) => user.userId === id)
+  const d = userDetail.value
+  if (row) {
+    return {
+      ...row,
+      role: (d?.role as UserRow['role'] | undefined) ?? row.role,
+      verification: (d?.verification as UserRow['verification'] | undefined) ?? row.verification,
+    }
+  }
+  if (!d) return null
+  return {
+    userId: d.userId,
+    tenantId: d.tenantId,
+    nickname: d.displayName,
+    role: (d.role ?? 'STUDENT') as UserRow['role'],
+    verification: (d.verification ?? 'UNVERIFIED') as UserRow['verification'],
+    status: d.banned ? 'DISABLED' : 'ACTIVE',
+    registeredAt: d.registeredAt,
+    lastActiveAt: d.lastActiveAt ?? undefined,
+  } as UserRow
 })
 
 /** el-table 插槽行收窄（帖子小表），与主表 asRow 同一理由。 */
@@ -1043,12 +1272,17 @@ async function loadAuthorPosts(userId: string): Promise<void> {
 // 抽屉打开时拉取：封禁/禁言横幅的事实源。拉取失败不阻断抽屉，横幅不渲染（不编造禁言事实）。
 
 const userDetail = ref<AdminUserDetailView | null>(null)
+/** 档案详情读取中：区分"还没读回来"与"读回来也没有这个人"，避免深链一开就闪一屏"未找到"。 */
+const detailLoading = ref(false)
 
 async function loadUserDetail(userId: string): Promise<void> {
+  detailLoading.value = true
   try {
     userDetail.value = await getAdminUserDetail(userId, { skipCache: true })
   } catch {
     userDetail.value = null
+  } finally {
+    if (detailUserId.value === userId) detailLoading.value = false
   }
 }
 
@@ -1066,6 +1300,18 @@ const secondhandRows = ref<AdminTimelineItem[]>([])
 const secondhandLoading = ref(false)
 const secondhandError = ref('')
 
+const commentsRows = ref<AdminTimelineItem[]>([])
+const commentsLoading = ref(false)
+const commentsError = ref('')
+
+const reportsRows = ref<AdminTimelineItem[]>([])
+const reportsLoading = ref(false)
+const reportsError = ref('')
+
+const pointsRows = ref<AdminTimelineItem[]>([])
+const pointsLoading = ref(false)
+const pointsError = ref('')
+
 /** el-table 插槽行收窄为时间线条目。 */
 function asTimeline(row: unknown): AdminTimelineItem {
   return row as AdminTimelineItem
@@ -1080,6 +1326,47 @@ function errandRoleText(role: string | undefined): string {
   if (role === 'PUBLISHER') return t('admin.v2.users.errandRolePublisher')
   if (role === 'RIDER') return t('admin.v2.users.errandRoleRider')
   return role || '—'
+}
+
+/** 举报状态中文映射：举报裁决队列同值域。 */
+const REPORT_STATE_KEY: Record<string, string> = {
+  PENDING: 'reportStatePending',
+  FOLDED: 'reportStateFolded',
+  OPEN: 'reportStateOpen',
+  UPHELD: 'reportStateUpheld',
+  REJECTED: 'reportStateRejected',
+}
+
+/** 举报目标类型中文映射（ReactionTargetType）。 */
+const REPORT_TARGET_KEY: Record<string, string> = {
+  COMMENT: 'reportTargetComment',
+  CONTENT: 'reportTargetContent',
+  MEDIA: 'reportTargetMedia',
+}
+
+function reportStateText(state: string | undefined): string {
+  if (!state) return '—'
+  const key = REPORT_STATE_KEY[state]
+  return key ? t(`admin.v2.users.${key}`) : state
+}
+
+function reportTargetText(target: string | undefined): string {
+  if (!target) return '—'
+  const key = REPORT_TARGET_KEY[target]
+  return key ? t(`admin.v2.users.${key}`) : target
+}
+
+/** 积分流水行摘要格式 "+5 POST"：拆出分值与事由两列。 */
+function pointsDeltaText(excerpt: string | undefined): string {
+  if (!excerpt) return '—'
+  const spaceAt = excerpt.indexOf(' ')
+  return spaceAt > 0 ? excerpt.slice(0, spaceAt) : excerpt
+}
+
+function pointsReasonText(excerpt: string | undefined): string {
+  if (!excerpt) return '—'
+  const spaceAt = excerpt.indexOf(' ')
+  return spaceAt > 0 ? excerpt.slice(spaceAt + 1) : '—'
 }
 
 function secondhandRoleText(role: string | undefined): string {
@@ -1143,6 +1430,42 @@ async function loadTimelineTab(tab: string, userId: string): Promise<void> {
       secondhandError.value = describeActionFailure(cause)
     } finally {
       secondhandLoading.value = false
+    }
+  } else if (tab === 'comments') {
+    commentsLoading.value = true
+    commentsError.value = ''
+    commentsRows.value = []
+    try {
+      const page = await listUserTimeline(userId, 'comments', { limit: 20 })
+      commentsRows.value = page.items ?? []
+    } catch (cause) {
+      commentsError.value = describeActionFailure(cause)
+    } finally {
+      commentsLoading.value = false
+    }
+  } else if (tab === 'reports') {
+    reportsLoading.value = true
+    reportsError.value = ''
+    reportsRows.value = []
+    try {
+      const page = await listUserTimeline(userId, 'reports', { limit: 20 })
+      reportsRows.value = page.items ?? []
+    } catch (cause) {
+      reportsError.value = describeActionFailure(cause)
+    } finally {
+      reportsLoading.value = false
+    }
+  } else if (tab === 'points') {
+    pointsLoading.value = true
+    pointsError.value = ''
+    pointsRows.value = []
+    try {
+      const page = await listUserTimeline(userId, 'points', { limit: 20 })
+      pointsRows.value = page.items ?? []
+    } catch (cause) {
+      pointsError.value = describeActionFailure(cause)
+    } finally {
+      pointsLoading.value = false
     }
   }
 }
@@ -1226,6 +1549,7 @@ function openDetail(userId: string): void {
   postBodyVisible.value = false
   postBody.value = null
   userDetail.value = null
+  detailLoading.value = false
   // 每次开档案都回到「论坛行为」tab 并清空其它 tab 的加载状态，
   // 避免上一个用户的跑腿/二手结果残留到下一个档案里。
   activeTimelineTab.value = 'forum'
@@ -1269,17 +1593,123 @@ const postBodyLoading = ref(false)
 const postBodyError = ref('')
 const postBody = ref<AdminContentDetail | null>(null)
 
-async function openPostBody(row: ContentRow): Promise<void> {
+async function loadContentBody(contentId: string): Promise<void> {
   postBodyVisible.value = true
   postBodyLoading.value = true
   postBodyError.value = ''
   postBody.value = null
   try {
-    postBody.value = await getAdminContent(row.contentId, { skipCache: true })
+    postBody.value = await getAdminContent(contentId, { skipCache: true })
   } catch (cause) {
     postBodyError.value = describeActionFailure(cause)
   } finally {
     postBodyLoading.value = false
+  }
+}
+
+async function openPostBody(row: ContentRow): Promise<void> {
+  await loadContentBody(row.contentId)
+}
+
+/** 评论/举报时间线行 → 原帖正文：refId 是评论所属内容号（举报行是 CONTENT 目标号）。 */
+async function openTimelineContent(row: AdminTimelineItem): Promise<void> {
+  const contentId = row.refId
+  if (!contentId || !isUuidV7(contentId)) return
+  await loadContentBody(contentId)
+}
+
+// ---------- 档案内的订单/任务详情 ----------
+
+const timelineDetailVisible = ref(false)
+const timelineDetailLoading = ref(false)
+const timelineDetailError = ref('')
+const timelineDetailTitle = ref('')
+const timelineDetailFacts = ref<Array<{ label: string; value: string }>>([])
+const timelineDetailMoves = ref<Array<{ at: string; text: string }>>([])
+
+function resetTimelineDetail(): void {
+  timelineDetailFacts.value = []
+  timelineDetailMoves.value = []
+  timelineDetailError.value = ''
+}
+
+function fact(label: string, value: string | undefined | null): { label: string; value: string } | null {
+  return value === undefined || value === null || value === '' ? null : { label, value }
+}
+
+/** 二手买家订单：事实来自 GET /admin/orders/{id}（订单工作台同一投影）。 */
+async function openSecondhandOrderDetail(row: AdminTimelineItem): Promise<void> {
+  if (!isUuidV7(row.id)) return
+  timelineDetailVisible.value = true
+  timelineDetailLoading.value = true
+  timelineDetailTitle.value = t('admin.v2.users.timelineSecondhandOrderTitle')
+  resetTimelineDetail()
+  try {
+    const detail = await getAdminOrderDetail(row.id, { skipCache: true })
+    const facts = [
+      fact(t('admin.v2.users.timelineOrderNo'), detail.orderNo),
+      fact(t('admin.v2.users.timelineListingTitle'), detail.listingTitle),
+      fact(t('admin.v2.common.colState'), orderStateText(detail.orderState)),
+      fact(t('admin.v2.users.timelinePaymentState'), detail.paymentState),
+      fact(t('admin.v2.users.timelineEscrowState'), detail.escrowState),
+      fact(t('admin.v2.users.timelineSettlementState'), detail.settlementState),
+      fact(t('admin.v2.users.timelinePrice'), formatMoneyMinor(detail.priceMinor, detail.currency)),
+      fact(t('admin.v2.users.timelinePaid'), formatMoneyMinor(detail.paidMinor, detail.currency)),
+      fact(t('admin.v2.users.timelineRefunded'), formatMoneyMinor(detail.refundedMinor, detail.currency)),
+      fact(t('admin.v2.users.timelineBuyer'), detail.buyerId),
+      fact(t('admin.v2.users.timelineSeller'), detail.sellerId),
+      fact(t('admin.v2.common.colCreatedAt'), formatRfc3339(detail.createdAt)),
+      fact(t('admin.v2.users.timelinePaidAt'), formatRfc3339(detail.paidAt)),
+      fact(t('admin.v2.users.timelineShippedAt'), formatRfc3339(detail.shippedAt)),
+      fact(t('admin.v2.users.timelineReceivedAt'), formatRfc3339(detail.receivedAt)),
+      fact(t('admin.v2.users.timelineCompletedAt'), formatRfc3339(detail.completedAt)),
+    ].filter((item): item is { label: string; value: string } => item !== null)
+    timelineDetailFacts.value = facts
+    timelineDetailMoves.value = (detail.timeline ?? []).map((move) => ({
+      at: move.movedAt,
+      text: `${move.action} · ${move.orderStateFrom} → ${move.orderStateTo}`,
+    }))
+  } catch (cause) {
+    timelineDetailError.value = describeActionFailure(cause)
+  } finally {
+    timelineDetailLoading.value = false
+  }
+}
+
+/** 跑腿任务：事实来自 GET /admin/errand/orders/{id}（处置详情，含证据/争议/轨迹）。 */
+async function openErrandDetail(row: AdminTimelineItem): Promise<void> {
+  if (!isUuidV7(row.id)) return
+  timelineDetailVisible.value = true
+  timelineDetailLoading.value = true
+  timelineDetailTitle.value = t('admin.v2.users.timelineErrandOrderTitle')
+  resetTimelineDetail()
+  try {
+    const detail: AdminErrandOrderDetail = await getAdminErrandOrder(row.id, { skipCache: true })
+    const facts = [
+      fact(t('admin.v2.users.timelineOrderNo'), detail.orderNo),
+      fact(t('admin.v2.users.timelineDesc'), detail.itemDescription),
+      fact(t('admin.v2.users.timelineItemType'), detail.itemType),
+      fact(t('admin.v2.users.timelinePickup'), detail.pickupPoint),
+      fact(t('admin.v2.users.timelineDeliverTo'), detail.deliverToPoint),
+      fact(t('admin.v2.common.colState'), timelineStateText('errand', detail.state)),
+      fact(t('admin.v2.users.timelineFee'), formatMoneyMinor(detail.rewardAmountMinor, detail.currency)),
+      fact(t('admin.v2.users.timelinePublisher'), detail.publisherId),
+      fact(t('admin.v2.users.timelineRider'), detail.riderId),
+      fact(t('admin.v2.users.timelineDispute'), detail.dispute.status
+        + (detail.dispute.category ? ` · ${detail.dispute.category}` : '')),
+      fact(t('admin.v2.users.timelineDisputeDetail'), detail.dispute.description),
+      fact(t('admin.v2.users.timelineLocation'), detail.location.status
+        + (detail.location.anomalyReason ? ` · ${detail.location.anomalyReason}` : '')),
+      fact(t('admin.v2.users.timelineEvidence'), String(detail.evidence.length)),
+      fact(t('admin.v2.common.colCreatedAt'), formatRfc3339(detail.createdAt)),
+      fact(t('admin.v2.users.timelineDeliveredAt'), formatRfc3339(detail.deliveredAt)),
+      fact(t('admin.v2.users.timelineCompletedAt'), formatRfc3339(detail.completedAt)),
+    ].filter((item): item is { label: string; value: string } => item !== null)
+    timelineDetailFacts.value = facts
+  } catch (cause) {
+    timelineDetailError.value = describeActionFailure(cause)
+  } finally {
+    timelineDetailLoading.value = false
   }
 }
 
@@ -1371,6 +1801,15 @@ defineExpose({
   LIVE_ACTIONS,
   ROLE_GATE_NOTICE,
   canIssueRoles,
+  verifyVisible,
+  verifyTarget,
+  verifyStudentNumber,
+  verifyReason,
+  verifyOtpCode,
+  verifySubmitting,
+  canGrantVerification,
+  openGrantVerify,
+  confirmGrantVerify,
   detailVisible,
   detailUserId,
   detailUser,
@@ -1429,6 +1868,9 @@ onMounted(() => {
   me().then((user) => {
     selfId.value = user.userId
     canIssueRoles.value = user.role === 'PLATFORM_ADMIN'
+    // 手动认证是校级管理员的动作（服务端 schoolAdministrator()）；前台只做显隐，
+    // 平台管理员在校外也能给本校账号认证（服务端按目标校 viewScope 判定）。
+    canGrantVerification.value = user.role === 'SCHOOL_ADMIN' || user.role === 'PLATFORM_ADMIN'
     // V72：指派按钮按有效权限键显隐（持有 roles.assign 才可见；服务端拦截器兜底）。
     void reloadPermissions().then(() => {
       canAssignRoles.value = hasPermission('roles.assign')
@@ -1439,6 +1881,7 @@ onMounted(() => {
     selfId.value = ''
     canIssueRoles.value = false
     canAssignRoles.value = false
+    canGrantVerification.value = false
   })
 })
 </script>

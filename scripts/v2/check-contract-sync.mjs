@@ -210,7 +210,7 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['GET /api/v2/admin/review-notifications/stream', 'SSE 长连（管理端控制台人工审核推送）：前端经 fetch+ReadableStream 订阅并手解 event 帧，带不了 apiClient 的 JSON 收发形状，A 段调用扫描天然看不见（V82）'],
   // V140 本校邀请排行榜（2026-11-06）：后端 + 契约已交付（前 20 行、myRank=0 表示本窗口无名次），
   // mini 榜单页尚未接入；页面接入后按本表惯例删除登记（STALE_ALLOWLIST 会强制清理）。
-  ['GET /api/v2/invites/leaderboard', 'V140 邀请排行榜：后端 + 契约已交付，mini 榜单页尚未接入；服务端固定前 20 行、myRank=0 表示本窗口无名次。页面接入后删除本登记'],
+  // （2026-11-07 已接入：登记按其自述删除，STALE_ALLOWLIST 清零。）
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */

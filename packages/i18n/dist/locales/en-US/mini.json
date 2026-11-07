@@ -320,7 +320,9 @@
             "positiveRate": "{rate}% positive",
             "moreFromSeller": "More from this seller",
             "youMayLike": "You may also like",
-            "inPersonPickup": "Meet up / pickup"
+            "inPersonPickup": "Meet up / pickup",
+            "viewerCountLine": "{count} viewed",
+            "newViewerCountLine": " · {count} new today"
         },
         "wallet": {
             "title": "Wallet",
@@ -2423,7 +2425,20 @@
             "order-timeline-empty": "No status history yet",
             "order-timeline-error": "Failed to load order timeline",
             "make-offer": "Make an offer",
-            "received-offers": "Offers received"
+            "received-offers": "Offers received",
+            "declared-value-cannot-exceed-p1": "Declared value cannot exceed ¥{p1} (do not entrust valuables to delivery)",
+            "declared-value-not-accepted": "This campus does not accept declared values; please leave the field empty",
+            "rating-required": "Complete all four ratings first",
+            "partyClosed": "Sign-up closed",
+            "partyCloseSignup": "Close sign-up",
+            "partyCloseConfirm": "Once closed, no one else can sign up; members already signed up are not affected. Close now?",
+            "partyCloseDone": "Sign-up closed",
+            "partyRoster": "Sign-up roster",
+            "partyRosterEmpty": "No sign-ups yet",
+            "partyRosterFailed": "Failed to load the roster",
+            "partyMemberNo": "Member {no}",
+            "viewersLine": "{count} viewed",
+            "newViewersLine": " · {count} new today"
         },
         "errandRating": {
             "title": "Rate this order (within 7 days of completion)",
@@ -2517,7 +2532,7 @@
             "availableLabel": "Available to withdraw",
             "inputPlaceholder": "Enter amount (CNY)",
             "all": "Withdraw all",
-            "minNote": "Minimum withdrawal is ¥1, up to your available balance",
+            "minNote": "Minimum {min} CNY, up to your available balance",
             "reviewNote": "Submitted to admin for review; paid out once approved",
             "arrivalNote": "Payout is currently manual/offline; automatic transfer is not available yet",
             "cta": "Confirm withdrawal",
@@ -2532,7 +2547,7 @@
             "notOpened": "No wallet yet; it opens after your first top-up",
             "error": {
                 "badAmount": "Invalid amount: up to two decimals and must be greater than 0",
-                "tooSmall": "Minimum withdrawal is ¥1",
+                "tooSmall": "Minimum withdrawal {min} CNY",
                 "exceedsBalance": "Amount cannot exceed your available balance",
                 "channelNotOpen": "Self-service withdrawal is temporarily unavailable (not enabled at launch). Please contact the admin for manual processing.",
                 "submitFailed": "Withdrawal failed, please try again later"

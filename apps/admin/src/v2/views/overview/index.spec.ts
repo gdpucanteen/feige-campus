@@ -201,7 +201,7 @@ describe('运营概况页（V2）', () => {
     expect(mockAdminApi.listErrandRescueQueue).toHaveBeenCalledWith({ limit: 5 })
     expect(wrapper.vm.queues.length).toBe(6)
     wrapper.unmount()
-  }, 15_000)
+  })
 
   it('KPI 卡渲染 totals 七项；缺省指标按未下发口径显示，不补造数字', async () => {
     const wrapper = await mountPage()

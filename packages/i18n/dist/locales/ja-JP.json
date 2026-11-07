@@ -1694,7 +1694,47 @@
                 "labelFeeBounds": "料金レンジ（元）",
                 "feeBoundsInline": "最低 {minYuan} 〜 最高 {maxYuan} 元",
                 "descQuote": "料金ルール",
-                "descFeeBounds": "料金レンジ"
+                "descFeeBounds": "料金レンジ",
+                "descWindows": "タイムウィンドウ",
+                "windowsInline": "受付待ち {accept} 分 · 受取 {pickup} 分 · 配達 {delivery} 分",
+                "descCommission": "手数料と違約",
+                "commissionInline": "プラットフォーム手数料 {pct}%",
+                "riderDefaultInline": "· 違約金 {pct}%",
+                "riderDefaultOff": "· 違約金なし",
+                "descRiderLimits": "受付資格",
+                "riderLimitsInline": "1 日最大 {quota} 件 · 最遠 {meters} メートル",
+                "descReceiptOps": "受取コード",
+                "receiptOpsInline": "誤入力上限で {lock} 分ロック · 再生成クールダウン {cooldown} 秒",
+                "descLocationOps": "ライダー位置情報",
+                "locationOpsInline": "{stale} 分間報告なしでオフライン判定 · 2 点間が {jump} m 超でジャンプ判定",
+                "descLimits": "催促と価値申告",
+                "urgeLimitInline": "1 注文最大 {n} 回",
+                "urgeUnlimited": "催促回数無制限",
+                "itemValueInline": "· 価値申告は ¥{yuan} まで",
+                "itemValueClosed": "· 価値申告は受け付けません",
+                "draftBasedOn": "現在の有効バージョン v{version} を下書きとして、必要な項目だけ変更してください",
+                "groupWindows": "タイムウィンドウ（受注時に凍結：新規注文のみに適用）",
+                "groupMoney": "手数料と違約（受注時に凍結：新規注文のみに適用）",
+                "groupRider": "受付資格（公開後すぐ有効）",
+                "groupReceipt": "受取コード（公開後すぐ有効）",
+                "groupLocation": "ライダー位置情報（公開後すぐ有効）",
+                "groupLimits": "催促と価値申告（公開後すぐ有効）",
+                "labelAcceptWindow": "受付待ち時間（分）",
+                "labelPickupWindow": "受取期限（分）",
+                "labelDeliveryWindow": "配達期限（分）",
+                "labelCommission": "プラットフォーム手数料（%）",
+                "hintCommission": "ライダー実受取 = 代行料 − 手数料（1 元未満は切り捨て）",
+                "labelRiderDefaultEnabled": "違約金",
+                "labelRiderDefault": "違約金率（%）",
+                "labelRiderQuota": "ライダーの 1 日受付上限",
+                "labelRiderDistance": "最長配送距離（m）",
+                "labelReceiptLock": "受取コードロック時間（分）",
+                "labelReceiptCooldown": "受取コード再生成クールダウン（秒）",
+                "labelLocationStale": "オフライン判定（分）",
+                "labelLocationJump": "ジャンプ判定（m）",
+                "labelUrgeMax": "注文あたりの催促上限（0 = 無制限）",
+                "labelItemValueCeiling": "価値申告上限（元、0 = 受け付けない）",
+                "hintItemValueCeiling": "プラットフォームは補償しません：上限が高いほど紛失争議の金額が大きくなります"
             },
             "errandRiskAppeals": {
                 "title": "リスク誤判定の異議申し立て",
@@ -2523,7 +2563,11 @@
                 "realIdentityTitle": "実身元（ガバナンス視点）",
                 "revealAuditNote": "公開のたびに自動で監査ログに記録されます（CONTENT_AUTHOR_REVEAL）。ミュート/利用停止の処置は operation_audit に記録されます。",
                 "sanctionTarget": "処置対象：{name}（アカウント {id}...）",
-                "sanctionApplied": "{action}が適用されました；{receipt}"
+                "sanctionApplied": "{action}が適用されました；{receipt}",
+                "commentDelete": "コメントを削除",
+                "commentDeleteReason": "削除理由を入力（必須・監査記録）",
+                "commentDeleteDone": "コメントを削除しました",
+                "commentDeleteFailed": "削除に失敗しました、後でお試しください"
             },
             "courses": {
                 "title": "科目",
@@ -2726,7 +2770,9 @@
                 "actionForceCancel": "強制キャンセル",
                 "actionClose": "注文クローズ",
                 "actionArbitrate": "仲裁判断",
-                "actionEnforce": "判断の執行"
+                "actionEnforce": "判断の執行",
+                "actionErrandDisputeResolve": "代行紛争の裁定",
+                "actionErrandRiderDefault": "配達員の債務不履行返金"
             },
             "orders": {
                 "viewDetail": "詳細",
@@ -2756,6 +2802,9 @@
                 "colParties": "買い手 / 売り手 / ライダー",
                 "dialogOrder": "注文",
                 "labelApprovalId": "承認 ID（必須）",
+                "labelOtpCode": "MFA コード（必須）",
+                "otpPlaceholder": "6桁コード：注文資金の強操作は二要素認証が必須",
+                "otpRequired": "MFA コードを入力してください（資金強操作は二要素認証が必須）",
                 "approvalPlaceholder": "二次確認の承認（UUIDv7）。ない場合サーバーは実行しません",
                 "approvalHint": "この注文・この操作に対する承認済みの申請のみ表示されます。候補がない場合は承認センターで申請してください。",
                 "approvalCreate": "承認センターへ",
@@ -3566,6 +3615,7 @@
                 "reasonPlaceholder": "2〜200 文字：今回の変更根拠",
                 "reasonTooShort": "変更理由は 2 文字以上必要です",
                 "noChanges": "変更がためないため保存の必要はありません",
+                "conflictRefreshed": "他の管理者が先に保存しました。ローカルの基準を更新しました。確認のうえ再提出してください（未保存の変更は保持されます）。",
                 "save": "設定を保存",
                 "saved": "保存しました",
                 "groupFlood": "スパム防止 & 機械審査",
@@ -5269,6 +5319,8 @@
             },
             "withdrawals": {
                 "confirmAction": "{action}を確認",
+                "mfaPlaceholder": "MFA コード：資金裁決は二要素認証が必須",
+                "mfaRequired": "MFA コードを入力してください（資金裁決は二要素認証が必須）",
                 "title": "出金キュー",
                 "noteTitle": "出金申請はユーザーウォレットの凍結枠から発生します。放款＝ユーザーへの出金、却下＝利用可能残高への凍結解除です。すべての操作は operation_audit と資金側監査の二重に記録されます。",
                 "note": "放款・却下できるのは未処理（PENDING、チャネル未受理）の出金申請のみです。チャネル受理後（受理済み・照合待ち／手動確認待ち）は「到着確認」「失敗確認」のみ可能です——受理は到着ではなく、凍結は維持され、失敗確認だけが唯一の凍結解除出口です。終端状態に再度操作するとサーバーが 409 を返し、その場で更新します。判定理由は必須（2〜512 文字）で、操作とともに操作監査と資金側決済監査に記録されます。",
@@ -5732,7 +5784,8 @@
             "displayed-as": "公開表示名：{name}",
             "publish-hint": "ランダムなニックネームとアイコン（投稿内で一致）",
             "publish-hint-2": "プラットフォームおよびガバナンス経由では実名を追跡できます",
-            "comment-hint": "ランダムなニックネームとアイコン（投稿内で一致）"
+            "comment-hint": "ランダムなニックネームとアイコン（投稿内で一致）",
+            "party-poll-unavailable": "オフ会・投票は匿名投稿できません（安全と公開のポリシー）"
         },
         "common": {
             "loading": "Loading…",
@@ -6046,7 +6099,9 @@
             "positiveRate": "{rate}% positive",
             "moreFromSeller": "More from this seller",
             "youMayLike": "You may also like",
-            "inPersonPickup": "Meet up / pickup"
+            "inPersonPickup": "Meet up / pickup",
+            "viewerCountLine": "{count} 人が閲覧",
+            "newViewerCountLine": " · 今日 {count} 人追加"
         },
         "wallet": {
             "title": "Wallet",
@@ -6341,7 +6396,10 @@
             "phonePlaceholder": "Account phone number",
             "realNamePlaceholder": "Full name on the account",
             "newPasswordPlaceholder": "New password (at least 8 characters)",
-            "credentialNewPlaceholder": "Set password (at least 8 characters)"
+            "credentialNewPlaceholder": "Set password (at least 8 characters)",
+            "consentPrefix": "以下を読み、同意しました：",
+            "consentUnchecked": "登録前にすべての規約を読み、同意にチェックしてください",
+            "consentUnavailable": "規約一覧の読み込みに失敗したため、登録できません"
         },
         "listingPublish": {
             "editingTitle": "Editing an on-sale listing",
@@ -6466,7 +6524,16 @@
             "deleteAccountCancel": "キャンセル",
             "deleteAccountSuccess": "アカウントを削除しました",
             "deleteAccountFailedTitle": "削除に失敗しました",
-            "deleteAccountFailedFallback": "ネットワークエラーです。後でお試しください"
+            "deleteAccountFailedFallback": "ネットワークエラーです。後でお試しください",
+            "consentTitle": "同意記録",
+            "consentHint": "同意済みの規約バージョンを確認できます。改定後は再同意が必要です",
+            "consentVersion": "現行バージョン {version} · {status}",
+            "consentAgreed": "同意済み",
+            "consentNotAgreed": "未同意",
+            "consentAction": "同意する",
+            "consentEmpty": "同意記録はありません",
+            "consentError": "同意記録の読み込みに失敗しました",
+            "consentSaved": "最新バージョンに同意しました"
         },
         "agreement": {
             "loading": "読み込み中…",
@@ -8137,7 +8204,20 @@
             "order-timeline-empty": "ステータス履歴はまだありません",
             "order-timeline-error": "ステータス履歴の読み込みに失敗しました",
             "make-offer": "値引き交渉",
-            "received-offers": "届いたオファー"
+            "received-offers": "届いたオファー",
+            "declared-value-cannot-exceed-p1": "価値申告は ¥{p1} を超えられません（貴重品の配送はご遠慮ください）",
+            "declared-value-not-accepted": "このキャンパスでは価値申告を受け付けていません。空欄のまま送信してください",
+            "rating-required": "まず 4 つの評価をすべて入力してください",
+            "partyClosed": "受付を終了しました",
+            "partyCloseSignup": "受付を終了する",
+            "partyCloseConfirm": "終了すると他の人は応募できなくなります。既に応募したメンバーには影響しません。終了しますか？",
+            "partyCloseDone": "受付を終了しました",
+            "partyRoster": "応募者名簿",
+            "partyRosterEmpty": "まだ応募はありません",
+            "partyRosterFailed": "名簿の読み込みに失敗しました",
+            "partyMemberNo": "メンバー {no}",
+            "viewersLine": "{count} 人が閲覧",
+            "newViewersLine": " · 今日 {count} 人追加"
         },
         "errandRating": {
             "title": "評価（完了後 7 日以内）",
@@ -8248,7 +8328,7 @@
                 "badAmount": "金額の形式が正しくありません：小数点2桁以内・0より大きい金額",
                 "tooSmall": "最小出金額は 1 元です",
                 "exceedsBalance": "出金額は利用可能残高を超えられません",
-                "channelNotOpen": "セルフ出金の振込チャネル未接続。管理者に連絡して受取口座を登録してください",
+                "channelNotOpen": "セルフ出金は現在ご利用いただけません（初回リリースでは未提供）。出金が必要な場合は管理者にご連絡ください。",
                 "submitFailed": "出金申請に失敗しました。後でもう一度お試しください"
             }
         },

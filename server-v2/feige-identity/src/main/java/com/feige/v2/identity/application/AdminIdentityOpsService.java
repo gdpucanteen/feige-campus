@@ -206,10 +206,16 @@ final class AdminIdentityOpsService {
         if (!admin.isPlatformAdmin() && target.tenantId() != admin.tenantId()) {
             throw ErrorCode.TENANT_MISMATCH.of("校级管理员只能查看本校账号");
         }
+        // 角色取"该校生效关系"（MembershipSelection 的确定性次序），与登录装配同一条真源；
+        // 普通学生账号通常没有关系行 → role 为 null，前端显示"普通用户"由 UI 决定，服务端不编造。
+        String role = MembershipSelection
+                .select(support.memberships.findAllByAccountAndTenant(target.accountId(), target.tenantId()))
+                .map(membership -> membership.role().name())
+                .orElse(null);
         return new AccountDetail(target.accountId(), target.tenantId(), target.displayName(),
                 target.status() == AccountStatus.DISABLED, target.statusReason(),
                 target.mutedUntil(), target.muteReason(), target.createdAt(), target.lastLoginAt(),
-                target.mutedNow(now));
+                target.mutedNow(now), role);
     }
 
     /**

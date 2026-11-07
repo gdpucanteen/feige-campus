@@ -117,6 +117,17 @@ export function quitParty(contentId: string, options?: RequestOptions): Promise<
   return apiClient.post<PartyActionReceipt>(`/api/v2/contents/${seg(contentId)}/party/quit`, {}, options)
 }
 
+/** 关闭组局报名（P0-4/8）：仅组织者；幂等空操作。 */
+export function closeParty(contentId: string, options?: RequestOptions): Promise<PartyActionReceipt> {
+  return apiClient.post<PartyActionReceipt>(`/api/v2/contents/${seg(contentId)}/party/close`, {}, options)
+}
+
+/** 组局报名名册（P0-8）：仅组织者与同校管理员。 */
+export type PartyMembersView = Schemas['PartyMembersView']
+export function listPartyMembers(contentId: string, _options?: RequestOptions): Promise<PartyMembersView> {
+  return apiClient.get<PartyMembersView>(`/api/v2/contents/${seg(contentId)}/party/members`)
+}
+
 /** 串文后续帖（串文 v1）：任意一环传入枚举追加帖（叙事正序）；根帖由详情自携。 */
 /** 作者中心「我的帖子」：归属只取签名账号，列表含标题/摘要/驳回原因。 */
 export function myContentsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<MyContent> {

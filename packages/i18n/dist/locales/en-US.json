@@ -1683,7 +1683,47 @@
                 "labelFeeBounds": "Fee bounds (CNY)",
                 "feeBoundsInline": "min {minYuan} – max {maxYuan} CNY",
                 "descQuote": "Pricing rule",
-                "descFeeBounds": "Fee bounds"
+                "descFeeBounds": "Fee bounds",
+                "descWindows": "Timing windows",
+                "windowsInline": "Acceptance wait {accept} min · pickup {pickup} min · delivery {delivery} min",
+                "descCommission": "Commission & default",
+                "commissionInline": "Platform commission {pct}%",
+                "riderDefaultInline": "· rider default fee {pct}%",
+                "riderDefaultOff": "· no rider default fee",
+                "descRiderLimits": "Acceptance eligibility",
+                "riderLimitsInline": "up to {quota} orders/day · {meters} m max distance",
+                "descReceiptOps": "Receipt code",
+                "receiptOpsInline": "lock {lock} min after max failures · regenerate cooldown {cooldown} s",
+                "descLocationOps": "Rider location",
+                "locationOpsInline": "stale after {stale} min without a report · jump when two points exceed {jump} m",
+                "descLimits": "Urge & declared value",
+                "urgeLimitInline": "up to {n} urges per order",
+                "urgeUnlimited": "unlimited urges per order",
+                "itemValueInline": "· declared value up to ¥{yuan}",
+                "itemValueClosed": "· declared value not accepted",
+                "draftBasedOn": "Based on the live version v{version} — only change the fields you need",
+                "groupWindows": "Timing windows (frozen at order time: new orders only)",
+                "groupMoney": "Commission & default (frozen at order time: new orders only)",
+                "groupRider": "Acceptance eligibility (effective on publish)",
+                "groupReceipt": "Receipt code (effective on publish)",
+                "groupLocation": "Rider location (effective on publish)",
+                "groupLimits": "Urge & declared value (effective on publish)",
+                "labelAcceptWindow": "Acceptance wait (minutes)",
+                "labelPickupWindow": "Pickup deadline (minutes)",
+                "labelDeliveryWindow": "Delivery deadline (minutes)",
+                "labelCommission": "Platform commission (%)",
+                "hintCommission": "Rider net = errand fee − commission (rounded down to the cent)",
+                "labelRiderDefaultEnabled": "Default fee",
+                "labelRiderDefault": "Default fee rate (%)",
+                "labelRiderQuota": "Rider daily order cap",
+                "labelRiderDistance": "Max delivery distance (m)",
+                "labelReceiptLock": "Receipt code lock (minutes)",
+                "labelReceiptCooldown": "Receipt code regenerate cooldown (seconds)",
+                "labelLocationStale": "Stale threshold (minutes)",
+                "labelLocationJump": "Jump threshold (m)",
+                "labelUrgeMax": "Urges per order (0 = unlimited)",
+                "labelItemValueCeiling": "Declared value ceiling (CNY, 0 = not accepted)",
+                "hintItemValueCeiling": "The platform does not insure parcels: a higher ceiling means larger disputes"
             },
             "errandRiskAppeals": {
                 "title": "Risk Misjudgment Appeals",
@@ -3162,7 +3202,11 @@
                 "realIdentityTitle": "Real identity (governance view)",
                 "revealAuditNote": "Every reveal is auto-audited (CONTENT_AUTHOR_REVEAL); mute/ban actions are audited to operation_audit.",
                 "sanctionTarget": "Action target: {name} (account {id}...)",
-                "sanctionApplied": "{action} applied; {receipt}"
+                "sanctionApplied": "{action} applied; {receipt}",
+                "commentDelete": "Delete comment",
+                "commentDeleteReason": "Enter deletion reason (required, audited)",
+                "commentDeleteDone": "Comment deleted",
+                "commentDeleteFailed": "Failed to delete, try again later"
             },
             "forumSettings": {
                 "title": "Forum settings ",
@@ -3186,6 +3230,7 @@
                 "reasonPlaceholder": "2–200 chars: rationale for this change",
                 "reasonTooShort": "Change reason must be at least 2 characters",
                 "noChanges": "No actual changes to save",
+                "conflictRefreshed": "Someone saved first; local baseline refreshed. Review and resubmit (your unsaved edits are kept).",
                 "save": "Save settings",
                 "saved": "Saved",
                 "groupFlood": "Anti-flood & machine review",
@@ -3450,7 +3495,9 @@
                 "actionForceCancel": "Force cancel",
                 "actionClose": "Close order",
                 "actionArbitrate": "Arbitration ruling",
-                "actionEnforce": "Execute ruling"
+                "actionEnforce": "Execute ruling",
+                "actionErrandDisputeResolve": "Errand dispute resolution",
+                "actionErrandRiderDefault": "Rider breach refund"
             },
             "orders": {
                 "viewDetail": "Details",
@@ -3480,6 +3527,9 @@
                 "colParties": "Buyer / Seller / Rider",
                 "dialogOrder": "Order",
                 "labelApprovalId": "Approval ID (required)",
+                "labelOtpCode": "MFA code (required)",
+                "otpPlaceholder": "6-digit code: order funds actions require a second factor",
+                "otpRequired": "Enter the MFA code (funds actions require a second factor)",
                 "approvalPlaceholder": "Second-confirm approval (UUIDv7); the server refuses to run without it",
                 "approvalHint": "Only approved requests for this order and action are listed; if none is available, create one in the Approval Center first.",
                 "approvalCreate": "Open Approval Center",
@@ -5258,6 +5308,8 @@
             },
             "withdrawals": {
                 "confirmAction": "Confirm {action}",
+                "mfaPlaceholder": "MFA code: funds decisions require a second factor",
+                "mfaRequired": "Enter the MFA code (funds decisions require a second factor)",
                 "title": "Withdrawal Queue",
                 "noteTitle": "Withdrawal requests come from the frozen slot of the user wallet; payout = disbursing funds to the user, rejection = unfreezing back to the available balance. All actions are recorded to both operation_audit and the finance-side audit trail.",
                 "note": "Only PENDING (not yet accepted by the channel) withdrawal requests can be paid out or rejected. Once the channel has accepted them (PAYOUT_ACCEPTED / STUCK), only confirm-succeeded or confirm-failed is allowed — acceptance is not arrival, the freeze stays, and confirm-failed is the only unfreeze exit. Acting on a terminal one returns a 409 from the server; this page refreshes in place. The decision reason is required (2-512 characters) and is recorded with the action in the operation audit and the finance-side settlement audit.",
@@ -5721,7 +5773,8 @@
             "displayed-as": "Shown publicly as: {name}",
             "publish-hint": "A random nickname and avatar, consistent within this post",
             "publish-hint-2": "The platform and moderation paths can still trace your real identity",
-            "comment-hint": "A random nickname and avatar, consistent within this post"
+            "comment-hint": "A random nickname and avatar, consistent within this post",
+            "party-poll-unavailable": "Group meetups and polls cannot be posted anonymously (offline-safety and disclosure policy)"
         },
         "common": {
             "loading": "Loading…",
@@ -6035,7 +6088,9 @@
             "positiveRate": "{rate}% positive",
             "moreFromSeller": "More from this seller",
             "youMayLike": "You may also like",
-            "inPersonPickup": "Meet up / pickup"
+            "inPersonPickup": "Meet up / pickup",
+            "viewerCountLine": "{count} viewed",
+            "newViewerCountLine": " · {count} new today"
         },
         "wallet": {
             "title": "Wallet",
@@ -6330,7 +6385,10 @@
             "phonePlaceholder": "Account phone number",
             "realNamePlaceholder": "Full name on the account",
             "newPasswordPlaceholder": "New password (at least 8 characters)",
-            "credentialNewPlaceholder": "Set password (at least 8 characters)"
+            "credentialNewPlaceholder": "Set password (at least 8 characters)",
+            "consentPrefix": "I have read and agree to the",
+            "consentUnchecked": "Please read and agree to all agreements before signing up",
+            "consentUnavailable": "Failed to load agreements; registration is temporarily unavailable"
         },
         "listingPublish": {
             "editingTitle": "Editing an on-sale listing",
@@ -6455,7 +6513,16 @@
             "deleteAccountCancel": "Cancel",
             "deleteAccountSuccess": "Account deleted",
             "deleteAccountFailedTitle": "Deletion failed",
-            "deleteAccountFailedFallback": "Network error, please try again later"
+            "deleteAccountFailedFallback": "Network error, please try again later",
+            "consentTitle": "Consent records",
+            "consentHint": "Review the agreement versions you have accepted; updates require re-consent",
+            "consentVersion": "Current version {version} · {status}",
+            "consentAgreed": "Accepted",
+            "consentNotAgreed": "Pending",
+            "consentAction": "Accept",
+            "consentEmpty": "No consent records yet",
+            "consentError": "Failed to load consent records",
+            "consentSaved": "Latest version accepted"
         },
         "agreement": {
             "loading": "Loading…",
@@ -8126,7 +8193,20 @@
             "order-timeline-empty": "No status history yet",
             "order-timeline-error": "Failed to load order timeline",
             "make-offer": "Make an offer",
-            "received-offers": "Offers received"
+            "received-offers": "Offers received",
+            "declared-value-cannot-exceed-p1": "Declared value cannot exceed ¥{p1} (do not entrust valuables to delivery)",
+            "declared-value-not-accepted": "This campus does not accept declared values; please leave the field empty",
+            "rating-required": "Complete all four ratings first",
+            "partyClosed": "Sign-up closed",
+            "partyCloseSignup": "Close sign-up",
+            "partyCloseConfirm": "Once closed, no one else can sign up; members already signed up are not affected. Close now?",
+            "partyCloseDone": "Sign-up closed",
+            "partyRoster": "Sign-up roster",
+            "partyRosterEmpty": "No sign-ups yet",
+            "partyRosterFailed": "Failed to load the roster",
+            "partyMemberNo": "Member {no}",
+            "viewersLine": "{count} viewed",
+            "newViewersLine": " · {count} new today"
         },
         "errandRating": {
             "title": "Rate this order (within 7 days of completion)",
@@ -8237,7 +8317,7 @@
                 "badAmount": "Invalid amount: up to two decimals and must be greater than 0",
                 "tooSmall": "Minimum withdrawal is ¥1",
                 "exceedsBalance": "Amount cannot exceed your available balance",
-                "channelNotOpen": "Self-service payout is not connected. Please contact the admin to register a payout account.",
+                "channelNotOpen": "Self-service withdrawal is temporarily unavailable (not enabled at launch). Please contact the admin for manual processing.",
                 "submitFailed": "Withdrawal failed, please try again later"
             }
         },

@@ -88,7 +88,7 @@ import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { getWallet, withdrawalsPager, type WithdrawalOrder } from '../../services/api/money'
 import { errandOrdersPager, getMyRiderEarnings, type ErrandOrder, type ErrandRiderEarningsView } from '../../services/api/trade'
-import { errorTextOf, formatDateTime, formatMoney, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { errorTextOf, formatDateTime, formatMoney, formatYuanMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import { useMiniI18n } from '../../i18n'
 
@@ -110,7 +110,8 @@ const ordersExhausted = ref(false)
 let ordersPager: ReturnType<typeof errandOrdersPager> | null = null
 
 function earningsYuan(minor: number): string {
-  return (minor / 100).toFixed(2)
+  // P2 修复（2026-11-07）：浮点除法换算退出金额链路
+  return formatYuanMinor(minor)
 }
 
 function withdrawStatusLabel(status: string): string {

@@ -79,15 +79,37 @@ function leaseIsFresh(lease: RefreshLease, now: number): boolean {
   return now - lease.startedAt < REFRESH_LEASE_TTL_MS
 }
 
-/** 抢刷新租约：返回 true=抢到（调用方负责刷新并在结束后 release）；false=他人持有，应等待复用。 */
-export function acquireRefreshLease(): Promise<boolean> {
+/** 读-判-写一步的 localStorage 租约逻辑（供原子封装调用）。 */
+function tryAcquireLease(): boolean {
   const lease = readRefreshLease()
   const now = Date.now()
   const myTab = tabId()
   // 持有者是自己（同标签串行刷新）视为可复用；他人新租约则等待
-  if (lease && leaseIsFresh(lease, now) && lease.tab !== myTab) return Promise.resolve(false)
+  if (lease && leaseIsFresh(lease, now) && lease.tab !== myTab) return false
   localStorage.setItem(REFRESH_LEASE_KEY, JSON.stringify({ tab: myTab, startedAt: now }))
-  return Promise.resolve(true)
+  return true
+}
+
+/** Web Locks 管理器探测（H5 现代浏览器可用；weapp/老浏览器为 null）。 */
+function webLocks(): { request: (name: string, cb: () => Promise<boolean>) => Promise<boolean> } | null {
+  const nav = (globalThis as { navigator?: { locks?: { request?: (name: string, cb: () => Promise<boolean>) => Promise<boolean> } } }).navigator
+  return nav?.locks?.request ? { request: nav.locks.request.bind(nav.locks) } : null
+}
+
+/**
+ * 抢刷新租约：返回 true=抢到（调用方负责刷新并在结束后 release）；false=他人持有，应等待复用。
+ *
+ * <p>P2-15 原子化：Web Locks 可用时"读-判-写"在锁内原子执行——双标签同瞬 401 的
+ * check-then-act 竞态收口（旧行为两标签可以双双自认为持有者，各自拿同一旧 refresh token
+ * 打 /auth/refresh，后到者触发 AUTH_REFRESH_REPLAY 吊销整条会话族）。不支持 Web Locks
+ * 的环境退回 localStorage 两步（与旧行为一致，弱化为已知残余）。
+ */
+export function acquireRefreshLease(): Promise<boolean> {
+  const locks = webLocks()
+  if (locks) {
+    return locks.request('feige-refresh-lease', async () => tryAcquireLease())
+  }
+  return Promise.resolve(tryAcquireLease())
 }
 
 /** 释放租约（仅持有者本人可释放，避免误删他人新租约）。 */

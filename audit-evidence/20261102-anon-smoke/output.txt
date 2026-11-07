@@ -1,0 +1,26 @@
+[03:40:50] == S1 启动后端容器 ==
+61d90126c186d6513e1a11a9a65fb8e534ddad32d2f74c448d1297fb8fd01084
+[03:43:56] ready=
+[03:43:56] == S2 播种学校 9901 ==
+1
+[03:43:57] == S3 注册并登录三个账号 ==
+[03:43:57] PASS: 注册A
+[03:43:57] PASS: 注册B
+[03:43:57] PASS: 注册M
+[03:43:57] FAIL: A 登录: 
+[03:43:57] FAIL: B 登录: 
+[03:43:57] FAIL: M 登录: 
+[03:43:58] FAIL: 账号 ID 缺失 A= B= M=
+[03:43:58] A_ID= B_ID= M_ID=
+[03:43:58] == S4 SQL 提权 SCHOOL_ADMIN ==
+[03:43:58] == S5 A 匿名发帖 ==
+[03:43:58] P1 state= id=
+[03:43:58] FAIL: 发帖: 
+[03:43:59] FAIL: 期望含[APPROVE] 实得: 
+[03:43:59] P1 匿名作者: alias= avatar= authorBlock=
+[03:43:59] FAIL: persona 昵称缺失
+[03:43:59] FAIL: persona 头像缺失
+[03:43:59] PASS: 详情不含手机号
+[03:43:59] FAIL: 本人 ownedByViewer=err
+[03:43:59] FAIL: 他人 ownedByViewer=err
+[03:43:59] == S7 跨帖防关联 ==

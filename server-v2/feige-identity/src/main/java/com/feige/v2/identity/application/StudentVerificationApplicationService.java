@@ -177,6 +177,51 @@ public class StudentVerificationApplicationService {
     }
 
     /**
+     * 管理员手动认证（线下窗口场景）：为从未提交过认证的账号补一条已通过的 {@code OFFLINE_COUNTER}。
+     *
+     * <p>为什么必须有这条用例：认证的自助通道覆盖不到"学生带着学生证到办公室当面核验"，
+     * 而此前管理端只有"审核已有申请"——未认证且没提交过材料的账号在后台无从处置。
+     * 这条路径把线下核验落成与自助认证同构的事实：同校、同一份策略版本、同一条学生认证表、
+     * 同样受"一人一条生效记录 / 学号唯一"约束，并同样发 {@code STUDENT_VERIFICATION_CHANGED}。
+     *
+     * <p>门禁顺序与审核一致：校级管理员 → 二次因子 → 目标账号在本校治理范围 → 认证开关 →
+     * 学生身份 → 槽位与学号冲突。{@code OFFLINE_COUNTER} 是契约声明的免材料通道，
+     * 因此不要求 {@code evidenceRef}；审核人（本管理员）与理由照常进入 {@code reviewedBy/reviewNote}，
+     * 事后可撤销、可追责。
+     */
+    public StudentVerification grant(ActiveTenant admin, RequestContext ctx, GrantCommand cmd) {
+        Objects.requireNonNull(cmd, "cmd");
+        Instant now = time.now();
+        DomainGuard.requireState(admin.role().schoolAdministrator(), ErrorCode.ACCESS_DENIED,
+                "当前角色无手动认证权限");
+        adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.STUDENT_VERIFICATION_GRANT, cmd.otpCode());
+        Account target = requireAccount(cmd.accountId());
+        long schoolId = target.tenantId();
+        requireViewScope(admin, schoolId, "手动认证");
+        SchoolAccessPolicy currentPolicy = requirePolicy(schoolId);
+        if (!currentPolicy.studentVerificationEnabled()) {
+            throw ErrorCode.STUDENT_VERIFICATION_DISABLED.of("学校 " + schoolId + " 未开启学生认证");
+        }
+        requireStudentStatus(target);
+        StudentNumberFingerprint fingerprint = fingerprint(cmd.studentNumber());
+        verifications.findOccupyingSlot(target.accountId(), schoolId, now).ifPresent(existing -> {
+            throw ErrorCode.STUDENT_VERIFICATION_DUPLICATE.of(
+                    "账号在该校已有 " + existing.effectiveStatus(now) + " 的认证记录");
+        });
+        verifications.findOccupyingHmacIndex(fingerprint.hmacIndex(), schoolId, target.accountId(), now)
+                .ifPresent(conflict -> {
+                    throw ErrorCode.STUDENT_NUMBER_CONFLICT.of("该学号已被其他账号在该校绑定");
+                });
+
+        StudentVerification pending = StudentVerification.submit(envelopes.nextId(), target.accountId(),
+                schoolId, VerificationType.OFFLINE_COUNTER, VerificationSource.MANUAL_REVIEW, fingerprint,
+                null, currentPolicy.policyVersion(), now, policy);
+        StudentVerification inserted = verifications.insert(pending);
+        StudentVerification approved = inserted.approve(admin.actorId(), cmd.reason(), now, policy);
+        return finish(inserted, approved, admin, currentPolicy, ctx, "verification.grant", cmd.reason());
+    }
+
+    /**
      * 审核（通过或驳回）。
      *
      * <p>门禁顺序：管理员 → 二次因子 → 同校（平台管理员可跨校）→ 版本前置检查 → 状态迁移。
@@ -671,6 +716,21 @@ public class StudentVerificationApplicationService {
             Objects.requireNonNull(verificationId, "verificationId");
             Objects.requireNonNull(decision, "decision");
             DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "审核原因");
+        }
+    }
+
+    /**
+     * 手动认证命令：目标账号 + 线下核验到的学号 + 理由 + 二次因子。
+     *
+     * <p>学号原文只在本次调用内进入 {@link StudentNumberFingerprint}（HMAC 索引 + 掩码），
+     * 不落审计、不回显给前端；{@code reason} 是后台审计行里"为什么给他过"的唯一人话。
+     */
+    public record GrantCommand(PublicId accountId, StudentNumber studentNumber, String reason, String otpCode) {
+
+        public GrantCommand {
+            Objects.requireNonNull(accountId, "accountId");
+            Objects.requireNonNull(studentNumber, "studentNumber");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "手动认证理由");
         }
     }
 
