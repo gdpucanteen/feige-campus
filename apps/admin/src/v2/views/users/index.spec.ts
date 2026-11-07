@@ -23,6 +23,10 @@ const mockAdminApi = {
   actOnUser: vi.fn(),
   listAdminContents: vi.fn(),
   getAdminContent: vi.fn(),
+  // 档案详情：深链且本页没有该行时唯一的服务端事实源（V69 补格后的双源兜底）。
+  getAdminUserDetail: vi.fn(),
+  // 手动认证（线下窗口）：未认证账号的放行入口。
+  grantAdminUserVerification: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -116,6 +120,22 @@ beforeEach(() => {
     body: '帖子全文正文',
     media: [],
     createdAt: '2026-09-18T02:30:00Z',
+  })
+  // 缺省让档案详情"读得到"：深链用例要证明的是双源兜底能合成一行，
+  // 读失败的分支由那条专门用例自己注入 reject。
+  mockAdminApi.getAdminUserDetail.mockResolvedValue({
+    userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999',
+    tenantId: '101',
+    displayName: '远端用户',
+    banned: false,
+    banReason: null,
+    mutedUntil: null,
+    muteReason: null,
+    registeredAt: '2026-09-01T02:30:00Z',
+    lastActiveAt: null,
+    mutedNow: false,
+    role: 'STUDENT',
+    verification: 'UNVERIFIED',
   })
   // 缺省让"当前登录者"是另一个账号，免得既有用例被 self 闸门按住
   mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID })
@@ -369,21 +389,47 @@ describe('用户管理页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('深链用户不在当前页：抽屉仍打开并亮出该 ID 与搜索提示；帖子检索照发（服务端直查不依赖本地行）', async () => {
+  it('深链用户不在当前页：档案由 GET /admin/users/{id} 合成（不再是死链）；帖子检索照发', async () => {
     mockRoute.query = { userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999' }
     const wrapper = await mountPage()
     expect(wrapper.vm.detailVisible).toBe(true)
-    expect(wrapper.vm.detailUser).toBeNull()
     expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({
       authorId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999',
       limit: 20,
     })
-    // 文案已接 vue-i18n：断言真实译文 + {userId} 插值后渲染出的那个 ID
-    // （只断言键名会漏掉「参数没传」这类缺陷，插值才是这条提示的意义所在）。
+    // 列表页没有这一行时，档案事实必须来自服务端详情端点——昵称/角色/认证三格都是它下发的。
+    expect(mockAdminApi.getAdminUserDetail).toHaveBeenCalledWith(
+      '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999', { skipCache: true })
+    expect(wrapper.vm.detailUser?.nickname).toBe('远端用户')
+    expect(wrapper.vm.detailUser?.role).toBe('STUDENT')
+    expect(wrapper.vm.detailUser?.verification).toBe('UNVERIFIED')
     expect(wrapper.vm.detailUserId).toBe('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999')
-    expect(wrapper.text()).toContain('当前已加载的列表里没有用户')
+    expect(wrapper.text()).toContain('远端用户')
+    wrapper.unmount()
+  })
+
+  it('深链用户不在当前页且详情读失败：如实提示档案读取失败（含 ID），不编造档案行', async () => {
+    mockRoute.query = { userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999' }
+    mockAdminApi.getAdminUserDetail.mockRejectedValue(new Error('not in scope'))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.detailVisible).toBe(true)
+    expect(wrapper.vm.detailUser).toBeNull()
+    expect(wrapper.vm.detailUserId).toBe('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999')
+    expect(wrapper.text()).toContain('档案读取失败')
     expect(wrapper.text()).toContain('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999')
     wrapper.unmount()
+  })
+
+  it('手动认证入口：只有校级/平台管理员看得到，未认证账号才渲染按钮', async () => {
+    mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID, role: 'MODERATOR' })
+    const wrapper = await mountPage()
+    expect(wrapper.vm.canGrantVerification).toBe(false)
+    wrapper.unmount()
+
+    mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID, role: 'SCHOOL_ADMIN' })
+    const admin = await mountPage()
+    expect(admin.vm.canGrantVerification).toBe(true)
+    admin.unmount()
   })
 
   it('深链 userId 形状非法：开抽屉但不发帖子查询（契约注明非法 UUIDv7 服务端 400）', async () => {

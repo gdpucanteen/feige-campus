@@ -3419,7 +3419,15 @@
         "reportTargetComment": "Comment",
         "reportTargetContent": "Post",
         "reportTargetMedia": "Media",
-        "accountPlaceholder": "Filter by account UUID (empty = all)"
+        "accountPlaceholder": "Filter by account UUID (empty = all)",
+        "labelStudentNumber": "Student number",
+        "studentNumberPlaceholder": "Student number verified offline (4–32 chars)",
+        "grantVerifyTitle": "Manual verification",
+        "actionGrantVerify": "Manual verification",
+        "grantVerifyReasonPlaceholder": "e.g. verified in person at the office with the student ID card; number and photo match",
+        "grantVerifyNote": "This account has never applied for verification at the selected school: submitting will record an \"offline window\" verification effective immediately, plus auth audit and admin operation audit. The student number is stored only as hash index and masked form. Returns 409 if a pending/verified record already exists or the number is taken by another account.",
+        "grantVerifyDone": "Manually verified; profile status refreshed",
+        "studentNumberTooShort": "Student number must be at least 4 characters (contract minLength=4)"
       },
       "verification": {
         "title": "Student verification review ",

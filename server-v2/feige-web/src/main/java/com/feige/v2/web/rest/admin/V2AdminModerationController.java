@@ -573,7 +573,9 @@ public class V2AdminModerationController {
         adminAudit.record(admin, AdminAuditService.SensitiveAction.VERIFICATION_GRANT, "student_verification",
                 granted.verificationId(), body.reason(), null, null, "认证状态 " + granted.status(),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new VerificationGrantResult(granted.verificationId().value(), granted.status().name(),
+        return new VerificationGrantResult(granted.verificationId().value(),
+                AdminStateVocabulary.requireEmitted("AdminVerificationGrantResult.status",
+                        granted.status().name(), granted.verificationId()),
                 granted.maskedStudentNumber());
     }
 

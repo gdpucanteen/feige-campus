@@ -216,6 +216,17 @@ describe('admin.ts GET 出口', () => {
     expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/users/a-1/role', undefined, { skipCache: true })
   })
 
+  it('getAdminUserDetail 走 skipCache（敏感读取不缓存，每次进抽屉重取）', async () => {
+    await admin.getAdminUserDetail('u-1')
+    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/users/u-1', undefined, { skipCache: true })
+  })
+
+  it('grantAdminUserVerification 打 grant 端点、幂等且跳过重试', async () => {
+    const body = { studentNumber: '20260001', reason: '本人持学生证到办公室核验' }
+    await admin.grantAdminUserVerification('u-1', body)
+    expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/users/u-1/verification/grant', body, WRITE_OPTS)
+  })
+
   it('listErrandRiskAppeals 透传查询（非游标有界集合）', async () => {
     const query = { status: 'PENDING' } as never
     await admin.listErrandRiskAppeals(query)

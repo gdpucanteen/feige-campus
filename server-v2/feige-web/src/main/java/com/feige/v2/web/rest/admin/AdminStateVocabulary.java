@@ -593,6 +593,7 @@ public final class AdminStateVocabulary {
             Map.entry("AdminStatsOverview.scope", STATS_SCOPE),
             Map.entry("AdminRetentionReport.scope", STATS_SCOPE),
             Map.entry("StudentVerification.status", VERIFICATION),
+            Map.entry("AdminVerificationGrantResult.status", VERIFICATION),
             Map.entry("StudentVerification.verificationType", VERIFICATION_TYPE),
             Map.entry("SchoolAccessPolicy.mode", ACCESS_MODE),
             Map.entry("AdminActionReceipt.state", ACTION_RECEIPT_STATE),
