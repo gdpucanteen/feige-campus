@@ -95,7 +95,7 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
   AI 用量抽屉在 `usageVisible` 声明前重复 `defineExpose`，挂载即
   `ReferenceError: Cannot access 'usageVisible' before initialization`；HEAD 不含该抽屉，
   管理端全量需在该 WIP 修正后复跑。
-- **真库 IT（2026-11-06，干净 HEAD + Docker 29.8.0）**：本轮适配过的 7 个 Testcontainers IT
+- **真库 IT（2026-11-07，最新 HEAD `f11f15e84` + Docker 29.8.0）**：本轮适配过的 7 个 Testcontainers IT
   **40/40 绿**——IdentityVerticalSliceIT 8、LoginLockoutVerticalSliceIT 3、V2AdminRbacVerticalIT 9、
   RegisterAtomicityVerticalSliceIT 3、ApprovalCenterIT 7、NotificationOutboxIdentityIT 7、
   SocialCommentRollbackIT 3。恢复演练已跑（见 §三，迁移头 V152）；其余 E3 外部证据
