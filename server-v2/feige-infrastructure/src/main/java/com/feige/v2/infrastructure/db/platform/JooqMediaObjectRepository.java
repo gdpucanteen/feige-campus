@@ -256,7 +256,11 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
                 .or(existsByMediaId(COURSE_MATERIAL, MATERIAL_MEDIA_ID, key))
                 .or(existsByMediaId(CONTACT_CONFIG, SERVICE_QR_MEDIA_ID, key))
                 // 二手图把媒体 ID 存成 CSV（V18:41 明确不为此建关联表），因此按元素匹配而不是 LIKE。
-                .or(DSL.function("find_in_set", Integer.class, DSL.val(mediaId.value()), LISTING_MEDIA_IDS).gt(0));
+                // 必须套 EXISTS：裸写 find_in_set(?, secondhand_listing.media_ids) 的列不在外层查询的
+                // FROM 里，MySQL 在 prepare 期就报 Unknown column —— 真库 IT 实测该 SQL 一发必炸。
+                .or(DSL.exists(dsl.selectOne().from(SECONDHAND_LISTING)
+                        .where(DSL.function("find_in_set", Integer.class,
+                                DSL.val(mediaId.value()), LISTING_MEDIA_IDS).gt(0))));
         return !dsl.selectOne().from(MEDIA_OBJECT)
                 .where(ID.eq(key).and(referenced))
                 .limit(1)

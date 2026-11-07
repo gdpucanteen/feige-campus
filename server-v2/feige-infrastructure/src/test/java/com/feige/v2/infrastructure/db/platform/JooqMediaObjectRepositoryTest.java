@@ -196,6 +196,10 @@ class JooqMediaObjectRepositoryTest {
                 .as("媒体 ID 是 UUIDv7，任何一面漏查都可能把别人仍在用的字节置入回收期");
         // 二手图存 CSV（V18:41 不为此建关联表）：按元素匹配，不用 LIKE（LIKE 会串门匹配子串）
         assertThat(sql).containsIgnoringCase("find_in_set");
+        // 光是"字符串里有 find_in_set"抓不到 2026-11-07 真库 IT 抓到的那一发：裸函数调用引用了
+        // secondhand_listing.media_ids 却没有该表的 FROM，MySQL prepare 期直接 Unknown column。
+        // 判据必须打在"这一面真的被 EXISTS 包进自己的 FROM"上。
+        assertThat(sql).containsIgnoringCase("from `secondhand_listing`");
         assertThat(db.lastBindings()).contains(mediaId.value());
         assertThat(sql).contains("`content_media`.`content_id` <> ?");
         assertThat(db.lastBindings()).contains(
