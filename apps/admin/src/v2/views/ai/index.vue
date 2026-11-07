@@ -2,9 +2,14 @@
   <section class="ai-workspace">
     <header class="ai-workspace__header">
       <h1>{{ t('admin.v2.ai.title') }}</h1>
-      <el-button :icon="Plus" :title="t('admin.v2.ai.newConversation')" :disabled="phase === 'streaming'" @click="newConversation">
-        {{ t('admin.v2.ai.newConversation') }}
-      </el-button>
+      <div class="ai-workspace__header-actions">
+        <el-button :icon="DataLine" :title="t('admin.v2.ai.usageOpen')" @click="openUsage">
+          {{ t('admin.v2.ai.usageOpen') }}
+        </el-button>
+        <el-button :icon="Plus" :title="t('admin.v2.ai.newConversation')" :disabled="phase === 'streaming'" @click="newConversation">
+          {{ t('admin.v2.ai.newConversation') }}
+        </el-button>
+      </div>
     </header>
 
     <div class="ai-workspace__thread" role="log" aria-live="polite">
@@ -36,16 +41,66 @@
         </div>
       </div>
     </div>
+
+    <el-drawer v-model="usageVisible" :title="t('admin.v2.ai.usageTitle')" size="880px">
+      <div class="ai-workspace__usage-bar">
+        <span class="ai-workspace__usage-hint">{{ t('admin.v2.ai.usageHint') }}</span>
+        <el-button :disabled="usageLoading" @click="reloadUsage">{{ t('admin.v2.common.refresh') }}</el-button>
+      </div>
+      <div v-if="usageLoading && usageRows.length === 0" class="ai-workspace__usage-phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="usageError && usageRows.length === 0" class="ai-workspace__usage-phase ai-workspace__usage-phase--error">
+        <p>{{ usageError }}</p>
+        <el-button @click="reloadUsage">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
+      <template v-else>
+        <el-table v-loading="usageLoading" :data="usageRows" size="small">
+          <el-table-column :label="t('admin.v2.ai.usageColTime')" width="170">
+            <template #default="{ row }">{{ formatRfc3339(row.occurredAt) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.ai.usageColScene')" width="130">
+            <template #default="{ row }">{{ sceneText(row.scene) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.ai.usageColModel')" min-width="140">
+            <template #default="{ row }">{{ row.model || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.ai.usageColInput')" width="90" align="right">
+            <template #default="{ row }">{{ row.inputUnits ?? 0 }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.ai.usageColOutput')" width="90" align="right">
+            <template #default="{ row }">{{ row.outputUnits ?? 0 }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.ai.usageColCharged')" width="100" align="right">
+            <template #default="{ row }">{{ row.chargedUnits ?? 0 }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.ai.usageColRefunded')" width="100" align="right">
+            <template #default="{ row }">{{ row.refundedUnits ?? 0 }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.ai.usageColStatus')" width="110">
+            <template #default="{ row }">
+              <el-tag size="small" :type="usageStatusTag(row.status)">{{ usageStatusText(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.ai.usageColConversation')" min-width="140">
+            <template #default="{ row }"><code class="ai-workspace__usage-id">{{ row.conversationId }}</code></template>
+          </el-table-column>
+        </el-table>
+        <el-empty v-if="usageRows.length === 0" :description="t('admin.v2.ai.usageEmpty')" />
+        <div v-if="usageNextCursor" class="ai-workspace__usage-more">
+          <el-button :disabled="usageLoading" @click="loadMoreUsage">{{ t('admin.v2.common.loadMore') }}</el-button>
+        </div>
+      </template>
+    </el-drawer>
   </section>
 </template>
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus, Promotion, RefreshRight, VideoPause } from '@element-plus/icons-vue'
-import { createAiConversation, streamAiMessage, type AiSseEvent } from '../../api/admin'
+import { DataLine, Plus, Promotion, RefreshRight, VideoPause } from '@element-plus/icons-vue'
+import { createAiConversation, listAiUsage, streamAiMessage, type AiSseEvent } from '../../api/admin'
 import { apiClient, generateIdempotencyKey, IDEMPOTENCY_KEY_PATTERN, V2ApiError } from '../../api/client'
-import { isUuidV7 } from '../shared/format'
+import { describeActionFailure } from '../shared/errors'
+import { formatRfc3339, isUuidV7 } from '../shared/format'
 import type { components } from '@api-schema'
 
 type Message = { role: 'user' | 'assistant'; text: string }
@@ -216,13 +271,107 @@ function newConversation(): void {
   sessionStorage.removeItem(storageKey)
 }
 
-defineExpose({ draft, ragEnabled, messages, pending, phase, errorText, send, stop, retry, newConversation })
+type AiUsageRow = components['schemas']['AiUsageRecord']
+
+// ------------------------------------------------------------------ 用量记录（2026-11-07）
+// GET /admin/ai/usage 此前只有客户端函数、没有任何页面入口：AI 计费（AI_TOKEN 账本）与回补
+// 都写在这张事实表上，运营却看不到扣了多少、哪些失败已回补。抽屉只做只读展示，不改账。
+
+const usageVisible = ref(false)
+const usageLoading = ref(false)
+const usageError = ref('')
+const usageRows = ref<AiUsageRow[]>([])
+const usageNextCursor = ref<string | null>(null)
+let usageGeneration = 0
+
+async function reloadUsage(): Promise<void> {
+  const generation = ++usageGeneration
+  usageLoading.value = true
+  usageError.value = ''
+  try {
+    const page = await listAiUsage({ limit: 20 })
+    if (generation !== usageGeneration) return
+    usageRows.value = page.items
+    usageNextCursor.value = page.nextCursor ?? null
+  } catch (cause) {
+    if (generation !== usageGeneration) return
+    usageRows.value = []
+    usageNextCursor.value = null
+    usageError.value = describeActionFailure(cause) || t('admin.v2.ai.usageLoadFailed')
+  } finally {
+    if (generation === usageGeneration) usageLoading.value = false
+  }
+}
+
+async function openUsage(): Promise<void> {
+  usageVisible.value = true
+  await reloadUsage()
+}
+
+async function loadMoreUsage(): Promise<void> {
+  if (!usageNextCursor.value || usageLoading.value) return
+  const generation = usageGeneration
+  usageLoading.value = true
+  try {
+    const page = await listAiUsage({ limit: 20, cursor: usageNextCursor.value })
+    if (generation !== usageGeneration) return
+    usageRows.value = [...usageRows.value, ...page.items]
+    usageNextCursor.value = page.nextCursor ?? null
+  } catch (cause) {
+    if (generation !== usageGeneration) return
+    usageError.value = describeActionFailure(cause) || t('admin.v2.ai.usageLoadFailed')
+  } finally {
+    if (generation === usageGeneration) usageLoading.value = false
+  }
+}
+
+function sceneText(value: string | undefined): string {
+  switch (value) {
+    case 'SUMMARY':
+      return t('admin.v2.ai.usageSceneSummary')
+    case 'RAG_QA':
+      return t('admin.v2.ai.usageSceneRagQa')
+    case 'SEARCH_EXPAND':
+      return t('admin.v2.ai.usageSceneSearchExpand')
+    case 'MODERATION_ASSIST':
+      return t('admin.v2.ai.usageSceneModerationAssist')
+    default:
+      return value ?? '—'
+  }
+}
+
+function usageStatusText(value: string | undefined): string {
+  switch (value) {
+    case 'CHARGED':
+      return t('admin.v2.ai.usageStatusCharged')
+    case 'REFUNDED':
+      return t('admin.v2.ai.usageStatusRefunded')
+    case 'FAILED':
+      return t('admin.v2.ai.usageStatusFailed')
+    default:
+      return value ?? '—'
+  }
+}
+
+function usageStatusTag(value: string | undefined): 'success' | 'warning' | 'danger' | 'info' {
+  if (value === 'REFUNDED') return 'success'
+  if (value === 'FAILED') return 'danger'
+  if (value === 'CHARGED') return 'warning'
+  return 'info'
+}
+
+defineExpose({
+  draft, ragEnabled, messages, pending, phase, errorText, send, stop, retry, newConversation,
+  usageVisible, usageRows, usageNextCursor, usageLoading, usageError, openUsage, reloadUsage, loadMoreUsage,
+})
+
 onMounted(restore)
 onUnmounted(() => { mounted = false; activeController?.abort() })
 </script>
 
 <style scoped>
 .ai-workspace { display: flex; flex-direction: column; max-width: 920px; min-height: min(76vh, 840px); margin: 0 auto; color: var(--el-text-color-primary); }
+.ai-workspace__header-actions { display: flex; gap: 8px; }
 .ai-workspace__header, .ai-workspace__actions, .ai-workspace__commands { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ai-workspace__header { border-bottom: 1px solid var(--el-border-color); padding: 6px 0 18px; }
 .ai-workspace__header h1 { margin: 0; font-size: 20px; font-weight: 600; }
@@ -235,5 +384,11 @@ onUnmounted(() => { mounted = false; activeController?.abort() })
 .ai-workspace__status { padding: 12px 0; color: var(--el-text-color-secondary); }
 .ai-workspace__composer { border-top: 1px solid var(--el-border-color); padding-top: 16px; }
 .ai-workspace__actions { margin-top: 12px; }
+.ai-workspace__usage-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.ai-workspace__usage-hint { color: var(--el-text-color-secondary); font-size: 12px; }
+.ai-workspace__usage-phase { padding: 32px 0; text-align: center; color: var(--el-text-color-secondary); }
+.ai-workspace__usage-phase--error { color: var(--el-color-danger); }
+.ai-workspace__usage-more { margin-top: 12px; text-align: center; }
+.ai-workspace__usage-id { font-size: 12px; color: var(--el-text-color-secondary); }
 @media (max-width: 600px) { .ai-workspace__header, .ai-workspace__actions { flex-wrap: wrap; } .ai-workspace__commands { margin-left: auto; } }
 </style>

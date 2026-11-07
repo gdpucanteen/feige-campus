@@ -7,7 +7,7 @@ import enUS from '../../../../../../packages/i18n/src/locales/en-US/admin.json'
 import jaJP from '../../../../../../packages/i18n/src/locales/ja-JP/admin.json'
 import zhTW from '../../../../../../packages/i18n/src/locales/zh-TW/admin.json'
 
-const mockAi = { createAiConversation: vi.fn(), streamAiMessage: vi.fn() }
+const mockAi = { createAiConversation: vi.fn(), streamAiMessage: vi.fn(), listAiUsage: vi.fn() }
 vi.mock('../../api/admin', () => mockAi)
 
 const conversationId = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
@@ -155,5 +155,41 @@ describe('admin AI V2 page', () => {
     expect(mockAi.streamAiMessage).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.errorText).toContain(EXPECTED_ERROR_TEXT[status])
     wrapper.unmount()
+  })
+
+  it('用量记录：按需首屏 20 条、续页带游标、失败如实上屏', async () => {
+    const record = {
+      id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0004',
+      occurredAt: '2026-11-01T02:00:00Z',
+      conversationId,
+      scene: 'RAG_QA',
+      model: 'doubao-pro',
+      inputUnits: 120,
+      outputUnits: 40,
+      chargedUnits: 12,
+      refundedUnits: 0,
+      status: 'CHARGED',
+    }
+    mockAi.listAiUsage
+      .mockResolvedValueOnce({ items: [record], nextCursor: 'usage-1', hasMore: true })
+      .mockResolvedValueOnce({ items: [{ ...record, id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0005', status: 'REFUNDED' }], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    // 抽屉打开前不得拉取：这是计费事实表，不该在进页面时就产生一次查询。
+    expect(mockAi.listAiUsage).not.toHaveBeenCalled()
+    await wrapper.vm.openUsage()
+    expect(mockAi.listAiUsage).toHaveBeenCalledWith({ limit: 20 })
+    expect(wrapper.vm.usageRows).toHaveLength(1)
+    await wrapper.vm.loadMoreUsage()
+    expect(mockAi.listAiUsage).toHaveBeenLastCalledWith({ limit: 20, cursor: 'usage-1' })
+    expect(wrapper.vm.usageRows).toHaveLength(2)
+    expect(wrapper.vm.usageRows[1].status).toBe('REFUNDED')
+    wrapper.unmount()
+
+    mockAi.listAiUsage.mockRejectedValueOnce(new Error('账本读取失败'))
+    const failed = await mountPage()
+    await failed.vm.openUsage()
+    expect(failed.vm.usageRows).toHaveLength(0)
+    expect(failed.vm.usageError).toContain('账本读取失败')
+    failed.unmount()
   })
 })
