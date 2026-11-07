@@ -77,6 +77,7 @@ class V2ForumSettingsClientControllerTest {
                 ForumSettingRegistry.REACTION_PUBLIC_KINDS, "LIKE,AGREE,INSIGHTFUL,FUNNY,SAD",
                 ForumSettingRegistry.REACTION_PRIMARY_KIND, "LIKE",
                 ForumSettingRegistry.FEED_RECOMMEND_MODE, 1,
+                ForumSettingRegistry.MONEY_WITHDRAWAL_MIN_AMOUNT_MINOR, 100,
                 ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE, 20), 3L));
 
         mvc.perform(get("/api/v2/forum-settings/client")
@@ -87,6 +88,9 @@ class V2ForumSettingsClientControllerTest {
                 // feed.recommendMode 已登记 client=true：随 client 下发小程序（默认 1=ON）
                 .andExpect(jsonPath("$.values['" + ForumSettingRegistry.FEED_RECOMMEND_MODE + "']")
                         .value(1))
+                // 提现最低金额（2026-11-08 起 client=true）：钱包页前置校验，拉取失败回退 100
+                .andExpect(jsonPath("$.values['" + ForumSettingRegistry.MONEY_WITHDRAWAL_MIN_AMOUNT_MINOR + "']")
+                        .value(100))
                 .andExpect(jsonPath("$.values['" + ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE + "']")
                         .doesNotExist());
     }

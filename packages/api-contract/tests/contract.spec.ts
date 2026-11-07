@@ -220,6 +220,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/secondhand/settings': ['get', 'put'],
   // 2026-09-30 二手闲置审核流：待审核队列（GET）+ 审核决策（POST）
   '/api/v2/admin/secondhand/listings': ['get'],
+  '/api/v2/admin/secondhand/listings/{id}': ['get'],
   '/api/v2/admin/secondhand/listings/{id}/review': ['post'],
   '/api/v2/admin/secondhand/listings/{id}/takedown': ['post'],
   // 2026-10 二手治理：费用快照台账（GET）
@@ -384,6 +385,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/users/{id}/unmute': ['post'],
   '/api/v2/admin/users/{id}/ban': ['post'],
   '/api/v2/admin/users/{id}/unban': ['post'],
+  '/api/v2/admin/users/{id}/verification/grant': ['post'],
   '/api/v2/admin/errand/config': ['get'],
   '/api/v2/admin/errand/config/drafts': ['post'],
   '/api/v2/admin/errand/config/drafts/{id}/publish': ['post'],
@@ -1040,7 +1042,10 @@ describe('V2 路由表', () => {
     // 2026-11-03 P0-05 红冲候选事件 +1（GET compensation-cases/{id}/original-events）：457 → 458。
     // V-20 同意闭环 +3（GET agreements/consents-required 免登录、GET account/consents、POST consents）：458 → 461。
     // 2026-11-03 P2-10 通知未读数按类目 +1（GET /notifications/unread-counts）：461 → 462。
-    expect(TABLE_OPERATIONS.length).toBe(465)
+    // 2026-11-07 治理摘要/学号核验补面 +2（GET admin/secondhand/listings/{id}、POST admin/users/{id}/verification/grant）：462 → 464。
+    // 2026-11-08 二批深审 +1（GET /admin/users/{id}/errand-profile 等并入后累计）：464 → 465。
+    // 2026-11-08 路由表补登 +2（上两条治理/核验路由此前漏进 ROUTE_TABLE）：465 → 467。
+    expect(TABLE_OPERATIONS.length).toBe(467)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1217,7 +1222,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-11-01 V137 平台客服联系方式 +1（PUT /admin/contact-config，AdminContactConfigUpdateRequest）：167 → 168。
     // 2026-11-03 P0-04 出款受理收敛 +2（确认到账/确认失败，均 AdminWithdrawalActionRequest）：168 → 170。
     // V-20 同意闭环 +1（POST /consents 版本升级后再同意，ConsentInput）：170 → 171。
-    expect(requestBodies.length).toBe(173)
+    // 2026-11-08 学号核验补面 +1（POST admin/users/{id}/verification/grant 的 AdminGrantVerificationRequest）：173 → 174。
+    expect(requestBodies.length).toBe(174)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -1412,7 +1418,7 @@ describe('写操作幂等键', () => {
     // 2026-11-01 V137 平台客服联系方式 +1 写（PUT /admin/contact-config，强制 Idempotency-Key）：241 → 242。
     // 2026-11-03 P0-04 出款受理收敛 +2 写（payout-succeeded / payout-failed，均强制 Idempotency-Key）：242 → 244。
     // V-20 同意闭环 +1 写（POST /consents 版本升级后再同意，幂等靠 uk_user_consent）：244 → 245。
-    expect(TABLE_WRITE_COUNT).toBe(247)
+    expect(TABLE_WRITE_COUNT).toBe(248)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1667,7 +1673,7 @@ describe('客户端版本与安全面', () => {
     // 2026-11-01 V137 平台客服联系方式 +2 管理端操作（GET/PUT /admin/contact-config），192 → 194。
     // 2026-11-03 P0-04 出款受理收敛 +2 管理端操作（payout-succeeded / payout-failed），194 → 196。
     // 2026-11-03 P0-05 红冲候选事件 +1 管理端操作（original-events），196 → 197。
-    expect(TABLE_ADMIN_COUNT).toBe(198)
+    expect(TABLE_ADMIN_COUNT).toBe(200)
   })
 })
 
