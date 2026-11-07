@@ -12,12 +12,15 @@ import com.feige.v2.commerce.application.ErrandFulfillmentConfigService;
 import com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigPayload;
 import com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigView;
 import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
+import com.feige.v2.commerce.domain.errand.ErrandOperationSettings;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigRow;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigStatus;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -107,6 +110,46 @@ class ErrandFulfillmentConfigServiceTest {
 
     private final ErrandFulfillmentConfigService service =
             new ErrandFulfillmentConfigService(configs, TimeProvider.mutable(T0), UnitOfWork.passthrough());
+
+    /** V147 运营参数：每一格都偏离上线缺省，往返时任何一格被吞或串位都会被断言抓到。 */
+    private static final ErrandOperationSettings TUNED = new ErrandOperationSettings(
+            90, 45, 180, 500, 200, false, 8, 3000, 15, 60, 5, 300, 3, 200_000L);
+
+    private static ConfigPayload tunedPayload() {
+        return new ConfigPayload("REQUIRED", 1, 3, "REQUIRED", 1, 3, 30, 48, 5, 180, 7, false, 200, 10_000_000L,
+                300, 100, 30, TUNED);
+    }
+
+    @Test
+    @DisplayName("V147 运营参数十四格：草稿 → 发布后原样读回；下单冻结的五格进快照，关闭违约扣款时快照比例记 0")
+    void operationsRoundTripThroughPublishAndFreezeIntoSnapshot() {
+        ConfigView draft = service.draft(TENANT, tunedPayload(), "调运营参数", AUTHOR, "t");
+        assertThat(draft.payload().operations()).isEqualTo(TUNED);
+        service.publish(TENANT, draft.id(), APPROVER, null, "t");
+
+        assertThat(service.operationsOf(TENANT)).isEqualTo(TUNED);
+        ErrandFulfillmentPolicy snapshot = service.publishedPolicy(TENANT).orElseThrow();
+        assertThat(snapshot.acceptWindowMinutes()).isEqualTo(90);
+        assertThat(snapshot.pickupWindowMinutes()).isEqualTo(45);
+        assertThat(snapshot.deliveryWindowMinutes()).isEqualTo(180);
+        assertThat(snapshot.platformCommissionBps()).isEqualTo(500);
+        assertThat(snapshot.riderDefaultBps()).as("关闭违约扣款：比例 200 不进快照").isZero();
+        assertThat(service.quote(TENANT, 1_000).orElseThrow().itemValueCeilingMinor()).isEqualTo(200_000L);
+    }
+
+    @Test
+    @DisplayName("V147 未发布配置的校区：动作时闸门回落上线缺省（不额外拒绝），与改造前行为一致")
+    void operationsFallBackToDefaultsWithoutPublishedConfig() {
+        assertThat(service.operationsOf(TENANT)).isEqualTo(ErrandOperationSettings.DEFAULTS);
+    }
+
+    @Test
+    @DisplayName("V147 只改运营参数也会换 checksum：对账能看出两版配置不同")
+    void checksumCoversOperations() {
+        ConfigView base = service.draft(TENANT, validPayload(), "缺省口径", AUTHOR, "t");
+        ConfigView tuned = service.draft(TENANT, tunedPayload(), "调运营参数", AUTHOR, "t");
+        assertThat(tuned.checksum()).isNotEqualTo(base.checksum());
+    }
 
     @Test
     void draftRejectsIllegalPayloadsAndReasons() {

@@ -117,6 +117,15 @@ public final class Content {
      * 客户端不能指定状态，否则"跳过审核"只需在请求体里写一个字段。
      */
     public static Content create(NewContent spec, ContentVisibilitySnapshot visibility, TimeProvider time) {
+        return create(spec, visibility, time, REVIEW_SLA);
+    }
+
+    /**
+     * SLA 可配版本（forum_setting content.reviewSlaHours 热读）：review_due_at 在创建/送审时定格，
+     * 调键不回改在途件。
+     */
+    public static Content create(NewContent spec, ContentVisibilitySnapshot visibility, TimeProvider time,
+                                 java.time.Duration reviewSla) {
         Objects.requireNonNull(spec, "spec");
         Objects.requireNonNull(visibility, "visibility");
         Instant now = Objects.requireNonNull(time, "time").now();
@@ -139,7 +148,7 @@ public final class Content {
                 now, now, initial == ContentStatus.PUBLISHED ? now : null,
                 initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L,
                 spec.scheduledAt(), null, spec.pollOptions(), spec.threadRootId(),
-                initial == ContentStatus.UNDER_REVIEW ? now.plus(REVIEW_SLA) : null,
+                initial == ContentStatus.UNDER_REVIEW ? now.plus(reviewSla) : null,
                 null, null, null, null);
         return new Content(record);
     }
@@ -175,10 +184,15 @@ public final class Content {
     }
 
     public Content submitForReview(TimeProvider time) {
+        return submitForReview(time, REVIEW_SLA);
+    }
+
+    /** SLA 可配版本（forum_setting content.reviewSlaHours 热读）。 */
+    public Content submitForReview(TimeProvider time, java.time.Duration reviewSla) {
         status = status.requireCanTransitionTo(ContentStatus.UNDER_REVIEW);
         review = null;
         submittedAt = time.now();
-        reviewDueAt = submittedAt.plus(REVIEW_SLA);
+        reviewDueAt = submittedAt.plus(reviewSla);
         touch(time);
         return this;
     }
@@ -269,11 +283,16 @@ public final class Content {
      * {@code publish()} 的"审核未过不可发布"不变量不能被一次 RESTORE 绕开（论坛 P1-8）。
      */
     public Content unhide(TimeProvider time) {
+        return unhide(time, REVIEW_SLA);
+    }
+
+    /** SLA 可配版本（forum_setting content.reviewSlaHours 热读）。 */
+    public Content unhide(TimeProvider time, java.time.Duration reviewSla) {
         if (type.requiresReview() && (review == null || !review.approved())) {
             status = status.requireCanTransitionTo(ContentStatus.UNDER_REVIEW);
             review = null;
             submittedAt = time.now();
-            reviewDueAt = submittedAt.plus(REVIEW_SLA);
+            reviewDueAt = submittedAt.plus(reviewSla);
             touch(time);
             return this;
         }
@@ -349,6 +368,12 @@ public final class Content {
      */
     public Content editContent(String newBody, List<MediaRef> newMedia, List<PublicId> newTopics, String newTitle,
                                TimeProvider time) {
+        return editContent(newBody, newMedia, newTopics, newTitle, time, REVIEW_SLA);
+    }
+
+    /** SLA 可配版本（forum_setting content.reviewSlaHours 热读）：编辑回审的固化口径。 */
+    public Content editContent(String newBody, List<MediaRef> newMedia, List<PublicId> newTopics, String newTitle,
+                               TimeProvider time, java.time.Duration reviewSla) {
         if (!status.authorEditable()) {
             throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("当前状态 " + status + " 不可编辑");
         }
@@ -384,7 +409,7 @@ public final class Content {
             this.status = ContentStatus.UNDER_REVIEW;
             this.review = null;
             this.submittedAt = time.now();
-            this.reviewDueAt = this.submittedAt.plus(REVIEW_SLA);
+            this.reviewDueAt = this.submittedAt.plus(reviewSla);
         }
         if (type.requiresReview() && status == ContentStatus.UNDER_REVIEW && this.review != null) {
             // P0-01：定时帖过审后仍停在 UNDER_REVIEW 等待 publishAt（过审持有）。此时编辑会替换
@@ -396,7 +421,7 @@ public final class Content {
             this.machineScannedAt = null;
             this.machineReason = null;
             this.submittedAt = time.now();
-            this.reviewDueAt = this.submittedAt.plus(REVIEW_SLA);
+            this.reviewDueAt = this.submittedAt.plus(reviewSla);
         }
         if (type.requiresReview() && (status == ContentStatus.HIDDEN || status == ContentStatus.ARCHIVED)
                 && this.review != null) {

@@ -1304,6 +1304,53 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/contents/{id}/party/close:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    post:
+      operationId: partyClose
+      tags: [content]
+      summary: 关闭组局报名（组局生命周期 P0-4/8）
+      description: |
+        仅组织者（作者本人）可关闭自己组局的报名通道；同校管理员亦可代为关闭。关闭是报名侧的
+        终态事实（幂等空操作）：关闭后 partyJoin 恒 409，partyQuit 与名册读取不受影响，
+        帖子本身与已入局成员不变。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 关闭后的组局报名数
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartyActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/contents/{id}/party/members:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    get:
+      operationId: partyMembers
+      tags: [content]
+      summary: 组局报名名册（组局生命周期 P0-8）
+      description: |
+        仅组织者与同校管理员可读：按加入时间升序返回有效报名成员（account ID + 加入时刻）。
+        名册是组局内部事实，普通成员/游客不可枚举（防骚扰拉群）。
+      x-roles: [STUDENT]
+      responses:
+        '200':
+          description: 名册（按加入时间升序）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartyMembersView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/reports/mine:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -2554,7 +2601,7 @@ paths:
         `wx.requestSubscribeMessage` 使用；模板 ID 是微信分配的公开标识，不含密钥或用户数据。
         未配置的 kind 不出现（客户端按"未配置=不弹订阅窗"处理，不伪装已授权）。
         管理端配置入口：`GET/PUT /api/v2/admin/notification-channels`。
-      x-roles: [STUDENT, RIDER, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      x-roles: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
       responses:
         '200':
           description: 已配置的订阅模板
@@ -3395,6 +3442,24 @@ paths:
         reason 必填。裁决落审计与 Outbox，重复裁决被状态机拒绝。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [judgement, reason]
+              additionalProperties: false
+              properties:
+                judgement:
+                  type: string
+                  enum: [BUYER, SELLER, PLATFORM]
+                  description: BUYER=全额退款给买家；SELLER=放款给卖家；PLATFORM=驳回申请
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                approvalRef: { type: string, description: 审批引用（可选，落审计） }
       responses:
         '200':
           description: 裁决结果
@@ -3402,6 +3467,13 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/DisputeRuling' }
         '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: 重复裁决被状态机拒绝
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/users/{id}/listings:
     parameters:
@@ -4486,6 +4558,36 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/secondhand/comments/{id}/delete:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    post:
+      operationId: adminDeleteListingComment
+      tags: [admin]
+      summary: 删除商品留言（P0-5 治理闭环）
+      description: |
+        同校管理员删除违规商品留言：软删（读者侧即刻不可见），重复删除幂等 204；
+        理由必填（审计口径，与商品审核 adminDelist 同规则）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '204': { description: 删除成功（含已删幂等重放） }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/admin/secondhand/settings:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -4585,7 +4687,7 @@ paths:
         跑腿订单的 campusId 由服务端签发：一校一校区（学校级默认校区），由租户 ID 确定性派生，
         客户端不再硬编码常量 UUID。发单页用本端点显示"当前校区"名称；发单请求可省略 campusId，
         服务端会填入同一标识。多校区实体落地后本端点扩展为列表，订单的 campusId 仍由服务端校验。
-      x-roles: [STUDENT, RIDER, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      x-roles: [STUDENT, SCHOOL_ADMIN, PLATFORM_ADMIN]
       responses:
         '200':
           description: 当前租户的跑腿校区
@@ -7250,6 +7352,11 @@ paths:
           in: query
           required: false
           schema: { type: boolean, default: false }
+        - name: accountId
+          in: query
+          required: false
+          description: 按账号 UUID 精确过滤（空=不限）。用户管理页深链用：account_id 列有 (account_id, occurred_at) 专用索引。
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: 登录日志游标分页
@@ -7973,15 +8080,18 @@ paths:
       tags: [admin]
       summary: 用户行为时间线
       description: |
-        按 type 拉取该用户的帖子/跑腿/二手活动，按创建时间倒序游标翻页。
-        type=posts: 该用户发过的帖子；type=errand: 发过的单+接过的单；type=secondhand: 卖过的+买过的。
+        按 type 拉取该用户的行为，按创建时间倒序游标翻页。
+        type=posts: 该用户发过的帖子；type=errand: 发过的单+接过的单；type=secondhand: 卖过的+买过的；
+        type=comments: 该用户发过的评论（治理视角，正文原文，含被删/被折叠楼层）；
+        type=reports: 该用户发起的举报（含目标类型与目标 ID）；
+        type=points: 该用户的积分流水（append-only，reason 与分值变动）。
       x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
       parameters:
         - name: type
           in: query
           required: false
           description: 时间线类型
-          schema: { type: string, enum: [posts, errand, secondhand], default: posts }
+          schema: { type: string, enum: [posts, errand, secondhand, comments, reports, points], default: posts }
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -8154,6 +8264,7 @@ paths:
   /api/v2/admin/orders:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/MfaCode'
     get:
       operationId: adminListOrders
       tags: [admin]
@@ -11648,6 +11759,18 @@ components:
       schema:
         type: string
         pattern: '^[A-Za-z0-9_-]{8,64}$'
+    MfaCode:
+      name: X-MFA-Code
+      in: header
+      required: false
+      description: |
+        管理端强操作二次因子（2026-11-06 契约化）：订单强操作走此头；用户禁言/内容审核等
+        走请求体 otpCode 字段——同一二次因子两条传输通道并存，按端点以本参数或 body 字段为准。
+      schema:
+        type: string
+        minLength: 4
+        maxLength: 12
+        pattern: '^[0-9]+$'
     Cursor:
       name: cursor
       in: query
@@ -12014,7 +12137,7 @@ components:
       description: 完成方式词表（V4 第二批，逐字同序）：RIDER_RECEIPT_CODE 骑手提交收货码完成；SYSTEM_AUTO_CONFIRM 到期自动完结；ADMIN_MANUAL 管理员人工完结
     NotificationCategory:
       type: string
-      enum: [COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER]
+      enum: [COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER, PARTY]
     NotificationUnreadCounts:
       type: object
       required: [counts, total]
@@ -12596,12 +12719,18 @@ components:
     ContentStats:
       type: object
       additionalProperties: false
+      description: |
+        详情五格计数。viewCount 是 PV（每秒幂等粒度）；viewerCount/newViewerCount 是
+        浏览用户维度（V148，2026-11-06）：UV 一人一行去重、新用户按 UTC 当日窗口；
+        缺席 = 旧读出口，客户端必须容忍缺席并按"未知"降级，不得按必填写死取值。
       properties:
         viewCount: { type: integer, format: int64, minimum: 0 }
         commentCount: { type: integer, format: int64, minimum: 0 }
         reactionCount: { type: integer, format: int64, minimum: 0 }
         repostCount: { type: integer, format: int64, minimum: 0 }
         favoriteCount: { type: integer, format: int64, minimum: 0 }
+        viewerCount: { type: integer, format: int64, minimum: 0, description: 独立浏览用户数（UV，一人反复看算一个）；缺席 = 旧读出口 }
+        newViewerCount: { type: integer, format: int64, minimum: 0, description: UTC 当日首次浏览该内容的用户数；缺席 = 旧读出口 }
     Content:
       type: object
       required: [id, kind, state, visibility, createdAt]
@@ -12699,6 +12828,11 @@ components:
         location: { type: string, minLength: 1, maxLength: 128 }
         capacity: { type: integer, minimum: 2, maximum: 500 }
         signedUpCount: { type: integer, minimum: 0 }
+        closedAt:
+          $ref: '#/components/schemas/DateTimeRfc3339'
+          description: |
+            组局关闭时刻（P0-4/8，2026-11-06）；缺席 = 报名开放。关闭后 partyJoin 恒 409，
+            退出与名册不受影响。事实由组织者 partyClose 固化。
         viewerJoined: { type: boolean, description: 当前读者是否已报名（未登录恒缺席） }
         full: { type: boolean, description: 是否已满员；仅详情/写回执出口出现 }
     PartyFactsInput:
@@ -12722,6 +12856,23 @@ components:
       additionalProperties: false
       properties:
         signedUpCount: { type: integer, minimum: 0, description: 动作后的当前有效报名数 }
+    PartyMembersView:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 500
+          items: { $ref: '#/components/schemas/PartyMember' }
+          description: 有效报名成员（按加入时间升序，上限 = 容量 500）
+    PartyMember:
+      type: object
+      required: [accountId, joinedAt]
+      additionalProperties: false
+      properties:
+        accountId: { type: string, format: uuid, description: 报名人账号 ID（跳用户主页/私信） }
+        joinedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     MyContentState:
       type: string
       enum: [DRAFT, UNDER_REVIEW, PUBLISHED, HIDDEN, ARCHIVED, DELETED]
@@ -13065,7 +13216,10 @@ components:
         contentId: { $ref: '#/components/schemas/UuidV7' }
         parentId: { $ref: '#/components/schemas/UuidV7' }
         rootCommentId: { $ref: '#/components/schemas/UuidV7' }
-        replyToAuthor: { $ref: '#/components/schemas/AuthorSnapshotPublic' }
+        # replyToAuthor 已撤销（2026-11-06）：服务端只持久化被@回复的作者 ID（reply_to_account_id，
+        # 用于 REPLY 通知投递），不保留下发用的展示快照——契约不再承诺一个永不下发的事实。
+        # 楼中楼「回复 {某人}：」前缀由客户端在会话内用本地回复目标态渲染（P1-9 口径），
+        # 刷新后的前缀退化是登记在案的已知限制。
         author: { $ref: '#/components/schemas/AuthorSnapshotPublic' }
         body: { type: string, maxLength: 5000 }
         mediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
@@ -14108,6 +14262,8 @@ components:
         tenantId: { $ref: '#/components/schemas/TenantId' }
         viewCount: { type: integer, format: int64, minimum: 0 }
         wantCount: { type: integer, format: int64, minimum: 0, description: 想要人数（公开计数）；列表与详情均携带 }
+        viewerCount: { type: integer, format: int64, minimum: 0, description: 独立浏览用户数（UV，一人反复看算一个）；仅详情出口出现，缺席 = 旧出口 }
+        newViewerCount: { type: integer, format: int64, minimum: 0, description: UTC 当日首次浏览该商品的用户数；仅详情出口出现 }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     SecondhandListingListResponse:
@@ -14981,11 +15137,12 @@ components:
           items: { $ref: '#/components/schemas/AddressBookEntry' }
     ErrandQuoteView:
       type: object
-      required: [suggestedFeeMinor, minFeeMinor, maxFeeMinor, distanceKmBilled, formulaVersion, etaMinutes, currency]
+      required: [suggestedFeeMinor, minFeeMinor, maxFeeMinor, distanceKmBilled, formulaVersion, etaMinutes, currency, itemValueCeilingMinor]
       additionalProperties: false
       description: |
         悬赏建议价（V100）：静态系数公式 V1 的结果，仅供发布页引导；suggestedFeeMinor 已夹在
         本校费用区间 [minFeeMinor, maxFeeMinor] 内。金额一律整数分，币种恒 CNY。
+        V147 起同时下发本校价值声明上限，发布页据此提示与本地校验（服务端下单时同口径强制）。
       properties:
         suggestedFeeMinor: { type: integer, minimum: 1, description: 建议跑腿费（分） }
         minFeeMinor: { type: integer, minimum: 1, description: 本校费用区间下限（分） }
@@ -14994,6 +15151,7 @@ components:
         formulaVersion: { type: string, maxLength: 8, description: 公式版本（当前 V1，便于后续换公式时对账） }
         etaMinutes: { type: integer, minimum: 5, description: 时效预估（分钟，V1 公式：接单取件 10 + 校园骑行 200m/min + 交付 5，5 分钟档向上取整）；纯展示预估非承诺 }
         currency: { type: string, enum: [CNY] }
+        itemValueCeilingMinor: { type: integer, minimum: 0, maximum: 10000000, description: 本校物品价值声明上限（分，V147）；0 = 本校不收价值声明 }
     ErrandRatingSubmitRequest:
       type: object
       required: [stars]
@@ -15106,7 +15264,7 @@ components:
         deliverToPoint: { type: string, minLength: 1, maxLength: 120, description: 送达地点（如“图书馆”） }
         itemType: { type: string, enum: [CATERING, DOCUMENT, FRESH, CAKE, FLOWER, DIGITAL, CLOTHING, EXPRESS, OTHER], description: 物品类型（受控词表，必填）：餐饮/文件/生鲜/蛋糕/鲜花/数码/服饰/帮取快递/其他；词表外 400 }
         itemDescription: { type: string, maxLength: 120, description: 物品描述（选填，如“一杯热奶茶，请勿倒置”） }
-        itemValueMinor: { type: integer, format: int64, minimum: 0, maximum: 500000, description: 价值声明（分，CNY，选填）；仅作丢损参考，平台不提供保价，超过 ¥5000 的物品请勿委托 }
+        itemValueMinor: { type: integer, format: int64, minimum: 0, maximum: 10000000, description: 价值声明（分，CNY，选填）；仅作丢损参考，平台不提供保价；不得超过本校上限（GET /errand/quote 的 itemValueCeilingMinor，缺省 ¥5000，V147 起按校配置），越界 400 VALIDATION_FAILED }
         feeAmountMinor: { type: integer, format: int64, minimum: 200, maximum: 10000000, description: 跑腿费/悬赏金额（分）；必须为正且不低于起送价 ¥2（200 分）、不超过上限 ¥100000（10000000 分）——服务端 ErrandApplicationService.MIN_FEE_MINOR / MAX_FEE_MINOR 同数强制，越界 400 VALIDATION_FAILED（无上限时天文数字会让完成时的金额运算溢出，订单永远无法完成） }
         currency: { type: string, enum: [CNY], default: CNY, description: 币种；V2 跑腿费只支持 CNY，非 CNY 400（VALIDATION_FAILED） }
       example:
@@ -16086,6 +16244,18 @@ components:
         studentNumberMasked: { type: string, maxLength: 32, description: 掩码学号；未认证时省略 }
         auditLogId: { $ref: '#/components/schemas/UuidV7' }
         revealedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminPartyFactsView:
+      type: object
+      required: [partyAt, location, capacity, signedUpCount]
+      additionalProperties: false
+      description: 管理端组局读态（P0-6）：与 C 端 ContentPartyState 同事实，无 viewer 维度。
+      properties:
+        partyAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        signupDeadlineAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        location: { type: string, maxLength: 128 }
+        capacity: { type: integer, minimum: 2, maximum: 500 }
+        signedUpCount: { type: integer, minimum: 0 }
+        closedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 组局关闭时刻；缺席 = 报名开放 }
     AdminContentDetail:
       type: object
       required: [id, kind, moderationState, title, body, media, createdAt, pinned, collapsed]
@@ -16122,6 +16292,9 @@ components:
         publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         pinned: { type: boolean }
         collapsed: { type: boolean }
+        party:
+          $ref: '#/components/schemas/AdminPartyFactsView'
+          description: 组局帖的审核事实（P0-6，2026-11-06）；非组局帖缺席
     AdminCommentDetail:
       type: object
       required: [commentId, contentId, body, state, anonymous, createdAt]
@@ -17446,7 +17619,10 @@ components:
       description: |
         用户行为时间线：items 按创建时间倒序，hasMore/nextCursor 同判据（任一合并源还有后续行即有更多）。
         不同 type 返回不同字段子集：posts 有 excerpt/state/likeCount/commentCount；
-        errand 有 role/status/description/fee；secondhand 有 role/title/price/status。
+        errand 有 role/status/description/fee；secondhand 有 role/title/price/status；
+        comments 有 excerpt（正文摘要）/state/refId（所属内容）；
+        reports 有 excerpt（举报详情）/role（目标类型）/refId（举报目标）/state；
+        points 有 excerpt（reason +分值）/refId（来源对象）。
       properties:
         items:
           type: array
@@ -17475,6 +17651,7 @@ components:
         title: { type: string, description: 商品标题（type=secondhand 时返回） }
         price: { type: number, format: decimal, description: 商品价格（type=secondhand 时返回） }
         status: { type: string, description: ON_SOLD/SOLD/DELETED（二手）或 PENDING/ACCEPTED/PICKED_UP/COMPLETED/CANCELLED（跑腿） }
+        refId: { type: string, format: uuid, description: 关联对象引用（comments=所属内容；reports=举报目标；points=积分来源对象） }
     AdminContentBatchActionRequest:
       type: object
       required: [action, ids]
@@ -17574,14 +17751,17 @@ components:
           items: { $ref: '#/components/schemas/AdminWithdrawalRecord' }
     ErrandFulfillmentConfigPayload:
       type: object
-      required: [pickupEvidenceReq, pickupEvidenceMin, pickupEvidenceMax, deliveryEvidenceReq, deliveryEvidenceMin, deliveryEvidenceMax, phoneVisibleMinutes, autoCompleteHours, receiptCodeMaxAttempts, evidenceRetentionDays, postSaleWindowDays, riskExempt, minFeeMinor, maxFeeMinor, currency, quoteBaseFeeMinor, quotePerKmFeeMinor, urgeCooldownMinutes]
+      required: [pickupEvidenceReq, pickupEvidenceMin, pickupEvidenceMax, deliveryEvidenceReq, deliveryEvidenceMin, deliveryEvidenceMax, phoneVisibleMinutes, autoCompleteHours, receiptCodeMaxAttempts, evidenceRetentionDays, postSaleWindowDays, riskExempt, minFeeMinor, maxFeeMinor, currency, quoteBaseFeeMinor, quotePerKmFeeMinor, urgeCooldownMinutes, acceptWindowMinutes, pickupWindowMinutes, deliveryWindowMinutes, platformCommissionBps, riderDefaultBps, riderDefaultEnabled, riderDailyQuota, riderMaxDistanceMeters, receiptCodeLockMinutes, receiptRegenerateCooldownSeconds, locationStaleMinutes, locationJumpMeters, urgeMaxPerOrder, itemValueCeilingMinor]
       additionalProperties: false
       description: |
-        跑腿履约配置开关全集（V4 第三批十二格 + V98 费用区间两格），整存整取：不支持局部更新，
-        草稿/版本一律携带完整 payload。
+        跑腿履约配置开关全集（V4 第三批十二格 + V98 费用区间两格 + V147 运营参数十四格），整存整取：
+        不支持局部更新，草稿/版本一律携带完整 payload。
         证据组语义：REQUIRED=按 min/max 强制张数；OPTIONAL=允许自愿提交；DISABLED=关闭该阶段证据。
         费用区间语义：V98 起跑腿费起送价/上限按校配置（发布行整存整取），下单时服务端按当前
         发布行闸门校验；取值域 1~10000000 分且 min<=max，违规 422（ERRAND_FEE_POLICY_VIOLATED）。
+        运营参数语义（V147）：接单/取货/送达时限与抽成/违约比例**下单冻结**进订单快照，改配置只影响新订单；
+        配额/距离/收货码锁定与冷却/定位阈值/催单次数/价值声明上限**动作时读取**，发布即生效。
+        缺省值等于 V147 之前的硬编码口径（2h/2h/4h、3%、1%、20 单、5km、30min、120s、3min、150m、不限、¥5000）。
       properties:
         pickupEvidenceReq: { type: string, enum: [REQUIRED, OPTIONAL, DISABLED], description: 取件证据要求 }
         pickupEvidenceMin: { type: integer, minimum: 0, maximum: 9, description: 取件证据最少张数 }
@@ -17601,6 +17781,20 @@ components:
         quoteBaseFeeMinor: { type: integer, minimum: 0, maximum: 10000000, description: 建议价起步价（分，含首公里） }
         quotePerKmFeeMinor: { type: integer, minimum: 0, maximum: 10000000, description: 建议价每计费公里加价（分） }
         urgeCooldownMinutes: { type: integer, minimum: 0, maximum: 1440, description: 催单冷却窗（分钟）；0 = 禁用催单 }
+        acceptWindowMinutes: { type: integer, minimum: 30, maximum: 2880, description: 付款后等待接单时长（分钟，下单冻结）；超时无人接单自动取消并全额退款 }
+        pickupWindowMinutes: { type: integer, minimum: 15, maximum: 2880, description: 接单后取货时限（分钟，下单冻结）；超时判骑手违约回退 }
+        deliveryWindowMinutes: { type: integer, minimum: 30, maximum: 5760, description: 取货后送达时限（分钟，下单冻结）；超时开 CRITICAL 救援任务 }
+        platformCommissionBps: { type: integer, minimum: 0, maximum: 1000, description: 平台从跑腿费抽成（万分点，下单冻结；骑手净收益向下取整到分） }
+        riderDefaultBps: { type: integer, minimum: 0, maximum: 1000, description: 骑手违约扣款比例（万分点，下单冻结；向上取整到分） }
+        riderDefaultEnabled: { type: boolean, description: 是否对违约骑手扣款；false 时快照比例记 0，违约照常回退退款 }
+        riderDailyQuota: { type: integer, minimum: 1, maximum: 100, description: 骑手当日接单配额（接单时读取） }
+        riderMaxDistanceMeters: { type: integer, minimum: 100, maximum: 50000, description: 骑手可接配送距离上限（米，接单时读取） }
+        receiptCodeLockMinutes: { type: integer, minimum: 5, maximum: 240, description: 收货码错误达上限后的锁定时长（分钟） }
+        receiptRegenerateCooldownSeconds: { type: integer, minimum: 30, maximum: 3600, description: 收货码重生成冷却（秒） }
+        locationStaleMinutes: { type: integer, minimum: 1, maximum: 30, description: 多久没有新定位标记骑手失联（分钟） }
+        locationJumpMeters: { type: integer, minimum: 50, maximum: 1000, description: 相邻定位点超过该距离标记跳点（米） }
+        urgeMaxPerOrder: { type: integer, minimum: 0, maximum: 20, description: 每单催单次数上限；0 = 不限（禁用催单用 urgeCooldownMinutes=0） }
+        itemValueCeilingMinor: { type: integer, minimum: 0, maximum: 10000000, description: 物品价值声明本校上限（分，下单时校验）；0 = 本校不收价值声明 }
     ErrandFulfillmentConfigView:
       type: object
       required: [id, version, status, payload, createdBy, createdAt]
@@ -17640,12 +17834,16 @@ components:
       required: [pickupEvidenceReq, pickupEvidenceMin, pickupEvidenceMax, deliveryEvidenceReq,
                  deliveryEvidenceMin, deliveryEvidenceMax, phoneVisibleMinutes, autoCompleteHours,
                  receiptCodeMaxAttempts, evidenceRetentionDays, postSaleWindowDays, riskExempt,
-                 minFeeMinor, maxFeeMinor, currency, quoteBaseFeeMinor, quotePerKmFeeMinor, urgeCooldownMinutes, changeReason]
+                 minFeeMinor, maxFeeMinor, currency, quoteBaseFeeMinor, quotePerKmFeeMinor, urgeCooldownMinutes,
+                 acceptWindowMinutes, pickupWindowMinutes, deliveryWindowMinutes, platformCommissionBps,
+                 riderDefaultBps, riderDefaultEnabled, riderDailyQuota, riderMaxDistanceMeters,
+                 receiptCodeLockMinutes, receiptRegenerateCooldownSeconds, locationStaleMinutes,
+                 locationJumpMeters, urgeMaxPerOrder, itemValueCeilingMinor, changeReason]
       additionalProperties: false
       description: |
-        新建履约配置草稿请求（V4 第三批；V98 加费用区间两格）：payload 的全部开关字段与 changeReason
-        同层平铺、不嵌套包装。
-        十四个开关字段的取值域与依赖规则与 ErrandFulfillmentConfigPayload 逐字一致——两处必须同步改。
+        新建履约配置草稿请求（V4 第三批；V98 加费用区间两格；V147 加运营参数十四格）：payload 的全部开关字段
+        与 changeReason 同层平铺、不嵌套包装。
+        开关字段的取值域与依赖规则与 ErrandFulfillmentConfigPayload 逐字一致——两处必须同步改。
       properties:
         pickupEvidenceReq: { type: string, enum: [REQUIRED, OPTIONAL, DISABLED], description: 取件证据要求 }
         pickupEvidenceMin: { type: integer, minimum: 0, maximum: 9 }
@@ -17665,6 +17863,20 @@ components:
         quoteBaseFeeMinor: { type: integer, minimum: 0, maximum: 10000000, description: 建议价起步价（分，含首公里） }
         quotePerKmFeeMinor: { type: integer, minimum: 0, maximum: 10000000, description: 建议价每计费公里加价（分） }
         urgeCooldownMinutes: { type: integer, minimum: 0, maximum: 1440, description: 催单冷却窗（分钟）；0 = 禁用催单 }
+        acceptWindowMinutes: { type: integer, minimum: 30, maximum: 2880, description: 付款后等待接单时长（分钟，下单冻结） }
+        pickupWindowMinutes: { type: integer, minimum: 15, maximum: 2880, description: 接单后取货时限（分钟，下单冻结） }
+        deliveryWindowMinutes: { type: integer, minimum: 30, maximum: 5760, description: 取货后送达时限（分钟，下单冻结） }
+        platformCommissionBps: { type: integer, minimum: 0, maximum: 1000, description: 平台从跑腿费抽成（万分点，下单冻结） }
+        riderDefaultBps: { type: integer, minimum: 0, maximum: 1000, description: 骑手违约扣款比例（万分点，下单冻结） }
+        riderDefaultEnabled: { type: boolean, description: 是否对违约骑手扣款；false 时快照比例记 0 }
+        riderDailyQuota: { type: integer, minimum: 1, maximum: 100, description: 骑手当日接单配额 }
+        riderMaxDistanceMeters: { type: integer, minimum: 100, maximum: 50000, description: 骑手可接配送距离上限（米） }
+        receiptCodeLockMinutes: { type: integer, minimum: 5, maximum: 240, description: 收货码锁定时长（分钟） }
+        receiptRegenerateCooldownSeconds: { type: integer, minimum: 30, maximum: 3600, description: 收货码重生成冷却（秒） }
+        locationStaleMinutes: { type: integer, minimum: 1, maximum: 30, description: 定位失联阈值（分钟） }
+        locationJumpMeters: { type: integer, minimum: 50, maximum: 1000, description: 定位跳点阈值（米） }
+        urgeMaxPerOrder: { type: integer, minimum: 0, maximum: 20, description: 每单催单次数上限；0 = 不限 }
+        itemValueCeilingMinor: { type: integer, minimum: 0, maximum: 10000000, description: 物品价值声明本校上限（分）；0 = 本校不收价值声明 }
         changeReason: { type: string, minLength: 2, maxLength: 500, description: 变更理由（审计必填） }
     ErrandConfigPublishRequest:
       type: object

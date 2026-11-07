@@ -128,7 +128,7 @@ final class ErrandCompletionService extends ErrandServiceSupport {
                 return CodeAttemptOutcome.rejected(verification);
             }
             Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手收货码完成", time.now());
-            ErrandOrder completed = order.completeByReceiptCode(rider, true, policy.riderEarning(order.fee()),
+            ErrandOrder completed = order.completeByReceiptCode(rider, true, riderEarningOf(order),
                     evidenceSummary(tenantId, orderId), order.orderState(), order.version());
             commit(order, completed, ACTION_COMPLETE, rider, traceId);
             onCompleted(completed, traceId);
@@ -186,7 +186,7 @@ final class ErrandCompletionService extends ErrandServiceSupport {
             Supervision admin = supervisionFor(actor, reason(command.reason(), "管理员人工完结"),
                     command.approvalRef());
             ErrandOrder completed = order.completeByAdmin(admin, command.capabilityOk(),
-                    policy.riderEarning(order.fee()), evidenceSummary(command.tenantId(), command.orderId()),
+                    riderEarningOf(order), evidenceSummary(command.tenantId(), command.orderId()),
                     order.orderState(), order.version());
             commit(order, completed, ACTION_ADMIN_COMPLETE, admin, command.traceId());
             onCompleted(completed, command.traceId());
@@ -246,7 +246,7 @@ final class ErrandCompletionService extends ErrandServiceSupport {
         Supervision system = Supervision.bySystem(policy.systemOperatorId(),
                 "自动完结：待确认到期且无阻断", jobId, time.now());
         ErrandOrder completed = order.completeBySystem(system, jobId,
-                evidenceSummary(order.tenantId(), order.orderId()), policy.riderEarning(order.fee()),
+                evidenceSummary(order.tenantId(), order.orderId()), riderEarningOf(order),
                 true, order.dispute().status().open(), true, locationHealthy(order),
                 order.paymentState() == PaymentState.REFUND_REQUESTED, order.orderState(), order.version());
         commit(order, completed, ACTION_AUTO_COMPLETE, system, traceId);
@@ -327,15 +327,13 @@ final class ErrandCompletionService extends ErrandServiceSupport {
         return switch (kind) {
             case PAYMENT_TIMEOUT -> toTasks(orders.findAwaitingPaymentBefore(now.minus(timeouts.paymentWindow()),
                     query.cursor(), query.limit()), kind, order -> timeouts.paymentDeadline(order.createdAt()));
-            case ACCEPTANCE_TIMEOUT -> toTasks(orders.findPaidUnacceptedBefore(
-                    now.minus(timeouts.riderAcceptanceWindow()), query.cursor(), query.limit()), kind,
-                    order -> order.acceptanceDeadline(timeouts));
-            case PICKUP_TIMEOUT -> toTasks(orders.findAcceptedBefore(
-                    now.minus(timeouts.riderPickupWindow()), query.cursor(), query.limit()), kind,
-                    order -> order.pickupDeadline(timeouts));
-            case DELIVERY_TIMEOUT -> toTasks(orders.findPickedUpBefore(
-                    now.minus(timeouts.riderDeliveryWindow()), query.cursor(), query.limit()), kind,
-                    order -> order.deliveryDeadline(timeouts));
+            // 接单/取货/送达三个窗口取订单快照（V147），谓词按行算：改配置只影响新单。
+            case ACCEPTANCE_TIMEOUT -> toTasks(orders.findAcceptanceOverdue(now, query.cursor(), query.limit()),
+                    kind, ErrandOrder::acceptanceDeadline);
+            case PICKUP_TIMEOUT -> toTasks(orders.findPickupOverdue(now, query.cursor(), query.limit()),
+                    kind, ErrandOrder::pickupDeadline);
+            case DELIVERY_TIMEOUT -> toTasks(orders.findDeliveryOverdue(now, query.cursor(), query.limit()),
+                    kind, ErrandOrder::deliveryDeadline);
             case CONFIRMATION_TIMEOUT -> toTasks(orders.findAwaitingConfirmationBefore(now, query.cursor(),
                     query.limit()), kind, ErrandOrder::autoCompleteDeadlineAt);
             case SETTLEMENT_SUBMIT -> toTasks(orders.findAwaitingSettlementBefore(
@@ -377,9 +375,8 @@ final class ErrandCompletionService extends ErrandServiceSupport {
             });
             case ACCEPTANCE_TIMEOUT -> unitOfWork.inTransaction(() -> {
                 ErrandOrder order = load(task.tenantId(), task.orderId());
-                OrderTimeoutPolicy timeouts = policy.timeouts();
                 if (order.orderState() != ErrandOrderState.PAID || order.riderId() != null
-                        || !timeouts.acceptanceExpired(order.paidAt(), time)) {
+                        || !deadlineReached(order.acceptanceDeadline())) {
                     return Optional.empty();
                 }
                 Supervision system = systemSupervision(task);
@@ -393,9 +390,8 @@ final class ErrandCompletionService extends ErrandServiceSupport {
             });
             case PICKUP_TIMEOUT -> unitOfWork.inTransaction(() -> {
                 ErrandOrder order = load(task.tenantId(), task.orderId());
-                OrderTimeoutPolicy timeouts = policy.timeouts();
                 if (order.orderState() != ErrandOrderState.ACCEPTED || order.riderId() == null
-                        || !timeouts.pickupOverdue(order.acceptedAt(), time)) {
+                        || !deadlineReached(order.pickupDeadline())) {
                     return Optional.empty();
                 }
                 // 货从未离开发布者 ⇒ 自动全额退款无歧义；同时把 P2-30 的违约回退链接上
@@ -405,9 +401,8 @@ final class ErrandCompletionService extends ErrandServiceSupport {
             });
             case DELIVERY_TIMEOUT -> unitOfWork.inTransaction(() -> {
                 ErrandOrder order = load(task.tenantId(), task.orderId());
-                OrderTimeoutPolicy timeouts = policy.timeouts();
                 if (order.orderState() != ErrandOrderState.PICKED_UP || order.riderId() == null
-                        || !timeouts.deliveryOverdue(order.pickedUpAt(), time)) {
+                        || !deadlineReached(order.deliveryDeadline())) {
                     return Optional.empty();
                 }
                 // 不做任何资金动作：货可能已经在骑手手上送过一遍，"自动退款"会与"其实已送到"冲突。
@@ -420,6 +415,12 @@ final class ErrandCompletionService extends ErrandServiceSupport {
                 ErrandOrder order = load(task.tenantId(), task.orderId());
                 if (order.orderState().completed()) {
                     if (order.settlementState() == SettlementState.SETTLED) {
+                        return Optional.empty();
+                    }
+                    // 完成单也可能背着在途/已落的退款（售后裁决支持用户，ER-3）。担保户是全校共用池，
+                    // 这笔钱要么退用户要么给骑手，不能两头出：退款在路上或已经退过，收益补投一律停手，
+                    // 等人工/赔付口径裁决（此前只判 SETTLED，退款在途照样再投一遍骑手收益）。
+                    if (order.paymentState() == PaymentState.REFUND_REQUESTED || order.paymentState().refunded()) {
                         return Optional.empty();
                     }
                     return Optional.of(replaySettlement(order, systemSupervision(task), traceId));
@@ -442,6 +443,12 @@ final class ErrandCompletionService extends ErrandServiceSupport {
     private Supervision systemSupervision(TimeoutTask task) {
         return Supervision.bySystem(policy.systemOperatorId(),
                 "timeout:" + task.kind().name(), task.kind().name() + ":" + orderKey(task), time.now());
+    }
+
+
+    /** 到点判定：与扫描同一时钟；截止缺席（义务未发生）不算到点。 */
+    private boolean deadlineReached(Instant deadline) {
+        return deadline != null && !time.now().isBefore(deadline);
     }
 
 
@@ -469,7 +476,7 @@ final class ErrandCompletionService extends ErrandServiceSupport {
             throw ErrorCode.INTERNAL_ERROR.of("送达超时告警无处可去：SLA 救援任务服务未注入订单 "
                     + order.orderId() + "（P1-15 的 DELIVERY_TIMEOUT 依赖装配根后置注入）");
         }
-        Instant deadline = order.deliveryDeadline(policy.timeouts());
+        Instant deadline = order.deliveryDeadline();
         service.openTask(order.tenantId(), order.orderId(), ErrandSlaTaskKind.DELIVERY_OVERDUE,
                 ErrandSlaLayer.CRITICAL, deadline, null, policy.systemOperatorId());
     }

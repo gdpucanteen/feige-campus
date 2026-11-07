@@ -32,7 +32,7 @@ import tools.jackson.databind.json.JsonMapper;
  * （application.yml）按 kind 小写查模板 ID。新部署以 DB 配置为准。
  *
  * <p>跳转 page：优先用 {@link NotificationDelivery#route()}（事件处理器按目标拼好的具体路径，
- * 如 {@code /pages/secondhand/order-detail/index?id=xxx}）；route 为空时用配置表的
+ * 如 {@code /v2/pages-trade/errand-order/index?id=xxx}，必须是 V2 注册页——NT-06）；route 为空时用配置表的
  * {@code route_template} 渲染（{@code {id}} 占位符）；再为空回落到装配的 {@code defaultPage}。
  *
  * <p>openid 从 {@link WechatBindingRepository} 查（V56 {@code wechat_binding} 表）：
@@ -242,7 +242,10 @@ public final class WechatSubscribeMessageChannelAdapter implements NotificationC
         String titleField = config == null ? "thing1" : config.fieldMapping().titleField();
         String bodyField = config == null ? "thing2" : config.fieldMapping().bodyField();
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put(titleField, Map.of("value", delivery.title() == null ? "" : delivery.title()));
+        // P2：title 同受微信 thing 字段 20 字符上限约束（运营推送标题上限 120，直传必 47003
+        // 且被归为"配置错误"误导排查）——与 body 同规则截断。
+        String title = delivery.title() == null ? "" : delivery.title();
+        data.put(titleField, Map.of("value", title.length() > 20 ? title.substring(0, 20) : title));
         String body = delivery.body() == null || delivery.body().isBlank()
                 ? delivery.title()
                 : delivery.body();

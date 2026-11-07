@@ -86,6 +86,9 @@ class V2ErrandOrderControllerTest {
         locations = mock(ErrandLocationService.class);
         receiptCodes = mock(ErrandReceiptCodeService.class);
         fulfillmentConfigs = mock(ErrandFulfillmentConfigService.class);
+        // 运营参数（V147）：发布配置的价值声明上限随下单命令进用例；缺省口径与上线前一致（¥5000）
+        when(fulfillmentConfigs.operationsOf(anyLong()))
+                .thenReturn(com.feige.v2.commerce.domain.errand.ErrandOperationSettings.DEFAULTS);
         payments = mock(com.feige.v2.money.application.PaymentApplicationService.class);
         wallets = mock(com.feige.v2.money.application.WalletApplicationService.class);
         ledger = mock(com.feige.v2.money.application.LedgerApplicationService.class);
@@ -595,6 +598,8 @@ class V2ErrandOrderControllerTest {
         assertThat(command.getValue().itemType()).isEqualTo("CATERING");
         assertThat(command.getValue().itemDescription()).isEqualTo("一杯热奶茶");
         assertThat(command.getValue().itemValueMinor()).isEqualTo(1_500L);
+        assertThat(command.getValue().itemValueCeilingMinor()).as("本校价值声明上限取发布配置，随命令进用例")
+                .isEqualTo(500_000L);
         // 缺省值在交付层补齐：等级 1、距离 0；客户端没有策略/租户/发布者注入面
         assertThat(command.getValue().requiredRiderTier()).isEqualTo(1);
         assertThat(command.getValue().distanceMeters()).isZero();

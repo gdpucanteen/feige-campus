@@ -75,5 +75,23 @@ public final class MediaReclaimWorker {
         if (reclaimed > 0) {
             log.info("媒体回收：物理删除过期对象 {} 个（回收期已过，字节与行同时清除）", reclaimed);
         }
+        // 孤儿清扫（论坛审查 P2）：回收站之后的第二段——悬空 PENDING_UPLOAD（登记后从未
+        // complete、超过 24h 宽限）的行与字节同轮清理。失败不拖垮主回收循环（下轮重扫）。
+        int swept = 0;
+        try {
+            for (int batch = 0; batch < MAX_BATCHES; batch++) {
+                int round = media.sweepOrphaned(BATCH_SIZE);
+                swept += round;
+                if (round < BATCH_SIZE) {
+                    break;
+                }
+            }
+        } catch (RuntimeException failure) {
+            log.warn("孤儿媒体清扫中断：本轮已清 {} 个，下一轮按同一谓词续扫", swept, failure);
+            return;
+        }
+        if (swept > 0) {
+            log.info("孤儿媒体清扫：清除悬空上传 {} 个（PENDING_UPLOAD 超过 24h 宽限）", swept);
+        }
     }
 }

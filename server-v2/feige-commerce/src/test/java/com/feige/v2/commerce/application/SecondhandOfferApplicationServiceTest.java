@@ -1,0 +1,166 @@
+package com.feige.v2.commerce.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.util.List;
+
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandOffer;
+import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 议价三闸回归（审查 P0-2，2026-11-06）。
+ *
+ * <p>修复前 {@code makeOffer} 只有金额/币种/卖家自还三条校验：
+ * <ol>
+ *   <li>不校验商品在售——LOCKED（被其他订单预占）商品也能还价并被卖家接受，形成永不
+ *       可消费的 ACCEPTED 报价与误导性"成交预期"；</li>
+ *   <li>不校验买家认证——策略 Javadoc 承诺"发布/购买/议价统一 requireCertified"，
+ *       但议价链全程未接入认证闸；</li>
+ *   <li>控制器强制要求 {@code Idempotency-Key} 但服务层不消费——弱网重试同键得 409
+ *       而非重放，首次报价已终结后同键重试会创建第二条报价。</li>
+ * </ol>
+ * 三条都以"先复现、再修"的顺序钉死；重放口径与 {@code placeOrderInTx} 一致：
+ * 占键、业务、complete 同事务，失败路径靠事务回滚清占位。
+ */
+class SecondhandOfferApplicationServiceTest {
+
+    private static final long TENANT = 1001L;
+    private static final Instant T0 = Instant.parse("2026-10-31T02:00:00Z");
+    private static final Money PRICE = Money.ofCnyMinor(9_900L);
+    private static final IdempotencyKey KEY = IdempotencyKey.of("offer-key-0001");
+
+    private final com.feige.v2.kernel.time.TimeProvider time = com.feige.v2.kernel.time.TimeProvider.mutable(T0);
+    private final CommerceFakes.SecondhandOffers offerRepo = new CommerceFakes.SecondhandOffers();
+    private final CommerceFakes.SecondhandListings listings = new CommerceFakes.SecondhandListings();
+    private final CommerceFakes.SecondhandOrders orders = new CommerceFakes.SecondhandOrders();
+    private final CommerceFakes.Reservations reservations = new CommerceFakes.Reservations();
+    private final CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
+    private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
+    private final CommerceFakes.SecondhandSettings settings = new CommerceFakes.SecondhandSettings();
+    private final CommerceFakes.MembershipEntitlements entitlements = new CommerceFakes.MembershipEntitlements();
+    private final CommerceFakes.Verifications verifications = new CommerceFakes.Verifications(true);
+    private final SecondhandPolicyApplicationService policy = new SecondhandPolicyApplicationService(listings,
+            settings, entitlements, verifications, time);
+    private final SecondhandListingApplicationService listingService = new SecondhandListingApplicationService(
+            listings, orders, reservations, idempotency, identifiers, time, policy,
+            com.feige.v2.kernel.observability.V2Metrics.noop(),
+            com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+    private final SecondhandOfferApplicationService offerService = new SecondhandOfferApplicationService(offerRepo,
+            listings, listingService, verifications, idempotency,
+            com.feige.v2.kernel.tx.UnitOfWork.passthrough(), time);
+
+    private final PublicId seller = PublicId.random();
+    private final PublicId buyer = PublicId.random();
+    private PublicId listingId;
+
+    @BeforeEach
+    void setUp() {
+        SecondhandListing listing = onSale();
+        listings.put(listing);
+        this.listingId = listing.listingId();
+    }
+
+    private static ActiveTenant tenant(PublicId actorId) {
+        return ActiveTenant.of(TENANT, actorId);
+    }
+
+    private SecondhandListing onSale() {
+        return SecondhandListing.publish(new SecondhandListing.NewListing(PublicId.random(), TENANT, seller,
+                "九成新的机械键盘", "自用一年", SecondhandListing.ConditionLevel.LIKE_NEW, PRICE, "digital",
+                List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, false, T0, null, null,
+                SecondhandListing.TradeMode.F2F));
+    }
+
+    /** 复用领域状态机推进到 LOCKED（与生产"下单预占"同一迁移，不绕过聚合）。 */
+    private SecondhandListing locked() {
+        return onSale().lock(SecondhandListing.State.ON_SALE, 1L);
+    }
+
+    @Test
+    @DisplayName("闸一（复现旧缺陷）：对 LOCKED 商品还价必须 CONFLICT，不得生成误导性报价")
+    void rejectsOfferOnNonSaleListing() {
+        SecondhandListing target = locked();
+        listings.put(target);
+
+        assertThatThrownBy(() -> offerService.makeOffer(tenant(buyer), target.listingId(), 5_000L, null, null, KEY))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.CONFLICT));
+        assertThat(offerRepo.size()).as("不得留下任何报价事实").isZero();
+        assertThat(idempotency.size()).as("失败路径不得留下幂等占有").isZero();
+    }
+
+    @Test
+    @DisplayName("闸二（复现旧缺陷）：未认证买家还价必须被认证闸拒绝")
+    void rejectsUncertifiedBuyer() {
+        CommerceFakes.Verifications unverified = new CommerceFakes.Verifications(false);
+        SecondhandOfferApplicationService guest = new SecondhandOfferApplicationService(offerRepo, listings,
+                listingService, unverified, idempotency, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), time);
+
+        assertThatThrownBy(() -> guest.makeOffer(tenant(buyer), listingId, 5_000L, null, null, KEY))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.STUDENT_VERIFICATION_REQUIRED));
+        assertThat(offerRepo.size()).as("未认证还价不得留下报价").isZero();
+    }
+
+    @Test
+    @DisplayName("闸三（复现旧缺陷）：同键同体重试是重放，返回首次报价且不产生第二条报价事实")
+    void replaysSameKeySameBody() {
+        SecondhandOfferApplicationService.OfferView first = offerService.makeOffer(tenant(buyer),
+                listingId, 5_000L, null, null, KEY);
+
+        SecondhandOfferApplicationService.OfferView replayed = offerService.makeOffer(tenant(buyer),
+                listingId, 5_000L, null, null, KEY);
+
+        assertThat(replayed.offer().id()).as("重放必须返回首次报价").isEqualTo(first.offer().id());
+        assertThat(offerRepo.size()).as("同键重试不得创建第二条报价").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("闸三补强：同键不同体必须 IDEMPOTENT_KEY_REUSED，不得静默当重放")
+    void rejectsSameKeyDifferentBody() {
+        offerService.makeOffer(tenant(buyer), listingId, 5_000L, null, null, KEY);
+
+        assertThatThrownBy(() -> offerService.makeOffer(tenant(buyer), listingId, 6_000L, null, null, KEY))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.IDEMPOTENT_KEY_REUSED));
+    }
+
+    @Test
+    @DisplayName("卖家接受同样消费幂等键：同键重放返回首次结论，不再 409")
+    void acceptReplaysWithSameKey() {
+        SecondhandOfferApplicationService.OfferView made = offerService.makeOffer(tenant(buyer), listingId,
+                5_000L, null, null, KEY);
+
+        SecondhandOfferApplicationService.OfferView accepted = offerService.accept(tenant(seller),
+                made.offer().id(), KEY);
+        assertThat(accepted.offer().state()).isEqualTo(SecondhandOffer.State.ACCEPTED);
+
+        SecondhandOfferApplicationService.OfferView replayed = offerService.accept(tenant(seller),
+                made.offer().id(), KEY);
+        assertThat(replayed.offer().id()).isEqualTo(accepted.offer().id());
+        assertThat(replayed.offer().state()).isEqualTo(SecondhandOffer.State.ACCEPTED);
+    }
+
+    @Test
+    @DisplayName("正常路径回归：认证买家对在售商品还价仍然成功")
+    void happyPathStillWorks() {
+        SecondhandOfferApplicationService.OfferView made = offerService.makeOffer(tenant(buyer), listingId,
+                5_000L, null, null, KEY);
+
+        assertThat(made.offer().state()).isEqualTo(SecondhandOffer.State.PENDING);
+        assertThat(made.offer().amount()).isEqualTo(Money.ofCnyMinor(5_000L));
+        assertThat(idempotency.size()).isEqualTo(1);
+    }
+}

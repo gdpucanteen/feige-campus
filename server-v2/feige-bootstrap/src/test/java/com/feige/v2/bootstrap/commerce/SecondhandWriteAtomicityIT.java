@@ -94,6 +94,7 @@ class SecondhandWriteAtomicityIT {
     private static UnitOfWork unitOfWork;
     private static TimeProvider time;
     private static SecondhandListingApplicationService listingService;
+    private static SecondhandPolicyApplicationService reviewPolicy;
 
     @BeforeAll
     static void wireAgainstRealDatabase() {
@@ -115,12 +116,14 @@ class SecondhandWriteAtomicityIT {
         plainReviews = new JooqSecondhandListingReviewRepository(dsl);
         plainComments = new JooqSecondhandListingCommentRepository(dsl, cipher);
         idempotency = new JooqIdempotentCommandRepository(dsl);
+        reviewPolicy = new SecondhandPolicyApplicationService(listings,
+                new JooqSecondhandGlobalSettingRepository(dsl),
+                new JooqSecondhandMembershipEntitlementRepository(dsl), verifications(), time);
         listingService = new SecondhandListingApplicationService(listings,
                 new JooqSecondhandOrderRepository(dsl, cipher),
                 new JooqReservationRepository(dsl, time, Duration.ofMinutes(15)), idempotency,
                 new JooqOrderNumberAllocator(dsl, time), time,
-                new SecondhandPolicyApplicationService(listings, new JooqSecondhandGlobalSettingRepository(dsl),
-                        new JooqSecondhandMembershipEntitlementRepository(dsl), verifications(), time),
+                reviewPolicy,
                 com.feige.v2.kernel.observability.V2Metrics.noop(), unitOfWork);
     }
 
@@ -137,7 +140,7 @@ class SecondhandWriteAtomicityIT {
     void failedReviewRollsBackListingState() {
         SecondhandListing pending = seed(SecondhandListing.State.REVIEWING);
         SecondhandListingReviewApplicationService service = new SecondhandListingReviewApplicationService(listings,
-                new ExplodingReviews(), noopFeeSnapshots(), time, unitOfWork);
+                new ExplodingReviews(), noopFeeSnapshots(), reviewPolicy, time, unitOfWork);
 
         assertThatThrownBy(() -> service.review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
@@ -155,7 +158,7 @@ class SecondhandWriteAtomicityIT {
     void successfulReviewPersistsBothFacts() {
         SecondhandListing pending = seed(SecondhandListing.State.REVIEWING);
         SecondhandListingReviewApplicationService service = new SecondhandListingReviewApplicationService(listings,
-                plainReviews, noopFeeSnapshots(), time, unitOfWork);
+                plainReviews, noopFeeSnapshots(), reviewPolicy, time, unitOfWork);
 
         SecondhandListing after = service.review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
@@ -212,13 +215,13 @@ class SecondhandWriteAtomicityIT {
         UnitOfWork noBoundary = UnitOfWork.passthrough();
 
         assertThatThrownBy(() -> new SecondhandListingReviewApplicationService(listings, new ExplodingReviews(),
-                noopFeeSnapshots(), time, noBoundary).review(admin(),
+                noopFeeSnapshots(), reviewPolicy, time, noBoundary).review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
                         SecondhandListingReviewRepository.ReviewRecord.Decision.APPROVE, "成色与描述一致")))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(stateOf(pending.listingId())).as("半条事实：状态已迁移而决策行没落").isEqualTo("ON_SALE");
         assertThat(count("secondhand_listing_review")).isZero();
-        assertThatThrownBy(() -> new SecondhandListingReviewApplicationService(listings, plainReviews, noopFeeSnapshots(), time,
+        assertThatThrownBy(() -> new SecondhandListingReviewApplicationService(listings, plainReviews, noopFeeSnapshots(), reviewPolicy, time,
                 noBoundary).review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
                         SecondhandListingReviewRepository.ReviewRecord.Decision.REJECT, "补一条审计")))
@@ -308,6 +311,16 @@ class SecondhandWriteAtomicityIT {
         @Override
         public boolean softDelete(PublicId commentId, long tenantId, Instant at) {
             return plainComments.softDelete(commentId, tenantId, at);
+        }
+
+        @Override
+        public java.util.Optional<Instant> lastAuthoredAt(long tenantId, PublicId authorId) {
+            return plainComments.lastAuthoredAt(tenantId, authorId);
+        }
+
+        @Override
+        public long countAuthoredSince(long tenantId, PublicId authorId, Instant since) {
+            return plainComments.countAuthoredSince(tenantId, authorId, since);
         }
     }
     /** noop 快照端口替身：审核回滚用例不触碰费用快照面。 */

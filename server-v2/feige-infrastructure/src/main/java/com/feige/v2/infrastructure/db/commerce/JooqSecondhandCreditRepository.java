@@ -41,6 +41,10 @@ public final class JooqSecondhandCreditRepository implements SecondhandCreditRep
             field(name("secondhand_credit_score", "version"), Long.class);
     private static final Field<java.time.LocalDateTime> SCORE_UPDATED_AT =
             field(name("secondhand_credit_score", "updated_at"), java.time.LocalDateTime.class);
+    // 交叉复查（2026-11-07）补列：V41 里 created_at NOT NULL 无默认，插入缺列 = 仲裁线
+    // 新 IT 的 5 个 "Field 'created_at' doesn't have a default value" 的根因。
+    private static final Field<java.time.LocalDateTime> SCORE_CREATED_AT =
+            field(name("secondhand_credit_score", "created_at"), java.time.LocalDateTime.class);
 
     private static final Field<byte[]> EVENT_ID = field(name("secondhand_credit_event", "id"), byte[].class);
     private static final Field<Long> EVENT_TENANT = field(name("secondhand_credit_event", "tenant_id"), Long.class);
@@ -154,6 +158,7 @@ public final class JooqSecondhandCreditRepository implements SecondhandCreditRep
                         .set(SCORE_USER, UuidBytes.toBytes(userId.uuid()))
                         .set(SCORE_VALUE, newScore)
                         .set(SCORE_VERSION, 1L)
+                        .set(SCORE_CREATED_AT, utc(at))
                         .set(SCORE_UPDATED_AT, utc(at))
                         .execute();
                 return true;

@@ -31,9 +31,13 @@ public class V2ErrandQuoteController {
         this.fulfillmentConfigs = fulfillmentConfigs;
     }
 
-    /** 契约 {@code ErrandQuoteView}（currency 恒 CNY，与订单费用币种锁同口径；etaMinutes 为展示预估）。 */
+    /**
+     * 契约 {@code ErrandQuoteView}（currency 恒 CNY，与订单费用币种锁同口径；etaMinutes 为展示预估；
+     * itemValueCeilingMinor 是本校价值声明上限（V147），发布页据此提示与本地校验，0 = 本校不收价值声明）。
+     */
     public record ErrandQuoteView(long suggestedFeeMinor, long minFeeMinor, long maxFeeMinor,
-                                  int distanceKmBilled, String formulaVersion, int etaMinutes, String currency) {
+                                  int distanceKmBilled, String formulaVersion, int etaMinutes, String currency,
+                                  long itemValueCeilingMinor) {
     }
 
     @GetMapping("/quote")
@@ -46,6 +50,7 @@ public class V2ErrandQuoteController {
         ErrandFulfillmentConfigService.QuoteView view = fulfillmentConfigs.quote(actor.tenantId(), distanceMeters)
                 .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略，暂不能报价"));
         return new ErrandQuoteView(view.suggestedFeeMinor(), view.minFeeMinor(), view.maxFeeMinor(),
-                view.distanceKmBilled(), view.formulaVersion(), view.etaMinutes(), "CNY");
+                view.distanceKmBilled(), view.formulaVersion(), view.etaMinutes(), "CNY",
+                view.itemValueCeilingMinor());
     }
 }

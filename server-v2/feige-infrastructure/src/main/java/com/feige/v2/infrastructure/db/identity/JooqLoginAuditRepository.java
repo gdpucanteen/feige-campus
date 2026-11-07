@@ -121,7 +121,7 @@ public final class JooqLoginAuditRepository implements LoginAuditPort {
 
     @Override
     public CursorPage<LoginAuditEntry> list(PublicId cursor, int limit, Long tenantId,
-                                            Boolean successFilter, boolean anomalyOnly) {
+                                            Boolean successFilter, boolean anomalyOnly, PublicId accountIdFilter) {
         if (limit < 1 || limit > 200) {
             throw ErrorCode.VALIDATION_FAILED.of("分页大小必须在 1~200");
         }
@@ -137,6 +137,9 @@ public final class JooqLoginAuditRepository implements LoginAuditPort {
         }
         if (anomalyOnly) {
             condition = condition.and(ANOMALY.eq(true));
+        }
+        if (accountIdFilter != null) {
+            condition = condition.and(ACCOUNT_ID.eq(UuidBytes.toBytes(accountIdFilter.uuid())));
         }
         List<LoginAuditEntry> fetched = dsl.select(COLUMNS).from(LOGIN_AUDIT)
                 .where(condition)

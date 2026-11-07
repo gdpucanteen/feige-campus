@@ -50,7 +50,9 @@ import com.feige.v2.kernel.id.PublicId;
             String route) {
 
     public enum NotificationAction {
-        COMMENT, REPLY, LIKE, COLLECT, REPOST, FOLLOW, REPORT, MENTION, DIRECT_MESSAGE, SYSTEM
+        COMMENT, REPLY, LIKE, COLLECT, REPOST, FOLLOW, REPORT, MENTION, DIRECT_MESSAGE, SYSTEM,
+        /** 组局动作通知（组局生命周期 P0-8，2026-11-06）：收件人=组织者，targetType=CONTENT。 */
+        PARTY_JOIN, PARTY_QUIT
     }
 
     public enum NotificationTargetType {

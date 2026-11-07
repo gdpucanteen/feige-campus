@@ -95,6 +95,8 @@ public class V2AdminModerationController {
     private final ErrandApplicationService errands;
     private final SecondhandListingApplicationService secondhandListings;
     private final CommentApplicationService comments;
+    private final com.feige.v2.social.application.ReportApplicationService reports;
+    private final com.feige.v2.identity.application.GrowthApplicationService growth;
 
     public V2AdminModerationController(ContentApplicationService contents, IdentityApplicationService identity,
                                        RatingApplicationService ratings,
@@ -106,7 +108,9 @@ public class V2AdminModerationController {
                                        AdminAuditService adminAudit,
                                        ErrandApplicationService errands,
                                        SecondhandListingApplicationService secondhandListings,
-                                       CommentApplicationService comments) {
+                                       CommentApplicationService comments,
+                                       com.feige.v2.social.application.ReportApplicationService reports,
+                                       com.feige.v2.identity.application.GrowthApplicationService growth) {
         this.contents = contents;
         this.identity = identity;
         this.ratings = ratings;
@@ -119,6 +123,8 @@ public class V2AdminModerationController {
         this.errands = errands;
         this.secondhandListings = secondhandListings;
         this.comments = comments;
+        this.reports = reports;
+        this.growth = growth;
     }
 
     // ------------------------------------------------------------------ 内容审核
@@ -152,7 +158,8 @@ public class V2AdminModerationController {
                         .map(signed -> new AdminContentDetail.AdminMedia(signed.ref().mediaId().value(),
                                 signed.signedUrl()))
                         .toList(),
-                detail.createdAt(), detail.publishedAt(), detail.pinned(), detail.collapsed());
+                detail.createdAt(), detail.publishedAt(), detail.pinned(), detail.collapsed(),
+                partyViewOf(detail.party()));
     }
 
     /**
@@ -241,13 +248,31 @@ public class V2AdminModerationController {
      *  media 为按请求签发的短时效图片地址——审核台"看得见"图片，治理盲审收口 B1.5）。 */
     public record AdminContentDetail(String id, String kind, String moderationState, String title, String body,
                                      Author author, List<AdminMedia> media, Instant createdAt, Instant publishedAt,
-                                     boolean pinned, boolean collapsed) {
+                                     boolean pinned, boolean collapsed,
+                                     /** P0-6（2026-11-06）：组局帖的审核事实（时间/地点/容量/报名数/关闭），非组局缺席。 */
+                                     AdminPartyView party) {
+
+        /** 契约 {@code AdminPartyFactsView}：与 C 端 ContentPartyState 同事实，管理端只读无 viewerJoined/full。 */
+        public record AdminPartyView(java.time.Instant partyAt, java.time.Instant signupDeadlineAt,
+                                     String location, int capacity, int signedUpCount,
+                                     java.time.Instant closedAt) {
+        }
 
         public record Author(String authorId, String handle, boolean masked) {
         }
 
         public record AdminMedia(String mediaId, String url) {
         }
+    }
+
+    /** P0-6：领域组局态 → 管理端组局视图（非组局帖 null；只读事实，无 viewer 维度）。 */
+    private static AdminContentDetail.AdminPartyView partyViewOf(
+            com.feige.v2.content.application.ContentPartyState state) {
+        if (state == null) {
+            return null;
+        }
+        return new AdminContentDetail.AdminPartyView(state.facts().partyAt(), state.facts().signupDeadlineAt(),
+                state.facts().location(), state.facts().capacity(), state.signedUpCount(), state.closedAt());
     }
 
     /** 契约 {@code AdminContentCommentsResponse}：治理视角评论行（status 是原文状态词）。 */
@@ -530,6 +555,9 @@ public class V2AdminModerationController {
             case "posts" -> postsTimeline(admin.tenantId(), userId, cursor, pageSize);
             case "errand" -> errandTimeline(admin.tenantId(), userId, cursor, pageSize);
             case "secondhand" -> secondhandTimeline(admin.tenantId(), userId, cursor, pageSize);
+            case "comments" -> commentsTimeline(admin.tenantId(), userId, cursor, pageSize);
+            case "reports" -> reportsTimeline(admin.tenantId(), userId, cursor, pageSize);
+            case "points" -> pointsTimeline(admin, userId, cursor, pageSize);
             default -> throw ErrorCode.VALIDATION_FAILED.of("未知 timeline type: " + type);
         };
     }
@@ -542,7 +570,7 @@ public class V2AdminModerationController {
                         c.summary(AccessDecision.allow(), 100),
                         c.status().name(),
                         c.createdAt(),
-                        0L, 0L, null, null, null, null, null))
+                        0L, 0L, null, null, null, null, null, null))
                 .toList();
         return new TimelineResponse(items, page.nextCursor(), page.hasMore());
     }
@@ -560,7 +588,7 @@ public class V2AdminModerationController {
                             null, null,
                             role,
                             o.funds().fee().decimal(),
-                            null, null, null);
+                            null, null, null, null);
                 })
                 .toList();
         return new TimelineResponse(items, page.nextCursor(), page.hasMore());
@@ -572,9 +600,77 @@ public class V2AdminModerationController {
         List<TimelineItem> items = page.items().stream()
                 .map(r -> new TimelineItem(r.id(), null,
                         "SELLER".equals(r.role()) ? mapListingState(r.state()) : mapTradeState(r.state()),
-                        r.createdAt(), null, null, r.role(), r.price().decimal(), null, null, null))
+                        r.createdAt(), null, null, r.role(), r.price().decimal(), null, null, null, null))
                 .toList();
         return new TimelineResponse(items, page.nextCursor(), page.hasMore());
+    }
+
+    /** 码点安全截断（timeline 摘要口径）：超出以 … 收尾。 */
+    private static String timelineExcerpt(String text, int maxCodePoints) {
+        if (text == null || text.isEmpty()) {
+            return null;
+        }
+        if (text.codePointCount(0, text.length()) <= maxCodePoints) {
+            return text;
+        }
+        int end = text.offsetByCodePoints(0, maxCodePoints);
+        return text.substring(0, end) + "…";
+    }
+
+    /** 该用户发过的评论（治理视角：正文原文截断，含已删/被折叠楼层）。 */
+    private TimelineResponse commentsTimeline(long tenantId, PublicId userId, String cursor, int limit) {
+        CursorPage<CommentApplicationService.AdminCommentView> page =
+                comments.adminCommentsByAuthor(tenantId, userId, cursor, limit);
+        List<TimelineItem> items = page.items().stream()
+                .map(r -> new TimelineItem(
+                        r.commentId().value(),
+                        timelineExcerpt(r.body(), 100),
+                        r.status(),
+                        r.createdAt(),
+                        null, null, null, null, null, null, null,
+                        r.contentId() == null ? null : r.contentId().value()))
+                .toList();
+        return new TimelineResponse(items, page.nextCursor(), page.hasMore());
+    }
+
+    /** 该用户发起的举报（治理视角：详情截断 + 目标类型 + 目标 ID 引用）。 */
+    private TimelineResponse reportsTimeline(long tenantId, PublicId userId, String cursor, int limit) {
+        CursorPage<com.feige.v2.social.application.ReportApplicationService.ReportAdminView> page =
+                reports.adminReportsByReporter(tenantId, userId, cursor, limit);
+        List<TimelineItem> items = page.items().stream()
+                .map(r -> new TimelineItem(
+                        r.reportId().value(),
+                        timelineExcerpt(r.detail(), 100),
+                        r.status().name(),
+                        r.createdAt(),
+                        null, null, r.targetType().name(), null, null, null, null,
+                        r.targetId().value()))
+                .toList();
+        return new TimelineResponse(items, page.nextCursor(), page.hasMore());
+    }
+
+    /** 该用户的积分流水（USER_OWNED：先经账号详情做同校收窄，再按账号查流水）。 */
+    private TimelineResponse pointsTimeline(ActiveTenant admin, PublicId userId, String cursor, int limit) {
+        identity.adminAccountDetail(admin, userId);
+        java.util.UUID pointsCursor = null;
+        if (cursor != null && !cursor.isBlank()) {
+            try {
+                pointsCursor = java.util.UUID.fromString(cursor.trim());
+            } catch (IllegalArgumentException invalid) {
+                throw ErrorCode.VALIDATION_FAILED.of("积分时间线游标必须是合法 UUID");
+            }
+        }
+        var page = growth.pointsLog(userId, pointsCursor, limit);
+        List<TimelineItem> items = page.rows().stream()
+                .map(r -> new TimelineItem(
+                        r.id().toString(),
+                        (r.delta() >= 0 ? "+" : "") + r.delta() + " " + r.reason(),
+                        null,
+                        r.createdAt().toInstant(java.time.ZoneOffset.UTC),
+                        null, null, null, null, null, null, null, null))
+                .toList();
+        return new TimelineResponse(items, page.nextCursor() == null ? null : page.nextCursor().toString(),
+                page.hasMore());
     }
 
     private static String mapErrandState(String raw) {
@@ -876,11 +972,11 @@ public class V2AdminModerationController {
     public record TimelineItem(String id, String excerpt, String state, Instant createdAt,
                                 Long likeCount, Long commentCount,
                                 String role, BigDecimal fee,
-                                String title, BigDecimal price, String status) {
+                                String title, BigDecimal price, String status, String refId) {
     }
 
     public record BatchActionRequest(@NotBlank String action,
-                                     @NotEmpty List<String> ids,
+                                     @NotEmpty @Size(max = 100) List<String> ids,
                                      @Size(max = 500) String reason) {
     }
 

@@ -192,7 +192,8 @@ public class ErrandApplicationService extends ErrandServiceSupport {
             ErrandFulfillmentPolicy fulfillmentPolicy,
             String traceId,
             Long minFeeMinor,
-            Long maxFeeMinor) {
+            Long maxFeeMinor,
+            Long itemValueCeilingMinor) {
 
         public PlaceErrandOrder {
             fulfillmentPolicy = Objects.requireNonNull(fulfillmentPolicy,
@@ -201,7 +202,7 @@ public class ErrandApplicationService extends ErrandServiceSupport {
 
         /**
          * 旧 14 参形态：费用区间缺省为 null = 生命周期层回落平台常量（¥2 起送 / ¥100000 上限）。
-         * 生产控制器永远走 16 参全参形态，显式携带本校当前发布配置的费用区间（V98）。
+         * 生产控制器永远走全参形态，显式携带本校当前发布配置的费用区间（V98）与价值声明上限（V147）。
          */
         public PlaceErrandOrder(long tenantId, PublicId campusId, int requiredRiderTier, int distanceMeters,
                                 Instant serviceWindowStart, Instant serviceWindowEnd, String pickUpPoint,
@@ -210,7 +211,18 @@ public class ErrandApplicationService extends ErrandServiceSupport {
                                 String traceId) {
             this(tenantId, campusId, requiredRiderTier, distanceMeters, serviceWindowStart, serviceWindowEnd,
                     pickUpPoint, deliverToPoint, itemType, itemDescription, itemValueMinor, fee,
-                    fulfillmentPolicy, traceId, null, null);
+                    fulfillmentPolicy, traceId, null, null, null);
+        }
+
+        /** 旧 16 参形态（V98）：价值声明校级上限缺省为 null = 只受平台上限约束。 */
+        public PlaceErrandOrder(long tenantId, PublicId campusId, int requiredRiderTier, int distanceMeters,
+                                Instant serviceWindowStart, Instant serviceWindowEnd, String pickUpPoint,
+                                String deliverToPoint, String itemType, String itemDescription,
+                                Long itemValueMinor, Money fee, ErrandFulfillmentPolicy fulfillmentPolicy,
+                                String traceId, Long minFeeMinor, Long maxFeeMinor) {
+            this(tenantId, campusId, requiredRiderTier, distanceMeters, serviceWindowStart, serviceWindowEnd,
+                    pickUpPoint, deliverToPoint, itemType, itemDescription, itemValueMinor, fee,
+                    fulfillmentPolicy, traceId, minFeeMinor, maxFeeMinor, null);
         }
     }
 

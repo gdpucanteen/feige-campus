@@ -86,7 +86,8 @@ public final class V2RateLimitFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        Rule rule = match(rules, request.getRequestURI());
+        // P2（频控 method 维度）：method 参与匹配——写桶不再吞掉同路径的读请求
+        Rule rule = match(rules, request.getMethod(), request.getRequestURI());
         if (rule == null) {
             chain.doFilter(request, response);
             return;
@@ -128,13 +129,18 @@ public final class V2RateLimitFilter extends OncePerRequestFilter {
      * （{@code /api/v2/contents/42/comments}）永远不相等——配置和对账测试都绿着，
      * 评论/举报/资金端点实际上一个请求都没被限流。对账测试的镜像同步改为模板语义。
      */
-    static Rule match(List<Rule> rules, String path) {
+    static Rule match(List<Rule> rules, String method, String path) {
         for (Rule rule : rules) {
-            if (matches(rule.pathPrefix(), path)) {
+            if (matches(rule.pathPrefix(), path) && methodMatches(rule, method)) {
                 return rule;
             }
         }
         return null;
+    }
+
+    /** P2（频控 method 维度）：规则未声明 methods = 不限方法；声明了 = 请求方法必须在列。 */
+    private static boolean methodMatches(Rule rule, String method) {
+        return rule.methods().isEmpty() || rule.methods().contains(method);
     }
 
     private static boolean matches(String prefix, String path) {

@@ -1038,6 +1038,20 @@ public final class V2PlatformTestFakes {
                     .count();
         }
 
+        @Override
+        public java.util.Map<String, Long> unreadInboxCountsByKind(PublicId recipientId, long tenantId) {
+            // 与 Jooq 的 INBOX_ROW 同口径：社交动作词表（字面量，避免 platform 测试依赖 social 模块）
+            java.util.Set<String> socialKinds = java.util.Set.of("COMMENT", "REPLY", "LIKE", "COLLECT", "REPOST",
+                    "FOLLOW", "REPORT", "MENTION", "DIRECT_MESSAGE", "SYSTEM");
+            java.util.Map<String, Long> counts = new java.util.LinkedHashMap<>();
+            rows.values().stream()
+                    .filter(row -> row.recipientId().equals(recipientId) && row.tenantId() == tenantId)
+                    .filter(row -> row.readAt() == null)
+                    .filter(row -> !socialKinds.contains(row.kind()) && !row.kind().startsWith("SOCIAL"))
+                    .forEach(row -> counts.merge(row.kind(), 1L, Long::sum));
+            return counts;
+        }
+
         public int size() {
             return rows.size();
         }

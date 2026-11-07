@@ -50,7 +50,7 @@ class SecondhandListingReviewApplicationServiceTest {
                     identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop(),
                     com.feige.v2.kernel.tx.UnitOfWork.passthrough());
     private final SecondhandListingReviewApplicationService service =
-            new SecondhandListingReviewApplicationService(listings, reviews, noopFeeSnapshots(), time,
+            new SecondhandListingReviewApplicationService(listings, reviews, noopFeeSnapshots(), policy, time,
                     com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private ActiveTenant admin;
@@ -62,9 +62,17 @@ class SecondhandListingReviewApplicationServiceTest {
         seller = new ActiveTenant(PublicId.random(), TENANT, TENANT, ActorRole.STUDENT, 1, java.util.Set.of());
     }
 
+    private void enableReviewWithQuota(int freeQuota) {
+        enableReview(true, freeQuota);
+    }
+
     private void enableReview(boolean enabled) {
+        enableReview(enabled, 4);
+    }
+
+    private void enableReview(boolean enabled, int freeQuota) {
         settings.put(1, new SecondhandGlobalSettings(
-                new SecondhandGlobalSettings.Quota(4, false, true),
+                new SecondhandGlobalSettings.Quota(freeQuota, false, true),
                 new SecondhandGlobalSettings.Membership(List.of()),
                 new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
                 new SecondhandGlobalSettings.ImRetention(90, true),
@@ -135,6 +143,45 @@ class SecondhandListingReviewApplicationServiceTest {
     }
 
     @Test
+    @DisplayName("P1-S3 复现旧缺陷：批准上架超卖家免费额度必须 QUOTA_EXCEEDED，商品留在 REVIEWING")
+    void approveBeyondQuotaIsRejected() {
+        enableReviewWithQuota(1);
+        SecondhandListing first = publishUnderCurrentSwitch();
+        SecondhandListing second = publishUnderCurrentSwitch();
+
+        SecondhandListing approved = service.review(admin,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, first.listingId(),
+                        Decision.APPROVE, "额度内第一件"));
+        assertThat(approved.state()).isEqualTo(SecondhandListing.State.ON_SALE);
+
+        Throwable over = catchThrowable(() -> service.review(admin,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, second.listingId(),
+                        Decision.APPROVE, "第二件超额度")));
+        assertThat(((V2Exception) over).errorCode()).isEqualTo(ErrorCode.QUOTA_EXCEEDED);
+        // 台架无真实事务：撤回兜底必须把第二件拉回 REVIEWING，而不是留在"已上架无额度"的残局
+        assertThat(listings.findById(second.listingId()).orElseThrow().state())
+                .as("超限上架必须被撤回，不得留下已上架的残局").isEqualTo(SecondhandListing.State.REVIEWING);
+        assertThat(listings.countOnlineBySeller(TENANT, seller.actorId())).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("P1-S3 回归：额度内的批准上架不受影响")
+    void approveWithinQuotaStillWorks() {
+        enableReviewWithQuota(2);
+        SecondhandListing first = publishUnderCurrentSwitch();
+        SecondhandListing second = publishUnderCurrentSwitch();
+
+        service.review(admin, new SecondhandListingReviewApplicationService.ReviewCommand(
+                TENANT, first.listingId(), Decision.APPROVE, "第一件"));
+        SecondhandListing approved = service.review(admin,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, second.listingId(),
+                        Decision.APPROVE, "第二件"));
+
+        assertThat(approved.state()).isEqualTo(SecondhandListing.State.ON_SALE);
+        assertThat(listings.countOnlineBySeller(TENANT, seller.actorId())).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("非管理员/空白理由被拒；RECORD 决策人留痕")
     void guardsAndAttribution() {
         enableReview(true);
@@ -163,7 +210,7 @@ class SecondhandListingReviewApplicationServiceTest {
         enableReview(true);
         RecordingUnitOfWork tx = new RecordingUnitOfWork();
         SecondhandListingReviewApplicationService guarded =
-                new SecondhandListingReviewApplicationService(listings, reviews, noopFeeSnapshots(), time, tx);
+                new SecondhandListingReviewApplicationService(listings, reviews, noopFeeSnapshots(), policy, time, tx);
         SecondhandListing listing = publishUnderCurrentSwitch();
 
         // 边界外拒绝：三条前置闸都不该惊动事务——它们不写任何东西。
@@ -195,7 +242,7 @@ class SecondhandListingReviewApplicationServiceTest {
         // 决策行写入抛错必须原样穿透边界（生产实现据此回滚 CAS）
         RecordingUnitOfWork counting = new RecordingUnitOfWork();
         SecondhandListingReviewApplicationService broken = new SecondhandListingReviewApplicationService(
-                listings, new InsertFails(), noopFeeSnapshots(), time, counting);
+                listings, new InsertFails(), noopFeeSnapshots(), policy, time, counting);
         SecondhandListing pending = publishUnderCurrentSwitch();
         IllegalStateException boom = (IllegalStateException) catchThrowable(() -> broken.review(admin,
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),

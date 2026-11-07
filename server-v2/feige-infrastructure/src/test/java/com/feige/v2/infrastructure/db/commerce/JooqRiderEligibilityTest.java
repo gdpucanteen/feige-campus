@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.port.ErrandCampusZoneRepository;
+import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigRow;
+import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigStatus;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -186,6 +188,33 @@ class JooqRiderEligibilityTest {
         db.enqueueRows(PROFILE_ROW, profile("PRO", 1001L, null, null, null));
         assertThat(eligibility.evaluate(request(800, 20)).decision())
                 .isEqualTo(RiderEligibility.Decision.DAILY_QUOTA_EXCEEDED);
+    }
+
+    @Test
+    @DisplayName("V147 本校发布配置的距离上限/当日配额优先于部署变量；本校无发布行回落部署变量；两个入口同口径")
+    void publishedCampusLimitsOverrideDeploymentDefaults() {
+        PublishedLimits configs = new PublishedLimits();
+        JooqRiderEligibility campusAware = new JooqRiderEligibility(db.dsl(), time, 3000, 20, null, configs);
+
+        // 本校尚无发布行：部署变量（距离 3000、配额 20）照旧
+        db.enqueueRows(PROFILE_ROW, profile("PRO", 1001L, null, null, null));
+        assertThat(campusAware.evaluate(request(2500, 10)).eligible()).isTrue();
+
+        configs.publish(1001L, 2000, 10);
+        db.enqueueRows(PROFILE_ROW, profile("PRO", 1001L, null, null, null));
+        RiderEligibility tooFar = campusAware.evaluate(request(2500, 0));
+        assertThat(tooFar.decision()).isEqualTo(RiderEligibility.Decision.DISTANCE_EXCEEDED);
+        assertThat(tooFar.maxDistanceMeters()).isEqualTo(2000);
+
+        db.enqueueRows(PROFILE_ROW, profile("PRO", 1001L, null, null, null));
+        assertThat(campusAware.evaluate(request(800, 10)).decision())
+                .isEqualTo(RiderEligibility.Decision.DAILY_QUOTA_EXCEEDED);
+
+        db.enqueueRows(STANDING_ROW, standingRow("PRO", 1001L, null, null, null, APPROVED_AT, null, null, true));
+        RiderStanding standing = campusAware.evaluateStanding(
+                new RiderEligibilityPort.StandingRequest(RIDER, 1001L, T0, 3));
+        assertThat(standing.dailyAcceptedQuota()).as("「我能接几单」与接单闸读同一份配置").isEqualTo(10);
+        assertThat(standing.maxOrderDistanceMeters()).isEqualTo(2000);
     }
 
     @Test
@@ -420,6 +449,65 @@ class JooqRiderEligibilityTest {
         @Override
         public boolean existsByName(long tenantId, String name) {
             throw new UnsupportedOperationException("判定测试不写区域");
+        }
+    }
+
+    /** 只回答"本校当前发布行"的配置仓储（V147）：判定只读距离上限与配额两格。 */
+    private static final class PublishedLimits
+            implements com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository {
+
+        private ConfigRow published;
+
+        void publish(long tenantId, int maxDistanceMeters, int dailyQuota) {
+            var d = com.feige.v2.commerce.domain.errand.ErrandOperationSettings.DEFAULTS;
+            var operations = new com.feige.v2.commerce.domain.errand.ErrandOperationSettings(
+                    d.acceptWindowMinutes(), d.pickupWindowMinutes(), d.deliveryWindowMinutes(),
+                    d.platformCommissionBps(), d.riderDefaultBps(), d.riderDefaultEnabled(), dailyQuota,
+                    maxDistanceMeters, d.receiptCodeLockMinutes(), d.receiptRegenerateCooldownSeconds(),
+                    d.locationStaleMinutes(), d.locationJumpMeters(), d.urgeMaxPerOrder(), d.itemValueCeilingMinor());
+            published = new ConfigRow(PublicId.random(), tenantId, 1, ConfigStatus.PUBLISHED, "REQUIRED", 1, 3,
+                    "REQUIRED", 1, 3, 30, 48, 5, 180, 7, false, 200L, 10_000_000L, null, 300, 100, 30, operations,
+                    "测试发布行", PublicId.random(), null, "checksum", T0, T0, 1L);
+        }
+
+        @Override
+        public Optional<ConfigRow> findPublished(long tenantId) {
+            return Optional.ofNullable(published).filter(row -> row.tenantId() == tenantId);
+        }
+
+        @Override
+        public boolean insert(ConfigRow row) {
+            throw new UnsupportedOperationException("判定测试不写配置");
+        }
+
+        @Override
+        public boolean compareAndSet(ConfigRow next, long expectRowVersion) {
+            throw new UnsupportedOperationException("判定测试不写配置");
+        }
+
+        @Override
+        public Optional<ConfigRow> find(long tenantId, PublicId id) {
+            throw new UnsupportedOperationException("判定只读发布行");
+        }
+
+        @Override
+        public List<ConfigRow> findByStatus(long tenantId, ConfigStatus status) {
+            throw new UnsupportedOperationException("判定只读发布行");
+        }
+
+        @Override
+        public List<ConfigRow> findDueScheduled(Instant now) {
+            throw new UnsupportedOperationException("判定只读发布行");
+        }
+
+        @Override
+        public List<ConfigRow> history(long tenantId, int limit) {
+            throw new UnsupportedOperationException("判定只读发布行");
+        }
+
+        @Override
+        public int maxPublishedVersion(long tenantId) {
+            throw new UnsupportedOperationException("判定只读发布行");
         }
     }
 }

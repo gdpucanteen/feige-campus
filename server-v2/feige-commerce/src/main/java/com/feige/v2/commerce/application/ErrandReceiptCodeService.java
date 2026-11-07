@@ -5,7 +5,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.LongFunction;
 
+import com.feige.v2.commerce.domain.errand.ErrandOperationSettings;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.support.Invariant;
@@ -30,7 +32,6 @@ public class ErrandReceiptCodeService {
 
     static final String ACTION_SUBMIT_CODE = "errand.receipt-code.submit";
     static final String ACTION_REGENERATE = "errand.receipt-code.regenerate";
-    static final Duration REGENERATE_COOLDOWN = Duration.ofMinutes(2);
 
     private final ErrandOrderRepository orders;
     private final ErrandReceiptCodeRepository codes;
@@ -40,6 +41,12 @@ public class ErrandReceiptCodeService {
     private final UnitOfWork unitOfWork;
     private final SecureRandom random = new SecureRandom();
     private final DisplayCipher displayCipher;
+
+    /**
+     * 运营参数来源（V147，后置注入，与 metrics/slaTasks 同一口径）：缺省 = 内置缺省值，构造器签名不动、
+     * 单测零感知；生产装配接配置中心，锁定时长与重生成冷却按本校发布配置即时生效。
+     */
+    private volatile LongFunction<ErrandOperationSettings> operations = tenantId -> ErrandOperationSettings.DEFAULTS;
 
     public ErrandReceiptCodeService(ErrandOrderRepository orders,
                                     ErrandReceiptCodeRepository codes,
@@ -55,6 +62,11 @@ public class ErrandReceiptCodeService {
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.displayCipher = Objects.requireNonNull(displayCipher, "displayCipher");
+    }
+
+    /** 接入配置中心（V147）：装配根在 compose 之后调用。 */
+    public void setOperations(LongFunction<ErrandOperationSettings> operations) {
+        this.operations = Objects.requireNonNull(operations, "operations");
     }
 
     /** 核验结论：verified / locked(剩余等待) / invalid(剩余次数)。 */
@@ -124,8 +136,9 @@ public class ErrandReceiptCodeService {
             ErrandReceiptCodeRepository.ReceiptCode current = codes.find(tenantId, orderId)
                     .orElseThrow(() -> ErrorCode.ERRAND_RECEIPT_CODE_NOT_CONFIGURED.of("订单没有可重生成的收货码"));
             Instant now = time.now();
+            Duration cooldown = Duration.ofSeconds(operations.apply(tenantId).receiptRegenerateCooldownSeconds());
             if (current.generatedAt() != null
-                    && now.isBefore(current.generatedAt().plus(REGENERATE_COOLDOWN))) {
+                    && now.isBefore(current.generatedAt().plus(cooldown))) {
                 throw ErrorCode.RATE_LIMITED.of("收货码重生成过于频繁，请稍后再试");
             }
             Invariant.check(idempotency.tryClaim(new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(
@@ -188,7 +201,8 @@ public class ErrandReceiptCodeService {
         }
         int nextAttempts = rc.attempts() + 1;
         boolean lock = nextAttempts >= rc.maxAttempts();
-        Instant lockedUntil = lock ? now.plus(Duration.ofMinutes(30)) : null;
+        Instant lockedUntil = lock
+                ? now.plus(Duration.ofMinutes(operations.apply(tenantId).receiptCodeLockMinutes())) : null;
         Invariant.check(codes.recordFailedAttempt(tenantId, orderId, rc.attempts(), now, lockedUntil,
                         rc.version()),
                 ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "收货码已被并发修改，请重试");

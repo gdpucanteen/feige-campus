@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.commerce.domain.errand.ErrandOperationSettings;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -57,14 +58,23 @@ public class V2AdminErrandConfigController {
                                    String checksum, Instant createdAt, Instant publishedAt, Instant effectiveAt) {
     }
 
-    /** 契约 {@code ErrandFulfillmentConfigPayload}（V98 费用区间 + V100 建议价系数 + currency；币种恒 CNY）。 */
+    /**
+     * 契约 {@code ErrandFulfillmentConfigPayload}（V98 费用区间 + V100 建议价系数 + currency；币种恒 CNY；
+     * V147 运营参数十四格平铺）。
+     */
     public record ErrandFulfillmentConfigPayload(String pickupEvidenceReq, int pickupEvidenceMin, int pickupEvidenceMax,
                                     String deliveryEvidenceReq, int deliveryEvidenceMin, int deliveryEvidenceMax,
                                     int phoneVisibleMinutes, int autoCompleteHours, int receiptCodeMaxAttempts,
                                     int evidenceRetentionDays, int postSaleWindowDays, boolean riskExempt,
                                     long minFeeMinor, long maxFeeMinor, String currency,
                                     int quoteBaseFeeMinor, int quotePerKmFeeMinor,
-                                    int urgeCooldownMinutes) {
+                                    int urgeCooldownMinutes,
+                                    int acceptWindowMinutes, int pickupWindowMinutes, int deliveryWindowMinutes,
+                                    int platformCommissionBps, int riderDefaultBps, boolean riderDefaultEnabled,
+                                    int riderDailyQuota, int riderMaxDistanceMeters,
+                                    int receiptCodeLockMinutes, int receiptRegenerateCooldownSeconds,
+                                    int locationStaleMinutes, int locationJumpMeters,
+                                    int urgeMaxPerOrder, long itemValueCeilingMinor) {
     }
 
     /** 契约 {@code ErrandConfigBoard}：有界集合（当前发布 + 待生效 + 草稿 + 历史），不是游标分页。 */
@@ -169,6 +179,21 @@ public class V2AdminErrandConfigController {
             @NotNull @Min(0) @Max(10_000_000) Integer quoteBaseFeeMinor,
             @NotNull @Min(0) @Max(10_000_000) Integer quotePerKmFeeMinor,
             @NotNull @Min(0) @Max(1440) Integer urgeCooldownMinutes,
+            // V147 运营参数：取值域与 ErrandOperationSettings 逐字一致（领域构造再兜一次底）
+            @NotNull @Min(30) @Max(2880) Integer acceptWindowMinutes,
+            @NotNull @Min(15) @Max(2880) Integer pickupWindowMinutes,
+            @NotNull @Min(30) @Max(5760) Integer deliveryWindowMinutes,
+            @NotNull @Min(0) @Max(1000) Integer platformCommissionBps,
+            @NotNull @Min(0) @Max(1000) Integer riderDefaultBps,
+            @NotNull Boolean riderDefaultEnabled,
+            @NotNull @Min(1) @Max(100) Integer riderDailyQuota,
+            @NotNull @Min(100) @Max(50_000) Integer riderMaxDistanceMeters,
+            @NotNull @Min(5) @Max(240) Integer receiptCodeLockMinutes,
+            @NotNull @Min(30) @Max(3600) Integer receiptRegenerateCooldownSeconds,
+            @NotNull @Min(1) @Max(30) Integer locationStaleMinutes,
+            @NotNull @Min(50) @Max(1000) Integer locationJumpMeters,
+            @NotNull @Min(0) @Max(20) Integer urgeMaxPerOrder,
+            @NotNull @Min(0) @Max(10_000_000) Long itemValueCeilingMinor,
             @NotBlank @Size(min = 2, max = 500) String changeReason) {
     }
 
@@ -192,12 +217,19 @@ public class V2AdminErrandConfigController {
                 body.evidenceRetentionDays(), body.postSaleWindowDays(), body.riskExempt(),
                 body.minFeeMinor(), body.maxFeeMinor(),
                 body.quoteBaseFeeMinor(), body.quotePerKmFeeMinor(),
-                body.urgeCooldownMinutes());
+                body.urgeCooldownMinutes(),
+                new ErrandOperationSettings(body.acceptWindowMinutes(), body.pickupWindowMinutes(),
+                        body.deliveryWindowMinutes(), body.platformCommissionBps(), body.riderDefaultBps(),
+                        body.riderDefaultEnabled(), body.riderDailyQuota(), body.riderMaxDistanceMeters(),
+                        body.receiptCodeLockMinutes(), body.receiptRegenerateCooldownSeconds(),
+                        body.locationStaleMinutes(), body.locationJumpMeters(), body.urgeMaxPerOrder(),
+                        body.itemValueCeilingMinor()));
     }
 
     private static ErrandFulfillmentConfigView configViewOf(
             com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigView view) {
         var payload = view.payload();
+        var operations = payload.operations();
         // 出参枚举格过词表闸（必发格域外 500）；闸长在构造实参里（H 段探针口径）。
         return new ErrandFulfillmentConfigView(view.id().uuid(), view.version(),
                 AdminStateVocabulary.requireEmitted("ErrandFulfillmentConfigView.status", view.status().name(),
@@ -216,7 +248,14 @@ public class V2AdminErrandConfigController {
                         AdminStateVocabulary.requireEmitted("ErrandFulfillmentConfigPayload.currency",
                                 "CNY", view.id()),
                         payload.quoteBaseFeeMinor(), payload.quotePerKmFeeMinor(),
-                        payload.urgeCooldownMinutes()),
+                        payload.urgeCooldownMinutes(),
+                        operations.acceptWindowMinutes(), operations.pickupWindowMinutes(),
+                        operations.deliveryWindowMinutes(), operations.platformCommissionBps(),
+                        operations.riderDefaultBps(), operations.riderDefaultEnabled(),
+                        operations.riderDailyQuota(), operations.riderMaxDistanceMeters(),
+                        operations.receiptCodeLockMinutes(), operations.receiptRegenerateCooldownSeconds(),
+                        operations.locationStaleMinutes(), operations.locationJumpMeters(),
+                        operations.urgeMaxPerOrder(), operations.itemValueCeilingMinor()),
                 view.changeReason(), view.createdBy().uuid(),
                 view.approvedBy() == null ? null : view.approvedBy().uuid(), view.checksum(), view.createdAt(),
                 view.publishedAt(), view.effectiveAt());

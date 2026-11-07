@@ -211,6 +211,12 @@ abstract class ErrandServiceSupport {
     }
 
 
+    /** 骑手净收益：抽成比例取本单下单时冻结的快照（V147），三种完成方式共用这一个算点。 */
+    Money riderEarningOf(ErrandOrder order) {
+        return policy.riderEarning(order.fee(), order.policy().platformCommissionBps());
+    }
+
+
     /**
      * 骑手收款方账户"缺才开"（P0-3）：收益入账与违约扣款落在同一个"待结算收益"账户上。
      *
@@ -253,7 +259,8 @@ abstract class ErrandServiceSupport {
     ErrandOrder applyRiderDefault(long tenantId, PublicId orderId, Supervision supervision,
                                           String traceId) {
         ErrandOrder order = load(tenantId, orderId);
-        Money penalty = policy.riderBreachPenalty(order.fee());
+        // 比例取本单下单时冻结的快照（V147）：骑手接单时认的是那一版规则，事后改配置不追溯。
+        Money penalty = policy.riderBreachPenalty(order.fee(), order.policy().riderDefaultBps());
         ErrandOrder expired = order.declareRiderDefault(penalty,
                 order.abortsIntoRefund() ? identifiers.nextPublicId() : null, supervision, order.orderState(),
                 order.version());

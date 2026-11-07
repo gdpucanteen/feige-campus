@@ -46,10 +46,10 @@ public class V2SecondhandOfferController {
     @ResponseStatus(HttpStatus.CREATED)
     public OfferView create(@PathVariable String id, @RequestBody @Valid OfferCreateRequest body,
                             HttpServletRequest request) {
-        requireIdempotencyKey(request);
+        com.feige.v2.contracts.idempotency.IdempotencyKey key = requireIdempotencyKey(request);
         ActiveTenant buyer = V2Requests.tenant(request);
         return view(offers.makeOffer(buyer, requireId(id), body.amountMinor(),
-                body.currency(), body.message()));
+                body.currency(), body.message(), key));
     }
 
     @GetMapping("/offers/mine")
@@ -72,20 +72,20 @@ public class V2SecondhandOfferController {
 
     @PostMapping("/offers/{id}/accept")
     public OfferView accept(@PathVariable String id, HttpServletRequest request) {
-        requireIdempotencyKey(request);
-        return view(offers.accept(V2Requests.tenant(request), requireId(id)));
+        com.feige.v2.contracts.idempotency.IdempotencyKey key = requireIdempotencyKey(request);
+        return view(offers.accept(V2Requests.tenant(request), requireId(id), key));
     }
 
     @PostMapping("/offers/{id}/reject")
     public OfferView reject(@PathVariable String id, HttpServletRequest request) {
-        requireIdempotencyKey(request);
-        return view(offers.reject(V2Requests.tenant(request), requireId(id)));
+        com.feige.v2.contracts.idempotency.IdempotencyKey key = requireIdempotencyKey(request);
+        return view(offers.reject(V2Requests.tenant(request), requireId(id), key));
     }
 
     @PostMapping("/offers/{id}/cancel")
     public OfferView cancel(@PathVariable String id, HttpServletRequest request) {
-        requireIdempotencyKey(request);
-        return view(offers.cancel(V2Requests.tenant(request), requireId(id)));
+        com.feige.v2.contracts.idempotency.IdempotencyKey key = requireIdempotencyKey(request);
+        return view(offers.cancel(V2Requests.tenant(request), requireId(id), key));
     }
 
     // ------------------------------------------------------------------ 视图
@@ -141,9 +141,11 @@ public class V2SecondhandOfferController {
         return PublicId.parse(raw);
     }
 
-    private static void requireIdempotencyKey(HttpServletRequest request) {
-        if (V2Requests.idempotencyKey(request) == null) {
+    private static com.feige.v2.contracts.idempotency.IdempotencyKey requireIdempotencyKey(HttpServletRequest request) {
+        com.feige.v2.contracts.idempotency.IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
             throw ErrorCode.VALIDATION_FAILED.of("管理端/交易写操作必须携带 Idempotency-Key 头");
         }
+        return key;
     }
 }

@@ -195,7 +195,7 @@ public class V2NotificationController {
 
     /** 契约 {@code NotificationCategory} 的取值域。 */
     public enum NotificationCategory {
-        COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER
+        COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER, PARTY
     }
 
     /** 契约 {@code NotificationReadAllReceipt}。 */
@@ -354,6 +354,7 @@ public class V2NotificationController {
             case DIRECT_MESSAGE -> NotificationCategory.DM;
             case SYSTEM -> NotificationCategory.SYSTEM;
             case REPORT, MENTION -> NotificationCategory.SYSTEM;
+            case PARTY_JOIN, PARTY_QUIT -> NotificationCategory.PARTY;
         };
     }
 

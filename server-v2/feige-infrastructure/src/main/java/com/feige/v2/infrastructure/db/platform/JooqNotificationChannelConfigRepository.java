@@ -79,6 +79,9 @@ public final class JooqNotificationChannelConfigRepository implements Notificati
         }
         String flagsJson = normalizeJson(channelFlagsJson,
                 "{\"subscribe\":true,\"official\":false,\"inApp\":true}");
+        // P1-8：inApp 站内兜底渠道恒开（不变式）。显式关闭的写入在此响亮拒绝——管理端 UI
+        // 已固定开启并明示"兜底渠道，始终开启"，API 不再存在"可写但不生效"的假开关。
+        enforceInAppAlwaysOn(flagsJson);
         String mappingJson = normalizeJson(fieldMappingJson,
                 "{\"title\":\"thing1\",\"body\":\"thing2\"}");
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
@@ -126,10 +129,25 @@ public final class JooqNotificationChannelConfigRepository implements Notificati
             return new ChannelFlags(
                     node.path("subscribe").asBoolean(false),
                     node.path("official").asBoolean(false),
-                    node.path("inApp").asBoolean(true));
+                    // P1-8：inApp 恒开（兜底渠道不变式）——历史/手工写入的 false 在读侧归一为 true，
+                    // 不再存在"存了 false 但不执行"的假开关状态。
+                    true);
         } catch (Exception failure) {
             // 配置损坏：降级到"仅站内信"，绝不让投递因配置 JSON 解析失败而 500
             return ChannelFlags.allInApp();
+        }
+    }
+
+    /** P1-8：inApp 恒开不变式的写入侧强制点（读侧 parseFlags 同步归一，由单测钉死两侧）。 */
+    static void enforceInAppAlwaysOn(String flagsJson) {
+        try {
+            if (!MAPPER.readTree(flagsJson).path("inApp").asBoolean(true)) {
+                throw ErrorCode.VALIDATION_FAILED.of("inApp 为站内兜底渠道，恒开不可关闭");
+            }
+        } catch (com.feige.v2.kernel.error.V2Exception rethrow) {
+            throw rethrow;
+        } catch (Exception failure) {
+            throw ErrorCode.VALIDATION_FAILED.of("渠道配置 channel_flags 不是合法 JSON");
         }
     }
 

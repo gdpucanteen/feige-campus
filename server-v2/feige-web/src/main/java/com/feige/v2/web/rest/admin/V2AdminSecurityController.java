@@ -91,18 +91,28 @@ public class V2AdminSecurityController {
                                       // 此前的 defaultValue="false" 让"打开页面"等于"只看失败登录"，成功登录永不出现。
                                       @RequestParam(required = false) Boolean success,
                                       @RequestParam(required = false, defaultValue = "false") boolean anomalyOnly,
+                                      @RequestParam(required = false) String accountId,
                                       HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
         // 校级管理员强制收窄到本校；平台管理员传 null 看全部。
         Long tenantFilter = actor.isPlatformAdmin() ? null : actor.tenantId();
         PublicId cursorId = parseCursor(cursor);
+        // 按账号精确检索：UUID 形验，非法即 400（不静默忽略）；列有 (account_id, occurred_at) 专用索引。
+        PublicId accountFilter = null;
+        if (accountId != null && !accountId.isBlank()) {
+            String trimmed = accountId.trim();
+            if (!PublicId.isValid(trimmed)) {
+                throw ErrorCode.VALIDATION_FAILED.of("accountId 必须是合法 UUID");
+            }
+            accountFilter = PublicId.parse(trimmed);
+        }
         CursorPage<LoginAuditPort.LoginAuditEntry> page =
-                loginAudit.list(cursorId, limit, tenantFilter, success, anomalyOnly);
+                loginAudit.list(cursorId, limit, tenantFilter, success, anomalyOnly, accountFilter);
         // 登录审计含明文登录名/设备指纹（PII）：每次查看都是一次敏感读，一次请求 = 一行审计。
         adminAudit.record(actor, SensitiveAction.SECURITY_LOGIN_LOGS_VIEW, "login_audit", null,
                 "查看登录安全审计", null, null,
                 "tenantFilter=" + tenantFilter + " success=" + success + " anomalyOnly=" + anomalyOnly
-                        + " limit=" + limit,
+                        + " accountId=" + accountFilter + " limit=" + limit,
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         List<LoginLogView> items = page.items().stream().map(LoginLogView::of).toList();
         return new LoginLogListView(items, page.nextCursor(), page.hasMore());

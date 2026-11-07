@@ -48,6 +48,7 @@ public interface ErrandFulfillmentConfigRepository {
                      long minFeeMinor, long maxFeeMinor, java.time.Instant effectiveAt,
                      int quoteBaseFeeMinor, int quotePerKmFeeMinor,
                      int urgeCooldownMinutes,
+                     com.feige.v2.commerce.domain.errand.ErrandOperationSettings operations,
                      String changeReason, PublicId createdBy, PublicId approvedBy, String checksum,
                      java.time.Instant createdAt, java.time.Instant publishedAt, long rowVersion) {
 
@@ -57,6 +58,7 @@ public interface ErrandFulfillmentConfigRepository {
                 throw com.feige.v2.kernel.error.ErrorCode.TENANT_CONTEXT_MISSING.of("配置行缺少租户归属");
             }
             status = java.util.Objects.requireNonNull(status, "status");
+            operations = java.util.Objects.requireNonNull(operations, "operations");
             createdBy = java.util.Objects.requireNonNull(createdBy, "createdBy");
             if (minFeeMinor < 0 || maxFeeMinor < 0) {
                 throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("费用区间不能为负");

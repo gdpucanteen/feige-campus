@@ -172,9 +172,8 @@ final class RecordingDatabase {
     }
 
     void enqueueDuplicateKey(String indexName) {
-        failures.add(new org.jooq.exception.DataAccessException("DML failed",
-                new java.sql.SQLIntegrityConstraintViolationException(
-                        "Duplicate entry for key '" + indexName + "'", "23000", 1062)));
+        failures.add(com.feige.v2.infrastructure.db.DuplicateKeyFault.of(
+                executed.isEmpty() ? null : executed.get(executed.size() - 1).sql(), indexName));
     }
 
     /** 预置一条 DML 的影响行数（0 用来驱动 CAS 冲突分支）。 */

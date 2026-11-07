@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.feige.v2.commerce.domain.errand.ErrandOperationSettings;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigRow;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigStatus;
@@ -76,6 +77,34 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
             field(name("errand_fulfillment_config", "quote_per_km_fee_minor"), Integer.class);
     private static final Field<Integer> URGE_COOLDOWN =
             field(name("errand_fulfillment_config", "urge_cooldown_minutes"), Integer.class);
+    private static final Field<Integer> ACCEPT_WINDOW =
+            field(name("errand_fulfillment_config", "accept_window_minutes"), Integer.class);
+    private static final Field<Integer> PICKUP_WINDOW =
+            field(name("errand_fulfillment_config", "pickup_window_minutes"), Integer.class);
+    private static final Field<Integer> DELIVERY_WINDOW =
+            field(name("errand_fulfillment_config", "delivery_window_minutes"), Integer.class);
+    private static final Field<Integer> COMMISSION_BPS =
+            field(name("errand_fulfillment_config", "platform_commission_bps"), Integer.class);
+    private static final Field<Integer> RIDER_DEFAULT_BPS =
+            field(name("errand_fulfillment_config", "rider_default_bps"), Integer.class);
+    private static final Field<Boolean> RIDER_DEFAULT_ENABLED =
+            field(name("errand_fulfillment_config", "rider_default_enabled"), Boolean.class);
+    private static final Field<Integer> RIDER_DAILY_QUOTA =
+            field(name("errand_fulfillment_config", "rider_daily_quota"), Integer.class);
+    private static final Field<Integer> RIDER_MAX_DISTANCE =
+            field(name("errand_fulfillment_config", "rider_max_distance_meters"), Integer.class);
+    private static final Field<Integer> RECEIPT_LOCK =
+            field(name("errand_fulfillment_config", "receipt_code_lock_minutes"), Integer.class);
+    private static final Field<Integer> RECEIPT_COOLDOWN =
+            field(name("errand_fulfillment_config", "receipt_regenerate_cooldown_seconds"), Integer.class);
+    private static final Field<Integer> LOCATION_STALE =
+            field(name("errand_fulfillment_config", "location_stale_minutes"), Integer.class);
+    private static final Field<Integer> LOCATION_JUMP =
+            field(name("errand_fulfillment_config", "location_jump_meters"), Integer.class);
+    private static final Field<Integer> URGE_MAX =
+            field(name("errand_fulfillment_config", "urge_max_per_order"), Integer.class);
+    private static final Field<Long> ITEM_VALUE_CEILING =
+            field(name("errand_fulfillment_config", "item_value_ceiling_minor"), Long.class);
     private static final Field<LocalDateTime> EFFECTIVE_AT =
             field(name("errand_fulfillment_config", "effective_at"), LocalDateTime.class);
     private static final Field<String> CHANGE_REASON =
@@ -96,7 +125,10 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, VERSION, STATUS, PICKUP_REQ, PICKUP_MIN, PICKUP_MAX,
             DELIVERY_REQ, DELIVERY_MIN, DELIVERY_MAX, PHONE_MINUTES, AUTO_HOURS, RECEIPT_MAX, EVIDENCE_RETENTION,
-            POST_SALE_DAYS, RISK_EXEMPT, MIN_FEE, MAX_FEE, QUOTE_BASE_FEE, QUOTE_PER_KM_FEE, URGE_COOLDOWN, EFFECTIVE_AT,
+            POST_SALE_DAYS, RISK_EXEMPT, MIN_FEE, MAX_FEE, QUOTE_BASE_FEE, QUOTE_PER_KM_FEE, URGE_COOLDOWN,
+            ACCEPT_WINDOW, PICKUP_WINDOW, DELIVERY_WINDOW, COMMISSION_BPS, RIDER_DEFAULT_BPS, RIDER_DEFAULT_ENABLED,
+            RIDER_DAILY_QUOTA, RIDER_MAX_DISTANCE, RECEIPT_LOCK, RECEIPT_COOLDOWN, LOCATION_STALE, LOCATION_JUMP,
+            URGE_MAX, ITEM_VALUE_CEILING, EFFECTIVE_AT,
             CHANGE_REASON, CREATED_BY, APPROVED_BY, CHECKSUM, CREATED_AT, PUBLISHED_AT, UPDATED_AT, ROW_VERSION};
 
     private final DSLContext dsl;
@@ -130,6 +162,20 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
                 .set(QUOTE_BASE_FEE, row.quoteBaseFeeMinor())
                 .set(QUOTE_PER_KM_FEE, row.quotePerKmFeeMinor())
                 .set(URGE_COOLDOWN, row.urgeCooldownMinutes())
+                .set(ACCEPT_WINDOW, row.operations().acceptWindowMinutes())
+                .set(PICKUP_WINDOW, row.operations().pickupWindowMinutes())
+                .set(DELIVERY_WINDOW, row.operations().deliveryWindowMinutes())
+                .set(COMMISSION_BPS, row.operations().platformCommissionBps())
+                .set(RIDER_DEFAULT_BPS, row.operations().riderDefaultBps())
+                .set(RIDER_DEFAULT_ENABLED, row.operations().riderDefaultEnabled())
+                .set(RIDER_DAILY_QUOTA, row.operations().riderDailyQuota())
+                .set(RIDER_MAX_DISTANCE, row.operations().riderMaxDistanceMeters())
+                .set(RECEIPT_LOCK, row.operations().receiptCodeLockMinutes())
+                .set(RECEIPT_COOLDOWN, row.operations().receiptRegenerateCooldownSeconds())
+                .set(LOCATION_STALE, row.operations().locationStaleMinutes())
+                .set(LOCATION_JUMP, row.operations().locationJumpMeters())
+                .set(URGE_MAX, row.operations().urgeMaxPerOrder())
+                .set(ITEM_VALUE_CEILING, row.operations().itemValueCeilingMinor())
                 .set(EFFECTIVE_AT, utc(row.effectiveAt()))
                 .set(CHANGE_REASON, row.changeReason())
                 .set(CREATED_BY, UuidBytes.toBytes(row.createdBy().uuid()))
@@ -254,6 +300,22 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
                 requireColumn(row.get(QUOTE_BASE_FEE), "quote_base_fee_minor", "履约配置", configId),
                 requireColumn(row.get(QUOTE_PER_KM_FEE), "quote_per_km_fee_minor", "履约配置", configId),
                 requireColumn(row.get(URGE_COOLDOWN), "urge_cooldown_minutes", "履约配置", configId),
+                new ErrandOperationSettings(
+                        requireColumn(row.get(ACCEPT_WINDOW), "accept_window_minutes", "履约配置", configId),
+                        requireColumn(row.get(PICKUP_WINDOW), "pickup_window_minutes", "履约配置", configId),
+                        requireColumn(row.get(DELIVERY_WINDOW), "delivery_window_minutes", "履约配置", configId),
+                        requireColumn(row.get(COMMISSION_BPS), "platform_commission_bps", "履约配置", configId),
+                        requireColumn(row.get(RIDER_DEFAULT_BPS), "rider_default_bps", "履约配置", configId),
+                        Boolean.TRUE.equals(row.get(RIDER_DEFAULT_ENABLED)),
+                        requireColumn(row.get(RIDER_DAILY_QUOTA), "rider_daily_quota", "履约配置", configId),
+                        requireColumn(row.get(RIDER_MAX_DISTANCE), "rider_max_distance_meters", "履约配置", configId),
+                        requireColumn(row.get(RECEIPT_LOCK), "receipt_code_lock_minutes", "履约配置", configId),
+                        requireColumn(row.get(RECEIPT_COOLDOWN), "receipt_regenerate_cooldown_seconds", "履约配置",
+                                configId),
+                        requireColumn(row.get(LOCATION_STALE), "location_stale_minutes", "履约配置", configId),
+                        requireColumn(row.get(LOCATION_JUMP), "location_jump_meters", "履约配置", configId),
+                        requireColumn(row.get(URGE_MAX), "urge_max_per_order", "履约配置", configId),
+                        requireColumn(row.get(ITEM_VALUE_CEILING), "item_value_ceiling_minor", "履约配置", configId)),
                 row.get(CHANGE_REASON),
                 requireColumn(id(row.get(CREATED_BY)), "created_by", "履约配置", configId),
                 id(row.get(APPROVED_BY)),

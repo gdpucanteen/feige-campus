@@ -253,6 +253,8 @@ public final class NotificationApplicationService {
             case "DM" -> java.util.Set.of(Notification.NotificationAction.DIRECT_MESSAGE);
             case "SYSTEM" -> java.util.Set.of(Notification.NotificationAction.SYSTEM,
                     Notification.NotificationAction.REPORT, Notification.NotificationAction.MENTION);
+            case "PARTY" -> java.util.Set.of(Notification.NotificationAction.PARTY_JOIN,
+                    Notification.NotificationAction.PARTY_QUIT);
             case "TRADE", "VERIFICATION", "REMINDER" -> java.util.Set.of();
             default -> throw ErrorCode.VALIDATION_FAILED.of("未知通知类目: " + category);
         };
@@ -396,6 +398,7 @@ public final class NotificationApplicationService {
             case FOLLOW -> "FOLLOW";
             case DIRECT_MESSAGE -> "DM";
             case SYSTEM, REPORT, MENTION -> "SYSTEM";
+            case PARTY_JOIN, PARTY_QUIT -> "PARTY";
         };
     }
 
@@ -484,6 +487,8 @@ public final class NotificationApplicationService {
             case FOLLOW -> actor + " 关注了你";
             case REPORT -> "收到新的举报";
             case MENTION -> actor + " 提到了你";
+            case PARTY_JOIN -> actor + " 报名了你的组局";
+            case PARTY_QUIT -> actor + " 退出了你的组局";
             case DIRECT_MESSAGE -> actor + " 给你发来一条私信";
             case SYSTEM -> outcome == null ? "系统通知" : outcomeTitle(outcome.status());
         };

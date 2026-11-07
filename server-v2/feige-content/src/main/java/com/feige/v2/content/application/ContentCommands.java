@@ -86,6 +86,12 @@ public final class ContentCommands {
             if (type != ContentType.PARTY && partyFacts != null) {
                 throw ErrorCode.VALIDATION_FAILED.of("只有组局可以携带组局事实: " + type);
             }
+            // P1-2 匿名互斥：组局是线下见面场景，组织者匿名 = 信任/安全缺口（报名者无从预判
+            // 组织者）；投票公示口径与匿名并存亦无产品依据。命令构造期如实 400，前端同步禁用
+            // 组合入口（publish 页匿名开关对 PARTY/POLL 关闭）。治理侧实名可追溯不受影响。
+            if (anonymous && (type == ContentType.PARTY || type == ContentType.POLL)) {
+                throw ErrorCode.VALIDATION_FAILED.of("匿名发布不适用于组局/投票");
+            }
         }
     }
 

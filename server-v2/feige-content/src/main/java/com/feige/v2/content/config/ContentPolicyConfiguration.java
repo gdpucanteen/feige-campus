@@ -15,7 +15,19 @@ public record ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, D
                                          Duration listCacheTtl, int searchExcerptCodePoints,
                                          Duration defaultShareTtl, int commentPageSize,
                                          int machineReviewEnabled, String recommendMode,
-                                         int postingEnabled, int anonymousPostingEnabled) {
+                                         int postingEnabled, int anonymousPostingEnabled,
+                                         Duration reviewSla) {
+
+    /** 兼容旧十一参构造（既有测试/调用方）：审核 SLA 按出厂默认 4 小时补齐。 */
+    public ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,
+                                      Duration listCacheTtl, int searchExcerptCodePoints,
+                                      Duration defaultShareTtl, int commentPageSize,
+                                      int machineReviewEnabled, String recommendMode,
+                                      int postingEnabled, int anonymousPostingEnabled) {
+        this(defaultPageSize, maxPageSize, cacheTtl, listCacheTtl, searchExcerptCodePoints,
+                defaultShareTtl, commentPageSize, machineReviewEnabled, recommendMode, postingEnabled,
+                anonymousPostingEnabled, Duration.ofHours(4));
+    }
 
     /** 兼容旧十参构造（既有测试/调用方）：匿名发布开关按出厂默认"开"补齐。 */
     public ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, Duration cacheTtl,
@@ -76,6 +88,14 @@ public record ContentPolicyConfiguration(int defaultPageSize, int maxPageSize, D
         }
         if (postingEnabled != 0 && postingEnabled != 1) {
             throw ErrorCode.VALIDATION_FAILED.of("发帖开关只能取 0 或 1");
+        }
+        // P2（2026-11-07）：此前漏校验——判断是 != 1，配置脏值（如 2）会静默开启匿名发布。
+        if (anonymousPostingEnabled != 0 && anonymousPostingEnabled != 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("匿名发布开关只能取 0 或 1");
+        }
+        Objects.requireNonNull(reviewSla, "reviewSla");
+        if (reviewSla.isZero() || reviewSla.isNegative()) {
+            throw ErrorCode.VALIDATION_FAILED.of("审核 SLA 必须为正时长");
         }
     }
 

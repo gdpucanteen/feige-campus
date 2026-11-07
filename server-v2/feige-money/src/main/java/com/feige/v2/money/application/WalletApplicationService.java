@@ -85,9 +85,21 @@ public class WalletApplicationService {
     private java.util.function.IntSupplier payoutReconcileTimeoutMinutes =
             () -> DEFAULT_PAYOUT_RECONCILE_TIMEOUT_MINUTES;
 
+    /**
+     * 单笔提现最低金额（forum_setting money.withdrawalMinAmountMinor，单位分，0=不限制）：
+     * 缺省 0=不限制（既有单测行为不变）；生产装配热读 forum_setting（默认 100=¥1，与小程序/契约口径一致）。
+     * 低于门槛时 requestWithdrawal 在冻结分录/登记结算单/幂等占有之前如实拒绝——不冻结资金、不改账。
+     */
+    private java.util.function.IntSupplier withdrawalMinAmountMinor = () -> 0;
+
     /** 提现总开关注入（2026-10-28 backlog）：热读 forum_setting。 */
     public void setWithdrawalEnabled(java.util.function.BooleanSupplier withdrawalEnabled) {
         this.withdrawalEnabled = Objects.requireNonNull(withdrawalEnabled, "withdrawalEnabled");
+    }
+
+    /** 单笔提现最低金额注入（2026-11-08 backlog）：热读 forum_setting，缺省 0=不限制。 */
+    public void setWithdrawalMinAmountMinor(java.util.function.IntSupplier withdrawalMinAmountMinor) {
+        this.withdrawalMinAmountMinor = Objects.requireNonNull(withdrawalMinAmountMinor, "withdrawalMinAmountMinor");
     }
 
     /**
@@ -192,6 +204,12 @@ public class WalletApplicationService {
         // 之前如实抛 CONFLICT——关闭时不冻结资金、不产生任何账变/结算记录。默认 true=行为不变。
         if (!withdrawalEnabled.getAsBoolean()) {
             throw ErrorCode.CONFLICT.of("提现功能当前关闭，请稍后再试");
+        }
+        // money.withdrawalMinAmountMinor：单笔提现最低金额（分），0=不限制。校验位于一切资金动作之前，
+        // 低于门槛如实拒绝——不冻结资金、不产生账变/结算单。重放语义与总开关一致：门槛调高后历史小额单的重放同样被拒。
+        int minMinor = withdrawalMinAmountMinor.getAsInt();
+        if (minMinor > 0 && amount.minor() < minMinor) {
+            throw ErrorCode.VALIDATION_FAILED.of("单笔提现金额不得低于最低门槛（" + minMinor + " 分）");
         }
         // 申请提现 = 冻结分录 + 结算单 + 幂等占有与完成 + 事件 + 审计。半程落地会出现"钱冻住了但没单"，
         // 既不能出款也解不回冻（解冻要按单号找幂等键）。

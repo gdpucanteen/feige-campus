@@ -125,9 +125,8 @@ final class RecordingDatabase {
 
     /** 预置一次"数据库判定的唯一键冲突"：下一条语句抛出真库会给出的那层包装（1062）。 */
     void enqueueDuplicateKey(String indexName) {
-        failures.add(new org.jooq.exception.DataAccessException("DML failed",
-                new java.sql.SQLIntegrityConstraintViolationException(
-                        "Duplicate entry for key '" + indexName + "'", "23000", 1062)));
+        failures.add(com.feige.v2.infrastructure.db.DuplicateKeyFault.of(
+                executed.isEmpty() ? null : executed.get(executed.size() - 1).sql(), indexName));
     }
 
     /** 预置一次任意失败，用来验证"只有唯一键冲突才被翻译"。 */

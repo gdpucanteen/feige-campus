@@ -59,12 +59,21 @@ class V2ConcurrencyGuardIT extends V2EndToEndFixture {
     @DisplayName("100 并发注册：100 个账号恰好 100 行，凭据各自一条")
     void concurrentRegistrationHasNoDuplicates() {
         long baseline = count("SELECT COUNT(*) FROM account");
+        // V-20 同意闭环（并行批次 3ccdc51db）把 consents 变成注册必填——本用例此前内联
+        // 构造 body 漏带，100 个请求全部 400；夹具内 register()/registerAndLogin() 已同口径。
+        // 本用例是全类唯一不走 registerAndLogin 的裸注册路径：register() 夹具的完整前置是
+        // 先建校（homeSchoolId 必须指向真实存在 school 行，缺校 400）再发布协议，缺一不可。
+        seedSchool(SCHOOL_A, "肥哥示范大学" + SCHOOL_A);
+        seedPublishedAgreements();
         V2LoadHarness.LoadResult result = strict.run("register x100", CONCURRENCY, CONCURRENCY,
                 iteration -> post("/api/v2/auth/register", null, newKey("reg"), body()
                         .put("phone", phoneFor(iteration))
                         .put("nickname", "并发注册 " + iteration)
                         .put("credential", PASSWORD)
-                        .put("homeSchoolId", String.valueOf(SCHOOL_A))).status());
+                        .put("homeSchoolId", String.valueOf(SCHOOL_A))
+                        .set("consents", tools.jackson.databind.node.JsonNodeFactory.instance.arrayNode()
+                                .add(body().put("docKey", "USER_AGREEMENT").put("version", E2E_AGREEMENT_VERSION))
+                                .add(body().put("docKey", "PRIVACY_POLICY").put("version", E2E_AGREEMENT_VERSION)))).status());
 
         System.out.println("[concurrency] " + result.summary());
         assertThat(result.okCount()).as("全部注册应 201，实际分布=%s", result.outcomes()).isEqualTo(CONCURRENCY);

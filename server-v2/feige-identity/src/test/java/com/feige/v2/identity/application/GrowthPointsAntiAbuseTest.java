@@ -123,6 +123,21 @@ class GrowthPointsAntiAbuseTest {
     }
 
     @Test
+    @DisplayName("封顶热读（forum_setting growth.*）：注入供应商即生效，0=当日不发分")
+    void dailyCapIsHotReadable() {
+        service.setUgcPostDailyCap(() -> 0);
+        service.awardPoints(alice, PointReason.POST, nextRef("content"));
+        assertThat(rowsOf(PointReason.POST)).isZero();
+
+        service.setUgcPostDailyCap(() -> 1);
+        service.awardPoints(alice, PointReason.POST, nextRef("content"));
+        assertThat(rowsOf(PointReason.POST)).isEqualTo(1);
+        // 达上限静默不发（事实照常成立，无正分行）
+        service.awardPoints(alice, PointReason.POST, nextRef("content"));
+        assertThat(rowsOf(PointReason.POST)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("评论日封顶 10：正常用户达不到，刷分单日净收益被钉死")
     void commentDailyCapSilentlyStops() {
         for (int i = 0; i < 10; i++) {

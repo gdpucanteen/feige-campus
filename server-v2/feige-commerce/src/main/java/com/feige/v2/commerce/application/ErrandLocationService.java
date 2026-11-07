@@ -2,12 +2,16 @@ package com.feige.v2.commerce.application;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.LongFunction;
 
 import com.feige.v2.commerce.domain.errand.ErrandLocationStatus;
 import com.feige.v2.commerce.domain.errand.ErrandLocationTrack;
 import com.feige.v2.commerce.domain.errand.ErrandLocationTrack.Point;
+import com.feige.v2.commerce.domain.errand.ErrandOperationSettings;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.support.Invariant;
@@ -30,12 +34,22 @@ public class ErrandLocationService {
 
     static final String ACTION_LOCATION_REPORT = "errand.location.report";
 
+    private static final int STALE_SWEEP_PAGE_SIZE = 100;
+    /** 单轮翻页上限：防御"游标一直 hasMore"的异常数据把调度线程占死，没扫完的下一轮继续。 */
+    private static final int STALE_SWEEP_MAX_PAGES = 50;
+
     private final ErrandOrderRepository orders;
     private final ErrandLocationRepository locations;
     private final com.feige.v2.commerce.port.IdempotentCommandRepository idempotency;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
     private final LocationThresholds thresholds;
+
+    /**
+     * 按校运营参数来源（V147，后置注入）：{@code null} = 全部走 {@link #thresholds}，单测零感知；
+     * 生产装配接配置中心后，失联与跳点阈值按本校发布配置即时生效，其余阈值仍是平台口径。
+     */
+    private volatile LongFunction<ErrandOperationSettings> operations;
 
     public ErrandLocationService(ErrandOrderRepository orders,
                                  ErrandLocationRepository locations,
@@ -51,8 +65,13 @@ public class ErrandLocationService {
         this.thresholds = Objects.requireNonNull(thresholds, "thresholds");
     }
 
+    /** 接入配置中心（V147）：装配根在 compose 之后调用。 */
+    public void setOperations(LongFunction<ErrandOperationSettings> operations) {
+        this.operations = Objects.requireNonNull(operations, "operations");
+    }
+
     /**
-     * 定位阈值（租户级配置的代码投影；词表与冻结基线一致）。
+     * 定位阈值（平台口径；失联与跳点两格在接入配置中心后由 {@code operations} 按校覆盖）。
      *
      * @param maxAccuracyMeters  精度上限（超过视为不可信上报）
      * @param staleAfter         过期阈值（超过没有新有效点标记 STALE）
@@ -190,7 +209,7 @@ public class ErrandLocationService {
         Point point = validatePoint(latitude, longitude, accuracyMeters, capturedAt);
         ErrandLocationTrack next;
         if (track.lastPoint() != null
-                && point.distanceMetersTo(track.lastPoint()) > thresholds.jumpMeters()) {
+                && point.distanceMetersTo(track.lastPoint()) > jumpMetersOf(tenantId)) {
             next = track.withStatus(ErrandLocationStatus.JUMP_DETECTED, "JUMP_" + order.orderNo(),
                     track.version() + 1);
         } else {
@@ -247,18 +266,43 @@ public class ErrandLocationService {
      * 于是 {@code ErrandLocationStatus.STALE} 永远不会产生、{@code locationHealthy()} 的异常分支
      * 形同虚设（P1-8）。接线后定位异常才真正能阻断自动完结；对应的前端缺口见 P2-12
      * （骑手切后台返回必须恢复上报，否则会被自己“失联”）。
+     *
+     * <p>失联阈值按校（V147）而这条扫描跨校：SQL 用全局最小阈值取候选，再逐行按本校阈值裁决。
+     * 游标必须翻到底——只看第一页时，还没到本校阈值的候选会把真正失联的轨迹挤出页面。
      */
     public void markStaleSweep() {
-        com.feige.v2.kernel.pagination.CursorPage<ErrandLocationTrack> page =
-                locations.findStaleBefore(time.now().minus(thresholds.staleAfter()), null, 100);
-        for (ErrandLocationTrack track : page.items()) {
-            locations.compareAndSet(
-                    track.withStatus(ErrandLocationStatus.STALE, "NO_REPORT", track.version() + 1),
-                    track.version());
+        LongFunction<ErrandOperationSettings> perTenant = operations;
+        Instant now = time.now();
+        Duration floor = perTenant == null ? thresholds.staleAfter()
+                : Duration.ofMinutes(ErrandOperationSettings.LOCATION_STALE_MIN_MINUTES);
+        Map<Long, Duration> staleAfterByTenant = new HashMap<>();
+        String cursor = null;
+        for (int page = 0; page < STALE_SWEEP_MAX_PAGES; page++) {
+            com.feige.v2.kernel.pagination.CursorPage<ErrandLocationTrack> candidates =
+                    locations.findStaleBefore(now.minus(floor), cursor, STALE_SWEEP_PAGE_SIZE);
+            for (ErrandLocationTrack track : candidates.items()) {
+                Duration staleAfter = perTenant == null ? floor : staleAfterByTenant.computeIfAbsent(track.tenantId(),
+                        tenant -> Duration.ofMinutes(perTenant.apply(tenant).locationStaleMinutes()));
+                if (track.lastReportAt().plus(staleAfter).isAfter(now)) {
+                    continue;
+                }
+                locations.compareAndSet(
+                        track.withStatus(ErrandLocationStatus.STALE, "NO_REPORT", track.version() + 1),
+                        track.version());
+            }
+            if (!candidates.hasMore()) {
+                return;
+            }
+            cursor = candidates.nextCursor();
         }
     }
 
     // ------------------------------------------------------------------ 内部
+
+    private int jumpMetersOf(long tenantId) {
+        LongFunction<ErrandOperationSettings> perTenant = operations;
+        return perTenant == null ? thresholds.jumpMeters() : perTenant.apply(tenantId).locationJumpMeters();
+    }
 
     private Point validatePoint(double latitude, double longitude, int accuracyMeters, Instant capturedAt) {
         Objects.requireNonNull(capturedAt, "capturedAt");

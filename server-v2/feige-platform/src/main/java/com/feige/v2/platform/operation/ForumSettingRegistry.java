@@ -101,6 +101,39 @@ public final class ForumSettingRegistry {
      * 默认 120；下限 5 防止把在途渠道打款提前判死，上限 10080（7 天）防止冻结额无限悬置。
      */
     public static final String MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES = "money.payoutReconcileTimeoutMinutes";
+    /**
+     * 单笔提现最低金额（分，CNY）：0=不限制。服务端在冻结分录/登记结算单/幂等占有之前校验，
+     * 低于门槛如实拒绝——不冻结资金、不改账。默认 100（¥1），与小程序与契约口径一致；
+     * C 端文案目前仍是本地写死，改键后需同步小程序提示（下发属后续）。
+     */
+    public static final String MONEY_WITHDRAWAL_MIN_AMOUNT_MINOR = "money.withdrawalMinAmountMinor";
+    /**
+     * 审批中心双人复核金额门槛（分，CNY）：带金额的强操作申请达到该门槛需两人复核，0=任何金额都双人。
+     * 分级在申请创建时定格进审批单（requiredApprovals 列），调门槛只对之后创建的单生效，不回改在途单。
+     * 默认 100000（¥1000）；改动即生效，无需重启。
+     */
+    public static final String MONEY_DUAL_APPROVAL_THRESHOLD_MINOR = "money.dualApprovalThresholdMinor";
+    /** 签到积分基础分（连续第 1 天得分，0=不发分）。默认 3。 */
+    public static final String GROWTH_SIGN_IN_BASE_POINTS = "growth.signInBasePoints";
+    /** 签到积分连续递增封顶。默认 10。 */
+    public static final String GROWTH_SIGN_IN_MAX_POINTS = "growth.signInMaxPoints";
+    /** 发帖积分单日封顶（0=当日不发分，合法防刷档）。默认 5。 */
+    public static final String GROWTH_UGC_POST_DAILY_CAP = "growth.ugcPostDailyCap";
+    /** 评论积分单日封顶。默认 10。 */
+    public static final String GROWTH_UGC_COMMENT_DAILY_CAP = "growth.ugcCommentDailyCap";
+    /** 点赞给出积分单日封顶。默认 20。 */
+    public static final String GROWTH_UGC_LIKE_GIVEN_DAILY_CAP = "growth.ugcLikeGivenDailyCap";
+    /** 被点赞积分单日封顶。默认 20。 */
+    public static final String GROWTH_UGC_LIKE_RECEIVED_DAILY_CAP = "growth.ugcLikeReceivedDailyCap";
+    /** 二手商品留言发言冷却（秒）：0=不限制。默认 30。 */
+    public static final String COMMERCE_SECONDHAND_COMMENT_COOLDOWN_SECONDS = "commerce.secondhandCommentCooldownSeconds";
+    /** 二手商品留言每日上限（UTC 自然日，含已删行）：0=不限制。默认 50。 */
+    public static final String COMMERCE_SECONDHAND_COMMENT_DAILY_LIMIT = "commerce.secondhandCommentDailyLimit";
+    /**
+     * 发帖人工审核 SLA（小时）：进入 UNDER_REVIEW 时按该时长固化 review_due_at，超时计入
+     * 审核队列"已超时"口径。调键只影响之后送审的内容，不回改在途件。默认 4（1~168）。
+     */
+    public static final String CONTENT_REVIEW_SLA_HOURS = "content.reviewSlaHours";
 
     /**
      * 表态档位值域（B7-2）：与 social 侧 {@code ReactionKind} 的公开计数档位同域。
@@ -169,6 +202,32 @@ public final class ForumSettingRegistry {
             new Entry(MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, "int", 120, 5, 10080, false,
                     "出款对账超时窗（分钟）：渠道异步受理提现后等待到账终态的最长时间，"
                             + "超时判失败并解冻转人工（默认 120；下限 5 防误判在途打款，上限 7 天防冻结悬置）"),
+            new Entry(MONEY_WITHDRAWAL_MIN_AMOUNT_MINOR, "int", 100, 0, 10000000, true,
+                    "单笔提现最低金额（分）：0=不限制；默认 100（¥1），服务端在冻结/落账前校验，"
+                            + "低于门槛如实拒绝（不冻结资金、不产生账变）。client 下发小程序（2026-11-08）："
+                            + "提现页按该值前置校验，拉取失败回退 100。"),
+            new Entry(MONEY_DUAL_APPROVAL_THRESHOLD_MINOR, "int", 100000, 0, 100000000, false,
+                    "审批中心双人复核金额门槛（分）：带金额的强操作达到门槛需两人复核，0=任何金额都双人；"
+                            + "分级在申请创建时定格，调门槛只影响之后创建的单，不回改在途单（默认 ¥1000）"),
+            new Entry(GROWTH_SIGN_IN_BASE_POINTS, "int", 3, 0, 100, false,
+                    "签到积分基础分（连续第 1 天得分，0=不发分）"),
+            new Entry(GROWTH_SIGN_IN_MAX_POINTS, "int", 10, 0, 1000, false,
+                    "签到积分连续递增封顶"),
+            new Entry(GROWTH_UGC_POST_DAILY_CAP, "int", 5, 0, 1000, false,
+                    "发帖积分单日封顶（0=当日不发分）"),
+            new Entry(GROWTH_UGC_COMMENT_DAILY_CAP, "int", 10, 0, 2000, false,
+                    "评论积分单日封顶"),
+            new Entry(GROWTH_UGC_LIKE_GIVEN_DAILY_CAP, "int", 20, 0, 2000, false,
+                    "点赞给出积分单日封顶"),
+            new Entry(GROWTH_UGC_LIKE_RECEIVED_DAILY_CAP, "int", 20, 0, 2000, false,
+                    "被点赞积分单日封顶"),
+            new Entry(COMMERCE_SECONDHAND_COMMENT_COOLDOWN_SECONDS, "int", 30, 0, 3600, false,
+                    "二手商品留言发言冷却（秒，0=不限制；含已删行，删评不重置冷却）"),
+            new Entry(COMMERCE_SECONDHAND_COMMENT_DAILY_LIMIT, "int", 50, 0, 2000, false,
+                    "二手商品留言每日上限（UTC 自然日，含已删行，0=不限制）"),
+            new Entry(CONTENT_REVIEW_SLA_HOURS, "int", 4, 1, 168, false,
+                    "发帖人工审核 SLA（小时）：送审时固化 review_due_at，超时计入审核队列已超时口径；"
+                            + "调键只影响之后送审的内容（默认 4）"),
             new Entry(CONTENT_DEFAULT_PAGE_SIZE, "int", 20, 1, 100, false, "feed/主页默认页大小"),
             new Entry(CONTENT_MAX_PAGE_SIZE, "int", 50, 10, 100, false, "单页硬上限（防绕过限流）"),
             new Entry(CONTENT_CACHE_TTL_MINUTES, "int", 5, 1, 60, false, "详情缓存 TTL（分钟）"),

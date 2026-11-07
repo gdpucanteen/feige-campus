@@ -48,12 +48,16 @@ class V2ListingControllerTest {
     /** 媒体归属核验端口：默认放行（mock 返回 null，交付层不取返回值），逐条核验在媒体上下文里。 */
     private final com.feige.v2.content.port.MediaAccessPort mediaAccess =
             mock(com.feige.v2.content.port.MediaAccessPort.class);
+    /** 商品视图端口桩：getIfAvailable 缺省 null = 未装配（与 ChatWebSocketProtocolTest 同款桩）。 */
+    @SuppressWarnings("unchecked")
+    private final org.springframework.beans.factory.ObjectProvider<com.feige.v2.commerce.port.ListingViewPort>
+            listingViews = mock(org.springframework.beans.factory.ObjectProvider.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors(), wants, mediaAccess,
-                browseHistory()));
+                browseHistory(), listingViews));
     }
 
     @Test
@@ -114,7 +118,8 @@ class V2ListingControllerTest {
         // 一个从未提交过认证的账号发匿名商品：买家读到的认证状态必须是 UNVERIFIED
         com.feige.v2.content.port.AuthorQueryPort unverifiedAuthor = unverifiedAuthorStub(pseudonym);
         MockMvc asStranger = V2TradeEndpointHarness.mvc(
-                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory()));
+                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory(),
+                        listingViews));
         when(listings.detail(any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of(), true));
         when(wants.countFor(any(), any())).thenReturn(0L);
 
@@ -131,7 +136,8 @@ class V2ListingControllerTest {
 
         // 卖家本人读同一条匿名商品仍拿到真实昵称——匿名只对外人改展示口径，不改归属事实
         MockMvc asSeller = V2TradeEndpointHarness.mvc(
-                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory()));
+                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory(),
+                        listingViews));
         asSeller.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
                         .header("Authorization", "Bearer seller-token"))
                 .andExpect(status().isOk())

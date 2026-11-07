@@ -74,7 +74,9 @@ public final class AdminSecurityAlertNotifier implements SecurityAlertPort {
                 notifications.notifyRecipient(new NotificationApplicationService.NotificationCommand(
                         alert.tenantId(), adminId, null, action, KIND, "login_audit", alert.accountId(),
                         null, PublicId.random().value(), title, body,
-                        "/pages/security/login-logs/index",
+                        // V2 真实注册页（NT-06）：V1 的 /pages/security/login-logs 已下线，
+                        // 安全中心在 pages-trade 分包（app.config.ts 的 v2/pages-trade/security）。
+                        "/v2/pages-trade/security/index",
                         null, null,
                         Set.of(NotificationDelivery.Channel.WEBSOCKET), alert.traceId(), null));
             }

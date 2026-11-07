@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RateLimitShippedRulesTest {
 
     private static final Pattern ENTRY =
-            Pattern.compile("\\{\\s*path-prefix:\\s*([^,}]+(?:\\{[^}]*\\}[^,}]*)*)\\s*,\\s*scope:\\s*([^}]+)\\s*}");
+            Pattern.compile("\\{\\s*path-prefix:\\s*([^,}]+(?:\\{[^}]*\\}[^,}]*)*)\\s*,\\s*scope:\\s*([^,}]+?)\\s*(?:,\\s*methods:\\s*\\[([^\\]]*)\\])?\\s*}");
 
     /** surefire 工作目录 = 模块目录（server-v2/feige-bootstrap）。 */
     private static Path applicationYamlPath() {
@@ -52,7 +52,8 @@ class RateLimitShippedRulesTest {
         List<String[]> rules = new ArrayList<>();
         Matcher entry = ENTRY.matcher(inline);
         while (entry.find()) {
-            rules.add(new String[] {unquote(entry.group(1).trim()), unquote(entry.group(2).trim())});
+            rules.add(new String[] {unquote(entry.group(1).trim()), unquote(entry.group(2).trim()),
+                    entry.group(3) == null ? "" : entry.group(3).trim()});
         }
         return List.copyOf(rules);
     }
@@ -93,7 +94,8 @@ class RateLimitShippedRulesTest {
         assertThat(rules).as("auth 族 5 条 + 私信 1 条 + 论坛域 7 条 + 2026-10-15 资金域 4 条"
                 + " + 2026-10-18 安全批次 3 条（课程评价/活动报名/媒体字节）"
                 + " + 2026-10-30 认证面 2 条（微信无感登陆/注册）"
-                + " + 2026-10-31 账号申诉 1 条（封禁态公开申诉，同样按 auth-recovery 限额）").hasSize(23);
+                + " + 2026-10-31 账号申诉 1 条（封禁态公开申诉，同样按 auth-recovery 限额）"
+                + " + 2026-11-06 资金域 2 条（提现/二手单支付，methods=[POST] 只拦写方法）").hasSize(25);
 
         assertThat(rules).extracting(rule -> rule[0])
                 .containsExactlyInAnyOrder(
@@ -120,7 +122,10 @@ class RateLimitShippedRulesTest {
                         "/api/v2/activities/{activityId}/signups",
                         "/api/v2/media/{id}/bytes",
                         // 2026-10-31 账号申诉（封禁态无法登录）：与 auth-recovery 同档，防按学号枚举
-                        "/api/v2/account-appeals");
+                        "/api/v2/account-appeals",
+                        // 2026-11-06 资金域收口（频控 method 维度首批使用方）：只拦写方法
+                        "/api/v2/withdrawals",
+                        "/api/v2/secondhand/orders/{id}/pay");
 
         // 前缀不串门：精确路径规则只应命中自身。
         List<String[]> exact = rules.stream().filter(rule -> !rule[0].endsWith("/")).toList();

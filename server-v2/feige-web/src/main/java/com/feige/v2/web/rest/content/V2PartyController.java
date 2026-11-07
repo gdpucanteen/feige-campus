@@ -13,6 +13,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -43,7 +44,7 @@ public class V2PartyController {
         this.profiles = Objects.requireNonNull(profiles, "profiles");
     }
 
-    /** 报名（契约 {@code POST /api/v2/contents/{id}/party/join}）：满员 409、截止/非组局 400、报名自己的局 403。 */
+    /** 报名（契约 {@code POST /api/v2/contents/{id}/party/join}）：满员/已关闭 409、截止/非组局 400、报名自己的局 403。 */
     @PostMapping("/{id}/party/join")
     public PartyActionReceipt join(@PathVariable String id, HttpServletRequest request) {
         return receiptOf(contents.joinParty(commandContext(request), requireId(id)));
@@ -55,8 +56,36 @@ public class V2PartyController {
         return receiptOf(contents.quitParty(commandContext(request), requireId(id)));
     }
 
+    /** 关闭报名（契约 {@code POST /api/v2/contents/{id}/party/close}，P0-4/8）：仅组织者；幂等空操作。 */
+    @PostMapping("/{id}/party/close")
+    public PartyActionReceipt close(@PathVariable String id, HttpServletRequest request) {
+        return receiptOf(contents.closeParty(commandContext(request), requireId(id)));
+    }
+
+    /** 报名名册（契约 {@code GET /api/v2/contents/{id}/party/members}，P0-8）：仅组织者与同校管理员。 */
+    @GetMapping("/{id}/party/members")
+    public PartyMembersView members(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        com.feige.v2.kernel.id.PublicId contentId = requireId(id);
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(actor.actorId(), actor.tenantId());
+        CommandContext ctx = new CommandContext(actor, snapshot.status(), snapshot.verificationSchoolId(),
+                V2Requests.idempotencyKey(request), com.feige.v2.web.error.TraceIdFilter.of(request));
+        return new PartyMembersView(contents.partyMembers(ctx, contentId).stream()
+                .map(member -> new MemberView(member.accountId(), member.joinedAt()))
+                .toList());
+    }
+
     /** 契约 {@code PartyActionReceipt}：动作后的当前有效报名数。 */
     public record PartyActionReceipt(int signedUpCount) {
+    }
+
+    /** 契约 {@code PartyMembersView}：名册（按加入时间升序）。 */
+    public record PartyMembersView(java.util.List<MemberView> items) {
+    }
+
+    /** 契约 {@code PartyMember}。 */
+    public record MemberView(String accountId, java.time.Instant joinedAt) {
     }
 
     private static PartyActionReceipt receiptOf(ContentPartyState state) {

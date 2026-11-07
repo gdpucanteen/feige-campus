@@ -56,7 +56,7 @@ class V2AdminSecurityControllerTest {
     @BeforeEach
     void setUp() {
         loginAudit = mock(LoginAuditPort.class);
-        when(loginAudit.list(any(), anyInt(), any(), any(), anyBoolean()))
+        when(loginAudit.list(any(), anyInt(), any(), any(), anyBoolean(), any()))
                 .thenReturn(new CursorPage<>(List.of(), null, false));
         securityPolicy = mock(SecurityPolicyPort.class);
         when(securityPolicy.findAll()).thenReturn(List.of());
@@ -87,7 +87,7 @@ class V2AdminSecurityControllerTest {
                 .andExpect(status().isOk());
 
         // admin-token 是 101 校 SCHOOL_ADMIN：租户过滤必须收窄到本校、success 不筛。
-        verify(loginAudit).list(isNull(), eq(20), eq(V2AdminEndpointHarness.TENANT_A), isNull(), eq(false));
+        verify(loginAudit).list(isNull(), eq(20), eq(V2AdminEndpointHarness.TENANT_A), isNull(), eq(false), isNull());
         assertThat(gateway.appended).hasSize(1);
         assertThat(gateway.appended.get(0).action()).isEqualTo("SECURITY_LOGIN_LOGS_VIEW");
         assertThat(gateway.appended.get(0).tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
@@ -102,7 +102,7 @@ class V2AdminSecurityControllerTest {
                         .param("success", "true")
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk());
-        verify(loginAudit).list(isNull(), eq(20), eq(V2AdminEndpointHarness.TENANT_A), eq(true), eq(false));
+        verify(loginAudit).list(isNull(), eq(20), eq(V2AdminEndpointHarness.TENANT_A), eq(true), eq(false), isNull());
     }
 
     @Test

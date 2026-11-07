@@ -33,26 +33,62 @@ public final class GrowthApplicationService {
     /** 中国校园自然日口径：签到按 Asia/Shanghai 的"今天"判定。 */
     private static final ZoneId CAMPUS_ZONE = ZoneId.of("Asia/Shanghai");
 
-    /** 签到基础分与连续递增封顶。 */
-    private static final int SIGN_IN_BASE_POINTS = 3;
-    private static final int SIGN_IN_MAX_POINTS = 10;
+    /**
+     * 签到积分与 UGC 日封顶（forum_setting growth.*，2026-11-08 后续增强落地）：缺省保持常量档
+     * （既有单测行为不变），生产装配热读 forum_setting。UGC 日封顶语义：达到上限后静默不发
+     * （事实照常成立），0=当日不发分；跑腿完成/二手成交等低频高价值事实不设封顶。
+     */
+    private java.util.function.IntSupplier signInBasePoints = () -> 3;
+    private java.util.function.IntSupplier signInMaxPoints = () -> 10;
+    private java.util.function.IntSupplier ugcPostDailyCap = () -> 5;
+    private java.util.function.IntSupplier ugcCommentDailyCap = () -> 10;
+    private java.util.function.IntSupplier ugcLikeGivenDailyCap = () -> 20;
+    private java.util.function.IntSupplier ugcLikeReceivedDailyCap = () -> 20;
 
     /**
-     * UGC 类积分动作的每账号每校园自然日发放次数上限（GR-02 防刷，2026-11-06 定值）：
-     * 发帖 5、评论 10、点赞给出/被点赞各 20——正常用户远达不到，而「发一帖秒删」这类
-     * 循环刷分的单日净收益被钉在常量上限。跑腿完成/二手成交是低频高价值业务事实，不设封顶。
-     * 调参 = 改这里 + 对应单测锚点；走设置中心热键属后续增强（先以常量起步）。
+     * UGC 类积分动作的每账号每校园自然日发放次数上限（GR-02 防刷）：发帖/评论/点赞给出/被点赞
+     * 各有日封顶（forum_setting growth.ugc*DailyCap 热读），达到上限后静默不发——「发一帖秒删」
+     * 这类循环刷分的单日净收益被钉在配置上限。跑腿完成/二手成交是低频高价值业务事实，不设封顶。
      */
-    private static final java.util.Map<PointReason, Integer> UGC_DAILY_CAPS = java.util.Map.of(
-            PointReason.POST, 5,
-            PointReason.COMMENT, 10,
-            PointReason.LIKE_GIVEN, 20,
-            PointReason.LIKE_RECEIVED, 20);
+    private int ugcCapOf(PointReason reason) {
+        return switch (reason) {
+            case POST -> ugcPostDailyCap.getAsInt();
+            case COMMENT -> ugcCommentDailyCap.getAsInt();
+            case LIKE_GIVEN -> ugcLikeGivenDailyCap.getAsInt();
+            case LIKE_RECEIVED -> ugcLikeReceivedDailyCap.getAsInt();
+            default -> Integer.MAX_VALUE;
+        };
+    }
 
     private final GrowthRepository growth;
 
     /** 签到总开关（forum_setting reward.checkinEnabled）：缺省=允许（既有单测不注入行为不变）。 */
     private java.util.function.BooleanSupplier checkinEnabled = () -> true;
+
+    /** 六个热读注入器：生产装配接 forum_setting，缺省常量档（既有单测行为不变）。 */
+    public void setSignInBasePoints(java.util.function.IntSupplier v) {
+        this.signInBasePoints = java.util.Objects.requireNonNull(v, "signInBasePoints");
+    }
+
+    public void setSignInMaxPoints(java.util.function.IntSupplier v) {
+        this.signInMaxPoints = java.util.Objects.requireNonNull(v, "signInMaxPoints");
+    }
+
+    public void setUgcPostDailyCap(java.util.function.IntSupplier v) {
+        this.ugcPostDailyCap = java.util.Objects.requireNonNull(v, "ugcPostDailyCap");
+    }
+
+    public void setUgcCommentDailyCap(java.util.function.IntSupplier v) {
+        this.ugcCommentDailyCap = java.util.Objects.requireNonNull(v, "ugcCommentDailyCap");
+    }
+
+    public void setUgcLikeGivenDailyCap(java.util.function.IntSupplier v) {
+        this.ugcLikeGivenDailyCap = java.util.Objects.requireNonNull(v, "ugcLikeGivenDailyCap");
+    }
+
+    public void setUgcLikeReceivedDailyCap(java.util.function.IntSupplier v) {
+        this.ugcLikeReceivedDailyCap = java.util.Objects.requireNonNull(v, "ugcLikeReceivedDailyCap");
+    }
 
     public GrowthApplicationService(GrowthRepository growth) {
         this.growth = java.util.Objects.requireNonNull(growth, "growth");
@@ -105,7 +141,7 @@ public final class GrowthApplicationService {
             streak = 1;
         }
 
-        int points = Math.min(SIGN_IN_BASE_POINTS + (streak - 1), SIGN_IN_MAX_POINTS);
+        int points = Math.min(signInBasePoints.getAsInt() + (streak - 1), signInMaxPoints.getAsInt());
         boolean inserted = growth.insertSignIn(accountId, today, streak, points);
         if (!inserted) {
             // 并发双击撞 uk_signin_account_date：与"今天已签"同一语义。
@@ -199,8 +235,8 @@ public final class GrowthApplicationService {
         if (delta == 0) {
             return;
         }
-        Integer cap = UGC_DAILY_CAPS.get(reason);
-        if (cap != null && countActionsOn(accountId, List.of(reason), currentCampusDate()) >= cap) {
+        int cap = ugcCapOf(reason);
+        if (countActionsOn(accountId, List.of(reason), currentCampusDate()) >= cap) {
             return;
         }
         growth.applyPointsDelta(accountId, delta, reason.name(), refType);

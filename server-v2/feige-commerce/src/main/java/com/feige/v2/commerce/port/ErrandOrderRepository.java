@@ -75,7 +75,7 @@ public interface ErrandOrderRepository {
      * 骑手接单广场：本校 {@code order_state = PAID 且 rider_id IS NULL} 的订单池，按 ID 升序游标翻页
      * （域内 {@code PAID} 即"已支付、尚无人接单"，契约展示为 {@code OPEN}）。
      *
-     * <p>与 {@link #findPaidUnacceptedBefore} 的区别：那是超时扫描（不带租户、按 {@code paid_at} 截止），
+     * <p>与 {@link #findAcceptanceOverdue} 的区别：那是超时扫描（不带租户、按本单接单窗口截止），
      * 这是面向骑手的实时池——租户必须在谓词里（跨校订单绝不下发），时间维度的过期由
      * ACCEPTANCE_TIMEOUT 任务负责，池里出现即将过期的订单是事实而不是缺陷。
      */
@@ -98,18 +98,21 @@ public interface ErrandOrderRepository {
         PUBLISHER, RIDER
     }
 
-    /** 无人接单超时扫描。 */
-    CursorPage<ErrandOrder> findPaidUnacceptedBefore(Instant paidBefore, String cursor, int limit);
+    /**
+     * 无人接单超时扫描：{@code order_state = PAID 且 rider_id IS NULL 且 paid_at + 本单接单窗口 <= now}。
+     * 窗口取订单快照（V147）：这条扫描跨校、每校每版本窗口都可能不同，所以按行算，不接受统一截止时刻。
+     */
+    CursorPage<ErrandOrder> findAcceptanceOverdue(Instant now, String cursor, int limit);
 
     /**
-     * 接单后超时未取货的扫描（P1-15）：{@code order_state = ACCEPTED 且 accepted_at <= acceptedBefore}。
+     * 接单后超时未取货的扫描（P1-15）：{@code order_state = ACCEPTED 且 accepted_at + 本单取货窗口 <= now}。
      * 判据里必须有 {@code rider_id IS NOT NULL}——ACCEPTED 态本就意味着有人接单，这是对"契约里
      * ACCEPTED 与 riderId 同生共死"的一次显式复述，万一状态列被写坏也不会把无骑手的单判成骑手违约。
      */
-    CursorPage<ErrandOrder> findAcceptedBefore(Instant acceptedBefore, String cursor, int limit);
+    CursorPage<ErrandOrder> findPickupOverdue(Instant now, String cursor, int limit);
 
-    /** 取货后超时未送达的扫描（P1-15）：{@code order_state = PICKED_UP 且 picked_up_at <= pickedUpBefore}。 */
-    CursorPage<ErrandOrder> findPickedUpBefore(Instant pickedUpBefore, String cursor, int limit);
+    /** 取货后超时未送达的扫描（P1-15）：{@code order_state = PICKED_UP 且 picked_up_at + 本单送达窗口 <= now}。 */
+    CursorPage<ErrandOrder> findDeliveryOverdue(Instant now, String cursor, int limit);
 
     /** 未付款超时扫描。 */
     CursorPage<ErrandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor, int limit);

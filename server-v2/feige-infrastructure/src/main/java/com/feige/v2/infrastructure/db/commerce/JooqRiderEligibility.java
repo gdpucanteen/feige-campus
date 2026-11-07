@@ -12,6 +12,7 @@ import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.domain.support.MinuteOfDayWindow;
 import com.feige.v2.commerce.port.ErrandCampusZoneRepository;
+import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -75,13 +76,23 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
      * 装配根在 {@code V2CommerceConfiguration} 里注入。
      */
     private final ErrandCampusZoneRepository campusZones;
+    /**
+     * 本校发布配置（V147）：距离上限与当日配额优先取发布行，无发布行回落部署变量。
+     * 可空 = 只看部署变量（测试直构口径）。
+     */
+    private final ErrandFulfillmentConfigRepository configs;
 
     public JooqRiderEligibility(DSLContext dsl, TimeProvider time, int maxDistanceMeters, int dailyAcceptedQuota) {
-        this(dsl, time, maxDistanceMeters, dailyAcceptedQuota, null);
+        this(dsl, time, maxDistanceMeters, dailyAcceptedQuota, null, null);
     }
 
     public JooqRiderEligibility(DSLContext dsl, TimeProvider time, int maxDistanceMeters, int dailyAcceptedQuota,
                                 ErrandCampusZoneRepository campusZones) {
+        this(dsl, time, maxDistanceMeters, dailyAcceptedQuota, campusZones, null);
+    }
+
+    public JooqRiderEligibility(DSLContext dsl, TimeProvider time, int maxDistanceMeters, int dailyAcceptedQuota,
+                                ErrandCampusZoneRepository campusZones, ErrandFulfillmentConfigRepository configs) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.time = Objects.requireNonNull(time, "time");
         if (maxDistanceMeters <= 0 || dailyAcceptedQuota <= 0) {
@@ -91,6 +102,22 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         this.maxDistanceMeters = maxDistanceMeters;
         this.dailyAcceptedQuota = dailyAcceptedQuota;
         this.campusZones = campusZones;
+        this.configs = configs;
+    }
+
+    /** 本次判定用的距离上限与配额：一次判定只读一次配置，同一次判定内两个数同源。 */
+    private record RiderLimits(int maxDistanceMeters, int dailyAcceptedQuota) {
+    }
+
+    private RiderLimits limitsOf(long tenantId) {
+        RiderLimits deployed = new RiderLimits(maxDistanceMeters, dailyAcceptedQuota);
+        if (configs == null) {
+            return deployed;
+        }
+        return configs.findPublished(tenantId)
+                .map(row -> new RiderLimits(row.operations().riderMaxDistanceMeters(),
+                        row.operations().riderDailyQuota()))
+                .orElse(deployed);
     }
 
     @Override
@@ -114,59 +141,61 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
                 .where(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(request.riderId().uuid())))
                 .fetchOne();
         Instant evaluatedAt = time.now();
+        RiderLimits limits = limitsOf(request.tenantId());
+        int distanceCap = limits.maxDistanceMeters();
         if (profile == null || profile.get(APPROVED_AT) == null) {
             java.time.LocalDateTime deniedAt = profile == null ? null : profile.get(DENIED_AT);
             if (deniedAt != null) {
                 return ineligible(request, RiderEligibility.Decision.RIDER_DENIED, "资质审批未通过，请按驳回原因补件后重新提交",
-                        evaluatedAt, maxDistanceMeters);
+                        evaluatedAt, distanceCap);
             }
             return ineligible(request, RiderEligibility.Decision.RIDER_INACTIVE, "无骑手档案或尚未审批通过",
-                    evaluatedAt, maxDistanceMeters);
+                    evaluatedAt, distanceCap);
         }
         java.time.LocalDateTime suspendedUntil = profile.get(SUSPENDED_UNTIL);
         if (suspendedUntil != null && request.serviceAt().isBefore(CommerceValues.instant(suspendedUntil))) {
             return ineligible(request, RiderEligibility.Decision.RIDER_BANNED, "账号停用至 " + suspendedUntil,
-                    evaluatedAt, maxDistanceMeters);
+                    evaluatedAt, distanceCap);
         }
         Long profileTenant = profile.get(PROFILE_TENANT_ID);
         if (profileTenant == null || profileTenant != request.tenantId()) {
             return ineligible(request, RiderEligibility.Decision.CAMPUS_MISMATCH, "骑手档案归属租户 " + profileTenant
-                    + "，与订单租户 " + request.tenantId() + " 不一致", evaluatedAt, maxDistanceMeters);
+                    + "，与订单租户 " + request.tenantId() + " 不一致", evaluatedAt, distanceCap);
         }
         // P2-27：骑手自己关掉了"在线接单"就不再出现在接单池里。判据放在账号事实之后、
         // 时段/等级/距离/配额之前：离线是骑手的主动选择，报它比报"不在可服务时段"更贴近事实。
         if (!Boolean.TRUE.equals(profile.get(ONLINE))) {
             return ineligible(request, RiderEligibility.Decision.RIDER_OFFLINE, "已关闭在线接单，请在骑手档案页重新开启",
-                    evaluatedAt, maxDistanceMeters);
+                    evaluatedAt, distanceCap);
         }
         if (!withinServiceWindow(profile, request.serviceAt())) {
             return ineligible(request, RiderEligibility.Decision.OUT_OF_SERVICE_WINDOW,
-                    "服务时刻 " + request.serviceAt() + " 不在骑手可服务时段内", evaluatedAt, maxDistanceMeters);
+                    "服务时刻 " + request.serviceAt() + " 不在骑手可服务时段内", evaluatedAt, distanceCap);
         }
         // P3-29：可服务校园区域（allowed_zone）。放在时段之后：两者都是"服务范围"事实，
         // 而等级/距离/配额是"这一单能不能接"的事实。NULL 或未注入区域行 = 不限制（向后兼容）。
         if (!withinAllowedZone(profile, request, request.serviceAt())) {
             return ineligible(request, RiderEligibility.Decision.ZONE_NOT_ALLOWED,
                     "骑手可服务区域「" + profile.get(ALLOWED_ZONE) + "」不含订单校园 " + request.campusId()
-                            + " 的开放区域", evaluatedAt, maxDistanceMeters);
+                            + " 的开放区域", evaluatedAt, distanceCap);
         }
         int riderTier = tierOf(profile.get(QUALIFICATION));
         if (riderTier < request.requiredTier()) {
             return ineligible(request, RiderEligibility.Decision.TIER_TOO_LOW, "骑手等级 " + riderTier
-                    + " 低于订单要求 " + request.requiredTier(), evaluatedAt, maxDistanceMeters);
+                    + " 低于订单要求 " + request.requiredTier(), evaluatedAt, distanceCap);
         }
-        if (request.distanceMeters() > maxDistanceMeters) {
+        if (request.distanceMeters() > distanceCap) {
             return ineligible(request, RiderEligibility.Decision.DISTANCE_EXCEEDED, "配送距离 "
-                    + request.distanceMeters() + "m 超出上限 " + maxDistanceMeters + "m", evaluatedAt,
-                    maxDistanceMeters);
+                    + request.distanceMeters() + "m 超出上限 " + distanceCap + "m", evaluatedAt,
+                    distanceCap);
         }
-        if (request.acceptedCountToday() >= dailyAcceptedQuota) {
+        if (request.acceptedCountToday() >= limits.dailyAcceptedQuota()) {
             return ineligible(request, RiderEligibility.Decision.DAILY_QUOTA_EXCEEDED, "当日已接单 "
-                    + request.acceptedCountToday() + " 单，达到配额 " + dailyAcceptedQuota, evaluatedAt,
-                    maxDistanceMeters);
+                    + request.acceptedCountToday() + " 单，达到配额 " + limits.dailyAcceptedQuota(), evaluatedAt,
+                    distanceCap);
         }
         return new RiderEligibility(request.riderId(), request.orderId(), request.tenantId(), request.campusId(),
-                riderTier, request.requiredTier(), request.distanceMeters(), maxDistanceMeters,
+                riderTier, request.requiredTier(), request.distanceMeters(), distanceCap,
                 request.serviceWindowStart(), request.serviceWindowEnd(), request.serviceAt(), evaluatedAt,
                 RiderEligibility.Decision.ELIGIBLE, null);
     }
@@ -209,6 +238,7 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         Long profileTenant = profile == null ? null : profile.get(PROFILE_TENANT_ID);
         boolean belongsToTenant = profileTenant != null && profileTenant == request.tenantId();
         boolean online = profile != null && Boolean.TRUE.equals(profile.get(ONLINE));
+        RiderLimits limits = limitsOf(request.tenantId());
 
         RiderEligibility.Decision decision;
         String detail;
@@ -235,15 +265,15 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         } else if (!withinWindow) {
             decision = RiderEligibility.Decision.OUT_OF_SERVICE_WINDOW;
             detail = "此刻不在可服务时段内";
-        } else if (request.acceptedCountToday() >= dailyAcceptedQuota) {
+        } else if (request.acceptedCountToday() >= limits.dailyAcceptedQuota()) {
             decision = RiderEligibility.Decision.DAILY_QUOTA_EXCEEDED;
-            detail = "当日已接单 " + request.acceptedCountToday() + " 单，达到配额 " + dailyAcceptedQuota;
+            detail = "当日已接单 " + request.acceptedCountToday() + " 单，达到配额 " + limits.dailyAcceptedQuota();
         } else {
             decision = RiderEligibility.Decision.ELIGIBLE;
             detail = null;
         }
         return new RiderStanding(request.riderId(), request.tenantId(), profile != null, decision, tier, from, to,
-                withinWindow, request.acceptedCountToday(), dailyAcceptedQuota, maxDistanceMeters,
+                withinWindow, request.acceptedCountToday(), limits.dailyAcceptedQuota(), limits.maxDistanceMeters(),
                 profile == null || profile.get(APPROVED_AT) == null ? null
                         : CommerceValues.instant(profile.get(APPROVED_AT)),
                 suspendedUntil == null ? null : CommerceValues.instant(suspendedUntil), deniedReason, detail,

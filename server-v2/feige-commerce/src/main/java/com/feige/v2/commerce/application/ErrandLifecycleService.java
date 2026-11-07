@@ -89,6 +89,14 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
                     "跑腿费低于起送价 ¥" + minFeeMinor / 100);
             Invariant.check(command.fee().minor() <= maxFeeMinor, ErrorCode.VALIDATION_FAILED,
                     "跑腿费超过上限 ¥" + maxFeeMinor / 100);
+            // 价值声明校级上限（V147）：控制器按本校发布配置携带；null = 旧命令形态，只受平台上限约束；
+            // 0 = 本校不收价值声明。
+            Long itemValueCeiling = command.itemValueCeilingMinor();
+            if (itemValueCeiling != null && command.itemValueMinor() != null
+                    && command.itemValueMinor() > itemValueCeiling) {
+                throw ErrorCode.VALIDATION_FAILED.of(itemValueCeiling == 0 ? "本校未开放物品价值声明"
+                        : "价值声明超过本校上限 ¥" + itemValueCeiling / 100 + "（贵重物品请勿委托配送）");
+            }
 
             ErrandOrder result = unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
             owner.metrics.errandOrderCreate("success");
@@ -272,7 +280,9 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
         publish(EventKind.ERRAND_ACCEPTED, accepted, command.traceId(),
                 new AcceptedPayload(accepted.orderId(), accepted.riderId(), accepted.publisherId(),
                         accepted.tenantId()));
-        notify(accepted.publisherId(), accepted, "errand.order.accepted");
+        // NT-03 单事件单出口：accepted 通知由 errand.accepted 事件扇出（TradeOrderNotificationHandler）
+        // 唯一承担，这里不再直写 notification 行——直写与扇出的 dedupe 基准不同，
+        // 发布者会在收件箱看到同事件两行。
         return accepted;
     }
 

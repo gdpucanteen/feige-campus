@@ -287,7 +287,7 @@ class RateLimitDeclarationCoverageTest {
         // 带路径参数的端点，整条被静默跳过——配置看着生效、对账却只数到无参数那几条。
         // 〔2026-10-13〕RateLimitShippedRulesTest 修同一处；那条的断言依赖条数，本条依赖缺口集合。
         Matcher entry = Pattern
-                .compile("\\{\\s*path-prefix:\\s*([^,}]+(?:\\{[^}]*\\}[^,}]*)*)\\s*,\\s*scope:\\s*([^}]+)\\s*}")
+                .compile("\\{\\s*path-prefix:\\s*([^,}]+(?:\\{[^}]*\\}[^,}]*)*)\\s*,\\s*scope:\\s*([^,}]+?)\\s*(?:,\\s*methods:\\s*\\[([^\\]]*)\\])?\\s*}")
                 .matcher(inline);
         while (entry.find()) {
             rules.add(new ShippedRule(unquote(entry.group(1).trim()), unquote(entry.group(2).trim())));

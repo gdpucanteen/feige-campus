@@ -164,18 +164,7 @@ final class SecondhandOrderService {
     // ------------------------------------------------------------------ 下单与支付
 
     void requireCertifiedBuyer(ActiveTenant actor) {
-        StudentVerificationSnapshotPort.Snapshot snapshot = verifications.snapshot(actor.actorId(), actor.tenantId());
-        if (snapshot.certifiedAt(actor.tenantId())) {
-            return;
-        }
-        ErrorCode code = switch (snapshot.status()) {
-            case PENDING -> ErrorCode.STUDENT_VERIFICATION_PENDING;
-            case REJECTED -> ErrorCode.STUDENT_VERIFICATION_REJECTED;
-            case EXPIRED -> ErrorCode.STUDENT_VERIFICATION_EXPIRED;
-            case REVOKED -> ErrorCode.STUDENT_VERIFICATION_REVOKED;
-            default -> ErrorCode.STUDENT_VERIFICATION_REQUIRED;
-        };
-        throw code.of("student verification required before buying secondhand item: " + snapshot.status());
+        SecondhandCertificationGuard.requireCertifiedBuyer(verifications, actor, "buying secondhand item");
     }
 
     /** 下单整链（幂等占有 + 订单 + 库存预占 + 两次 CAS + 审计）一个工作单元。 */
@@ -321,7 +310,9 @@ final class SecondhandOrderService {
         commit(order, shipped, ACTION_SHIP, supervision, command.traceId());
         publish(EventKind.SECONDHAND_SHIPPED, shipped, command.traceId(),
                 new ShippedPayload(shipped.orderId(), shipped.buyerId(), shipped.sellerId(), shipped.trackingNo()));
-        notify(shipped.buyerId(), shipped, "secondhand.order.shipped");
+        // NT-03 单事件单出口：shipped 通知由 secondhand.shipped 事件扇出（TradeOrderNotificationHandler）
+        // 唯一承担，这里不再直写 notification 行——两条路 dedupe 基准不同（templateKey vs eventId），
+        // 同事件会落两行、未读翻倍。该事件的通知由消费者按幂等键落一行，不丢通知。
         return shipped;
     }
 
@@ -336,7 +327,8 @@ final class SecondhandOrderService {
         publish(EventKind.SECONDHAND_COMPLETED, received, command.traceId(),
                 new CompletedPayload(received.orderId(), received.buyerId(), received.sellerId(),
                         received.heldBalance().minor()));
-        notify(received.sellerId(), received, "secondhand.order.completed");
+        // NT-03 单事件单出口：completed 通知由 secondhand.completed 事件扇出（TradeOrderNotificationHandler）
+        // 唯一承担（超时自动确认路径本来就没有直写，两条路径行为对齐），这里不再直写。
         onSecondhandCompleted(received);
         return received;
     }
@@ -467,7 +459,8 @@ final class SecondhandOrderService {
         publish(EventKind.SECONDHAND_REFUND_FINAL, refunded, receipt.traceId(),
                 new RefundFinalPayload(refunded.orderId(), refunded.buyerId(), refunded.paymentState().name(),
                         refunded.refundedAmount().minor()));
-        notify(refunded.buyerId(), refunded, "secondhand.refund.final");
+        // NT-03 单事件单出口：refundFinal 通知由 secondhand.refundFinal 事件扇出
+        // （TradeOrderNotificationHandler）唯一承担，这里不再直写。
         return refunded;
     }
 

@@ -41,7 +41,9 @@ class V2AdminAccountActionNotifyTest {
                 mock(com.feige.v2.platform.operation.AdminAuditService.class),
                 mock(com.feige.v2.commerce.application.ErrandApplicationService.class),
                 mock(com.feige.v2.commerce.application.SecondhandListingApplicationService.class),
-                mock(com.feige.v2.social.application.CommentApplicationService.class));
+                mock(com.feige.v2.social.application.CommentApplicationService.class),
+                mock(com.feige.v2.social.application.ReportApplicationService.class),
+                mock(com.feige.v2.identity.application.GrowthApplicationService.class));
     }
 
     @Test

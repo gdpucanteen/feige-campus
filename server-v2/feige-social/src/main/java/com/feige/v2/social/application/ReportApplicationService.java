@@ -197,6 +197,21 @@ public final class ReportApplicationService {
                                java.time.Instant createdAt, java.time.Instant decidedAt, String decisionReason) {
     }
 
+    /**
+     * 管理端按举报人取举报（2026-11-08 时间线扩类）：治理视角行 ReportAdminView，
+     * 租户谓词由仓储实现强制；管理员闸在 Web 层（与其它 timeline 链一致）。
+     */
+    public CursorPage<ReportAdminView> adminReportsByReporter(long tenantId, PublicId reporterId, String cursor, int limit) {
+        CursorPage<Report> page = reports.pageByReporter(tenantId, reporterId, cursor,
+                settings.get().clamp(limit, QUEUE_PAGE_CEILING));
+        List<ReportAdminView> views = page.items().stream()
+                .map(report -> new ReportAdminView(report.reportId(), report.targetId(), report.targetType(),
+                        report.reporterId(), report.reason(), report.detail(), report.status(),
+                        report.createdAt(), report.decidedAt(), report.decidedBy()))
+                .toList();
+        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+    }
+
     private Report decideInTx(SocialCommandContext ctx, PublicId reportId, Report.Status outcome, String reason) {
         Report report = reports.findById(reportId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("举报不存在"));

@@ -49,14 +49,19 @@ public final class JooqDirectMessageAdminReadPort implements DirectMessageAdminR
     @Override
     public List<Message> pageOf(long tenantId, PublicId conversationId, int limit) {
         int boundedLimit = Math.max(1, Math.min(limit, 200));
-        return dsl.select(ID, SENDER_ID, BODY_CIPHERTEXT, MEDIA_ID, READ_AT, RECALLED_AT, DESTROYED_AT, CREATED_AT)
+        // 论坛审查 P2：治理读信窗口取**最新** boundedLimit 条（DESC 取样后内存反转为时间正序）。
+        // 旧实现 ASC limit 200 = "最旧 200 条"——超过 200 条的会话，较新消息（通常恰是客诉争议
+        // 内容）管理端永远读不到。时间正序回放保持治理端聊天阅读语义不变。
+        List<Message> rows = dsl.select(ID, SENDER_ID, BODY_CIPHERTEXT, MEDIA_ID, READ_AT, RECALLED_AT, DESTROYED_AT, CREATED_AT)
                 .from(MESSAGE)
                 .join(CONVERSATION).on(CONVERSATION_JOIN_ID.eq(CONVERSATION_ID))
                 .where(TENANT_ID.eq(tenantId))
                 .and(CONVERSATION_ID.eq(bytes(conversationId)))
-                .orderBy(CREATED_AT.asc(), ID.asc())
+                .orderBy(CREATED_AT.desc(), ID.desc())
                 .limit(boundedLimit)
                 .fetch(this::map);
+        java.util.Collections.reverse(rows);
+        return rows;
     }
 
     private Message map(Record row) {

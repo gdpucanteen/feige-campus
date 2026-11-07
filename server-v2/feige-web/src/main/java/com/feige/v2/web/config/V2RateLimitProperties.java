@@ -30,7 +30,7 @@ public record V2RateLimitProperties(Boolean enabled, List<Rule> rules) {
      *                   否则精确路径。语义见 {@code V2RateLimitFilter.match}
      * @param scope      限流档位名；必须是基础设施档位目录里登记过的名字，配错会在第一个请求上显式报错
      */
-    public record Rule(String pathPrefix, String scope) {
+    public record Rule(String pathPrefix, String scope, java.util.List<String> methods) {
 
         public Rule {
             if (pathPrefix == null || !pathPrefix.startsWith("/")) {
@@ -39,6 +39,13 @@ public record V2RateLimitProperties(Boolean enabled, List<Rule> rules) {
             if (scope == null || scope.isBlank()) {
                 throw new IllegalArgumentException("feige.v2.ratelimit.rules[].scope 必填（如 login/pay/admin-write）");
             }
+            // P2（频控 method 维度）：显式声明 methods 的规则只匹配这些 HTTP 方法——
+            // 资金写端点挂档不再把同路径 GET 列表一并卷进写桶。
+            // ⚠ 本 record 必须保持"唯一规范构造器"：多构造器会让 Boot 的隐式构造器绑定
+            // 失效（回退 JavaBean 语义 → 全部键 left unbound → E2E 上下文起不来，
+            // @ConstructorBinding 在 Boot 4 也不是可靠出口）。两参便捷构造已删除，
+            // 测试侧统一传 List.of()（P2 method 维度落地时踩中，2026-11-07 收口）。
+            methods = methods == null ? java.util.List.of() : java.util.List.copyOf(methods);
         }
     }
 

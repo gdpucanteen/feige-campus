@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.commerce.domain.support.Invariant;
-import com.feige.v2.commerce.domain.support.OrderTimeoutPolicy;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.domain.support.StateAxes;
@@ -303,13 +302,14 @@ public record ErrandOrder(
                 "骑手资质等级下限非法: " + spec.requiredRiderTier());
         Invariant.check(!spec.serviceWindowEnd().isBefore(spec.serviceWindowStart()), ErrorCode.VALIDATION_FAILED,
                 "服务时段结束早于开始");
-        // 物品事实（V74）：新单必须声明物品类型；价值声明选填但不得为负/超上限（平台不提供保价，
-        // 超过 ¥5000 的物品本就不应委托配送，声明上限与契约一致）。
+        // 物品事实（V74）：新单必须声明物品类型；价值声明选填但不得为负/超平台上限（平台不提供保价）。
+        // 校级上限（V147，缺省 ¥5000）是下单时读本校发布配置的闸门，在应用层判。
         Invariant.requireText(spec.itemType(), ErrorCode.VALIDATION_FAILED, "请选择物品类型");
         Invariant.check(spec.itemValueMinor() == null || spec.itemValueMinor() >= 0,
                 ErrorCode.VALIDATION_FAILED, "物品价值声明不得为负");
-        Invariant.check(spec.itemValueMinor() == null || spec.itemValueMinor() <= 500_000,
-                ErrorCode.VALIDATION_FAILED, "价值声明不得超过 ¥5000（贵重物品请勿委托配送）");
+        Invariant.check(spec.itemValueMinor() == null
+                        || spec.itemValueMinor() <= ErrandOperationSettings.ITEM_VALUE_PLATFORM_MAX_MINOR,
+                ErrorCode.VALIDATION_FAILED, "价值声明超过平台上限（贵重物品请勿委托配送）");
         Objects.requireNonNull(spec.policy(), "policy：开单必须冻结履约策略快照");
         return new ErrandOrder(spec.orderId(), spec.tenantId(), spec.orderNo(), spec.publisherId(), null,
                 spec.campusId(), spec.requiredRiderTier(), spec.distanceMeters(), spec.serviceWindowStart(),
@@ -440,21 +440,23 @@ public record ErrandOrder(
                 + ":" + ticketId.value();
     }
 
-    public Instant acceptanceDeadline(OrderTimeoutPolicy timeouts) {
-        return timeline.paidAt() == null ? null : timeouts.acceptanceDeadline(timeline.paidAt());
+    /** 接单截止（V147 起取本单快照）：付款时刻 + 接单窗口。未付款为 null。 */
+    public Instant acceptanceDeadline() {
+        return timeline.paidAt() == null ? null : timeline.paidAt().plus(fulfillment.policy().acceptWindow());
     }
 
     /**
-     * 取货义务截止（P1-15）：接单时刻 + 取货窗口。未接单为 null——没有接单事实就不存在取货义务，
-     * 把 null 当"已到期"会让全部待接单订单在下一轮扫描被判违约。
+     * 取货义务截止（P1-15；V147 起取本单快照）：接单时刻 + 取货窗口。未接单为 null——没有接单事实
+     * 就不存在取货义务，把 null 当"已到期"会让全部待接单订单在下一轮扫描被判违约。
      */
-    public Instant pickupDeadline(OrderTimeoutPolicy timeouts) {
-        return timeline.acceptedAt() == null ? null : timeouts.pickupDeadline(timeline.acceptedAt());
+    public Instant pickupDeadline() {
+        return timeline.acceptedAt() == null ? null : timeline.acceptedAt().plus(fulfillment.policy().pickupWindow());
     }
 
-    /** 送达义务截止（P1-15）：取货时刻 + 送达窗口。未取货为 null（同上，缺席 ≠ 到期）。 */
-    public Instant deliveryDeadline(OrderTimeoutPolicy timeouts) {
-        return timeline.pickedUpAt() == null ? null : timeouts.deliveryDeadline(timeline.pickedUpAt());
+    /** 送达义务截止（P1-15；V147 起取本单快照）：取货时刻 + 送达窗口。未取货为 null（同上，缺席 ≠ 到期）。 */
+    public Instant deliveryDeadline() {
+        return timeline.pickedUpAt() == null ? null
+                : timeline.pickedUpAt().plus(fulfillment.policy().deliveryWindow());
     }
 
     /** 售后期截止：完成时刻 + 快照天数（无售后期为 null）。 */
@@ -984,12 +986,13 @@ public record ErrandOrder(
 
     /**
      * 骑手违约回退：订单过期、用户全额退款、并对骑手记一笔扣回。
-     * 扣回金额同样是订单事实，重复声明违约会被拒绝。
+     * 扣回金额同样是订单事实，重复声明违约会被拒绝。扣款可以为 0：本校关闭违约扣款（V147，快照比例 0）时
+     * 违约事实照落、退款照走，只是没有扣款命令——若仍要求为正，超时判违约这条链会永远抛错、订单卡死。
      */
     public ErrandOrder declareRiderDefault(Money penalty, PublicId refundTicketId, Supervision actor,
                                            ErrandOrderState expectedState, long expectVersion) {
-        Invariant.check(penalty != null && penalty.isPositive(), ErrorCode.VALIDATION_FAILED,
-                "违约扣款必须为正: " + penalty);
+        Invariant.check(penalty != null && !penalty.isNegative(), ErrorCode.VALIDATION_FAILED,
+                "违约扣款不得为负: " + penalty);
         Invariant.check(!penalty.isGreaterThan(funds.fee()), ErrorCode.VALIDATION_FAILED,
                 "违约扣款不得超过订单金额");
         requireConditional(expectedState, expectVersion, ErrandOrderState.CANCELLED, "骑手违约回退");

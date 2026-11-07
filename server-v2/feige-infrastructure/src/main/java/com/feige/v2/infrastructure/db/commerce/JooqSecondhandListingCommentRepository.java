@@ -1,6 +1,7 @@
 package com.feige.v2.infrastructure.db.commerce;
 
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.instant;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.pageOf;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
@@ -153,6 +154,33 @@ public final class JooqSecondhandListingCommentRepository implements SecondhandL
                 .fetch(this::map)
                 .stream()
                 .findFirst();
+    }
+
+    @Override
+    public java.util.Optional<java.time.Instant> lastAuthoredAt(long tenantId, PublicId authorId) {
+        java.util.Objects.requireNonNull(authorId, "authorId");
+        var row = dsl.select(CREATED_AT)
+                .from(COMMENTS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(AUTHOR_ID.eq(UuidBytes.toBytes(authorId.uuid())))
+                .orderBy(CREATED_AT.desc())
+                .limit(1)
+                .fetchOne();
+        return row == null || row.get(CREATED_AT) == null
+                ? java.util.Optional.empty()
+                : java.util.Optional.of(instant(row.get(CREATED_AT)));
+    }
+
+    @Override
+    public long countAuthoredSince(long tenantId, PublicId authorId, java.time.Instant since) {
+        java.util.Objects.requireNonNull(authorId, "authorId");
+        Long total = dsl.selectCount()
+                .from(COMMENTS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(AUTHOR_ID.eq(UuidBytes.toBytes(authorId.uuid())))
+                .and(CREATED_AT.ge(utc(since)))
+                .fetchOne(r -> r.get(0, Long.class));
+        return total == null ? 0L : total;
     }
 
     @Override

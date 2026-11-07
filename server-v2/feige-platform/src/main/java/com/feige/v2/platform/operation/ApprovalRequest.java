@@ -71,7 +71,15 @@ public record ApprovalRequest(PublicId id, long tenantId, String action, String 
 
     /** 金额分级：无金额或低于门槛 → 1 票；达到门槛 → 2 票。 */
     public static int requiredApprovals(Long amountMinor) {
-        return amountMinor != null && amountMinor >= DUAL_APPROVAL_THRESHOLD_MINOR ? 2 : 1;
+        return requiredApprovals(amountMinor, DUAL_APPROVAL_THRESHOLD_MINOR);
+    }
+
+    /**
+     * 门槛可配分级（money.dualApprovalThresholdMinor 热读）：thresholdMinor 为创建时生效的门槛（分），
+     * 0=任何带金额的单都需双人复核；分级创建时定格，调门槛不回改在途单。
+     */
+    public static int requiredApprovals(Long amountMinor, long thresholdMinor) {
+        return amountMinor != null && amountMinor >= thresholdMinor ? 2 : 1;
     }
 
     /**
@@ -81,6 +89,18 @@ public record ApprovalRequest(PublicId id, long tenantId, String action, String 
     public static ApprovalRequest request(PublicId id, long tenantId, String action, String targetType,
                                           PublicId targetId, Long amountMinor, String currency, String reason,
                                           PublicId requestedBy, String requestedRole, Instant now) {
+        return request(id, tenantId, action, targetType, targetId, amountMinor, currency, reason,
+                requestedBy, requestedRole, now, DUAL_APPROVAL_THRESHOLD_MINOR);
+    }
+
+    /**
+     * 同上（门槛可配版本）：thresholdMinor 为本次创建时生效的双人复核金额门槛（分），
+     * 由调用方热读 forum_setting 下发；分级在创建时定格进审批单。
+     */
+    public static ApprovalRequest request(PublicId id, long tenantId, String action, String targetType,
+                                          PublicId targetId, Long amountMinor, String currency, String reason,
+                                          PublicId requestedBy, String requestedRole, Instant now,
+                                          long thresholdMinor) {
         Objects.requireNonNull(now, "now");
         requireText(action, MAX_ACTION_LENGTH, "审批动作码");
         requireText(targetType, MAX_TARGET_TYPE_LENGTH, "审批目标类型");
@@ -101,7 +121,8 @@ public record ApprovalRequest(PublicId id, long tenantId, String action, String 
             normalizedAmount = amountMinor;
         }
         return new ApprovalRequest(id, tenantId, action.trim(), targetType.trim(), targetId,
-                normalizedAmount, normalizedCurrency, normalizedReason, requiredApprovals(normalizedAmount), 0,
+                normalizedAmount, normalizedCurrency, normalizedReason,
+                requiredApprovals(normalizedAmount, thresholdMinor), 0,
                 State.PENDING, requestedBy, requestedRole, now, now.plus(TTL), null, null, 0L);
     }
 

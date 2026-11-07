@@ -72,6 +72,12 @@ public interface CommentRepository {
      */
     CursorPage<Comment> adminPageOfContent(long tenantId, PublicId contentId, String cursor, int limit);
 
+    /**
+     * 治理视角（管理端，2026-11-08 时间线扩类）按作者取评论：与 adminPageOfContent 同一口径——
+     * 不过滤状态（含已删/被折叠行），租户谓词强制，游标按 id 倒序。
+     */
+    CursorPage<Comment> adminPageByAuthor(long tenantId, PublicId authorId, String cursor, int limit);
+
     // ------------------------------------------------------------------ 评论匿名 persona（V138，2026-11-01）
 
     /**

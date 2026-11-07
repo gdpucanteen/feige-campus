@@ -15,12 +15,14 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.social.application.SocialCommandContext;
 
 /**
- * 用户拉黑用例（DM 作用域 v1，V55）。
+ * 用户拉黑用例（V55 私信面 + 论坛审查 P2-10 扩展的评论面）。
  *
  * <p>双向静默：任一方向的拉黑都让双方禁发 DM（守卫见
- * {@code DirectMessageApplicationService} 发送链开头，任何写之前拒绝）。
+ * {@code DirectMessageApplicationService} 发送链开头，任何写之前拒绝）；评论面同样双向
+ * 静默——被拉黑方不得在对方内容下评论、不得回复对方的评论（守卫见
+ * {@code CommentApplicationService} 写链，内容作者面 + 父评论作者面双重判定）。
  * 拉黑幂等（唯一键 + 重复拉黑返回既有关系），解除幂等（关系不存在也是成功语义）。
- * 内容 feed 的互相不可见不在本批建模，契约与前端都不得宣称"看不到对方帖子"。
+ * 内容 feed 的互相不可见仍不在建模范围，契约与前端都不得宣称"看不到对方帖子"。
  */
 public final class UserBlockApplicationService {
 

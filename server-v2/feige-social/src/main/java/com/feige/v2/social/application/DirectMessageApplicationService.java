@@ -745,7 +745,8 @@ public final class DirectMessageApplicationService {
      *       文本复制到另一个会话，不是分享外部内容）；</li>
      *   <li>目标会话必须是当前用户参与的会话（参与者闸）；转发不打开新会话——目标会话应当已存在；</li>
      *   <li>原消息已撤回时拒绝转发（撤回事实不应被复制扩散）；</li>
-     *   <li>转发走既有 {@link #send} 链路（禁言/拉黑/敏感词/请求态 3 条闸全部复用），不另写投递路径。</li>
+     *   <li>转发走既有 {@link #send} 链路（dmEnabled 总开关、收件人准入策略、禁言/拉黑/敏感词/
+     *       请求态 3 条闸全部复用，论坛审查 P1-7），不另写投递路径。</li>
      * </ul>
      *
      * @return 每个目标会话创建的新消息视图（按入参顺序）
@@ -758,6 +759,9 @@ public final class DirectMessageApplicationService {
         if (targetConversationIds.size() > 20) {
             throw ErrorCode.VALIDATION_FAILED.of("单次转发最多 20 个会话");
         }
+        // P1-7：转发与 send（V130 入口）/open 同闸——dmEnabled=0 时转发同样拒绝，
+        // 不得成为私信总开关的旁路。收件人准入策略在 forwardInTx 内按对端各判一次。
+        requireDmEnabled();
         DirectMessage source = load(sourceMessageId);
         Conversation sourceConversation = loadConversation(source.conversationId());
         sourceConversation.requireParticipant(ctx.actorId());
@@ -790,6 +794,9 @@ public final class DirectMessageApplicationService {
                                     PublicId sourceMessageId) {
         // 转发 = 在目标会话给对端发一条消息；复用 open/send 链路的全部闸门
         PublicId recipient = target.otherParticipant(ctx.actorId());
+        // P1-7：收件人私信准入策略与 openInTx 同口径——目标对端收紧策略时，转发进既有会话
+        // 同样拒绝；"不接受任何私信"不再存在转发旁路（策略变化对老会话即时生效的承诺一致）。
+        privacySettings.requireDirectMessageAllowed(ctx.viewerAccess(), ctx.tenantId(), recipient);
         SendReceipt receipt = unitOfWork.inTransaction(() -> forwardSendInTx(ctx, target, recipient, body,
                 sourceMessageId));
         DirectMessage stored = load(receipt.messageId());

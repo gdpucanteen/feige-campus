@@ -121,6 +121,39 @@ class MachineReviewPipelineTest {
     }
 
     @Test
+    @DisplayName("P2-9：草稿提交审核补机审——PASS 自动发布、RISKY 留队列带机器标签")
+    void submitForReviewScansAndAppliesMachineOutcome() {
+        // PASS 场景：草稿保存不扫描（既有口径），提交审核时补扫描并按结论裁决
+        ProgrammableScanPort scan = new ProgrammableScanPort();
+        scan.willReturn(ContentSecurityScanPort.ScanResult.pass("label=20001"));
+        ContentFixtures.World world = worldWithScan(scan);
+        PublicId draftId = world.service.publish(writer("p29-draft").context(),
+                new ContentCommands.Publish(ContentType.DRAFT, PublicId.parse(ContentFixtures.BOARD_ID), null,
+                        List.of(), BODY, List.of(), Visibility.PUBLIC, false, null, null)).contentId();
+        assertThat(scan.scannedTexts).as("草稿保存不扫描（既有口径不变）").isEmpty();
+
+        ContentOperationResult result = world.service.submitForReview(writer("p29-submit").context(), draftId);
+        assertThat(result.status()).as("机审 PASS 自动发布（与发布同口径）").isEqualTo(ContentStatus.PUBLISHED);
+        assertThat(scan.scannedTexts).as("提交审核补扫描：最常用入口不再整体绕过自动化过滤层").hasSize(1);
+        ContentRecord record = world.contents.findRecordById(draftId).orElseThrow();
+        assertThat(record.machineDecision()).isEqualTo(MachineDecision.PASS);
+
+        // RISKY 场景：留人工队列 + 机器标签随行
+        ProgrammableScanPort risky = new ProgrammableScanPort();
+        risky.willReturn(ContentSecurityScanPort.ScanResult.risky("label=20002"));
+        ContentFixtures.World world2 = worldWithScan(risky);
+        PublicId draft2 = world2.service.publish(writer("p29-draft2").context(),
+                new ContentCommands.Publish(ContentType.DRAFT, PublicId.parse(ContentFixtures.BOARD_ID), null,
+                        List.of(), BODY, List.of(), Visibility.PUBLIC, false, null, null)).contentId();
+        ContentOperationResult r2 = world2.service.submitForReview(writer("p29-submit2").context(), draft2);
+        assertThat(r2.status()).isEqualTo(ContentStatus.UNDER_REVIEW);
+        // DRAFT 类型的 requiresReview() 恒 false（resultOf 语义），队列归属以 status 为准
+        assertThat(world2.contents.findRecordById(draft2).orElseThrow().machineDecision())
+                .isEqualTo(MachineDecision.RISKY);
+        assertThat(world2.contents.findRecordById(draft2).orElseThrow().review()).as("RISKY 无过审结论").isNull();
+    }
+
+    @Test
     @DisplayName("机审 RISKY：留在 UNDER_REVIEW 人工队列，机器不替人做决定")
     void machineRiskyHoldsForHumanReview() {
         ProgrammableScanPort scan = new ProgrammableScanPort();

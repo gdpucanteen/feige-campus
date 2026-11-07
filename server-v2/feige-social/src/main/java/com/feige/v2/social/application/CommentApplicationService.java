@@ -550,6 +550,17 @@ public final class CommentApplicationService {
         return new CursorPage<>(views, page.nextCursor(), page.hasMore());
     }
 
+    /**
+     * 管理端按作者取评论（2026-11-08 时间线扩类）：与 adminThread 同一口径——不过滤状态、
+     * 正文给原文（persistedBodyForStorage）、作者给真实 ID。租户谓词由仓储实现强制。
+     */
+    public CursorPage<AdminCommentView> adminCommentsByAuthor(long tenantId, PublicId authorId, String cursor, int limit) {
+        CursorPage<Comment> page = comments.adminPageByAuthor(tenantId, authorId, cursor,
+                settings.get().clamp(limit, settings.get().commentPageSize()));
+        List<AdminCommentView> views = page.items().stream().map(AdminCommentView::of).toList();
+        return new CursorPage<>(views, page.nextCursor(), page.hasMore());
+    }
+
     /** 管理端评论行（契约 {@code AdminCommentView}）：status 是原文状态词，前端负责翻中文。 */
     public record AdminCommentView(PublicId commentId, PublicId contentId, PublicId parentId, PublicId rootId,
                                    String body, PublicId authorId, boolean anonymous, String status,

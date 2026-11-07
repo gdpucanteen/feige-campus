@@ -22,6 +22,7 @@ import com.feige.v2.identity.application.InviteApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
 import com.feige.v2.identity.domain.TokenClaims;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.web.config.V2GatewayProperties;
 import com.feige.v2.web.config.V2ValueJsonModule;
@@ -71,10 +72,11 @@ class V2InviteControllerTest {
     }
 
     @Test
-    @DisplayName("未登录 401：四条邀请路由都不收匿名请求")
+    @DisplayName("未登录 401：五条邀请路由都不收匿名请求")
     void requiresAuthentication() throws Exception {
         mvc.perform(get("/api/v2/invites/me")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v2/invites/me/invitees")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v2/invites/leaderboard")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/v2/invites/me/code")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/v2/invites/redeem").contentType("application/json").content("{\"code\":\"ABCD2345\"}"))
                 .andExpect(status().isUnauthorized());
@@ -217,5 +219,58 @@ class V2InviteControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray())
                 .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("GET /invites/leaderboard（V140）：窗口原样下传，榜单与我名次的契约形状照发")
+    void leaderboard() throws Exception {
+        when(invites.leaderboard(TENANT, ACCOUNT, "MONTH")).thenReturn(
+                new InviteApplicationService.InviteLeaderboardView("MONTH", List.of(
+                        new InviteApplicationService.LeaderboardRowView(1, "李**", 3L),
+                        new InviteApplicationService.LeaderboardRowView(1, "韩**", 3L),
+                        new InviteApplicationService.LeaderboardRowView(3, "", 2L)), 3, 2L));
+
+        mvc.perform(get("/api/v2/invites/leaderboard").header("Authorization", "Bearer student-token")
+                        .param("window", "MONTH"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.window").value("MONTH"))
+                .andExpect(jsonPath("$.rows.length()").value(3))
+                .andExpect(jsonPath("$.rows[0].rank").value(1))
+                .andExpect(jsonPath("$.rows[0].nicknameMasked").value("李**"))
+                .andExpect(jsonPath("$.rows[0].invitedCount").value(3))
+                // 并列第 1：两行同号，服务端算好了，前端不再排
+                .andExpect(jsonPath("$.rows[1].rank").value(1))
+                // 账号行缺失的邀请人：掩码是空串而不是被省略（前端自己决定空值怎么画）
+                .andExpect(jsonPath("$.rows[2].nicknameMasked").value(""))
+                .andExpect(jsonPath("$.myRank").value(3))
+                .andExpect(jsonPath("$.myInvitedCount").value(2));
+
+        verify(invites).leaderboard(TENANT, ACCOUNT, "MONTH");
+    }
+
+    @Test
+    @DisplayName("GET /invites/leaderboard（V140）：不带 window 走契约缺省 WEEK；myRank=0 发 0 不发 null")
+    void leaderboardDefaultsToWeekAndKeepsZeroRank() throws Exception {
+        when(invites.leaderboard(TENANT, ACCOUNT, "WEEK")).thenReturn(
+                new InviteApplicationService.InviteLeaderboardView("WEEK", List.of(), 0, 0L));
+
+        mvc.perform(get("/api/v2/invites/leaderboard").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.window").value("WEEK"))
+                .andExpect(jsonPath("$.rows.length()").value(0))
+                .andExpect(jsonPath("$.myRank").value(0))
+                .andExpect(jsonPath("$.myInvitedCount").value(0));
+    }
+
+    @Test
+    @DisplayName("GET /invites/leaderboard（V140）：词表外的窗口由服务层拒成 400，控制器不吞也不改写")
+    void leaderboardRejectsUnknownWindow() throws Exception {
+        when(invites.leaderboard(TENANT, ACCOUNT, "DAY"))
+                .thenThrow(ErrorCode.VALIDATION_FAILED.of("排行榜窗口只能是 WEEK、MONTH 或 ALL，收到的是 DAY"));
+
+        mvc.perform(get("/api/v2/invites/leaderboard").header("Authorization", "Bearer student-token")
+                        .param("window", "DAY"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 }

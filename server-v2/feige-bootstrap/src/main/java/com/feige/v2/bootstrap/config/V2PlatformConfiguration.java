@@ -728,9 +728,21 @@ public class V2PlatformConfiguration {
     com.feige.v2.platform.operation.ApprovalApplicationService approvalApplicationService(
             com.feige.v2.platform.port.ApprovalRepository approvals, AdminAuditService adminAudit,
             UnitOfWork unitOfWork, TimeProvider time,
-            com.feige.v2.bootstrap.event.ApprovalReviewNotifier approvalReviewNotifier) {
-        return new com.feige.v2.platform.operation.ApprovalApplicationService(approvals, adminAudit,
-                unitOfWork, time, approvalReviewNotifier);
+            com.feige.v2.bootstrap.event.ApprovalReviewNotifier approvalReviewNotifier,
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        com.feige.v2.platform.operation.ApprovalApplicationService service =
+                new com.feige.v2.platform.operation.ApprovalApplicationService(approvals, adminAudit,
+                        unitOfWork, time, approvalReviewNotifier);
+        // 双人复核金额门槛（money.dualApprovalThresholdMinor）：热读 forum_setting，0=任何金额都双人复核；
+        // 分级创建时定格，调门槛只对之后创建的单生效，不回改在途单。
+        service.setDualApprovalThresholdMinor(() -> {
+            Object value = forumSettings.current().values()
+                    .get(com.feige.v2.platform.operation.ForumSettingRegistry.MONEY_DUAL_APPROVAL_THRESHOLD_MINOR);
+            return value == null
+                    ? com.feige.v2.platform.operation.ApprovalRequest.DUAL_APPROVAL_THRESHOLD_MINOR
+                    : ((Number) value).longValue();
+        });
+        return service;
     }
 
     /**

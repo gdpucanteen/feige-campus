@@ -32,10 +32,11 @@ class V2ErrandQuoteControllerTest {
     }
 
     @Test
-    @DisplayName("GET /errand/quote → 200，公式结果 + 区间 + 公式版本 + 时效预估 + CNY")
+    @DisplayName("GET /errand/quote → 200，公式结果 + 区间 + 公式版本 + 时效预估 + CNY + 本校价值声明上限")
     void quoteOk() throws Exception {
         when(fulfillmentConfigs.quote(V2CommerceEndpointHarness.TENANT_A, 3600))
-                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.QuoteView(600, 200, 10_000_000L, 4, "V1", 35)));
+                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.QuoteView(600, 200, 10_000_000L, 4, "V1", 35,
+                        300_000L)));
         mvc.perform(get("/api/v2/errand/quote")
                         .header("Authorization", "Bearer student-token")
                         .param("distanceMeters", "3600"))
@@ -46,7 +47,8 @@ class V2ErrandQuoteControllerTest {
                 .andExpect(jsonPath("$.distanceKmBilled").value(4))
                 .andExpect(jsonPath("$.formulaVersion").value("V1"))
                 .andExpect(jsonPath("$.etaMinutes").value(35))
-                .andExpect(jsonPath("$.currency").value("CNY"));
+                .andExpect(jsonPath("$.currency").value("CNY"))
+                .andExpect(jsonPath("$.itemValueCeilingMinor").value(300000));
     }
 
     @Test

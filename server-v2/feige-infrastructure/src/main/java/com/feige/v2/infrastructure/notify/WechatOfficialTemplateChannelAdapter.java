@@ -137,7 +137,7 @@ public final class WechatOfficialTemplateChannelAdapter implements NotificationC
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("touser", openid);
         payload.put("template_id", templateId);
-        // 小程序跳转：delivery.route 即 pagepath（如 /pages/secondhand/order-detail/index?id=xxx）
+        // 小程序跳转：delivery.route 即 pagepath（如 /v2/pages-trade/errand-order/index?id=xxx，NT-06）
         if (delivery.route() != null && !delivery.route().isBlank() && miniprogramAppId != null) {
             Map<String, Object> miniprogram = new LinkedHashMap<>();
             miniprogram.put("appid", miniprogramAppId);
@@ -200,7 +200,9 @@ public final class WechatOfficialTemplateChannelAdapter implements NotificationC
                 ? "keyword1" : config.fieldMapping().titleField();
         String keyword2 = config.fieldMapping().bodyField() == null || config.fieldMapping().bodyField().isBlank()
                 ? "keyword2" : config.fieldMapping().bodyField();
-        data.put(keyword1, Map.of("value", delivery.title() == null ? "" : delivery.title()));
+        // P2：title 与 keyword2 同规则截断（keyword 字段超长同样会被微信拒收，别只防 body）。
+        String title = delivery.title() == null ? "" : delivery.title();
+        data.put(keyword1, Map.of("value", title.length() > 50 ? title.substring(0, 50) : title));
         data.put(keyword2, Map.of("value", body.length() > 50 ? body.substring(0, 50) : body));
         data.put("remark", Map.of("value", "点击查看详情"));
         return data;

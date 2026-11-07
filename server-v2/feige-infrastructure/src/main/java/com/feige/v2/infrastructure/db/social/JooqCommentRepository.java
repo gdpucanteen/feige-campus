@@ -50,7 +50,8 @@ import org.jooq.Table;
  *       与详情出口 {@code JooqCommentThreadQueryAdapter} 及用户直觉"删了就不算"统一（B2 口径）。</li>
  *   <li><b>updated_at 无列</b>：读取时以 {@code created_at} 还原 updatedAt（编辑时刻不留痕，
  *       已登记进端口/表不匹配清单）。</li>
- *   <li><b>reply_to_account_id / mention_ciphertext 无聚合字段</b>：写入 NULL，读取忽略——
+ *   <li><b>mention_ciphertext 无聚合字段</b>：写入 NULL，读取忽略；reply_to_account_id 自
+ *       P0-3（2026-11-06）起承载被@回复作者（回复一条回复时），直接回复楼层写 NULL——
  *       聚合未建模的字段不能编造。</li>
  * </ul>
  *
@@ -121,6 +122,8 @@ public final class JooqCommentRepository implements CommentRepository {
     static final String STATE_DELETED = "DELETED";
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, CONTENT_ID, PARENT_ID, ROOT_ID, AUTHOR_ID,
+            // P0-3：被@回复作者列进投影（读侧按列名还原，对派生表投影也稳健）。
+            field(name("reply_to_account_id"), byte[].class),
             BODY_CIPHERTEXT, ANONYMOUS, PSEUDONYM_ID, ANON_ALIAS, ANON_AVATAR_KEY, AUTHOR_VERIFICATION, STATE,
             CREATED_AT, DELETED_AT, VERSION, REPLY_COUNT};
 
@@ -145,6 +148,9 @@ public final class JooqCommentRepository implements CommentRepository {
                     .set(PARENT_ID, bytes(comment.parentId()))
                     .set(ROOT_ID, bytes(comment.rootId()))
                     .set(AUTHOR_ID, bytes(comment.authorId()))
+                    // P0-3：被@回复作者（回复一条回复时）；直接回复顶层楼层写 NULL。
+                    .set(field(name("reply_to_account_id"), byte[].class),
+                            comment.replyToAccountId() == null ? null : bytes(comment.replyToAccountId()))
                     .set(BODY_CIPHERTEXT, sealBody(comment))
                     .set(ANONYMOUS, comment.anonymous())
                     .set(PSEUDONYM_ID, bytes(comment.pseudonymId()))
@@ -347,6 +353,13 @@ public final class JooqCommentRepository implements CommentRepository {
     }
 
     @Override
+    public CursorPage<Comment> adminPageByAuthor(long tenantId, PublicId authorId, String cursor, int limit) {
+        // 治理视角不过滤状态（端口契约）；租户+作者双谓词，游标按 id 倒序。
+        Condition condition = TENANT_ID.eq(tenantId).and(AUTHOR_ID.eq(bytes(authorId)));
+        return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
+    }
+
+    @Override
     public java.util.Optional<com.feige.v2.kernel.anon.AnonymousPersona> findAuthorPersonaInThread(
             PublicId contentId, PublicId authorId) {
         Objects.requireNonNull(contentId, "contentId");
@@ -484,6 +497,7 @@ public final class JooqCommentRepository implements CommentRepository {
                 requireColumn(verificationOf(row.get(AUTHOR_VERIFICATION)), "author_verification", "评论", commentId),
                 id(row.get(PARENT_ID)),
                 requireColumn(id(row.get(ROOT_ID)), "root_id", "评论", commentId),
+                id(bytesOrNull(row, "reply_to_account_id")),
                 openBody(commentId, requireColumn(row.get(BODY_CIPHERTEXT), "body_ciphertext", "评论", commentId)),
                 requireColumn(statusOf(row.get(STATE)), "state", "评论", commentId),
                 requireInstant(row.get(CREATED_AT), "created_at", "评论", commentId),
@@ -493,6 +507,12 @@ public final class JooqCommentRepository implements CommentRepository {
                 row.get(REPLY_COUNT) == null ? 0 : row.get(REPLY_COUNT),
                 requireColumn(row.get(VERSION), "version", "评论", commentId),
                 mediaIds);
+    }
+
+    /** 按列名从行取二进制值（P0-3）：对基表与派生表投影都稳健，不依赖 Field 实例同一性。 */
+    private static byte[] bytesOrNull(org.jooq.Record row, String columnName) {
+        Object value = row.get(columnName);
+        return value instanceof byte[] bytes ? bytes : null;
     }
 
     /** persona 两列是否完整可用：昵称非空且头像 key 在目录内（残缺按未分配处理，走 legacy 派生）。 */

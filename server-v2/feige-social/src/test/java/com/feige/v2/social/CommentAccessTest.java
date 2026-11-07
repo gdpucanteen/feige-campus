@@ -519,6 +519,26 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("P1-3 回归：已删楼层 thread 只出占位——回复数归零、回复者预览剥离（三出口同口径）")
+    void deletedFloorStripsReplyPreviewAndCount() {
+        PublicId root = world.commentService.post(world.verifiedCommenter("p13-root01"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        world.commentService.reply(world.verifiedCommenter("p13-reply1"), contentId, root,
+                SocialFixtures.SECRET_REPLY, false);
+        // 作者自删整楼
+        world.commentService.delete(world.verifiedCommenter("p13-del001"), root);
+
+        var page = world.commentService.thread(world.verifiedViewer(), contentId, null, 20);
+        assertThat(page.items()).singleElement().satisfies(view -> {
+            assertThat(view.body()).as("占位楼照旧在 thread 列表").isEqualTo(Comment.DELETED_PLACEHOLDER);
+            assertThat(view.replyCount()).as("回复数归零：与 replies 空页一致，不再构成旁路").isZero();
+            assertThat(view.replyAuthors()).as("回复者预览剥离：不再泄漏'曾经有回复、回复者是谁'").isNull();
+        });
+        // replies 端点对 DELETED root 恒空页（既有刻意口径，保持不变）
+        assertThat(world.commentService.replies(world.verifiedViewer(), root, null, 20).items()).isEmpty();
+    }
+
+    @Test
     @DisplayName("作者删除评论是软删事实，读者看到状态占位而不是原文")
     void authorDeleteKeepsFact() {
         PublicId topLevel = world.commentService.post(world.verifiedCommenter("delkey0001"), contentId,

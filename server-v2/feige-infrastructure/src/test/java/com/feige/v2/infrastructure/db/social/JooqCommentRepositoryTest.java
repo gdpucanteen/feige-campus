@@ -77,6 +77,23 @@ class JooqCommentRepositoryTest {
                 new Object[] {policyVersion, 7301L});
     }
     @Test
+    @DisplayName("adminPageByAuthor：本校+作者谓词、不过滤状态、ID 倒序、游标排它（时间线扩类）")
+    void adminPageByAuthorScopesToTenantAndAuthor() {
+        PublicId author = PublicId.random();
+        db.enqueueEmptySelect();
+        assertThat(repository.adminPageByAuthor(7301L, author, null, 5).items()).isEmpty();
+        String sql = db.last().normalised();
+        assertThat(sql).contains("`tenant_id` = ?").contains("`author_id` = ?")
+                .contains("`id` desc").contains("limit ?");
+        assertThat(db.lastBindings()).contains(7301L, UuidBytes.toBytes(author.uuid()));
+
+        PublicId cursor = PublicId.random();
+        db.enqueueEmptySelect();
+        repository.adminPageByAuthor(7301L, author, cursor.value(), 5);
+        assertThat(db.last().normalised()).contains("`id` < ?");
+    }
+
+    @Test
     @DisplayName("插入：先读内容行继承快照（policy_version/校验学校），再全列绑定写评论且正文为密文")
     void insertInheritsSnapshotFromContent() {
         Comment comment = comment();

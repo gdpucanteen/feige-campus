@@ -654,7 +654,7 @@ public final class ContentApplicationService {
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
                     cmd.type(), cmd.boardId(), cmd.title(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
                     cmd.body(), null, null, cmd.lostAndFound(), cmd.scheduledAt(), cmd.pollOptions(), threadRoot),
-                    visibility, time);
+                    visibility, time, settings.get().reviewSla());
             applyMachineOutcome(content, scan);
             contents.insert(content.toRecord());
             savePartyFactsInTx(content, cmd.partyFacts());
@@ -871,7 +871,7 @@ public final class ContentApplicationService {
         requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.EDIT), "只有作者可提交审核");
         ContentStatus before = content.status();
         long expectedLock = content.lockVersion();
-        content.submitForReview(time);
+        content.submitForReview(time, settings.get().reviewSla());
         // P2-9：机审裁决随迁移落库（PASS 自动发布、RISKY/ERROR 留队列带机器标签），
         // UNDER_REVIEW 守卫在 applyMachineOutcome 内，与发布路径完全同口径。
         applyMachineOutcome(content, scan);
@@ -968,7 +968,8 @@ public final class ContentApplicationService {
             }
             ContentStatus before = content.status();
             long expectedLock = content.lockVersion();
-            content.editContent(cmd.body(), cmd.media(), cmd.topicIds(), cmd.title(), time);
+            content.editContent(cmd.body(), cmd.media(), cmd.topicIds(), cmd.title(), time,
+                    settings.get().reviewSla());
             // 打回审核才补记机审；草稿态编辑不进机审（applyMachineOutcome 内有 UNDER_REVIEW 守卫）。
             applyMachineOutcome(content, scan);
             contents.update(content, expectedLock);
@@ -1131,7 +1132,7 @@ public final class ContentApplicationService {
             case COLLAPSE -> content.collapse(time);
             case EXPAND -> content.expand(time);
             case HIDE -> content.hide(time);
-            case UNHIDE -> content.unhide(time);
+            case UNHIDE -> content.unhide(time, settings.get().reviewSla());
             case ARCHIVE -> content.archive(time);
             case FEATURED -> content.feature(time);
             case UNFEATURED -> content.unfeature(time);

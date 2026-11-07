@@ -171,6 +171,9 @@ class ContentTopicReferencesTest {
 
         world.service.edit(writer.context(), contentId,
                 new ContentCommands.Edit(null, null, List.of(TOPIC_A), null), null);
+        // V-19 编辑即回审核队列；P2-14 后未过审内容对陌生读者不下发元数据——
+        // 批准后再读，保持用例原意（编辑替换话题、详情回带新话题）
+        world.approve(contentId);
 
         assertThat(world.outlets.detail(reader, contentId).topics())
                 .extracting(TopicRef::name)

@@ -48,6 +48,28 @@ class ApprovalRequestTest {
     }
 
     @Test
+    @DisplayName("门槛可配分级（money.dualApprovalThresholdMinor）：创建时定格，0=任何金额都双人")
+    void configurableThresholdTiersAtCreation() {
+        ApprovalRequest atThreshold = ApprovalRequest.request(PublicId.random(), TENANT, "FORCE_REFUND",
+                "secondhand_order", TARGET, 50_000L, "CNY", "买家投诉商品与描述不符", REQUESTER, "SCHOOL_ADMIN",
+                T0, 50_000L);
+        assertThat(atThreshold.requiredApprovals()).isEqualTo(2);
+
+        ApprovalRequest belowThreshold = ApprovalRequest.request(PublicId.random(), TENANT, "FORCE_REFUND",
+                "secondhand_order", TARGET, 49_999L, "CNY", "买家投诉商品与描述不符", REQUESTER, "SCHOOL_ADMIN",
+                T0, 50_000L);
+        assertThat(belowThreshold.requiredApprovals()).isEqualTo(1);
+
+        ApprovalRequest zeroThreshold = ApprovalRequest.request(PublicId.random(), TENANT, "FORCE_REFUND",
+                "secondhand_order", TARGET, 1L, "CNY", "买家投诉商品与描述不符", REQUESTER, "SCHOOL_ADMIN",
+                T0, 0L);
+        assertThat(zeroThreshold.requiredApprovals()).isEqualTo(2);
+
+        assertThat(ApprovalRequest.requiredApprovals(99_999L)).isEqualTo(1);
+        assertThat(ApprovalRequest.requiredApprovals(100_000L)).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("申请人不得复核自己的单；单人复核一票即通过，重复复核被状态机拒绝")
     void requesterCannotApproveOwnRequest() {
         ApprovalRequest pending = request(50_000L);

@@ -41,4 +41,14 @@ public interface SecondhandListingCommentRepository {
      * 幂等由应用层收口成 204。
      */
     boolean softDelete(PublicId commentId, long tenantId, Instant at);
+
+    /**
+     * 该作者在本租户最近一条留言（任意状态）的时刻（P0-5 频控，2026-11-06）。
+     * 不过滤状态："发一条删一条洗频控"从这里堵住（与论坛评论冷却同口径）。
+     */
+    Optional<Instant> lastAuthoredAt(long tenantId, PublicId authorId);
+
+    /** 该作者在本租户自然时间窗内的留言条数（任意状态，P0-5 每日上限判据）。 */
+    long countAuthoredSince(long tenantId, PublicId authorId, Instant since);
+
 }

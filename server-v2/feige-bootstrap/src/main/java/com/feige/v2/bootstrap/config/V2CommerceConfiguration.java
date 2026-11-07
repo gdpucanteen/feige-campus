@@ -104,21 +104,29 @@ public class V2CommerceConfiguration {
         return new JooqSecondhandListingRepository(dsl, cipher);
     }
 
+    /** UV/新用户维度（V149，2026-11-06）：secondhand_listing_view_user 的 jOOQ 适配器。 */
+    @Bean
+    com.feige.v2.commerce.port.ListingViewPort listingViewPort(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqListingViewAdapter(dsl);
+    }
+
     /** 二手议价仓储（V131）：有效报价唯一性靠生成列 uk_offer_active。 */
     @Bean
     com.feige.v2.commerce.port.SecondhandOfferRepository commerceSecondhandOfferRepository(DSLContext dsl) {
         return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandOfferRepository(dsl);
     }
 
-    /** 二手议价用例（V131）：还价/接受/拒绝/撤销/查询。 */
+    /** 二手议价用例（V131）：还价/接受/拒绝/撤销/查询。P0-2：接入认证闸与幂等键消费。 */
     @Bean
     com.feige.v2.commerce.application.SecondhandOfferApplicationService secondhandOfferApplicationService(
             com.feige.v2.commerce.port.SecondhandOfferRepository offers,
             SecondhandListingRepository listings,
             SecondhandListingApplicationService listingService,
+            StudentVerificationSnapshotPort verifications,
+            com.feige.v2.commerce.port.IdempotentCommandRepository idempotency,
             com.feige.v2.kernel.tx.UnitOfWork unitOfWork, TimeProvider time) {
         return new com.feige.v2.commerce.application.SecondhandOfferApplicationService(offers, listings,
-                listingService, unitOfWork, time);
+                listingService, verifications, idempotency, unitOfWork, time);
     }
 
     @Bean
@@ -289,13 +297,17 @@ public class V2CommerceConfiguration {
      *
      * <p>P3-29：校园区域仓储在这里注入——{@code allowed_zone} 判定要按订单校园取区域行。
      * 未注入（测试直构 4 参构造器）= 不判区域，与校园闸同一约定。
+     *
+     * <p>V147：距离上限与当日配额优先取本校发布配置；两个部署变量退化为"本校尚无发布配置"时的缺省。
      */
     @Bean
     RiderEligibilityPort commerceRiderEligibility(DSLContext dsl, TimeProvider time,
                                                   com.feige.v2.commerce.port.ErrandCampusZoneRepository campusZones,
+                                                  com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository fulfillmentConfigs,
                                                   @Value("${feige.v2.commerce.rider.max-distance-meters:5000}") int maxDistanceMeters,
                                                   @Value("${feige.v2.commerce.rider.daily-accepted-quota:20}") int dailyAcceptedQuota) {
-        return new JooqRiderEligibility(dsl, time, maxDistanceMeters, dailyAcceptedQuota, campusZones);
+        return new JooqRiderEligibility(dsl, time, maxDistanceMeters, dailyAcceptedQuota, campusZones,
+                fulfillmentConfigs);
     }
 
     @Bean
@@ -421,9 +433,32 @@ public class V2CommerceConfiguration {
             SecondhandListingApplicationService listings,
             com.feige.v2.commerce.port.SecondhandListingCommentRepository comments,
             StudentVerificationSnapshotPort verifications, IdempotentCommandRepository idempotency,
-            TimeProvider time, UnitOfWork unitOfWork) {
-        return new com.feige.v2.commerce.application.SecondhandListingCommentApplicationService(listings,
-                comments, verifications, idempotency, time, unitOfWork);
+            TimeProvider time, UnitOfWork unitOfWork,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.AuthorQueryPort> contentAuthors,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.social.port.SensitiveWordScanPort> sensitiveWords,
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        // P0-5 三闸（2026-11-06）：作者状态与敏感词端口桥接（缺席=切片跳过，生产装配必接）——
+        // 复用 content 端口的同一适配器实例（JooqAuthorQueryAdapter），实例转发不是复制查询。
+        com.feige.v2.content.port.AuthorQueryPort contentAuthor = contentAuthors.getIfAvailable();
+        com.feige.v2.commerce.port.AuthorStandingPort authors = contentAuthor == null ? null
+                : contentAuthor::findAuthor;
+        com.feige.v2.social.port.SensitiveWordScanPort socialPort = sensitiveWords.getIfAvailable();
+        com.feige.v2.commerce.port.SensitiveWordScanPort commercePort = socialPort == null ? null
+                : (tenantId, text) -> socialPort.firstHit(tenantId, text);
+        var svc = new com.feige.v2.commerce.application.SecondhandListingCommentApplicationService(listings,
+                comments, verifications, idempotency, time, unitOfWork, authors, commercePort);
+        // 二手留言冷却/日上限热读（commerce.secondhandComment*）：0=不限制，缺省 30s/50 条。
+        svc.setCommentCooldownSeconds(() -> {
+            Object v = forumSettings.current().values()
+                    .get(com.feige.v2.platform.operation.ForumSettingRegistry.COMMERCE_SECONDHAND_COMMENT_COOLDOWN_SECONDS);
+            return v == null ? 30 : ((Number) v).intValue();
+        });
+        svc.setCommentDailyLimit(() -> {
+            Object v = forumSettings.current().values()
+                    .get(com.feige.v2.platform.operation.ForumSettingRegistry.COMMERCE_SECONDHAND_COMMENT_DAILY_LIMIT);
+            return v == null ? 50 : ((Number) v).intValue();
+        });
+        return svc;
     }
 
     /** 卖家概览用例：租户闸（404/403）在应用服务裁决，交付层不复制。 */
@@ -520,9 +555,10 @@ public class V2CommerceConfiguration {
             SecondhandListingRepository listings,
             com.feige.v2.commerce.port.SecondhandListingReviewRepository reviews,
             com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository feeSnapshots,
+            com.feige.v2.commerce.application.SecondhandPolicyApplicationService policy,
             TimeProvider time, UnitOfWork unitOfWork) {
         return new com.feige.v2.commerce.application.SecondhandListingReviewApplicationService(listings, reviews,
-                feeSnapshots, time, unitOfWork);
+                feeSnapshots, policy, time, unitOfWork);
     }
 
     /** 会话 ↔ 商品绑定：二手咨询会话在 conversation.listing_id 登记商品归属。 */
@@ -605,6 +641,7 @@ public class V2CommerceConfiguration {
                                                             org.springframework.beans.factory.ObjectProvider<com.feige.v2.kernel.observability.V2Metrics> metrics,
                                                             ErrandCampusZoneService campusZones,
                                                             com.feige.v2.commerce.application.ErrandSlaTaskService errandSlaTasks,
+                                                            com.feige.v2.commerce.application.ErrandFulfillmentConfigService errandFulfillmentConfigs,
                                                             @Value("${feige.v2.errand.rider-terms-version:"
                                                                     + CommerceConfiguration.DEFAULT_RIDER_TERMS_VERSION
                                                                     + "}") String riderTermsVersion) {
@@ -618,6 +655,9 @@ public class V2CommerceConfiguration {
         // SLA 救援任务服务（P1-15）后置注入：DELIVERY_TIMEOUT 靠它把"货在骑手手上、钱在担保户"的
         // 卡死单升成 CRITICAL 救援任务；不注入则该分支抛错（配置缺失必须吵，不能静默）。
         services.errands().setSlaTaskService(errandSlaTasks);
+        // 运营参数（V147）后置注入：收货码锁定时长/重生成冷却、定位失联/跳点阈值按本校发布配置即时生效。
+        services.receiptCodes().setOperations(errandFulfillmentConfigs::operationsOf);
+        services.location().setOperations(errandFulfillmentConfigs::operationsOf);
         return services;
     }
 

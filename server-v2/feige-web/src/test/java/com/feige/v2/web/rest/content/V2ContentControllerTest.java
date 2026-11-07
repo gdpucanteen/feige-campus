@@ -116,6 +116,8 @@ class V2ContentControllerTest {
                 .andExpect(jsonPath("$.items[0].createdAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.items[0].body").doesNotExist())
                 .andExpect(jsonPath("$.items[0].tenantId").doesNotExist())
+                // V-14：列表出口刻意不带 stats（成本判据登记在控制器类注释）——缺席，不是假 0
+                .andExpect(jsonPath("$.items[0].stats").doesNotExist())
                 .andExpect(jsonPath("$.nextCursor").value("CURSOR_2"))
                 .andExpect(jsonPath("$.hasMore").value(true))
                 .andExpect(jsonPath("$.tenantId").doesNotExist());
@@ -289,6 +291,23 @@ class V2ContentControllerTest {
                 .andExpect(jsonPath("$.version").value(1))
                 .andExpect(jsonPath("$.author.verification").value("VERIFIED"))
                 .andExpect(jsonPath("$.stats").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /contents/{id}：领域带回五格统计时 stats 五格齐全（V-14：详情出口真实计数）")
+    void detailCarriesRealStatsWhenOutletProvidesThem() throws Exception {
+        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
+                List.of(), ContentStatus.PUBLISHED, BODY_TEXT,
+                new com.feige.v2.content.port.ContentStatsQuery.Stats(128L, 12L, 34L, 2L, 5L)));
+
+        mvc.perform(get("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats.viewCount").value(128))
+                .andExpect(jsonPath("$.stats.commentCount").value(12))
+                .andExpect(jsonPath("$.stats.reactionCount").value(34))
+                .andExpect(jsonPath("$.stats.repostCount").value(2))
+                .andExpect(jsonPath("$.stats.favoriteCount").value(5));
     }
 
     @Test

@@ -4,7 +4,9 @@ import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandListingComment;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
+import com.feige.v2.commerce.port.AuthorStandingPort;
 import com.feige.v2.commerce.port.SecondhandListingCommentRepository;
+import com.feige.v2.commerce.port.SensitiveWordScanPort;
 import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -43,18 +45,51 @@ public class SecondhandListingCommentApplicationService {
     private final com.feige.v2.kernel.time.TimeProvider time;
     private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
 
+    // P0-5 三闸（2026-11-06）：可空 = 切片装配缺席时跳过（生产装配必接）。
+    private final AuthorStandingPort authors;
+    private final SensitiveWordScanPort sensitiveWords;
+
+    /**
+     * 发言冷却与每日上限（forum_setting commerce.secondhandComment* 热读，2026-11-08 配置化）：
+     * 缺省保持 30s / 50 条常量档（既有单测行为不变）；0=不限制。
+     * 每日上限按 UTC 自然日窗口计数（含已删，"发一条删一条洗频控"从这里堵住）。
+     */
+    private java.util.function.IntSupplier commentCooldownSeconds = () -> 30;
+    private java.util.function.IntSupplier commentDailyLimit = () -> 50;
+
+    public void setCommentCooldownSeconds(java.util.function.IntSupplier v) {
+        this.commentCooldownSeconds = java.util.Objects.requireNonNull(v, "commentCooldownSeconds");
+    }
+
+    public void setCommentDailyLimit(java.util.function.IntSupplier v) {
+        this.commentDailyLimit = java.util.Objects.requireNonNull(v, "commentDailyLimit");
+    }
+
     public SecondhandListingCommentApplicationService(SecondhandListingApplicationService listings,
                                                       SecondhandListingCommentRepository comments,
                                                       StudentVerificationSnapshotPort verifications,
                                                       IdempotentCommandRepository idempotency,
                                                       com.feige.v2.kernel.time.TimeProvider time,
                                                       com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+        this(listings, comments, verifications, idempotency, time, unitOfWork, null, null);
+    }
+
+    public SecondhandListingCommentApplicationService(SecondhandListingApplicationService listings,
+                                                      SecondhandListingCommentRepository comments,
+                                                      StudentVerificationSnapshotPort verifications,
+                                                      IdempotentCommandRepository idempotency,
+                                                      com.feige.v2.kernel.time.TimeProvider time,
+                                                      com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
+                                                      AuthorStandingPort authors,
+                                                      SensitiveWordScanPort sensitiveWords) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.comments = Objects.requireNonNull(comments, "comments");
         this.verifications = Objects.requireNonNull(verifications, "verifications");
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.authors = authors;
+        this.sensitiveWords = sensitiveWords;
     }
 
     /** 发表留言用例的动作名：幂等键作用域 = 操作者 + 动作 + 键值（契约 {@code Idempotency-Key} 口径）。 */
@@ -84,6 +119,54 @@ public class SecondhandListingCommentApplicationService {
         return unitOfWork.inTransaction(() -> postInTx(actor, listingId, body, anonymous, scopedKey));
     }
 
+    /**
+     * 闸一：账号状态（P0-5）。停用/禁言账号不得在商品页继续刷公开留言——此前的防注水
+     * 缺口（审查 P0-5）：商品留言链全程没有账号状态检查。账号不存在按 404（与 detail 口径一致）。
+     */
+    private void requireAuthorStanding(ActiveTenant actor) {
+        if (authors == null) {
+            return;
+        }
+        com.feige.v2.contracts.identity.AuthorSnapshot author =
+                authors.find(actor.actorId())
+                        .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在: " + actor.actorId()));
+        if (!author.active()) {
+            throw new com.feige.v2.kernel.error.V2Exception(ErrorCode.ACCOUNT_DISABLED, "账号已停用，不能发表留言");
+        }
+        if (author.mutedNow(time.now())) {
+            throw new com.feige.v2.kernel.error.V2Exception(ErrorCode.ACCOUNT_MUTED, author.mutedMessage(time.now()));
+        }
+    }
+
+    /** 闸二：本地敏感词机审（P0-5）。命中即拒——商品留言没有人工审核队列，只能拒绝式实现。 */
+    private void requireCleanText(long tenantId, String body) {
+        if (sensitiveWords == null) {
+            return;
+        }
+        sensitiveWords.firstHit(tenantId, body).ifPresent(hit -> {
+            throw ErrorCode.VALIDATION_FAILED.of("留言包含违规内容，请修改后重试");
+        });
+    }
+
+    /** 闸三：发言节奏（P0-5）。冷却 + UTC 自然日窗口计数（含已删），刷屏从频率上堵住。 */
+    private void requireCadence(ActiveTenant actor) {
+        java.time.Instant now = time.now();
+        int cooldownSeconds = commentCooldownSeconds.getAsInt();
+        if (cooldownSeconds > 0) {
+            java.time.Duration cooldown = java.time.Duration.ofSeconds(cooldownSeconds);
+            comments.lastAuthoredAt(actor.tenantId(), actor.actorId()).ifPresent(last -> {
+                if (last.plus(cooldown).isAfter(now)) {
+                    throw ErrorCode.VALIDATION_FAILED.of("发言太频繁，请稍候再试");
+                }
+            });
+        }
+        int dailyLimit = commentDailyLimit.getAsInt();
+        if (dailyLimit > 0 && comments.countAuthoredSince(actor.tenantId(), actor.actorId(),
+                now.truncatedTo(java.time.temporal.ChronoUnit.DAYS)) >= dailyLimit) {
+            throw ErrorCode.VALIDATION_FAILED.of("今日留言已达上限（" + dailyLimit + " 条），请明天再来");
+        }
+    }
+
     /** 发言落库段（重放判定 + 键占有 + 留言行 + 结算）：整段在一个工作单元里。 */
     private SecondhandListingComment postInTx(ActiveTenant actor, PublicId listingId, String body,
                                               boolean anonymous, String scopedKey) {
@@ -101,6 +184,12 @@ public class SecondhandListingCommentApplicationService {
             return comments.findByIdInTenant(existing.get().resultId(), actor.tenantId())
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("商品留言不存在: " + existing.get().resultId()));
         }
+
+        // P0-5 三闸（2026-11-06）：只在首次执行裁决，重放不受频控约束（重放返回首次事实，
+        // 不是新发言）。切片装配缺席（null）时对应闸跳过，生产装配必接。
+        requireAuthorStanding(actor);
+        requireCleanText(actor.tenantId(), body);
+        requireCadence(actor);
 
         StudentVerificationSnapshotPort.Snapshot snapshot = verifications.snapshot(actor.actorId(),
                 actor.tenantId());
@@ -150,5 +239,25 @@ public class SecondhandListingCommentApplicationService {
             return;
         }
         comments.softDelete(commentId, actor.tenantId(), time.now());
+    }
+
+    /**
+     * 管理员删除留言（P0-5 治理闭环，2026-11-06）：此前 openapi 承诺"治理走 admin 交易管理面"
+     * 但端点不存在——违规留言没有任何后端处置通道。口径：同校管理员 + 理由必填（与商品审核
+     * adminDelist 同规则）；软删（读者侧即刻不可见），重复删除幂等 204；与作者自删同一软删
+     * 事实，不另立状态。
+     */
+    public void adminDelete(ActiveTenant admin, PublicId commentId, String reason) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(commentId, "commentId");
+        Invariant.check(admin.role().administrative(), ErrorCode.ACCESS_DENIED, "商品留言治理需要管理员身份");
+        Invariant.check(reason != null && !reason.isBlank(), ErrorCode.VALIDATION_FAILED,
+                "留言治理必须写明理由");
+        SecondhandListingComment comment = comments.findByIdInTenant(commentId, admin.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("商品留言不存在: " + commentId));
+        if (comment.state() == SecondhandListingComment.State.DELETED) {
+            return;
+        }
+        comments.softDelete(commentId, admin.tenantId(), time.now());
     }
 }

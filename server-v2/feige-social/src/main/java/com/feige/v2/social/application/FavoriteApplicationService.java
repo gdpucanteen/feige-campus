@@ -88,7 +88,18 @@ public final class FavoriteApplicationService {
         }
         FavoriteFolder folder = FavoriteFolder.create(PublicId.random(), ctx.tenant(), ctx.actorId(), name,
                 time.now());
-        folders.insert(folder);
+        try {
+            folders.insert(folder);
+        } catch (V2Exception conflict) {
+            // P2（收藏夹同名竞态收口，V152 uk_folder_active_name）：并发同名创建被唯一键压成
+            // 1062——create 的语义是"同名重放"，读回已有夹返回（与上方顺序判重路径同语义）。
+            // 读不回同名（主键碰撞等罕见形态）时原样上抛，不吞真冲突。
+            FavoriteFolder existing = folders.ownedBy(ctx.actorId(), ctx.tenantId()).stream()
+                    .filter(f -> f.name().equals(normalized))
+                    .findFirst()
+                    .orElseThrow(() -> conflict);
+            return existing;
+        }
         return folder;
     }
 
@@ -241,7 +252,12 @@ public final class FavoriteApplicationService {
     public void delete(SocialCommandContext ctx, PublicId folderId) {
         FavoriteFolder folder = load(folderId);
         folder.requireOwner(ctx.actorId());
-        folders.delete(folderId);
+        // P2-11a：删夹是"先清条目指针、再软删夹"两步写——包裹进同一工作单元。旧实现裸调，
+        // 第二步失败/进程中断时夹仍在而条目已被物理清空（favorite_item 无回收路径，不可恢复）。
+        unitOfWork.inTransaction(() -> {
+            folders.delete(folderId);
+            return null;
+        });
     }
 
     private boolean folderOwnerCanRead(ViewerAccess viewer, PublicId contentId) {

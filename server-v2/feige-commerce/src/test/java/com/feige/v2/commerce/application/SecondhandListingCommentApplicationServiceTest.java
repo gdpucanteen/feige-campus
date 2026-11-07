@@ -71,6 +71,9 @@ class SecondhandListingCommentApplicationServiceTest {
 
     @BeforeEach
     void setUp() {
+        // P0-5 频控闸（冷却 30s）生效后，跨用例共享的固定时钟会让上一用例的发言
+        // 挡住本用例首次发言——每个用例起点统一推离冷却窗口。
+        time.advance(java.time.Duration.ofSeconds(31));
         published = listingService.publish(tenantOf(seller), publishCommand(), IdempotencyKey.of("comment-key-seed"));
     }
 
@@ -163,6 +166,66 @@ class SecondhandListingCommentApplicationServiceTest {
     }
 
     @Test
+    @DisplayName("P0-5 复现旧缺陷：冷却窗口内第二次发言被拒，推离窗口后放行")
+    void cooldownBlocksRapidFire() {
+        service.post(tenantOf(buyer), published.listingId(), "第一条", false, freshKey());
+
+        assertThat(catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(),
+                "第二条", false, freshKey())))
+                .isInstanceOf(V2Exception.class);
+
+        time.advance(java.time.Duration.ofSeconds(31));
+        assertThat(service.post(tenantOf(buyer), published.listingId(), "第三条", false, freshKey()).state())
+                .isEqualTo(SecondhandListingComment.State.PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("P0-5 复现旧缺陷：敏感词命中即拒（商品留言无审核队列，只能拒绝式实现）")
+    void sensitiveWordBlocksPost() {
+        SecondhandListingCommentApplicationService gated =
+                new SecondhandListingCommentApplicationService(listingService, comments, verifications,
+                        idempotency, time, com.feige.v2.kernel.tx.UnitOfWork.passthrough(),
+                        authorsStanding(), (tenantId, text) -> java.util.Optional.of("违禁词"));
+        time.advance(java.time.Duration.ofSeconds(31));
+        assertThat(catchThrowable(() -> gated.post(tenantOf(buyer), published.listingId(),
+                "正常内容", false, freshKey())))
+                .isInstanceOf(V2Exception.class);
+        assertThat(comments.all()).as("命中留言不得落库").isEmpty();
+    }
+
+    @Test
+    @DisplayName("P0-5 复现旧缺陷：停用/禁言账号不得发表留言")
+    void standingGatesBlockPost() {
+        com.feige.v2.contracts.identity.AuthorSnapshot muted = new com.feige.v2.contracts.identity.AuthorSnapshot(
+                buyer, "同学", TENANT, com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
+                false, time.now().plusSeconds(3_600), "刷屏");
+        SecondhandListingCommentApplicationService gated =
+                new SecondhandListingCommentApplicationService(listingService, comments, verifications,
+                        idempotency, time, com.feige.v2.kernel.tx.UnitOfWork.passthrough(),
+                        id -> java.util.Optional.of(muted), null);
+        assertThat(catchThrowable(() -> gated.post(tenantOf(buyer), published.listingId(),
+                "我已被禁言", false, freshKey())))
+                .isInstanceOf(V2Exception.class);
+        assertThat(comments.all()).as("禁言留言不得落库").isEmpty();
+    }
+
+    @Test
+    @DisplayName("P0-5：已删留言计入冷却与每日窗口（发一条删一条洗频控被堵住）")
+    void deletedCommentsStillCountTowardCadence() {
+        var mine = service.post(tenantOf(buyer), published.listingId(), "发完就删", false, freshKey());
+        service.delete(tenantOf(buyer), mine.id());
+        assertThat(catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(),
+                "第二条", false, freshKey())))
+                .isInstanceOf(V2Exception.class);
+    }
+
+    /** 作者状态端口替身：默认放行（其余用例不受影响）。 */
+    private com.feige.v2.commerce.port.AuthorStandingPort authorsStanding() {
+        return id -> java.util.Optional.of(new com.feige.v2.contracts.identity.AuthorSnapshot(
+                id, "同学", TENANT, com.feige.v2.contracts.access.VerificationStatus.VERIFIED, false));
+    }
+
+    @Test
     @DisplayName("同键重放返回首次那条留言，商品页不落下第二条公开事实")
     void sameKeyReplayReturnsFirstCommentInsteadOfDuplicatingIt() {
         IdempotencyKey key = IdempotencyKey.of("comment-replay-0001");
@@ -175,6 +238,8 @@ class SecondhandListingCommentApplicationServiceTest {
                 .hasSize(1);
 
         // 换一把键就是新的一次发言：幂等是"同键重放"的幂等，不是"同一句话只能发一次"
+        // （P0-5 频控闸生效后，新发言必须先推离冷却窗口）。
+        time.advance(java.time.Duration.ofSeconds(31));
         var again = service.post(tenantOf(buyer), published.listingId(), "还在吗？可以刀一点吗", false, freshKey());
         assertThat(again.id()).isNotEqualTo(first.id());
         assertThat(comments.findPageByListing(TENANT, published.listingId(), null, 10).items()).hasSize(2);
@@ -213,6 +278,7 @@ class SecondhandListingCommentApplicationServiceTest {
 
         // 读路径与软删（单条条件更新）都不该开写事务
         guarded.list(tenantOf(buyer), onSale.listingId(), null, 20);
+        time.advance(java.time.Duration.ofSeconds(31));
         var mine = guarded.post(tenantOf(buyer), onSale.listingId(), "稍后删", false, freshKey());
         before = tx.entered.get();
         guarded.delete(tenantOf(buyer), mine.id());

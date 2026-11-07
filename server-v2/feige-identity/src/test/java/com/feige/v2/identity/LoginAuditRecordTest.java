@@ -26,7 +26,7 @@ class LoginAuditRecordTest {
 
         harness.login("alice");
 
-        List<LoginAuditEntry> rows = harness.loginAudit.list(null, 50, null, null, false).items();
+        List<LoginAuditEntry> rows = harness.loginAudit.list(null, 50, null, null, false, null).items();
         assertThat(rows).hasSize(1);
         LoginAuditEntry row = rows.get(0);
         assertThat(row.success()).isTrue();
@@ -46,7 +46,7 @@ class LoginAuditRecordTest {
         harness.login("bob", "dev-bob", "fp-bob");
         harness.login("bob", "dev-bob", "fp-bob");
 
-        CursorPage<LoginAuditEntry> page = harness.loginAudit.list(null, 50, null, true, false);
+        CursorPage<LoginAuditEntry> page = harness.loginAudit.list(null, 50, null, true, false, null);
         assertThat(page.items()).hasSize(2);
         // 两次登录发生在同一时钟刻度，顺序不确定；按异常计数断言：仅首次为异常。
         long anomalous = page.items().stream().filter(LoginAuditEntry::anomaly).count();
@@ -76,7 +76,7 @@ class LoginAuditRecordTest {
             assertThat(expected.errorCode()).isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
         }
 
-        List<LoginAuditEntry> rows = harness.loginAudit.list(null, 50, null, false, false).items();
+        List<LoginAuditEntry> rows = harness.loginAudit.list(null, 50, null, false, false, null).items();
         LoginAuditEntry wrongPassword = rows.stream().filter(r -> r.identifier().equals("carol")).findFirst().orElseThrow();
         assertThat(wrongPassword.success()).isFalse();
         assertThat(wrongPassword.failureReason()).contains("密码错误");
@@ -105,7 +105,7 @@ class LoginAuditRecordTest {
             assertThat(expected.errorCode()).isEqualTo(ErrorCode.LOGIN_LOCKED);
         }
 
-        List<LoginAuditEntry> rows = harness.loginAudit.list(null, 50, null, false, false).items();
+        List<LoginAuditEntry> rows = harness.loginAudit.list(null, 50, null, false, false, null).items();
         LoginAuditEntry locked = rows.stream()
                 .filter(r -> !r.success() && r.failureReason() != null && r.failureReason().contains("锁定"))
                 .findFirst().orElseThrow();
@@ -122,13 +122,13 @@ class LoginAuditRecordTest {
         harness.login("erin"); // 异常
         harness.login("erin"); // 正常
 
-        List<LoginAuditEntry> anomalies = harness.loginAudit.list(null, 50, null, null, true).items();
+        List<LoginAuditEntry> anomalies = harness.loginAudit.list(null, 50, null, null, true, null).items();
         assertThat(anomalies).hasSize(1);
         assertThat(anomalies.get(0).anomaly()).isTrue();
 
-        List<LoginAuditEntry> schoolScoped = harness.loginAudit.list(null, 50, IdentityHarness.SCHOOL_A, null, false).items();
+        List<LoginAuditEntry> schoolScoped = harness.loginAudit.list(null, 50, IdentityHarness.SCHOOL_A, null, false, null).items();
         assertThat(schoolScoped).hasSize(2);
-        List<LoginAuditEntry> otherSchool = harness.loginAudit.list(null, 50, 999L, null, false).items();
+        List<LoginAuditEntry> otherSchool = harness.loginAudit.list(null, 50, 999L, null, false, null).items();
         assertThat(otherSchool).isEmpty();
     }
 }

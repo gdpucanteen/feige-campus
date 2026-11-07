@@ -102,7 +102,33 @@ class ForumSettingsServiceTest {
         assertThat(version).isEqualTo(1);
         assertThat(service.current().values())
                 .containsEntry(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 6);
-        assertThat(store.loadCalls).as("保存后本实例用新鲜缓存应答，不打库").isZero();
+        // P1-10 merge：update 以当前生效值为底（缓存未命中打库一次）；保存后 current() 仍由新鲜缓存应答
+        assertThat(store.loadCalls).as("update 需一次当前值读取；保存后本实例用新鲜缓存应答").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("P1-10 回归：补丁保存不得重置未提交键——改 feed.recommendMode 不得丢 money.withdrawalEnabled=0")
+    void updateKeepsUncommittedKeysInsteadOfResettingToDefaults() {
+        ForumSettingsService service = service(new FakeStore());
+
+        // 第一次保存（另一页/前一天）：关闭提现风控闸
+        service.update(Map.of(ForumSettingRegistry.MONEY_WITHDRAWAL_ENABLED, 0), 0, "风控关闸", "admin");
+        // 第二次保存（本页）：只提交 feed.recommendMode 一个键
+        service.update(Map.of(ForumSettingRegistry.FEED_RECOMMEND_MODE,
+                ForumSettingRegistry.FEED_RECOMMEND_MODE_COLD_START), 1, "冷启动切换", "admin");
+
+        // 旧行为（全量替换语义）：第二次保存以 DEFAULTS+{feed.recommendMode} 落库，
+        // money.withdrawalEnabled=0 被静默重置回默认 1——风控开关被无意重开。
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.MONEY_WITHDRAWAL_ENABLED, 0)
+                .containsEntry(ForumSettingRegistry.FEED_RECOMMEND_MODE,
+                        ForumSettingRegistry.FEED_RECOMMEND_MODE_COLD_START);
+
+        // 同页先后两次改不同键也不丢前一次
+        service.update(Map.of(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 10), 2, "提高阈值", "admin");
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.MONEY_WITHDRAWAL_ENABLED, 0)
+                .containsEntry(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 10);
     }
 
     @Test
@@ -225,5 +251,55 @@ class ForumSettingsServiceTest {
         assertThatThrownBy(() -> service.update(
                 Map.of(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, 10081), 2, "理由", "admin"))
                 .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("P2 回归：存储故障时有旧缓存沿用旧值（关掉的风控开关不被'全默认'无声重开）")
+    void storageFailureKeepsStaleCache() {
+        class BreakableStore implements ForumSettingStore {
+            boolean broken = false;
+            Map<String, Object> row = null;
+            long version = 0;
+
+            @Override
+            public Optional<StoredSettings> load() {
+                if (broken) {
+                    throw new IllegalStateException("db down");
+                }
+                return row == null ? Optional.empty() : Optional.of(new StoredSettings(Map.copyOf(row), version, NOW));
+            }
+
+            @Override
+            public long casUpdate(Map<String, Object> values, long expectedVersion, String reason, String updatedBy,
+                                  Instant at) {
+                if (broken) {
+                    throw new IllegalStateException("db down");
+                }
+                row = Map.copyOf(values);
+                version = expectedVersion + 1;
+                return version;
+            }
+        }
+        BreakableStore store = new BreakableStore();
+        // 可变时钟：current() 的 TTL 判定需要时间前进才能走到"缓存过期→打库"路径
+        java.util.concurrent.atomic.AtomicReference<Instant> clock =
+                new java.util.concurrent.atomic.AtomicReference<>(NOW);
+        ForumSettingsService service = new ForumSettingsService(store, clock::get);
+
+        // 常态：关掉提现风控并让缓存新鲜度过去（TTL 60s），下次读会打库
+        service.update(Map.of(ForumSettingRegistry.MONEY_WITHDRAWAL_ENABLED, 0), 0, "风控关闸", "admin");
+        clock.set(NOW.plusSeconds(61)); // 缓存过期
+        store.broken = true;
+
+        // TTL 外 + 存储故障：沿用旧缓存（withdrawal=0），而不是回落全默认（=1）
+        assertThat(service.current().values())
+                .as("降级守旧值：fail-open 只允许发生在没有任何旧值可守的时候")
+                .containsEntry(ForumSettingRegistry.MONEY_WITHDRAWAL_ENABLED, 0);
+
+        // 无缓存可守的场景：回落注册表默认（论坛不停摆），但不落缓存
+        ForumSettingsService cold = service(new BreakableStore() {
+            { broken = true; }
+        });
+        assertThat(cold.current().values()).isEqualTo(ForumSettingRegistry.DEFAULTS);
     }
 }

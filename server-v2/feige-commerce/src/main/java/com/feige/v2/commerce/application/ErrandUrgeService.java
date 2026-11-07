@@ -22,6 +22,8 @@ import com.feige.v2.kernel.time.TimeProvider;
  *   <li>只有发单人可催；骑手已接单且订单履约中才可催；</li>
  *   <li>冷却窗（本校配置 urgeCooldownMinutes，0 = 禁用催单）由仓储 CAS 原子裁决——
  *       并发催单只有一个赢家，冷却中 409（CONFLICT：稍后再试）；</li>
+ *   <li>每单次数上限（本校配置 urgeMaxPerOrder，0 = 不限，V147）：达到上限 409。冷却窗 CAS 让同一窗口内
+ *       只有一个赢家，所以"读次数再判"不会被并发催单穿透；</li>
  *   <li>触达：首次催单发站内通知（errand.order.urged，通知器按 模板键+订单 去重——每单每骑手至多
  *       一条，后续催单靠订单行内"已催 N 次"标记传达，不做通知轰炸）；通知是尽力而为旁路，
  *       失败不回滚催单事实。</li>
@@ -67,6 +69,10 @@ public class ErrandUrgeService {
                 .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略"));
         if (cooldown <= 0) {
             throw ErrorCode.CONFLICT.of("本校已禁用催单");
+        }
+        int urgeLimit = configs.operationsOf(actor.tenantId()).urgeMaxPerOrder();
+        if (urgeLimit > 0 && facts.urgeCount() >= urgeLimit) {
+            throw ErrorCode.CONFLICT.of("本单催单次数已达上限（" + urgeLimit + " 次）");
         }
         Instant now = time.now();
         boolean urged = orders.casUrge(actor.tenantId(), orderId,

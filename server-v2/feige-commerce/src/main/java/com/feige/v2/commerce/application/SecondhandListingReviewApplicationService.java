@@ -5,6 +5,7 @@ import java.util.Objects;
 
 import com.feige.v2.kernel.pagination.CursorPage;
 
+import com.feige.v2.commerce.domain.policy.PublishDecision;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
@@ -12,6 +13,7 @@ import com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot;
 import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
 import com.feige.v2.commerce.port.SecondhandListingReviewRepository;
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -29,23 +31,31 @@ import com.feige.v2.kernel.time.TimeProvider;
  *   <li>REASON 在两种决策下都必填（契约 minLength 4）：通过也要写明审核了什么，
  *       驳回更要让卖家知道为什么。</li>
  * </ul>
+ *
+ * <p>额度复核（审查 P1-S3，2026-11-06）：APPROVE 上架与卖家自主发布同一额度口径——
+ * REVIEWING 不计在线额度，若不做复核，审核开启租户可积压任意多 REVIEWING 商品经批量
+ * 审批一次性突破免费额度。通过与发布 {@code publishInTx} 相同的"落库后复核"模式：
+ * CAS 上架后按服务端口径重算在线数，超限即回滚本次上架并以 QUOTA_EXCEEDED 拒绝。
  */
 public class SecondhandListingReviewApplicationService {
 
     private final SecondhandListingRepository listings;
     private final SecondhandListingReviewRepository reviews;
     private final SecondhandFeeSnapshotRepository feeSnapshots;
+    private final SecondhandPolicyApplicationService policy;
     private final TimeProvider time;
     private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
 
     public SecondhandListingReviewApplicationService(SecondhandListingRepository listings,
                                                      SecondhandListingReviewRepository reviews,
                                                      SecondhandFeeSnapshotRepository feeSnapshots,
+                                                     SecondhandPolicyApplicationService policy,
                                                      TimeProvider time,
                                                      com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.reviews = Objects.requireNonNull(reviews, "reviews");
         this.feeSnapshots = Objects.requireNonNull(feeSnapshots, "feeSnapshots");
+        this.policy = Objects.requireNonNull(policy, "policy");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
@@ -99,7 +109,34 @@ public class SecondhandListingReviewApplicationService {
         // 商品状态迁移与审核决策行必须同提交同回滚：分成两条自动提交时，
         // "CAS 赢了、决策行没落"就是一条商品已上架而库里查不到谁批的、为什么批的事实，
         // 而且没有任何一处能自愈（重放会撞 CAS 而不是补上审计）。
-        return unitOfWork.inTransaction(() -> decide(target, current, admin, command));
+        return unitOfWork.inTransaction(() -> {
+            SecondhandListing decided = decide(target, current, admin, command);
+            if (command.decision() == SecondhandListingReviewRepository.ReviewRecord.Decision.APPROVE) {
+                // P1-S3：CAS 上架后才复核——REVIEWING 不计在线数，上架后本件已被计入，
+                // 直接按服务端口径重算即可，无需 +1 修正。
+                assertOnlineQuotaAfterApproval(decided, current);
+            }
+            return decided;
+        });
+    }
+
+    /**
+     * 批准上架后的在线额度复核（P1-S3）：与卖家发布 {@code publishInTx} 同一模式。
+     * 超限即把刚上架的本件撤回 REVIEWING（真实事务下抛错即整体回滚，撤回 CAS 是
+     * 无事务台架的兜底），并以 QUOTA_EXCEEDED 拒绝——审核员应改走驳回或让卖家
+     * 自行清理超额在售，而不是让审批悄悄击穿免费额度。
+     */
+    private void assertOnlineQuotaAfterApproval(SecondhandListing approved, SecondhandListing reviewing) {
+        ActiveTenant seller = ActiveTenant.of(approved.tenantId(), approved.sellerId());
+        PublishDecision.Result post = policy.publishPolicy(seller);
+        if (post.unlimited() || post.onlineCount() <= post.effectiveQuota()) {
+            return;
+        }
+        // 撤回刚上架的本件：真实事务里这行会被回滚抹掉，这里是 passthrough 台架的兜底
+        // （与 publishInTx 的补偿 CAS 同语义）；落败说明已被并发方推进，按实际状态放行。
+        listings.compareAndSet(reviewing, approved.state(), approved.version());
+        throw ErrorCode.QUOTA_EXCEEDED.of("卖家在线商品数已达额度上限（" + post.onlineCount() + "/"
+                + post.effectiveQuota() + "），无法通过审核上架：请驳回该商品或让卖家先清理超额在售");
     }
 
     /**

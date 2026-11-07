@@ -32,14 +32,20 @@ public final class ForumSettingsService {
         this.time = Objects.requireNonNull(time, "time");
     }
 
-    /** 解析后的有效设置（覆盖合并到注册表默认上）；存储读取失败 fail-closed 回落全默认。 */
+    /**
+     * 解析后的有效设置（覆盖合并到注册表默认上）。存储读取失败时的降级分两档：
+     * 有旧缓存 → 沿用旧值（管理员关掉的风控/维护开关不能在 DB 抖动窗口内被"全默认"
+     * 无声重开——那是对收紧型开关的 fail-open）；无缓存 → 回落注册表默认
+     * （论坛不能因为设置中心的存储故障整体停摆）。两种降级都不把降级结果写进缓存：
+     * 本轮不做 fresh 化，下一个请求继续重试读库，恢复后自然收敛。
+     */
     public Resolved current() {
         Cached cached = cache.get();
         Instant now = time.now();
         if (cached != null && now.toEpochMilli() - cached.fetchedAt().toEpochMilli() < CACHE_TTL_MILLIS) {
             return new Resolved(cached.values(), cached.version());
         }
-        Map<String, Object> merged = Map.copyOf(ForumSettingRegistry.DEFAULTS);
+        Map<String, Object> merged = null;
         long version = 0L;
         try {
             Optional<ForumSettingStore.StoredSettings> stored = store.load();
@@ -48,8 +54,15 @@ public final class ForumSettingsService {
                 version = stored.get().version();
             }
         } catch (RuntimeException failure) {
-            // 设置读不出来时按注册表默认服务：论坛不能因为设置中心的存储故障整体停摆；
-            // 缓存命中旧值比回默认更安全——这里保守回落默认并如实暴露给调用方排查。
+            if (cached != null) {
+                return new Resolved(cached.values(), cached.version());
+            }
+            // 无缓存可守：按注册表默认服务（不落缓存，下个请求重试）
+            return new Resolved(Map.copyOf(ForumSettingRegistry.DEFAULTS), 0L);
+        }
+        if (merged == null) {
+            // 存储无行 = 从未保存过设置：注册表默认即生效值（可以安全 fresh 化）
+            merged = Map.copyOf(ForumSettingRegistry.DEFAULTS);
         }
         Cached fresh = new Cached(merged, version, now);
         cache.set(fresh);
@@ -62,7 +75,15 @@ public final class ForumSettingsService {
             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
                     .of("设置变更必须携带理由（2~200 字，进变更记录）");
         }
-        Map<String, Object> validated = ForumSettingRegistry.validated(overrides);
+        // P1-10 补丁语义：以当前生效值为底合并 overrides，再整体验证落库。旧行为
+        // validated(overrides) 以 DEFAULTS 起底 = 全量替换：任何一次保存都会把本次未提交的
+        // 键静默重置回默认（昨天经别页关闭的 money.withdrawalEnabled=0 / identity.loginEnabled=0
+        // 会被今天的任何一次别键保存无意重开）。当前值来自 current()（缓存 60s 内），并发写者
+        // 由 casUpdate 的 expectedVersion 乐观锁兜底——版本不符即 409，不会静默覆盖他人改动。
+        // 未知键拒绝与逐键 min/max 校验由 validated 保持不变。
+        Map<String, Object> merged = new java.util.HashMap<>(current().values());
+        merged.putAll(overrides);
+        Map<String, Object> validated = ForumSettingRegistry.validated(merged);
         long newVersion = store.casUpdate(Map.copyOf(validated), expectedVersion, reason.strip(), updatedBy,
                 time.now());
         cache.set(new Cached(validated, newVersion, time.now()));

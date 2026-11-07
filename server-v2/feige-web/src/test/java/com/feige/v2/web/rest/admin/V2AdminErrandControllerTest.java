@@ -1114,7 +1114,7 @@ class V2AdminErrandControllerTest {
     // ------------------------------------------------------------------ 配置中心（E08）
 
     @Test
-    @DisplayName("POST /config/drafts → 201；非法 payload（DISABLED 带最少张数）→ 422")
+    @DisplayName("POST /config/drafts → 201；非法 payload（DISABLED 带最少张数）→ 422；V147 运营参数缺格/越界 → 400")
     void configDraftValidation() throws Exception {
         String valid = """
                 {"pickupEvidenceReq":"REQUIRED","pickupEvidenceMin":1,"pickupEvidenceMax":3,
@@ -1122,14 +1122,17 @@ class V2AdminErrandControllerTest {
                  "phoneVisibleMinutes":30,"autoCompleteHours":48,"receiptCodeMaxAttempts":5,
                  "evidenceRetentionDays":180,"postSaleWindowDays":7,"riskExempt":false,
                  "minFeeMinor":200,"maxFeeMinor":10000000,"currency":"CNY","urgeCooldownMinutes":30,"quoteBaseFeeMinor":300,"quotePerKmFeeMinor":100,
-                 "changeReason":"初版配置"}""";
+                 %s,
+                 "changeReason":"初版配置"}""".formatted(DEFAULT_OPERATIONS_JSON);
         mvc.perform(post("/api/v2/admin/errand/config/drafts")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000aa")
                         .contentType("application/json").content(valid))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.version").value(0))
-                .andExpect(jsonPath("$.status").value("DRAFT"));
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.payload.acceptWindowMinutes").value(120))
+                .andExpect(jsonPath("$.payload.itemValueCeilingMinor").value(500000));
 
         mvc.perform(post("/api/v2/admin/errand/config/drafts")
                         .header("Authorization", "Bearer admin-token")
@@ -1138,10 +1141,33 @@ class V2AdminErrandControllerTest {
                                 .replace("\"pickupEvidenceReq\":\"REQUIRED\",\"pickupEvidenceMin\":1",
                                         "\"pickupEvidenceReq\":\"DISABLED\",\"pickupEvidenceMin\":1")))
                 .andExpect(status().isUnprocessableEntity());
+
+        // 整存整取：运营参数缺一格就是不完整的 payload，不按缺省值静默补齐
+        mvc.perform(post("/api/v2/admin/errand/config/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000b8")
+                        .contentType("application/json").content(valid.replace("\"acceptWindowMinutes\":120,", "")))
+                .andExpect(status().isBadRequest());
+        // 抽成越过 10%（1000 万分点）上限 → 400，不落草稿
+        mvc.perform(post("/api/v2/admin/errand/config/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000b9")
+                        .contentType("application/json").content(valid
+                                .replace("\"platformCommissionBps\":300", "\"platformCommissionBps\":1001")))
+                .andExpect(status().isBadRequest());
     }
 
+    /** V147 运营参数十四格的上线缺省口径（与 ErrandOperationSettings.DEFAULTS 逐字一致）。 */
+    private static final String DEFAULT_OPERATIONS_JSON = """
+            "acceptWindowMinutes":120,"pickupWindowMinutes":120,"deliveryWindowMinutes":240,\
+            "platformCommissionBps":300,"riderDefaultBps":100,"riderDefaultEnabled":true,\
+            "riderDailyQuota":20,"riderMaxDistanceMeters":5000,\
+            "receiptCodeLockMinutes":30,"receiptRegenerateCooldownSeconds":120,\
+            "locationStaleMinutes":3,"locationJumpMeters":150,\
+            "urgeMaxPerOrder":0,"itemValueCeilingMinor":500000""";
+
     @Test
-    @DisplayName("发布走审批+审计；看板返回 published/drafts/history 三段")
+    @DisplayName("发布走审批+审计；看板返回 published/drafts/history 三段；V147 运营参数原样往返")
     void configPublishAndBoard() throws Exception {
         String draft = """
                 {"pickupEvidenceReq":"REQUIRED","pickupEvidenceMin":1,"pickupEvidenceMax":3,
@@ -1149,7 +1175,11 @@ class V2AdminErrandControllerTest {
                  "phoneVisibleMinutes":30,"autoCompleteHours":48,"receiptCodeMaxAttempts":5,
                  "evidenceRetentionDays":180,"postSaleWindowDays":7,"riskExempt":false,
                  "minFeeMinor":200,"maxFeeMinor":10000000,"currency":"CNY","urgeCooldownMinutes":30,"quoteBaseFeeMinor":300,"quotePerKmFeeMinor":100,
-                 "changeReason":"v1 配置"}""";
+                 %s,
+                 "changeReason":"v1 配置"}""".formatted(DEFAULT_OPERATIONS_JSON
+                .replace("\"acceptWindowMinutes\":120", "\"acceptWindowMinutes\":90")
+                .replace("\"riderDefaultEnabled\":true", "\"riderDefaultEnabled\":false")
+                .replace("\"urgeMaxPerOrder\":0", "\"urgeMaxPerOrder\":3"));
         mvc.perform(post("/api/v2/admin/errand/config/drafts")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000ac")
@@ -1176,6 +1206,9 @@ class V2AdminErrandControllerTest {
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.published.version").value(1))
+                .andExpect(jsonPath("$.published.payload.acceptWindowMinutes").value(90))
+                .andExpect(jsonPath("$.published.payload.riderDefaultEnabled").value(false))
+                .andExpect(jsonPath("$.published.payload.urgeMaxPerOrder").value(3))
                 .andExpect(jsonPath("$.scheduled.length()").value(0))
                 .andExpect(jsonPath("$.drafts.length()").value(0))
                 .andExpect(jsonPath("$.history.length()").value(1));
@@ -1190,7 +1223,8 @@ class V2AdminErrandControllerTest {
                  "phoneVisibleMinutes":30,"autoCompleteHours":48,"receiptCodeMaxAttempts":5,
                  "evidenceRetentionDays":180,"postSaleWindowDays":7,"riskExempt":false,
                  "minFeeMinor":300,"maxFeeMinor":10000000,"currency":"CNY","urgeCooldownMinutes":30,"quoteBaseFeeMinor":300,"quotePerKmFeeMinor":100,
-                 "changeReason":"v2 定时收紧"}""";
+                 %s,
+                 "changeReason":"v2 定时收紧"}""".formatted(DEFAULT_OPERATIONS_JSON);
         mvc.perform(post("/api/v2/admin/errand/config/drafts")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000af")

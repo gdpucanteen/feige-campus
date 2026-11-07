@@ -192,6 +192,8 @@ public class V2ErrandOrderController {
         ErrandFulfillmentConfigService.FeeBounds feeBounds = fulfillmentConfigs
                 .publishedFeeBounds(actor.tenantId())
                 .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略，暂不能发单"));
+        // 价值声明上限与费用区间同源同行（V147）：本校当前发布配置，平台上限由 DTO 与领域兜底。
+        long itemValueCeiling = fulfillmentConfigs.operationsOf(actor.tenantId()).itemValueCeilingMinor();
         ErrandOrder placed = errands.placeOrder(new PlaceErrandOrder(actor.tenantId(),
                 requireCampusId(actor, body.campusId()),
                 body.requiredRiderTier() == null ? 1 : body.requiredRiderTier(),
@@ -200,7 +202,7 @@ public class V2ErrandOrderController {
                 body.pickUpPoint().trim(), body.deliverToPoint().trim(),
                 requireItemType(body.itemType()), body.itemDescription(), body.itemValueMinor(),
                 Money.ofMinor(body.feeAmountMinor(), body.currency()), policy, TraceIdFilter.of(request),
-                feeBounds.minFeeMinor(), feeBounds.maxFeeMinor()), actor, key);
+                feeBounds.minFeeMinor(), feeBounds.maxFeeMinor(), itemValueCeiling), actor, key);
         return viewOf(placed);
     }
 
@@ -423,7 +425,8 @@ public class V2ErrandOrderController {
 
     /**
      * 契约 {@code ErrandOrderCreateRequest}：campusId 领域必填；币种必须 CNY（feeAmountMinor 为分，
-     * 起送价 ¥2 由服务端强制）；物品类型必填（受控词表），价值声明选填——只是丢损参考，平台不提供保价。
+     * 起送价 ¥2 由服务端强制）；物品类型必填（受控词表），价值声明选填——只是丢损参考，平台不提供保价；
+     * 这里只钉平台上限，本校上限（V147，缺省 ¥5000）在下单用例里按发布配置判。
      * serviceWindowEnd 即"要求送达时间"（下单时冻结的绝对时限）。
      */
     public record ErrandOrderCreateRequest(PublicId campusId,
@@ -435,7 +438,7 @@ public class V2ErrandOrderController {
                                            @NotBlank @Size(max = 120) String deliverToPoint,
                                            @NotBlank String itemType,
                                            @Size(max = 120) String itemDescription,
-                                           @Min(0) @Max(500000) Long itemValueMinor,
+                                           @Min(0) @Max(10_000_000) Long itemValueMinor,
                                            @NotNull @Positive @Max(10_000_000) Long feeAmountMinor,
                                            @NotBlank @Size(max = 8) String currency) {
 

@@ -14,6 +14,7 @@ import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
+import static org.jooq.impl.DSL.val;
 
 import java.time.Instant;
 import java.util.List;
@@ -158,6 +159,16 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     private static final Field<Integer> POST_SALE_DAYS =
             field(name("errand_order", "post_sale_window_days"), Integer.class);
     private static final Field<Boolean> RISK_EXEMPT = field(name("errand_order", "risk_exempt"), Boolean.class);
+    private static final Field<Integer> ACCEPT_WINDOW =
+            field(name("errand_order", "accept_window_minutes"), Integer.class);
+    private static final Field<Integer> PICKUP_WINDOW =
+            field(name("errand_order", "pickup_window_minutes"), Integer.class);
+    private static final Field<Integer> DELIVERY_WINDOW =
+            field(name("errand_order", "delivery_window_minutes"), Integer.class);
+    private static final Field<Integer> COMMISSION_BPS =
+            field(name("errand_order", "platform_commission_bps"), Integer.class);
+    private static final Field<Integer> RIDER_DEFAULT_BPS =
+            field(name("errand_order", "rider_default_bps"), Integer.class);
     private static final Field<java.time.LocalDateTime> AUTO_DEADLINE =
             field(name("errand_order", "auto_complete_deadline_at"), java.time.LocalDateTime.class);
     private static final Field<String> BLOCK_REASON =
@@ -213,7 +224,9 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             DISPUTE_STATUS, DISPUTE_KIND, DISPUTE_OPENED_AT, DISPUTE_OPENED_BY, DISPUTE_CATEGORY,
             DISPUTE_RESOLVED_AT,
             FACT_METHOD, FACT_OPERATOR, FACT_OPERATOR_KIND, FACT_AT, FACT_ORDER_VERSION, FACT_SUMMARY,
-            FACT_JOB_ID, FACT_BACKFILLED};
+            FACT_JOB_ID, FACT_BACKFILLED,
+            // V147 快照五列追加在尾部：既有投影位次不动
+            ACCEPT_WINDOW, PICKUP_WINDOW, DELIVERY_WINDOW, COMMISSION_BPS, RIDER_DEFAULT_BPS};
 
     private final DSLContext dsl;
 
@@ -306,6 +319,12 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                     .set(DISPUTE_OPENED_AT, utc(order.dispute().openedAt()))
                     .set(DISPUTE_OPENED_BY, bytes(order.dispute().openedBy()))
                     .set(DISPUTE_CATEGORY, order.dispute().category())
+                    // V147 快照五列追加在尾部：既有绑定位次不动
+                    .set(ACCEPT_WINDOW, order.policy().acceptWindowMinutes())
+                    .set(PICKUP_WINDOW, order.policy().pickupWindowMinutes())
+                    .set(DELIVERY_WINDOW, order.policy().deliveryWindowMinutes())
+                    .set(COMMISSION_BPS, order.policy().platformCommissionBps())
+                    .set(RIDER_DEFAULT_BPS, order.policy().riderDefaultBps())
                     .execute();
         } catch (RuntimeException ex) {
             // 正常 INSERT + 只按数据库判定的唯一键冲突分类；其余错误原样上抛（铁律：禁 INSERT IGNORE）。
@@ -469,11 +488,11 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     }
 
     @Override
-    public CursorPage<ErrandOrder> findPaidUnacceptedBefore(Instant paidBefore, String cursor, int limit) {
+    public CursorPage<ErrandOrder> findAcceptanceOverdue(Instant now, String cursor, int limit) {
         return scan(ORDER_STATE.eq(ErrandOrderState.PAID.name())
                 .and(RIDER_ID.isNull())
                 .and(PAID_AT.isNotNull())
-                .and(PAID_AT.le(utc(paidBefore))), cursor, limit);
+                .and(overdue(PAID_AT, ACCEPT_WINDOW, now)), cursor, limit);
     }
 
     @Override
@@ -483,19 +502,26 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     }
 
     @Override
-    public CursorPage<ErrandOrder> findAcceptedBefore(Instant acceptedBefore, String cursor, int limit) {
+    public CursorPage<ErrandOrder> findPickupOverdue(Instant now, String cursor, int limit) {
         return scan(ORDER_STATE.eq(ErrandOrderState.ACCEPTED.name())
                 .and(RIDER_ID.isNotNull())
                 .and(ACCEPTED_AT.isNotNull())
-                .and(ACCEPTED_AT.le(utc(acceptedBefore))), cursor, limit);
+                .and(overdue(ACCEPTED_AT, PICKUP_WINDOW, now)), cursor, limit);
     }
 
     @Override
-    public CursorPage<ErrandOrder> findPickedUpBefore(Instant pickedUpBefore, String cursor, int limit) {
+    public CursorPage<ErrandOrder> findDeliveryOverdue(Instant now, String cursor, int limit) {
         return scan(ORDER_STATE.eq(ErrandOrderState.PICKED_UP.name())
                 .and(RIDER_ID.isNotNull())
                 .and(PICKED_UP_AT.isNotNull())
-                .and(PICKED_UP_AT.le(utc(pickedUpBefore))), cursor, limit);
+                .and(overdue(PICKED_UP_AT, DELIVERY_WINDOW, now)), cursor, limit);
+    }
+
+    /** 起点 + 本单快照窗口 <= now：窗口按行取（V147），含头语义与聚合侧 {@code !now.isBefore(deadline)} 一致。 */
+    private static Condition overdue(Field<java.time.LocalDateTime> startedAt, Field<Integer> windowMinutes,
+                                     Instant now) {
+        return startedAt.le(field("DATE_SUB({0}, INTERVAL {1} MINUTE)", java.time.LocalDateTime.class,
+                val(utc(now)), windowMinutes));
     }
 
     @Override
@@ -788,7 +814,12 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 requireColumn(row.get(RECEIPT_MAX), "receipt_code_max_attempts", "跑腿订单", orderId),
                 requireColumn(row.get(EVIDENCE_RETENTION), "evidence_retention_days", "跑腿订单", orderId),
                 requireColumn(row.get(POST_SALE_DAYS), "post_sale_window_days", "跑腿订单", orderId),
-                Boolean.TRUE.equals(row.get(RISK_EXEMPT)));
+                Boolean.TRUE.equals(row.get(RISK_EXEMPT)),
+                requireColumn(row.get(ACCEPT_WINDOW), "accept_window_minutes", "跑腿订单", orderId),
+                requireColumn(row.get(PICKUP_WINDOW), "pickup_window_minutes", "跑腿订单", orderId),
+                requireColumn(row.get(DELIVERY_WINDOW), "delivery_window_minutes", "跑腿订单", orderId),
+                requireColumn(row.get(COMMISSION_BPS), "platform_commission_bps", "跑腿订单", orderId),
+                requireColumn(row.get(RIDER_DEFAULT_BPS), "rider_default_bps", "跑腿订单", orderId));
         ErrandOrder.CompletionFact completion = row.get(FACT_METHOD) == null ? null
                 : new ErrandOrder.CompletionFact(
                         ErrandCompletionMethod.valueOf(row.get(FACT_METHOD)),

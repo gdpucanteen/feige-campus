@@ -424,6 +424,19 @@ public class V2IdentityConfiguration {
         // 签到总开关（reward.checkinEnabled）：热读 forum_setting，0=关闭签到。
         growth.setCheckinEnabled(() -> intFlagOn(forumSettings,
                 com.feige.v2.platform.operation.ForumSettingRegistry.REWARD_CHECKIN_ENABLED));
+        // 签到积分与 UGC 日封顶（growth.*）：热读 forum_setting，缺省走注册表默认值。
+        growth.setSignInBasePoints(() -> intValueOf(forumSettings,
+                com.feige.v2.platform.operation.ForumSettingRegistry.GROWTH_SIGN_IN_BASE_POINTS, 3));
+        growth.setSignInMaxPoints(() -> intValueOf(forumSettings,
+                com.feige.v2.platform.operation.ForumSettingRegistry.GROWTH_SIGN_IN_MAX_POINTS, 10));
+        growth.setUgcPostDailyCap(() -> intValueOf(forumSettings,
+                com.feige.v2.platform.operation.ForumSettingRegistry.GROWTH_UGC_POST_DAILY_CAP, 5));
+        growth.setUgcCommentDailyCap(() -> intValueOf(forumSettings,
+                com.feige.v2.platform.operation.ForumSettingRegistry.GROWTH_UGC_COMMENT_DAILY_CAP, 10));
+        growth.setUgcLikeGivenDailyCap(() -> intValueOf(forumSettings,
+                com.feige.v2.platform.operation.ForumSettingRegistry.GROWTH_UGC_LIKE_GIVEN_DAILY_CAP, 20));
+        growth.setUgcLikeReceivedDailyCap(() -> intValueOf(forumSettings,
+                com.feige.v2.platform.operation.ForumSettingRegistry.GROWTH_UGC_LIKE_RECEIVED_DAILY_CAP, 20));
         return growth;
     }
 
@@ -485,6 +498,11 @@ public class V2IdentityConfiguration {
     }
 
     /** 读 forum_setting 0/1 开关键并归一为 boolean（缺省/解析失败 = true=开，不阻断业务）。 */
+    private static int intValueOf(com.feige.v2.platform.operation.ForumSettingsService settings, String key, int fallback) {
+        Object value = settings.current().values().get(key);
+        return value == null ? fallback : ((Number) value).intValue();
+    }
+
     private static boolean intFlagOn(com.feige.v2.platform.operation.ForumSettingsService settings, String key) {
         Object value = settings.current().values().get(key);
         return value == null || ((Number) value).intValue() != 0;
@@ -512,6 +530,28 @@ public class V2IdentityConfiguration {
                             refType);
                 } catch (RuntimeException ignored) {
                     // 积分失败不影响主业务：吞掉。
+                }
+            }
+
+            @Override
+            public boolean hasAwardedPoints(com.feige.v2.kernel.id.PublicId accountId, String reason, String refType) {
+                try {
+                    return growth.hasAwardedPoints(accountId,
+                            com.feige.v2.identity.application.GrowthApplicationService.PointReason.valueOf(reason),
+                            refType);
+                } catch (RuntimeException ignored) {
+                    return false;
+                }
+            }
+
+            @Override
+            public void revokeAwardedPoints(com.feige.v2.kernel.id.PublicId accountId, String reason, String refType) {
+                try {
+                    growth.revokeAwardedPoints(accountId,
+                            com.feige.v2.identity.application.GrowthApplicationService.PointReason.valueOf(reason),
+                            refType);
+                } catch (RuntimeException ignored) {
+                    // 回收失败不影响删除主业务：吞掉（差一笔对冲流水可由审计对账补）。
                 }
             }
         };

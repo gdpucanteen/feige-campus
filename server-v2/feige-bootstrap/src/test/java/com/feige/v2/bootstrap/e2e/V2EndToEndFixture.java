@@ -442,7 +442,7 @@ public abstract class V2EndToEndFixture {
     }
 
     /** E2E 台架的协议发布版本：种子三份协议是 DRAFT，注册同意校验需要 PUBLISHED 行。 */
-    static final String E2E_AGREEMENT_VERSION = "v1.0";
+    public static final String E2E_AGREEMENT_VERSION = "v1.0";
 
     /**
      * 把注册必同意的两份协议发布到 {@link #E2E_AGREEMENT_VERSION}（幂等）：V109 种子是 DRAFT，

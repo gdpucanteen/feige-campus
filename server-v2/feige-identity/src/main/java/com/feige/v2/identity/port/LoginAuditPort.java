@@ -57,9 +57,10 @@ public interface LoginAuditPort {
      * @param tenantId     限定学校；null = 不限（平台管理员跨校视图）
      * @param successFilter true=只看成功 / false=只看失败 / null=全部
      * @param anomalyOnly   true = 只看异常登录（新设备/新 IP）
+     * @param accountIdFilter 按账号 UUID 精确过滤（null=不限）；列有 (account_id, occurred_at) 专用索引
      */
     CursorPage<LoginAuditEntry> list(PublicId cursor, int limit, Long tenantId,
-                                     Boolean successFilter, boolean anomalyOnly);
+                                     Boolean successFilter, boolean anomalyOnly, PublicId accountIdFilter);
 
     /**
      * 保留期清理：删除 {@code occurredAt < cutoff} 的审计行，单批最多 {@code limit} 行，
@@ -151,13 +152,16 @@ public interface LoginAuditPort {
 
         @Override
         public CursorPage<LoginAuditEntry> list(PublicId cursor, int limit, Long tenantId,
-                                                Boolean successFilter, boolean anomalyOnly) {
+                                                Boolean successFilter, boolean anomalyOnly, PublicId accountIdFilter) {
             if (limit < 1 || limit > 200) {
                 throw ErrorCode.VALIDATION_FAILED.of("分页大小必须在 1~200");
             }
             List<LoginAuditEntry> filtered = new ArrayList<>();
             for (LoginAuditEntry row : rows) {
                 if (tenantId != null && row.tenantId() != tenantId) {
+                    continue;
+                }
+                if (accountIdFilter != null && !accountIdFilter.equals(row.accountId())) {
                     continue;
                 }
                 if (successFilter != null && row.success() != successFilter) {

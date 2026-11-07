@@ -17,6 +17,7 @@ import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 
 /**
@@ -94,6 +95,18 @@ class JooqCommerceNotifierTest {
         db.enqueueFailure(new IllegalStateException("notification table missing"));
         assertThatExceptionOfType(IllegalStateException.class)
                 .isThrownBy(() -> notifier.notify(notice()));
+    }
+
+    @Test
+    @DisplayName("撞的不是去重键就不许收敛：PRIMARY 冲突（通知 id 被复用）必须上抛")
+    void duplicateOnAnotherIndexIsRethrown() {
+        // 旧实现把任何 1062 都当成"这一单这个模板已通知过"静默吞掉。
+        // 那一格吞掉的正是"通知根本没写进去"——看板与读者只会表现出少一条通知，查不出来源。
+        db.enqueueDuplicateKey("notification.PRIMARY");
+
+        assertThatExceptionOfType(V2Exception.class)
+                .isThrownBy(() -> notifier.notify(notice()))
+                .withMessageContaining("PRIMARY");
     }
 
     @Test

@@ -240,7 +240,10 @@ public class V2ContentConfiguration {
                             com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_POSTING_ENABLED),
                     // 匿名发布开关（V138）：0=拒绝匿名发帖/匿名评论，写路径落库前如实拒绝；默认 1 行为不变。
                     com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_ANONYMOUS_POSTING_ENABLED));
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_ANONYMOUS_POSTING_ENABLED),
+                    // 发帖人工审核 SLA（2026-11-08）：送审时固化 review_due_at，调键只影响之后送审。
+                    java.time.Duration.ofHours(com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_REVIEW_SLA_HOURS)));
         };
     }
 
@@ -277,20 +280,32 @@ public class V2ContentConfiguration {
 
     @Bean
     ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services,
+            DSLContext dsl,
             com.feige.v2.content.port.TopicQueryPort topicQueryPort,
             com.feige.v2.content.port.PollVoteRepository pollVoteRepository,
             com.feige.v2.content.port.PartyRepository partyRepository,
             org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ContentSecurityScanPort> securityScan,
             org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.SensitiveWordPort> sensitiveWords,
             org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ReviewQueueAlertPort> reviewAlerts,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.social.application.NotificationApplicationService> socialNotificationsProvider,
             com.feige.v2.kernel.growth.GrowthEventPort growthEventPort,
             com.feige.v2.content.port.AnonymousPersonaPort anonymousPersonaPort,
             @org.springframework.beans.factory.annotation.Value(
                     "${feige.v2.security.anon.persona-secret:}") String personaSecret) {
         ContentApplicationService contents = services.contents();
         contents.setTopicQueryPort(topicQueryPort);
+        // P2-12 板块可达性端口：发布/转发侧 boardId 存在性+租户+active 校验（幽灵板块收口）。
+        // 直接 new 而非 Optional Bean——board 表适配器零外部依赖，装配缺席反而是回归信号。
+        contents.setBoardAccessPort(new com.feige.v2.infrastructure.db.platform.JooqBoardAccessAdapter(dsl));
         contents.setPollVoteRepository(pollVoteRepository);
         contents.setPartyRepository(partyRepository);
+        // P0-8（2026-11-06）：组局报名通知桥到社交通知域；通知服务缺席（切片装配）= 不打扰。
+        com.feige.v2.social.application.NotificationApplicationService socialNotifications =
+                socialNotificationsProvider.getIfAvailable();
+        if (socialNotifications != null) {
+            contents.setPartyNotificationPort(
+                    new JooqPartyNotificationBridge(socialNotifications));
+        }
         contents.setGrowthEventPort(growthEventPort);
         contents.setAnonymousPersonaPort(anonymousPersonaPort);
         wireAnonymousPersonaSecret(contents, personaSecret);
@@ -428,14 +443,25 @@ public class V2ContentConfiguration {
             com.feige.v2.content.port.TopicQueryPort topicQueryPort,
             com.feige.v2.content.port.PollVoteRepository pollVoteRepository,
             com.feige.v2.content.port.PartyRepository partyRepository,
-            com.feige.v2.content.port.AnonymousPersonaPort anonymousPersonaPort) {
+            com.feige.v2.content.port.AnonymousPersonaPort anonymousPersonaPort,
+            com.feige.v2.content.port.ContentStatsQuery contentStatsQuery,
+            com.feige.v2.content.port.ContentViewPort contentViewPort) {
         ContentOutletService outlets = services.outlets();
+        // UV/新用户维度（2026-11-06）：独立浏览用户事实的写入与读出同一实现实例。
+        outlets.setContentViewPort(contentViewPort);
         outlets.setBlockVisibilityPort(blockVisibility);
         outlets.setTopicQueryPort(topicQueryPort);
         outlets.setPollVoteRepository(pollVoteRepository);
         outlets.setPartyRepository(partyRepository);
         outlets.setAnonymousPersonaPort(anonymousPersonaPort);
+        outlets.setStatsQuery(contentStatsQuery);
         return outlets;
+    }
+
+    /** 内容五格计数（V-14）：content_fact / content_comment / content_reaction / content 四源一次聚合。 */
+    @Bean
+    com.feige.v2.content.port.ContentStatsQuery contentStatsQuery(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqContentStatsQuery(dsl);
     }
 
     /** 聚合搜索跨域读端口（V124 search_log 写入/热搜聚合 + account/secondhand_listing 只读投影）。 */
@@ -516,9 +542,61 @@ public class V2ContentConfiguration {
         return new com.feige.v2.infrastructure.db.content.JooqTopicQueryAdapter(dsl);
     }
 
+    /** UV/新用户维度（V147，2026-11-06）：content_view_user 的 jOOQ 适配器。 */
+    @Bean
+    com.feige.v2.content.port.ContentViewPort contentViewPort(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqContentViewAdapter(dsl);
+    }
+
     /** 交付层需要单独做判定时（如新出口接入检查）只允许复用这份实例，不得自行 new。 */
     @Bean
     ContentAccessPolicy contentAccessPolicy(ContentConfiguration.ContentServices services) {
         return services.access();
+    }
+
+    /**
+     * 组局报名通知桥（P0-8，2026-11-06）：内容域端口 → 社交通知域 Issuance。
+     * 动作 = PARTY_JOIN/PARTY_QUIT（targetType=CONTENT，targetId=组局帖）；
+     * eventId 含成员与轮次信息保证弱网重试幂等；route 直连组局帖详情（客户端信任 /v2/ 前缀）。
+     */
+    static final class JooqPartyNotificationBridge implements com.feige.v2.content.port.PartyNotificationPort {
+
+        private final com.feige.v2.social.application.NotificationApplicationService notifications;
+
+        JooqPartyNotificationBridge(com.feige.v2.social.application.NotificationApplicationService notifications) {
+            this.notifications = notifications;
+        }
+
+        @Override
+        public void onMemberJoined(long tenantId, com.feige.v2.kernel.id.PublicId contentId,
+                                   com.feige.v2.kernel.id.PublicId organizerId,
+                                   com.feige.v2.kernel.id.PublicId memberId) {
+            issue(tenantId, contentId, organizerId, memberId,
+                    com.feige.v2.social.domain.Notification.NotificationAction.PARTY_JOIN);
+        }
+
+        @Override
+        public void onMemberQuit(long tenantId, com.feige.v2.kernel.id.PublicId contentId,
+                                 com.feige.v2.kernel.id.PublicId organizerId,
+                                 com.feige.v2.kernel.id.PublicId memberId) {
+            issue(tenantId, contentId, organizerId, memberId,
+                    com.feige.v2.social.domain.Notification.NotificationAction.PARTY_QUIT);
+        }
+
+        private void issue(long tenantId, com.feige.v2.kernel.id.PublicId contentId,
+                           com.feige.v2.kernel.id.PublicId organizerId,
+                           com.feige.v2.kernel.id.PublicId memberId,
+                           com.feige.v2.social.domain.Notification.NotificationAction action) {
+            notifications.issue(new com.feige.v2.social.application.NotificationApplicationService.Issuance(
+                    organizerId, memberId, action,
+                    com.feige.v2.social.domain.Notification.NotificationTargetType.CONTENT,
+                    contentId, contentId, tenantId,
+                    "party." + (action == com.feige.v2.social.domain.Notification.NotificationAction.PARTY_JOIN
+                            ? "join" : "quit") + ":" + contentId.value() + ":" + memberId.value(),
+                    memberId,
+                    String.valueOf(System.currentTimeMillis()),
+                    null,
+                    "/v2/pages/content-detail/index?id=" + contentId.value()));
+        }
     }
 }

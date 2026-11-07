@@ -306,7 +306,7 @@ class V2CommentControllerTest {
     @Test
     @DisplayName("POST /comments/{id}/replies：路径父评论 ID 直送 replyTo，内容 ID 由领域反查")
     void repliesToComment() throws Exception {
-        when(comments.replyTo(any(), any(), any(), anyBoolean(), isNull())).thenReturn(comment(CHILD_ID, PARENT_ID));
+        when(comments.replyTo(any(), any(), any(), anyBoolean(), isNull(), any())).thenReturn(comment(CHILD_ID, PARENT_ID));
 
         mvc.perform(post("/api/v2/comments/{id}/replies", PARENT_ID.value())
                         .header("Authorization", "Bearer student-token")
@@ -318,12 +318,14 @@ class V2CommentControllerTest {
                 .andExpect(jsonPath("$.parentId").value(PARENT_ID.value()))
                 .andExpect(jsonPath("$.rootCommentId").value(PARENT_ID.value()));
 
-        verify(comments).replyTo(any(), eq(PARENT_ID), eq("+1"), eq(false), isNull());
+        verify(comments).replyTo(any(), eq(PARENT_ID), eq("+1"), eq(false), isNull(), eq(PARENT_ID));
     }
 
     @Test
-    @DisplayName("POST /comments/{id}/replies：请求体父评论与路径不一致 → 400，不进入领域")
+    @DisplayName("POST /comments/{id}/replies：被@目标不在该楼层下 → 领域 400 透传（P0-3 校验下沉）")
     void conflictingParentIdIsRejected() throws Exception {
+        when(comments.replyTo(any(), any(), any(), anyBoolean(), isNull(), any()))
+                .thenThrow(ErrorCode.VALIDATION_FAILED.of("被回复的评论不属于该楼层"));
         mvc.perform(post("/api/v2/comments/{id}/replies", PARENT_ID.value())
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
@@ -331,13 +333,12 @@ class V2CommentControllerTest {
                         .content("{\"body\":\"+1\",\"replyToCommentId\":\"" + PublicId.random().value() + "\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        verifyNoInteractions(comments);
     }
 
     @Test
     @DisplayName("POST /comments/{id}/replies：父评论不存在 → 领域 RESOURCE_NOT_FOUND 出 404")
     void missingParentCommentIsNotFound() throws Exception {
-        when(comments.replyTo(any(), any(), any(), anyBoolean(), isNull()))
+        when(comments.replyTo(any(), any(), any(), anyBoolean(), isNull(), isNull()))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
 
         mvc.perform(post("/api/v2/comments/{id}/replies", PARENT_ID.value())

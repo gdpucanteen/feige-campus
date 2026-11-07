@@ -515,11 +515,27 @@ public class SecondhandListingApplicationService {
      * 浏览数是展示口径，绝不能因为计数写失败让详情读 500。卖家本人查看自己的商品也计数，
      * 保持管道最小（任务要求）；如需"自己看不计"是产品口径，不在本修复范围。
      */
-    public void recordView(PublicId listingId) {
+    // 可选（UV/新用户维度 V149，2026-11-06）：null = 不记浏览用户（切片装配零感知）。
+    private volatile com.feige.v2.commerce.port.ListingViewPort listingViewPort;
+
+    /** 独立浏览用户端口：装配期注入；未注入时浏览只记 PV 列，不加 UV 维度。 */
+    public void setListingViewPort(com.feige.v2.commerce.port.ListingViewPort port) {
+        this.listingViewPort = port;
+    }
+
+    /** 详情页浏览计数：PV 原子 +1 + UV 一人一行（V149）；两者失败都静默——展示性维度。 */
+    public void recordView(com.feige.v2.contracts.tenant.ActiveTenant actor, PublicId listingId) {
         try {
             listings.incrementViewCount(listingId);
         } catch (RuntimeException ignored) {
             // 计数失败不影响详情读取
+        }
+        if (actor != null && listingViewPort != null) {
+            try {
+                listingViewPort.record(actor.tenantId(), listingId, actor.actorId(), time.now());
+            } catch (RuntimeException ignored) {
+                // UV 失败同样不影响详情读取；缺口由对账发现
+            }
         }
     }
 

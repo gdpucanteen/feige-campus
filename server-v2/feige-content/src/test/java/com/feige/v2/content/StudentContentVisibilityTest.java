@@ -405,6 +405,28 @@ class StudentContentVisibilityTest {
     }
 
     @Test
+    @DisplayName("P2-14 回归：被拒详情不泄漏元数据——板块/发布时刻置空，话题/媒体不解析")
+    void deniedDetailBlanksOptionalMetadata() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        PublicId contentId = world.publishVerifiedAuthorPost(AUTHOR, false,
+                ContentVisibilitySnapshot.Visibility.PUBLIC);
+        ViewerAccess unverified = viewerOf(world, ReaderCase.UNVERIFIED);
+
+        ContentDetailView denied = world.outlets.detail(unverified, contentId);
+        assertThat(denied.body().allowed()).isFalse();
+        assertThat(denied.boardId()).as("板块归属不外泄").isNull();
+        assertThat(denied.publishedAt()).as("发布时刻不外泄").isNull();
+        assertThat(denied.topics()).as("话题面不解析不外泄").isEmpty();
+        assertThat(denied.sourceContentId()).as("转发源不外泄").isNull();
+
+        // 允许读的路径不受影响：元数据照常下发
+        ContentDetailView allowed = world.outlets.detail(viewerOf(world, ReaderCase.VERIFIED_SAME_SCHOOL), contentId);
+        assertThat(allowed.body().allowed()).isTrue();
+        assertThat(allowed.boardId()).as("允许读的路径板块照常").isEqualTo(PublicId.parse(ContentFixtures.BOARD_ID));
+    }
+
+    @Test
     @DisplayName("未认证作者的内容不受闸门保护：闸门只保护认证用户")
     void unverifiedAuthorContentStaysReadable() {
         ContentFixtures.World world = new ContentFixtures.World();

@@ -73,10 +73,17 @@ public final class ContentOutletService {
     private volatile com.feige.v2.content.port.PartyRepository partyRepository;
     // 可选（匿名 persona，V138）：null = 匿名帖主展示名回落"认证用户"（纯内容单测环境零感知）。
     private volatile com.feige.v2.content.port.AnonymousPersonaPort personas;
+    // 可选（内容五格计数，V-14 2026-11-02）：null = 详情不带 ContentStats（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.ContentStatsQuery statsQuery;
 
     /** 匿名 persona 端口：装配期由 bootstrap 注入（与写侧同一实现实例，读侧单帖/批量两口径）。 */
     public void setAnonymousPersonaPort(com.feige.v2.content.port.AnonymousPersonaPort personas) {
         this.personas = personas;
+    }
+
+    /** 五格计数端口（V-14）：装配期由 bootstrap 注入；未注入时详情不带 stats（逐字段缺席）。 */
+    public void setStatsQuery(com.feige.v2.content.port.ContentStatsQuery statsQuery) {
+        this.statsQuery = statsQuery;
     }
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
@@ -127,6 +134,14 @@ public final class ContentOutletService {
     /** 组局事实端口（组局 v1）：装配期注入；未注入时详情/列表不带组局态。 */
     public void setPartyRepository(com.feige.v2.content.port.PartyRepository repository) {
         this.partyRepository = repository;
+    }
+
+    // 可选（UV/新用户维度 2026-11-06）：null = 不记浏览用户（切片装配零感知）。
+    private volatile com.feige.v2.content.port.ContentViewPort contentViewPort;
+
+    /** 独立浏览用户端口：装配期注入；未注入时浏览只记 PV 事实，不加 UV 维度。 */
+    public void setContentViewPort(com.feige.v2.content.port.ContentViewPort port) {
+        this.contentViewPort = port;
     }
 
     /**
@@ -189,10 +204,36 @@ public final class ContentOutletService {
             Boolean viewerJoined = viewer.anonymous() ? null
                     : parties.findMember(content.tenantId(), content.id(), viewer.actorId())
                             .map(com.feige.v2.content.port.PartyRepository.Member::active).orElse(false);
-            return new ContentPartyState(content.id(), row.facts(), row.signedUpCount(), viewerJoined);
+            return new ContentPartyState(content.id(), row.facts(), row.signedUpCount(), row.closedAt(),
+                    viewerJoined);
         } catch (RuntimeException ex) {
             // 降级可观测：静默吞掉等于组局态永远黑盒（与投票态同一教训）。
             LOG.warn("组局态读回失败，详情降级为无组局态 contentId={} type={} status={}",
+                    content.id().value(), content.type(), content.status(), ex);
+            return null;
+        }
+    }
+
+    /**
+     * 详情五格计数（V-14 2026-11-02）：契约 {@code ContentStats} 的读出口。
+     * 每次详情装配现算（端口实现内 1 次聚合点查）——缓存只存共享投影，计数是随时被
+     * 写侧推进的事实，绝不进缓存；被拒详情不带计数（占位视图不给"计数探针"）；
+     * 端口缺席或查询故障返回 null（详情不因展示性计数失败），列表出口刻意不接
+     * （成本边界登记在 {@code V2ContentController} 类注释，不在读出口顺手扩散）。
+     */
+    private com.feige.v2.content.port.ContentStatsQuery.Stats statsOf(Content content, AccessDecision decision) {
+        if (!decision.allowed()) {
+            return null;
+        }
+        com.feige.v2.content.port.ContentStatsQuery query = this.statsQuery;
+        if (query == null) {
+            return null;
+        }
+        try {
+            return query.statsOf(content.id());
+        } catch (RuntimeException ex) {
+            // 降级可观测：静默吞掉等于计数永远黑盒（与投票态/组局态同一教训）。
+            LOG.warn("内容计数读回失败，详情降级为无统计 contentId={} type={} status={}",
                     content.id().value(), content.type(), content.status(), ex);
             return null;
         }
@@ -593,6 +634,17 @@ public final class ContentOutletService {
             return;
         }
         ContentFactKind kind = decision.allowed() ? ContentFactKind.VIEW : ContentFactKind.DENIED_READ;
+        // UV/新用户维度（2026-11-06）：只有放行读取才记独立浏览用户——被拒读取不该把
+        // 越权尝试算进"几个人看过"；端口缺席（切片）时跳过，PV 事实照旧。
+        if (decision.allowed() && contentViewPort != null) {
+            try {
+                contentViewPort.record(content.tenantId(), content.id(), viewer.actorId(), time.now());
+            } catch (RuntimeException ex) {
+                // UV 是展示性维度，失败不阻断详情装配（PV 事实已落）；缺口由对账发现。
+                LOG.warn("浏览用户记录失败 contentId={} viewer={}", content.id().value(),
+                        viewer.actorId().value(), ex);
+            }
+        }
         String scope = kind.name() + ":" + content.id().value() + ":" + viewer.actorId().value()
                 + ":" + time.nowEpochSecond();
         facts.insertIfAbsent(decision.allowed()
@@ -776,13 +828,14 @@ public final class ContentOutletService {
         java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(content.tenantId(), List.of(content));
         ContentPollState poll = decision.allowed() ? pollStateOf(viewer, content) : null;
         ContentPartyState party = decision.allowed() ? partyStateOf(viewer, content) : null;
+        com.feige.v2.content.port.ContentStatsQuery.Stats stats = statsOf(content, decision);
         return new ContentDetailView(content.id(), content.tenantId(), content.type(), content.status(),
                 content.revision(), policyVersion, body, note, content.redactedTitle(decision), content.repostOf(),
                 author, signedMedia, topicsOf(content, topicNames), content.boardId(),
                 content.pinned(), content.collapsed(),
                 content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
                 comments.views(), comments.nextCursor(), cacheKey, fromCache,
-                content.visibility().visibility(), poll, content.threadRootId(), party,
+                content.visibility().visibility(), poll, content.threadRootId(), party, stats,
                 content.visibility().anonymous(),
                 viewer != null && !viewer.anonymous()
                         && viewer.actorId().equals(content.visibility().authorId()));

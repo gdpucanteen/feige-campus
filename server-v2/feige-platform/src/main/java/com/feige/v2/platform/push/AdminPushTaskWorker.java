@@ -43,6 +43,9 @@ public final class AdminPushTaskWorker {
     public static final String KIND = "SYSTEM_ANNOUNCEMENT";
     private static final ZoneId SERVER_ZONE = ZoneId.of("Asia/Shanghai");
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(AdminPushTaskWorker.class);
+
     private final AdminPushTaskRepository tasks;
     private final AdminPushTargetGateway targets;
     private final NotificationApplicationService notifications;
@@ -195,7 +198,11 @@ public final class AdminPushTaskWorker {
                 case SUPPRESSED, DUPLICATE -> Outcome.SKIPPED;
             };
         } catch (RuntimeException ex) {
-            // 站内信事实都没落下来：如实记失败，不让一个坏收件人拖垮整批
+            // 站内信事实都没落下来：如实记失败，不让一个坏收件人拖垮整批。
+            // P2：异常现场必须留痕（此前被吞成裸 FAILED 计数，DB 抖动 = 该收件人永久
+            // 漏推且事后无日志可查，与"站内信事实是必达出口"的类注释不符）。
+            LOG.warn("运营推送单收件人投递失败（任务={} 收件人={}）: {}", taskId, recipient.accountId(),
+                    ex.getMessage(), ex);
             return Outcome.FAILED;
         }
     }

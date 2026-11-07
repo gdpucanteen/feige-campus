@@ -143,7 +143,12 @@ class V2SecondhandInteractionControllerTest {
         // 身份侧"当前"快照已掉认证：展示名跟当前走，认证状态跟落库那一刻走
         when(authors.findAuthor(commenter)).thenReturn(Optional.of(new AuthorSnapshot(
                 commenter, "张同学", (long) V2TradeEndpointHarness.TENANT, VerificationStatus.UNVERIFIED, false)));
-        when(authors.pseudonymFor(anonymousCommenter, V2TradeEndpointHarness.TENANT)).thenReturn(pseudonym);
+        // P2（2026-11-07）：留言列表展示名走批量端口，桩同口径
+        when(authors.findAuthors(any())).thenReturn(java.util.List.of(new AuthorSnapshot(
+                commenter, "张同学", (long) V2TradeEndpointHarness.TENANT, VerificationStatus.UNVERIFIED, false)));
+        // P2（2026-11-07）：别名口径升级为按商品作用域（pseudonymForScope，G6 防跨商品关联）
+        when(authors.pseudonymForScope(anonymousCommenter, V2TradeEndpointHarness.TENANT,
+                V2TradeEndpointHarness.LISTING)).thenReturn(pseudonym);
 
         mvc.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/comments")
                         .header("Authorization", "Bearer stranger-token"))

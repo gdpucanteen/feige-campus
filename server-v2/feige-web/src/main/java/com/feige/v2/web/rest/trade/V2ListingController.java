@@ -69,16 +69,21 @@ public class V2ListingController {
     /** 浏览足迹（V117）：详情读取后 upsert，失败静默不影响读取。 */
     private final com.feige.v2.commerce.application.BrowseHistoryApplicationService browseHistory;
 
+    // 可选（UV/新用户维度 V149，2026-11-06）：null = 详情不带 UV 两格（切片装配容忍）。
+    private final com.feige.v2.commerce.port.ListingViewPort listingViews;
+
     public V2ListingController(SecondhandListingApplicationService listings,
                                com.feige.v2.content.port.AuthorQueryPort authors,
                                com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants,
                                com.feige.v2.content.port.MediaAccessPort mediaAccess,
-                               com.feige.v2.commerce.application.BrowseHistoryApplicationService browseHistory) {
+                               com.feige.v2.commerce.application.BrowseHistoryApplicationService browseHistory,
+                               org.springframework.beans.factory.ObjectProvider<com.feige.v2.commerce.port.ListingViewPort> listingViews) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.wants = Objects.requireNonNull(wants, "wants");
         this.mediaAccess = Objects.requireNonNull(mediaAccess, "mediaAccess");
         this.browseHistory = Objects.requireNonNull(browseHistory, "browseHistory");
+        this.listingViews = listingViews.getIfAvailable();
     }
 
     /**
@@ -140,11 +145,23 @@ public class V2ListingController {
         SecondhandListing listing = listings.detail(actor, requireId(id));
         // 浏览数是读路径副作用：详情已裁决可见性后原子 +1（失败不影响本次读取）。
         // 本次响应仍回显读取时的 viewCount（+1 在下一次读取可见），与计数器的最终一致口径一致。
-        listings.recordView(listing.listingId());
+        listings.recordView(actor, listing.listingId());
+        // UV/新用户维度（V149）：详情响应带"几个人看过/今日新增"；失败或缺端口时两格缺席。
+        Long viewerCount = null;
+        Long newViewerCount = null;
+        if (listingViews != null) {
+            try {
+                viewerCount = listingViews.countViewers(listing.listingId());
+                newViewerCount = listingViews.countNewViewersSince(listing.listingId(),
+                        java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.DAYS));
+            } catch (RuntimeException ignored) {
+                // 展示性维度，失败不阻断详情
+            }
+        }
         // 浏览足迹（V117）：详情可见性已裁决，写 (user, listing) upsert；失败静默。
         browseHistory.record(actor, listing.listingId());
         // 可见性已由 detail 裁决，wantCount 是公开计数事实，单查即可（不经 stateOf 再走一遍 detail）。
-        return viewOf(listing, actor, wants.countFor(actor, listing.listingId()));
+        return viewOf(listing, actor, wants.countFor(actor, listing.listingId()), authors, viewerCount, newViewerCount);
     }
 
     /** keyword 查询参数与契约 {@code /admin/courses} 的 keyword 同一上限。 */
@@ -359,7 +376,7 @@ public class V2ListingController {
                               String contactPolicy, List<String> mediaIds, String state, String tenantId,
                               Long viewCount, Long wantCount, Instant createdAt, Instant updatedAt,
                               String tradeLocation, Boolean escrowSupported, Long originalPriceMinor,
-                              String tradeMode) {
+                              String tradeMode, Long viewerCount, Long newViewerCount) {
     }
 
     /**
@@ -406,7 +423,7 @@ public class V2ListingController {
      * {@code wantCount} 由调用方供给（单条 = 单查，列表 = 批量）：本方法不做第二份数据访问。
      */
     ListingView viewOf(SecondhandListing listing, ActiveTenant viewer, Long wantCount) {
-        return viewOf(listing, viewer, wantCount, authors);
+        return viewOf(listing, viewer, wantCount, authors, null, null);
     }
 
     /**
@@ -415,6 +432,13 @@ public class V2ListingController {
      */
     static ListingView viewOf(SecondhandListing listing, ActiveTenant viewer, Long wantCount,
                               com.feige.v2.content.port.AuthorQueryPort authors) {
+        return viewOf(listing, viewer, wantCount, authors, null, null);
+    }
+
+    /** UV 全参形态（V149）：仅详情出口带两格；列表/橱窗出口传 null（缺席）。 */
+    static ListingView viewOf(SecondhandListing listing, ActiveTenant viewer, Long wantCount,
+                              com.feige.v2.content.port.AuthorQueryPort authors,
+                              Long viewerCount, Long newViewerCount) {
         boolean masked = listing.anonymous() && viewer != null && !listing.sellerId().equals(viewer.actorId())
                 && !viewer.role().administrative();
         SellerView seller = masked
@@ -431,7 +455,8 @@ public class V2ListingController {
                 Boolean.TRUE,
                 // 原价（划线价，P2-3）与交易方式（P2-8）是选填：历史行/未填写如实回 null，不编默认值。
                 listing.originalPrice() == null ? null : listing.originalPrice().minor(),
-                listing.tradeMode() == null ? null : listing.tradeMode().name());
+                listing.tradeMode() == null ? null : listing.tradeMode().name(),
+                viewerCount, newViewerCount);
     }
 
     // ------------------------------------------------------------------ 私有

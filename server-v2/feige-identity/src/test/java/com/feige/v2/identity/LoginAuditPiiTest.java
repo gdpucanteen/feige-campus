@@ -29,7 +29,7 @@ class LoginAuditPiiTest {
         harness.login("13800138000");
         harness.loginWithWrongPassword("13800138000");
 
-        List<LoginAuditEntry> rows = harness.loginAudit.list(null, 50, null, null, false).items();
+        List<LoginAuditEntry> rows = harness.loginAudit.list(null, 50, null, null, false, null).items();
         assertThat(rows).hasSize(2);
         assertThat(rows).allSatisfy(row -> {
             assertThat(row.identifier()).isEqualTo("138****8000");
@@ -48,7 +48,7 @@ class LoginAuditPiiTest {
 
         harness.login("alice@example.com");
 
-        LoginAuditEntry row = harness.loginAudit.list(null, 50, null, null, false).items().get(0);
+        LoginAuditEntry row = harness.loginAudit.list(null, 50, null, null, false, null).items().get(0);
         assertThat(row.identifier()).isEqualTo("a***@example.com");
     }
 
@@ -61,7 +61,7 @@ class LoginAuditPiiTest {
 
         harness.login("alice");
 
-        assertThat(harness.loginAudit.list(null, 50, null, null, false).items().get(0).identifier())
+        assertThat(harness.loginAudit.list(null, 50, null, null, false, null).items().get(0).identifier())
                 .isEqualTo("alice");
     }
 
@@ -83,7 +83,7 @@ class LoginAuditPiiTest {
         assertThat(port.purgeBefore(cutoff, 2)).isEqualTo(2);
         assertThat(port.purgeBefore(cutoff, 2)).as("剩余 1 条过期行").isEqualTo(1);
         assertThat(port.purgeBefore(cutoff, 2)).as("重复调用幂等：已无可删行").isZero();
-        assertThat(port.list(null, 50, null, null, false).items()).hasSize(3)
+        assertThat(port.list(null, 50, null, null, false, null).items()).hasSize(3)
                 .allSatisfy(row -> assertThat(row.identifier()).startsWith("fresh-"));
     }
 
@@ -95,7 +95,7 @@ class LoginAuditPiiTest {
         harness.register("bob", IdentityHarness.SCHOOL_A);
         // 记录后清空：至少验证正常路径仍可登录（写入脱敏不改变登录结果）。
         harness.login("bob");
-        assertThat(harness.loginAudit.list(null, 50, null, null, false).items()).hasSize(1);
+        assertThat(harness.loginAudit.list(null, 50, null, null, false, null).items()).hasSize(1);
     }
 
     private static LoginAuditEntry entry(String identifier, Instant occurredAt) {

@@ -123,9 +123,10 @@ public class V2CommentController {
     }
 
     /**
-     * 楼中楼回复。路径 {@code {id}} 就是父评论，内容 ID 由领域侧从父评论事实反查
-     * （见 {@code CommentApplicationService#replyTo}）；请求体的 {@code replyToCommentId} 是契约给的
-     * 冗余入口，只允许与路径一致——否则"回复挂在 A 下、父评论在 B 下"就有伪造面。
+     * 楼中楼回复。路径 {@code {id}} 就是父评论（楼层），内容 ID 由领域侧从父评论事实反查。
+     * P0-3（2026-11-06）：请求体 {@code replyToCommentId} 是<b>被@的那条回复</b>的 ID——传路径 ID
+     * （或不传）= 直接回复楼层；传该楼层下某条回复 = 被@那位成为 REPLY 通知收件人。目标必须在
+     * 该楼层下，由领域校验；身份从目标评论反查，绝不信任客户端传账号 ID。
      */
     @PostMapping("/comments/{id}/replies")
     @ResponseStatus(HttpStatus.CREATED)
@@ -133,13 +134,11 @@ public class V2CommentController {
                                           @RequestBody @Valid CommentReplyRequest body,
                                           HttpServletRequest request) {
         PublicId parentCommentId = requireId(id);
-        if (body.replyToCommentId() != null && !body.replyToCommentId().equals(parentCommentId)) {
-            throw ErrorCode.VALIDATION_FAILED.of("replyToCommentId 必须与路径中的父评论 ID 一致");
-        }
         SocialCommandContext ctx = commandContext(request);
         CommentApplicationService.CommentView posted =
                 comments.replyTo(ctx, parentCommentId, body.body(), Boolean.TRUE.equals(body.anonymous()),
-                        body.mediaIds());
+                        body.mediaIds(),
+                        body.replyToCommentId());
         return toView(posted, ctx.verification());
     }
 

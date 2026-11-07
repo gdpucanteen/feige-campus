@@ -28,7 +28,9 @@ import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandOffer;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
+import com.feige.v2.commerce.port.SecondhandOfferRepository;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.domain.trade.TradeEscrowState;
 import com.feige.v2.commerce.domain.trade.TradeShippingState;
@@ -1109,12 +1111,12 @@ public final class CommerceFakes {
             return new EarningsBucket(hits.size(), income);
         }
 
+        /** 与 jOOQ 侧同谓词：PAID 且无骑手 + 付款时刻 + 本单快照接单窗口越线（V147 按行算）。 */
         @Override
-        public synchronized CursorPage<ErrandOrder> findPaidUnacceptedBefore(Instant paidBefore, String cursor,
-                                                                            int limit) {
+        public synchronized CursorPage<ErrandOrder> findAcceptanceOverdue(Instant now, String cursor, int limit) {
             return page(store.values().stream()
                     .filter(order -> order.orderState() == ErrandOrderState.PAID && order.riderId() == null)
-                    .filter(order -> order.paidAt() != null && !order.paidAt().isAfter(paidBefore))
+                    .filter(order -> reached(order.acceptanceDeadline(), now))
                     .toList(), ErrandOrder::orderId, cursor, limit);
         }
 
@@ -1127,24 +1129,27 @@ public final class CommerceFakes {
                     .toList(), ErrandOrder::orderId, cursor, limit);
         }
 
-        /** 与 jOOQ 侧同谓词：ACCEPTED 且有骑手 + 接单时刻越线（P1-15 PICKUP_TIMEOUT）。 */
+        /** 与 jOOQ 侧同谓词：ACCEPTED 且有骑手 + 接单时刻 + 本单快照取货窗口越线（P1-15 PICKUP_TIMEOUT）。 */
         @Override
-        public synchronized CursorPage<ErrandOrder> findAcceptedBefore(Instant acceptedBefore, String cursor,
-                                                                       int limit) {
+        public synchronized CursorPage<ErrandOrder> findPickupOverdue(Instant now, String cursor, int limit) {
             return page(store.values().stream()
                     .filter(order -> order.orderState() == ErrandOrderState.ACCEPTED && order.riderId() != null)
-                    .filter(order -> order.acceptedAt() != null && !order.acceptedAt().isAfter(acceptedBefore))
+                    .filter(order -> reached(order.pickupDeadline(), now))
                     .toList(), ErrandOrder::orderId, cursor, limit);
         }
 
-        /** 与 jOOQ 侧同谓词：PICKED_UP 且有骑手 + 取货时刻越线（P1-15 DELIVERY_TIMEOUT）。 */
+        /** 与 jOOQ 侧同谓词：PICKED_UP 且有骑手 + 取货时刻 + 本单快照送达窗口越线（P1-15 DELIVERY_TIMEOUT）。 */
         @Override
-        public synchronized CursorPage<ErrandOrder> findPickedUpBefore(Instant pickedUpBefore, String cursor,
-                                                                       int limit) {
+        public synchronized CursorPage<ErrandOrder> findDeliveryOverdue(Instant now, String cursor, int limit) {
             return page(store.values().stream()
                     .filter(order -> order.orderState() == ErrandOrderState.PICKED_UP && order.riderId() != null)
-                    .filter(order -> order.pickedUpAt() != null && !order.pickedUpAt().isAfter(pickedUpBefore))
+                    .filter(order -> reached(order.deliveryDeadline(), now))
                     .toList(), ErrandOrder::orderId, cursor, limit);
+        }
+
+        /** 含头：截止时刻本身即到期（与 SQL 的 {@code <=} 一致）；截止缺席不算到期。 */
+        private static boolean reached(Instant deadline, Instant now) {
+            return deadline != null && !deadline.isAfter(now);
         }
 
         /** 与 jOOQ 侧同谓词：待确认 + 服务端截止时间到期，按截止时间扫描（V4 CONFIRMATION_TIMEOUT）。 */
@@ -2461,6 +2466,22 @@ public final class CommerceFakes {
             return true;
         }
 
+        @Override
+        public synchronized Optional<Instant> lastAuthoredAt(long tenantId, PublicId authorId) {
+            return store.values().stream()
+                    .filter(comment -> comment.tenantId() == tenantId && comment.authorId().equals(authorId))
+                    .map(com.feige.v2.commerce.domain.trade.SecondhandListingComment::createdAt)
+                    .max(Comparator.naturalOrder());
+        }
+
+        @Override
+        public synchronized long countAuthoredSince(long tenantId, PublicId authorId, Instant since) {
+            return store.values().stream()
+                    .filter(comment -> comment.tenantId() == tenantId && comment.authorId().equals(authorId))
+                    .filter(comment -> !comment.createdAt().isBefore(since))
+                    .count();
+        }
+
         public synchronized List<com.feige.v2.commerce.domain.trade.SecondhandListingComment> all() {
             return store.values().stream().sorted(Comparator.comparing(
                     com.feige.v2.commerce.domain.trade.SecondhandListingComment::id, BY_ID)).toList();
@@ -2718,6 +2739,107 @@ public final class CommerceFakes {
         public synchronized boolean existsByName(long tenantId, String name) {
             return store.values().stream()
                     .anyMatch(row -> row.tenantId() == tenantId && row.name().equals(name));
+        }
+    }
+
+    /**
+     * 二手议价仓储假件：CAS 语义（version+期望状态双条件）与 {@code uk_offer_active}
+     * 唯一键语义（同商品同买家有效报价只能插一条）都与真库一致，服务层测试才能复现并发缺口。
+     */
+    public static final class SecondhandOffers implements SecondhandOfferRepository {
+
+        private final Map<PublicId, SecondhandOffer> store = new ConcurrentHashMap<>();
+
+        public synchronized void put(SecondhandOffer offer) {
+            store.put(offer.id(), offer);
+        }
+
+        public synchronized int size() {
+            return store.size();
+        }
+
+        @Override
+        public synchronized Optional<SecondhandOffer> findById(long tenantId, PublicId offerId) {
+            return Optional.ofNullable(store.get(offerId)).filter(offer -> offer.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized Optional<SecondhandOffer> findActive(long tenantId, PublicId listingId, PublicId buyerId) {
+            return store.values().stream()
+                    .filter(offer -> offer.tenantId() == tenantId && offer.listingId().equals(listingId)
+                            && offer.buyerId().equals(buyerId))
+                    .filter(offer -> offer.state() == SecondhandOffer.State.PENDING
+                            || offer.state() == SecondhandOffer.State.ACCEPTED)
+                    .findFirst();
+        }
+
+        @Override
+        public synchronized boolean insert(SecondhandOffer offer) {
+            // 真库 uk_offer_active 拦"同商品同买家已有有效报价"；假件复刻这一裁决。
+            boolean hasActive = store.values().stream().anyMatch(existing -> existing.tenantId() == offer.tenantId()
+                    && existing.listingId().equals(offer.listingId()) && existing.buyerId().equals(offer.buyerId())
+                    && (existing.state() == SecondhandOffer.State.PENDING
+                            || existing.state() == SecondhandOffer.State.ACCEPTED));
+            if (hasActive) {
+                return false;
+            }
+            return store.putIfAbsent(offer.id(), offer) == null;
+        }
+
+        @Override
+        public synchronized boolean update(SecondhandOffer offer, long expectedVersion,
+                                           SecondhandOffer.State expectedState) {
+            SecondhandOffer current = store.get(offer.id());
+            if (current == null || current.version() != expectedVersion || current.state() != expectedState) {
+                return false;
+            }
+            store.put(offer.id(), offer);
+            return true;
+        }
+
+        @Override
+        public synchronized CursorPage<SecondhandOffer> pageForBuyer(long tenantId, PublicId buyerId,
+                                                                     SecondhandOffer.State state, PublicId cursor,
+                                                                     int limit) {
+            return pageFiltered(offer -> offer.tenantId() == tenantId && offer.buyerId().equals(buyerId)
+                    && (state == null || offer.state() == state), cursor, limit);
+        }
+
+        @Override
+        public synchronized CursorPage<SecondhandOffer> pageForSeller(long tenantId, PublicId sellerId,
+                                                                      SecondhandOffer.State state, PublicId cursor,
+                                                                      int limit) {
+            return pageFiltered(offer -> offer.tenantId() == tenantId && offer.sellerId().equals(sellerId)
+                    && (state == null || offer.state() == state), cursor, limit);
+        }
+
+        @Override
+        public synchronized int expireStale(long tenantId, Instant now) {
+            int changed = 0;
+            for (Map.Entry<PublicId, SecondhandOffer> entry : store.entrySet()) {
+                SecondhandOffer offer = entry.getValue();
+                if (offer.tenantId() == tenantId
+                        && (offer.state() == SecondhandOffer.State.PENDING
+                                || offer.state() == SecondhandOffer.State.ACCEPTED)
+                        && offer.expiresAt().isBefore(now)) {
+                    entry.setValue(offer.expire(now));
+                    changed++;
+                }
+            }
+            return changed;
+        }
+
+        private synchronized CursorPage<SecondhandOffer> pageFiltered(
+                java.util.function.Predicate<SecondhandOffer> predicate, PublicId cursor, int limit) {
+            List<SecondhandOffer> rows = store.values().stream()
+                    .filter(predicate)
+                    .sorted(java.util.Comparator.comparing((SecondhandOffer offer) -> offer.id().value()).reversed())
+                    .toList();
+            List<SecondhandOffer> window = cursor == null ? rows
+                    : rows.stream().dropWhile(offer -> !offer.id().equals(cursor)).skip(1).toList();
+            List<SecondhandOffer> items = window.size() > limit ? window.subList(0, limit) : window;
+            boolean hasMore = window.size() > limit;
+            return new CursorPage<>(items, hasMore ? items.get(items.size() - 1).id().value() : null, hasMore);
         }
     }
 }

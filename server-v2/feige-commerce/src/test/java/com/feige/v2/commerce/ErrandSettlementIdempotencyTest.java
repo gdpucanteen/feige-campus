@@ -29,6 +29,8 @@ import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
 import com.feige.v2.commerce.application.ErrandApplicationService.RefundReceipt;
 import com.feige.v2.commerce.application.ErrandApplicationService.ScanQuery;
 import com.feige.v2.commerce.application.ErrandApplicationService.SettlementReceipt;
+import com.feige.v2.commerce.application.ErrandApplicationService.OpenDispute;
+import com.feige.v2.commerce.application.ErrandApplicationService.ResolveDispute;
 import com.feige.v2.commerce.application.ErrandApplicationService.TimeoutKind;
 import com.feige.v2.commerce.application.ErrandApplicationService.TimeoutTask;
 import com.feige.v2.commerce.application.ErrandEvidenceService;
@@ -85,11 +87,14 @@ class ErrandSettlementIdempotencyTest {
     private static final Money FEE = Money.ofCnyMinor(2_000L);
     private static final Duration ACCEPTANCE_WINDOW = Duration.ofHours(2);
     private static final int FEE_BASIS_POINTS = 300;
-    /** 与状态机测试同参数的合法 V4 策略快照：证据两阶段各 REQUIRED 1 张，自动完结 48h。 */
+    /**
+     * 与状态机测试同参数的合法 V4 策略快照：证据两阶段各 REQUIRED 1 张，自动完结 48h。
+     * V147 起接单窗口、抽成与违约比例都取订单快照：违约 10%（1_000）是本类断言 ¥2.00 扣款的前提。
+     */
     private static final ErrandFulfillmentPolicy V4_POLICY = new ErrandFulfillmentPolicy(1,
             new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
             new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
-            30, 48, 5, 180, 7, false);
+            30, 48, 5, 180, 7, false, (int) ACCEPTANCE_WINDOW.toMinutes(), 120, 240, FEE_BASIS_POINTS, 1_000);
 
     private final TimeProvider.MutableTimeProvider time = TimeProvider.mutable(T0);
     private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
@@ -379,6 +384,55 @@ class ErrandSettlementIdempotencyTest {
         // 被拒期间一条命令都没投出去；解封后重投一次即成功，事件也只广播一次
         assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING)).isEqualTo(1);
         assertThat(events.countOf(EventKind.SETTLEMENT_REQUESTED)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("P0-03 完成单售后退款在途时，SETTLEMENT_SUBMIT 扫描不得重投骑手收益")
+    void settlementScanDoesNotReplayRiderEarningWhileAfterSaleRefundInFlight() {
+        ErrandOrder delivered = deliver(accept(paid(placed())));
+        service.finishReceiptCodeCompletion(TENANT, delivered.orderId(), "4321", rider, key("p03-complete"), "t");
+        ErrandOrder completed = orders.findById(delivered.orderId()).orElseThrow();
+
+        // 放款失败：钱回到担保户，settlement=SETTLEMENT_FAILED —— 这正是重投扫描会命中并补投的形状
+        service.recordSettlementResult(new SettlementReceipt(TENANT, completed.orderId(),
+                completed.orderId().value() + ":RIDER_EARNING", false, "渠道拒绝", "t"));
+        // 售后裁决支持用户：同一笔担保资金派生一笔在途退款（ER-3 允许的出口，钱正等退回用户）
+        service.openPostCompletionDispute(new OpenDispute(TENANT, completed.orderId(), "DAMAGED",
+                "商品破损", "t"), publisher);
+        ErrandOrder upheld = service.resolvePostCompletionDispute(new ResolveDispute(TENANT,
+                completed.orderId(), true, "复核成立", "AP-P03", "售后裁决", "t"), admin);
+        assertThat(upheld.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING)).isEqualTo(1);
+
+        // 重投窗口到：扫描命中这条完成单。此前 completed 分支只判 SETTLED，退款在途也照样再投一次
+        // 骑手收益 ⇒ 同一笔担保资金两头出账（用户的退款在路上，骑手又收一遍）。
+        time.advance(Duration.ofMinutes(11));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
+        TimeoutTask task = due.items().stream()
+                .filter(candidate -> candidate.orderId().equals(completed.orderId()))
+                .findFirst().orElseThrow();
+        assertThat(service.applyTimeout(task, "t")).isEmpty();
+
+        // 收益命令一条都没多投，已接受的也只有一条；订单事实不动，退款仍在途
+        assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING)).isEqualTo(1);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).hasSize(1);
+        ErrandOrder after = orders.findById(completed.orderId()).orElseThrow();
+        assertThat(after.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(after.settlementState()).isEqualTo(SettlementState.SETTLEMENT_FAILED);
+
+        // 退款回执落地后仍不得放款：钱已全额退回用户，骑手收益属平台赔付口径，不在本聚合。
+        // 扫描仍会把这条结算未完成的单列出来（队列谓词按 settlement 事实筛），但一分都不能投出去。
+        service.confirmRefund(new RefundReceipt(TENANT, completed.orderId(), upheld.pendingRefundTicket(),
+                FEE, "msg-p03-settle", "t"));
+        time.advance(Duration.ofMinutes(11));
+        CursorPage<TimeoutTask> afterRefund = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT,
+                new ScanQuery(null, 20));
+        for (TimeoutTask candidate : afterRefund.items()) {
+            if (candidate.orderId().equals(completed.orderId())) {
+                assertThat(service.applyTimeout(candidate, "t")).isEmpty();
+            }
+        }
+        assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING)).isEqualTo(1);
     }
 
     @Test

@@ -71,7 +71,8 @@ public record CommerceConfiguration(CommercePolicy policy) {
     /**
      * 生产默认口径：预约 15 分钟、支付 30 分钟、发货 3 天、骑手接单 2 小时、
      * 取货 2 小时、送达 4 小时、自动确认收货 10 天、仲裁举证 2 天；
-     * 卖家佣金 2%、骑手佣金 3%、骑手违约扣 1%；
+     * 卖家佣金 2%、骑手佣金 3%、骑手违约扣 1%（口径提示：二手佣金/骑手抽成的运营真源在二手全局设置
+     * FeePolicy 与跑腿配置中心；本行 200/300/100 是测试/无快照回落档，生产结算恒走费率快照）。
      * 结算命令 6 小时内可重投、回执丢失 10 分钟后重试。
      *
      * <p>取货/送达窗口（P1-15）必须显式声明：它们是"骑手接单后不履约"这条链的唯一触发阈值，
@@ -145,6 +146,8 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.identifiers(), ports.time(), unitOfWork);
         SecondhandCreditApplicationService credit = new SecondhandCreditApplicationService(ports.creditStore(),
                 ports.time());
+        // P1-S8：仲裁裁决同事务落败诉扣分；credit 晚于 trades 构造，setter 补线。
+        trades.setCreditService(credit);
         RiderApplicationService riders = new RiderApplicationService(ports.riderProfiles(), ports.riderDocuments(),
                 ports.riderEligibility(), ports.errandOrders(), ports.errandEvidenceMedia(), ports.events(),
                 ports.identifiers(), ports.time(), riderTermsVersion);

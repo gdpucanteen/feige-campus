@@ -117,7 +117,7 @@ class LoginAuditRetentionWorkerTest {
 
         @Override
         public CursorPage<LoginAuditEntry> list(PublicId cursor, int limit, Long tenantId,
-                                                Boolean successFilter, boolean anomalyOnly) {
+                                                Boolean successFilter, boolean anomalyOnly, PublicId accountIdFilter) {
             throw new UnsupportedOperationException();
         }
     }

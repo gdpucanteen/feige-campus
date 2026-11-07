@@ -575,6 +575,17 @@ public final class SocialFixtures {
         }
 
         @Override
+        public CursorPage<Comment> adminPageByAuthor(long tenantId, PublicId authorId, String cursor, int limit) {
+            // 治理视角（并行批次 adminPageByAuthor 收口，2026-11-07）：同租户某作者的全部评论，
+            // 不过滤状态，id 倒序游标分页（与 adminPageOfContent 同形，jOOQ 实现同语义）。
+            List<Comment> ofAuthor = rows.values().stream()
+                    .filter(c -> c.tenantId() == tenantId && authorId.equals(c.authorId()))
+                    .sorted(ID_DESC)
+                    .toList();
+            return pageOf(ofAuthor, cursor, limit, false);
+        }
+
+        @Override
         public long countAuthoredSince(long tenantId, PublicId authorId, java.time.Instant since) {
             // 防注水计数（2026-10-24 编译补齐）：同租户、同作者、since 之后落库的评论条数
             return rows.values().stream()

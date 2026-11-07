@@ -56,7 +56,7 @@ class V2SecondhandOfferControllerTest {
     @Test
     @DisplayName("POST /listings/{id}/offers：201；金额/留言下传，缺幂等头 400")
     void createsOffer() throws Exception {
-        when(offers.makeOffer(any(), eq(LISTING), eq(9_900L), eq("CNY"), eq("便宜点")))
+        when(offers.makeOffer(any(), eq(LISTING), eq(9_900L), eq("CNY"), eq("便宜点"), any()))
                 .thenReturn(view(SecondhandOffer.State.PENDING));
 
         mvc.perform(post("/api/v2/secondhand/listings/" + LISTING.value() + "/offers")
@@ -103,9 +103,9 @@ class V2SecondhandOfferControllerTest {
     @Test
     @DisplayName("accept/reject/cancel：走对应用例并回执；缺幂等头 400")
     void decisionsRouteToService() throws Exception {
-        when(offers.accept(any(), eq(OFFER))).thenReturn(view(SecondhandOffer.State.ACCEPTED));
-        when(offers.reject(any(), eq(OFFER))).thenReturn(view(SecondhandOffer.State.REJECTED));
-        when(offers.cancel(any(), eq(OFFER))).thenReturn(view(SecondhandOffer.State.CANCELLED));
+        when(offers.accept(any(), eq(OFFER), any())).thenReturn(view(SecondhandOffer.State.ACCEPTED));
+        when(offers.reject(any(), eq(OFFER), any())).thenReturn(view(SecondhandOffer.State.REJECTED));
+        when(offers.cancel(any(), eq(OFFER), any())).thenReturn(view(SecondhandOffer.State.CANCELLED));
 
         for (String action : List.of("accept", "reject", "cancel")) {
             mvc.perform(post("/api/v2/secondhand/offers/" + OFFER.value() + "/" + action)
@@ -113,8 +113,8 @@ class V2SecondhandOfferControllerTest {
                             .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
                     .andExpect(status().isOk());
         }
-        verify(offers).accept(any(), eq(OFFER));
-        verify(offers).reject(any(), eq(OFFER));
-        verify(offers).cancel(any(), eq(OFFER));
+        verify(offers).accept(any(), eq(OFFER), any());
+        verify(offers).reject(any(), eq(OFFER), any());
+        verify(offers).cancel(any(), eq(OFFER), any());
     }
 }

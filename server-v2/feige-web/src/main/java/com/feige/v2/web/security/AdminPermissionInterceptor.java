@@ -103,6 +103,7 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/secondhand/users/**", "secondhand.profile"),
             new Rule(null, "/api/v2/admin/secondhand/settings", "secondhand.settings"),
             // 类目/成色是交易配置面：与交易设置同权（运营维护，不涉及审核判断）
+            new Rule(null, "/api/v2/admin/secondhand/comments**", "secondhand.review"),
             new Rule(null, "/api/v2/admin/secondhand/categories**", "secondhand.settings"),
             new Rule(null, "/api/v2/admin/secondhand/conditions**", "secondhand.settings"),
             // 争议列表与裁决落在订单治理面：裁决会改订单状态并触发退款，与 /admin/orders 同权

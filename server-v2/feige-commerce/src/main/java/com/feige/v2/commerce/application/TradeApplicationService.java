@@ -195,6 +195,14 @@ public class TradeApplicationService {
         orderWrites.growth = growth == null ? com.feige.v2.kernel.growth.GrowthEventPort.NOOP : growth;
     }
 
+    /**
+     * 信用分服务后置接线（P1-S8）：compose 里 credit 晚于 trades 构造，用 setter 补线，
+     * 让仲裁裁决同事务落败诉扣分（{@code onArbitrationLoss} 从死代码变成生效规则）。
+     */
+    public void setCreditService(SecondhandCreditApplicationService credits) {
+        arbitrationWrites.setCredits(credits);
+    }
+
     /** 二手下单总开关（forum_setting commerce.secondhandOrderEnabled）：缺省=允许（既有单测行为不变）。 */
     private java.util.function.BooleanSupplier orderEnabled = () -> true;
 

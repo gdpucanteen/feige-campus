@@ -56,6 +56,20 @@ public class ApprovalApplicationService {
     }
 
     /**
+     * 双人复核金额门槛（forum_setting money.dualApprovalThresholdMinor 热读）：缺省走
+     * {@link ApprovalRequest#DUAL_APPROVAL_THRESHOLD_MINOR}（¥1000）；分级创建时定格进审批单，
+     * 调门槛只对之后创建的单生效，不回改在途单。
+     */
+    private java.util.function.LongSupplier dualApprovalThresholdMinor =
+            () -> ApprovalRequest.DUAL_APPROVAL_THRESHOLD_MINOR;
+
+    /** 门槛注入：生产装配热读 forum_setting；缺省常量档（既有单测行为不变）。 */
+    public void setDualApprovalThresholdMinor(java.util.function.LongSupplier dualApprovalThresholdMinor) {
+        this.dualApprovalThresholdMinor =
+                Objects.requireNonNull(dualApprovalThresholdMinor, "dualApprovalThresholdMinor");
+    }
+
+    /**
      * 提醒是旁路：投递失败（收件人解析、渠道、序列化都行）只留一条不含 PII 的 WARN，
      * 绝不让一次已经提交的审批写入反过来变成 500，也不静默吞——否则"提醒没发出去"
      * 在复盘里没有任何痕迹。待复核的真相仍是 {@code countPending} 与侧栏角标。
@@ -100,7 +114,7 @@ public class ApprovalApplicationService {
             ApprovalRequest request = ApprovalRequest.request(PublicId.random(), tenant.tenantId(),
                     sensitive.actionCode(), command.targetType(), command.targetId(),
                     command.amountMinor(), command.currency(), command.reason(),
-                    tenant.actorId(), tenant.role().name(), now);
+                    tenant.actorId(), tenant.role().name(), now, dualApprovalThresholdMinor.getAsLong());
             approvals.insert(request);
             adminAudit.record(tenant, AdminAuditService.SensitiveAction.APPROVAL_REQUEST,
                     "operation_approval", request.id(), request.reason(), null, null,

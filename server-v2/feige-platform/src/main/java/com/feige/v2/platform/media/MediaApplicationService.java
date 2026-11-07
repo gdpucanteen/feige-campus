@@ -987,6 +987,45 @@ public final class MediaApplicationService {
         return reclaimed;
     }
 
+    /**
+     * 孤儿媒体清扫（论坛审查 P2：此前 {@code findOrphaned} 是死代码——prepare 后从未
+     * complete 的 PENDING_UPLOAD 行与已 PUT 到桶但未完成的字节无限累积）。谓词：
+     * {@code retention_until IS NULL AND deleted_at IS NULL AND created_at < TTL 前}——
+     * 即"从未走完登记→确认生命周期、也没进回收站"的悬空行。TTL 取回收期同源常量
+     * （复用 {@code reclaimableAt} 的保留期口径），给正常上传留足确认窗口。
+     *
+     * <p>与 {@link #reclaimExpired} 同一删除机制（purge 行 + storage.delete 字节）：
+     * 行级 CAS 保证多副本不重复删同一行；字节删除失败只记 WARN（行已删，字节由
+     * 对象存储生命周期策略兜底）。
+     *
+     * @return 本轮物理删除的孤儿行数
+     */
+    public int sweepOrphaned(int limit) {
+        Instant now = time.now();
+        Instant ttlBefore = now.minus(ORPHAN_TTL);
+        int swept = 0;
+        for (MediaObject candidate : media.findOrphaned(ttlBefore, limit)) {
+            if (media.purge(candidate.id(), now) <= 0) {
+                continue;
+            }
+            try {
+                storage.delete(candidate.objectKey());
+                swept++;
+            } catch (RuntimeException ex) {
+                log.warn("孤儿清扫：存储删除失败，行已删、字节成孤儿 key={} mediaId={}",
+                        candidate.objectKey(), candidate.id(), ex);
+            }
+        }
+        return swept;
+    }
+
+    /**
+     * 孤儿判定 TTL：悬空 PENDING_UPLOAD 行的宽限窗。取 24h——远大于直传凭证 10 分钟
+     * TTL 与客户端重试间隔，真在传的大文件也早已 complete；超过 24h 仍是 PENDING_UPLOAD
+     * 的行已无任何存活路径会再 complete。
+     */
+    private static final java.time.Duration ORPHAN_TTL = java.time.Duration.ofHours(24);
+
     public MediaObject require(PublicId mediaId) {
         return media.findById(mediaId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("媒体不存在: " + mediaId));

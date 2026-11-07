@@ -173,6 +173,34 @@ class ContentLifecycleTest {
     }
 
     @Test
+    @DisplayName("P1-1 回归：HIDDEN 件作者编辑清审核结论，RESTORE 落回 UNDER_REVIEW 重审")
+    void editWhileHiddenClearsReviewSoRestoreReentersReview() {
+        // 回归（论坛审查 P1-1）：authorEditable 含 HIDDEN，作者对被下架帖改写正文时，
+        // editContent 的重审分支只覆盖 PUBLISHED/UNDER_REVIEW——review(APPROVED) 与
+        // machineDecision 原样保留，管理员 RESTORE 命中 unhide 的"有 APPROVED 即直发"
+        // 捷径，改写后的新正文未经任何重审直接公开。
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId approvedId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        Content approved = world.contents.findById(approvedId).orElseThrow();
+
+        approved.hide(world.time);
+        approved.editContent("改写后的新正文", null, null, null, world.time);
+
+        assertThat(approved.status()).as("编辑不改状态：下架件保持 HIDDEN").isEqualTo(ContentStatus.HIDDEN);
+        assertThat(approved.review()).as("旧正文对应的过审结论必须清空").isNull();
+        assertThat(approved.machineDecision()).as("旧机审结论对应旧正文，一并清空").isNull();
+        assertThat(approved.publishAt()).as("定时发布持有同时清空").isNull();
+
+        approved.unhide(world.time);
+        assertThat(approved.status())
+                .as("结论已清：恢复只能落回 UNDER_REVIEW 重走机审/人工双闸")
+                .isEqualTo(ContentStatus.UNDER_REVIEW);
+    }
+
+    @Test
     @DisplayName("UNHIDE 不绕审核：未过审内容恢复回审核队列，过审内容恢复直接公开")
     void unhideWithoutApprovalReentersReview() {
         // 回归（论坛 P1-8）：unhide 原先无条件下 PUBLISHED——UNDER_REVIEW 的内容被 HIDE 后
@@ -408,6 +436,26 @@ class ContentLifecycleTest {
         assertThat(second.replay()).isTrue();
         assertThat(second.contentId()).isEqualTo(first.contentId());
         assertThat(world.contents.list(ContentListQuery.feed(ContentFixtures.SCHOOL_A, null, 20)).items()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("P2-8 回归：版主删除他人内容的幂等重放成功（不再误判键复用）")
+    void governanceDeleteReplaysForModerator() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        ContentFixtures.CommandFixture moderator = new ContentFixtures.CommandFixture(
+                PublicId.parse(ContentFixtures.ADMIN_ID), ActorRole.MODERATOR, ContentFixtures.SCHOOL_A,
+                VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "govdelkey01");
+        ContentOperationResult first = world.service.delete(moderator.context(), contentId);
+        assertThat(first.status()).isEqualTo(ContentStatus.DELETED);
+
+        ContentOperationResult second = world.service.delete(moderator.context(), contentId);
+        assertThat(second.replay()).as("治理删除重放：作用域已含操作者，重放语义与作者自删一致").isTrue();
+        assertThat(second.contentId()).isEqualTo(contentId);
+        assertThat(world.contents.findById(contentId).orElseThrow().status()).isEqualTo(ContentStatus.DELETED);
     }
 
     @Test

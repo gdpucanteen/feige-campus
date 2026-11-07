@@ -165,10 +165,17 @@ final class V2ContentEndpointHarness {
     /** 带标题的详情视图：{@code body} 被拒时标题必须为 null，否则构造期不变式直接抛错。 */
     static ContentDetailView detail(PublicId contentId, OutletProjection body, AuthorPresentation author,
                                     List<MediaAccessPort.SignedMedia> media, ContentStatus status, String title) {
+        return detail(contentId, body, author, media, status, title, null);
+    }
+
+    /** 带五格统计的详情视图（V-14）：stats=null 表示出口降级/缺席形状。 */
+    static ContentDetailView detail(PublicId contentId, OutletProjection body, AuthorPresentation author,
+                                    List<MediaAccessPort.SignedMedia> media, ContentStatus status, String title,
+                                    com.feige.v2.content.port.ContentStatsQuery.Stats stats) {
         return new ContentDetailView(contentId, TENANT_A, ContentType.POST, status, 1L,
                 POLICY_VERSION, body, null, title, null, author, media, List.of(), BOARD, false, false, T0, T0,
                 null, List.of(), null, "outlet:detail", false, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY,
-                null, null, null, false, false);
+                null, null, null, stats, false, false);
     }
 
     static AuthorPresentation realAuthor() {

@@ -38,9 +38,9 @@ class RateLimitFilterTest {
 
     private static final Instant NOW = Instant.parse("2026-09-19T02:00:00Z");
     private static final List<Rule> RULES = List.of(
-            new Rule("/api/v2/auth/login", "login"),
-            new Rule("/api/v2/content/", "publish"),
-            new Rule("/api/v2/contents/{id}/comments", "comment"));
+            new Rule("/api/v2/auth/login", "login", List.of()),
+            new Rule("/api/v2/content/", "publish", List.of()),
+            new Rule("/api/v2/contents/{id}/comments", "comment", List.of()));
 
     private final JsonMapper mapper = new JsonMapper();
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -184,25 +184,25 @@ class RateLimitFilterTest {
     @Test
     @DisplayName("路径匹配与公开集同一套语义：目录前缀要求结尾斜杠，精确路径不误伤兄弟路径")
     void rulesMatchExactlyOrByDirectory() {
-        assertThat(V2RateLimitFilter.match(RULES, "/api/v2/auth/login")).isEqualTo(RULES.get(0));
-        assertThat(V2RateLimitFilter.match(RULES, "/api/v2/content/feed")).isEqualTo(RULES.get(1));
-        assertThat(V2RateLimitFilter.match(RULES, "/api/v2/auth/loginX")).isNull();
-        assertThat(V2RateLimitFilter.match(RULES, "/api/v2/health/ready")).isNull();
+        assertThat(V2RateLimitFilter.match(RULES, "POST", "/api/v2/auth/login")).isEqualTo(RULES.get(0));
+        assertThat(V2RateLimitFilter.match(RULES, "POST", "/api/v2/content/feed")).isEqualTo(RULES.get(1));
+        assertThat(V2RateLimitFilter.match(RULES, "POST", "/api/v2/auth/loginX")).isNull();
+        assertThat(V2RateLimitFilter.match(RULES, "POST", "/api/v2/health/ready")).isNull();
     }
 
     @Test
     @DisplayName("路径模板：{id} 命中真实 URI，但不许跨 /、不许空段、不串兄弟路径")
     void templateRulesMatchConcreteRequestUris() {
         Rule comment = RULES.get(2);
-        assertThat(V2RateLimitFilter.match(RULES, "/api/v2/contents/42/comments"))
+        assertThat(V2RateLimitFilter.match(RULES, "POST", "/api/v2/contents/42/comments"))
                 .as("2026-10-15 回归：此前只认精确相等，带 {id} 的规则对真实 URI 永不命中").isEqualTo(comment);
-        assertThat(V2RateLimitFilter.match(RULES, "/api/v2/contents/42/reports"))
+        assertThat(V2RateLimitFilter.match(RULES, "POST", "/api/v2/contents/42/reports"))
                 .as("不串到兄弟端点").isNull();
-        assertThat(V2RateLimitFilter.match(RULES, "/api/v2/contents/42/comments/99"))
+        assertThat(V2RateLimitFilter.match(RULES, "POST", "/api/v2/contents/42/comments/99"))
                 .as("参数段不许跨 /：/{id}/comments 后还有段就不是这个端点").isNull();
-        assertThat(V2RateLimitFilter.match(RULES, "/api/v2/contents//comments"))
+        assertThat(V2RateLimitFilter.match(RULES, "POST", "/api/v2/contents//comments"))
                 .as("空参数段不许命中").isNull();
-        assertThat(V2RateLimitFilter.match(RULES, "/api/v2/contentsX"))
+        assertThat(V2RateLimitFilter.match(RULES, "POST", "/api/v2/contentsX"))
                 .as("前缀不能串到不存在的兄弟路径").isNull();
     }
 
@@ -274,5 +274,18 @@ class RateLimitFilterTest {
             }
             return next;
         }
+    }
+
+    @Test
+    @DisplayName("P2（频控 method 维度）：methods=[POST] 规则只拦写方法，GET 列表不再进写桶")
+    void methodScopedRuleMatchesOnlyDeclaredVerb() {
+        Rule scoped = new Rule("/api/v2/withdrawals", "withdraw", List.of("POST"));
+        Rule unscoped = new Rule("/api/v2/withdrawals", "withdraw", List.of());
+        List<Rule> rules = List.of(scoped);
+
+        assertThat(V2RateLimitFilter.match(rules, "POST", "/api/v2/withdrawals")).isEqualTo(scoped);
+        assertThat(V2RateLimitFilter.match(rules, "GET", "/api/v2/withdrawals")).isNull();
+        // 未声明 methods 的规则 = 不限方法（向后兼容）
+        assertThat(V2RateLimitFilter.match(List.of(unscoped), "GET", "/api/v2/withdrawals")).isEqualTo(unscoped);
     }
 }

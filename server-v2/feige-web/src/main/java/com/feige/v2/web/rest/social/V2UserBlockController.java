@@ -26,14 +26,15 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 用户拉黑（契约 {@code listBlockedUsers} / {@code setUserBlocked}，V55，DM 作用域 v1）。
+ * 用户拉黑（契约 {@code listBlockedUsers} / {@code setUserBlocked}，V55）。
  *
  * <p>状态设置范式（与 {@code followUser} 同型）：一个 POST 同时表达拉黑与解除，
- * 重复拉黑/解除都是幂等语义。守卫的执行点在 {@code DirectMessageApplicationService}
- * 发送链开头（双向静默，65_006 USER_BLOCKED，文案区分是谁拉的）；本类不做任何判定。
+ * 重复拉黑/解除都是幂等语义。守卫的执行点：私信链 {@code DirectMessageApplicationService}
+ * 与评论链 {@code CommentApplicationService}（论坛审查 P2-10）开头（双向静默，
+ * 65_006 USER_BLOCKED，文案区分是谁拉的）；本类不做任何判定。
  *
- * <p><b>如实边界</b>：拉黑的可见性效果当前只有 DM 禁发——内容 feed 的互相不可见
- * 不在本批建模，契约 description 与前端都不得宣称"看不到对方帖子"。
+ * <p><b>如实边界</b>：拉黑的可见性效果当前覆盖 DM 禁发与评论面禁言——内容 feed 的
+ * 互相不可见不在建模范围，契约 description 与前端都不得宣称"看不到对方帖子"。
  */
 @RestController
 @RequestMapping("/api/v2")

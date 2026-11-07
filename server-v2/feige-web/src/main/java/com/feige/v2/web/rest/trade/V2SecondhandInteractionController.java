@@ -109,7 +109,17 @@ public class V2SecondhandInteractionController {
             throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
         }
         CursorPage<SecondhandListingComment> page = comments.list(actor, requireId(id), trimmedCursor, limit);
-        return new CommentListView(page.items().stream().map(row -> toCommentView(row, actor)).toList(),
+        // P2（2026-11-07）：展示名批量取（一条 IN 查询）——此前每行一次身份查询，一页 20 条
+        // 放大 20 次点查（审查 S6）。
+        java.util.List<PublicId> authorIds = page.items().stream()
+                .map(SecondhandListingComment::authorId).distinct().toList();
+        java.util.Map<PublicId, String> handles = new java.util.HashMap<>();
+        for (com.feige.v2.contracts.identity.AuthorSnapshot snapshot : authors.findAuthors(authorIds)) {
+            handles.put(snapshot.authorId(), snapshot.handle());
+        }
+        return new CommentListView(page.items().stream()
+                .map(row -> toCommentView(row, actor, handles.getOrDefault(row.authorId(), null)))
+                .toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -129,7 +139,7 @@ public class V2SecondhandInteractionController {
                 requireIdempotencyKey(request, "发表商品留言");
         SecondhandListingComment posted = comments.post(actor, requireId(id), body.body(),
                 Boolean.TRUE.equals(body.anonymous()), key);
-        return toCommentView(posted, actor);
+        return toCommentView(posted, actor, liveHandleOf(posted.authorId()));
     }
 
     /** 删除自己的商品留言（契约 {@code DELETE}，204）：重复删幂等 204。 */
@@ -232,14 +242,17 @@ public class V2SecondhandInteractionController {
      * 而 {@code AuthorQueryPort} 的口径明写"读取路径不得用它反推作者当前状态"——V67 把认证快照
      * 抄进列里的目的正是让作者事后掉认证不改变历史留言的展示事实。
      */
-    private CommentView toCommentView(SecondhandListingComment row, ActiveTenant viewer) {
+    private CommentView toCommentView(SecondhandListingComment row, ActiveTenant viewer, String handleOfAuthor) {
         boolean masked = row.anonymous() && viewer != null && !row.authorId().equals(viewer.actorId())
                 && !viewer.role().administrative();
         String verification = row.verification().verification().name();
         Author author = masked
-                ? new Author(authors.pseudonymFor(row.authorId(), row.tenantId()).value(),
+                // P2（2026-11-07）：别名掺入商品作用域（pseudonymForScope，与论坛评论 G6 同口径）——
+                // 此前按 (用户,学校) 稳定，同一人跨商品同别名可关联；别名展示时现算、不落库，
+                // 切换口径对历史行无迁移问题。
+                ? new Author(authors.pseudonymForScope(row.authorId(), row.tenantId(), row.listingId()).value(),
                         com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE, verification)
-                : new Author(row.authorId().value(), liveHandleOf(row.authorId()), verification);
+                : new Author(row.authorId().value(), handleOfAuthor, verification);
         return new CommentView(row.id().value(), row.listingId().value(), author, row.body(), row.anonymous(),
                 row.createdAt());
     }

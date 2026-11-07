@@ -414,6 +414,12 @@ class SocialCommentRollbackIT {
         }
 
         @Override
+        public com.feige.v2.kernel.pagination.CursorPage<Comment> adminPageByAuthor(
+                long tenantId, PublicId authorId, String cursor, int limit) {
+            return delegate.adminPageByAuthor(tenantId, authorId, cursor, limit);
+        }
+
+        @Override
         public java.util.List<Comment> recentOf(PublicId contentId, int limit) {
             return delegate.recentOf(contentId, limit);
         }

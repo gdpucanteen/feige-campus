@@ -219,7 +219,7 @@ class CommercePartyPagingCursorIT {
     /**
      * V21 补的 {@code paid_at} 列在真库上的两条出口：
      * <ul>
-     *   <li>{@code findPaidUnacceptedBefore}（超时未接单扫描）——它的谓词就是这一列，
+     *   <li>{@code findAcceptanceOverdue}（超时未接单扫描）——它的谓词就是这一列（加本单快照的接单窗口），
      *       列不存在时整个适配器 1054，列在但语义错则"已付款但没人接单"的收敛任务空转；</li>
      *   <li>读路径的时间线还原：DATETIME(6) 往返必须回到同一微秒，且 UTC 挂钟口径不能被驱动
      *       按 JVM 默认时区再换算一次（§13.4.2 那类"本机绿、UTC 机器红"的源头）。</li>
@@ -244,10 +244,13 @@ class CommercePartyPagingCursorIT {
         PublicId crossTenant = insertAwaitingRider(otherTenant, publisher, "it-pa-other-tenant",
                 cutoff.minusSeconds(5));
 
+        // 造数行不写接单窗口快照，取 V147 的列缺省 120 分钟：扫描时刻 = cutoff + 窗口 ⇔ paid_at <= cutoff，
+        // 含头边界与改造前逐字一致——顺带证明存量行（迁移前落库、无快照值）读到的是上线前的 2 小时口径。
+        Instant scanAt = cutoff.plus(120, ChronoUnit.MINUTES);
         List<ErrandOrder> scanned = new ArrayList<>();
         String cursor = null;
         for (int page = 0; page < 20; page++) {
-            CursorPage<ErrandOrder> current = errands.findPaidUnacceptedBefore(cutoff, cursor, 2);
+            CursorPage<ErrandOrder> current = errands.findAcceptanceOverdue(scanAt, cursor, 2);
             scanned.addAll(current.items());
             if (!current.hasMore()) {
                 break;
@@ -271,6 +274,9 @@ class CommercePartyPagingCursorIT {
         assertThat(restored.riderId()).as("扫描条件要求无骑手").isNull();
         assertThat(restored.riderEarning()).as("未固化收益读回应是 null 而不是 0 元事实（V25 的语义）")
                 .isNull();
+        assertThat(restored.policy().acceptWindowMinutes()).as("V147 快照列缺省 = 上线前的 2 小时口径")
+                .isEqualTo(120);
+        assertThat(restored.acceptanceDeadline()).isEqualTo(cutoff.plus(120, ChronoUnit.MINUTES));
 
         // 同一列也在当事人翻页的投影里：列表页要显示"何时付的款"，读不出就是交付面缺字段。
         assertThat(errands.findPageByParty(ErrandOrderRepository.PartyRole.PUBLISHER, tenant, publisher, null, 10)
@@ -302,8 +308,8 @@ class CommercePartyPagingCursorIT {
     // ------------------------------------------------------------------ 直接建行
 
     /**
-     * "已付款、还没人接单"的跑腿行：超时扫描 {@code findPaidUnacceptedBefore} 的谓词三件套
-     * （order_state=PAID + rider_id IS NULL + paid_at 非空且不晚于 cutoff）在这里逐维度取反。
+     * "已付款、还没人接单"的跑腿行：超时扫描 {@code findAcceptanceOverdue} 的谓词三件套
+     * （order_state=PAID + rider_id IS NULL + paid_at 非空且 paid_at + 接单窗口不晚于扫描时刻）在这里逐维度取反。
      *
      * <p>{@code rider_income_minor} 绑 NULL 而非 0：V25 之前该列 NOT NULL DEFAULT 0，
      * 读路径会把 0 折成一笔已固化的骑手收益，聚合不变量当场拒绝非完成态行——

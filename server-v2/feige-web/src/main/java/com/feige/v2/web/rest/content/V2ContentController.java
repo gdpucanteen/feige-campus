@@ -77,7 +77,13 @@ import org.springframework.web.bind.annotation.RestController;
  *       {@code POST}——前端因此无法区分"草稿"与"帖子"，需契约补枚举；</li>
  *   <li>{@code state}：契约 ContentState 5 值缺 DRAFT/ARCHIVED。UNDER_REVIEW→PENDING_REVIEW、
  *       DRAFT→PENDING_REVIEW、HIDDEN→REMOVED、ARCHIVED→REMOVED，其余同名；</li>
- *   <li>{@code stats}、{@code boardName}、{@code pollOptions}、{@code repostRoot}、{@code updatedAt}：
+ *   <li>{@code stats}：<b>详情出口已接线</b>（V-14 2026-11-02）——放行详情按事实表/评论/表态/转发
+ *       四源聚合出 ContentStats 五格真实计数，端口缺席或查询降级时逐字段缺席（不填"看起来合理"的值）；
+ *       <b>列表/搜索摘要出口仍恒缺席</b>：content_fact 是全库增长最快的事实表（V51 留档），
+ *       列表是系统最热读路径且现不做任何事实表读，逐页五格聚合（≥4 次 IN 范围扫/页）成本
+ *       不可接受——前端列表也相应不渲染计数（缺席≠假 0）。列表要补计数须先立卡做批量聚合
+ *       端口并给出页级成本判据，不在本出口顺手扩散；</li>
+ *   <li>{@code boardName}、{@code pollOptions}、{@code repostRoot}、{@code updatedAt}：
  *       领域出口不携带这些事实，
  *       响应里一律省略（应用配置 {@code default-property-inclusion: non_null}），
  *       不填"看起来合理"的值。{@code title} 曾经也在这一列里——那是错的：
@@ -112,8 +118,12 @@ public class V2ContentController {
      * （{@link ContentApplicationService#feed}）。三者内部都是同一条 {@code canList} 过滤链，
      * 返回条数可以少于 {@code limit}——那是策略丢弃了无权条目，本类不回填也不解释。
      *
-     * <p>{@code kind} 参数无法兑现：{@link ContentListQuery} 没有类型谓词字段，域内也没有
-     * "按 ContentType 过滤"的入口。静默忽略等于把用户明确要求排除的类型混着返回，所以显式 503。
+     * <p>{@code kind} 参数全作用域支持（2026-11-07 修正注释；此前注释声称"无法兑现、显式 503"，
+     * 与实现相悖——{@code parseFilterKind} + 各作用域的 type 谓词重载已落地，非法值 400）。
+     *
+     * <p>页长口径：feed/authorHome 路径经 {@code ContentPolicyConfiguration.clampPageSize}
+     * 静默压到配置上限（默认 50）；board 路径刻意不引配置依赖，仅受契约 1~100 与
+     * {@link ContentListQuery} 构造期硬闸约束（上限 100）——两口径并存登记在案。
      */
     @GetMapping
     public ContentPage listContents(@RequestParam(required = false) String cursor,
@@ -399,9 +409,17 @@ public class V2ContentController {
     public record ContentView(String id, String kind, String state, String visibility, String boardId,
                               AuthorView author, String title, String body, String excerpt, List<String> mediaIds,
                               List<TopicView> topics, ContentPollView poll, ContentPartyView party,
-                              String threadRootId,
+                              StatsView stats, String threadRootId,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
                               Instant createdAt, Long hotScore, Boolean ownedByViewer) {
+    }
+
+    /**
+     * 契约 {@code ContentStats}：五格真实计数，仅详情出口下发（口径与降级边界见类注释）。
+     * primitive long 保证 stats 对象一旦出现，五个格子都如实出现（无事实即 0，不缺席）。
+     */
+    public record StatsView(long viewCount, long commentCount, long reactionCount, long repostCount,
+                            long favoriteCount, long viewerCount, long newViewerCount) {
     }
 
     /** 契约 {@code TopicRef}：内容挂载话题的对外投影（话题系统 v1）。 */
@@ -418,7 +436,8 @@ public class V2ContentController {
      * （non_null 序列化下输出里直接不出现，与契约"列表摘要不带"逐字一致）。
      */
     public record ContentPartyView(Instant partyAt, Instant signupDeadlineAt, String location,
-                                   int capacity, int signedUpCount, Boolean viewerJoined, Boolean full) {
+                                   int capacity, int signedUpCount, Instant closedAt, Boolean viewerJoined,
+                                   Boolean full) {
     }
 
     /** 契约 {@code ContentPollState.OptionState}。 */
@@ -445,6 +464,7 @@ public class V2ContentController {
         }
         return new ContentPartyView(state.facts().partyAt(), state.facts().signupDeadlineAt(),
                 state.facts().location(), state.facts().capacity(), state.signedUpCount(),
+                state.closedAt(),
                 withViewerFacts ? state.viewerJoined() : null,
                 withViewerFacts ? state.full() : null);
     }
@@ -480,13 +500,18 @@ public class V2ContentController {
                 granted ? projected : null, granted ? null : projected,
                 mediaIdsOf(detail), topicsOf(detail.topics()), pollViewOf(detail.poll()),
                 partyViewOf(detail.party(), true),
+                statsViewOf(detail.stats()),
                 text(detail.threadRootId()),
                 text(detail.sourceContentId()), granted,
                 detail.policyVersion(), detail.revision(), detail.createdAt(), null,
                 detail.ownedByViewer() ? Boolean.TRUE : null);
     }
 
-    /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现；标题与 mediaIds 照常下发。 */
+    /**
+     * 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现；标题与 mediaIds 照常下发。
+     * {@code stats} 恒缺席（null，non_null 序列化下不出现在响应里）——不是假 0，也不逐页聚合：
+     * 成本判据登记在类注释（content_fact 是增长最快的事实表，列表是最热读路径）。
+     */
     public static ContentView viewOf(ContentListItem item) {
         OutletProjection excerpt = item.excerpt();
         return new ContentView(text(item.contentId()), kindOf(item.type()), stateOf(item.status()),
@@ -494,8 +519,19 @@ public class V2ContentController {
                 null, excerpt == null ? null : excerpt.text(),
                 item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null,
                 partyViewOf(item.party(), false), null,
+                null,
                 null, excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt(),
                 item.hotScore(), null);
+    }
+
+    /** 五格计数 → 契约形状：降级/缺席（null）时整个 stats 对象缺席，一旦出现则五格齐全（无事实即 0）。 */
+    private static StatsView statsViewOf(com.feige.v2.content.port.ContentStatsQuery.Stats stats) {
+        if (stats == null) {
+            return null;
+        }
+        return new StatsView(stats.viewCount(), stats.commentCount(), stats.reactionCount(),
+                stats.repostCount(), stats.favoriteCount(),
+                stats.viewerCount(), stats.newViewerCount());
     }
 
     /** 话题投影 → 契约形状：空列表省略字段（无话题内容不带空数组噪音）。 */

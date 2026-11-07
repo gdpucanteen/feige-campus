@@ -569,6 +569,13 @@ public class V2MoneyConfiguration {
                     .get(com.feige.v2.platform.operation.ForumSettingRegistry.MONEY_WITHDRAWAL_ENABLED);
             return value == null || ((Number) value).intValue() != 0;
         });
+        // 单笔提现最低金额（money.withdrawalMinAmountMinor）：热读 forum_setting，0=不限制。
+        // 缺省 100（¥1）来自注册表默认值；低于门槛在冻结/落账前如实拒绝，不冻结资金、不改账。
+        wallets.setWithdrawalMinAmountMinor(() -> {
+            Object value = forumSettings.current().values()
+                    .get(com.feige.v2.platform.operation.ForumSettingRegistry.MONEY_WITHDRAWAL_MIN_AMOUNT_MINOR);
+            return value == null ? 100 : ((Number) value).intValue();
+        });
         // 出款对账超时窗（money.payoutReconcileTimeoutMinutes，LED-02）：热读 forum_setting，
         // 值域 5~10080 由 ForumSettingRegistry 校验；受理排期与超时裁决每次执行都取当前值。
         wallets.setPayoutReconcileTimeoutMinutes(() -> {
