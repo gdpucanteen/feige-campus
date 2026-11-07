@@ -55,7 +55,7 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 | 静态门禁（9 个 .mjs + runtime） | 9 个全 EXIT=0；`check-contract-sync` 仍有 **3 项 V-20 同意闭环缺口**（非本批） |
 | 迁移/目录 | 工作树 144 / 144、HEAD 链 V1..V144 连续且各有回滚；161 表 / 孤儿 0 |
 | 真库 IT（本批次新增/复跑） | P0-01 2/2、P0-04 2/2、P0-05 9/9、P1-10 1/1 |
-| 恢复演练（2026-11-06 现跑） | **45/45 断言、exit 0、VERIFIED**（迁移 150 / 基表 162 / RabbitMQ 队列 21；证据 `audit-evidence/recovery/20261106T170839Z/`） |
+| 恢复演练（2026-11-07 现跑，迁移头 V152） | **45/45 断言、exit 0、VERIFIED**（迁移 152 / 基表 162 / 产物 62284 字节 / RabbitMQ 队列 21；证据 `audit-evidence/recovery/20261107T113533Z/`） |
 
 ## 四、未验证 / 风险
 
@@ -79,30 +79,32 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
 - **CP-04 money 替身已补（`64040adf`）**：`PaymentCallbackWiringTest.CountingMetrics` 实现
   `mediaMachineReview`；干净树 `mvn -pl feige-money -am -DskipTests test-compile` **BUILD SUCCESS**，
   该用例 **6/6** 绿。
-- **链上编译已恢复（2026-11-06，`88583890` + `62dd76274` + `0ff291b56` + `9a4ea7609`）**：
-  补入被已提交代码引用、但定义/夹具仍在工作树的切片：V-20 两端口；组局关闭；楼中楼回复；
-  耐久任务指标；审批提醒；以及 4 个落链漏改的测试支撑（结算扩列夹具、DuplicateKeyFault、
-  耐久任务 FAILED 复活、V-20 注册 consents）。
-  - 干净 HEAD `mvn -pl feige-bootstrap -am -DskipTests test-compile` → **BUILD SUCCESS**。
-  - 干净 HEAD 全量单测 **3950 / 0 failures / 0 errors / 0 skipped**（11 模块：bootstrap 272、
-    commerce 382、content 185、contracts 11、identity 238、infrastructure 1032、kernel 36、
-    money 134、platform 410、social 174、web 1076）。
-  - `check-committed-tree-imports --ref HEAD`（含 S8 成员面、S9 简单名面）：**缺失 0，exit 0**。
-  - 干净 HEAD `check-contract-sync`：**0 项差异**（`4c7f0f0f` 把 V140 邀请排行榜按“后端先交付、
-    mini 榜单页未接入”登记进 CONTRACT_ONLY；页面接入后须删除登记）。
-  - 共享工作树当前会因未提交的 `growth.ts` 榜单封装报 **STALE_ALLOWLIST**——这正是正向消费出现后
-    强制清理登记的判据，不是链上红；该封装带页面落链时一并删除登记。
+- **链上全绿（2026-11-07 最新 HEAD `136e310a6` + 本批 `7f8e5a041`）**：
+  - 干净 HEAD 全量单测 **4053 / 0 failures / 0 errors / 0 skipped**（11 模块：bootstrap 279、
+    commerce 418、content 209、contracts 11、identity 243、infrastructure 1046、kernel 36、
+    money 136、platform 413、social 181、web 1081）。
+  - 契约 **202/202**：ROUTE_TABLE 补登 `GET admin/secondhand/listings/{id}` 与
+    `POST admin/users/{id}/verification/grant`（此前 openapi 已入链、表漏登），计数 467/174/248/200；
+    `V2ForumSettingsClientControllerTest` 补 `money.withdrawalMinAmountMinor` client 键夹具
+    （缺键使 clientView 拒绝 null → 500）。
+  - `check-contract-sync`（干净 HEAD 与共享工作树）均 **0**；`check-committed-tree-imports`
+    （含 S8 成员面、S9 简单名面）**缺失 0**。
+  - 小程序全量 **2020 / 2020**；恢复演练 **45/45、VERIFIED**（迁移 152 / 基表 162 / 产物 62284 字节，
+    证据 `audit-evidence/recovery/20261107T113533Z/`）；真库 IT **40/40**。
+- **共享工作树管理端红（并行 WIP，非链上）**：`apps/admin/src/v2/views/ai/index.vue` 未提交的
+  AI 用量抽屉在 `usageVisible` 声明前重复 `defineExpose`，挂载即
+  `ReferenceError: Cannot access 'usageVisible' before initialization`；HEAD 不含该抽屉，
+  管理端全量需在该 WIP 修正后复跑。
 - **真库 IT（2026-11-06，干净 HEAD + Docker 29.8.0）**：本轮适配过的 7 个 Testcontainers IT
   **40/40 绿**——IdentityVerticalSliceIT 8、LoginLockoutVerticalSliceIT 3、V2AdminRbacVerticalIT 9、
   RegisterAtomicityVerticalSliceIT 3、ApprovalCenterIT 7、NotificationOutboxIdentityIT 7、
-  SocialCommentRollbackIT 3。E3 外部证据（微信沙箱/真实回调/双副本 WS/真机/恢复演练/告警送达）仍未跑。
+  SocialCommentRollbackIT 3。恢复演练已跑（见 §三，迁移头 V152）；其余 E3 外部证据
+  （微信沙箱/真实回调/双副本 WS/真机/告警送达）仍未跑。
 - **HEAD 另一处会话级不一致**：`menu.ts` 已有 `/v2/notifications` 叶子（6cb1dd53 起），
   而 `router/index.ts` 的对应路由尚未提交；工作树里已由对方 WIP 补齐（本批提交时按归属过滤，
   未夹带该路由）。合并该会话分支前需把菜单/路由/视图/API 一起落链，否则 HEAD 的 menu.spec 会红。
-- **2026-11-06 工作树编译红（并行会话 WIP）**：`StudentContentVisibilityTest` 的未提交用例引用
-  不存在的 `ReaderCase.VERIFIED`（枚举里只有 `VERIFIED_SAME_SCHOOL` / `VERIFIED_OTHER_SCHOOL`），
-  共享工作树的全 reactor 测试编译会被它挡住；该文件未入链（干净树不受影响，但干净树另被
-  GR-02 的内容端口缺口挡住，见上）。合并前需该泳道修正。
+- **2026-11-06 工作树编译红（已随并行提交修复）**：`StudentContentVisibilityTest` 的
+  `ReaderCase.VERIFIED` 引用问题已不在工作树（该文件当前无未提交改动），不再阻塞共享树编译。
 - **HEAD 提交树的一处红（本批已补）**：`6d647e86` 只落了 `V2NotificationControllerTest` 的
   `outcome/decisionReason` 断言，未落控制器实现，HEAD 上该用例应红；P2-10 提交的控制器文件
   带上这段接线，并在本批复跑 18/18 绿。

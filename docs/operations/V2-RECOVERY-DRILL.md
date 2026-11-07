@@ -15,10 +15,10 @@
 > 与既有文档的关系：`RPO-RTO.md` 定目标，`scripts/v2/backup-v2.sh` 与 `restore-drill.ps1` 是执行体，
 > 本文件是"这两者接得上吗"的答案。**没跑过的恢复步骤不算恢复能力。**
 
-> **最新实测（2026-11-06）**：`node scripts/v2/recovery-drill.mjs` 在 Docker 29.8.0 上全量复跑
+> **最新实测（2026-11-07，迁移头 V152）**：`node scripts/v2/recovery-drill.mjs` 在 Docker 29.8.0 上全量复跑
 > **45 ✓ / exit 0 / manifest classification=VERIFIED**，原始输出归档
-> [`audit-evidence/recovery/20261106T170839Z/`](../../audit-evidence/recovery/20261106T170839Z/)。
-> 当轮读数：迁移 **150**、库内基表 **162**、全量产物 **62230 字节**、RabbitMQ 队列 **21**、Redis 52 键；
+> [`audit-evidence/recovery/20261107T113533Z/`](../../audit-evidence/recovery/20261107T113533Z/)。
+> 当轮读数：迁移 **152**、库内基表 **162**、全量产物 **62284 字节**、RabbitMQ 队列 **21**、Redis 52 键；
 > 恢复演练覆盖 D1 MySQL 全量+变异检验、D2 GTID PITR、D3 Redis AOF、D4 RabbitMQ 拓扑与持久化。
 > 下文 §1 表格中的 28/110/33369/16 为 2026-09 历史读数，仅用于对照，**不再代表当前基线**。
 
