@@ -89,12 +89,13 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
     （缺键使 clientView 拒绝 null → 500）。
   - `check-contract-sync`（干净 HEAD 与共享工作树）均 **0**；`check-committed-tree-imports`
     （含 S8 成员面、S9 简单名面）**缺失 0**。
-  - 小程序全量 **2020 / 2020**；恢复演练 **45/45、VERIFIED**（迁移 152 / 基表 162 / 产物 62284 字节，
-    证据 `audit-evidence/recovery/20261107T113533Z/`）；真库 IT **40/40**。
+  - 小程序全量 **2020 / 2020**；管理端全量 **1327 / 1327**（98 files）；恢复演练
+    **45/45、VERIFIED**（迁移 152 / 基表 162 / 产物 62284 字节，证据
+    `audit-evidence/recovery/20261107T113533Z/`）；真库 IT **40/40**。
 - **共享工作树管理端红（并行 WIP，非链上）**：`apps/admin/src/v2/views/ai/index.vue` 未提交的
   AI 用量抽屉在 `usageVisible` 声明前重复 `defineExpose`，挂载即
-  `ReferenceError: Cannot access 'usageVisible' before initialization`；HEAD 不含该抽屉，
-  管理端全量需在该 WIP 修正后复跑。
+  `ReferenceError: Cannot access 'usageVisible' before initialization`；HEAD 不含该抽屉且
+  管理端全量已复跑绿。该 WIP 修正后需再复跑一次共享树。
 - **真库 IT（2026-11-07，最新 HEAD `f11f15e84` + Docker 29.8.0）**：本轮适配过的 7 个 Testcontainers IT
   **40/40 绿**——IdentityVerticalSliceIT 8、LoginLockoutVerticalSliceIT 3、V2AdminRbacVerticalIT 9、
   RegisterAtomicityVerticalSliceIT 3、ApprovalCenterIT 7、NotificationOutboxIdentityIT 7、
