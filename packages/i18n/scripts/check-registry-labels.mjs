@@ -134,7 +134,8 @@ function check(what, ok, detail) {
     set(`styleLabels.${key}`, field(line, 'label'))
     set(`styleHints.${key}`, field(line, 'hint'))
   }
-  check('样式 label/hint', lines.length === 32, `抽到 ${lines.length} 条（期望 32）`)
+  // 2026-11-09 逐边边框：borderStyle + 四向 width/color 共 9 条新增（32 → 41）。
+  check('样式 label/hint', lines.length === 41, `抽到 ${lines.length} 条（期望 41）`)
 }
 
 // ---------- 6. 类目：componentCategories.<category>（出处为 panel.ts 兜底表） ----------

@@ -4059,7 +4059,16 @@
                     "borderWidth": "边框粗细",
                     "boxShadow": "阴影",
                     "opacity": "透明度",
-                    "overflow": "溢出"
+                    "overflow": "溢出",
+"borderStyle": "边框线型",
+"borderTopWidth": "上边框粗细",
+"borderRightWidth": "右边框粗细",
+"borderBottomWidth": "下边框粗细",
+"borderLeftWidth": "左边框粗细",
+"borderTopColor": "上边框色",
+"borderRightColor": "右边框色",
+"borderBottomColor": "下边框色",
+"borderLeftColor": "左边框色"
                 },
                 "styleHints": {
                     "width": "数字或 100% / 200rpx / 12px 之类受限串",

@@ -4095,7 +4095,16 @@
           "borderWidth": "Border width",
           "boxShadow": "Shadow",
           "opacity": "Opacity",
-          "overflow": "Overflow"
+          "overflow": "Overflow",
+"borderStyle": "Border style",
+"borderTopWidth": "Top border width",
+"borderRightWidth": "Right border width",
+"borderBottomWidth": "Bottom border width",
+"borderLeftWidth": "Left border width",
+"borderTopColor": "Top border color",
+"borderRightColor": "Right border color",
+"borderBottomColor": "Bottom border color",
+"borderLeftColor": "Left border color"
         },
         "styleHints": {
           "width": "A number, or a restricted string such as 100% / 200rpx / 12px",

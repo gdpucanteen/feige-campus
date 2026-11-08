@@ -4096,7 +4096,16 @@
           "borderWidth": "枠線の太さ",
           "boxShadow": "影",
           "opacity": "不透明度",
-          "overflow": "はみ出し"
+          "overflow": "はみ出し",
+"borderStyle": "ボーダー線種",
+"borderTopWidth": "上ボーダー幅",
+"borderRightWidth": "右ボーダー幅",
+"borderBottomWidth": "下ボーダー幅",
+"borderLeftWidth": "左ボーダー幅",
+"borderTopColor": "上ボーダー色",
+"borderRightColor": "右ボーダー色",
+"borderBottomColor": "下ボーダー色",
+"borderLeftColor": "左ボーダー色"
         },
         "styleHints": {
           "width": "数値、または 100% / 200rpx / 12px のような制限付き文字列",

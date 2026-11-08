@@ -88,6 +88,17 @@ export const LOWCODE_STYLE_FIELDS: readonly LowcodeStyleFieldSpec[] = [
   { key: 'borderBottomLeftRadius', kind: 'number', label: '左下圆角', minimum: 0, maximum: 200, group: 'decoration' },
   { key: 'borderBottomRightRadius', kind: 'number', label: '右下圆角', minimum: 0, maximum: 200, group: 'decoration' },
   { key: 'borderWidth', kind: 'number', label: '边框粗细', minimum: 0, maximum: 20, group: 'decoration' },
+  // 2026-11-09 逐边边框：此前只能四边同宽同色，做"只留一条发丝线"（Threads 通栏列表）
+  // 只能靠组件 props/默认样式，节点级改不动。线型同时转正（solid/dashed/dotted）。
+  { key: 'borderStyle', kind: 'enum', label: '边框线型', enumValues: ['solid', 'dashed', 'dotted'], group: 'decoration' },
+  { key: 'borderTopWidth', kind: 'number', label: '上边框粗细', minimum: 0, maximum: 20, group: 'decoration' },
+  { key: 'borderRightWidth', kind: 'number', label: '右边框粗细', minimum: 0, maximum: 20, group: 'decoration' },
+  { key: 'borderBottomWidth', kind: 'number', label: '下边框粗细', minimum: 0, maximum: 20, group: 'decoration' },
+  { key: 'borderLeftWidth', kind: 'number', label: '左边框粗细', minimum: 0, maximum: 20, group: 'decoration' },
+  { key: 'borderTopColor', kind: 'color', label: '上边框色', group: 'color' },
+  { key: 'borderRightColor', kind: 'color', label: '右边框色', group: 'color' },
+  { key: 'borderBottomColor', kind: 'color', label: '下边框色', group: 'color' },
+  { key: 'borderLeftColor', kind: 'color', label: '左边框色', group: 'color' },
   { key: 'boxShadow', kind: 'pattern', label: '阴影', hint: '只允许字母/数字/空格与 . % _ -（受限字符集）', group: 'decoration' },
   { key: 'opacity', kind: 'number', label: '透明度', minimum: 0, maximum: 1, step: 0.05, group: 'decoration' },
   { key: 'overflow', kind: 'enum', label: '溢出', enumValues: ['visible', 'hidden'], group: 'box' },
