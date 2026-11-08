@@ -5321,7 +5321,7 @@
                 "shCommentDailyLimit": "二手留言日上限",
                 "shCommentDailyLimitHint": "每人每日留言條數上限（UTC 日，含已刪），0=不限制（預設 50）",
                 "reviewSlaHours": "發帖審核 SLA",
-                "reviewSlaHoursHint": "送審時固化逾時線，逾時計入審核佇列已逾時口徑；調鍵只影響之後送審（預設 4 小時）"
+                "reviewSlaHoursHint": "送審時固化逾時線，逾時計入審核佇列已逾時口徑；調鍵隻影響之後送審（預設 4 小時）"
             },
             "exportDrawer": {
                 "resource": "資源",
