@@ -95,9 +95,10 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
     真库 IT **40/40**。
 - **管理端 AI 用量抽屉已提交（`83f21595c`）**：页面 + 用例 + 四语言 `usage*` 键 + dist 模块产物；
   修掉重复 `defineExpose` 的 TDZ。AI 页 + 路由冒烟 **77/77**；共享树管理端全量 **1345/1345** 绿。
-  `check-translation-placeholders` 的 zh-TW `reviewSlaHoursHint` 单字占位已由 `1cfc0f22` 修正，
-  占位检查 **0**；i18n 全量当前仍被并行 page-editor 的 **37 枚 `admin.v2.pageEditor.styleLabels.*`
-  缺键**挡住（`check-registry-labels`），属并行 WIP。
+  `check-translation-placeholders` 的 zh-TW `reviewSlaHoursHint` 单字占位已由 `1cfc0f22` 修正；
+  `05932ec9` 补齐逐边边框 9 条 `style-spec` 字段 + 四语言 `styleLabels`（含 dist）并把注册表门禁
+  分母 32 → 41。i18n 七项检查**全绿**（registry 175 键 ×4、占位 0）；page-editor 13 files /
+  **253 tests** 绿。
 - **真库 IT（2026-11-07，最新 HEAD `f11f15e84` + Docker 29.8.0）**：本轮适配过的 7 个 Testcontainers IT
   **40/40 绿**——IdentityVerticalSliceIT 8、LoginLockoutVerticalSliceIT 3、V2AdminRbacVerticalIT 9、
   RegisterAtomicityVerticalSliceIT 3、ApprovalCenterIT 7、NotificationOutboxIdentityIT 7、
