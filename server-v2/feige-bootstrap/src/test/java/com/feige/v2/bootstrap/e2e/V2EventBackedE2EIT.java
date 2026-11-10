@@ -421,7 +421,7 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
         String contentId = publishApprovedText(author, admin, "会触发索引镜像的内容 " + randomHex(6));
 
         java.util.Map<String, Object> inbox = java.util.Map.of();
-        for (int second = 0; second < 60 && inbox.isEmpty(); second++) {
+        for (int second = 0; second < 60; second++) {
             // 只能经 outbox 认领：Inbox 现在保留真实 event_type / aggregate_id，
             // 这里仍通过 outbox 交叉约束事件来源，避免把同一 contentId 的其他事件误认成目标事件。
             var rows = jdbc.queryForList("SELECT i.event_id, i.consumer_group, i.state, i.result_summary, i.attempts "
@@ -430,9 +430,15 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
                     contentId);
             if (!rows.isEmpty()) {
                 inbox = rows.get(0);
-            } else {
-                pause(1_000);
+                // 行出现 ≠ 已处理：InboxConsumerTemplate 先登记 RECEIVED、处理后才 CAS 到 PROCESSED，
+                // 只等"有行"会稳定读到 attempts=0 的中间态。这里只认终态（PROCESSED / FAILED），
+                // 60 秒内停在 RECEIVED 则按下面的断言失败报出——那是"消费者没推进"，不是竞态。
+                Object state = inbox.get("state");
+                if ("PROCESSED".equals(state) || "FAILED".equals(state)) {
+                    break;
+                }
             }
+            pause(1_000);
         }
         if (inbox.isEmpty()) {
             // 当场分辨"事件根本没发"与"发了但没认出来"：outbox 侧的行是独立事实。
