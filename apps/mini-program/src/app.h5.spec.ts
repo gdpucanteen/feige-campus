@@ -129,13 +129,15 @@ afterEach(() => {
 })
 
 describe('app.ts H5 外壳 · 装配', () => {
-  it('返回栏：id/返回键 aria-label/字形；侧栏与底栏按默认五槽装配', async () => {
+  it('返回栏：id/返回键 aria-label/箭头图标类；侧栏与底栏按默认五槽装配', async () => {
     await importApp()
     const bar = document.getElementById('h5-page-chrome')
     expect(bar).not.toBeNull()
     const back = document.getElementById('h5-page-chrome-back')
     expect(back?.getAttribute('aria-label')).toBe('返回')
-    expect(back?.textContent).toBe('‹')
+    // 箭头改为图标元素（与页内 FeigeTopbar 同一枚 chevron），不再用 '‹' 字形
+    expect(back?.querySelector('.h5-chrome-back-icon')).not.toBeNull()
+    expect(back?.textContent).toBe('')
     expect(document.getElementById('h5-page-chrome-title')).not.toBeNull()
 
     const rail = document.getElementById('h5-rail')
@@ -159,6 +161,24 @@ describe('app.ts H5 外壳 · 装配', () => {
     expect(createIcon.title).toBe('发布')
     // 手势外壳装配
     expect(pullRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('桌面左导航图标的尺寸归 CSS 管：内联只写 background-size，不写宽高', async () => {
+    await importApp()
+    const icons = [...document.querySelectorAll<HTMLElement>('#h5-rail .h5-rail-icon')]
+    expect(icons.length).toBe(5)
+    for (const el of icons) {
+      // 回归点（2026-11-08 实测）：paintIcon 曾同时写内联 width/height(=29px)，
+      // 内联样式盖掉 app.scss 里 56PX 的圆形热区，桌面导航只剩 29px 可点。
+      // 现在桌面图标只设 background-size，热区完全由 CSS 决定。
+      expect(el.style.width).toBe('')
+      expect(el.style.height).toBe('')
+      expect(el.style.backgroundSize).toMatch(/px/)
+    }
+    // 底栏图标仍是"元素尺寸=图标尺寸"（它的热区是外层 h5-bottomnav-item）
+    const navIcon = document.querySelector<HTMLElement>('#h5-bottomnav .h5-bottomnav-icon')
+    expect(navIcon?.style.width).toMatch(/px/)
+    expect(navIcon?.style.height).toMatch(/px/)
   })
 
   it('未配置导航背景：内联留空，交 CSS 令牌（深浅主题自适应）', async () => {
@@ -188,8 +208,8 @@ describe('app.ts H5 外壳 · 装配', () => {
       height: 120,
     }))
     await importApp()
-    // jsdom 把 borderTop='transparent' 序列化为 "1px solid transparent"（补齐默认宽度/样式）
-    expect(bar()?.style.borderTop).toBe('1px solid transparent')
+    // none 用 0 宽显式覆盖（避免样式表默认边框透出）
+    expect(bar()?.style.borderTop).toBe('0px solid transparent')
 
     // white：浅色分隔线
     vi.resetModules()
@@ -333,30 +353,40 @@ describe('app.ts H5 外壳 · 底栏跳转（navTo）', () => {
     expect(window.location.hash).toBe('#/v2/pages/dm-list/index')
   })
 
-  it('发布槽：先弹二选一；选"发布组局"带 kind=PARTY，选"发帖"不带', async () => {
+  it('发布槽：先弹二选一（H5 自绘弹层）；选"发布组局"带 kind=PARTY，选"发帖"不带，取消不打断', async () => {
     setHash('#/v2/pages/feed/index')
     await importApp()
     const create = document.querySelector<HTMLElement>('#h5-bottomnav .h5-bottomnav-item[data-nav="create"]')!
+    // Taro 的 H5 actionSheet 实测渲染为 0 高容器（不可见/不可点），故 H5 走应用自绘弹层：
+    // 断言不再依赖 taro.showActionSheet，而是 #h5-publish-sheet 的实际 DOM 契约。
+    expect(taro.showActionSheet).not.toHaveBeenCalled()
     create.click()
-    expect(taro.showActionSheet).toHaveBeenCalledWith(expect.objectContaining({ itemList: ['发帖', '发布组局'] }))
-    const options = taro.showActionSheet.mock.calls[0]![0] as unknown as ActionSheetOptions
-    options.success({ tapIndex: 1 })
+    const sheet = document.querySelector<HTMLElement>('#h5-publish-sheet')!
+    expect(sheet).toBeTruthy()
+    const items = [...sheet.querySelectorAll<HTMLElement>('.h5-publish-sheet__item')]
+    expect(items.map(el => el.textContent)).toEqual(['发帖', '发布组局'])
+    expect(sheet.querySelector('.h5-publish-sheet__cancel')!.textContent).toBe('取消')
+
+    items[1]!.click()
     expect(window.location.hash).toBe('#/v2/pages/publish/index?kind=PARTY')
+    expect(document.querySelector('#h5-publish-sheet')).toBeNull()
+    expect(document.documentElement.style.getPropertyValue('overflow')).toBe('')
+    await importApp()
 
     // 已在目的地时 navTo 会短路：先回广场再点，才会再次弹选择
     setHash('#/v2/pages/feed/index')
-    create.click()
-    const options2 = taro.showActionSheet.mock.calls[1]![0] as unknown as ActionSheetOptions
-    options2.success({ tapIndex: 0 })
-    expect(window.location.hash).toBe('#/v2/pages/publish/index')
+    document.querySelector<HTMLElement>('#h5-bottomnav .h5-bottomnav-item[data-nav="create"]')!.click()
+    document.querySelector<HTMLElement>('#h5-publish-sheet .h5-publish-sheet__item')!.click()
+    // 显式「发帖」带 kind=POST：草稿里若残留 PARTY，不能让本次意图又变回组局
+    expect(window.location.hash).toBe('#/v2/pages/publish/index?kind=POST')
 
-    // 取消选择：不打断
+    // 取消：不打断，且弹层收起
     setHash('#/v2/pages/feed/index')
     const hashBefore = window.location.hash
-    create.click()
-    const options3 = taro.showActionSheet.mock.calls[2]![0] as unknown as ActionSheetOptions
-    options3.fail()
+    document.querySelector<HTMLElement>('#h5-bottomnav .h5-bottomnav-item[data-nav="create"]')!.click()
+    document.querySelector<HTMLElement>('#h5-publish-sheet .h5-publish-sheet__cancel')!.click()
     expect(window.location.hash).toBe(hashBefore)
+    expect(document.querySelector('#h5-publish-sheet')).toBeNull()
   })
 
   it('weapp 语义分支：tab 页槽位走 switchTab，非 tab 槽位走 redirectTo', async () => {
@@ -489,35 +519,46 @@ describe('app.ts H5 外壳 · 未读红点（refreshNotifBadge）', () => {
   it('60 秒节流：路由事件在窗口内不重复请求，超窗后重新请求', async () => {
     setHash('#/v2/pages/feed/index')
     await importApp()
-    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(1))
+    // vitest 5 起 H5 外壳 boot 的两条 force 刷新（mountNav + nav 配置 sink 重建）都会走到，
+    // 启动拉取次数不再恒为 1——这里以 UI 落定为界取基线，节流断言全部相对基线计数。
+    await vi.waitFor(() => {
+      expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).toBe('none')
+    })
+    const bootCalls = contentApi.listNotifications.mock.calls.length
     // 窗口内：不请求
     fireShell('route')
     await Promise.resolve()
-    expect(contentApi.listNotifications).toHaveBeenCalledTimes(1)
+    expect(contentApi.listNotifications).toHaveBeenCalledTimes(bootCalls)
 
     // 超过 60s：重新请求
     const realNow = Date.now()
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(realNow + 61_000)
     fireShell('route')
-    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(bootCalls + 1))
     nowSpy.mockRestore()
   })
 
   it('title/theme 事件不触发红点刷新', async () => {
     setHash('#/v2/pages/feed/index')
     await importApp()
-    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => {
+      expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).toBe('none')
+    })
+    const bootCalls = contentApi.listNotifications.mock.calls.length
     fireShell('title')
     fireShell('theme')
     await Promise.resolve()
-    expect(contentApi.listNotifications).toHaveBeenCalledTimes(1)
+    expect(contentApi.listNotifications).toHaveBeenCalledTimes(bootCalls)
   })
 
   it('#59：实时帧到达即重画红点，绕过 60 秒节流', async () => {
     contentApi.listNotifications.mockResolvedValue({ items: [], hasMore: false, nextCursor: null, unreadCount: 0 })
     setHash('#/v2/pages/feed/index')
     await importApp()
-    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => {
+      expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).toBe('none')
+    })
+    const bootCalls = contentApi.listNotifications.mock.calls.length
     // 先确认订阅者真的挂上了：否则下面的超时是「没人收帧」而不是「红点没刷」。
     expect(realtime.handlers.length).toBeGreaterThan(0)
     expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).toBe('none')
@@ -525,7 +566,7 @@ describe('app.ts H5 外壳 · 未读红点（refreshNotifBadge）', () => {
     // 时钟不推进：窗口内的第二发请求只能由 force=true 的帧触发。
     contentApi.listNotifications.mockResolvedValue({ items: [], hasMore: false, nextCursor: null, unreadCount: 5 })
     realtime.emit({ notificationId: 'n-1' })
-    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(bootCalls + 1))
     expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).toBe('block')
   })
 
@@ -533,10 +574,13 @@ describe('app.ts H5 外壳 · 未读红点（refreshNotifBadge）', () => {
     contentApi.listNotifications.mockResolvedValue({ items: [], hasMore: false, nextCursor: null, unreadCount: 0 })
     setHash('#/v2/pages/feed/index')
     await importApp()
-    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => {
+      expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).toBe('none')
+    })
+    const bootCalls = contentApi.listNotifications.mock.calls.length
     realtime.emit({ notificationId: 'n-1' })
     // 刷新的判据是 unreadCount，不是"收到帧"这件事本身——否则已读后的任何一帧都会点亮。
-    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(contentApi.listNotifications).toHaveBeenCalledTimes(bootCalls + 1))
     expect((document.querySelector('.h5-nav-dot') as HTMLElement).style.display).not.toBe('block')
   })
 })
