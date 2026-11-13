@@ -22,13 +22,13 @@
     "test": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs && node scripts/check-params.mjs && node scripts/check-registry-labels.mjs && node scripts/check-source-keys.mjs && node scripts/check-validation-msgs.mjs"
   },
   "dependencies": {
-    "vue": "^3.5.40",
-    "vue-i18n": "^11.4.8"
+    "vue": "^3.5.45",
+    "vue-i18n": "^11.4.19"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^22.20.5",
     "opencc-js": "^1.4.2",
     "typescript": "~5.9.3",
-    "vue-tsc": "^3.3.8"
+    "vue-tsc": "3.3.8"
   }
 }
