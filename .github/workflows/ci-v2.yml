@@ -48,7 +48,10 @@ concurrency:
 
 env:
   JAVA_VERSION: '21'
-  NODE_VERSION: '22'
+  # 2026-11-14：22 → 24（Maintenance LTS，EOL 2027-04-30 的 22 之前的保守一步）。
+  # 本机以临时解包 v24.22.3 跑全电池验证（install/type-check/五套件/admin+weapp 构建）全绿，
+  # 证据见 audit-evidence/dep-upgrade-round2-toolchain-20261114.txt §8；engines 保持 >=22.12 兼容双版本。
+  NODE_VERSION: '24'
 
 jobs:
   v2-purity:
@@ -87,6 +90,13 @@ jobs:
         run: node scripts/v2/check-contract-sync.mjs
       - name: Contract sync gate self-test
         run: node scripts/v2/check-contract-sync.mjs --selftest
+      # 页面皮肤覆盖率：app.config.ts 注册的每个页面都要在管理端 page-catalog.ts 有同名 pageKey，
+      # 否则运营看不到该页的皮肤入口（"每个页面都能自定义外观"这条承诺就少一块）。
+      # 2026-11-09 写好、2026-11-12 接进 CI：写了没人跑的门禁等于没有（本作业 G2 判据同一理由）。
+      - name: 页面皮肤目录覆盖率（页面 ↔ 皮肤条目一一对应）
+        run: node scripts/v2/check-page-skin-coverage.mjs
+      - name: 页面皮肤覆盖率门禁的判别力自证
+        run: node scripts/v2/check-page-skin-coverage.mjs --selftest
       # 下面每条都带一次 --self-test：门禁自己有没有牙，要在 CI 里被复核，
       # 而不是靠某个人在某一轮里手动跑过一次（台账 §43/§59 两条的原始成因就是"接线欠着"）。
       - name: SQL 形状（ODKU 自引用列在真库上必崩，单测全绿也拦不住）
@@ -119,6 +129,24 @@ jobs:
         run: node scripts/v2/check-docs-index.mjs
       - name: docs 索引门禁自身的判别力自证
         run: node scripts/v2/check-docs-index.mjs --selftest
+      # UI 设计令牌（2026-11-09）：输入类控件底色、低代码遗留硬编码色、页面裸 hex 棘轮。
+      - name: UI 设计令牌门禁
+        run: node scripts/v2/check-ui-tokens.mjs
+      - name: UI 设计令牌门禁自身的判别力自证
+        run: node scripts/v2/check-ui-tokens.mjs --selftest
+      # 设置键消费方（2026-11-13）：写进 registry 的设置项必须能指到生产消费方，
+      # 未接线的要显式登记在脚本内 ALLOWED_UNWIRED，不允许"只落库、没人读"静默存在。
+      - name: 设置键消费方门禁
+        run: node scripts/v2/check-setting-consumers.mjs
+      - name: 设置键消费方门禁自身的判别力自证
+        run: node scripts/v2/check-setting-consumers.mjs --selftest
+      # 时限两段对齐（2026-11-13）：扫描侧读热配置、apply 侧还按启动期静态常量判，会
+      # "页面播 10 分钟、实际 30 分钟才关单"且两端单测各自都绿；本闸查 apply 分支是否认 deadline、
+      # 三个窗口是否真有业务调用点，例外分支须在脚本内点名登记。
+      - name: 时限两段对齐门禁
+        run: node scripts/v2/check-deadline-honouring.mjs
+      - name: 时限两段对齐门禁自身的判别力自证
+        run: node scripts/v2/check-deadline-honouring.mjs --selftest
       - name: surefire 反假绿门禁自身的判别力自证
         run: node scripts/v2/assert-surefire-ran.mjs --self-test
       - name: Import parity gate self-test

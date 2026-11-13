@@ -1,0 +1,15 @@
+{
+  "apps/mini-program/src/v2/pages-trade/admin-orders/index.vue": 3,
+  "apps/mini-program/src/v2/pages-trade/course/index.vue": 3,
+  "apps/mini-program/src/v2/pages-trade/errand-order/index.vue": 7,
+  "apps/mini-program/src/v2/pages-trade/rider-earnings/index.vue": 1,
+  "apps/mini-program/src/v2/pages-trade/withdrawals/index.vue": 1,
+  "apps/mini-program/src/v2/pages/auth/index.vue": 1,
+  "apps/mini-program/src/v2/pages/content-detail/index.vue": 4,
+  "apps/mini-program/src/v2/pages/dm-list/index.vue": 1,
+  "apps/mini-program/src/v2/pages/editor-preview-v3/index.vue": 6,
+  "apps/mini-program/src/v2/pages/feed/index.vue": 1,
+  "apps/mini-program/src/v2/pages/notification-settings/index.vue": 1,
+  "apps/mini-program/src/v2/pages/profile/index.vue": 1,
+  "apps/mini-program/src/v2/pages/settings/index.vue": 1
+}
