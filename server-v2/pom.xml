@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.1</version>
+        <version>4.1.2</version>
         <relativePath/>
     </parent>
 
@@ -44,12 +44,11 @@
         <testcontainers.version>2.0.5</testcontainers.version>
         <java-jwt.version>4.6.2</java-jwt.version>
         <!--
-          R-109/R-118（2026-10-20）：Spring Boot 4.1.1 托管 tomcat-embed-core 11.0.24 命中
-          CVE-2026-65637/65905(9.8)/65182/68525(9.1)/65183/66422/68569(8.1)/65927/68763(7.5)/73180/66299。
-          尚无 Boot 4.1.x patch 托管修复线，按 Spring Boot parent 的 tomcat.version 属性契约覆盖到最新 GA
-          11.0.27（2026-10-12 发布，含 11.0.25/26 全部安全修复，见 tomcat.apache.org changelog/security-11）。
+          R-109/R-118 的 tomcat.version override（11.0.27）已于 2026-11-14 撤销：
+          Spring Boot 4.1.2 托管线已自带 tomcat-embed-core 11.0.27（spring-boot-dependencies:4.1.2
+          的 tomcat.version 属性实测核对），R-109/R-118 全部 CVE 已在托管线内修复。
+          若未来再次需要覆盖，沿用 parent 的 tomcat.version 属性契约并在此登记原因与日期。
         -->
-        <tomcat.version>11.0.27</tomcat.version>
         <resilience4j.version>2.4.0</resilience4j.version>
         <archunit.version>1.5.1</archunit.version>
         <!-- OWASP Dependency-Check is intentionally pinned: a moving scanner version
@@ -210,7 +209,7 @@
                 <plugin>
                     <groupId>com.github.spotbugs</groupId>
                     <artifactId>spotbugs-maven-plugin</artifactId>
-                    <version>4.9.8.2</version>
+                    <version>4.9.8.5</version>
                     <configuration>
                         <excludeFilterFile>${spotbugs.excludeFilterFile}</excludeFilterFile>
                         <effort>Max</effort>
