@@ -198,7 +198,7 @@ services:
   # 用与 broker 同一个镜像：不引入新镜像、离线可跑，且自带 sh。
   # 刻意复用 rabbitmq 镜像而不是 alpine：本地/内网只需已存在的那一个 image tag。
   mq-definitions:
-    image: rabbitmq:4.3-management-alpine
+    image: rabbitmq:4.4-management-alpine
     container_name: feige-v2-mq-definitions
     restart: "no"
     entrypoint: ["sh", "/render/render-users-definition.sh"]
@@ -215,7 +215,7 @@ services:
       - feige-v2-net
 
   rabbitmq:
-    image: rabbitmq:4.3-management-alpine
+    image: rabbitmq:4.4-management-alpine
     container_name: feige-v2-rabbitmq
     restart: unless-stopped
     depends_on:
@@ -448,9 +448,11 @@ services:
       PUSH_ENDPOINT: ${PUSH_ENDPOINT:-}
       PUSH_AUTH_HEADER: ${PUSH_AUTH_HEADER:-Authorization}
       PUSH_AUTH_TOKEN: ${PUSH_AUTH_TOKEN:-}
-      # 缺省 false：WS 渠道经 Redis pub/sub 扇出，但当前没有任何副本订阅该频道——
-      # 开着等于把通知记成「已投递」却无人送达。等每副本监听器落地后再显式打开。
-      WS_NOTIFY_ENABLED: ${WS_NOTIFY_ENABLED:-false}
+      # 缺省 true（2026-11-11）：订阅侧已落地——每副本用 `V2PlatformConfiguration.redisWsNotifyListenerContainer`
+      # pattern 订阅 `feige.v2.ws.notify.*`，与发布侧同一开关成对装配，收件人只在本副本连接表内推。
+      # 此前"没人订阅"的止血前提已不成立；compose 拓扑 Redis 常驻，故默认打开
+      # （显式置 false 仍可退回"只落站内信、不实时弹"）。
+      WS_NOTIFY_ENABLED: ${WS_NOTIFY_ENABLED:-true}
       V2_CACHE_ENABLED: ${V2_CACHE_ENABLED:-false}
       # 限流后端：jooq=MySQL 令牌桶（缺省，审计事实落 rate_limit_bucket）；redis=Redis Lua 热路径
       # （每请求少 1~2 次 MySQL 往返，Redis 故障自动回落 DB 桶，不 fail-open）。staging 有 Redis 服务可显式开。

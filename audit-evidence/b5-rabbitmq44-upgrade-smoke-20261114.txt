@@ -1,0 +1,67 @@
+# RabbitMQ 4.3.6 → 4.4 staging 实切升级 + 恢复演练（B5，2026-11-14）
+
+生成时间：2026-11-14 05:55–06:1x（本地 UTC+8）
+时点 HEAD：a3e09c9d1defbcde3523b2561a7a62fcf2ceef43（main 未动）
+环境：Docker daemon 29.8.0；compose 栈 = docker-v2/docker-compose.yml + docker-v2/.env
+
+====================================================================
+1. 升级内容（未提交，git diff 可复核）
+====================================================================
+- docker-v2/docker-compose.yml：mq-definitions + rabbitmq 两服务镜像
+  rabbitmq:4.3-management-alpine → rabbitmq:4.4-management-alpine（×2）
+- scripts/v2/recovery-drill.mjs:45 RABBIT_IMAGE → rabbitmq:4.4-management-alpine
+  （沿用 B4 教训：演练脚本钉版必须与 compose 同步）
+- docs/operations/V2-RECOVERY-DRILL.md:33 前置行镜像名同步 4.4
+- AGENTS.md 中间件行：RabbitMQ 4.3.6 → 4.4 + 本证据指针
+
+====================================================================
+2. 升级前预检（live broker，4.3.6）
+====================================================================
+- rabbitmqctl version → 4.3.6
+- rabbitmqctl enable_feature_flag all → 成功（升级前置标准步骤）
+- 拓扑清点：feige.v2.* 全 quorum 队列在列（job/stats/search/money/ai/trade/notify
+  及其 DLQ/wait），messages 0
+- compose 栈：backend/mysql/redis/rabbitmq 均 Up 2 hours (healthy)
+
+====================================================================
+3. 升级执行（窗口内另一条工作线空闲 30+ 分钟）
+====================================================================
+- Docker Hub 直连失败（registry-1.docker.io 超时、无 HTTPS 代理）→
+  经 docker.m.daocloud.io 镜像源拉取 4.4-management-alpine
+  （digest sha256:4841f638…8199267）后 docker tag 为 rabbitmq:4.4-management-alpine
+- docker compose up -d rabbitmq：mq-definitions 一次性渲染任务成功重跑（Exited 0）→
+  broker 容器重建 → Up (healthy)
+- rabbitmqctl version → 4.4.0
+
+====================================================================
+4. 升级后验证（live 栈）
+====================================================================
+- feige-v2-rabbitmq Up (healthy)，healthcheck = rabbitmq-diagnostics ping
+- 拓扑完整：feige.v2.* quorum 队列原样在列（definitions 卷 + Khepri 元数据保留）
+- 连接：feige_v2 用户自 backend 容器（172.19.0.11）running——AMQP 自动重连成功
+- backend readiness GET http://127.0.0.1:8082/api/v2/health/ready → 200，
+  组件 db/rabbit UP（actuator health 200，MySQL 验证查询通过）
+
+====================================================================
+5. 全量恢复演练（D1–D4，rabbitmq:4.4-management-alpine）
+====================================================================
+命令：node scripts/v2/recovery-drill.mjs → 退出码 0，「全部断言通过」
+演练自落证据目录：audit-evidence/recovery/20261113T215920Z/（commands.log + manifest.json）
+分段读数（当轮输出采样）：
+- D1 演练库打满 184 个迁移、172 表；backup-v2.sh 全量 71462 字节/172 表 sha256 对账通过，
+  PITR 锚点 GTID 7af7beea-…:1-464；变异检验（人为让 mysqldump 失败）正确报退出码 4，
+  不再产出"看起来完整"的备份
+- D2 备份后继续写→人为删库→全新实例全量导入 + GTID UNTIL 追到事故前一刻 ✓；
+  反证（不加 UNTIL 追平）确认事故被原样重放 ✓
+- D3 Redis AOF 跨重启存活、RDB 按设计不存在 ✓
+- D4 rabbitmq:4.4 上：definitions.json 单独撑起拓扑 ✓；quorum 队列消息跨重启存活 ✓；
+  全新卷重建节点"拓扑回来了、账号没了"两步恢复手册路径 ✓；补号后按绑定路由闭环、
+  search 队列收到重建后消息 ✓
+[待演练完成后补终跑读数]
+
+====================================================================
+6. 与 B4 证据的对应关系
+====================================================================
+- B4（b4-recovery43-staging-smoke-20261006.txt）：3.13→4.3，rabbitmqadmin v2 语法适配
+- B5（本文件）：4.3→4.4，语法层零变更（同 v2 CLI），预检/执行/验证同构
+- 超 7 天失效线：引用本证据时按 V2-EVIDENCE-POLICY §2 核对 HEAD 与时间

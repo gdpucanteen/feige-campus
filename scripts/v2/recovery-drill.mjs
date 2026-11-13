@@ -42,7 +42,7 @@ const requestedEvidenceDir = (args.find(a => a.startsWith('--evidence-dir=')) ||
 
 const MYSQL_IMAGE = 'mysql:8.4';
 const REDIS_IMAGE = 'redis:7.4-alpine';
-const RABBIT_IMAGE = 'rabbitmq:4.3-management-alpine';
+const RABBIT_IMAGE = 'rabbitmq:4.4-management-alpine';
 const ROOT_PW = 'Drill-Root-Pw-9';
 const REDIS_PW = 'Drill-Redis-Pw-9';
 const APP_DB = 'feige_campus_v2';

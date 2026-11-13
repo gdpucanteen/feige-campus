@@ -12,7 +12,7 @@
 - 小程序：Taro 4.3、Vue 3、TypeScript
 - 管理后台：Vue 3、Element Plus、Vite 8、TypeScript
 - API 契约：`packages/api-contract/openapi.yaml` 与生成的 TypeScript 类型
-- 中间件：MySQL 8.4、Redis 7.4、RabbitMQ 4.3.6（staging 实切现役；B4 升级与 4.3 恢复演练证据见 audit-evidence/b4-recovery43-staging-smoke-20261006.txt）、可选 Elasticsearch 8.17
+- 中间件：MySQL 8.4、Redis 7.4、RabbitMQ 4.4（staging 实切现役；B4 升级与 4.3 恢复演练证据见 audit-evidence/b4-recovery43-staging-smoke-20261006.txt；4.3→4.4 升级与恢复演练证据见 audit-evidence/b5-rabbitmq44-upgrade-smoke-20261114.txt）、可选 Elasticsearch 8.17
 - 部署与观测：`docker-v2/`、`k8s-v2/`、Nginx、Prometheus、Grafana、Alertmanager
 
 ## 目录职责
@@ -76,6 +76,10 @@ node scripts/v2/check-docs-index.mjs
 node scripts/v2/check-metric-emission.mjs
 node scripts/v2/check-metrics-contract.mjs
 node scripts/v2/check-gate-runtime.mjs --json
+node scripts/v2/check-setting-consumers.mjs   # 设置键必须有生产消费方、且必须登记进注册表 ENTRIES（否则 admin 保存 400 存不进去）；已知未接线的写在脚本内 ALLOWED_UNWIRED
+node scripts/v2/check-setting-consumers.mjs --selftest
+node scripts/v2/check-deadline-honouring.mjs  # 超时 apply 分支必须与扫描同源（deadline/落库字段/热配置），不得只读静态常量；B 段守五枚窗口（支付/发货/买家确认/退款审核/二手评价）必须有业务调用点；接口层（feige-web）不得自算窗口，也不得直读 TradeDeadlinePolicy 静态值
+node scripts/v2/check-deadline-honouring.mjs --selftest
 ```
 
 变更 API 时同步修改 OpenAPI、生成类型、前后端实现及契约测试，然后运行 `pnpm api:generate`、`pnpm type-check`、`pnpm test` 和 `node scripts/v2/check-contract-sync.mjs`。变更数据库时新增 Flyway `V*` 与对应 rollback `U*`，并运行迁移门禁及迁移集成测试。`scripts/security-gate.sh` 是旧入口并已 fail-closed；不要把它当成 V2 安全扫描，实际安全门禁见 `.github/workflows/ci-v2.yml` 和 `docs/operations/V2-RELEASE-CHECKLIST.md`。
