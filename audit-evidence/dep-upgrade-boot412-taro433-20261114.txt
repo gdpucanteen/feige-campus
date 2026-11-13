@@ -1,0 +1,114 @@
+# 依赖升级验证证据（2026-11-14）
+
+生成时间：2026-11-14 02:55–04:55（本地 UTC+8）
+时点 HEAD：a3e09c9d1defbcde3523b2561a7a62fcf2ceef43（main）
+环境：Windows 10.0.26200 / Git Bash；Node v22.23.3；pnpm 10.0.0；Maven 3.9.16；Temurin 21.0.11
+Docker-backed 泳道 daemon：Docker Desktop，Server 29.8.0（本次会话拉起，Testcontainers 自管容器）
+
+执行会话与另一并发工作线共享同一工作树（03:01–03:08 有互扰记录，见文末）。本文件所有
+非并发时段的输出均为当轮命令真实输出；长日志按政策允许以关键行采样。
+
+====================================================================
+1. 升级内容（交付物，未提交）
+====================================================================
+- server-v2/pom.xml：spring-boot-starter-parent 4.1.1 → 4.1.2；
+  撤销 R-109/R-118 的 <tomcat.version>11.0.27</tomcat.version> override
+  （核对 repo1.maven.org spring-boot-dependencies-4.1.2.pom：托管 tomcat.version=11.0.27，
+   R-109/R-118 全部 CVE 已在托管线内修复）。
+- pnpm-lock.yaml + apps/admin/package.json + apps/mini-program/package.json +
+  packages/i18n/package.json + packages/ui/package.json：
+  vue 3.5.40→3.5.45、element-plus 2.14.7→2.14.8、vue-i18n 11.4.8→11.4.19、
+  pinia 4.0.2→4.1.0、vite 8.3.5→8.3.8（pnpm update -r 重写 manifest 与锁文件）。
+- Taro 4.3.0 → 4.3.3：apps/mini-program/package.json 全量 13 个 @tarojs/* +
+  babel-preset-taro 精确版本 4.3.3；根 package.json patchedDependencies 键
+  "@tarojs/webpack5-runner@4.3.0" → "@tarojs/webpack5-runner@4.3.3"；
+  patches/@tarojs__webpack5-runner@4.3.3.patch（4.3.0 补丁重命名重放，内容未改）。
+  补丁必要性核对：unpkg 实拉 @tarojs/webpack5-runner@4.3.3/dist/index.h5.js，
+  getDevServerOptions 仍含 "https: false"（上游未修），补丁仍必需。
+
+====================================================================
+2. 后端单测泳道（Boot 4.1.2，隔离归因）
+====================================================================
+命令：cd <worktree>/server-v2 && mvn -B -ntp clean test
+（worktree = 纯 HEAD a3e09c9d1 + 仅叠加上述 6 个升级文件，规避并发线互扰）
+输出（关键行）：
+  Results: Tests run: 4054, Failures: 0, Errors: 0, Skipped: 0
+  BUILD SUCCESS  Total time: 02:55 min  MVN_EXIT=0
+  Reactor 12 模块全 SUCCESS；surefire 报告逐模块聚合 4054/0/0/0。
+归因说明：主树前两跑失败（feige-commerce testCompile 找不到 advance 符号 / fakes
+内部类 NoClassDefFound×63）均为并发编辑/并发 mvn 互扰，非升级问题——worktree 干净
+复跑 + surefire 聚合可证。
+
+====================================================================
+3. 后端集成泳道（Boot 4.1.2，Testcontainers 真库，主树）
+====================================================================
+命令：cd server-v2 && mvn -B -ntp -Pintegration test
+输出（关键行）：
+  [INFO] Tests run: 359, Failures: 0, Errors: 0, Skipped: 0   （feige-bootstrap）
+  [INFO] All coverage checks have been met.                    （R-16 覆盖率闸）
+  BUILD SUCCESS  Total time: 35:31 min  MVN_EXIT=0
+  全模块 surefire 聚合：Tests run 4776, Failures 0, Errors 0, Skipped 0。
+  日志含 AMQP Connection refused WARN：无 Rabbit 容器的 IT 类预期噪音。
+
+====================================================================
+4. 前端（升级后锁文件 + Taro 4.3.3，主树）
+====================================================================
+- pnpm type-check（全 workspace）：9/9 任务成功（第一轮）；
+  复跑 apps/mini-program 单独 vue-tsc --noEmit EXIT=0（第二轮，另一线修完
+  silent-login 后）。
+- pnpm install --frozen-lockfile：Already up to date / Done（EXIT=0）——
+  锁文件与 manifest 一致，CI 冻结安装入口成立。
+- weapp 生产构建：pnpm --filter @feige/mini-program build:weapp，EXIT=0
+  （仅存量 AssetOverSizeLimit 警告）。
+- h5 dev-server 冒烟（补丁真实作用路径）：timeout 100 pnpm dev:h5，
+  dev server 正常启动、编译并代理 /api/v2/*（后端未起的 ECONNREFUSED 属预期），
+  无 "DevServer init 即退出"（原补丁针对的故障形态），100s 被 timeout 收割
+  （H5_TIMEOUT_EXIT=124）。
+- pnpm --filter @feige/mini-program test：2351/2351 全绿（第一轮，当时唯一文件级
+  失败为另一线半成品 spec）；第二轮全套 2374 例中 2373 过、唯一失败为
+  src/v2/pages-trade/follows/index.spec.ts "取关成功" 用例——该页 index.vue/spec
+  mtime 04:49/04:54 属并发线正在迭代的行为改动，非升级问题。
+
+====================================================================
+5. 静态共享门禁（升级后全量补齐）
+====================================================================
+worktree 内（HEAD+overlay）8 条通过：assert-v2-only、check-contract-sync、
+check-v2-migrations、check-baseline-table、check-ledger-intact、check-docs-index、
+check-metric-emission、check-metrics-contract。
+主树补齐（EXIT 全 0）：check-schema-catalog、check-gate-runtime --json
+（invokedCount=45）、assert-v2-only --selftest（26 断言）、
+check-setting-consumers（曾因并发线 COMMERCE_TRADE_CONFIRM_MODE 键名不匹配红灯，
+后被该线修复转绿；--selftest 亦过）、check-deadline-honouring（--selftest 亦过）。
+
+====================================================================
+6. 归因边界（防旧账错记）
+====================================================================
+- packages/api-contract tests 5 例红（color 字段 3 vs 7、样式键 41 vs 32 等）：
+  摘除升级 overlay 后纯 HEAD 复现同样 5 红（5 failed | 197 passed）——HEAD 存量问题，
+  与升级无关；配套 WIP 在并发线（wt-pageskin worktree）。
+- silent-login.spec.ts 曾报 PARSE_ERROR 与 1 例失败：并发线 03:43 完成修复，
+  复跑该 spec EXIT=0。
+- pnpm audit --prod --audit-level=critical EXIT=0（CI 阈值通过）；全树 11 条告警
+  （3 high：body-parser@1.20.6、follow-redirects@1.16.1、joi@18.3.0——均为
+  override 顶上去的新版本自身的新公告，低于 critical 阈值）。
+
+====================================================================
+7. 并发互扰记录（2026-11-14 03:01–03:08）
+====================================================================
+- 03:01:35 另一线编辑 SecondhandTransactionRatingApplicationServiceTest.java
+  （早于我方构建编译该模块），致 testCompile 失败；
+- 03:03–03:04 另一线 mvn 构建清空我方 target/，致 fakes 内部类 NoClassDefFound×63；
+- 03:07–03:08 apps/mini-program/package.json 在我方 diff 与拷贝之间被改
+  （vite 规格 ^8.3.8→>=8.3.3）。
+处置：验证全部移入独立 git worktree（HEAD+overlay），事后已清理；
+主树仅保留升级交付文件。Temp 下 fg-it68 / wt-pageskin / feige-audit-* worktree
+属并发线，未触碰。
+
+====================================================================
+8. 未验证项
+====================================================================
+- SpotBugs -Pci verify 未本地执行（CI 承担）。
+- staging compose 拓扑（含 RabbitMQ 4.3.6）未做升级后 smoke——中间件版本未变，
+  不适用本次升级判据；RabbitMQ 下一跳规划见会话报告
+  （4.3 社区支持 2027-01-31 截止，官方支持 4.3.x→4.4.x 直接升级，
+  4.4 社区支持至 2027-07-31）。

@@ -1,0 +1,144 @@
+# 依赖升级第二轮：工具链与依赖清扫（2026-11-14）
+
+生成时间：2026-11-14 04:55–05:42（本地 UTC+8）
+时点 HEAD：a3e09c9d1defbcde3523b2561a7a62fcf2ceef43（main，未动）
+环境：Node v22.23.3；pnpm 10.34.9（packageManager 由 10.0.0 升级，corepack 实测切换成功）；
+Maven 3.9.16；Temurin 21.0.11
+
+====================================================================
+1. 本轮交付（未提交，均可 git diff 复核）
+====================================================================
+A 波（in-range，pnpm update -r 全量扫描）：
+- 根 package.json：packageManager pnpm@10.0.0 → pnpm@10.34.9
+- eslint 10.12.0→10.14.0、@eslint/js 10.0.1（已最新）、eslint-plugin-vue 10.11.1→10.12.1、
+  typescript-eslint 8.71.0→8.72.2、vue-eslint-parser 10.4.1→10.4.2、globals 17.13.0→17.14.0
+- prettier 3.9.9→3.10.1、turbo 2.11.7→2.11.11、lint-staged/husky（已最新）
+- vue-tsc：A 波带出 3.3.14，因假阳性回归钉回 3.3.8（见 §3）
+- @element-plus/icons-vue 2.3.1→2.3.2、@vue/test-utils 2.4.6→2.5.1、
+  sass 1.102.0→1.108.2、@playwright/test 1.62.x→1.65.0、yaml 2.9.0→2.9.1、
+  @vitejs/plugin-vue 6.0.9→6.0.11、vitest 4.1.11→4.1.12
+- mini pinia 精确钉 4.0.2→4.1.0（对齐 admin）
+B 波：
+- @sentry/vue 9.47.1→11.12.0（admin 1512 例 + 构建 + type-check 验证；v11 peer 已支持
+  pinia 4，原 peer 告警消除；唯一初始化点 apps/admin/src/main.ts，API 全在 v11 稳定面）
+- spotbugs-maven-plugin 4.9.8.2→4.9.8.5（mvn -B -ntp -Pci verify -DskipTests
+  BUILD SUCCESS，2m17s，12 模块）
+尝试后按门禁撤回：
+- jsdom 26.1.0→31.0.1：mini 套件 18 例样式断言失败（translateY(0px) vs translateY(0)、
+  样式注入取值——jsdom 31 CSS 序列化行为变化；lowcode 样式区与并发线 WIP 交叉，
+  回退后 2375/2375 全绿证明 18 红全部为 jsdom 31 所致）→ 回退 ^26.1.0，hold。
+
+====================================================================
+2. 验证结果（最终依赖组合）
+====================================================================
+- pnpm install --frozen-lockfile：FROZEN_OK（多轮）
+- pnpm type-check：全绿（9 任务；vue-tsc 3.3.8）
+- 套件：admin 1512/1512 ✓（sentry 11 + jsdom 26 + vitest 4.1.12 最终组合复验）、
+  ui 241/241 ✓、api-core 53/53 ✓、api-contract 37/37 ✓（此前 HEAD 存量 5 红已被
+  并发线配套 WIP 修复）、mini-program 2375/2375 ✓
+- 构建：pnpm --filter @feige/admin build EXIT=0 ✓；build:weapp EXIT=0 ✓
+- 后端：mvn -Pci verify -DskipTests（spotbugs 4.9.8.5）BUILD SUCCESS，MVN_EXIT=0
+- lint（eslint 10.14.0，--max-warnings=0 只读）：mini 9 errors+3 warnings、
+  admin 若干——逐文件核对 git 归属，全部位于并发线 WIP（M/MM/??，含
+  probe-*.tmp.mjs 临时探针脚本），无一在本次升级触碰的文件中。
+
+====================================================================
+3. vue-tsc 3.3.14 假阳性回归（归因证据）
+====================================================================
+现象：admin type-check 报 payment.vue(240,30) TS2339 'value' does not exist
+（uploadForm 为 reactive(...)，模板 v-model 用法正确）。
+实验：同一工作树同一文件，vue-tsc@3.3.8 exit 0，vue-tsc@3.3.14 报该错。
+结论：3.3.14 对 reactive 模板 v-model 的假阳性，与源码无关。
+处置：admin/mini/ui/i18n 四处 manifest 钉 "vue-tsc": "3.3.8" 精确版本。
+待办：上游复现后报 vue-language-tools issue（本会话未做外部动作）。
+
+====================================================================
+4. Hold 名单（本轮维持不动，含理由）
+====================================================================
+- typescript ~5.9.3（TS 6/7 为工具链迁移，vue-tsc/Taro/契约链全部压在 JS 版编译器上）
+- vitest 4.1.12（5.0 破坏性变更：mock 默认清空、产物目录改 .vitest/、hoisted 警告
+  变抛错——2374+ 例测试面 + CI 覆盖率产物路径耦合，须独立专项）
+- jsdom ^26.1.0（31 有实测回归，见 §1）
+- vue-router 4.6.x（5 为大版本迁移）
+- unplugin-auto-import/unplugin-vue-components（0.x→21/32 重编号跳变，admin 按需
+  引入接线风险）
+- webpack-merge ^5（6 为 ESM-only，mini 是 commonjs）、babel-loader ^9、
+  @vue/babel-plugin-jsx ^1（与 babel-preset-taro 链耦合）
+- @types/node ^22（匹配运行时 Node 22）
+- jacoco 0.8.12（覆盖率棘轮 61.45%/0.55 按 0.8.12 标定，换版本会扰动棘轮基线）
+- dependency-check 10.0.4（pom 注明刻意钉死保证证据可复现）
+- Node 22（maintenance LTS 至 2027-04-30；升级 24 是 CI/本地环境变更，另行安排）
+
+====================================================================
+5. 并发线现状（归因边界）
+====================================================================
+- 本轮所有 lint/type 红灯均归因并发线 WIP（i18n tradeWindowLiveNote 繁体简体字残留、
+  payment.vue 此前一度 type 红、probe-*.tmp.mjs、follows 页曾红后修复）。
+- api-contract 5 红：并发线已修复（本轮实测 37/37 绿）。
+- silent-login / follows：并发线已修复（本轮实测全绿）。
+- HEAD 始终 a3e09c9d1 未动；并发线在其自己的分支/worktree 上提交快照。
+
+====================================================================
+6. 追加（2026-11-14 05:50）：审计公告关停——新增三条 override 地板线
+====================================================================
+背景：全树 audit 暴露 Taro 工具链公告（A 波后 prod 树已 0 high/critical；全树余
+decompress@4.2.1 ×2 CRITICAL、git-clone/html-minifier HIGH——三者上游均无修复版
+（patched <=0.0.0），位于 taro cli 下载链与 h5 构建期 html 压缩链，dev/build 期。
+动作：根 package.json pnpm.overrides 新增：
+  "seroval": ">=1.6.8"          （实落 1.8.1；h5 运行时链 solid-js，5 条公告全关）
+  "glob@10": ">=10.5.0"         （@10 键限定，glob@7 消费方保留 7.2.3 不劫持）
+  "decode-uri-component": ">=0.5.1"（0.x 跨段，链路 dev-only）
+验证：pnpm install FROZEN_OK；type-check 绿；build:h5 EXIT=0、build:weapp EXIT=0
+  （seroval 1.8.1 经 solid-js 编译验证；h5 运行时深行为建议 staging 冒烟覆盖）；
+audit 终态：prod 树 2 low | 4 moderate（0 high / 0 critical，CI 阈值通过）；
+  全树 2 low | 9 moderate | 2 high | 2 critical——剩余全部为无上游修复的
+  dev/build 期工具链公告（decompress/git-clone/html-minifier），接受并记录。
+
+====================================================================
+7. 追加（2026-11-14 06:15）：vitest 5.0 专项迁移——按 §4 hold 项解禁执行
+====================================================================
+前提核查：vitest 5 要求 Vite>=6.4（现 8.3.8）、Node>=22.12（现 22.23.3）✓；
+  mini/admin 两个大套件的 vitest.config.ts 早已显式 clearMocks: true（TBUG-9 防护），
+  v5 最大破坏项（clearMocks 默认翻转）为无感切换；全仓无 sequential 用法、
+  无缩进 vi.mock/vi.hoisted、无 toThrow('')（预扫零命中）。
+升级：vitest 4.1.12 → 5.1.0 + @vitest/coverage-v8 5.1.0（specs ^5.1.0）。
+Fallout 与修复（唯一一处，mini app.h5.spec.ts 未读红点 4 例）：
+  v5 下 H5 外壳 boot 的两条 force 刷新（mountNav + nav 配置 sink 重建）都会走到，
+  启动拉取次数不再恒为 1；原断言把 v4 启动时序钉成绝对次数。修复 = 以 UI 落定
+  （.h5-nav-dot display）取基线、全部断言相对基线计数——节流/不触发/帧到即刷/
+  判据为 unreadCount 四个意图原样保留，对 v4/v5 时序均稳。改动点已加注释。
+验证（vitest 5.1.0）：
+  mini 2384/2384 ✓（修复后）· admin 1512/1512 ✓ · ui 241/241 ✓ · api-core 53/53 ✓
+  · api-contract 240/241（唯一红 = 并发线 DisputeQueueList schema WIP，MM 归属）
+  pnpm type-check ✓（v5 类型链 + TS 5.9.3 兼容）；coverage 仍落 coverage/
+  （显式 reportsDirectory 生效，turbo outputs 无需改）；改动的 spec
+  eslint --max-warnings=0 ✓。
+
+====================================================================
+8. 追加（2026-11-14 06:4x）：Node 22 → 24 验证迁移
+====================================================================
+方法：不动系统安装，官方发行版临时解包验证——下载 node-v24.22.3-win-x64.zip
+（nodejs.org，SHA256 e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f
+与 SHASUMS256.txt 比对一致），解包至隔离临时目录，PATH 前置后跑全电池。
+电池结果（node=v24.22.3 pnpm=10.34.9）：
+  frozen install EXIT=0 ✓；pnpm type-check EXIT=0 ✓；
+  mini 2384/2384 ✓ · admin 1514/1514 ✓ · ui ✓ · api-core ✓ ·
+  api-contract 240/241（唯一红 = 并行流 DisputeQueueList schema WIP，与 Node 版本无关）；
+  admin build EXIT=0 ✓ · build:weapp EXIT=0 ✓。
+交付：.github/workflows/ci-v2.yml NODE_VERSION '22'→'24'（附带注释与证据指针）；
+  engines 维持 >=22.12.0（22/24 双版本兼容）；本机系统安装仍为 v22.23.3（22 线
+  EOL 2027-04-30，本地升级不设时限，CI 已先行）。
+hold 名单相应缩减：Node 24 由"环境变更另排"改为 CI 已升、本机待换。
+
+====================================================================
+9. 追加（2026-11-14 06:5x）：vue-router 5.3.1 + unplugin-* 解禁——按"先查证后解禁"
+====================================================================
+新信息：vue-router 官方迁移指南明说 4→5（5.0–5.3）对不用 unplugin-vue-router 的项目
+  **零破坏、改依赖即可**；破坏始于 5.4.0（query 值归一化为数组）。admin 为手写路由，
+  无文件路由插件 → 钉 ~5.3.1 进入零破坏窗口，5.4 的 query 语义另立决策。
+unplugin-auto-import 0.19→^21.1.0、unplugin-vue-components 0.28→^32.1.0
+  （统一大版本线，0.28→32 跨整个重编号时代）。
+验证（admin）：type-check ✓ · build ✓ · 套件 1514/1514 ✓ · frozen ✓ · 全仓 type-check ✓。
+路由行为边界如实记录：单测/构建不覆盖真实导航运行时，5.3.x 语义与 4.x 一致是官方
+  声明 + 1514 例回归佐证；建议下个 staging 冒烟顺带点一遍主导航。5.4+ 升级前须审计
+  admin 全部 route.query 标量消费点。
