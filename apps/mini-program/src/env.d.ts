@@ -13,3 +13,6 @@ declare module '*.png' {
   const src: string
   export default src
 }
+
+// TS 6 起 side-effect 导入未知扩展名报 TS2882：样式入口由构建链消费，类型面补空声明
+declare module '*.scss'

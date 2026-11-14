@@ -28,7 +28,7 @@
   "devDependencies": {
     "@types/node": "^22.20.5",
     "opencc-js": "^1.4.2",
-    "typescript": "~5.9.3",
+    "typescript": "~6.0.3",
     "vue-tsc": "3.3.8"
   }
 }
