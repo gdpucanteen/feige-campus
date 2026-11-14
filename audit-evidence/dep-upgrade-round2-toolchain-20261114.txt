@@ -142,3 +142,21 @@ unplugin-auto-import 0.19→^21.1.0、unplugin-vue-components 0.28→^32.1.0
 路由行为边界如实记录：单测/构建不覆盖真实导航运行时，5.3.x 语义与 4.x 一致是官方
   声明 + 1514 例回归佐证；建议下个 staging 冒烟顺带点一遍主导航。5.4+ 升级前须审计
   admin 全部 route.query 标量消费点。
+
+====================================================================
+10. 追加（2026-11-15）：TypeScript hold 拆分——6.0.3 凭数据解禁，7.0.2 实锤阻断
+====================================================================
+Spike（一次性 worktree @ eb1bb70，双探针）：
+- TS 6.0.3：api-core tsc 直过；admin/mini vue-tsc 过但暴露两层迁移面——
+  ① TS5101 baseUrl 弃用转默认报错（admin/mini 两处 tsconfig，官方静默开关
+  ignoreDeprecations="6.0" 过渡，7.0 前迁无 baseUrl paths）；
+  ② TS2882 side-effect 导入 .scss 需类型声明（mini env.d.ts 补 declare module '*.scss'）；
+  主树实施后又 surfaced 一层：i18n build 的 TS5011 rootDir 需显式（补 rootDir: ./src）。
+- TS 7.0.2（native）：tsc CLI 过 api-core，但 vue-tsc 3.3.8 加载即
+  ERR_PACKAGE_PATH_NOT_EXPORTED（'./lib/tsc' 不在 native 包 exports）——
+  vue-language-tools 出 native 兼容版之前 TS 7 不可达，hold 维持且根因落档。
+主树迁移（typescript ~5.9.3→~6.0.3 ×7 manifest + override 6.0.3）验证：
+  type-check 9/9 ✓ · mini 2389/2389 ✓ · admin 1515/1515 ✓ · admin/weapp 构建 ✓
+  （全量跑中 1 例 i18n 断言红为并行流 locales 编辑竞态，单例复跑 20/20 绿，
+  与 TS 版本无运行时关联——vitest 走 esbuild）。
+hold 名单再修订：TypeScript 6.0.3 解禁；7.0.2 维持（vue-tsc 阻断，等 native 兼容版）。
