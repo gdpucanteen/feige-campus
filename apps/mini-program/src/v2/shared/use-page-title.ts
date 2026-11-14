@@ -44,6 +44,10 @@ export function usePageTitle(key: string): void {
   // 桩环境下炸出 "No 'locale' export"（admin-listings 实测）。
   const { t, locale } = useMiniI18n()
 
+  // 存活守卫：兜底写只在页面仍挂载时执行，防止快速进出后后台页把标题串写当前页。
+  let alive = true
+  onScopeDispose(() => { alive = false })
+
   const apply = (): void => {
     const title = t(key)
     // weapp：全局 wx/Taro 的 setNavigationBarTitle；API 缺席或同步抛错都静默，
@@ -57,7 +61,14 @@ export function usePageTitle(key: string): void {
     if (typeof document !== 'undefined') document.title = title
   }
 
-  onMounted(apply)
+  onMounted(() => {
+    apply()
+    // H5 对抗 Taro 路由器的晚写覆盖（2026-11-15 真实浏览器冒烟抓到的 bug）：路由器
+    // 渲染完成后会用 config 静态标题重写 document.title，晚于本钩子的 onMounted 写入
+    // ——英文下 reload 后标题被顶回中文 config 值。宏任务兜底再写一次；
+    // 页面已卸载（快速进出）则放弃，防后台页标题串写当前页。
+    setTimeout(() => { if (alive) apply() }, 0)
+  })
   // 语言切换重设标题：晚创建的 watcher 后执行，栈顶（当前可见）页面的写入最终生效。
   // locale 缺席（极端单测桩只给了 t）时跳过 watch，不让标题跟随能力拖垮页面挂载。
   if (locale) {
