@@ -1,9 +1,10 @@
 # 肥哥校园 V2 终审缺陷修复执行文档
 
 **文档编号**：PM-EXEC-2026-11-03  
-**版本**：v1.0  
-**状态**：待 PM 确认决策门后开工  
+**版本**：v1.2  
+**状态**：执行中（2026-11-06 对账）  
 **依据**：[PM-FINAL-AUDIT-2026-11-03.md](file:///C:/Users/Admin/Desktop/feige-campus/audit-report/PM-FINAL-AUDIT-2026-11-03.md)  
+**执行台账**：[PM-EXEC-PROGRESS-2026-11-03.md](file:///C:/Users/Admin/Desktop/feige-campus/audit-report/PM-EXEC-PROGRESS-2026-11-03.md)  
 **适用范围**：`server-v2`、`apps/mini-program`、`apps/admin`、`packages/*`、`scripts/v2`、`docker-v2`、`k8s-v2`  
 **目标**：在不动产品边界的前提下，按 P0 → P1 → P2 顺序清除已确认缺陷，补齐运行时证据，把系统从“有条件 NO-GO”推进到“可进入 RC”。
 

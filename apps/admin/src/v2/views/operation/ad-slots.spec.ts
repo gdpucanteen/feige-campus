@@ -83,6 +83,12 @@ beforeEach(() => {
 })
 
 describe('广告位投放管理', () => {
+  it('常驻"投放链路未闭环"提示：任何数据形态下都在（不让管理员误以为上线即生效）', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-test="ad-slots-client-gap"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('队列行只含 id/placement/state 时，不渲染素材/链接/时间/曝光列（不把缺列当空值事实）', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PageVm

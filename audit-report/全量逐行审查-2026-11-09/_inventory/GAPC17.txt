@@ -1,0 +1,8 @@
+GAP|server-v2|server-v2/feige-web/src/test/java/com/feige/v2/web/security/CachingAdminIpWhitelistMatcherTest.java|143|0
+GAP|server-v2|server-v2/feige-web/src/test/java/com/feige/v2/web/security/CallbackIpAllowlistFilterTest.java|126|0
+GAP|server-v2|server-v2/feige-web/src/test/java/com/feige/v2/web/security/GatewayGateAndTraceFilterTest.java|206|0
+GAP|server-v2|server-v2/feige-web/src/test/java/com/feige/v2/web/security/RateLimitFilterTest.java|292|0
+GAP|server-v2|server-v2/feige-web/src/test/java/com/feige/v2/web/security/WriteGateTest.java|112|0
+GAP|server-v2|server-v2/feige-web/src/test/java/com/feige/v2/web/sse/AdminReviewNotificationHubLimitTest.java|101|0
+GAP|server-v2|server-v2/feige-web/src/test/java/com/feige/v2/web/sse/AdminReviewNotificationHubTest.java|145|0
+GAP|server-v2|server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java|263|250

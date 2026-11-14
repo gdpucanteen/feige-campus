@@ -9,12 +9,16 @@
       "party-poll-unavailable": "組局與投票不支援匿名發布（線下安全與公示口徑）"
     },
     "common": {
+      "notificationsCenter": "通知中心",
       "loading": "載入中…",
       "adminModeOn": "管理員視角：長按帖子/評論可執行管理操作",
       "read": "已讀",
       "unread": "未讀",
       "confirm": "確定",
       "cancel": "取消",
+      "undo": "復原",
+      "pending-work": "待處理",
+      "pending-work-hint": "訂單與審核有事項等你處理",
       "needLogin": "需要登入",
       "loadFailedTitle": "載入失敗了",
       "reload": "重新載入",
@@ -104,15 +108,22 @@
       "abnormalHandling": "異常處理",
       "blacklistUser": "拉黑使用者",
       "muteUser": "禁言使用者",
-      "campusCircle": "校園圈子"
+      "campusCircle": "校園圈子",
+      "empty": "暫無內容"
     },
     "shared": {
+      "missingParamsTitle": "連結不完整",
+      "forbiddenTitle": "無權存取",
+      "forbiddenCopy": "此內容僅限本校查看，或你的帳號沒有這項權限",
+      "verifyRequiredTitle": "需要學生認證",
       "studentVerifyGuide": "完成學生認證後可檢視",
       "studentVerifyAction": "去完成學生認證",
       "signInAction": "去登入",
       "networkUnstable": "網路不穩定，請檢查網路後重試",
       "loginToView": "登入後即可檢視內容，請先登入",
       "requestFailed": "請求失敗，請稍後重試",
+        "resourceGone": "這個內容不存在，或已被刪除",
+        "goneTitle": "內容不存在",
       "justNow": "剛剛",
       "minutesAgo": "{count}分鐘",
       "hoursAgo": "{count}小時",
@@ -159,6 +170,20 @@
       "step3Title": "呼叫跑腿",
       "step3Desc": "取快遞、買飯，一鍵送到宿舍樓下",
       "publishBubble": "點這裡，發布你的第一條動態"
+    },
+    "page": {
+      "agreement": "協議與政策",
+      "contentDetail": "內容詳情",
+      "course": "課程詳情",
+      "editorPreview": "肥哥校園 頁面預覽",
+      "feedback": "意見回饋",
+      "follows": "關注與粉絲",
+      "listingPublish": "釋出二手商品",
+      "lowcode": "低程式碼頁面",
+      "membership": "二手會員",
+      "secondhandOrder": "二手訂單",
+      "settings": "隱私設定",
+      "userProfile": "個人主頁"
     },
     "contentDetail": {
       "verifyCta": "去完成學生認證",
@@ -293,6 +318,7 @@
       "ratingTagAccuracy": "描述一致",
       "ratingTagHandoff": "交接爽快",
       "sellerRefundHint": "同意退款",
+      "sellerRefundDeadlineHint": "請在 {minutes} 分鐘內處理（同意或拒絕），超過後系統將按買家主張金額自動退款",
       "sellerApproveConfirm": "同意後訂單進入退款，資金原路退回買家；不同意請讓買家走仲裁。",
       "refundApproved": "已同意退款，等待資金到帳",
       "refundApproveFailed": "同意退款失敗",
@@ -322,18 +348,34 @@
       "youMayLike": "猜你喜歡",
       "inPersonPickup": "面交/自取",
       "viewerCountLine": "{count} 人看過",
-      "newViewerCountLine": " · 今日新增 {count} 人"
+      "newViewerCountLine": " · 今日新增 {count} 人",
+      "payoutHoldUntil": "貨款到帳期至 {time}（期滿可提現）",
+      "payoutHoldOver": "貨款已到帳期，待解凍後可提現",
+      "ordersEmpty": "暫無二手訂單",
+      "openDetail": "查看並處理",
+      "arbitrationOpen": "仲裁中",
+      "arbitrationResolved": "仲裁已結案",
+      "arbitrationRejected": "仲裁已駁回",
+      "evidenceDeadline": "舉證截止 {time}（逾期補交會記為遲交）",
+      "paymentDeadline": "請在 {time} 前付款（逾期自動關閉訂單）",
+      "shipmentDeadline": "需在 {time} 前發貨（逾期自動關單退款）",
+      "autoReleaseBefore": "最遲 {time} 系統自動放款",
+      "ratingDeadline": "可在 {time} 前完成評價（逾期不再受理）"
     },
     "wallet": {
+      "paymentsCta": "支付紀錄",
       "title": "錢包",
       "available": "可用餘額",
       "frozen": "凍結中",
+      "afterSaleHold": "售後保障中",
+      "afterSaleHoldNote": "二手訂單確認收貨後，貨款會先凍結一段時間；訂單徹底結案（含未結仲裁）後自動解凍，可正常提現。",
       "topupPlaceholder": "輸入充值金額（元）",
       "topupCta": "充值",
       "notOpened": "尚未開通錢包，首筆充值自動開戶",
       "ledgerTitle": "賬單",
       "ledgerLoading": "正在載入賬單…",
       "ledgerEmpty": "暫無賬單",
+      "balanceAfter": "餘額 {amount}",
       "loadingMore": "正在載入更多…",
       "retrySuffix": "點選重試",
       "exhausted": "已經到底了",
@@ -492,6 +534,7 @@
       "membership": "會員中心",
       "publishSecondhand": "釋出二手",
       "riderOnboarding": "騎手入駐",
+      "riderInvites": "定向邀約",
       "errand": "校園跑腿",
       "addressBook": "地址簿",
       "feedback": "提交反饋",
@@ -514,6 +557,18 @@
       "verified": "已認證",
       "unverified": "未認證",
       "pending": "稽核中",
+      "board": {
+        "title": "板塊",
+        "loading": "正在載入板塊內容…",
+        "empty": "這個板塊還沒有貼文",
+        "emptyNote": "成為第一個在這裡發文的人吧。",
+        "loadingMore": "正在載入…",
+        "retrySuffix": "點擊重試",
+        "exhausted": "已經到底了",
+        "loadFailed": "板塊內容載入失敗",
+        "loadMoreFailed": "載入更多失敗",
+        "anonymous": "匿名使用者"
+      },
       "verification": {
         "UNVERIFIED": "未認證",
         "PENDING": "稽核中",
@@ -544,8 +599,14 @@
       "labelPickup": "取件：",
       "labelDropoff": "送件：",
       "labelItem": "物品：",
+      "labelSource": "來源：",
       "labelValue": "價值宣告",
       "expectedDelivery": "{time} 前",
+      "acceptanceDeadline": "若 {time} 前無人接單，將自動過期並全額退款",
+      "pickupDeadline": "需在 {time} 前取貨（逾期按騎士違約處理）",
+      "deliveryDeadline": "需在 {time} 前送達（逾期平臺介入處理）",
+      "afterSaleDeadline": "售後期至 {time}（逾期不再受理售後與異議）",
+      "paymentDeadline": "請於 {time} 前完成付款（逾期訂單自動關閉）",
       "expectedDeliveryPrefix": "要求送達：",
       "emptyPublisher": "暫無我釋出的跑腿訂單",
       "emptyRider": "暫無我接的跑腿訂單",
@@ -565,7 +626,8 @@
       "handoffWithdrawFailed": "撤回交接失敗，請稍後重試",
       "handoffConfirmed": "已承接該訂單",
       "handoffConfirmFailed": "承接失敗，請稍後重試",
-      "handoffLoadFailed": "交接狀態載入失敗"
+      "handoffLoadFailed": "交接狀態載入失敗",
+      "openDetail": "查看詳情"
     },
     "riderOnboarding": {
       "sectionQualification": "騎手資格",
@@ -579,7 +641,9 @@
       "submittedDocsPrefix": "已提交：",
       "evaluatedAtPrefix": "評估時間：",
       "termsVersionPrefix": "平臺條款版本：",
-      "noEvaluation": "尚無資格評估記錄，提交材料後生成"
+      "noEvaluation": "尚無資格評估記錄，提交材料後生成",
+      "noProfile": "還沒有騎手檔案，請前往入駐頁提交資料",
+      "openEntry": "前往入駐頁處理"
     },
     "publish": {
       "composeTitle": "發帖",
@@ -642,6 +706,15 @@
       "tradeModeMeetup": "面交",
       "tradeModeShippingBuyer": "快遞·運費自付",
       "tradeModeFreeShipping": "免運",
+      "errandFeeTitle": "跑腿運費",
+      "errandWeightPlaceholder": "物品重量",
+      "errandWeightUnit": "克",
+      "errandFeeBearerHint": "叫跑腿時才收這筆錢，價格由後臺按重量定，你只需選誰承擔。",
+      "errandFeeBearerSeller": "包郵（我承擔）",
+      "errandFeeBearerBuyer": "買家承擔",
+      "errandFeeEstimate": "智慧估算運費 {fee}（{kg}kg）",
+      "errandFeeOverweight": "超出本校可服務重量（最重 {kg}kg），請聯繫客服人工報價",
+      "errandFeeDisabled": "本校暫未開啟二手跑腿",
       "followSeller": "關注賣家",
       "following": "已關注",
       "followSuccess": "已關注賣家",
@@ -713,7 +786,19 @@
       "suggestedFee": "參考價 ¥{amount}（按預估距離估算，最終由你定價）",
       "suggestedEta": "預計 {minutes} 分鐘內送達（參考）",
       "modeNative": "原生表單",
-      "modePreview": "低程式碼版預覽"
+      "modePreview": "低程式碼版預覽",
+      "sourceSecondhandHint": "本單來自二手訂單配送：取貨/送達地址請按與買家約定的實際地點填寫，跑腿費與商品款分開結算。",
+      "estimatePending": "智慧估算中…",
+      "estimateTier": "依最重 {p1} kg 級距計價",
+      "estimateNoListing": "沒取得商品資訊，無法估算運費：請從訂單頁重新進入",
+      "estimateNoWeight": "這件商品還沒填重量：請先在商品裡補上重量，再叫跑腿",
+      "estimateDisabled": "本校尚未開啟用重量計價，暫時不能叫跑腿",
+      "estimateOverweight": "物品超過後臺設定的最重級距（{p1} kg）：請聯繫客服人工報價",
+      "estimateFailed": "運費估算失敗，請稍後重試",
+      "sellerBorneAdvanceHint": "賣家包郵：這趟運費由平臺先代墊，成交結算時從你的貨款裡扣",
+      "confirmTitle": "確認已經備好貨？",
+      "confirmContent": "確認後騎手會依這張單上門取件。預估運費 {p1} 我先代墊，結算時從你的貨款裡扣。",
+      "sourceDuplicate": "該二手訂單已有進行中的跑腿單，請先在跑腿訂單裡完成或取消。"
     },
     "settings": {
       "dmPermissionTitle": "誰可以私信我",
@@ -800,9 +885,110 @@
       "selfHint": "這是你的主頁",
       "showcaseTitle": "Ta的在售",
       "noImage": "無圖",
-      "emptyFeedCopy": "釋出或關注後，新動態會出現在這裡。"
+      "emptyFeedCopy": "釋出或關注後，新動態會出現在這裡。",
+      "unavailableNotice": "此帳號目前無法使用，暫時不能追蹤或傳訊息。"
+    },
+    "payments": {
+      "title": "支付紀錄",
+      "hint": "每一筆支付與退款的流水；點開可看退款進度。",
+      "loading": "正在載入…",
+      "empty": "還沒有支付紀錄",
+      "loadFailed": "支付紀錄載入失敗",
+      "loadMoreFailed": "載入更多失敗",
+      "loadingMore": "正在載入更多…",
+      "retrySuffix": "點擊重試",
+      "exhausted": "已經到底了",
+      "refunded": "已退款 {p1}",
+      "detailTitle": "支付詳情",
+      "bizLabel": "業務類型",
+      "channelLabel": "支付渠道",
+      "createdAt": "建立時間",
+      "paidAt": "支付時間",
+      "refundedLabel": "已退金額",
+      "refundTitle": "退款單",
+      "refundAmount": "退款金額",
+      "refundReason": "退款原因",
+      "refundCreatedAt": "申請時間",
+      "refundSettledAt": "退款完成時間",
+      "refreshRefund": "重新整理退款狀態",
+      "applyTitle": "申請退款",
+      "applyHint": "僅錢包儲值等非擔保支付可自助退款；二手/跑腿/活動請在對應訂單頁申請。",
+      "amountLabel": "退款金額（元）",
+      "amountPlaceholder": "最多可退目前剩餘金額",
+      "reasonLabel": "退款原因",
+      "reasonPlaceholder": "說明退款原因（2–500 字）",
+      "applyCta": "提交退款申請",
+      "notRefundable": "該筆支付目前不可自助退款；擔保交易請回對應訂單頁處理。",
+      "missingId": "缺少支付單號，無法開啟詳情",
+      "amountInvalid": "請輸入正確的退款金額",
+      "amountTooLarge": "退款金額不能超過剩餘可退金額",
+      "reasonInvalid": "退款原因需 2–500 字",
+      "applyFailed": "退款申請提交失敗，請稍後重試",
+      "refundLoadFailed": "退款狀態重新整理失敗",
+      "biz": {
+        "walletTopUp": "錢包儲值",
+        "vip": "會員",
+        "aiToken": "AI 額度",
+        "scoreRedeem": "積分兌換",
+        "tip": "打賞",
+        "errand": "跑腿",
+        "secondhand": "二手交易",
+        "activity": "活動"
+      },
+      "status": {
+        "created": "已建立",
+        "paying": "支付中",
+        "succeeded": "已支付",
+        "failed": "支付失敗",
+        "closed": "已關閉",
+        "refunded": "已全額退款",
+        "partialRefunded": "部分退款"
+      },
+      "channel": {
+        "wechat": "微信支付",
+        "tianque": "天闕支付",
+        "wallet": "錢包餘額",
+        "offline": "線下支付"
+      },
+      "refundStatus": {
+        "requested": "已申請",
+        "processing": "退款處理中",
+        "succeeded": "退款成功",
+        "failed": "退款失敗"
+      }
     },
     "security": {
+      "permissionsTitle": "我的權限",
+      "permissionsHint": "唯讀展示目前帳號在本校的有效權限；真正的強制仍在伺服端。",
+      "permissionsLoading": "正在讀取權限…",
+      "permissionsError": "權限讀取失敗",
+      "permissionsCustom": "自訂角色：{p1}",
+      "permissionsBuiltin": "內建角色權限",
+      "permissionsEmpty": "目前沒有額外權限",
+      "permissionsLoadFailed": "未能讀取權限，請稍後重試",
+      "mfaTitle": "雙步驟驗證",
+      "mfaHint": "管理員帳號綁定 TOTP 驗證器後，退款/授權等高風險操作需要動態碼。",
+      "mfaLoading": "正在查詢綁定狀態…",
+      "mfaLoadFailed": "未能查詢雙步驟驗證狀態",
+      "mfaEnrolled": "已綁定 TOTP 驗證器。換機需由平臺管理員撤銷後重新綁定。",
+      "mfaStart": "綁定驗證器",
+      "mfaPasswordPlaceholder": "輸入目前密碼",
+      "mfaPasswordHint": "綁定需要再次驗證目前密碼，避免權杖被盜後接管 MFA。",
+      "mfaPasswordInvalid": "目前密碼長度需在 8–128 位之間",
+      "mfaGenerate": "產生綁定金鑰",
+      "mfaEnrollFailed": "產生綁定金鑰失敗，請稍後重試",
+      "mfaAlreadyEnrolled": "該帳號已綁定 MFA；如需換機請聯絡平臺管理員撤銷",
+      "mfaAdminOnly": "僅管理員帳號可綁定雙步驟驗證",
+      "mfaScanHint": "在 Google Authenticator / Microsoft Authenticator 中手動新增以下金鑰。",
+      "mfaSecret": "TOTP 金鑰",
+      "mfaCopySecret": "複製金鑰",
+      "mfaExpires": "綁定票據有效期限至 {p1}",
+      "mfaCode": "動態碼",
+      "mfaCodePlaceholder": "輸入 6 位動態碼",
+      "mfaCodeInvalid": "動態碼格式不正確",
+      "mfaConfirm": "確認綁定",
+      "mfaVerifyFailed": "動態碼驗證失敗，請確認時間同步後重試",
+      "mfaSuccess": "雙步驟驗證已綁定",
       "changePassword": "修改密碼",
       "changePasswordHint": "改密後其它裝置會被退出，當前裝置繼續登入",
       "currentPassword": "當前密碼",
@@ -1287,7 +1473,390 @@
       "errorCopy": "請稍後下拉重新整理重試",
       "staleNotice": "新版本載入失敗，當前展示最近一次有效版本"
     },
+    "lcTxt": {
+      "secondhand-order-page-title": "我的二手訂單",
+      "secondhand-order-empty": "暫無二手訂單",
+      "secondhand-order-open": "查看並處理",
+      "secondhand-order-buy": "我買的",
+      "secondhand-order-sell": "我賣的",
+      "secondhand-order-discover": "閒置市集",
+      "secondhand-order-mine": "我的在售",
+      "errand-order-page-title": "我的跑腿訂單",
+      "errand-order-empty": "暫無跑腿訂單",
+      "errand-order-open": "查看並處理",
+      "errand-order-publish": "發布跑腿",
+      "errand-order-published": "我發布的",
+      "errand-order-accepted": "我接的",
+      "errand-order-board": "接單廣場",
+      "help-page-title": "幫助與客服",
+      "help-faq-title": "常見問題",
+      "help-search-placeholder": "搜尋問題",
+      "help-empty": "沒有找到相關問題",
+      "help-ask-this": "就這個問題提問",
+      "invite-page-title": "邀請同學",
+      "feedback-page-title": "我的反饋",
+      "wallet-page-title": "錢包",
+      "feedback-submit": "提交反饋",
+      "invite-tier-title": "邀請階梯獎勵",
+      "feedback-reply-label": "客服回覆",
+      "feedback-empty": "還沒有提交過反饋",
+      "invite-load-failed": "邀請資訊載入失敗",
+      "feedback-history-title": "我的反饋",
+      "help-and-customer-service": "幫助與客服",
+      "wallet-ledger-title": "帳單",
+      "feedback-no-reply": "暫無回覆",
+      "wallet-ledger-empty": "暫無帳單",
+      "invite-redeem": "兌換邀請碼",
+      "wallet-topup": "儲值",
+      "wallet-withdraw": "提現",
+      "wallet-withdrawals": "提現記錄",
+      "wallet-payments": "支付記錄",
+      "feige-campus": "飛鴿校園",
+      "secondhand-errands-and-events-campus-life-in-one": "二手 · 跑腿 · 活動，校園生活一站搞定",
+      "campus-events": "校園活動",
+      "club-recruitment": "社團招新",
+      "event-plaza": "活動廣場",
+      "campus-notices": "校園公告",
+      "share-platform": "分享平臺",
+      "latest-events": "最新活動",
+      "contact-support": "聯絡客服",
+      "create-post": "我要發佈",
+      "event-title-tap-to-edit": "活動標題（點擊編輯）",
+      "registration-open": "報名中",
+      "time-left-to-register": "距報名截止",
+      "sign-in-to-register": "登入後即可報名",
+      "register-now": "立即報名",
+      "you-may-also-like": "猜你喜歡",
+      "product-title-tap-to-edit": "商品標題（點擊編輯）",
+      "price-and-discounts-are-final-at-checkout": "價格與優惠以結算頁為準",
+      "7-day-returns": "7天可退",
+      "student-verification": "學生認證",
+      "more-for-you": "看了又看",
+      "buy-now": "立即購買",
+      "list-title-tap-to-edit": "列表標題（點擊編輯）",
+      "search": "搜尋",
+      "all": "全部",
+      "popular": "熱門",
+      "no-content-yet-tap-the-button-below-to": "暫無內容，點擊下方按鈕發佈第一條",
+      "load-more": "載入更多",
+      "no-more": "沒有更多了",
+      "article-title-tap-to-edit": "文章標題（點擊編輯）",
+      "author": "作者",
+      "related": "相關推薦",
+      "back-to-home": "返回首頁",
+      "share": "分享",
+      "username-tap-to-edit": "使用者名稱（點擊編輯）",
+      "verified": "已認證",
+      "publish": "發佈",
+      "followers": "粉絲",
+      "likes": "獲讚",
+      "my-orders": "我的訂單",
+      "my-favorites": "我的收藏",
+      "my-wallet": "我的錢包",
+      "address-book": "地址簿",
+      "membership": "會員中心",
+      "my-posts": "我的發佈",
+      "notifications": "通知中心",
+      "settings": "設定",
+      "campus-forum": "校園論壇",
+      "trending-topics-peer-q-a-and-group-orders": "熱點話題 · 互助答疑 · 組隊拼單",
+      "help": "求助",
+      "secondhand": "閒置",
+      "group-up": "組局",
+      "new-post": "發帖",
+      "go-to-plaza": "去廣場",
+      "campus-errands": "校園跑腿",
+      "campus-pickup-and-delivery-fully-trackable": "校內取送 · 全程可追蹤",
+      "order-details": "下單資訊",
+      "pickup-address": "取件地址",
+      "select-pickup-address": "請選擇取件地址",
+      "delivery-address": "送貨地址",
+      "select-delivery-address": "請選擇送貨地址",
+      "item-name-specs-optional": "物品名稱/規格（可選）",
+      "expected-delivery-fee-cny": "期望配送費（元）",
+      "base-fee-the-final-amount-is-shown-on": "基礎配送費，實際以接單頁為準",
+      "place-order": "立即下單",
+      "a-campus-rider-will-accept-and-deliver-after": "發佈後由校內跑腿員接單配送",
+      "secondhand-marketplace": "二手閒置",
+      "electronics": "數碼",
+      "books": "圖書",
+      "lifestyle": "生活",
+      "no-listings-yet-tap-the-button-below-to": "還沒有閒置，點擊下方按鈕發佈第一件",
+      "post-listing": "發佈閒置",
+      "for-you": "推薦",
+      "latest": "最新",
+      "same-school": "同校",
+      "no-posts-yet-share-an-update-so-classmates": "還沒有內容，發一條動態讓同學看到你",
+      "post-update": "發佈動態",
+      "write-something": "寫點什麼",
+      "text-images-topics-polls-and-group-posts-support": "支援文字、圖片、話題、投票與組局；草稿自動儲存。",
+      "open-composer": "打開發佈器",
+      "post-details": "貼文詳情",
+      "feed": "資訊流",
+      "post-title": "貼文標題",
+      "comments": "評論",
+      "no-comments-yet-be-the-first-to-say": "還沒有評論，來說第一句",
+      "load-more-comments": "載入更多評論",
+      "no-more-comments": "沒有更多評論了",
+      "back-to-feed": "回到資訊流",
+      "messages": "訊息",
+      "new-message": "發起私訊",
+      "no-messages-yet-start-a-chat-from-a": "還沒有私訊，從主頁或商品詳情發起對話",
+      "chat": "聊天",
+      "message-list": "訊息列表",
+      "no-messages-yet-open-the-chat-page-to": "還沒有訊息，去原生聊天頁發出第一條",
+      "reply": "去回覆",
+      "search-posts-and-topics-as-you-type": "搜尋貼文、話題，輸入即搜",
+      "enter-a-keyword-to-search": "輸入關鍵詞開始搜尋",
+      "site-search": "全站搜尋",
+      "search-posts-classmates-and-listings-as-you-type": "搜尋貼文、同學、閒置，輸入即搜",
+      "posts": "貼文",
+      "no-matching-posts": "沒有匹配的貼文",
+      "load-more-posts": "載入更多貼文",
+      "no-more-posts": "沒有更多貼文了",
+      "classmates": "同學",
+      "no-matching-classmates": "沒有匹配的同學",
+      "load-more-classmates": "載入更多同學",
+      "no-more-classmates": "沒有更多同學了",
+      "no-matching-listings": "沒有匹配的閒置",
+      "load-more-listings": "載入更多閒置",
+      "no-more-listings": "沒有更多閒置了",
+      "notifications-2": "通知",
+      "no-notifications-yet-interactions-and-system-ale": "暫無通知，互動與系統提醒會出現在這裡",
+      "manage-in-notifications": "在原生通知中心處理",
+      "notifications-and-messages": "通知與訊息",
+      "master-switch-quiet-hours-and-per-type-opt": "總開關、免打擾時段與按類型退訂；儲存即時生效。",
+      "who-can-message-me": "誰可以給我發私訊",
+      "users-who-do-not-meet-the-criteria-will": "不符合條件的使用者在你的主頁與貼文裡看不到「私訊」按鈕。",
+      "everyone": "所有人",
+      "any-campus-user-except-signed-out-visitors": "包括未登入訪客之外的任何校園使用者",
+      "verified-users-only": "僅認證使用者",
+      "users-who-completed-campus-verification": "完成校園身份認證的使用者",
+      "people-i-follow-only": "僅我關注的人",
+      "only-people-you-follow-can-start-a-conversation": "你主動關注的人才能發起會話",
+      "messages-off": "關閉私訊",
+      "no-message-entry-is-shown-to-anyone": "任何人都不顯示私訊入口",
+      "show-my-following-list": "展示我的關注列表",
+      "when-off-others-cannot-see-who-you-follow": "關閉後他人訪問你的主頁看不到你關注了誰；你自己的關注頁不受影響。",
+      "show-my-favorites": "展示我的收藏夾",
+      "favorites-has-no-public-entry-yet-so-enabling": "收藏夾目前沒有對外查看入口，開啟後也不會出現新的公開位置；保留此開關以同步伺服器事實。",
+      "show-wallet-entry-on-profile": "在主頁展示錢包入口",
+      "when-off-the-wallet-entry-disappears-from-your": "關閉後他人主頁不再出現錢包入口，不影響你自己使用錢包。",
+      "allow-search-by-nickname": "允許透過暱稱被搜尋到",
+      "when-off-you-can-still-search-others-by": "關閉後你仍然可以用別人的暱稱搜人，但別人搜不到你。",
+      "show-campus-verification-badge": "展示校園認證標識",
+      "when-off-the-badge-is-hidden-from-your": "關閉後主頁不顯示認證標識；認證狀態本身不會被取消。",
+      "save-privacy-settings": "儲存隱私設定",
+      "changes-apply-immediately-and-sync-to-the-server": "儲存後立即生效，並同步到伺服器；換裝置登入後仍按這裡的設定執行。",
+      "appearance-and-language": "外觀與語言",
+      "language-theme-and-text-size-are-stored-on": "語言、主題、字號只儲存在本機，修改後立即生效。",
+      "consent-records": "協議同意記錄",
+      "current-required-agreements-and-accepted-version": "目前必簽協議與已同意版本；版本升級後可在這裡重新同意。",
+      "legal-and-account": "法律與帳號",
+      "terms-privacy-policy-account-deletion-and-sign-o": "使用者協議、隱私政策、帳號註銷與登出。危險操作仍走二次確認。",
+      "no-favorites-yet-create-the-first-one-in": "還沒有收藏夾，在原生收藏頁新建第一個",
+      "manage-favorites": "管理收藏夾",
+      "no-addresses-yet-add-one-to-use-errand": "還沒有地址，新增後跑腿與二手自取可用",
+      "add-or-manage-addresses": "新增或管理地址",
+      "topics": "話題廣場",
+      "no-topics-yet-topics-are-managed-by-the": "暫無話題，話題由管理側維護，稍後再來",
+      "topic-feed": "話題內容",
+      "no-posts-in-this-topic-yet-include-the": "話題下還沒有內容，發佈時帶上該話題",
+      "profile": "個人主頁",
+      "campus-user": "校園使用者",
+      "campus-profile": "校園主頁",
+      "posts-2": "發佈的貼文",
+      "this-user-has-no-posts-yet": "TA 還沒有發佈內容",
+      "listings-for-sale": "在售閒置",
+      "this-user-has-no-listings-yet": "TA 還沒有在售閒置",
+      "notice-be-civil-and-kind": "公告：文明發言，友善交流。",
+      "safety-tip-always-verify-identity-before-any-tra": "安全提示：涉及轉帳請務必核實身份。",
+      "search-covers-posts-users-and-listings-refine-fu": "搜尋支援內容、使用者、閒置三個維度；結果頁可繼續篩選。",
+      "this-profile-is-maintained-by-the-user-report": "資料由本人維護；如發現冒用請點右上角檢舉。",
+      "from": " 起",
+      "dormitory-a": "宿舍樓 A 棟",
+      "dormitory-b": "宿舍樓 B 棟",
+      "library": "圖書館",
+      "canteen-1": "第一食堂",
+      "parcel-station": "快遞站",
+      "account-unavailable": "帳號無法使用",
+      "rider-onboarding-page-title": "騎手入駐",
+      "rider-onboarding-empty": "還沒有騎手檔案",
+      "rider-onboarding-open": "前往入駐頁處理"
+    },
+    "lcTpl": {
+      "secondhandOrder": {
+        "title": "我的二手訂單"
+      },
+      "errandOrder": {
+        "title": "我的跑腿訂單"
+      },
+      "help": {
+        "title": "幫助與客服"
+      },
+      "wallet": {
+        "title": "錢包"
+      },
+      "invite": {
+        "title": "邀請同學"
+      },
+      "feedback": {
+        "title": "反饋"
+      },
+      "campusHome": {
+        "title": "校園首頁"
+      },
+      "activityDetail": {
+        "title": "活動詳情"
+      },
+      "productDetail": {
+        "title": "商品詳情"
+      },
+      "genericList": {
+        "title": "通用列表頁"
+      },
+      "contentArticle": {
+        "title": "圖文內容頁"
+      },
+      "profile": {
+        "title": "個人中心頁"
+      },
+      "forumHome": {
+        "title": "論壇首頁"
+      },
+      "errandPublish": {
+        "title": "跑腿下單"
+      },
+      "secondhandList": {
+        "title": "二手閒置"
+      },
+      "feed": {
+        "title": "內容動態"
+      },
+      "publish": {
+        "title": "發佈入口"
+      },
+      "contentDetail": {
+        "title": "貼文詳情"
+      },
+      "dmList": {
+        "title": "私訊"
+      },
+      "chat": {
+        "title": "會話記錄"
+      },
+      "search": {
+        "title": "搜尋"
+      },
+      "searchAll": {
+        "title": "全站搜尋"
+      },
+      "notifications": {
+        "title": "通知"
+      },
+      "settings": {
+        "title": "設定"
+      },
+      "favorites": {
+        "title": "我的收藏"
+      },
+      "addressBook": {
+        "title": "地址簿"
+      },
+      "topics": {
+        "title": "話題廣場"
+      },
+      "topicFeed": {
+        "title": "話題內容"
+      },
+      "userProfilePublic": {
+        "title": "個人主頁"
+      },
+      "riderOnboarding": {
+        "title": "騎手入駐"
+      },
+      "contentDetailShell": {
+        "title": "貼文詳情營運位"
+      },
+      "dmListShell": {
+        "title": "訊息頁首"
+      },
+      "chatShell": {
+        "title": "聊天營運位"
+      },
+      "searchShell": {
+        "title": "搜尋頁提示位"
+      },
+      "userProfileShell": {
+        "title": "個人主頁營運位"
+      },
+      "walletShell": {
+        "title": "錢包·頂部提示位"
+      },
+      "inviteShell": {
+        "title": "邀請·頂部提示位"
+      },
+      "feedbackShell": {
+        "title": "回饋·頂部提示位"
+      },
+      "helpShell": {
+        "title": "幫助·頂部提示位"
+      },
+      "errandOrderShell": {
+        "title": "跑腿訂單·頂部提示位"
+      },
+      "secondhandOrderShell": {
+        "title": "二手訂單·頂部提示位"
+      },
+      "riderOnboardingShell": {
+        "title": "騎手入駐·頂部提示位"
+      }
+    },
+    "lcShell": {
+      "walletNotice": "錢包：充值/提領異常時請先查看帳單，不要重複提交；可在「幫助與客服」聯繫人工。",
+      "inviteNotice": "邀請：邀請獎勵以被邀請人完成首單為準；同一裝置/帳號重複註冊不計入。",
+      "feedbackNotice": "反饋：提交後可在本頁查看處理進度；緊急問題請走「幫助與客服」。",
+      "helpNotice": "幫助：先搜關鍵詞；未解決再提交工單，附截圖能顯著縮短處理時間。",
+      "errandOrderNotice": "跑腿訂單：訂單狀態以伺服器為準；改地址/取消請在訂單詳情頁操作。",
+      "secondhandOrderNotice": "二手訂單：交易請走平臺擔保支付；站外轉帳或脫離平臺溝通不受保護。",
+      "riderOnboardingNotice": "騎手入駐：入駐資料僅用於審核；證件照片請確保清晰、無遮擋。"
+    },
     "tpl": {
+      "holding-to-drag": "按住任一商品上下拖曳，順序即時生效，放手後點「儲存」",
+      "exit-sort": "退出排序",
+      "save-sort": "儲存",
+      "save-sort-title": "儲存商品順序",
+      "save-sort-body": "將把目前 {p1} 則在售商品依新順序儲存，理由會寫進稽核（留空用預設理由）。",
+      "sort-saved": "已依新順序儲存 {p1} 則",
+      "sort-partial": "已儲存 {p1} 則，另有 {p2} 則已不在售未計入",
+      "no-listing-to-sort": "目前沒有可排序的在售商品",
+      "no-permission": "沒有商品管理權限",
+      "load-failed": "載入失敗，點此重試",
+      "batch-select": "批次選取",
+      "batch-selected": "已選 {p1} 則",
+      "batch-exit": "退出",
+      "batch-dispose": "處置",
+      "batch-delete": "批次刪除",
+      "batch-restore": "批次恢復",
+      "batch-pin": "批次置頂",
+      "batch-unpin": "批次取消置頂",
+      "batch-confirm-title": "批次處置",
+      "batch-confirm-body": "將對 {p1} 則內容執行處置，理由會寫進審計（留空用預設理由）。",
+      "batch-done": "已處置 {p1} 則",
+      "batch-partial": "成功 {p1} 則，失敗 {p2} 則",
+      "user-record": "帳號檔案",
+      "user-banned-yes": "狀態：已封禁",
+      "user-banned-no": "狀態：正常",
+      "user-ban-reason": "封禁理由",
+      "user-muted-until": "禁言至",
+      "user-not-muted": "未在禁言中",
+      "user-last-active": "最近活躍",
+      "user-unban": "解除封禁",
+      "user-unmute": "解除禁言",
+      "user-unbanned": "已解除封禁",
+      "user-unmuted": "已解除禁言",
+      "user-card-failed": "帳號檔案載入失敗，請稍後重試",
+      "user-card-no-action": "該帳號目前沒有需要解除的處罰（或目前權限不含處置）",
       "image-loading": "圖片載入中…",
       "pay": "去支付",
       "escrow-released": "擔保已放款",
@@ -1314,6 +1883,9 @@
       "starting-payment": "支付發起中…",
       "confirm-receipt": "確認收貨",
       "confirm-shipment": "確認發貨",
+      "ask-errand-to-send": "叫跑腿送",
+      "ask-errand-hint": "由你發起跑腿、跑腿費單獨結算；送達不會自動確認收貨，商品款仍依擔保流程放款。",
+      "source-secondhand-order": "二手訂單",
       "release-payment": "完成放款",
       "mark-return-received": "登記已收到退貨",
       "start-arbitration": "發起仲裁",
@@ -1337,6 +1909,8 @@
       "feeBreakdownTitle": "費用明細",
       "feeItemAmount": "商品金額",
       "feeBuyerService": "買家服務費",
+      "feeErrandFee": "跑腿費（與商品款一起付）",
+      "feeErrandRefundNote": "運費不參與商品款退款：騎手取貨前，運費隨商品款一起退；騎手已取貨後，運費不再退。",
       "feeBuyerTotal": "買家實付",
       "feeSellerCommission": "賣家傭金",
       "feeSellerNet": "賣家淨額",
@@ -1671,6 +2245,27 @@
       "post-hidden": "已隱藏帖子",
       "deleted-by-admin": "管理員刪除",
       "featured": "已加精",
+      "unpin-post": "取消置頂",
+      "unfeature-post": "取消精選",
+      "unfold-post": "取消摺疊",
+      "restore-post": "恢復貼文",
+      "unpinned": "已取消置頂",
+      "unfeatured": "已取消精選",
+      "unfolded": "已取消摺疊",
+      "restored": "已恢復",
+      "admin-reason-fold": "內容不適合公開展示，折疊處理",
+      "admin-reason-unfold": "覆核後恢復展示，解除折疊",
+      "admin-reason-delete": "內容違規，刪除處理",
+      "admin-reason-restore": "覆核後恢復展示，撤銷刪除",
+      "admin-reason-pin": "校內重要資訊，置頂展示",
+      "admin-reason-unpin": "資訊時效已過，取消置頂",
+      "admin-reason-feature": "內容品質較好，加精推薦",
+      "admin-reason-unfeature": "覆核後取消加精",
+      "admin-reason-comment": "評論違規，刪除處理",
+      "admin-reason-mute": "多次違規發言，禁言處理",
+      "admin-reason-ban": "嚴重違規，封禁帳號",
+      "admin-reason-unban": "申訴覆核通過，解除封禁",
+      "admin-reason-editable-hint": "寫一句處置理由（留空用預設）",
       "delete-comment": "刪除評論",
       "send-after-saving-the-poster": "· 儲存海報後傳送",
       "feige-campus": "肥哥校園",
@@ -1733,6 +2328,7 @@
       "tenant-id": "租戶 ID：",
       "saved-2": "已儲存 ·",
       "event-time": "活動時間：",
+      "event-location": "活動地點：",
       "created": "建立時間：",
       "contact-2": "聯絡方式：",
       "rider-location": "騎手位置：",
@@ -1767,6 +2363,11 @@
       "confirmed-at": "確認收貨時間：",
       "completed-at": "完成時間：",
       "delivery-mode": "交付方式：",
+      "ship-mode-errand": "跑腿送達",
+      "errand-delivery": "跑腿送貨：",
+      "errand-phase-active": "進行中",
+      "errand-phase-done": "已完成",
+      "errand-phase-cancelled": "已取消",
       "tracking-no-2": "運單號：",
       "accepted": "我接的",
       "order-board": "接單廣場",
@@ -2438,9 +3039,18 @@
       "partyRosterFailed": "名冊加載失敗",
       "partyMemberNo": "同學 {no}",
       "viewersLine": "{count} 人看過",
-      "newViewersLine": " · 今日新增 {count} 人"
+      "newViewersLine": " · 今日新增 {count} 人",
+      "trace-comment-author": "追溯評論作者",
+      "trace-comment-not-found": "這一頁裡沒有該評論，請稍後重試",
+      "trace-comment-failed": "追溯失敗"
     },
     "errandRating": {
+      "detailTitle": "評分與評價",
+      "avg": "對方評分 ★ {stars} · {count} 則評價",
+      "summaryEmpty": "對方還沒有收到評分",
+      "mineTitle": "我的評價",
+      "counterpartTitle": "對方給我的評價",
+      "counterpartHidden": "對方評價在互不可見期內，暫不展示",
       "title": "雙向評價（完結後 7 天內）",
       "ratedAs": "已評 {stars} 星",
       "commentPlaceholder": "寫點什麼（可選，最多 200 字）",
@@ -2553,6 +3163,48 @@
         "submitFailed": "提現申請失敗，請稍後再試"
       }
     },
+    "verification": {
+      "title": "學生認證",
+      "loading": "正在載入認證紀錄…",
+      "loadFailed": "認證紀錄載入失敗",
+      "loadMoreFailed": "載入更多失敗",
+      "historyTitle": "認證紀錄",
+      "historyNote": "每一次提交與審核結論都會留在這裡，被駁回時可以看到具體原因。",
+      "empty": "還沒有提交過認證",
+      "emptyNote": "完成學生認證後即可使用校園交易與論壇完整功能。",
+      "submittedAt": "提交於 {time}",
+      "reviewedAt": "審核於 {time}",
+      "reviewDeadline": "預計 {time} 前完成審核",
+      "rejectReason": "駁回原因",
+      "revokeReason": "撤銷原因",
+      "submit": "去提交認證",
+      "resubmit": "重新提交認證",
+      "viewHistory": "查看認證紀錄",
+      "loadingMore": "正在載入…",
+      "retrySuffix": "點擊重試",
+      "exhausted": "已經到底了",
+      "typeUnknown": "學生認證",
+      "noteUnverified": "你還沒有提交學生認證。",
+      "notePending": "材料已提交，審核中，請耐心等待。",
+      "noteVerified": "認證已通過，可正常使用全部校園功能。",
+      "noteRejected": "認證未通過，請按駁回原因修改後重新提交。",
+      "noteExpired": "認證已過期，請重新提交材料。",
+      "noteRevoked": "認證已被撤銷，如有疑問請聯繫管理員。",
+      "status": {
+        "UNVERIFIED": "未認證",
+        "PENDING": "審核中",
+        "VERIFIED": "已認證",
+        "REJECTED": "已駁回",
+        "EXPIRED": "已過期",
+        "REVOKED": "已撤銷"
+      },
+      "type": {
+        "STUDENT_CARD": "學生證",
+        "CAMPUS_CARD": "校園卡",
+        "ENROLLMENT_PROOF": "在學證明",
+        "ACADEMIC_NETWORK": "學信網截圖"
+      }
+    },
     "withdrawals": {
       "title": "提現紀錄",
       "loading": "正在載入提現紀錄…",
@@ -2565,6 +3217,22 @@
       },
       "reviewNoteLabel": "駁回原因",
       "paidAt": "打款於 {time}"
+    },
+    "riderInvites": {
+      "title": "定向邀約",
+      "loading": "正在載入邀約…",
+      "empty": "暫時沒有點名請你的單",
+      "emptyHint": "後臺點名請人接的單會出現在這裡；平時自己找單走跑腿大廳",
+      "lead": "下面這些單是後臺點名請你的，接不接你說了算",
+      "window": "服務時段",
+      "pickup": "取件",
+      "deliver": "送達",
+      "expires": "有效至 {time}",
+      "accept": "去接單",
+      "decline": "這次不接",
+      "declining": "處理中…",
+      "declineFailed": "操作失敗，請稍後重試",
+      "acceptHint": "接單仍要同意定位，並按你的資質與當日配額校驗；這一頁只負責請，不替你做決定"
     },
     "course": {
       "noAverage": "暫無評分",
@@ -2586,7 +3254,8 @@
       "deleteFailed": "刪除失敗，請稍後重試",
       "emptyRatings": "還沒有評課",
       "needScore": "請先選擇評分",
-      "loadFailed": "課程載入失敗"
+      "loadFailed": "課程載入失敗",
+      "missingId": "缺少課程編號，無法開啟詳情"
     },
     "offers": {
       "title": "我的還價",
@@ -2594,10 +3263,13 @@
       "tabReceived": "我收到的",
       "empty": "暫無還價",
       "loadFailed": "載入失敗",
-      "note": "僅顯示最近 50 筆；過期的還價會自動失效。",
+      "note": "僅顯示最近 100 筆；過期的還價會自動失效。",
       "listingGone": "商品已刪除",
       "offerAmount": "還價",
       "goOrder": "去下單",
+      "offerValidUntil": "還價有效期至 {time}",
+      "orderBefore": "須在 {time} 前下單（逾期報價失效）",
+      "orderBeforeBuyer": "買家須在 {time} 前下單，逾期報價自動失效",
       "state": {
         "PENDING": "待處理",
         "ACCEPTED": "已接受",
@@ -2678,6 +3350,8 @@
       "claimSuccess": "+{points} 積分已到帳",
       "claimFailed": "領取失敗，請稍後重試",
       "loadFailed": "任務載入失敗",
+      "emptyTitle": "暫時沒有任務",
+      "emptyCopy": "任務依自然日重置，明天再來看看。",
       "note": "任務按自然日（北京時間）重置；進度以當天已發放的積分記錄為準。",
       "name": {
         "POST": "發佈內容",
@@ -2722,6 +3396,41 @@
       }
     },
     "adminOrders": {
+      "invite": {
+        "title": "定向邀約騎手",
+        "hint": "只寫「我請了他」，接單仍要騎手本人點（定位同意 + 資質 + 當日配額）。請了不等於接單。",
+        "pick": "選一位騎手請他接單",
+        "pickTitle": "選騎手",
+        "pickHint": "只列可接單的騎手；點了就發邀約，同一個人重複點是刷新有效期",
+        "noRider": "本校還沒有可接單的騎手",
+        "invite": "請他接單",
+        "done": "已發起邀約",
+        "ttlLabel": "有效期（他要在多久內回應）",
+        "ttl": {
+          "m30": "30 分鐘",
+          "h1": "1 小時",
+          "h2": "2 小時",
+          "h6": "6 小時",
+          "h12": "12 小時",
+          "h24": "24 小時"
+        },
+        "invitedTitle": "已請名單",
+        "statePending": "待回應",
+        "stateDeclined": "已拒絕",
+        "stateExpired": "已過期",
+        "riderState": {
+          "PENDING": "待審核",
+          "ACTIVE": "可接單",
+          "SUSPENDED": "停用中",
+          "DENIED": "未通過"
+        },
+        "level": {
+          "BASIC": "基礎",
+          "VERIFIED": "已認證",
+          "PRO": "專業"
+        }
+      },
+      "sortListings": "商品排序",
       "title": "管理員訂單",
       "noAccessTitle": "無權存取",
       "noAccessBody": "此頁面僅對管理員開放。目前帳號沒有管理角色，請使用 PC 管理後臺處置訂單。",
@@ -2730,6 +3439,22 @@
       "empty": "暫無訂單",
       "refundedLabel": "已退",
       "dispose": "處置",
+      "daily": {
+        "open": "詳情",
+        "title": "訂單詳情",
+        "refundAsk": "退款主張",
+        "timeline": "狀態軌跡",
+        "approveRefund": "同意退款",
+        "cancel": "取消訂單",
+        "complete": "確認完成",
+        "noDailyAction": "目前狀態沒有可直接執行的日常操作；需要強制動錢請用「處置」（需審批）。",
+        "errandHint": "跑腿單的改派與取消仍在 PC 工作臺：手機端只讀事實，不給假按鈕。",
+        "done": {
+          "APPROVE_REFUND": "已同意退款",
+          "CANCEL": "已取消訂單",
+          "COMPLETE": "已完成訂單"
+        }
+      },
       "action": {
         "FORCE_REFUND": "強制退款",
         "FORCE_RELEASE_ESCROW": "放款",
@@ -2738,6 +3463,8 @@
         "CLOSE": "關單"
       },
       "form": {
+        "amountPreview": "約 ¥{yuan}，以伺服器結算價為準",
+        "submitting": "提交中…",
         "title": "訂單處置",
         "approvalLabel": "審批單（必填）",
         "approvalHint": "強制操作必須攜帶已複核的審批單（四眼原則，服務端缺位即 409）。下面是本單可用的審批單，也可手工貼上審批單 ID。",
@@ -2756,7 +3483,7 @@
         "amountNotPositive": "退款金額必須大於 0",
         "amountExceedsOrder": "退款金額不得超過訂單金額 {total}",
         "confirm": "確認執行",
-        "submitting": "提交中…"
+        "vipNoAction": "會員類訂單不支援在此處置（請走會員中心）"
       },
       "receipt": {
         "applied": "已執行（{state}）",
@@ -2781,6 +3508,28 @@
         "DISPUTED": "異議處理中",
         "POST_COMPLETION_DISPUTE": "售後處理中"
       }
+    },
+    "board": {
+      "missingId": "缺少板塊編號，無法開啟板塊",
+      "title": "板塊",
+      "loading": "正在載入板塊內容…",
+      "empty": "這個板塊還沒有貼文",
+      "emptyNote": "成為第一個在這裡發文的人吧。",
+      "loadingMore": "正在載入…",
+      "retrySuffix": "點擊重試",
+      "exhausted": "已經到底了",
+      "loadFailed": "板塊內容載入失敗",
+      "loadMoreFailed": "載入更多失敗",
+      "anonymous": "匿名使用者",
+      "statsViews": "次瀏覽",
+      "statsComments": "條評論"
+    },
+    "privacy": {
+      "sheetTitle": "隱私保護指引",
+      "sheetBody": "為了完成你剛才發起的功能，我們需要依《隱私保護指引》處理你的相關資訊。你可以先查看完整指引，也可以選擇暫不同意——不影響你使用其他不需要這些資訊的功能。",
+      "viewContract": "查看《隱私保護指引》",
+      "agree": "同意並繼續",
+      "disagree": "暫不同意"
     }
   }
 }

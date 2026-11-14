@@ -19,6 +19,7 @@ function runtimeResponse(pageKey: string, templateKey: string, releaseId: string
 function fakePlatform(): Omit<ActionPlatform, 'getFormValues'> & Record<string, ReturnType<typeof vi.fn>> {
   return {
     navigateTo: vi.fn(),
+    navigateBack: vi.fn(),
     currentPath: vi.fn(() => '/v2/pages/lowcode/index'),
     navigateToLogin: vi.fn(),
     isAuthenticated: vi.fn(() => true),
@@ -253,6 +254,91 @@ describe('useLowcodePage', () => {
     expect(missing.dataErrors.value.join('\n')).toContain('缺少合法上下文参数 activityId')
   })
 
+  it('搜索上下文：表单 q 进入数据源 query，输入防抖重取，路由同名参数不串入', async () => {
+    vi.useFakeTimers()
+    try {
+      const dataGet = vi.fn(async (_path?: string, _query?: Record<string, string | number | undefined>) => ({
+        items: [{ id: 'c1', title: '迎新晚会', excerpt: 'x', seller: { nickname: '不该外流' } }],
+        nextCursor: null, hasMore: false,
+      }))
+      const page = useLowcodePage('search-lowcode', buildDeps({
+        dataGet: (path, query) => dataGet(path, query),
+        routeContext: { q: '路由里的同名参数' },
+        runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'search-v1', 'rel_search_1') },
+      }))
+      // 首次加载：q 只认表单，路由同名参数不能冒充搜索词；空关键词不发请求也不报错。
+      await page.refresh()
+      expect(dataGet).not.toHaveBeenCalled()
+      expect(page.dataErrors.value).toEqual([])
+      // 初始空关键词：列表已显示“输入关键词开始搜索”，加载更多必须一起藏掉
+      const idleMore = page.regions.value.flatMap((r) => r.nodes).find((n) => n.node.id === 'search-more')!
+      expect((idleMore.node.props as Record<string, unknown>).hidden).toBe(true)
+
+      page.setFormField('q', '迎新')
+      await vi.advanceTimersByTimeAsync(299)
+      expect(dataGet).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(dataGet).toHaveBeenCalledTimes(1)
+      expect(dataGet).toHaveBeenLastCalledWith('/api/v2/search/contents', { cursor: undefined, limit: undefined, q: '迎新' })
+      const list = page.regions.value.flatMap((r) => r.nodes).find((n) => n.node.id === 'search-items')!
+      expect((list.node.props as Record<string, unknown>).items).toEqual([
+        { id: 'c1', title: '迎新晚会', excerpt: 'x' },
+      ])
+
+      // 连续输入只取最后一次
+      page.setFormField('q', '晚会')
+      page.setFormField('q', '晚会门票')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(dataGet).toHaveBeenCalledTimes(2)
+      expect(dataGet).toHaveBeenLastCalledWith('/api/v2/search/contents', { cursor: undefined, limit: undefined, q: '晚会门票' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('搜索分页：load-more 带 sourceId 按游标追加下一页，没有更多后不再请求', async () => {
+    vi.useFakeTimers()
+    try {
+      let call = 0
+      const dataGet = vi.fn(async (_path?: string, _query?: Record<string, string | number | undefined>) => {
+        call += 1
+        return call === 1
+          ? { items: [{ id: 'c1', title: '第一页' }], nextCursor: 'cur-1', hasMore: true }
+          : { items: [{ id: 'c2', title: '第二页' }], nextCursor: null, hasMore: false }
+      })
+      const page = useLowcodePage('search-lowcode', buildDeps({
+        dataGet: (path, query) => dataGet(path, query),
+        runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'search-v1', 'rel_search_more') },
+      }))
+      await page.refresh()
+      page.setFormField('q', '迎新')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(dataGet).toHaveBeenCalledTimes(1)
+
+      const before = page.regions.value.flatMap((r) => r.nodes).find((n) => n.node.id === 'search-items')!
+      expect((before.node.props as Record<string, unknown>).items).toEqual([{ id: 'c1', title: '第一页' }])
+      const firstMore = page.regions.value.flatMap((r) => r.nodes).find((n) => n.node.id === 'search-more')!
+      expect((firstMore.node.props as Record<string, unknown>).hidden).toBe(false)
+
+      await page.loadMore('ds-search-contents')
+      expect(dataGet).toHaveBeenCalledTimes(2)
+      expect(dataGet).toHaveBeenLastCalledWith('/api/v2/search/contents', { cursor: 'cur-1', limit: undefined, q: '迎新' })
+      const after = page.regions.value.flatMap((r) => r.nodes).find((n) => n.node.id === 'search-items')!
+      expect((after.node.props as Record<string, unknown>).items).toEqual([
+        { id: 'c1', title: '第一页' },
+        { id: 'c2', title: '第二页' },
+      ])
+
+      // hasMore=false：再点不请求、不重复追加；末尾节点切“没有更多了”
+      const more = page.regions.value.flatMap((r) => r.nodes).find((n) => n.node.id === 'search-more')!
+      expect((more.node.props as Record<string, unknown>).state).toBe('exhausted')
+      await page.loadMore('ds-search-contents')
+      expect(dataGet).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('首载失败：安全兜底，无区域；再次成功恢复', async () => {
     let healthy = false
     const page = useLowcodePage('home', buildDeps({
@@ -418,6 +504,38 @@ describe('useLowcodePage', () => {
     page.setFormField('errandPickupPoint', '宿舍楼 B 栋')
     page.setFormField('', 'ignored')
     expect(page.formValues.value).toEqual({ errandPickupPoint: '宿舍楼 B 栋' })
+  })
+
+  it('设置页：服务端隐私值回填到 formValues（开关/单选初值，直接保存不会缺项）', async () => {
+    const runtime = {
+      getRuntimePage: async (pageKey: string) => runtimeResponse(pageKey, 'settings-v1', 'rel_settings_1'),
+    }
+    const dataGet = vi.fn(async () => ({
+      directMessagePolicy: 'FOLLOWERS_ONLY',
+      showFollowingList: true,
+      showFavoritesList: false,
+      showWalletEntry: true,
+      allowSearchIndexing: false,
+      showCampusBadge: true,
+    }))
+    const page = useLowcodePage('settings-lowcode', buildDeps({ runtime, dataGet: () => dataGet() }))
+
+    await page.refresh()
+
+    expect(page.status.value).toBe('loaded')
+    expect(page.formValues.value).toEqual({
+      directMessagePolicy: 'FOLLOWERS_ONLY',
+      showFollowingList: 'true',
+      showFavoritesList: 'false',
+      showWalletEntry: 'true',
+      allowSearchIndexing: 'false',
+      showCampusBadge: 'true',
+    })
+    const allNodes = page.regions.value.flatMap((region) => region.nodes)
+    const dmNode = allNodes.find((n) => n.node.id === 'settings-dm-policy')!
+    expect((dmNode.node.props as Record<string, unknown>).value).toBe('FOLLOWERS_ONLY')
+    const walletNode = allNodes.find((n) => n.node.id === 'settings-show-wallet')!
+    expect((walletNode.node.props as Record<string, unknown>).value).toBe(true)
   })
 
   it('表单提交全链路：宿主写入的字段经 getFormValues 进入 form-submit 跳转 query（组合式接线）', async () => {

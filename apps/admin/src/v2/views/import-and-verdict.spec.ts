@@ -91,6 +91,10 @@ describe('课程列表与导入页（V2）', () => {
       format: 'JSON',
       rows: [{ courseCode: 'CS101', courseName: '计算机导论', credit: 3 }],
       dryRun: true,
+      // 批次键是导入幂等键，页面在打开导入框时就预填（见 courses/index.vue genBatchKey），
+      // 只在用户清空后才不下发；这条断言反过来钉住"幂等键默认一定带"，
+      // 免得哪天模板把它删了而服务端仍按幂等键去重、运营以为重跑是同一批。
+      batchKey: expect.stringMatching(/^import-\d{8}-\d{6}$/),
     })
     expect(mockElMessage.success).toHaveBeenCalledWith('试算完成（未写库）')
     expect(wrapper.vm.receiptVisible).toBe(true)

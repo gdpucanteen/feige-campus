@@ -19,7 +19,7 @@
 
       <el-form
         v-if="values"
-        label-width="140px"
+        label-width="128px"
         class="v2-feed-settings__form"
       >
         <el-form-item :label="t('admin.v2.feedSettings.labelMode')">
@@ -146,7 +146,7 @@ onMounted(() => {
 }
 .v2-feed-settings__hint {
   margin-left: 12px;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
   font-size: 12px;
 }
 </style>

@@ -34,6 +34,46 @@ class JooqBoardRepositoryTest {
     }
 
     @Test
+    @DisplayName("V156：insert 真写 description 列，findById 真读回来")
+    void descriptionRoundTrip() {
+        Board withDescription = Board.create(PublicId.random(), 1L, "flea-market", "闲置交易", false, 10,
+                "校内闲置交易区");
+
+        assertThat(repository.insert(withDescription)).isTrue();
+        assertThat(db.lastSql()).as("description 必须在 INSERT 的列集里").contains("`description`");
+        assertThat(db.lastBindings()).contains("校内闲置交易区");
+
+        org.jooq.Field<?>[] fields = RecordingDatabase.fields(
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("id"), byte[].class),
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("tenant_id"), Long.class),
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("code"), String.class),
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("name"), String.class),
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("description"), String.class),
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("kind"), String.class),
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("verified_only"), Boolean.class),
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("sort_order"), Integer.class),
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("active"), Boolean.class),
+                org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("version"), Long.class));
+        db.enqueueRows(fields, new Object[] {PlatformValues.bytes(withDescription.id()), 1L, "flea-market",
+                "闲置交易", "校内闲置交易区", Board.KIND_NORMAL, false, 10, true, 1L});
+
+        Board read = repository.findById(withDescription.id()).orElseThrow();
+        assertThat(db.lastSql()).as("SELECT 投影必须包含 description 列").contains("`description`");
+        assertThat(read.description()).isEqualTo("校内闲置交易区");
+    }
+
+    @Test
+    @DisplayName("V157 update：按 version 乐观锁写五格并把 version 置为 +1")
+    void updateWritesEditableFieldsUnderVersionLock() {
+        Board current = Board.create(PublicId.random(), 1L, "flea-market", "旧名", false, 10, "旧描述");
+        Board next = current.withEdits("新名", "新描述", true, 20, false);
+
+        assertThat(repository.update(next, current.version())).isTrue();
+        assertThat(db.lastSql()).as("UPDATE 必须带 version 条件").contains("`version` = ?");
+        assertThat(db.lastBindings()).contains("新名", "新描述", 1L);
+    }
+
+    @Test
     @DisplayName("insert：uk_board_code 的 1062 = 同校板块代码已占用，返回 false 给应用层定措辞")
     void insertCodeTaken() {
         assertThat(repository.insert(board)).isTrue();

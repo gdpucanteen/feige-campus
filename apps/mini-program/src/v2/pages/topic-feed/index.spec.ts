@@ -108,7 +108,7 @@ describe('v2 话题内容流', () => {
     expect(wrapper.text()).not.toContain('真实姓名')
     expect(wrapper.find('.v2-topic-feed__anon-tag').exists()).toBe(true)
     // persona 卡通头像 + 实名帖仍是字母头像（一个 image、一个首字母）
-    expect(wrapper.find('.v2-topic-feed__card-head .v2-topic-feed__avatar-img').exists()).toBe(true)
+    expect(wrapper.find('.v2-topic-feed__card-head .feige-avatar__img').exists()).toBe(true)
     expect(wrapper.text()).toContain('alice')
     wrapper.unmount()
   })
@@ -210,15 +210,15 @@ describe('v2 话题内容流', () => {
     wrapper.unmount()
   })
 
-  it('返回键：无上一页时回退到 feed tab（switchTab 兜底）', async () => {
+  it('返回键：点页头返回键走 navigateBack，无上一页时回退话题列表（switchTab 兜底）', async () => {
     contentApi.topicContentsPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
     taro.navigateBack.mockRejectedValue(new Error('no page'))
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { goBack: () => void }
-    vm.goBack()
+    await wrapper.find('.feige-topbar__back').trigger('tap')
     await flushPromises()
     expect(taro.navigateBack).toHaveBeenCalled()
-    expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })
+    // 话题内容流由话题列表进入，回退目标是列表页而不是首页信息流
+    expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/topics/index' })
     wrapper.unmount()
   })
 

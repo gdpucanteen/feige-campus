@@ -27,7 +27,7 @@ const props = withDefaults(
 )
 
 const titleStyle = computed<CSSProperties>(() => ({
-  fontSize: props.titleSize !== undefined ? `calc(${props.titleSize}rpx * var(--feige-font-scale, 1))` : 'calc(34rpx * var(--feige-font-scale, 1))',
+  fontSize: props.titleSize !== undefined ? `calc(${props.titleSize}rpx * var(--feige-font-scale, 1))` : 'calc(36rpx * var(--feige-font-scale, 1))',
   color: props.titleColor || 'var(--feige-text)',
   display: '-webkit-box',
   WebkitLineClamp: props.titleLines ?? 2,
@@ -39,5 +39,5 @@ const titleStyle = computed<CSSProperties>(() => ({
 .lowcode-product-info { display: flex; flex-direction: column; gap: 16rpx; }
 .lowcode-product-info__title { font-weight: 700; word-break: break-word; }
 .lowcode-product-info__points { display: flex; flex-wrap: wrap; gap: 8rpx; }
-.lowcode-product-info__point { padding: 6rpx 12rpx; border-radius: var(--feige-radius-sm); background: var(--feige-surface-muted); color: var(--feige-text-secondary); font-size: calc(22rpx * var(--feige-font-scale, 1)); }
+.lowcode-product-info__point { padding: 6rpx 12rpx; border-radius: var(--feige-radius-sm); background: var(--feige-surface-muted); color: var(--feige-text-secondary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
 </style>

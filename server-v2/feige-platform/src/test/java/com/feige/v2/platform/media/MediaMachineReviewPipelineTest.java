@@ -386,6 +386,9 @@ class MediaMachineReviewPipelineTest {
         @Override public void secondhandProfileAccessed() { }
         @Override public void contentPublish(String result, boolean anonymous) { }
         @Override public void errandOrderCreate(String result) { }
+        @Override public void errandSourceOrder(String sourceKind) { }
+        @Override public void errandSourceDuplicateBlocked() { }
+        @Override public void errandSourceCounterpartyRejected() { }
         @Override public void authLogin(String method, String result) { }
         @Override public void riderApproval(String result) { }
         @Override public void paymentCallbackResult(String channel, String result) { }

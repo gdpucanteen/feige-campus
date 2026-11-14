@@ -82,6 +82,8 @@ export default defineAppConfig({
         'rider-onboarding/index',
         // 骑手收益（2026-10-28）：可提现余额 + 今日/7天/30天桶 + 配送明细 + 提现记录
         'rider-earnings/index',
+        // 定向邀约待办（V175）：后台点名请我接的单，去接单 / 这次不接
+        'rider-invites/index',
         'membership/index',
         // 钱包页（2026-10-06）：余额 + 充值 + 账单流水
         'wallet/index',
@@ -89,11 +91,16 @@ export default defineAppConfig({
         'wallet-withdraw/index',
         // 提现记录（2026-10-28）：我的提现单游标列表 + 状态/驳回原因
         'withdrawals/index',
+        // 支付记录 / 支付退款详情（2026-11-09）：getPayment · refundPayment · getRefund 的页面出口
+        'payments/index',
+        'payments-detail/index',
         // 地址簿（2026-10-09，V70）：跑腿取送/二手自取共用的常用地址管理页
         'address-book/index',
         // 2026-10-09 主包瘦身移入：通知中心 / 校园公告·活动 / 我的收藏（均非 tab 页）
         'notifications/index',
         'campus/index',
+        // 板块内容流（2026-11-09）：校园页板块卡片点进去的帖子列表（GET /contents?boardId=）
+        'board/index',
         // 2026-10-30 课程域学生侧：详情 + 评分聚合 + 评课
         'course/index',
         'favorites/index',
@@ -105,9 +112,14 @@ export default defineAppConfig({
         'followed-sellers/index',
         'browse-history/index',
         'security/index',
+        // 学生认证中心（2026-11-09）：当前状态 + 历次提交/审核结论与驳回原因
+        'verification/index',
         // 管理员订单处置（2026-11-01）：二手/跑腿订单的移动端基本强操作
         // （取消/退款/完成/结束，审批单+理由必填；仅管理角色可见，入口在"我的"）
         'admin-orders/index',
+        // 二手商品人工排序（2026-11-07 P2-3）：拖拽调整在售商品的展示次序
+        // （入口在管理员订单页的"商品排序"，同样按 secondhand.review 能力出现）
+        'admin-listings/index',
       ],
     },
   ],

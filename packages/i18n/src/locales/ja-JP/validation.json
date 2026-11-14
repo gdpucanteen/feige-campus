@@ -5,7 +5,6 @@
     "tooShort": "{field}は{min}文字以上で入力してください",
     "invalid": "{field}の形式が正しくありません",
     "phoneInvalid": "電話番号の形式が正しくありません",
-    "emailInvalid": "メールアドレスの形式が正しくありません",
-    "@review": "needs-native-review"
+    "emailInvalid": "メールアドレスの形式が正しくありません"
   }
 }

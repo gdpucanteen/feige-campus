@@ -38,6 +38,7 @@ class AdminTenantScopeTest {
 
     private V2PlatformTestFakes.FakeAdminRead read;
     private V2PlatformTestFakes.FakeCrossTenant crossTenant;
+    private V2PlatformTestFakes.FakeCrossTenantRollup rollup;
     private V2PlatformTestFakes.FakeExportJobs exports;
     private V2PlatformTestFakes.FakeAudit audit;
     private AdminQueryService service;
@@ -49,9 +50,10 @@ class AdminTenantScopeTest {
     void setUp() {
         read = new V2PlatformTestFakes.FakeAdminRead();
         crossTenant = new V2PlatformTestFakes.FakeCrossTenant();
+        rollup = new V2PlatformTestFakes.FakeCrossTenantRollup();
         exports = new V2PlatformTestFakes.FakeExportJobs();
         audit = new V2PlatformTestFakes.FakeAudit();
-        service = new AdminQueryService(read, crossTenant, exports, audit, TimeProvider.fixed(T0));
+        service = new AdminQueryService(read, crossTenant, rollup, exports, audit, TimeProvider.fixed(T0));
 
         schoolTenant = new ActiveTenant(schoolAdmin, V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_A,
                 ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
@@ -151,6 +153,68 @@ class AdminTenantScopeTest {
                 List.of(V2PlatformTestFakes.SCHOOL_A), "secret_revenue", T0, T0.plusSeconds(3600)))
                 .isInstanceOf(V2Exception.class)
                 .hasMessageContaining("未登记的跨校指标");
+    }
+
+    @Test
+    @DisplayName("跨校派生重算：平台管理员显式触发，白名单透传并落 CROSS_TENANT_REFRESH 审计")
+    void platformCrossTenantRefreshIsAudited() {
+        rollup.rowsWritten = 6;
+
+        int rows = service.refreshCrossTenantStats(platformTenant,
+                List.of(V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_B),
+                java.time.LocalDate.parse("2026-11-01"), java.time.LocalDate.parse("2026-11-07"));
+
+        assertThat(rows).isEqualTo(6);
+        assertThat(rollup.calls).isEqualTo(1);
+        assertThat(rollup.lastSchools).containsExactly(V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_B);
+        assertThat(rollup.lastFrom).isEqualTo(java.time.LocalDate.parse("2026-11-01"));
+        assertThat(rollup.lastTo).isEqualTo(java.time.LocalDate.parse("2026-11-07"));
+        assertThat(audit.entries).anySatisfy(entry -> {
+            assertThat(entry.action()).isEqualTo("CROSS_TENANT_REFRESH");
+            assertThat(entry.platformLevel()).as("平台级派生审计行 tenant_id 为空").isTrue();
+            assertThat(entry.afterSummary()).contains("rows=6");
+        });
+    }
+
+    @Test
+    @DisplayName("校级管理员不能触发跨校派生")
+    void schoolAdminCannotRefreshCrossTenant() {
+        assertThatThrownBy(() -> service.refreshCrossTenantStats(schoolTenant, List.of(V2PlatformTestFakes.SCHOOL_A),
+                java.time.LocalDate.parse("2026-11-01"), java.time.LocalDate.parse("2026-11-07")))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThat(rollup.calls).isZero();
+        assertThat(audit.entries).isEmpty();
+    }
+
+    @Test
+    @DisplayName("跨校派生：空白名单/倒置窗口/越权学校一律拒绝，且不触发写入")
+    void refreshRejectsInvalidScopeAndWindow() {
+        assertThatThrownBy(() -> service.refreshCrossTenantStats(platformTenant, List.of(),
+                java.time.LocalDate.parse("2026-11-01"), java.time.LocalDate.parse("2026-11-07")))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("显式给出学校集合");
+
+        assertThatThrownBy(() -> service.refreshCrossTenantStats(platformTenant,
+                List.of(V2PlatformTestFakes.SCHOOL_A),
+                java.time.LocalDate.parse("2026-11-07"), java.time.LocalDate.parse("2026-11-01")))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("to 必须不早于 from");
+
+        // 平台管理员默认持全量哨兵，viewScopeAllowed 恒真；这里显式构造一个"只授权 A 校"的
+        // 平台账号，验证逐校校验确实是"看集合"而不是"见 PLATFORM_ADMIN 就放行"。
+        ActiveTenant limitedPlatform = new ActiveTenant(platformAdmin, ActiveTenant.PLATFORM_SCOPE, null,
+                ActorRole.PLATFORM_ADMIN, 1L, java.util.Set.of(V2PlatformTestFakes.SCHOOL_A));
+        assertThatThrownBy(() -> service.refreshCrossTenantStats(limitedPlatform,
+                List.of(V2PlatformTestFakes.SCHOOL_B),
+                java.time.LocalDate.parse("2026-11-01"), java.time.LocalDate.parse("2026-11-07")))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        assertThat(rollup.calls).isZero();
+        assertThat(audit.entries).isEmpty();
     }
 
     @Test

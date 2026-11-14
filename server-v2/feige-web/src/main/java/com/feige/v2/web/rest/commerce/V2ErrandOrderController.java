@@ -202,7 +202,9 @@ public class V2ErrandOrderController {
                 body.pickUpPoint().trim(), body.deliverToPoint().trim(),
                 requireItemType(body.itemType()), body.itemDescription(), body.itemValueMinor(),
                 Money.ofMinor(body.feeAmountMinor(), body.currency()), policy, TraceIdFilter.of(request),
-                feeBounds.minFeeMinor(), feeBounds.maxFeeMinor(), itemValueCeiling), actor, key);
+                feeBounds.minFeeMinor(), feeBounds.maxFeeMinor(), itemValueCeiling,
+                body.source() == null ? null : body.source().kind(),
+                body.source() == null ? null : requireId(body.source().id())), actor, key);
         return viewOf(placed);
     }
 
@@ -440,12 +442,22 @@ public class V2ErrandOrderController {
                                            @Size(max = 120) String itemDescription,
                                            @Min(0) @Max(10_000_000) Long itemValueMinor,
                                            @NotNull @Positive @Max(10_000_000) Long feeAmountMinor,
-                                           @NotBlank @Size(max = 8) String currency) {
+                                           @NotBlank @Size(max = 8) String currency,
+                                           ErrandSourceRequest source) {
 
         /** 契约 {@code ErrandItemType} 词表：校园场景九类，与前端物品网格一一对应。 */
         public enum ItemType {
             CATERING, DOCUMENT, FRESH, CAKE, FLOWER, DIGITAL, CLOTHING, EXPRESS, OTHER
         }
+    }
+
+    /**
+     * 契约 {@code ErrandOrderSourceRef}：本单服务的是哪一笔别的业务（V154，当前只有二手订单）。
+     *
+     * <p>只声明「类型 + 来源单号」：对手方由服务端从来源单事实读取，客户端自报的对手方
+     * 等于把反作弊闸门交给被拦截的人。{@code null} = 直接发单（历史行为）。
+     */
+    public record ErrandSourceRequest(String kind, String id) {
     }
 
     /** 契约 {@code ErrandAcceptRequest}：定位同意 + 首点。 */
@@ -522,7 +534,38 @@ public class V2ErrandOrderController {
                                   String riskLevel, String closeKind, String disputeStatus,
                                   Instant expectedWindowStart, Instant expectedWindowEnd, Long version,
                                   Instant createdAt, Instant acceptedAt, Instant pickedUpAt, Instant deliveredAt,
-                                  Instant completedAt, Instant cancelledAt, Instant serverNow) {
+                                  Instant completedAt, Instant cancelledAt, Instant serverNow,
+                                  ErrandOrderSourceView source,
+                                  /**
+                                   * 接单截止：付款时刻 + 接单窗口。到点无人接单 → 超时扫描自动过期并全额退款，
+                                   * 所以发布者必须看得到（否则"我的单怎么突然退了"）。未付款为 {@code null}。
+                                   */
+                                  Instant acceptanceDeadlineAt,
+                                  /**
+                                   * 取货义务截止：接单时刻 + 取货窗口。逾期按 PICKUP_TIMEOUT 判骑手违约
+                                   * （自动全额退款 + 违约回退链接），是骑手这一侧唯一会被扣的时钟。未接单为 {@code null}。
+                                   */
+                                  Instant pickupDeadlineAt,
+                                  /**
+                                   * 送达义务截止：取货时刻 + 送达窗口。逾期不进自动退款（货可能真在路上），
+                                   * 而是进"送达超时救援队列"。未取货为 {@code null}。
+                                   */
+                                  Instant deliveryDeadlineAt,
+                                  /**
+                                   * 售后期截止：完成时刻 + 快照天数；{@code null} = 该单没有售后期
+                                   * （快照天数为 0 或尚未完成），此时不对外承诺任何售后时限。
+                                   */
+                                  Instant postSaleDeadlineAt,
+                                  /**
+                                   * 付款截止：创建时刻 + 后台配置的支付超时窗口（V186，与二手 `paymentDeadlineAt` 同一枚键）。
+                                   * 到点仍未付款 → 超时扫描自动关单（{@code EXPIRED_NO_PAYMENT}）。
+                                   * 后台设成"不自动关单"时为 {@code null}，客户端据此不播倒计时；非 {@code UNPAID} 也为 {@code null}。
+                                   */
+                                  Instant paymentDeadlineAt) {
+    }
+
+    /** 契约 {@code ErrandOrderSource}：来源事实投影（V154），直接发单时整个省略。 */
+    public record ErrandOrderSourceView(String kind, PublicId sourceOrderId) {
     }
 
     /** 契约 {@code ErrandLocationReportResponse}。 */
@@ -574,7 +617,11 @@ public class V2ErrandOrderController {
                 order.closeKind() == null ? null : order.closeKind().name(), order.dispute().status().name(),
                 order.serviceWindowStart(), order.serviceWindowEnd(), order.version(), order.createdAt(),
                 order.acceptedAt(), order.pickedUpAt(), order.deliveredAt(), order.completedAt(),
-                order.cancelledAt(), java.time.Instant.now());
+                order.cancelledAt(), java.time.Instant.now(),
+                order.source() == null ? null
+                        : new ErrandOrderSourceView(order.source().kind(), order.source().sourceOrderId()),
+                order.acceptanceDeadline(), order.pickupDeadline(), order.deliveryDeadline(),
+                order.postSaleDeadline(), errands.paymentDeadline(order).orElse(null));
     }
 
     // ------------------------------------------------------------------ 私有

@@ -19,6 +19,7 @@ export type StudentVerification = Schemas['StudentVerification']
 export type VerificationEvidenceUploadUrl = Schemas['VerificationEvidenceUploadUrl']
 export type ProfilePrivacy = Schemas['ProfilePrivacy']
 export type AuthCaptchaIssue = Schemas['AuthCaptchaIssue']
+export type AuthPermissionsView = Schemas['AuthPermissionsView']
 
 /**
  * 登录入参：契约里去掉了设备两件套——它们由客户端统一供给（见 {@code ./device.ts}）。
@@ -35,6 +36,7 @@ export const IDENTITY_PATHS = {
   // 键名用 pwd：字段名 password 与路径字面量相邻会被凭据扫描器误判（这是 API 路由不是密钥）
   pwd: '/api/v2/auth/password',
   deleteAccount: '/api/v2/auth/account',
+  mfaStatus: '/api/v2/auth/mfa/status',
   mfaEnroll: '/api/v2/auth/mfa/enroll',
   mfaVerify: '/api/v2/auth/mfa/verify',
   sessions: '/api/v2/auth/sessions',
@@ -42,6 +44,8 @@ export const IDENTITY_PATHS = {
   switchSchool: '/api/v2/auth/schools/switch',
   wechatSession: '/api/v2/auth/wechat/session',
   me: '/api/v2/auth/me',
+  /** 当前账号在本租户的有效权限点（V72 细粒度 RBAC 的客户端可见性数据源）。 */
+  myPermissions: '/api/v2/auth/permissions',
   captcha: '/api/v2/auth/captcha',
   consentsRequired: '/api/v2/agreements/consents-required',
   myConsents: '/api/v2/account/consents',
@@ -148,6 +152,10 @@ export function changePassword(
   return apiClient.post<Schemas['ChangePasswordResult']>(IDENTITY_PATHS.pwd, input, options)
 }
 
+export function mfaStatus(options?: RequestOptions): Promise<Schemas['MfaStatusView']> {
+  return apiClient.get<Schemas['MfaStatusView']>(IDENTITY_PATHS.mfaStatus, undefined, options)
+}
+
 export function enrollMfa(input: Schemas['MfaEnrollRequest'], options?: RequestOptions): Promise<Schemas['MfaEnrollChallenge']> {
   return apiClient.post<Schemas['MfaEnrollChallenge']>(IDENTITY_PATHS.mfaEnroll, input, options)
 }
@@ -181,6 +189,18 @@ export function switchSchool(input: Schemas['SchoolSwitchRequest'], options?: Re
 
 export function me(options?: RequestOptions): Promise<CurrentUser> {
   return apiClient.get<CurrentUser>(IDENTITY_PATHS.me, undefined, options)
+}
+
+/**
+ * 当前账号的有效权限点（`GET /api/v2/auth/permissions`）。
+ *
+ * <p>这是管理功能可见性的唯一数据源：内置角色返回固定集，被指派自定义角色的账号返回
+ * 该角色键，`source` 标明来源。端点本身不需要 `roles.read`，受限账号也能读自己的权限。
+ * **这只是展示层过滤**——真正的强制在服务端 `AdminPermissionInterceptor`，客户端不得据此
+ * 推断"服务端一定会放行"。
+ */
+export function myPermissions(options?: RequestOptions): Promise<AuthPermissionsView> {
+  return apiClient.get<AuthPermissionsView>(IDENTITY_PATHS.myPermissions, undefined, options)
 }
 
 export function submitVerification(body: Schemas['StudentVerificationSubmitRequest'], options?: RequestOptions): Promise<StudentVerification> {

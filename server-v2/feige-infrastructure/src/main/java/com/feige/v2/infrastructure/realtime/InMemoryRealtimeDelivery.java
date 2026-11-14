@@ -276,6 +276,10 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         private final SessionSink sink;
         private final BlockingQueue<QueuedPayload> queue;
         private final Thread worker;
+        // 入队/处理计数：队列 size() 归零只说明元素被 take 走，不代表 sink.push 已返回。
+        // 测试与诊断要的"已投递完成"必须按这两个计数判，不能看队列长度。
+        private final AtomicLong enqueued = new AtomicLong();
+        private final AtomicLong handled = new AtomicLong();
 
         private Session(RealtimeRouteToken token, SessionSink sink, int capacity, long sequence) {
             this.token = token;
@@ -290,7 +294,15 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         }
 
         boolean offer(Payload payload) {
-            return queue.offer(new QueuedPayload(payload, time.now()));
+            boolean accepted = queue.offer(new QueuedPayload(payload, time.now()));
+            if (accepted) {
+                enqueued.incrementAndGet();
+            }
+            return accepted;
+        }
+
+        boolean drained() {
+            return handled.get() >= enqueued.get();
         }
 
         void close() {
@@ -317,12 +329,14 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
                 QueuedPayload queued = queue.take();
                 if (sink.push(queued.payload())) {
                     metrics.wsDelivery("realtime", java.time.Duration.between(queued.enqueuedAt(), time.now()));
+                    handled.incrementAndGet();
                     continue;
                 }
                 // 写失败（D-B26-004）：连接已死。本条按未送达登记（转离线补发口径），并立即
                 // 拆除死会话——后续 deliver() 因此改走 OFFLINE_QUEUED，收件人上线后由补发兜底。
                 // 就地冲刷队列残留（不能调 close()：worker.join 自己会空等停机窗口）。
                 markUndelivered(queued);
+                handled.incrementAndGet();
                 teardownDeadSession();
                 flushUndeliveredRemainder();
                 return;
@@ -369,12 +383,16 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
     /** 供测试驱散队列：等待消费线程清空（最多 maxWaitMillis）。 */
     boolean awaitDrained(PublicId recipientId, long maxWaitMillis) throws InterruptedException {
         long deadline = System.currentTimeMillis() + maxWaitMillis;
-        while (pendingFor(recipientId) > 0) {
+        while (true) {
+            Session session = sessions.get(key(recipientId));
+            // 会话已拆（写失败自拆或注销）：没有待投递对象，按排空处理。
+            if (session == null || session.drained()) {
+                return true;
+            }
             if (System.currentTimeMillis() > deadline) {
                 return false;
             }
             Thread.sleep(5);
         }
-        return true;
     }
 }

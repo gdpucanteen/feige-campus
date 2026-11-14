@@ -175,6 +175,9 @@ public class V2EventBusinessHandlerConfiguration {
                 trade::onRiderApproved);
         registry.register(EventKind.ERRAND_RIDER_DENIED.queueName(), EventKind.ERRAND_RIDER_DENIED.eventType(),
                 trade::onRiderDenied);
+        // ---- feige.v2.trade.queue：定向邀约 → 通知被邀骑手（V175；邀约不改订单状态）----
+        registry.register(EventKind.ERRAND_RIDER_INVITED.queueName(), EventKind.ERRAND_RIDER_INVITED.eventType(),
+                trade::onErrandRiderInvited);
         // ---- feige.v2.search.queue：索引镜像收敛（含内容生命周期事件）----
         registry.register(EventKind.SEARCH_INDEX_UPSERT.queueName(), EventKind.SEARCH_INDEX_UPSERT.eventType(),
                 searchIndex::onIndexUpsert);

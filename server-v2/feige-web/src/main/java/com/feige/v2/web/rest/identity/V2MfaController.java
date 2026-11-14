@@ -16,6 +16,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -43,6 +44,15 @@ public class V2MfaController {
 
     public V2MfaController(AdminMfaService mfa) {
         this.mfa = mfa;
+    }
+
+    @GetMapping("/status")
+    public MfaStatusView status(HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        if (!actor.isAdmin()) {
+            throw ErrorCode.ACCESS_DENIED.of("仅管理员可查询 MFA 绑定状态");
+        }
+        return new MfaStatusView(mfa.enrolled(actor), MfaMethod.TOTP.name());
     }
 
     @PostMapping("/enroll")
@@ -87,6 +97,9 @@ public class V2MfaController {
 
     public record MfaVerifyRequest(@NotNull MfaMethod method, @NotNull PublicId challengeId,
                                    @Pattern(regexp = "^[0-9A-Za-z\\-]{4,16}$") @NotNull String code) {
+    }
+
+    public record MfaStatusView(boolean enrolled, String method) {
     }
 
     public record MfaChallengeView(String method, PublicId challengeId, boolean verifyRequired,

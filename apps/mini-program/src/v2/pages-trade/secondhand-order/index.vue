@@ -8,21 +8,21 @@
          ③ 底部壳 —— 可配区：推荐运营位插槽，后续由低代码 OperationSlot 渲染
        暗色模式一律走 --feige-* CSS 变量。
        ══════════════════════════════════════════════════════════════════ -->
+  <!-- 整页低代码宿主：secondhand-order-lowcode 已发布 → 渲染整页；未发布/失败 → 原生兜底 -->
+  <LowcodeShell page-key="secondhand-order-lowcode">
   <view class="v2-sh-order" :class="{ 'v2-sh-order--h5': isH5 }">
     <!-- ── ① 顶部壳（可配区）开始：Threads 顶栏三段式：返回 | 居中标题 | 占位。
          当前硬编码默认布局；壳区提取为独立 template 区块，后续整区替换为低代码 PageHeader 配置渲染。 -->
-    <view class="v2-sh-order__topbar">
-      <view class="v2-sh-order__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-sh-order__back-icon" /></view>
-      <text class="v2-sh-order__topbar-title">{{ topbarTitle }}</text>
-      <view class="v2-sh-order__topbar-spacer" />
-    </view>
+    <LowcodeShell page-key="secondhand-order-shell" />
+    <FeigeTopbar :title="topbarTitle" sticky fallback="/v2/pages/feed/index" />
 
     <feige-error-phase v-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
-    <view v-else-if="state === 'empty'" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-tag-indigo v2-sh-order__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ t('mini.secondhandOrder.empty') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="state === 'empty'"
+      icon="feige-i-tag-indigo"
+      :title="t('mini.secondhandOrder.empty')"
+    />
 
     <!-- 列表浏览：发现（本校在售）/ 我买的 / 我卖的 -->
     <view v-else-if="view === 'tabs'" class="v2-sh-order__body">
@@ -155,16 +155,7 @@
                 @tap="openListing(item)"
               >
                 <view class="v2-sh-order__goods-media">
-                  <image
-                    v-if="coverUrlOf(item)"
-                    class="v2-sh-order__goods-cover"
-                    :src="coverUrlOf(item)"
-                    mode="aspectFill"
-                    lazy-load
-                  />
-                  <view v-else class="v2-sh-order__goods-cover v2-sh-order__goods-cover--ph">
-                    <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
-                  </view>
+                  <FeigeImage class="v2-sh-order__goods-cover" :src="coverUrlOf(item)" mode="aspectFill" />
                   <view v-if="imageCountOf(item) > 1" class="v2-sh-order__goods-count">{{ imageCountOf(item) }}{{ t('mini.tpl.images-2') }}</view>
                 </view>
                 <view class="v2-sh-order__goods-body">
@@ -196,16 +187,7 @@
                 @tap="openListing(item)"
               >
                 <view class="v2-sh-order__goods-media">
-                  <image
-                    v-if="coverUrlOf(item)"
-                    class="v2-sh-order__goods-cover"
-                    :src="coverUrlOf(item)"
-                    mode="aspectFill"
-                    lazy-load
-                  />
-                  <view v-else class="v2-sh-order__goods-cover v2-sh-order__goods-cover--ph">
-                    <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
-                  </view>
+                  <FeigeImage class="v2-sh-order__goods-cover" :src="coverUrlOf(item)" mode="aspectFill" />
                   <view v-if="imageCountOf(item) > 1" class="v2-sh-order__goods-count">{{ imageCountOf(item) }}{{ t('mini.tpl.images-2') }}</view>
                 </view>
                 <view class="v2-sh-order__goods-body">
@@ -255,7 +237,7 @@
             >{{ t('mini.secondhandV2.offSaleTab') }}</text>
           </view>
         </scroll-view>
-        <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+        <feige-loading v-if="state === 'loading'" />
         <template v-else>
           <view v-if="visibleMineListings.length === 0" class="v2-sh-order__empty">
             {{ mineFilter === 'REMOVED' ? t('mini.secondhandV2.deletedEmptyHint') : t('mini.tpl.no-listings-yet-post-one-from-the-me-tab') }}
@@ -263,7 +245,7 @@
           <view v-for="item in visibleMineListings" :key="item.id" class="v2-sh-order__card v2-sh-order__mine-item">
             <view class="v2-sh-order__row v2-sh-order__row--split">
               <text class="v2-sh-order__title">{{ item.title }}</text>
-              <text class="v2-sh-order__state-chip" :class="{ 'v2-sh-order__state-chip--on': item.state === 'ON_SALE' }">{{ LISTING_STATE_LABELS[item.state] ?? item.state }}</text>
+              <text class="v2-sh-order__state-chip" :class="{ 'v2-sh-order__state-chip--on': item.state === 'ON_SALE' }">{{ listingStateLabel(item.state) }}</text>
             </view>
             <text class="v2-sh-order__price">{{ priceText(item.priceAmountMinor) }}</text>
             <text class="v2-sh-order__meta">{{ t('mini.tpl.condition') }} {{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '-' }} {{ t('mini.tpl.published-at', { p1: formatDateTime(item.createdAt) }) }}</text>
@@ -303,7 +285,7 @@
 
       <!-- 我买的 / 我卖的：订单卡片按状态渲染动作 -->
       <template v-else>
-        <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+        <feige-loading v-if="state === 'loading'" />
         <template v-else>
           <!-- 状态筛选 Tab（对标闲鱼）：全部/待付款/待发货/待收货/已完成/退款中，服务端多轴谓词过滤 -->
           <scroll-view class="v2-sh-order__quick" scroll-x :show-scrollbar="false">
@@ -329,10 +311,7 @@
           </view>
           <!-- 商品行：封面 + 标题快照 + 价格；点按进订单详情（动作按钮在卡底，不冒泡） -->
           <view class="v2-sh-order__order-goods" @tap="openOrderDetail(order)">
-            <image v-if="orderCoverUrlOf(order)" class="v2-sh-order__order-thumb" :src="orderCoverUrlOf(order)" mode="aspectFill" lazy-load />
-            <view v-else class="v2-sh-order__order-thumb v2-sh-order__order-thumb--ph">
-              <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
-            </view>
+            <FeigeImage class="v2-sh-order__order-thumb" :src="orderCoverUrlOf(order)" mode="aspectFill" />
             <view class="v2-sh-order__order-goods-main">
               <text class="v2-sh-order__order-title">{{ order.listingTitle || t('mini.tpl.item-info') }}</text>
               <text v-if="order.trackingNo" class="v2-sh-order__order-tracking">{{ t('mini.tpl.tracking-no') }} {{ order.trackingNo }}</text>
@@ -358,6 +337,7 @@
 
           <!-- 买家：待支付 → 去支付 / 取消订单（取消即关闭并立即释放库存，服务端 409 = 已支付走退款） -->
           <view v-if="activeTab === 'BUYER' && order.state === 'AWAITING_PAYMENT'" class="v2-sh-order__actions">
+            <text v-if="paymentDeadlineTextOf(order.paymentDeadlineAt, t, formatDateTime)" class="v2-sh-order__hint">{{ paymentDeadlineTextOf(order.paymentDeadlineAt, t, formatDateTime) }}</text>
             <button
               class="v2-sh-order__primary"
               :disabled="pendingOrderId !== ''"
@@ -408,6 +388,7 @@
 
           <!-- 卖家：已支付待发货 → 发货（EXPRESS 必填运单号） -->
           <view v-if="activeTab === 'SELLER' && order.state === 'PAID'" class="v2-sh-order__actions">
+            <text v-if="shipmentDeadlineTextOf(order.shipmentDeadlineAt, t, formatDateTime)" class="v2-sh-order__hint">{{ shipmentDeadlineTextOf(order.shipmentDeadlineAt, t, formatDateTime) }}</text>
             <view class="v2-sh-order__row">
               <text
                 v-for="mode in DELIVERY_MODES"
@@ -428,15 +409,23 @@
             <button class="v2-sh-order__primary" :disabled="pendingOrderId !== ''" @tap="handleShip(order)">
               {{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.tpl.confirm-shipment') }}
             </button>
+            <!-- 来源联动（V154）：同一笔交易在售中叫跑腿送货，跑腿单带着来源事实，后台可对账、
+                 同一笔交易只允许一张在途跑腿单，买家也不能承接卖家发起的这一单 -->
+            <button class="v2-sh-order__ghost" :disabled="pendingOrderId !== ''" @tap="handleErrandDelivery(order)">
+              {{ t('mini.tpl.ask-errand-to-send') }}
+            </button>
+            <text class="v2-sh-order__hint">{{ t('mini.tpl.ask-errand-hint') }}</text>
           </view>
 
-          <!-- 卖家：买家已确认、托管未放款 → 完成放款（二次确认） -->
-          <button
-            v-if="activeTab === 'SELLER' && order.state === 'CONFIRMED' && !order.escrowReleased"
-            class="v2-sh-order__primary"
-            :disabled="pendingOrderId !== ''"
-            @tap="handleComplete(order)"
-          >{{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.tpl.release-payment') }}</button>
+          <!-- 卖家：买家已确认、托管未放款 → 完成放款（二次确认）；不给的话系统最迟何时自动放款（V183 兜底闸外显） -->
+          <view v-if="activeTab === 'SELLER' && order.state === 'CONFIRMED' && !order.escrowReleased" class="v2-sh-order__actions">
+            <text v-if="autoReleaseTextOf(order.autoReleaseDeadlineAt, t, formatDateTime)" class="v2-sh-order__hint">{{ autoReleaseTextOf(order.autoReleaseDeadlineAt, t, formatDateTime) }}</text>
+            <button
+              class="v2-sh-order__primary"
+              :disabled="pendingOrderId !== ''"
+              @tap="handleComplete(order)"
+            >{{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.tpl.release-payment') }}</button>
+          </view>
 
           <!-- 卖家：争议未结且已收回退货 → 登记已收到退货（领域只认 SHIPPED/CONFIRMED） -->
           <button
@@ -466,6 +455,7 @@
           <!-- 仲裁举证（P2-3 前端接入）：仅"已立案且窗口未关"出现，按案号寻址提交凭证 -->
           <view v-if="canSubmitEvidence(order)" class="v2-sh-order__actions">
             <text class="v2-sh-order__label">{{ t('mini.tpl.arbitration-evidence-submit-proof-for-this-case') }}</text>
+            <text v-if="evidenceDeadlineTextOf(order.evidenceDeadline, t, formatDateTime)" class="v2-sh-order__hint">{{ evidenceDeadlineTextOf(order.evidenceDeadline, t, formatDateTime) }}</text>
             <button
               class="v2-sh-order__ghost"
               :disabled="pendingOrderId !== '' || evidenceFormOf(order.id).uploading"
@@ -489,6 +479,8 @@
 
           <view v-if="isRateableOrder(order)" class="v2-sh-order__rating">
             <text class="v2-sh-order__label">{{ t('mini.tpl.trade-review') }}</text>
+            <!-- 评价窗口（2026-11-14）：服务端按后台配置算好截止时刻下发，客户端只播报；缺席=不设限 -->
+            <text v-if="ratingDeadlineTextOf(order.ratingDeadlineAt, t, formatDateTime)" class="v2-sh-order__hint">{{ ratingDeadlineTextOf(order.ratingDeadlineAt, t, formatDateTime) }}</text>
             <text v-if="ratingStateOf(order.id) === 'loading'" class="v2-sh-order__hint">{{ t('mini.tpl.loading-review-status') }}</text>
             <text v-else-if="ratingStateOf(order.id) === 'success'" class="v2-sh-order__ok">{{ t('mini.tpl.reviewed') }}</text>
             <view v-else class="v2-sh-order__rating-form">
@@ -543,7 +535,7 @@
 
     <!-- 商品展示 + 下单视图（发现列表点入，或 ?listingId=/?id= 直达）：对标闲鱼详情信息架构 -->
     <view v-else class="v2-sh-order__body">
-      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+      <feige-loading v-if="state === 'loading'" />
 
       <template v-else>
         <view v-if="viewingListing" class="v2-sh-order__listing">
@@ -556,11 +548,10 @@
               @change="onGalleryChange"
             >
               <swiper-item v-for="url in viewingMediaUrls" :key="url">
-                <image
+                <FeigeImage
                   class="v2-sh-order__gallery-image"
                   :src="url"
                   mode="aspectFill"
-                  lazy-load
                   @tap="previewListingMedia(viewingImageIndex)"
                 />
               </swiper-item>
@@ -685,10 +676,7 @@
                 class="v2-sh-order__reco-card feige-press"
                 @tap="openListing(item)"
               >
-                <image v-if="inlineCoverUrlOf(item)" class="v2-sh-order__reco-cover" :src="inlineCoverUrlOf(item)" mode="aspectFill" />
-                <view v-else class="v2-sh-order__reco-cover v2-sh-order__reco-cover--ph">
-                  <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
-                </view>
+                <FeigeImage class="v2-sh-order__reco-cover" :src="inlineCoverUrlOf(item)" mode="aspectFill" />
                 <text class="v2-sh-order__reco-price feige-price">¥{{ priceYuanOf(item) }}</text>
               </view>
             </view>
@@ -705,10 +693,7 @@
               class="v2-sh-order__reco-card feige-press"
               @tap="openListing(item)"
             >
-              <image v-if="inlineCoverUrlOf(item)" class="v2-sh-order__reco-cover" :src="inlineCoverUrlOf(item)" mode="aspectFill" />
-              <view v-else class="v2-sh-order__reco-cover v2-sh-order__reco-cover--ph">
-                <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
-              </view>
+              <FeigeImage class="v2-sh-order__reco-cover" :src="inlineCoverUrlOf(item)" mode="aspectFill" />
               <text class="v2-sh-order__reco-title">{{ item.title }}</text>
               <text class="v2-sh-order__reco-price feige-price">¥{{ priceYuanOf(item) }}</text>
             </view>
@@ -754,10 +739,7 @@
           <view v-if="viewingListing" class="v2-sh-order__card v2-sh-order__checkout">
             <text class="v2-sh-order__section-title">{{ t('mini.tpl.confirm-order') }}</text>
             <view class="v2-sh-order__checkout-summary">
-              <image v-if="coverUrlOf(viewingListing)" class="v2-sh-order__checkout-thumb" :src="coverUrlOf(viewingListing)" mode="aspectFill" />
-              <view v-else class="v2-sh-order__checkout-thumb v2-sh-order__checkout-thumb--ph">
-                <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
-              </view>
+              <FeigeImage class="v2-sh-order__checkout-thumb" :src="coverUrlOf(viewingListing)" mode="aspectFill" />
               <view class="v2-sh-order__checkout-info">
                 <text class="v2-sh-order__checkout-name">{{ viewingListing.title }}</text>
                 <text class="v2-sh-order__checkout-condition">{{ CONDITION_LABELS[viewingListing.conditionLevel ?? ''] ?? t('mini.common.unknownCondition') }}</text>
@@ -802,6 +784,12 @@
           <text class="v2-sh-order__detail-state-hint">{{ orderStateHintOf(activeOrder.state) }}</text>
           <!-- 自动确认收货倒计时（2026-10-25 PM 审查 B）：发货后未确认时外显，逾期系统自动确认并放款 -->
           <text v-if="autoConfirmHintOf(activeOrder)" class="v2-sh-order__detail-state-hint v2-sh-order__detail-state-hint--warn">{{ autoConfirmHintOf(activeOrder) }}</text>
+          <!-- 付款/发货截止（V184）：窗口均按后台配置下发绝对时刻；后台设成"不自动"时服务端不下发，这里自然不显示 -->
+          <text v-if="paymentDeadlineTextOf(activeOrder.paymentDeadlineAt, t, formatDateTime)" class="v2-sh-order__detail-state-hint v2-sh-order__detail-state-hint--warn">{{ paymentDeadlineTextOf(activeOrder.paymentDeadlineAt, t, formatDateTime) }}</text>
+          <text v-if="shipmentDeadlineTextOf(activeOrder.shipmentDeadlineAt, t, formatDateTime)" class="v2-sh-order__detail-state-hint v2-sh-order__detail-state-hint--warn">{{ shipmentDeadlineTextOf(activeOrder.shipmentDeadlineAt, t, formatDateTime) }}</text>
+          <text v-if="autoReleaseTextOf(activeOrder.autoReleaseDeadlineAt, t, formatDateTime)" class="v2-sh-order__detail-state-hint v2-sh-order__detail-state-hint--warn">{{ autoReleaseTextOf(activeOrder.autoReleaseDeadlineAt, t, formatDateTime) }}</text>
+          <!-- 评价截止（2026-11-14）：完结后窗口走完就不能再评；缺席=不设限或未完结 -->
+          <text v-if="ratingDeadlineTextOf(activeOrder.ratingDeadlineAt, t, formatDateTime)" class="v2-sh-order__detail-state-hint v2-sh-order__detail-state-hint--warn">{{ ratingDeadlineTextOf(activeOrder.ratingDeadlineAt, t, formatDateTime) }}</text>
           <!-- 退款协商倒计时：到点未处理系统按主张额自动通过（与调度器同一窗口） -->
           <text v-if="refundDeadlineHintOf(activeOrder)" class="v2-sh-order__detail-state-hint v2-sh-order__detail-state-hint--warn">{{ refundDeadlineHintOf(activeOrder) }}</text>
           <!-- 卖家拒绝退款留痕：买家改金额重提或发起仲裁的事实起点 -->
@@ -810,10 +798,7 @@
 
         <!-- 商品卡：订单快照（标题冻结 + 封面），点击尝试回商品视图（已下架如实提示） -->
         <view class="v2-sh-order__order-goods" @tap="openOrderListing(activeOrder)">
-          <image v-if="orderCoverUrlOf(activeOrder)" class="v2-sh-order__order-thumb" :src="orderCoverUrlOf(activeOrder)" mode="aspectFill" lazy-load />
-          <view v-else class="v2-sh-order__order-thumb v2-sh-order__order-thumb--ph">
-            <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
-          </view>
+          <FeigeImage class="v2-sh-order__order-thumb" :src="orderCoverUrlOf(activeOrder)" mode="aspectFill" />
           <view class="v2-sh-order__order-goods-main">
             <text class="v2-sh-order__order-title">{{ activeOrder.listingTitle || t('mini.tpl.item-info') }}</text>
             <text v-if="activeOrder.trackingNo" class="v2-sh-order__order-tracking">{{ t('mini.tpl.tracking-no') }} {{ activeOrder.trackingNo }}</text>
@@ -837,6 +822,12 @@
             <text class="v2-sh-order__meta">{{ t('mini.tpl.feeBuyerService') }}</text>
             <text class="v2-sh-order__meta">{{ priceText(activeOrder.feeBreakdown.buyerServiceFeeMinor) }}</text>
           </view>
+          <view v-if="(activeOrder.feeBreakdown.errandFeeMinor ?? 0) > 0" class="v2-sh-order__fee-row">
+            <text class="v2-sh-order__meta">{{ t('mini.tpl.feeErrandFee') }}</text>
+            <text class="v2-sh-order__meta">{{ priceText(activeOrder.feeBreakdown.errandFeeMinor ?? 0) }}</text>
+          </view>
+          <!-- 退款口径（2026-11-14）：运费按"骑手是否取货"切，别让买家以为运费一定跟着商品款退 -->
+          <text v-if="(activeOrder.feeBreakdown.errandFeeMinor ?? 0) > 0" class="v2-sh-order__meta">{{ t('mini.tpl.feeErrandRefundNote') }}</text>
           <view class="v2-sh-order__fee-row">
             <text class="v2-sh-order__meta">{{ t('mini.tpl.feeBuyerTotal') }}</text>
             <text class="v2-sh-order__meta">{{ priceText(activeOrder.feeBreakdown.buyerTotalMinor) }}</text>
@@ -862,9 +853,13 @@
           <text v-if="activeOrder.shippedAt" class="v2-sh-order__meta">{{ t('mini.tpl.shipped-at') }}{{ formatDateTime(activeOrder.shippedAt) }}</text>
           <text v-if="activeOrder.confirmedAt" class="v2-sh-order__meta">{{ t('mini.tpl.confirmed-at') }}{{ formatDateTime(activeOrder.confirmedAt) }}</text>
           <text v-if="activeOrder.completedAt" class="v2-sh-order__meta">{{ t('mini.tpl.completed-at') }}{{ formatDateTime(activeOrder.completedAt) }}</text>
-          <text v-if="activeOrder.deliveryMode" class="v2-sh-order__meta">{{ t('mini.tpl.delivery-mode') }}{{ DELIVERY_MODE_LABELS[activeOrder.deliveryMode] ?? activeOrder.deliveryMode }}</text>
+          <text v-if="activeOrder.deliveryMode" class="v2-sh-order__meta">{{ t('mini.tpl.delivery-mode') }}{{ deliveryModeLabel(activeOrder.deliveryMode) }}</text>
           <text v-if="activeOrder.trackingNo" class="v2-sh-order__meta">{{ t('mini.tpl.tracking-no-2') }}{{ activeOrder.trackingNo }}</text>
+          <!-- V155：这笔交易叫过跑腿（卖家在发货区发起）。只展示单号与状态分组，不带骑手/手机号/收货码 -->
+          <text v-if="activeOrder.errand" class="v2-sh-order__meta">{{ t('mini.tpl.errand-delivery') }}{{ activeOrder.errand.orderNo }} · {{ errandPhaseTextOf(activeOrder.errand.state) }}</text>
           <text v-if="activeOrder.escrowReleased" class="v2-sh-order__meta">{{ t('mini.tpl.escrow-released') }}</text>
+          <!-- V179：货款已到卖家账户但还在到账期里——买卖双方都该看见"几号能提现" -->
+          <text v-if="payoutHoldText" class="v2-sh-order__meta">{{ payoutHoldText }}</text>
         </view>
 
         <!-- M3：订单状态轨迹（当事人可见的脱敏事实；不含管理端备注/内部引用） -->
@@ -878,7 +873,7 @@
               <view class="v2-sh-order__timeline-dot" />
               <view class="v2-sh-order__timeline-main">
                 <text class="v2-sh-order__timeline-state">
-                  {{ STATE_LABELS[entry.orderStateFrom] ?? entry.orderStateFrom }} → {{ STATE_LABELS[entry.orderStateTo] ?? entry.orderStateTo }}
+                  {{ orderStateLabel(entry.orderStateFrom) }} → {{ orderStateLabel(entry.orderStateTo) }}
                 </text>
                 <text class="v2-sh-order__timeline-meta">{{ entry.operatorRole }} · {{ formatDateTime(entry.movedAt) }}</text>
               </view>
@@ -948,6 +943,7 @@
         <!-- 仲裁举证（P2-3 前端接入）：仅"已立案且窗口未关"出现，按案号寻址提交凭证 -->
         <view v-if="canSubmitEvidence(activeOrder)" class="v2-sh-order__actions">
           <text class="v2-sh-order__label">{{ t('mini.tpl.arbitration-evidence-submit-proof-for-this-case') }}</text>
+          <text v-if="evidenceDeadlineTextOf(activeOrder.evidenceDeadline, t, formatDateTime)" class="v2-sh-order__hint">{{ evidenceDeadlineTextOf(activeOrder.evidenceDeadline, t, formatDateTime) }}</text>
           <button
             class="v2-sh-order__ghost"
             :disabled="pendingOrderId !== '' || evidenceFormOf(activeOrder.id).uploading"
@@ -989,7 +985,8 @@
         <!-- 卖家：买家已申请退款 → 同意退款（工单/金额服务端给，买家拒绝时走仲裁） -->
         <view v-if="activeOrder.state === 'REFUND_REQUESTED' && isMyOrderSeller(activeOrder)" class="v2-sh-order__actions">
           <text class="v2-sh-order__hint">{{ t('mini.secondhandOrder.sellerRefundHint') }}</text>
-          <text v-if="refundDeadlineHintOf(activeOrder)" class="v2-sh-order__hint">{{ refundDeadlineHintOf(activeOrder) }}</text>
+          <!-- 这里是卖家真正要动手的地方，人称改成"请你处理"，而不是第三人称播报 -->
+          <text v-if="sellerRefundDeadlineHintOf(activeOrder)" class="v2-sh-order__hint">{{ sellerRefundDeadlineHintOf(activeOrder) }}</text>
           <button
             class="v2-sh-order__primary"
             :disabled="pendingOrderId !== ''"
@@ -1099,7 +1096,7 @@
       <!-- 粘性提交栏（移动端边界）：合计 + 聊一聊（议价/咨询入口，对标闲鱼）+ 立即下单，落在 safe-area 内；下单后随 activeOrder 消失 -->
       <view v-if="!activeOrder && viewingListing" class="v2-sh-order__checkout-bar">
         <view class="v2-sh-order__checkout-bar-total">
-          <text class="v2-sh-order__checkout-bar-label">{{ viewingListing.state === 'ON_SALE' ? t('mini.tpl.total') : (LISTING_STATE_LABELS[viewingListing.state] ?? t('mini.tpl.not-available-now')) }}</text>
+          <text class="v2-sh-order__checkout-bar-label">{{ viewingListing.state === 'ON_SALE' ? t('mini.tpl.total') : listingStateLabel(viewingListing.state, t('mini.tpl.not-available-now')) }}</text>
           <text class="v2-sh-order__checkout-bar-price feige-price">¥{{ priceText(effectiveOrderPriceMinor) }}</text>
           <text v-if="acceptedOffer" class="v2-sh-order__checkout-bar-offer">{{ t('mini.secondhandV2.offerApplied') }}</text>
         </view>
@@ -1183,6 +1180,7 @@
       </template>
     </FeigeBottomSheet>
   </view>
+  </LowcodeShell>
 </template>
 
 <script setup lang="ts">
@@ -1201,9 +1199,10 @@ import { requestSubscribe } from '../../shared/subscribe'
  *  - 动作可操作性全部来自服务端返回的订单状态（state/escrowReleased/refundId），客户端不做本地裁决。
  */
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import Taro, { useShareAppMessage } from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
-import { dedupeToast } from '../../shared/toast'
+import { dedupeToast, feigeToast } from '../../shared/toast'
 import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
 import { addFavoriteItem, createDmConversation, createFavoriteFolder, getMediaDownloadUrl, listFavoriteFolders } from '../../services/api/content'
 import { me as fetchCurrentUser } from '../../services/api/identity'
@@ -1262,6 +1261,10 @@ import { REPORT_REASONS, reportReasonLabel as reasonText, type ReportReasonValue
 import { isReportInCooldown, markReportSubmitted } from '../../pages/shared/report-guard'
 import { uploadMediaFile } from '../../services/api/media'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeImage from '../../pages/shared/FeigeImage.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
 import FeigeBottomSheet from '../../pages/shared/FeigeBottomSheet.vue'
 // 方向 A：商品分享海报——与 feed 帖子海报共用同一组绘制原语/保存流程（shared/poster/）
@@ -1280,11 +1283,25 @@ import {
 import { downloadH5Poster, saveWeappCanvasPoster } from '../../shared/poster/poster-save'
 import { downloadWeappPosterImage } from '../../shared/poster/poster-images'
 import { buildShareLink } from '../../shared/share-link'
+import {
+  SECONDHAND_ORDER_STATE_KEYS,
+  SECONDHAND_LISTING_STATE_KEYS,
+  SECONDHAND_DELIVERY_KEYS,
+  secondhandLabelOf,
+  payoutHoldTextOf,
+  evidenceDeadlineTextOf,
+  paymentDeadlineTextOf,
+  shipmentDeadlineTextOf,
+  autoReleaseTextOf,
+  ratingDeadlineTextOf,
+} from '../../shared/secondhand-order'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.page.secondhandOrder')
 // H5 的 tabBar 悬浮在页面视口之上（weapp 原生 tabBar 在页面区外）：粘性栏需抬高一个 tabBar 高度
 const isH5 = process.env.TARO_ENV === 'h5'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
@@ -1302,27 +1319,12 @@ const TABS = [
 ] as const
 type TabKey = (typeof TABS)[number]['key']
 
-const LISTING_STATE_LABELS: Record<string, string> = {
-  get DRAFT() { return t('mini.enums.data.draft') },
-  REVIEWING: t('mini.common.pendingReview'),
-  get ON_SALE() { return t('mini.enums.data.on-sale') },
-  get LOCKED() { return t('mini.enums.data.in-trade') },
-  get SOLD() { return t('mini.enums.data.sold') },
-  get REMOVED() { return t('mini.enums.data.removed') },
-  get REJECTED() { return t('mini.enums.data.review-rejected') },
-}
-
-const STATE_LABELS: Record<string, string> = {
-  get CREATED() { return t('mini.enums.data.created') },
-  get AWAITING_PAYMENT() { return t('mini.enums.data.awaiting-payment') },
-  get PAID() { return t('mini.enums.data.paid') },
-  get SHIPPED() { return t('mini.enums.data.shipped') },
-  get CONFIRMED() { return t('mini.enums.data.confirmed') },
-  get REFUND_REQUESTED() { return t('mini.enums.data.refunding') },
-  get REFUNDED() { return t('mini.enums.data.refunded') },
-  get COMPLETED() { return t('mini.enums.data.completed') },
-  get CLOSED() { return t('mini.enums.data.closed-2') },
-}
+const listingStateLabel = (code: string, unknownFallback = code): string =>
+  secondhandLabelOf(SECONDHAND_LISTING_STATE_KEYS, code, t) || unknownFallback
+const orderStateLabel = (code: string): string =>
+  secondhandLabelOf(SECONDHAND_ORDER_STATE_KEYS, code, t) || code
+const deliveryModeLabel = (code: string): string =>
+  secondhandLabelOf(SECONDHAND_DELIVERY_KEYS, code, t) || code
 
 const CONDITION_LABELS: Record<string, string> = {
   get NEW() { return t('mini.enums.data.brand-new') },
@@ -1333,15 +1335,13 @@ const CONDITION_LABELS: Record<string, string> = {
 }
 
 const DELIVERY_MODES = [
-  { value: 'CAMPUS_PICKUP', label: t('mini.tpl.campus-pickup') },
-  { value: 'EXPRESS', label: t('mini.tpl.delivery') },
-  { value: 'IN_PERSON', label: t('mini.tpl.in-person') },
+  { value: 'CAMPUS_PICKUP', get label() { return deliveryModeLabel('CAMPUS_PICKUP') } },
+  { value: 'EXPRESS', get label() { return deliveryModeLabel('EXPRESS') } },
+  { value: 'IN_PERSON', get label() { return deliveryModeLabel('IN_PERSON') } },
+  // 跑腿送达（2026-11-09）：卖家先在这笔订单上叫了跑腿，骑手送到买家手上。
+  // 服务端有闸门：本单上没有已收款的跑腿单时这一档会被 409 拒绝，前端不预判、只如实报错。
+  { value: 'ERRAND', get label() { return deliveryModeLabel('ERRAND') } },
 ] as const
-
-/** 交付方式中文名（V73 起随发货 CAS 冻结回显）：复用发货表单 chips 的同一份词表，不另立第二份。 */
-const DELIVERY_MODE_LABELS: Record<string, string> = Object.fromEntries(
-  DELIVERY_MODES.map((mode) => [mode.value, mode.label]),
-)
 
 const CLAIM_TYPES = [
   { value: 'REFUND_FOR_ME', label: t('mini.tpl.refund-to-me') },
@@ -1394,11 +1394,6 @@ const topbarTitle = computed(() => {
   const tab = TABS.find((t) => t.key === activeTab.value)
   return tab?.key === 'DISCOVER' ? t('mini.tpl.secondhand-market') : (tab?.label ?? t('mini.tpl.secondhand-orders'))
 })
-
-/** 页内返回箭头：栈可退则退回，兜底回首页，不困用户。 */
-function goBack(): void {
-  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' }))
-}
 
 // 列表数据（游标翻页）
 const keyword = ref('')
@@ -1520,7 +1515,7 @@ async function submitOffer(): Promise<void> {
   if (!listing || offerSubmitting.value) return
   const amountMinor = offerMinorFromInput()
   if (amountMinor <= 0 || amountMinor >= listing.priceAmountMinor) {
-    Taro.showToast({ title: t('mini.secondhandV2.offerAmountInvalid'), icon: 'none' })
+    feigeToast(t('mini.secondhandV2.offerAmountInvalid'))
     return
   }
   offerSubmitting.value = true
@@ -1531,9 +1526,9 @@ async function submitOffer(): Promise<void> {
       ...(offerMessage.value.trim() ? { message: offerMessage.value.trim() } : {}),
     })
     offerSheetOpen.value = false
-    Taro.showToast({ title: t('mini.secondhandV2.offerSubmitted'), icon: 'none' })
+    feigeToast(t('mini.secondhandV2.offerSubmitted'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.offerSubmitFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.secondhandV2.offerSubmitFailed')))
   } finally {
     offerSubmitting.value = false
   }
@@ -1548,9 +1543,9 @@ async function cancelMyOffer(): Promise<void> {
     // 恢复再报价入口；服务端事实（CANCELLED）以 toast 口径反馈。
     void cancelled
     myOffer.value = null
-    Taro.showToast({ title: t('mini.secondhandV2.offerCancelled'), icon: 'none' })
+    feigeToast(t('mini.secondhandV2.offerCancelled'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
   }
 }
 
@@ -1558,9 +1553,9 @@ async function acceptOfferAction(offer: SecondhandOffer): Promise<void> {
   try {
     const accepted = await acceptSecondhandOffer(offer.id)
     receivedOffers.value = receivedOffers.value.filter((item) => item.id !== accepted.id)
-    Taro.showToast({ title: t('mini.secondhandV2.offerAcceptedToast'), icon: 'none' })
+    feigeToast(t('mini.secondhandV2.offerAcceptedToast'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
   }
 }
 
@@ -1568,9 +1563,9 @@ async function rejectOfferAction(offer: SecondhandOffer): Promise<void> {
   try {
     await rejectSecondhandOffer(offer.id)
     receivedOffers.value = receivedOffers.value.filter((item) => item.id !== offer.id)
-    Taro.showToast({ title: t('mini.secondhandV2.offerRejectedToast'), icon: 'none' })
+    feigeToast(t('mini.secondhandV2.offerRejectedToast'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
   }
 }
 /** 地址簿选择器（V70）：自取地点支持从常用地址带入，选中即触达 lastUsedAt（组件内处理）。 */
@@ -1633,7 +1628,7 @@ const listingReportReasonLabel = computed(() => (listingReportReason.value ? rea
 function openListingReport(): void {
   if (!viewingListing.value) return
   if (isReportInCooldown()) {
-    Taro.showToast({ title: t('mini.feed.reportCooldownHint'), icon: 'none' })
+    feigeToast(t('mini.feed.reportCooldownHint'))
     return
   }
   listingReportReason.value = null
@@ -1664,10 +1659,10 @@ async function submitListingReport(): Promise<void> {
     const detail = listingReportDetail.value.trim()
     const receipt = await reportListing(listingId, { reason, ...(detail ? { detail } : {}) })
     markReportSubmitted()
-    Taro.showToast({ title: receipt.status === 'RECEIVED' ? t('mini.contentDetail.reportAccepted') : t('mini.contentDetail.reportSubmitted'), icon: 'none' })
+    feigeToast(receipt.status === 'RECEIVED' ? t('mini.contentDetail.reportAccepted') : t('mini.contentDetail.reportSubmitted'))
     closeListingReport()
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.contentDetail.reportFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.contentDetail.reportFailed')))
   } finally {
     listingReportSubmitting.value = false
   }
@@ -1757,7 +1752,7 @@ function drawListingPosterWeapp(listing: SecondhandListing): void {
     .exec(async (res) => {
       const canvas = (res?.[0] as { node?: WeappPosterCanvasNode } | undefined)?.node
       if (!canvas) {
-        Taro.showToast({ title: t('mini.tpl.poster-not-generated-open-again'), icon: 'none' })
+        feigeToast(t('mini.tpl.poster-not-generated-open-again'))
         return
       }
       const W = POSTER_W
@@ -1796,7 +1791,7 @@ function drawListingPosterWeapp(listing: SecondhandListing): void {
       try {
         paintListingPoster(ctx, listing, cover, drawQr)
       } catch {
-        Taro.showToast({ title: t('mini.tpl.poster-generate-failed-retry'), icon: 'none' })
+        feigeToast(t('mini.tpl.poster-generate-failed-retry'))
       }
     })
 }
@@ -1836,7 +1831,7 @@ async function drawListingPosterH5(listing: SecondhandListing): Promise<void> {
       listingPosterDataUrl.value = render(null)
     }
   } catch {
-    Taro.showToast({ title: t('mini.tpl.poster-generate-failed-retry'), icon: 'none' })
+    feigeToast(t('mini.tpl.poster-generate-failed-retry'))
   }
 }
 
@@ -1860,7 +1855,7 @@ function saveListingPoster(): void {
       .exec((res) => {
         const canvas = (res?.[0] as { node?: unknown } | undefined)?.node
         if (!canvas) {
-          Taro.showToast({ title: t('mini.tpl.poster-not-generated-open-again'), icon: 'none' })
+          feigeToast(t('mini.tpl.poster-not-generated-open-again'))
           return
         }
         void saveWeappCanvasPoster(canvas, {
@@ -1944,7 +1939,7 @@ async function favoriteListing(): Promise<void> {
     const folders = await listFavoriteFolders({ limit: 50 })
     const folder = folders.items[0] ?? await createFavoriteFolder({ name: t('mini.tpl.default-favorite') })
     await addFavoriteItem(folder.id, { targetType: 'LISTING', targetId: listing.id })
-    Taro.showToast({ title: t('mini.secondhandOrder.favoriteAdded'), icon: 'success' })
+    feigeToast(t('mini.secondhandOrder.favoriteAdded'), { icon: 'success' })
   } catch (cause) {
     dedupeToast(cause instanceof V2ApiError && cause.code === 'CONFLICT'
       ? t('mini.secondhandOrder.favoriteExists')
@@ -2232,11 +2227,11 @@ function applyPriceFilter(): void {
   const min = priceFilterMinorOf(filterMinPrice.value)
   const max = priceFilterMinorOf(filterMaxPrice.value)
   if (Number.isNaN(min) || Number.isNaN(max)) {
-    Taro.showToast({ title: t('mini.secondhandOrder.badPrice'), icon: 'none' })
+    feigeToast(t('mini.secondhandOrder.badPrice'))
     return
   }
   if (min !== null && max !== null && min > max) {
-    Taro.showToast({ title: t('mini.secondhandOrder.minGreaterThanMax'), icon: 'none' })
+    feigeToast(t('mini.secondhandOrder.minGreaterThanMax'))
     return
   }
   void searchListings()
@@ -2245,7 +2240,7 @@ function applyPriceFilter(): void {
 // 动作表单状态（同一时刻只操作一张卡片）
 const pendingOrderId = ref('')
 /** 每张订单卡独立的发货/仲裁/退款表单：页面级单例会让两张卡互相串写输入。 */
-interface ShipFormState { mode: 'CAMPUS_PICKUP' | 'EXPRESS' | 'IN_PERSON'; trackingNo: string; note: string }
+interface ShipFormState { mode: 'CAMPUS_PICKUP' | 'EXPRESS' | 'IN_PERSON' | 'ERRAND'; trackingNo: string; note: string }
 interface ArbFormState { claimType: 'REFUND_FOR_ME' | 'REFUND_FOR_SELLER' | 'SPLIT' | 'COMPENSATION'; description: string }
 interface RefundFormState { reason: 'NOT_AS_DESCRIBED' | 'DAMAGED' | 'NOT_RECEIVED' | 'CHANGE_MIND' | 'SELLER_CANCEL' | 'OTHER'; detail: string }
 interface RejectFormState { reason: string }
@@ -2483,6 +2478,10 @@ const listingParam = computed(() => {
   return params.listingId ?? params.id ?? ''
 })
 
+/** 到账期（V179）：口径与低代码订单卡同一份共享函数，避免两端说法分家。 */
+const payoutHoldText = computed(() =>
+  payoutHoldTextOf(activeOrder.value?.payoutHoldUntil, t, formatDateTime))
+
 const visibleOrders = computed<SecondhandOrder[]>(() => {
   if (view.value === 'listing') return activeOrder.value ? [activeOrder.value] : []
   if (activeTab.value === 'BUYER') return buyerOrders.value
@@ -2557,6 +2556,19 @@ function orderStateHintOf(state: string): string {
 }
 
 /**
+ * 跑腿状态分组（V155）：服务端只下发 `ErrandOrderState` 原词，分组在这里按**同一份终态判据**派生
+ * （三种完成态 = 已完成；CANCELLED = 已取消；其余含待支付/待接单/履约中/待确认/争议 = 进行中）。
+ * 不在这里另写一套 11 值词表——分组只有三档，词表在跑腿订单页自己维护。
+ */
+const ERRAND_COMPLETED_STATES = ['COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN']
+
+function errandPhaseTextOf(state: string): string {
+  if (ERRAND_COMPLETED_STATES.includes(state)) return t('mini.tpl.errand-phase-done')
+  if (state === 'CANCELLED') return t('mini.tpl.errand-phase-cancelled')
+  return t('mini.tpl.errand-phase-active')
+}
+
+/**
  * 口语化状态行（对标闲鱼："交易成功/交易关闭，有退款/等待见面交易"）：
  * 派生状态 + 退款事实（refundAmountMinor，服务端已落账的退款额）+ 交付方式（发货后可知）共同决定，
  * 不发明状态。用退款**金额**而不是工单号：契约不声明工单号（领域只把工单号当结算命令的幂等键），
@@ -2575,7 +2587,7 @@ function orderStateTextOf(order: SecondhandOrder): string {
   if (order.state === 'PAID') return t('mini.tpl.paid-awaiting-shipment')
   if (order.state === 'AWAITING_PAYMENT') return t('mini.tpl.awaiting-payment')
   if (order.state === 'REFUND_REQUESTED') return t('mini.tpl.refund-in-progress')
-  return STATE_LABELS[order.state] ?? order.state
+  return orderStateLabel(order.state)
 }
 
 /** 详情头退款金额行（对标闲鱼"¥x 退款已从担保账户退回"）：仅在确有退款事实时出现。 */
@@ -2624,6 +2636,20 @@ function refundDeadlineHintOf(order: SecondhandOrder): string {
   if (Number.isNaN(ms) || ms <= 0) return ''
   const minutes = Math.max(1, Math.ceil(ms / 60_000))
   return t('mini.secondhandOrder.refundDeadlineHint', { minutes })
+}
+
+/**
+ * 同一枚截止时刻，按"被约束的当事人"改人称：这个窗口约束的是卖家（不处理就自动退款），
+ * 但详情状态头用的是第三人称播报（买家也要看懂"为什么卖家还没处理"）。
+ * 卖家操作区不能只给第三人称——那里是卖家真正要动手的地方，得说"请你在 X 分钟内处理"。
+ */
+function sellerRefundDeadlineHintOf(order: SecondhandOrder): string {
+  if (order.state !== 'REFUND_REQUESTED' || !order.refundDecisionDeadlineAt) return ''
+  void minuteTick.value
+  const ms = Date.parse(order.refundDecisionDeadlineAt) - Date.now()
+  if (Number.isNaN(ms) || ms <= 0) return ''
+  const minutes = Math.max(1, Math.ceil(ms / 60_000))
+  return t('mini.secondhandOrder.sellerRefundDeadlineHint', { minutes })
 }
 
 /** 卖家拒绝退款留痕：理由随单回显，作为买家改权重提或发起仲裁的事实起点。 */
@@ -2721,7 +2747,7 @@ async function openOrderListing(order: SecondhandOrder): Promise<void> {
     void ensureListingMedia(listing)
     loadListingInteractions(listing)
   } catch {
-    Taro.showToast({ title: t('mini.secondhandOrder.unavailable'), icon: 'none' })
+    feigeToast(t('mini.secondhandOrder.unavailable'))
   }
 }
 
@@ -2730,10 +2756,7 @@ async function copyOrderNo(order: SecondhandOrder): Promise<void> {
   // P3-3：原来是 `void setClipboardData?.(...)` + 无条件提示"已复制"——成了也报、没成也报，
   // 用户去粘贴拿到的是上一次的剪贴板内容。改为按真实结局提示。
   const outcome = await copyText(order.orderNo)
-  Taro.showToast({
-    title: outcome.copied ? t('mini.tpl.order-number-copied') : copyFailureHint(outcome.reason),
-    icon: 'none',
-  })
+  feigeToast(outcome.copied ? t('mini.tpl.order-number-copied') : copyFailureHint(outcome.reason))
 }
 
 function goPublish(): void {
@@ -2821,7 +2844,7 @@ async function contactListingSeller(): Promise<void> {
   // 匿名商品的 seller.authorId 是服务端别名，不是可通信的账号：拿它建会话只会打给一个不存在的用户。
   // 准入只认 (peerUserId, listingId) 成对，后端没有"按商品找卖家"的入口 → 如实引导到公开留言区。
   if (listing.anonymous && !isViewingOwnListing(listing)) {
-    Taro.showToast({ title: t('mini.secondhandOrder.anonymousHint'), icon: 'none' })
+    feigeToast(t('mini.secondhandOrder.anonymousHint'))
     return
   }
   try {
@@ -2874,7 +2897,7 @@ async function toggleFollowSeller(): Promise<void> {
       ? await unfollowSeller(sellerId)
       : await followSeller(sellerId)
     sellerFollowed.value = next.followed
-    Taro.showToast({ title: next.followed ? t('mini.secondhandV2.followSuccess') : t('mini.secondhandV2.unfollowSuccess'), icon: 'none' })
+    feigeToast(next.followed ? t('mini.secondhandV2.followSuccess') : t('mini.secondhandV2.unfollowSuccess'))
   } catch (cause) {
     dedupeToast(errorTextOf(cause, t('mini.common.followFailed')))
   } finally {
@@ -2889,13 +2912,13 @@ async function handleInquire(): Promise<void> {
   const sellerId = listing.seller?.authorId
   if (!sellerId) return
   if (listing.anonymous && !isViewingOwnListing(listing)) {
-    Taro.showToast({ title: t('mini.secondhandOrder.anonymousHint'), icon: 'none' })
+    feigeToast(t('mini.secondhandOrder.anonymousHint'))
     return
   }
   wantPending.value = true
   try {
     const result = await inquireSellerListing(listing.id)
-    Taro.showToast({ title: t('mini.secondhandV2.wantConnected'), icon: 'success' })
+    feigeToast(t('mini.secondhandV2.wantConnected'), { icon: 'success' })
     // 会话已生成/复用并由服务端绑定商品卡：toast 后直接跳进聊天页（用户点"我想要"即意图联系卖家）
     const title = encodeURIComponent(listing.title ?? '')
     await Taro.navigateTo({
@@ -3151,7 +3174,7 @@ async function handleDeleteListing(listing: SecondhandListing): Promise<void> {
   try {
     await deleteSecondhandListing(listing.id)
     mineListings.value = mineListings.value.filter((item) => item.id !== listing.id)
-    Taro.showToast({ title: t('mini.secondhandV2.listingDeleted'), icon: 'none' })
+    feigeToast(t('mini.secondhandV2.listingDeleted'))
   } catch (cause) {
     setListingFeedback(listing.id, false, errorTextOf(cause, t('mini.common.deleteFailed')))
   } finally {
@@ -3368,7 +3391,7 @@ async function handleCreateOrder(): Promise<void> {
   // 只有 ON_SALE 可下单（服务端对非在售一律 409）：深链进来看到"立即下单"是点一个必败的按钮
   if (listing.state !== 'ON_SALE') {
     setCardFeedback('create', false,
-      t('mini.secondhandOrder.orderBlockedByState', { state: LISTING_STATE_LABELS[listing.state] ?? listing.state }))
+      t('mini.secondhandOrder.orderBlockedByState', { state: listingStateLabel(listing.state) }))
     return
   }
   pendingOrderId.value = 'create'
@@ -3381,7 +3404,7 @@ async function handleCreateOrder(): Promise<void> {
     viewingListing.value = fresh
     if (fresh.state !== 'ON_SALE') {
       setCardFeedback('create', false,
-        t('mini.secondhandOrder.orderBlockedByState', { state: LISTING_STATE_LABELS[fresh.state] ?? fresh.state }))
+        t('mini.secondhandOrder.orderBlockedByState', { state: listingStateLabel(fresh.state) }))
       return
     }
     const accepted = acceptedOffer.value
@@ -3556,8 +3579,27 @@ async function handleRefund(order: SecondhandOrder): Promise<void> {
   }
 }
 
-async function handleShip(order: SecondhandOrder): Promise<void> {
+/**
+ * 叫跑腿送（V154）：把商品标题与来源单号带给发单页，用户在那边选物品类型/时限/悬赏再下单。
+ *
+ * <p>只带「类型 + 来源单号」：归属必须是这笔交易的买卖双方、时机必须是已付款待发货、对手方
+ * （另一方）不得承接这一单——三条全部由服务端按二手订单事实裁决，前端不参与也不可编辑。
+ * 跑腿费与商品款是两笔钱：跑腿送达不会驱动二手确认收货/放款。
+ */
+function handleErrandDelivery(order: SecondhandOrder): void {
   if (pendingOrderId.value !== '') return
+  const title = String(order.listingTitle ?? '').trim().slice(0, 120)
+  const query = [
+    `sourceOrderId=${encodeURIComponent(order.id)}`,
+    // V172：发单页要按"这件商品记死的重量"去后台档位表取价，所以把商品标识一起带过去
+    ...(order.listingId ? [`listingId=${encodeURIComponent(order.listingId)}`] : []),
+    ...(title ? [`itemDescription=${encodeURIComponent(title)}`] : []),
+    'itemType=OTHER',
+  ].join('&')
+  void Taro.navigateTo({ url: `/v2/pages-trade/errand-publish/index?${query}` })
+}
+
+async function handleShip(order: SecondhandOrder): Promise<void> {  if (pendingOrderId.value !== '') return
   const form = shipFormOf(order.id)
   // 契约只约束 EXPRESS 需要运单号（trackingNo 可选字段，业务上快递必填）
   if (form.mode === 'EXPRESS' && !form.trackingNo.trim()) {
@@ -3738,6 +3780,7 @@ defineExpose({
   listingsError,
   buyerOrders,
   sellerOrders,
+  payoutHoldText,
   ordersMore,
   ordersError,
   mineListings,
@@ -3746,7 +3789,7 @@ defineExpose({
   pendingListingId,
   listingFeedback,
   listingFeedbackId,
-  LISTING_STATE_LABELS,
+  listingStateLabel,
   loadMine,
   loadMoreMine,
   handleDelist,
@@ -3780,7 +3823,7 @@ defineExpose({
   uploadEvidence,
   submitEvidence,
   pendingOrderId,
-  STATE_LABELS,
+  orderStateLabel,
   CONDITION_LABELS,
   PAY_STATUS_LABELS,
   PAY_CHANNEL_LABELS,
@@ -3812,6 +3855,7 @@ defineExpose({
   orderStateToneOf,
   orderStateHintOf,
   orderStateTextOf,
+  errandPhaseTextOf,
   refundAmountTextOf,
   priceYuanMinorOf,
   ORDER_STATE_TABS,
@@ -3883,6 +3927,7 @@ defineExpose({
   handleWithdrawRefund,
   rejectFormOf,
   refundDeadlineHintOf,
+  sellerRefundDeadlineHintOf,
   refundRejectHintOf,
   isMyOrderBuyer,
   TRADE_PATHS,
@@ -3938,17 +3983,8 @@ Taro.useReachBottom(() => {
      配置内容注入后由低代码 OperationSlot 组件自带样式接管，色值一律走 --feige-* 变量 ── */
   &__shell-slot { min-height: 0; }
 
-  /* ── Threads 顶栏三段式：返回 | 居中标题 | 占位 ── */
-  &__topbar {
-    position: sticky; top: 0; z-index: 20;
-    display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
-    padding: calc(env(safe-area-inset-top, 0px) + 16rpx) 0 12rpx;
-    background: var(--feige-bg);
-  }
-  &__back { display: flex; padding: 8rpx; }
-  &__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-  &__topbar-title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__topbar-spacer { flex-shrink: 0; width: 56rpx; height: 1rpx; }
+/* 页头统一走 FeigeTopbar（sticky + 安全区、返回键 88rpx 热区），
+   原先的自绘三段式顶栏已移除，避免与全局返回栏叠出双标题/双箭头。 */
 
   &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
@@ -3976,7 +4012,7 @@ Taro.useReachBottom(() => {
     border-radius: var(--feige-radius-full);
   }
   &__search-glyph { width: 30rpx; height: 30rpx; }
-  &__search-input { flex: 1; height: 76rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__search-input { flex: 1; height: 76rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__search-btn {
     width: 140rpx; height: 76rpx; line-height: 76rpx; padding: 0;
     background: var(--feige-text); color: var(--feige-bg);
@@ -3986,7 +4022,7 @@ Taro.useReachBottom(() => {
   }
   &__search-clear {
     flex-shrink: 0; width: 44rpx; height: 44rpx; line-height: 40rpx; text-align: center;
-    border-radius: var(--feige-radius-full); background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full); background: var(--feige-field-bg);
     color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1));
   }
   /* 快捷搜索：横向滚动品类词 */
@@ -4016,7 +4052,7 @@ Taro.useReachBottom(() => {
   }
   &__skeleton-body { padding: 18rpx 20rpx 22rpx; display: flex; flex-direction: column; gap: 14rpx; }
   &__skeleton-line {
-    height: 24rpx; border-radius: 8rpx;
+    height: 24rpx; border-radius: var(--feige-radius-xs);
     background: linear-gradient(100deg, var(--feige-surface-muted) 40%, var(--feige-border) 50%, var(--feige-surface-muted) 60%);
     background-size: 200% 100%;
     animation: feige-skeleton-shimmer 1.4s ease infinite;
@@ -4031,20 +4067,19 @@ Taro.useReachBottom(() => {
     &:active { transform: scale(0.98); }
   }
   &__goods-cover { width: 100%; height: 320rpx; background: var(--feige-surface-muted); display: block; }
-  &__goods-cover--ph { display: flex; align-items: center; justify-content: center; }
   &__goods-ph-icon { width: 56rpx; height: 56rpx; opacity: 0.6; }
   &__goods-media { position: relative; }
   &__goods-count {
     position: absolute; right: 12rpx; bottom: 12rpx;
     padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
-    background: rgba(16, 16, 16, 0.55); color: #ffffff;
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    background: rgba(16, 16, 16, 0.55); color: var(--feige-on-cta);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   &__goods-want {
     padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-danger-bg); color: var(--feige-danger);
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    background: var(--feige-danger-bg); color: var(--feige-danger-text);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   /* 筛选行：价格区间 */
@@ -4068,23 +4103,23 @@ Taro.useReachBottom(() => {
     display: inline-flex; align-items: center; gap: 8rpx;
     padding: 12rpx 30rpx; border-radius: var(--feige-radius-full);
     border: 1rpx solid var(--feige-border);
-    color: var(--feige-text-secondary); font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    color: var(--feige-text-secondary); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &:active { transform: scale(0.96); }
     &--active {
-      background: var(--feige-danger-bg); border-color: transparent; color: var(--feige-danger);
+      background: var(--feige-danger-bg); border-color: transparent; color: var(--feige-danger-text);
     }
   }
   &__action-heart { font-size: calc(26rpx * var(--feige-font-scale, 1)); }
   /* 留言区 */
   &__comment { display: flex; align-items: flex-start; gap: 14rpx; }
-  &__comment .feige-avatar--sm { width: 52rpx; height: 52rpx; font-size: calc(20rpx * var(--feige-font-scale, 1)); flex-shrink: 0; }
+  &__comment .feige-avatar--sm { width: 52rpx; height: 52rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); flex-shrink: 0; }
   &__comment-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
   &__comment-head { display: flex; align-items: baseline; gap: 12rpx; }
-  &__comment-author { font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
-  &__comment-time { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__comment-body { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.6; word-break: break-word; }
+  &__comment-author { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__comment-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__comment-body { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.6; word-break: break-word; }
   &__comment-del {
-    flex-shrink: 0; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    flex-shrink: 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     padding: 4rpx 8rpx;
   }
   &__comment-input-row { display: flex; gap: 14rpx; align-items: center; margin-top: 4rpx; }
@@ -4096,22 +4131,22 @@ Taro.useReachBottom(() => {
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
   &__goods-tags { display: flex; flex-wrap: wrap; gap: 8rpx; }
-  &__goods-price { font-size: calc(34rpx * var(--feige-font-scale, 1)); line-height: 1.1; }
+  &__goods-price { font-size: calc(36rpx * var(--feige-font-scale, 1)); line-height: 1.1; }
   &__goods-price-row { display: flex; align-items: baseline; gap: 10rpx; flex-wrap: wrap; }
   &__goods-price-origin { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); text-decoration: line-through; }
   &__goods-discount {
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-danger);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-danger-text);
     padding: 2rpx 10rpx; border-radius: var(--feige-radius-sm); background: var(--feige-danger-bg);
   }
   &__price-origin { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); text-decoration: line-through; }
   &__price-discount {
-    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger-text);
     padding: 2rpx 12rpx; border-radius: var(--feige-radius-sm); background: var(--feige-danger-bg);
   }
   &__seller-actions { display: flex; align-items: center; gap: 12rpx; flex-shrink: 0; }
   &__seller-follow {
     margin: 0; padding: 0 22rpx; height: 56rpx; line-height: 56rpx;
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     border-radius: var(--feige-radius-full); border: 1rpx solid var(--feige-primary-soft);
     background: var(--feige-surface); color: var(--feige-primary);
     &--on { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); border-color: transparent; }
@@ -4119,7 +4154,7 @@ Taro.useReachBottom(() => {
   }
   &__action-want {
     margin: 0; padding: 0 36rpx; height: 64rpx; line-height: 64rpx;
-    background: var(--feige-cta); color: #ffffff; border: 0;
+    background: var(--feige-cta); color: var(--feige-on-cta); border: 0;
     border-radius: var(--feige-radius-full); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &:disabled { opacity: 0.7; }
@@ -4146,20 +4181,20 @@ Taro.useReachBottom(() => {
   &__report-detail-count {
     display: block;
     text-align: right;
-    font-size: calc(21rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
   }
   &__report-submit {
     margin: 8rpx 0 0; width: 100%; height: 84rpx;
-    background: var(--feige-cta); color: #ffffff; border: 0;
+    background: var(--feige-cta); color: var(--feige-on-cta); border: 0;
     border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
   }
-  &__ghost--danger { color: var(--feige-danger); border-color: var(--feige-danger); }
+  &__ghost--danger { color: var(--feige-danger-text); border-color: var(--feige-danger-text); }
   &__goods-seller { display: flex; align-items: center; gap: 10rpx; min-width: 0; }
-  &__goods-seller .feige-avatar--sm { width: 36rpx; height: 36rpx; font-size: calc(16rpx * var(--feige-font-scale, 1)); }
+  &__goods-seller .feige-avatar--sm { width: 44rpx; height: 44rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   &__goods-seller-name {
-    font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   /* 闲鱼式中央发布按钮 */
@@ -4175,18 +4210,18 @@ Taro.useReachBottom(() => {
     height: 88rpx;
     padding: 0 48rpx;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-on-cta);
     border-radius: var(--feige-radius-full);
-    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 700;
-    text { color: #ffffff; }
+    text { color: var(--feige-on-cta); }
     transition: transform 120ms ease;
     &:active { transform: translateX(-50%) scale(0.97); }
   }
   &__fab-icon { width: 30rpx; height: 30rpx; }
   &__input {
     flex: 1; height: 84rpx; padding: 0 28rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border: 0; border-radius: var(--feige-radius-md);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
@@ -4194,7 +4229,7 @@ Taro.useReachBottom(() => {
   &__input--addr { flex: 1; min-width: 0; }
   &__pickup-hint {
     font-size: calc(24rpx * var(--feige-font-scale, 1));
-    color: var(--feige-text-tertiary);
+    color: var(--feige-text-placeholder);
     line-height: 1.5;
   }
   &__addr-hint-row {
@@ -4209,7 +4244,7 @@ Taro.useReachBottom(() => {
     background: var(--feige-primary-soft);
     color: var(--feige-primary);
     border-radius: var(--feige-radius-full);
-    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     &:active { opacity: 0.7; }
   }
@@ -4247,8 +4282,8 @@ Taro.useReachBottom(() => {
   &__gallery-counter {
     position: absolute; right: 20rpx; bottom: 20rpx;
     padding: 6rpx 20rpx; border-radius: var(--feige-radius-full);
-    background: rgba(16, 16, 16, 0.55); color: #ffffff;
-    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    background: rgba(16, 16, 16, 0.55); color: var(--feige-on-cta);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   &__gallery--ph {
@@ -4260,13 +4295,13 @@ Taro.useReachBottom(() => {
   &__price-row { display: flex; align-items: baseline; gap: 16rpx; flex-wrap: wrap; }
   &__trust-badge {
     padding: 4rpx 18rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-success-bg); color: var(--feige-success);
-    font-size: calc(21rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    background: var(--feige-success-bg); color: var(--feige-success-text);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     align-self: center;
   }
   &__views {
     margin-left: auto;
-    font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     font-variant-numeric: tabular-nums; align-self: center;
   }
   /* 方向 A：在售商品「生成海报」入口（ghost 胶囊，与筛选项 chip 同语系） */
@@ -4274,7 +4309,7 @@ Taro.useReachBottom(() => {
     margin-left: auto;
     padding: 8rpx 22rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted); color: var(--feige-primary);
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   }
   /* 方向 A：海报弹层——weapp canvas 即预览（600×840 逻辑 → 宽度 600rpx 展示） */
   &__poster-wrap { display: flex; flex-direction: column; gap: 16rpx; }
@@ -4289,19 +4324,19 @@ Taro.useReachBottom(() => {
     padding: 20rpx; border-radius: var(--feige-radius-md);
     background: var(--feige-surface-muted);
   }
-  &__seller .feige-avatar--sm { width: 64rpx; height: 64rpx; font-size: calc(26rpx * var(--feige-font-scale, 1)); }
+  &__seller .feige-avatar--sm { width: 64rpx; height: 64rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   &__seller-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
   &__seller-name-row { display: flex; align-items: center; gap: 12rpx; min-width: 0; }
   &__seller-name {
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   &__seller-badge {
     flex-shrink: 0; padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-primary-soft); color: var(--feige-primary);
-    font-size: calc(19rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   }
-  &__seller-meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__seller-meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__seller-meta--rate { color: var(--feige-primary); font-weight: 600; }
   /* 同卖家在售横滑 + 猜你喜欢双列：小卡封面 + 红价，与发现瀑布流同口径 */
   &__reco-scroll { width: 100%; white-space: nowrap; }
@@ -4312,9 +4347,8 @@ Taro.useReachBottom(() => {
     background: var(--feige-surface-muted); border-radius: var(--feige-radius-md); overflow: hidden;
   }
   &__reco-cover { width: 100%; height: 150rpx; background: var(--feige-surface-muted); display: block; }
-  &__reco-cover--ph { display: flex; align-items: center; justify-content: center; }
   &__reco-title {
-    padding: 0 12rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+    padding: 0 12rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
     line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden;
   }
   &__reco-price { padding: 0 12rpx 10rpx; }
@@ -4337,25 +4371,24 @@ Taro.useReachBottom(() => {
     white-space: pre-wrap; word-break: break-word;
   }
   /* 确认订单卡 */
-  &__section-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__section-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__checkout-summary { display: flex; align-items: center; gap: 18rpx; }
   &__checkout-thumb {
     width: 128rpx; height: 128rpx; border-radius: var(--feige-radius-md);
     background: var(--feige-surface-muted); flex-shrink: 0;
-    &--ph { display: flex; align-items: center; justify-content: center; }
   }
   &__checkout-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
   &__checkout-name {
     font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.45;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
-  &__checkout-condition { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__checkout-condition { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__checkout-price { font-size: calc(32rpx * var(--feige-font-scale, 1)); flex-shrink: 0; }
   &__escrow { display: flex; align-items: flex-start; gap: 12rpx; }
   &__escrow-badge {
     flex-shrink: 0; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-success-bg); color: var(--feige-success);
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    background: var(--feige-success-bg); color: var(--feige-success-text);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   }
   /* 订单卡（对标闲鱼列表卡）：对方行 + 商品行 + 时间/担保行 */
   /* 订单详情粘性动作栏（对标闲鱼详情底栏）：联系对方在左，主动作在右 */
@@ -4370,7 +4403,7 @@ Taro.useReachBottom(() => {
     gap: 16rpx;
     padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
     background: var(--feige-surface);
-    border-top: 1rpx solid var(--feige-border);
+    border-top: var(--feige-divider-width) solid var(--feige-divider-color);
     box-shadow: 0 -4rpx 16rpx rgba(0, 0, 0, 0.04);
   }
   &__bar-contact {
@@ -4393,67 +4426,66 @@ Taro.useReachBottom(() => {
   }
   &__bar-primary {
     margin: 0; flex-shrink: 0; height: 76rpx; line-height: 76rpx; padding: 0 52rpx;
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
     &[disabled] { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
   }
-  &__order-card { gap: 18rpx; border-top: 1rpx solid var(--feige-hairline); padding-top: 24rpx; }
+  &__order-card { gap: 18rpx; border-top: var(--feige-divider-width) solid var(--feige-divider-color); padding-top: 24rpx; }
   /* 我的在售列表项：发丝线分隔 */
-  &__mine-item { border-top: 1rpx solid var(--feige-hairline); border-radius: 0; overflow: visible; }
+  &__mine-item { border-top: var(--feige-divider-width) solid var(--feige-divider-color); border-radius: 0; overflow: visible; }
   &__order-head { display: flex; align-items: center; gap: 12rpx; min-width: 0; }
-  &__order-head .feige-avatar--sm { width: 44rpx; height: 44rpx; font-size: calc(18rpx * var(--feige-font-scale, 1)); }
+  &__order-head .feige-avatar--sm { width: 44rpx; height: 44rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   &__order-peer {
     flex: 1; min-width: 0;
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   &__order-state {
     flex-shrink: 0; padding: 4rpx 18rpx; border-radius: var(--feige-radius-full);
-    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &--warn { color: var(--feige-warning); background: var(--feige-warning-bg); }
     &--info { color: var(--feige-info); background: var(--feige-info-bg); }
-    &--success { color: var(--feige-success); background: var(--feige-success-bg); }
-    &--danger { color: var(--feige-danger); background: var(--feige-danger-bg); }
+    &--success { color: var(--feige-success-text); background: var(--feige-success-bg); }
+    &--danger { color: var(--feige-danger-text); background: var(--feige-danger-bg); }
     &--neutral { color: var(--feige-text-secondary); background: var(--feige-surface-muted); }
   }
   &__order-goods { display: flex; gap: 16rpx; }
   &__order-thumb {
     width: 152rpx; height: 152rpx; border-radius: var(--feige-radius-md);
     background: var(--feige-surface-muted); flex-shrink: 0;
-    &--ph { display: flex; align-items: center; justify-content: center; }
   }
   &__order-goods-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
   &__order-title {
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.45;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
-  &__order-tracking { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__order-price { margin-top: auto; font-size: calc(30rpx * var(--feige-font-scale, 1)); }
+  &__order-tracking { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__order-price { margin-top: auto; font-size: calc(32rpx * var(--feige-font-scale, 1)); }
   &__order-foot { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
-  &__order-time { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-  &__order-escrow { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-success); font-weight: 600; }
+  &__order-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__order-escrow { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); font-weight: 600; }
   &__order-quick { display: flex; justify-content: flex-end; }
   &__order-quick-buy {
     padding: 8rpx 28rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-primary-soft); color: var(--feige-primary);
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &:active { transform: scale(0.96); }
   }
   /* 订单详情：状态头 + 商品卡 + 价格明细 + 订单信息 */
   &__order-detail { gap: 20rpx; }
   &__detail-state {
     display: flex; flex-direction: column; gap: 6rpx;
-    padding-bottom: 18rpx; border-bottom: 1rpx solid var(--feige-border);
+    padding-bottom: 18rpx; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
   }
   &__detail-state-text { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); }
-  &__detail-state-hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__detail-state-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
   &__detail-state-hint--warn { color: var(--feige-warning); }
   &__detail-state-money {
-    font-size: calc(25rpx * var(--feige-font-scale, 1));
-    color: var(--feige-danger);
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    color: var(--feige-danger-text);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
@@ -4465,8 +4497,8 @@ Taro.useReachBottom(() => {
     border-radius: var(--feige-radius-md);
     background: var(--feige-surface-muted);
   }
-  &__detail-guarantee-title { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__detail-guarantee-body { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  &__detail-guarantee-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__detail-guarantee-body { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
   &__detail-timeline {
     display: flex;
     flex-direction: column;
@@ -4487,20 +4519,20 @@ Taro.useReachBottom(() => {
     background: var(--feige-primary);
   }
   &__timeline-main { display: flex; flex-direction: column; gap: 2rpx; }
-  &__timeline-state { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-  &__timeline-meta { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__timeline-state { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__timeline-meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__detail-amount { display: flex; align-items: baseline; justify-content: space-between; gap: 12rpx; }
   &__fee-breakdown { display: flex; flex-direction: column; gap: 8rpx; padding: 16rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted); }
   &__fee-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12rpx; }
   &__detail-meta {
     display: flex; flex-direction: column; gap: 8rpx;
-    padding-top: 16rpx; border-top: 1rpx solid var(--feige-border);
+    padding-top: 16rpx; border-top: var(--feige-divider-width) solid var(--feige-divider-color);
   }
   &__detail-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
   &__detail-copy {
     flex-shrink: 0; padding: 4rpx 18rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-primary-soft); color: var(--feige-primary);
-    font-size: calc(21rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   }
   /* 粘性提交栏（移动端边界）：合计 + 主 CTA，safe-area 内 */
   &__checkout-bar {
@@ -4508,13 +4540,13 @@ Taro.useReachBottom(() => {
     display: flex; align-items: center; gap: 20rpx;
     padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
     background: var(--feige-surface);
-    border-top: 1rpx solid var(--feige-border);
+    border-top: var(--feige-divider-width) solid var(--feige-divider-color);
     box-shadow: 0 -4rpx 16rpx rgba(0, 0, 0, 0.04);
   }
   &__checkout-bar-total { flex: 1; display: flex; align-items: baseline; gap: 12rpx; min-width: 0; }
-  &__checkout-bar-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__checkout-bar-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__checkout-bar-price { font-size: calc(36rpx * var(--feige-font-scale, 1)); }
-  &__checkout-bar-offer { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+  &__checkout-bar-offer { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
   &__offer-status {
     margin-top: 12rpx;
     padding: 12rpx 16rpx;
@@ -4524,9 +4556,9 @@ Taro.useReachBottom(() => {
     align-items: center;
     gap: 12rpx;
   }
-  &__offer-status-text { flex: 1; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__offer-status-text { flex: 1; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__offer-status-text--accepted { color: var(--feige-primary); font-weight: 600; }
-  &__offer-cancel { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); background: transparent; padding: 0; }
+  &__offer-cancel { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); background: transparent; padding: 0; }
   &__received-offers { margin-top: 16rpx; display: flex; flex-direction: column; gap: 12rpx; }
   &__received-offer {
     display: flex;
@@ -4541,17 +4573,17 @@ Taro.useReachBottom(() => {
   &__received-amount { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__received-actions { display: flex; gap: 8rpx; flex-shrink: 0; }
   &__received-accept, &__received-reject {
-    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     padding: 0 16rpx;
     line-height: 48rpx;
     border-radius: var(--feige-radius-full);
   }
-  &__received-accept { color: #fff; background: var(--feige-primary); }
+  &__received-accept { color: var(--feige-on-cta); background: var(--feige-primary); }
   &__received-reject { color: var(--feige-text-secondary); background: var(--feige-bg); }
   &__offer-form { display: flex; flex-direction: column; gap: 14rpx; padding: 8rpx 0 16rpx; }
   &__checkout-submit {
     margin: 0; flex-shrink: 0; height: 76rpx; line-height: 76rpx; padding: 0 56rpx;
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
@@ -4569,21 +4601,21 @@ Taro.useReachBottom(() => {
     &[disabled] { opacity: 0.5; }
   }
   &__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
-  &__price { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger); font-variant-numeric: tabular-nums; }
+  &__price { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger-text); font-variant-numeric: tabular-nums; }
   &__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
-  &__state { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
+  &__state { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__meta { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
   &__row { display: flex; flex-wrap: wrap; gap: 14rpx;
     &--split { justify-content: space-between; align-items: center; }
   }
   &__state-chip {
-    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); background: var(--feige-surface-muted);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); background: var(--feige-surface-muted);
     border-radius: var(--feige-radius-full); padding: 6rpx 22rpx;
-    &--on { color: var(--feige-success); background: var(--feige-success-bg); }
+    &--on { color: var(--feige-success-text); background: var(--feige-success-bg); }
   }
   &__option {
     padding: 12rpx 30rpx; border-radius: var(--feige-radius-full);
-    border: 1rpx solid var(--feige-border); font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border); font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); background: var(--feige-surface);
     transition: color 120ms ease, background-color 120ms ease;
     &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
   }
@@ -4591,8 +4623,8 @@ Taro.useReachBottom(() => {
   &__primary {
     align-self: flex-end;
     min-width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0 44rpx;
-    background: var(--feige-cta); color: #ffffff;
-    border: 0; border-radius: var(--feige-radius-full); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    background: var(--feige-cta); color: var(--feige-on-cta);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     transition: transform 120ms ease;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
@@ -4601,8 +4633,8 @@ Taro.useReachBottom(() => {
   &__ghost {
     align-self: flex-end;
     min-width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0 44rpx;
-    background: var(--feige-danger-bg); color: var(--feige-danger);
-    border: 0; border-radius: var(--feige-radius-full); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    background: var(--feige-danger-bg); color: var(--feige-danger-text);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     transition: transform 120ms ease;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
@@ -4619,23 +4651,23 @@ Taro.useReachBottom(() => {
     display: flex; flex-direction: column; align-items: center; gap: 12rpx;
     text-align: center; padding: 88rpx 40rpx;
   }
-  &__empty-state-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
+  &__empty-state-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
   &__empty-state-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
   &__more { padding: 26rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
-    &--error { color: var(--feige-danger); }
+    &--error { color: var(--feige-danger-text); }
   }
-  &__rating { margin-top: 8rpx; padding-top: 24rpx; border-top: 1rpx solid var(--feige-hairline); gap: 16rpx; display: flex; flex-direction: column; }
+  &__rating { margin-top: 8rpx; padding-top: 24rpx; border-top: var(--feige-divider-width) solid var(--feige-divider-color); gap: 16rpx; display: flex; flex-direction: column; }
   &__rating-form { display: flex; flex-direction: column; gap: 16rpx; }
   &__stars { display: flex; gap: 12rpx; }
   &__star { font-size: calc(44rpx * var(--feige-font-scale, 1)); color: var(--feige-border); cursor: pointer; }
   &__star--active { color: var(--feige-warning); }
   &__rating-tags { display: flex; flex-wrap: wrap; gap: 12rpx; }
-  &__rating-tag { padding: 6rpx 18rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); color: var(--feige-text-secondary); font-size: calc(22rpx * var(--feige-font-scale, 1)); }
+  &__rating-tag { padding: 6rpx 18rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); color: var(--feige-text-secondary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   &__rating-input { flex: 1; min-width: 220rpx; }
   &__rating-comment { min-height: 120rpx; padding-top: 20rpx; height: auto; line-height: 1.6; }
-  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
-  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
-  &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__error { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
+  &__ok { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); }
+  &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 }
 
 @keyframes feige-skeleton-shimmer {

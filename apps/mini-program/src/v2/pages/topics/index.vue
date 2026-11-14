@@ -2,20 +2,18 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-topics feige-page">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
-    <view class="v2-topics__topbar">
-      <view class="v2-topics__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-topics__back-icon" /></view>
-      <text class="v2-topics__title">{{ t('mini.topics.title') }}</text>
-    </view>
+    <FeigeTopbar inset :title="t('mini.topics.title')" fallback="/v2/pages/feed/index" />
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.topics.loading') }}</text></view>
+    <FeigeSkeleton v-if="state === 'loading'" />
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
-    <view v-else-if="state === 'empty'" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-topics__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ t('mini.topics.emptyTitle') }}</text>
-      <text class="feige-empty__copy">{{ t('mini.topics.emptyCopy') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="state === 'empty'"
+      icon="feige-i-comment-gray"
+      :title="t('mini.topics.emptyTitle')"
+      :copy="t('mini.topics.emptyCopy')"
+    />
     <view v-else class="v2-topics__list">
       <view v-for="topic in items" :key="topic.id" class="v2-topics__row feige-press" @tap="openTopic(topic)">
         <view class="v2-topics__hash"><text>#</text></view>
@@ -49,6 +47,9 @@ import { topicsPager, type TopicSummary } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../shared/FeigeSkeleton.vue'
+import FeigeTopbar from '../shared/FeigeTopbar.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
@@ -96,10 +97,6 @@ function openTopic(topic: TopicSummary) {
   Taro.navigateTo({ url: `/v2/pages/topic-feed/index?id=${topic.id}&name=${encodeURIComponent(topic.name)}` })
 }
 
-function goBack() {
-  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' }))
-}
-
 usePullDownRefresh(async () => {
   await load({ fresh: true })
   Taro.stopPullDownRefresh()
@@ -111,20 +108,10 @@ onMounted(() => { load() })
 <style lang="scss">
 
 .v2-topics {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 60rpx);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0PX) + 60rpx);
 }
 
-.v2-topics__topbar {
-  position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; gap: 20rpx;
-  padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 28rpx 20rpx;
-  background: var(--feige-bg); border-bottom: 1rpx solid var(--feige-hairline);
-}
-
-.v2-topics__back { display: flex; padding: 8rpx; }
-/* chevron 基础字形朝右（❯）：返回键转 180° 成 ‹ */
-.v2-topics__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-topics__title { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+/* 顶栏改走公共 FeigeTopbar（页头样式见 pages/shared/FeigeTopbar.vue） */
 
 .v2-topics__empty-glyph { width: 72rpx; height: 72rpx; }
 
@@ -132,7 +119,7 @@ onMounted(() => { load() })
 
 .v2-topics__row {
   display: flex; align-items: center; gap: 24rpx;
-  padding: 28rpx 8rpx; border-bottom: 1rpx solid var(--feige-hairline);
+  padding: 28rpx 8rpx; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
 }
 
 .v2-topics__hash {
@@ -143,7 +130,7 @@ onMounted(() => { load() })
 }
 
 .v2-topics__row-main { display: flex; flex-direction: column; gap: 4rpx; flex: 1; min-width: 0; }
-.v2-topics__name { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-topics__name { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v2-topics__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 
 .v2-topics__chevron { width: 32rpx; height: 32rpx; opacity: 0.5; }

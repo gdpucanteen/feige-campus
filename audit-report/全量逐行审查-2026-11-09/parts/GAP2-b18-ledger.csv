@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/clipboard.spec.ts,64,完整读,64,无问题,,已读 1-64，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/onboarding.ts,64,完整读,64,无问题,,已读 1-64，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/emoji-recent.ts,62,完整读,62,无问题,,已读 1-62，无问题,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/RequestFingerprintTest.java,61,完整读,61,无问题,,已读 1-61，无问题,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/ErrandOrderTenantReadTest.java,60,完整读,60,无问题,,已读 1-60，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/pages-trade/errand-publish/index.spec.ts,60,完整读,507,无问题,,已读 448-507，无问题,GAP2@wave1
+GAP2-b18,mini-infra,apps/mini-program/src/app.h5.spec.ts,59,完整读,651,无问题,,已读 593-651，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/services/api/lowcode-api-contract.spec.ts,57,完整读,57,无问题,,已读 1-57，无问题,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandRiskLevelTest.java,56,完整读,56,无问题,,已读 1-56，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/clipboard.ts,56,完整读,56,有问题,GAP2-b18-P3-003,isSecureContext undefined 视为安全上下文,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackConfigurationTest.java,55,完整读,55,无问题,,已读 1-55，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/services/api/device.spec.ts,53,完整读,53,无问题,,已读 1-53，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/toast.spec.ts,53,完整读,53,无问题,,已读 1-53，无问题,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/MoneyConvergenceSweeperTest.java,52,完整读,52,无问题,,已读 1-52，无问题,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/FeatureSwitchSecondhandTest.java,52,完整读,52,无问题,,已读 1-52，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/lowcode/render/__tests__/transports.spec.ts,52,完整读,234,无问题,,已读 183-234，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/services/api/client.spec.ts,51,完整读,663,无问题,,已读 613-663，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/anonymous-avatars.ts,51,完整读,51,无问题,,已读 1-51，无问题,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-money/src/test/java/com/feige/v2/money/WithdrawalMerchantOrderStabilityTest.java,50,完整读,130,无问题,,已读 81-130，无问题,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/UserReputationApplicationServiceTest.java,49,完整读,49,无问题,,已读 1-49，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/concurrency.ts,49,完整读,49,无问题,,已读 1-49，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/pages-trade/campus/index.spec.ts,48,完整读,561,无问题,,已读 514-561，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/pages-trade/wallet/index.spec.ts,48,完整读,616,无问题,,已读 569-616，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/theme.spec.ts,48,完整读,48,无问题,,已读 1-48，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/search-highlight.spec.ts,47,完整读,47,无问题,,已读 1-47，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/poster/poster-save.ts,45,完整读,45,有问题,GAP2-b18-P3-001,H5 下载无条件 toast 成功,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/lowcode/render/__tests__/use-lowcode-page.spec.ts,44,完整读,495,无问题,,已读 452-495，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/lowcode/render/LowcodeNode.vue,42,完整读,1071,无问题,,已读 1030-1071（纯 CSS），无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/services/api/lowcode.spec.ts,42,完整读,42,无问题,,已读 1-42，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/toast.ts,41,完整读,41,有问题,GAP2-b18-P3-002,RECENT Map 裁剪仅删过期键, GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/pages-trade/notifications/index.spec.ts,40,完整读,445,无问题,,已读 406-445，无问题,GAP2@wave1
+GAP2-b18,admin,apps/admin/src/v2/views/nav-config/page-registry.spec.ts,39,完整读,39,无问题,,已读 1-39，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/share-link.ts,38,完整读,38,无问题,,已读 1-38，无问题,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/policy/SecondhandImRetentionTest.java,37,完整读,37,无问题,,已读 1-37，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/pages-trade/rider-onboarding/index.spec.ts,37,完整读,401,无问题,,已读 366-401，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/tabbar-badge.ts,36,完整读,36,无问题,,已读 1-36，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/shared/search-highlight.ts,34,完整读,34,无问题,,已读 1-34，无问题,GAP2@wave1
+GAP2-b18,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/policy/SecondhandFeeCalculatorTest.java,33,完整读,33,无问题,,已读 1-33，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/stores/locale.ts,33,完整读,33,无问题,,已读 1-33，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/pages-trade/errand-order/index.deep.spec.ts,30,完整读,298,无问题,,已读 270-298，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/lowcode/action/action-executor.spec.ts,29,完整读,342,无问题,,已读 314-342，无问题,GAP2@wave1
+GAP2-b18,admin,apps/admin/src/v2/views/rewards/index.spec.ts,29,完整读,410,无问题,,已读 383-410，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/i18n/i18n.spec.ts,28,完整读,635,无问题,,已读 609-635，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/lowcode/render/apply-overlays.spec.ts,27,完整读,187,无问题,,已读 162-187，无问题,GAP2@wave1
+GAP2-b18,mini-program,apps/mini-program/src/v2/lowcode/render/transports.spec.ts,27,完整读,221,无问题,,已读 196-221，无问题,GAP2@wave1

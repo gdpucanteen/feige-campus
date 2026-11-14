@@ -82,6 +82,9 @@ public final class JooqNotificationChannelConfigRepository implements Notificati
         // P1-8：inApp 站内兜底渠道恒开（不变式）。显式关闭的写入在此响亮拒绝——管理端 UI
         // 已固定开启并明示"兜底渠道，始终开启"，API 不再存在"可写但不生效"的假开关。
         enforceInAppAlwaysOn(flagsJson);
+        // 跳转页面模板的占位符没有填充者：投递侧只把 {id} 渲染成空串（delivery 不携 targetId），
+        // 其余占位符原样留在链接里。写进来就是"保存成功、用户点开是坏链接"，在写入侧直接拒绝。
+        enforceNoPlaceholder(routeTemplate);
         String mappingJson = normalizeJson(fieldMappingJson,
                 "{\"title\":\"thing1\",\"body\":\"thing2\"}");
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
@@ -185,6 +188,24 @@ public final class JooqNotificationChannelConfigRepository implements Notificati
             return null;
         }
         return template.replace("{id}", targetId == null ? "" : targetId);
+    }
+
+    /**
+     * 跳转页面模板不得含占位符（写入侧闸门）。
+     *
+     * <p>{@link #renderRouteTemplate} 的第二个入参在投递链路上恒为 {@code null}——{@code NotificationDelivery}
+     * 不携带 targetId，所以 {@code {id}} 一律渲染成空串（得到 {@code /pages/order?id=} 这种坏链接），
+     * 其它 {@code {xxx}} 更是原样留在链接里。与其让管理员"保存成功、用户点开 404"，不如写入即拒。
+     * 需要按事件跳不同页时用事件自带的 {@code delivery.route()}（优先于本模板），本模板只承载固定页。
+     */
+    public static void enforceNoPlaceholder(String routeTemplate) {
+        if (routeTemplate == null || routeTemplate.isBlank()) {
+            return;
+        }
+        if (routeTemplate.indexOf('{') >= 0 || routeTemplate.indexOf('}') >= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of(
+                    "跳转页面模板不支持占位符（投递侧不携带 targetId，{id} 会被渲染成空串）：" + routeTemplate);
+        }
     }
 
     /** 给管理端列表返回的 JSON 形状（调试用）。 */

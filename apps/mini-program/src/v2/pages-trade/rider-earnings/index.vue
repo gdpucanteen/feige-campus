@@ -1,13 +1,9 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-re feige-page">
-    <view class="v2-re__topbar">
-      <view class="v2-re__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-re__back-icon" /></view>
-      <text class="v2-re__title">{{ t('mini.errandEarnings.pageTitle') }}</text>
-      <view class="v2-re__topbar-spacer" />
-    </view>
+    <FeigeTopbar :title="t('mini.errandEarnings.pageTitle')" />
 
-    <view v-if="pageState === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+    <feige-loading v-if="pageState === 'loading'" />
     <feige-error-phase v-else-if="pageState === 'error'" :text="pageErrorText" :kind="pageErrorKind" @retry="load" />
 
     <template v-else>
@@ -37,7 +33,10 @@
       <view class="v2-re__section-head">
         <text class="v2-re__section-title">{{ t('mini.errandEarnings.commissionList') }}</text>
       </view>
-      <view v-if="orders.length === 0" class="v2-re__empty">{{ t('mini.errandEarnings.noCommissionOrders') }}</view>
+      <view v-if="orders.length === 0" class="feige-empty feige-empty--compact">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-receipt-indigo v2-re__empty-glyph" /></view>
+        <text class="feige-empty__copy">{{ t('mini.errandEarnings.noCommissionOrders') }}</text>
+      </view>
       <view v-for="item in orders" :key="item.id" class="v2-re__card">
         <view class="v2-re__row">
           <text class="v2-re__order-title">{{ item.itemDescription || [item.pickupLocation, item.dropoffLocation].filter(Boolean).join(' → ') || t('mini.errandEarnings.emptyOrder') }}</text>
@@ -58,7 +57,10 @@
         <text class="v2-re__section-title">{{ t('mini.errandEarnings.withdrawals') }}</text>
         <view class="v2-re__cta feige-press" @tap="goWithdraw">{{ t('mini.errandEarnings.goWithdraw') }}</view>
       </view>
-      <view v-if="withdrawals.length === 0" class="v2-re__empty">{{ t('mini.errandEarnings.noWithdrawals') }}</view>
+      <view v-if="withdrawals.length === 0" class="feige-empty feige-empty--compact">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-receipt-indigo v2-re__empty-glyph" /></view>
+        <text class="feige-empty__copy">{{ t('mini.errandEarnings.noWithdrawals') }}</text>
+      </view>
       <view v-for="item in withdrawals" :key="item.id" class="v2-re__card">
         <view class="v2-re__row">
           <text class="v2-re__order-fee feige-num">−{{ formatMoney(item.amountMinor, item.currency) }}</text>
@@ -88,11 +90,15 @@ import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { getWallet, withdrawalsPager, type WithdrawalOrder } from '../../services/api/money'
 import { errandOrdersPager, getMyRiderEarnings, type ErrandOrder, type ErrandRiderEarningsView } from '../../services/api/trade'
-import { errorTextOf, formatDateTime, formatMoney, formatYuanMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { describePageError, errorTextOf, formatDateTime, formatMoney, formatYuanMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.errandEarnings.pageTitle')
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
@@ -140,8 +146,9 @@ async function load(): Promise<void> {
     if (earningsResult.status === 'fulfilled') earnings.value = earningsResult.value
     withdrawals.value = withdrawPage.status === 'fulfilled' ? withdrawPage.value?.items ?? [] : []
     if (orderPage.status === 'rejected') {
-      pageErrorText.value = errorTextOf(orderPage.reason)
-      pageErrorKind.value = 'error'
+      const info = describePageError(orderPage.reason)
+      pageErrorText.value = info.text
+      pageErrorKind.value = info.kind
       pageState.value = 'error'
       return
     }
@@ -149,8 +156,9 @@ async function load(): Promise<void> {
     ordersExhausted.value = !orderPage.value?.hasMore
     pageState.value = 'success'
   } catch (cause) {
-    pageErrorText.value = errorTextOf(cause)
-    pageErrorKind.value = 'error'
+    const info = describePageError(cause)
+    pageErrorText.value = info.text
+    pageErrorKind.value = info.kind
     pageState.value = 'error'
   }
 }
@@ -170,9 +178,6 @@ async function loadMoreOrders(): Promise<void> {
   }
 }
 
-function goBack(): void {
-  Taro.navigateBack().catch(() => Taro.navigateTo({ url: '/v2/pages/profile/index' }))
-}
 function goWithdraw(): void {
   Taro.navigateTo({ url: '/v2/pages-trade/wallet-withdraw/index' }).catch(() => undefined)
 }
@@ -183,39 +188,35 @@ onMounted(() => { void load() })
 
 <style lang="scss">
 .v2-re { min-height: 100vh; background: var(--feige-bg); padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx); box-sizing: border-box; }
-.v2-re__topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 0 12rpx; background: var(--feige-bg); }
-.v2-re__back { display: flex; padding: 8rpx; }
-.v2-re__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-re__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-re__topbar-spacer { flex-shrink: 0; width: 56rpx; height: 1rpx; }
+/* 顶栏改走公共 FeigeTopbar */
 
 .v2-re__summary { margin-top: 20rpx; padding: 32rpx 28rpx; background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg); display: flex; flex-direction: column; gap: 12rpx; }
 .v2-re__summary-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-re__summary-balance { font-size: calc(52rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); }
 .v2-re__summary-balance--muted { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 500; color: var(--feige-text-tertiary); }
-.v2-re__buckets { display: flex; gap: 20rpx; margin-top: 16rpx; padding-top: 20rpx; border-top: 1rpx solid var(--feige-hairline); }
+.v2-re__buckets { display: flex; gap: 20rpx; margin-top: 16rpx; padding-top: 20rpx; border-top: var(--feige-divider-width) solid var(--feige-divider-color); }
 .v2-re__bucket { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
-.v2-re__bucket-amount { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-re__bucket-label { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-re__bucket-amount { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.v2-re__bucket-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-re__cumulative { display: flex; align-items: center; justify-content: space-between; margin-top: 8rpx; }
 .v2-re__cumulative-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-.v2-re__cumulative-value { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+.v2-re__cumulative-value { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 
 .v2-re__section-head { display: flex; align-items: center; justify-content: space-between; margin: 32rpx 4rpx 12rpx; }
 .v2-re__section-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-re__cta { padding: 8rpx 24rpx; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: #fff; font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600; }
+.v2-re__cta { padding: 8rpx 24rpx; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; }
 
-.v2-re__card { margin-top: 16rpx; padding: 24rpx 28rpx; background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg); display: flex; flex-direction: column; gap: 10rpx; }
+.v2-re__card { margin-top: 16rpx; padding: var(--feige-card-pad); background: var(--feige-surface); border: 1PX solid var(--feige-border-strong); border-radius: var(--feige-radius-md); display: flex; flex-direction: column; gap: 10rpx; }
 .v2-re__row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
 .v2-re__row--sub { margin-top: 2rpx; }
 .v2-re__order-title { flex: 1; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.v2-re__order-fee { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-success); }
-.v2-re__order-fee--pending { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 500; color: var(--feige-text-tertiary); }
-.v2-re__order-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-re__order-settled { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
-.v2-re__withdraw-status { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full); }
-.v2-re__withdraw-status--pending { color: var(--feige-warning, #b26a00); background: rgba(178, 106, 0, 0.12); }
-.v2-re__withdraw-status--paid { color: var(--feige-success); background: rgba(52, 168, 83, 0.12); }
-.v2-re__withdraw-status--failed { color: var(--feige-danger); background: rgba(216, 65, 65, 0.12); }
-.v2-re__empty { padding: 40rpx 0; text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-re__order-fee { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-success-text); }
+.v2-re__order-fee--pending { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 500; color: var(--feige-text-tertiary); }
+.v2-re__order-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-re__order-settled { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); }
+.v2-re__withdraw-status { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full); }
+.v2-re__withdraw-status--pending { color: var(--feige-warning, #b45309); background: var(--feige-warning-bg); }
+.v2-re__withdraw-status--paid { color: var(--feige-success-text); background: var(--feige-success-bg); }
+.v2-re__withdraw-status--failed { color: var(--feige-danger-text); background: var(--feige-danger-bg); }
+.v2-re__empty-glyph { width: 56rpx; height: 56rpx; }
 </style>

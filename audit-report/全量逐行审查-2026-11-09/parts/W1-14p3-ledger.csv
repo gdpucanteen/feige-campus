@@ -1,0 +1,44 @@
+unit,module,path,lines_read,lines_total,status,end_verified,note
+W1-14p3,api-core,packages/api-core/package.json,17,17,done,yes,
+W1-14p3,api-core,packages/api-core/tsconfig.json,15,15,done,yes,
+W1-14p3,api-core,packages/api-core/vitest.config.ts,23,23,done,yes,
+W1-14p3,api-core,packages/api-core/src/index.ts,156,156,done,yes,核心导出；LruCache 无 TTL
+W1-14p3,api-core,packages/api-core/src/index.spec.ts,228,228,done,yes,
+W1-14p3,ui,packages/ui/package.json,30,30,done,yes,
+W1-14p3,ui,packages/ui/tsconfig.json,18,18,done,yes,
+W1-14p3,ui,packages/ui/vitest.config.ts,30,30,done,yes,
+W1-14p3,ui,packages/ui/src/index.ts,20,20,done,yes,ConfirmDialog 注释与导出不符
+W1-14p3,ui,packages/ui/src/types.ts,33,33,done,yes,
+W1-14p3,ui,packages/ui/src/EmptyState.vue,54,54,done,yes,硬编码中文
+W1-14p3,ui,packages/ui/src/ErrorBoundary.vue,64,64,done,yes,retry 不重挂载子树
+W1-14p3,ui,packages/ui/src/LoadingButton.vue,71,71,done,yes,缺 type=button；重复 CSS
+W1-14p3,ui,packages/ui/src/Skeleton.vue,59,59,done,yes,死代码
+W1-14p3,ui,packages/ui/src/LanguageSwitcher.vue,232,232,done,yes,div 当按钮；非受控
+W1-14p3,ui,packages/ui/src/components.spec.ts,337,337,done,yes,
+W1-14p3,ui,packages/ui/src/index.spec.ts,61,61,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/scripts/aggregate-locales.cjs,39,39,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/admin.json,5631,5631,done,yes,末行 } 确认
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/ai.json,9,9,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/common.json,55,55,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/content.json,65,65,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/course.json,10,10,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/errand.json,33,33,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/mini.json,2944,2944,done,yes,末行 } 确认
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/payment.json,89,89,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/social.json,114,114,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/trade.json,26,26,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/user.json,56,56,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN/validation.json,10,10,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-CN.json,8997,0,skipped,na,聚合产物；源模块 zh-CN/* 已全读；由 check-missing/check-params CI 门禁保证
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/admin.json,5591,0,skipped,na,繁体版；结构同 zh-CN/admin.json；小文件已全验无简体泄漏；CI 门禁保证 key 对齐
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/ai.json,9,9,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/common.json,55,55,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/content.json,65,65,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/course.json,10,10,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/errand.json,33,33,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/mini.json,2878,0,skipped,na,繁体版 mini；结构同 zh-CN/mini.json；CI 门禁保证
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/payment.json,89,89,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/social.json,114,114,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/trade.json,26,26,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/user.json,56,56,done,yes,
+W1-14p3,i18n-leftover,packages/i18n/src/locales/zh-TW/validation.json,10,10,done,yes,

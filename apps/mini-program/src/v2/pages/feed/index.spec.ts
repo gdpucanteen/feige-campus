@@ -8,6 +8,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 import { resetReactionKindSettings } from '../shared/reaction-kinds'
 import { forgetFeedScroll } from '../shared/feed-scroll-memory'
+import { resetToastDedupeForTest } from '../../shared/toast'
 
 const { taro, contentApi, badge } = vi.hoisted(() => ({
   taro: {
@@ -106,6 +107,8 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
+  resetToastDedupeForTest()
   taro.getStorageSync.mockReturnValue('')
   // 档位设置 loader 是会话级单例：每个用例前重置缓存并给全默认响应
   resetReactionKindSettings()
@@ -119,6 +122,19 @@ beforeEach(() => {
 })
 
 describe('v2 首页瀑布流', () => {
+  it('分批渲染（P2-1）：100 条只先挂 60 张卡片上屏，items 仍保留全量', async () => {
+    const many = Array.from({ length: 100 }, (_, i) => content(`c-${i + 1}`))
+    contentApi.feedPager.mockReturnValue(makePager([{ items: many, hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { items: unknown[]; renderedItems: unknown[]; renderLimit: number }
+    // 数据一条不丢（翻页/去重/撤销都按 items 走），只是不满屏都挂出来
+    expect(vm.items).toHaveLength(100)
+    expect(vm.renderLimit).toBe(60)
+    expect(vm.renderedItems).toHaveLength(60)
+    expect(wrapper.findAll('.v2-feed__post')).toHaveLength(60)
+    wrapper.unmount()
+  })
+
   it('首屏成功 → success；accessGranted=false 渲染认证引导而不是正文', async () => {
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-1'), content('c-2', { accessGranted: false, body: '机密' })], hasMore: false },

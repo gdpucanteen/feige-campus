@@ -1,7 +1,9 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-rewards">
+    <!-- 公共页头（FeigeTopbar）：全站二级页统一 88rpx 高 / 32rpx 居中标题 -->
+    <FeigeTopbar :title="t('mini.rewards.title')" />
     <view class="v2-rewards__hero">
-      <text class="v2-rewards__title">{{ t('mini.rewards.title') }}</text>
       <text class="v2-rewards__intro">{{ t('mini.rewards.intro') }}</text>
       <view class="v2-rewards__balance">
         <text class="v2-rewards__balance-label">{{ t('mini.rewards.myPoints') }}</text>
@@ -9,11 +11,16 @@
       </view>
     </view>
 
-    <view v-if="phase === 'loading'" class="v2-rewards__phase">{{ t('mini.common.loading') }}</view>
+    <FeigeSkeleton v-if="phase === 'loading'" />
     <feige-error-phase v-else-if="phase === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-rewards__body">
-      <view v-if="catalog.length === 0" class="v2-rewards__empty">{{ t('mini.rewards.emptyCatalog') }}</view>
+      <FeigeEmpty
+        v-if="catalog.length === 0"
+        compact
+        icon="feige-i-star-gold"
+        :title="t('mini.rewards.emptyCatalog')"
+      />
       <view v-else class="v2-rewards__list">
         <view v-for="item in catalog" :key="item.code" class="v2-rewards__card">
           <view class="v2-rewards__card-main">
@@ -28,7 +35,11 @@
           <view class="v2-rewards__card-side">
             <button
               class="v2-rewards__btn"
-              :class="{ 'v2-rewards__btn--primary': canRedeem(item), 'v2-rewards__btn--off': !canRedeem(item) }"
+              :class="{
+                'v2-rewards__btn--primary': canRedeem(item),
+                'v2-rewards__btn--hint': !canRedeem(item) && !soldOut(item) && !limitReached(item),
+                'v2-rewards__btn--off': !canRedeem(item) && (soldOut(item) || limitReached(item)),
+              }"
               :disabled="!canRedeem(item)"
               @tap="redeem(item)"
             >{{ ctaLabel(item) }}</button>
@@ -38,7 +49,12 @@
 
       <view class="v2-rewards__section">
         <text class="v2-rewards__section-title">{{ t('mini.rewards.mineTitle') }}</text>
-        <view v-if="redemptions.length === 0" class="v2-rewards__empty">{{ t('mini.rewards.emptyMine') }}</view>
+        <FeigeEmpty
+          v-if="redemptions.length === 0"
+          compact
+          icon="feige-i-receipt-gray"
+          :title="t('mini.rewards.emptyMine')"
+        />
         <view v-else class="v2-rewards__tickets">
           <view v-for="row in redemptions" :key="row.id" class="v2-rewards__ticket">
             <view class="v2-rewards__ticket-main">
@@ -55,10 +71,8 @@
               <text class="v2-rewards__state" :class="stateClass(row.state)">{{ stateLabel(row.state) }}</text>
             </view>
           </view>
-          <button v-if="hasMore" class="v2-rewards__more" :disabled="loadingMore" @tap="loadMore">
-            {{ loadingMore ? t('mini.common.loading') : t('mini.rewards.loadMore') }}
-          </button>
-          <text v-else class="v2-rewards__end">{{ t('mini.rewards.end') }}</text>
+          <view v-if="hasMore" class="feige-more feige-press" @tap="loadMore">{{ loadingMore ? t('mini.common.loading') : t('mini.rewards.loadMore') }}</view>
+          <view v-else class="feige-more feige-more--end">{{ t('mini.rewards.end') }}</view>
         </view>
       </view>
 
@@ -68,6 +82,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
 /**
  * 积分兑换商城（V135）：GET /api/v2/rewards、GET /rewards/mine、POST /rewards/{code}/redeem。
  *
@@ -77,15 +92,21 @@
  */
 import { onMounted, ref } from 'vue'
 import Taro, { usePullDownRefresh } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import {
   getMyRewardRedemptions, getRewardCatalog, redeemReward,
   type RewardCatalogEntry, type RewardRedemptionEntry, type RewardRedemptionState,
 } from '../../services/api/growth'
 import { describePageError, errorTextOf, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../shared/FeigeSkeleton.vue'
+import FeigeTopbar from '../shared/FeigeTopbar.vue'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.rewards.title')
 
 const phase = ref<PagePhase>('loading')
 const errorText = ref('')
@@ -188,7 +209,7 @@ async function loadMore(): Promise<void> {
   try {
     await loadMine(false)
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.loadMoreFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.loadMoreFailed')))
   } finally {
     loadingMore.value = false
   }
@@ -212,7 +233,7 @@ async function redeem(item: RewardCatalogEntry): Promise<void> {
     availablePoints.value = result.remainingPoints
     if (result.replayed) {
       // 幂等重放：服务端返回的是首次那张凭证。不自己拼行，以重拉为准，避免列表里出现两行。
-      Taro.showToast({ title: t('mini.rewards.replayed'), icon: 'none' })
+      feigeToast(t('mini.rewards.replayed'))
       await reloadQuietly(() => loadMine(true))
     } else {
       redemptions.value = [result.redemption, ...redemptions.value]
@@ -230,7 +251,7 @@ async function redeem(item: RewardCatalogEntry): Promise<void> {
     // 重读失败不改写兑换结果——积分已经扣、凭证已经落，报"兑换失败"才是假话。
     await reloadQuietly(loadCatalog)
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.rewards.redeemFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.rewards.redeemFailed')))
   } finally {
     busy.value = ''
   }
@@ -248,45 +269,45 @@ defineExpose({
   loadingMore, busy, soldOut, limitReached, canRedeem, stockText, limitText, windowText,
   ctaLabel, stateLabel, stateClass, formatDate, load, loadMore, loadCatalog, loadMine, redeem,
 })
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 </script>
 
 <style scoped>
-.v2-rewards { min-height: 100vh; padding: 24rpx; background: var(--feige-bg); box-sizing: border-box; }
+.v2-rewards { min-height: 100vh; padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom)); background: var(--feige-bg); box-sizing: border-box; }
 .v2-rewards__hero { padding: 8rpx 4rpx 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
-.v2-rewards__title { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-rewards__intro { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
+.v2-rewards__intro { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
 .v2-rewards__balance { display: flex; align-items: baseline; gap: 12rpx; }
-.v2-rewards__balance-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-rewards__balance-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-rewards__balance-num { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-primary); }
-.v2-rewards__phase { padding: 80rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
 .v2-rewards__body { display: flex; flex-direction: column; gap: 20rpx; }
 .v2-rewards__list { display: flex; flex-direction: column; gap: 16rpx; }
-.v2-rewards__card { padding: 24rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; align-items: center; gap: 20rpx; }
+.v2-rewards__card { padding: var(--feige-card-pad); border: 1PX solid var(--feige-border-strong); border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; align-items: center; gap: 20rpx; }
 .v2-rewards__card-main { flex: 1; display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
 .v2-rewards__card-side { display: flex; flex-direction: column; align-items: flex-end; }
 .v2-rewards__name { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-.v2-rewards__desc { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
-.v2-rewards__cost { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
-.v2-rewards__limit { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-rewards__window { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-warning); }
-.v2-rewards__btn { font-size: calc(22rpx * var(--feige-font-scale, 1)); line-height: 60rpx; padding: 0 24rpx; border-radius: var(--feige-radius-full); }
-.v2-rewards__btn--primary { color: #fff; background: var(--feige-primary); }
+.v2-rewards__desc { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
+.v2-rewards__cost { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+.v2-rewards__limit { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-rewards__window { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-warning); }
+.v2-rewards__btn { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 60rpx; padding: 0 24rpx; border-radius: var(--feige-radius-full); text-align: center; }
+.v2-rewards__btn--primary { color: var(--feige-primary-contrast); background: var(--feige-primary); }
 .v2-rewards__btn--off { color: var(--feige-text-tertiary); background: var(--feige-surface-muted); }
-.v2-rewards__empty { padding: 40rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(22rpx * var(--feige-font-scale, 1)); }
-.v2-rewards__section { padding: 20rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; flex-direction: column; gap: 12rpx; }
+/* 「积分不足」不是终点，攒够就能换；「已兑完/已达上限」才是彻底不可换。
+   两者此前共用一档灰胶囊，用户分不出哪个还有救（7.补.81）。 */
+.v2-rewards__btn--hint { color: var(--feige-warning); background: var(--feige-warning-bg); }
+.v2-rewards__section { padding: var(--feige-card-pad); border: 1PX solid var(--feige-border-strong); border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; flex-direction: column; gap: 12rpx; }
 .v2-rewards__section-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-rewards__tickets { display: flex; flex-direction: column; }
-.v2-rewards__ticket { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 18rpx 0; border-bottom: 1rpx solid var(--feige-border); }
+.v2-rewards__ticket { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 18rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
 .v2-rewards__ticket-main { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
 .v2-rewards__ticket-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6rpx; }
-.v2-rewards__ticket-name { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-.v2-rewards__ticket-meta { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-rewards__ticket-name { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-rewards__ticket-meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-rewards__claim { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; letter-spacing: 2rpx; color: var(--feige-text); }
-.v2-rewards__state { font-size: calc(20rpx * var(--feige-font-scale, 1)); }
+.v2-rewards__state { font-size: calc(24rpx * var(--feige-font-scale, 1)); }
 .v2-rewards__state--wait { color: var(--feige-warning); }
-.v2-rewards__state--done { color: var(--feige-success); }
+.v2-rewards__state--done { color: var(--feige-success-text); }
 .v2-rewards__state--off { color: var(--feige-text-tertiary); }
-.v2-rewards__more { margin-top: 10rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
-.v2-rewards__end { display: block; margin-top: 10rpx; text-align: center; font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-rewards__note { display: block; margin-top: 8rpx; text-align: center; font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+.v2-rewards__note { display: block; margin-top: 8rpx; text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 </style>

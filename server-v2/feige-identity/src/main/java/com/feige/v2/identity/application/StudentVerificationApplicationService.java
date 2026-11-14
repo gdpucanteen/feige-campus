@@ -217,8 +217,10 @@ public class StudentVerificationApplicationService {
                 schoolId, VerificationType.OFFLINE_COUNTER, VerificationSource.MANUAL_REVIEW, fingerprint,
                 null, currentPolicy.policyVersion(), now, policy);
         StudentVerification inserted = verifications.insert(pending);
-        StudentVerification approved = inserted.approve(admin.actorId(), cmd.reason(), now, policy);
-        return finish(inserted, approved, admin, currentPolicy, ctx, "verification.grant", cmd.reason());
+        Instant expiresAt = boundedExpiry(cmd.expiresAt(), now, policy);
+        StudentVerification approved = inserted.approve(admin.actorId(), cmd.reason(), now, policy, expiresAt);
+        return finish(inserted, approved, admin, currentPolicy, ctx, "verification.grant", cmd.reason(),
+                "有效期至 " + approved.expiresAt());
     }
 
     /**
@@ -238,11 +240,12 @@ public class StudentVerificationApplicationService {
         SchoolAccessPolicy currentPolicy = requirePolicy(target.schoolId());
         requireExpectedVersion(target.version(), cmd.expectedVersion());
         StudentVerification decided = cmd.decision() == ReviewDecision.APPROVE
-                ? target.approve(reviewer.actorId(), cmd.reason(), now, policy)
+                ? target.approve(reviewer.actorId(), cmd.reason(), now, policy,
+                        boundedExpiry(cmd.expiresAt(), now, policy))
                 : target.reject(reviewer.actorId(), cmd.reason(), now);
         StudentVerification saved = finish(target, decided, reviewer, currentPolicy, ctx,
                 cmd.decision() == ReviewDecision.APPROVE ? "verification.approve" : "verification.reject",
-                cmd.reason());
+                cmd.reason(), cmd.decision() == ReviewDecision.APPROVE ? "有效期至 " + decided.expiresAt() : null);
         if (cmd.decision() == ReviewDecision.REJECT) {
             // 驳回材料按保留期排程清除；立即物理删除会断掉申诉与申诉期复核的证据链。
             scheduleEvidencePurge(saved, now.plus(policy.accountDataRetention()), "认证被驳回");
@@ -266,7 +269,7 @@ public class StudentVerificationApplicationService {
         requireExpectedVersion(target.version(), cmd.expectedVersion());
         StudentVerification revoked = target.revoke(admin.actorId(), cmd.reason(), now);
         StudentVerification saved = finish(target, revoked, admin, currentPolicy, ctx, "verification.revoke",
-                cmd.reason());
+                cmd.reason(), null);
         scheduleEvidencePurge(saved, now.plus(policy.accountDataRetention()), "认证被撤销");
         return saved;
     }
@@ -550,7 +553,7 @@ public class StudentVerificationApplicationService {
         Objects.requireNonNull(actor, "actor");
         Account account = accounts.findById(actor.actorId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在"));
-        account.requireActive();
+        account.requireActive(time.now());
         School school = schools.findBySchoolId(actor.tenantId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("学校 " + actor.tenantId() + " 不存在"));
         VerificationSnapshot snapshot = snapshotFor(actor.actorId(), actor.tenantId());
@@ -601,12 +604,34 @@ public class StudentVerificationApplicationService {
 
     private StudentVerification finish(StudentVerification before, StudentVerification after, ActiveTenant actor,
                                        SchoolAccessPolicy currentPolicy, RequestContext ctx,
-                                       String action, String reason) {
+                                       String action, String reason, String auditDetail) {
         StudentVerification saved = verifications.update(after, before.version());
         audit.allow(actor, action, "student_verification", saved.verificationId().value(),
-                reason + "（学号 " + saved.maskedStudentNumber() + "）", time.now(), ctx.traceId());
+                reason + (auditDetail == null ? "" : "；" + auditDetail)
+                        + "（学号 " + saved.maskedStudentNumber() + "）", time.now(), ctx.traceId());
         publishChange(before.effectiveStatus(time.now()), saved, currentPolicy, ctx.traceId());
         return saved;
+    }
+
+    /**
+     * 管理员指定的认证有效期只能落在 {@code (now, now + 默认有效期 + 1 天]} 内。
+     *
+     * <p>上限取默认有效期而不是"随便填"：认证有效期是准入闸门，延长必须改学校策略，
+     * 不能由单个审核人在一次审核里绕过。{@code +1 天}只吸收"日期选择器按 UTC 日末落库"
+     * 带来的不足一天误差，不构成延长。
+     */
+    private static Instant boundedExpiry(Instant requested, Instant now, IdentityPolicy policy) {
+        if (requested == null) {
+            return null;
+        }
+        if (!requested.isAfter(now)) {
+            throw ErrorCode.VALIDATION_FAILED.of("认证有效期必须晚于当前时刻（请求值 " + requested + "）");
+        }
+        Instant upperBound = now.plus(policy.studentVerificationValidFor()).plus(java.time.Duration.ofDays(1));
+        if (requested.isAfter(upperBound)) {
+            throw ErrorCode.VALIDATION_FAILED.of("认证有效期不得超过学校默认有效期（最晚 " + upperBound + "）");
+        }
+        return requested;
     }
 
     private void publishChange(VerificationStatus previous, StudentVerification after, SchoolAccessPolicy currentPolicy,
@@ -657,8 +682,8 @@ public class StudentVerificationApplicationService {
         }
     }
 
-    private static void requireStudentStatus(Account account) {
-        account.requireActive();
+    private void requireStudentStatus(Account account) {
+        account.requireActive(time.now());
     }
 
     private Account requireAccount(PublicId accountId) {
@@ -710,7 +735,14 @@ public class StudentVerificationApplicationService {
                                  ReviewDecision decision,
                                  String reason,
                                  long expectedVersion,
-                                 String otpCode) {
+                                 String otpCode,
+                                 Instant expiresAt) {
+
+        /** 兼容旧调用：不带有效期时走学校默认有效期。 */
+        public ReviewCommand(PublicId verificationId, ReviewDecision decision, String reason,
+                             long expectedVersion, String otpCode) {
+            this(verificationId, decision, reason, expectedVersion, otpCode, null);
+        }
 
         public ReviewCommand {
             Objects.requireNonNull(verificationId, "verificationId");
@@ -724,8 +756,15 @@ public class StudentVerificationApplicationService {
      *
      * <p>学号原文只在本次调用内进入 {@link StudentNumberFingerprint}（HMAC 索引 + 掩码），
      * 不落审计、不回显给前端；{@code reason} 是后台审计行里"为什么给他过"的唯一人话。
+     * {@code expiresAt} 可选：不传走学校默认有效期，传了只允许缩短（上限见 {@link #boundedExpiry}）。
      */
-    public record GrantCommand(PublicId accountId, StudentNumber studentNumber, String reason, String otpCode) {
+    public record GrantCommand(PublicId accountId, StudentNumber studentNumber, String reason, String otpCode,
+                               Instant expiresAt) {
+
+        /** 兼容旧调用：不带有效期时走学校默认有效期。 */
+        public GrantCommand(PublicId accountId, StudentNumber studentNumber, String reason, String otpCode) {
+            this(accountId, studentNumber, reason, otpCode, null);
+        }
 
         public GrantCommand {
             Objects.requireNonNull(accountId, "accountId");

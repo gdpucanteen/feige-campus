@@ -67,6 +67,54 @@ class ContentBoardGateTest {
         assertThat(result.contentId()).isNotNull();
     }
 
+    /** 勾了"仅认证学生可发帖"的板块端口：存在性恒真，认证要求恒真。 */
+    private ContentFixtures.World worldRequiringVerification(VerificationStatus authorStatus, ActorRole role,
+                                                             String key) {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        world.service.setBoardAccessPort(new BoardAccessPort() {
+            @Override
+            public boolean activeBoardExists(long tenantId, PublicId boardId) {
+                return true;
+            }
+
+            @Override
+            public boolean activeBoardRequiresVerification(long tenantId, PublicId boardId) {
+                return true;
+            }
+        });
+        world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, authorStatus);
+        return world;
+    }
+
+    @Test
+    @DisplayName("板块 requiresVerification：未认证作者 403（勾选框不再是存了不执行）")
+    void unverifiedAuthorRejectedByVerifiedOnlyBoard() {
+        ContentFixtures.World world = worldRequiringVerification(VerificationStatus.UNVERIFIED,
+                ActorRole.STUDENT, "v-gate-1");
+        ContentFixtures.CommandFixture writer = new ContentFixtures.CommandFixture(AUTHOR, ActorRole.STUDENT,
+                ContentFixtures.SCHOOL_A, VerificationStatus.UNVERIFIED, null, "v-gate-1");
+        assertThatThrownBy(() -> world.service.publish(writer.context(), publishCmd(BOARD)))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+    }
+
+    @Test
+    @DisplayName("板块 requiresVerification：已认证作者放行、管理端身份不受限")
+    void verifiedAuthorAndAdminPassVerifiedOnlyBoard() {
+        ContentFixtures.World world = worldRequiringVerification(VerificationStatus.VERIFIED,
+                ActorRole.STUDENT, "v-gate-2");
+        assertThat(world.service.publish(writerCtx("v-gate-2").context(), publishCmd(BOARD)).status())
+                .isEqualTo(ContentStatus.UNDER_REVIEW);
+
+        ContentFixtures.World adminWorld = worldRequiringVerification(VerificationStatus.UNVERIFIED,
+                ActorRole.SCHOOL_ADMIN, "v-gate-3");
+        ContentFixtures.CommandFixture admin = new ContentFixtures.CommandFixture(AUTHOR, ActorRole.SCHOOL_ADMIN,
+                ContentFixtures.SCHOOL_A, VerificationStatus.UNVERIFIED, null, "v-gate-3");
+        assertThat(adminWorld.service.publish(admin.context(), publishCmd(BOARD)).contentId()).isNotNull();
+    }
+
     private ContentFixtures.CommandFixture writerCtx(String key) {
         return new ContentFixtures.CommandFixture(AUTHOR, ActorRole.STUDENT, ContentFixtures.SCHOOL_A,
                 VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, key);

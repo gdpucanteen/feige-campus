@@ -1,0 +1,9 @@
+id,slice,module,severity,disposition,file,line_range,title,problem,impact,recommendation,evidence
+GAP2-P2-001,GAP2-b27,packages,i18n,P2,B,packages/i18n/src/locales/zh-TW.json,全文件,繁体"发布"三种写法并存,釋出 53 处 / 發佈 84 处 / 發布 80 处同文件混用,同屏文案不一致繁体用户观感割裂,选一种写法脚本批量统一替换并人工抽审,"scheduleLabel=定時釋出(6717) vs statusPublished=已發佈(7376) vs publish-party=發布組局(7699)"
+GAP2-P2-002,GAP2-b27,packages,i18n,P2,B,packages/i18n/src/locales/zh-TW.json,全文件,繁体"审核"两种写法并存,稽核 37 处 / 審核 111 处同文件混用,与后端 admin 文案不统一,统一为"審核","scheduleHint=稽核通過後(6718) vs notePending=材料已提交審核中(8800)"
+GAP2-P2-003,GAP2-b27,packages,i18n,P2,B,packages/i18n/src/locales/zh-TW.json,全文件,繁体"账"两种字形并存,帳 106 处 / 賬 37 处同文件混用,台湾用户观感不一致,统一为台湾惯用"帳","ledgerTitle=賬單(6436) vs accountSecurity=賬號安全(6605) 与 106 处用帳"
+GAP2-P2-004,GAP2-b27,packages,i18n,P2,B,packages/i18n/src/locales/zh-TW.json,8404,二手放行文案硬编码单校校名,字符串写死"廣東藥科大學中山校區",多校租户用户看到错误校名构成租户文案泄漏,改走租户上下文注入 {schoolName},"二手交易僅對廣東藥科大學中山校區認證學生開放；認證通過後即可釋出。"
+GAP2-P2-005,GAP2-b27,packages,i18n,P2,A,packages/i18n/src/locales/zh-TW.json,8610,文案残缺缺占位符与右括号,值为"只有\"在售中\"的商品可以編輯（當前狀態："结尾无 {p1} 与 ）,若被引用向用户吐出半截句子,删除该键或补成"（當前狀態：{p1}）","only-on-sale-items-can-be-edited-current-status: 只有\"在售中\"的商品可以編輯（當前狀態："（对照 8600/8628 已有完整版）
+GAP2-P3-001,GAP2-b27,packages,i18n,P3,A,packages/i18n/src/locales/zh-TW.json,8592-8595;8619-8622;8175-8181;8611-8618,单字符头像兜底键与同义键重复,u/s/u-2/a 与 avatar-fallback-* 同值；p1-replies 与 reply-count 等 8 对完全同义,死键增加维护成本改一处漏一处,grep 前端引用后删除无引用侧,"u=同 s=賣 u-2=匿 a=址 vs avatar-fallback=同 avatar-fallback-anonymous=匿 avatar-fallback-seller=賣"
+GAP2-P3-002,GAP2-b27,packages,i18n,P3,B,packages/i18n/src/locales/zh-TW.json,8357,i18n key 名被截断,键名"p1-note-it-usable-when-the-rider-completes-no-lo"尾部明显截断,键名不规范自动生成类型易错位,重命名为完整 key,"p1-note-it-usable-when-the-rider-completes-no-lo: {p1}（請記好…）"
+GAP2-P3-003,GAP2-b27,packages,i18n,P3,B,packages/i18n/src/locales/zh-TW.json,8336,"参数繁简写法混用",引数 3 处 / 參數 15 处同文件混用,术语不一致,统一为"參數","missing-topic-parameter: 缺少話題引數"

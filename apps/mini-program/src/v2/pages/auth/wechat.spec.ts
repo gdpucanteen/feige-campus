@@ -101,10 +101,13 @@ describe('认证页 · 微信无感登陆分支（V56）', () => {
     taro.login.mockResolvedValue({ code: 'wx-code-1' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as AuthVm
+    // 无感登录收口进 silent-login 服务：服务在调用时判 TARO_ENV，需按例 stub
+    vi.stubEnv('TARO_ENV', 'weapp')
     await vm.silentWechatLogin()
     expect(identity.wechatSession).toHaveBeenCalledTimes(1)
     expect(vm.wechatNeedPhone).toBe(true)
     expect(vm.state).not.toBe('error')
+    vi.unstubAllEnvs()
     wrapper.unmount()
   })
 
@@ -123,6 +126,7 @@ describe('认证页 · 微信无感登陆分支（V56）', () => {
       })
     taro.login.mockResolvedValue({ code: 'wx-code-2' })
     // 新客分支：NEED_PHONE 拉起同意清单，勾选全部后授权手机号
+    vi.stubEnv('TARO_ENV', 'weapp')
     await vm.silentWechatLogin()
     await flushPromises()
     vm.toggleConsent('USER_AGREEMENT')
@@ -134,6 +138,7 @@ describe('认证页 · 微信无感登陆分支（V56）', () => {
       { docKey: 'PRIVACY_POLICY', version: 'v2.1' },
     ])
     expect(vm.state).toBe('success')
+    vi.unstubAllEnvs()
   })
 
   it('渠道未配置 503 等失败：静默回落账密表单，不阻塞登录', async () => {
@@ -144,9 +149,11 @@ describe('认证页 · 微信无感登陆分支（V56）', () => {
       message: '微信登陆渠道未配置',
     }))
     taro.login.mockResolvedValue({ code: 'wx-code-3' })
+    vi.stubEnv('TARO_ENV', 'weapp')
     await vm.silentWechatLogin()
     expect(vm.wechatNeedPhone).toBe(false)
     expect(vm.state).not.toBe('error')
+    vi.unstubAllEnvs()
     wrapper.unmount()
   })
 })

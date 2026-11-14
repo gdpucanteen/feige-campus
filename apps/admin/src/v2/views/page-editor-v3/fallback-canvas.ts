@@ -117,8 +117,29 @@ export function fallbackStyleToCss(style: unknown): Record<string, string> {
   const borderWidth = typeof record.borderWidth === 'number' && record.borderWidth > 0
     ? `${record.borderWidth}px` : undefined
   const borderColor = tokenToCss(record.borderColor)
-  if (borderWidth !== undefined && borderColor) out.border = `${borderWidth} solid ${borderColor}`
+  const borderStyle = tokenToCss(record.borderStyle) ?? 'solid'
+  if (borderWidth !== undefined && borderColor) out.border = `${borderWidth} ${borderStyle} ${borderColor}`
   else set('border-color', borderColor)
+  // 逐边边框与运行时同语义：逐向覆盖简写，width=0 拆掉该边。
+  for (const side of [
+    { widthKey: 'borderTopWidth', colorKey: 'borderTopColor', css: 'top' },
+    { widthKey: 'borderRightWidth', colorKey: 'borderRightColor', css: 'right' },
+    { widthKey: 'borderBottomWidth', colorKey: 'borderBottomColor', css: 'bottom' },
+    { widthKey: 'borderLeftWidth', colorKey: 'borderLeftColor', css: 'left' },
+  ] as const) {
+    const width = record[side.widthKey]
+    const color = tokenToCss(record[side.colorKey]) ?? borderColor
+    if (typeof width === 'number' && Number.isFinite(width)) {
+      if (width === 0) {
+        out[`border-${side.css}-width`] = '0'
+        out[`border-${side.css}-style`] = 'none'
+      } else if (color) {
+        out[`border-${side.css}`] = `${width}px ${borderStyle} ${color}`
+      }
+    } else if (color) {
+      out[`border-${side.css}-color`] = color
+    }
+  }
   set('font-size', lengthToCss(record.fontSize))
   set('font-weight', tokenToCss(record.fontWeight))
   set('text-align', tokenToCss(record.textAlign))

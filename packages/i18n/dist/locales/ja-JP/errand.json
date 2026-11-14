@@ -28,7 +28,6 @@
         "stateAppealing": "申し立て中",
         "noData": "お使い注文がありません",
         "completeConfirm": "この注文を完了しますか？",
-        "cancelConfirm": "この注文をキャンセルしますか？",
-        "@review": "needs-native-review"
+        "cancelConfirm": "この注文をキャンセルしますか？"
     }
 }

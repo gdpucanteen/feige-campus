@@ -62,9 +62,9 @@ function choose(opt: string): void {
 .fc-group {
   display: inline-flex;
   padding: 2px;
-  border: 1px solid #dcdfe6;
+  border: 1px solid var(--feige-border-color);
   border-radius: 6px;
-  background: #f5f7fa;
+  background: var(--feige-surface-2);
 }
 .fc-btn {
   display: inline-flex;
@@ -76,17 +76,17 @@ function choose(opt: string): void {
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: #606266;
+  color: var(--feige-text-secondary);
   font-size: 12px;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
-.fc-btn:hover { color: #4f46e5; }
+.fc-btn:hover { color: var(--feige-primary); }
 .fc-btn.is-active {
-  background: #fff;
-  color: #4f46e5;
+  background: var(--feige-surface);
+  color: var(--feige-primary);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+  box-shadow: none;
 }
 
 /* 对齐示意：三条横线，按 data-align 对齐 */

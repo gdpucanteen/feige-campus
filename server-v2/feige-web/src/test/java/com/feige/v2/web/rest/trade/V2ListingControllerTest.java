@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -52,12 +54,16 @@ class V2ListingControllerTest {
     @SuppressWarnings("unchecked")
     private final org.springframework.beans.factory.ObjectProvider<com.feige.v2.commerce.port.ListingViewPort>
             listingViews = mock(org.springframework.beans.factory.ObjectProvider.class);
+    private final com.feige.v2.commerce.port.SecondhandListingErrandBearerRepository errandBearers =
+            new RecordingErrandBearers();
+    private final com.feige.v2.commerce.application.SecondhandListingErrandBearerService errandBearerService =
+            new com.feige.v2.commerce.application.SecondhandListingErrandBearerService(errandBearers);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors(), wants, mediaAccess,
-                browseHistory(), listingViews));
+                browseHistory(), listingViews, errandBearerService));
     }
 
     @Test
@@ -93,6 +99,73 @@ class V2ListingControllerTest {
     }
 
     @Test
+    @DisplayName("V169 商品重量是商品事实：2500g 原样进发布命令，写进商品；超 1 吨直接 400")
+    void publishCarriesWeightGrams() throws Exception {
+        when(listings.publish(any(), any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of()));
+
+        mvc.perform(post("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("""
+                                {"title":"九成新高数教材","description":"无笔记",
+                                 "conditionLevel":"LIKE_NEW","priceAmountMinor":1500,"currency":"CNY",
+                                 "weightGrams":2500}
+                                """))
+                .andExpect(status().isCreated());
+
+        org.mockito.ArgumentCaptor<SecondhandListingApplicationService.PublishListing> captured =
+                org.mockito.ArgumentCaptor.forClass(SecondhandListingApplicationService.PublishListing.class);
+        org.mockito.Mockito.verify(listings).publish(any(), captured.capture(), any());
+        org.assertj.core.api.Assertions.assertThat(captured.getValue().weightGrams()).isEqualTo(2500);
+
+        // 超 1 吨（上限 1_000_000g 同估算端点）：不进领域，直接在交付层 400
+        mvc.perform(post("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("""
+                                {"title":"九成新高数教材","description":"无笔记",
+                                 "conditionLevel":"LIKE_NEW","priceAmountMinor":1500,"currency":"CNY",
+                                 "weightGrams":2000000}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("V166 发布时选跑腿承担方：BUYER 落侧表；写错值 → 400（不静默当成卖家承担）")
+    void publishRecordsErrandFeeBearer() throws Exception {
+        when(listings.publish(any(), any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of()));
+
+        mvc.perform(post("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("""
+                                {"title":"九成新高数教材","description":"无笔记",
+                                 "conditionLevel":"LIKE_NEW","priceAmountMinor":1500,"currency":"CNY",
+                                 "feeBearer":"BUYER"}
+                                """))
+                .andExpect(status().isCreated());
+        org.assertj.core.api.Assertions.assertThat(errandBearers.find(
+                        101L, V2TradeEndpointHarness.LISTING))
+                .contains(com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer.BUYER);
+
+        mvc.perform(post("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("""
+                                {"title":"九成新高数教材","description":"无笔记",
+                                 "conditionLevel":"LIKE_NEW","priceAmountMinor":1500,"currency":"CNY",
+                                 "feeBearer":"RIDER"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
     @DisplayName("账号行读不到 ⇒ seller.handle/verification 整个键缺席（宁缺毋假）；contactPolicy 恒回显")
     void responseOmitsFactsTheDomainDoesNotHold() throws Exception {
         when(listings.publish(any(), any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of()));
@@ -119,7 +192,7 @@ class V2ListingControllerTest {
         com.feige.v2.content.port.AuthorQueryPort unverifiedAuthor = unverifiedAuthorStub(pseudonym);
         MockMvc asStranger = V2TradeEndpointHarness.mvc(
                 new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory(),
-                        listingViews));
+                        listingViews, errandBearerService));
         when(listings.detail(any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of(), true));
         when(wants.countFor(any(), any())).thenReturn(0L);
 
@@ -137,7 +210,7 @@ class V2ListingControllerTest {
         // 卖家本人读同一条匿名商品仍拿到真实昵称——匿名只对外人改展示口径，不改归属事实
         MockMvc asSeller = V2TradeEndpointHarness.mvc(
                 new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory(),
-                        listingViews));
+                        listingViews, errandBearerService));
         asSeller.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
                         .header("Authorization", "Bearer seller-token"))
                 .andExpect(status().isOk())
@@ -379,6 +452,32 @@ class V2ListingControllerTest {
     }
 
     @Test
+    @DisplayName("浏览列表：卖家身份一把 findAuthors 批量取，不逐条 findAuthor（N+1 回归）")
+    void listBatchesAuthorLookupsInsteadOfPerRow() throws Exception {
+        com.feige.v2.content.port.AuthorQueryPort spying = spy(authors());
+        com.feige.v2.contracts.identity.AuthorSnapshot snap =
+                new com.feige.v2.contracts.identity.AuthorSnapshot(V2TradeEndpointHarness.SELLER, "卖家昵称",
+                        V2TradeEndpointHarness.TENANT, com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
+                        false);
+        when(spying.findAuthors(org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(snap));
+        MockMvc spied = V2TradeEndpointHarness.mvc(
+                new V2ListingController(listings, spying, wants, mediaAccess, browseHistory(), listingViews, errandBearerService));
+        when(listings.browse(any(), any(), any())).thenReturn(new CursorPage<>(
+                List.of(listing(SecondhandListing.State.ON_SALE, List.of()),
+                        listing(SecondhandListing.State.ON_SALE, List.of())),
+                null, false));
+
+        spied.perform(get("/api/v2/secondhand/listings").header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].seller.handle").value("卖家昵称"))
+                .andExpect(jsonPath("$.items[1].seller.handle").value("卖家昵称"));
+
+        // 一页两行：批量身份查询恰好一次；逐行 findAuthor 在列表路径上零调用。
+        verify(spying, times(1)).findAuthors(org.mockito.ArgumentMatchers.anyList());
+        verify(spying, never()).findAuthor(any());
+    }
+
+    @Test
     @DisplayName("GET /secondhand/listings/mine：我发布的含终态，items 与详情同一视图，卖家/租户取自签名态")
     void myListingsReturnsCursorPageIncludingTerminalStates() throws Exception {
         when(listings.myListings(any(), any()))
@@ -596,6 +695,27 @@ class V2ListingControllerTest {
         return """
                 {"title":"最简可发布的商品","description":"正文","conditionLevel":"GOOD",
                  "priceAmountMinor":100,"currency":"CNY"}""";
+    }
+
+    /** V166 承担方侧表替身：记下谁被写成了什么，让发布用例能断言选了的真的落了库。 */
+    static final class RecordingErrandBearers
+            implements com.feige.v2.commerce.port.SecondhandListingErrandBearerRepository {
+
+        private final java.util.Map<String, com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer>
+                rows = new java.util.HashMap<>();
+
+        @Override
+        public java.util.Optional<com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer> find(
+                long tenantId, com.feige.v2.kernel.id.PublicId listingId) {
+            return java.util.Optional.ofNullable(rows.get(listingId.value()));
+        }
+
+        @Override
+        public void save(long tenantId, com.feige.v2.kernel.id.PublicId listingId,
+                         com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer bearer,
+                         java.time.Instant at) {
+            rows.put(listingId.value(), bearer);
+        }
     }
 
     private static SecondhandListing listing(SecondhandListing.State state, List<PublicId> mediaIds) {

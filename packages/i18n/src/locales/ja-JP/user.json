@@ -51,7 +51,6 @@
     "allPermissions": "全権限",
     "managePosts": "投稿、コメント、掲示板を管理",
     "manageActivities": "活動、お知らせ、広告を管理",
-    "basicBrowse": "基本閲覧権限",
-    "@review": "needs-native-review"
+    "basicBrowse": "基本閲覧権限"
   }
 }

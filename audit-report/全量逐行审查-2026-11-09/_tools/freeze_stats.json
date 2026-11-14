@@ -1,0 +1,487 @@
+{
+  "t_start": "2026-11-09T17:16:12+08:00",
+  "t_mid": "2026-11-09T17:16:14+08:00",
+  "t_end": "2026-11-09T17:16:17+08:00",
+  "elapsed_sec": 4.6,
+  "a_files": 2981,
+  "a_lines": 638004,
+  "errs": [],
+  "moving": [
+    {
+      "path": "packages/i18n/src/locales/en-US.json",
+      "mt1": 1794215603711146700,
+      "mt2": 1794215776236534700,
+      "size1": 490108,
+      "size2": 487906
+    },
+    {
+      "path": "packages/i18n/src/locales/en-US/admin.json",
+      "mt1": 1794215588922599300,
+      "mt2": 1794215776167134100,
+      "size1": 315124,
+      "size2": 312922
+    },
+    {
+      "path": "packages/i18n/src/locales/ja-JP.json",
+      "mt1": 1794215603725148200,
+      "mt2": 1794215776259586700,
+      "size1": 557883,
+      "size2": 555632
+    },
+    {
+      "path": "packages/i18n/src/locales/ja-JP/admin.json",
+      "mt1": 1794215588924595000,
+      "mt2": 1794215776171398100,
+      "size1": 370137,
+      "size2": 367886
+    },
+    {
+      "path": "packages/i18n/src/locales/zh-CN.json",
+      "mt1": 1794215603702148500,
+      "mt2": 1794215776221156200,
+      "size1": 474495,
+      "size2": 472492
+    },
+    {
+      "path": "packages/i18n/src/locales/zh-CN/admin.json",
+      "mt1": 1794215588917594900,
+      "mt2": 1794215776158854000,
+      "size1": 297477,
+      "size2": 295474
+    },
+    {
+      "path": "packages/i18n/src/locales/zh-TW.json",
+      "mt1": 1794215603718147900,
+      "mt2": 1794215776247237200,
+      "size1": 469981,
+      "size2": 467966
+    },
+    {
+      "path": "packages/i18n/src/locales/zh-TW/admin.json",
+      "mt1": 1794215588920596000,
+      "mt2": 1794215776163027300,
+      "size1": 298101,
+      "size2": 296086
+    }
+  ],
+  "vanished": [],
+  "gap_buckets": {
+    "0": 2881,
+    "6-50": 56,
+    "1-5": 26,
+    "50+": 18
+  },
+  "t2_compare": {
+    "t2_files": 2969,
+    "unchanged": 2926,
+    "modified": [
+      {
+        "path": "apps/mini-program/src/v2/lowcode/render/LowcodeNode.vue",
+        "sha256_before": "af70ca191fd5773893cda3f8808d794e0253eda955c6be5ac72e439c45cb3829",
+        "sha256_after": "6aef827c5c7ec3830540033ec31029c9006738f38917bcaf65324569a8cd0c38",
+        "lines_before": 1086,
+        "lines_after": 1086,
+        "mtime_before": "2026-11-09T08:50:54Z"
+      },
+      {
+        "path": "apps/mini-program/src/v2/lowcode/render/__tests__/use-lowcode-page.spec.ts",
+        "sha256_before": "1bce723906afbc2da9277c2b815eecc52f444e65925788ffa0d3ca1e7ee0e553",
+        "sha256_after": "b02ee21655c8b4b4f5d7fba5efb74ee4f54685442de816ce266619761fc02154",
+        "lines_before": 575,
+        "lines_after": 580,
+        "mtime_before": "2026-11-09T08:53:19Z"
+      },
+      {
+        "path": "apps/mini-program/src/v2/lowcode/render/use-lowcode-page.ts",
+        "sha256_before": "b21222ef96cb6021693c2c9d31aef3e314d361a5ad89e1b4880b696792e463a4",
+        "sha256_after": "8fe0d0e883a9e9e7081ad04eb5be26cd3bed9741a931d59dedeef3f0fb5ed63a",
+        "lines_before": 372,
+        "lines_after": 383,
+        "mtime_before": "2026-11-09T08:53:14Z"
+      },
+      {
+        "path": "apps/mini-program/src/v2/pages-trade/listing-publish/index.spec.ts",
+        "sha256_before": "46bf009dbec9ff66e350f2560ba2cd642cd60ba86c24b22165ddd2ba71ad13d6",
+        "sha256_after": "df3b82b9569d41c496d54b45949390c1d896fd356068a82ddf2c4338a3b23da9",
+        "lines_before": 532,
+        "lines_after": 535,
+        "mtime_before": "2026-11-09T08:45:31Z"
+      },
+      {
+        "path": "apps/mini-program/src/v2/pages-trade/listing-publish/index.vue",
+        "sha256_before": "47b99308ab28c35a71475ed0dcfc8db6be11c9af3ecc39c8043a949683034cae",
+        "sha256_after": "bfecf2c173c016fd352d92d191bd87e07b415c790ea809d1eaf326c6b8c0af65",
+        "lines_before": 1097,
+        "lines_after": 1110,
+        "mtime_before": "2026-11-09T08:44:07Z"
+      },
+      {
+        "path": "apps/mini-program/src/v2/pages-trade/secondhand-order/index.vue",
+        "sha256_before": "baa2d845e41584ccf264c20079f6c502c94d5513942c8e9b04625548c987e647",
+        "sha256_after": "cc69bf059ecc64cd3d42dfc2475c18e619ac2c26d7eefa83ac064e23bcc935ee",
+        "lines_before": 4692,
+        "lines_after": 4696,
+        "mtime_before": "2026-11-08T20:39:18Z"
+      },
+      {
+        "path": "apps/mini-program/src/v2/pages/feedback/index.vue",
+        "sha256_before": "010856f28068e715aaf4ca839ff99ac8dd13ff0e9b32350e63aecb964d2de21b",
+        "sha256_after": "e2c961f1fc73e0ceaf61ca85bd75ccbaefe1d833cb32d39986e4341e37af1f21",
+        "lines_before": 356,
+        "lines_after": 362,
+        "mtime_before": "2026-11-09T08:47:18Z"
+      },
+      {
+        "path": "docker-v2/logs/mysql/slow.log",
+        "sha256_before": "80d01983a2ad748042dc1d4ec6a8df238d1cc076cf412fe1b2fb6b0e8b485284",
+        "sha256_after": "c62ae3b41313016dc0fed04c99a413c24d7c17eb206191ca95a0b913bca17909",
+        "lines_before": 85,
+        "lines_after": 88,
+        "mtime_before": "2026-11-08T19:39:04Z"
+      },
+      {
+        "path": "packages/api-contract/openapi.yaml",
+        "sha256_before": "85d7dcebfff17eb5dcb5d68c1dcd5842c463b3070d8911aabd5350117d3faec8",
+        "sha256_after": "03bcc706a702d8baa570120addbc385909feab22a6d7cdd732a015856af8d183",
+        "lines_before": 20358,
+        "lines_after": 20362,
+        "mtime_before": "2026-11-09T08:41:48Z"
+      },
+      {
+        "path": "packages/api-contract/src/lowcode/component-registry.ts",
+        "sha256_before": "d34bad40dc0b26718f0888eef4a7eaaedb36d00208e8522708dbbb3663620e01",
+        "sha256_after": "2d3f3bc8d9567681ca14c984ab322d542537f3df1338f948d7e2c0c98e41efe8",
+        "lines_before": 1145,
+        "lines_after": 1145,
+        "mtime_before": "2026-11-09T08:51:19Z"
+      },
+      {
+        "path": "packages/api-contract/src/lowcode/templates.ts",
+        "sha256_before": "294939ce67b3420b0942f04c524665fcf630c90f3ae9d51d874239bf82e730d0",
+        "sha256_after": "f3286da6fee4cde5dc0f6c6ccc7136978390a617cfe241fd77de6eeb0f08611d",
+        "lines_before": 1766,
+        "lines_after": 1758,
+        "mtime_before": "2026-11-09T08:52:07Z"
+      },
+      {
+        "path": "packages/api-contract/tests/templates.spec.ts",
+        "sha256_before": "317938cd691b0a2b403a75a43e67fdac13c6881d3d337f5010becc67f3a441d1",
+        "sha256_after": "2c95ccf29b80b7d664cc187bbf6fa7ed8647f2b7a0ef3a4c30e6ca3a980df29b",
+        "lines_before": 345,
+        "lines_after": 352,
+        "mtime_before": "2026-11-09T08:48:21Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/en-US.json",
+        "sha256_before": "578b16eb58cc1b306befc1ba3a915e4681c5f9e43d2cb33d326e2221de7abf9b",
+        "sha256_after": "1511dbdc71cfdec55128e3e2990238b75c490fd429b44a25f2ff3b0bd44b56b8",
+        "lines_before": 9084,
+        "lines_after": 9106,
+        "mtime_before": "2026-11-09T08:53:18Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/en-US/admin.json",
+        "sha256_before": "e50390cdceded993edfea82d0f51ffdd068ff5a6f378a250ae0bf59a4a92e2ed",
+        "sha256_after": "a3423df86c48abe32a18c1af173b2c35179a1a94944bf7bdbc0bc3e799d21e43",
+        "lines_before": 5578,
+        "lines_after": 5599,
+        "mtime_before": "2026-11-09T08:53:12Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/en-US/mini.json",
+        "sha256_before": "5f7d1a1b88c72c581164591426b76c4aab6b31d72d3a1edab8b7315cbdf694e5",
+        "sha256_after": "245c6428e752cccb396775fe28f7c3a0e50958865930789ab990ed17bc6ff1fa",
+        "lines_before": 3060,
+        "lines_after": 3061,
+        "mtime_before": "2026-11-09T08:52:51Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/ja-JP.json",
+        "sha256_before": "58d3ca1e730626bb2a11463fa58154f89af238eb9d1a2463a6158f94bb38a3f8",
+        "sha256_after": "4936116bdbdbb2d2387232e2d2d9ccb60e359f07128114c809f9c0de92d23f13",
+        "lines_before": 9085,
+        "lines_after": 9107,
+        "mtime_before": "2026-11-09T08:53:18Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/ja-JP/admin.json",
+        "sha256_before": "69a0a23276bd58c9e1e1224b0a460a0f3a1ce8b2d968481f2c5bc339499ae9e2",
+        "sha256_after": "7fbb2f60747e24d2b78151c49d0f2a7419efbda064af585f21fc78d4df2aa4a5",
+        "lines_before": 5579,
+        "lines_after": 5600,
+        "mtime_before": "2026-11-09T08:53:12Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/ja-JP/mini.json",
+        "sha256_before": "c27eb659303bcbd7840e896a476a265d317792deb998aebdd575429528830ff5",
+        "sha256_after": "7207bc8c84b60c3c54eec826beed426f670b484e94e5137f369eae61c86bab2f",
+        "lines_before": 3060,
+        "lines_after": 3061,
+        "mtime_before": "2026-11-09T08:52:51Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/zh-CN.json",
+        "sha256_before": "f66d91f63693cb0c2055cdd3bb5753231d8e12324e860f076c396c151e14c396",
+        "sha256_after": "1ac4de9ddd5ab6f9590ce2faaf67621eb7ac0be9bee3a63ac1dc440ec59355ae",
+        "lines_before": 9164,
+        "lines_after": 9186,
+        "mtime_before": "2026-11-09T08:53:18Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/zh-CN/admin.json",
+        "sha256_before": "d9e9654fd31709626b66a013d821256b457ed335484b8b90733054d7ea1ac97d",
+        "sha256_after": "0620980360852ead05372ebe389744e839824d11a448d3cede11b00265327955",
+        "lines_before": 5659,
+        "lines_after": 5680,
+        "mtime_before": "2026-11-08T22:27:44Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/zh-CN/mini.json",
+        "sha256_before": "5540152b2772ef157455792b779c9aff258e83d4bcc75d6fe0557e68edc29954",
+        "sha256_after": "bd8c6bf2a60a249c22107c35d42453f3516fc2d92878b799526ff6b74aba69ac",
+        "lines_before": 3060,
+        "lines_after": 3061,
+        "mtime_before": "2026-11-09T08:44:35Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/zh-TW.json",
+        "sha256_before": "c9a6a5558e04ec3cc313da1eabfcd1cf301f2f51b5788b5cae6da3739b2982fe",
+        "sha256_after": "e158b7c7fb443d8b3bf46c4bc74912db60b7ff2da9ea073dc6fe40e8ca127848",
+        "lines_before": 9084,
+        "lines_after": 9106,
+        "mtime_before": "2026-11-09T08:53:18Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/zh-TW/admin.json",
+        "sha256_before": "bbd30b8b645d357b72e528ac2725d858d19bacf947bbd1816e7c0424d46663b5",
+        "sha256_after": "95c5babbfd60283a5d8dbf72576ce5ec2113a2f42fc95841edfaa03e7264e0ac",
+        "lines_before": 5578,
+        "lines_after": 5599,
+        "mtime_before": "2026-11-09T08:53:12Z"
+      },
+      {
+        "path": "packages/i18n/src/locales/zh-TW/mini.json",
+        "sha256_before": "c3e02c90261715074bf90fd04fcb196bf38f13c5cc73ad12f5df8f31c459aca7",
+        "sha256_after": "684efb057074de46fc67725f4d9d964eb36ec1c1e209fefcc95fdf31f8207203",
+        "lines_before": 3060,
+        "lines_after": 3061,
+        "mtime_before": "2026-11-09T08:52:51Z"
+      },
+      {
+        "path": "server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandListingApplicationService.java",
+        "sha256_before": "32883ce9ed4190a375faa43555d69a18a59515db14c571358f7d2633642259ce",
+        "sha256_after": "fb57bdb473263389a21c27cea7011fdb0ea9688e1b8a07626c9bd22928757179",
+        "lines_before": 656,
+        "lines_after": 681,
+        "mtime_before": "2026-11-08T18:51:07Z"
+      },
+      {
+        "path": "server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandOrderService.java",
+        "sha256_before": "aecf25fa3ef20333630857c576a9025c32372d3766f182ea9580e1f1f47093c1",
+        "sha256_after": "49f924f4298523a7045832e87f5364a7484d60b1c54ddc04a20e4cf2c05f9e23",
+        "lines_before": 871,
+        "lines_after": 877,
+        "mtime_before": "2026-11-08T18:51:07Z"
+      },
+      {
+        "path": "server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/TradeApplicationService.java",
+        "sha256_before": "81a474e3e30dc6da679afe1ff106bc10130be9cc0de32bdba689c82fa91c7bb8",
+        "sha256_after": "1493ba0e45f3b2d1d521038bb2e421eb51cf77a88787a264ee002e8048bea67a",
+        "lines_before": 579,
+        "lines_after": 591,
+        "mtime_before": "2026-11-08T18:51:07Z"
+      },
+      {
+        "path": "server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/policy/SecondhandFeeBreakdown.java",
+        "sha256_before": "4011870fae1df978083e2cac4ee88cd939f0c4dfe8a3f07cf3de6f1ada802764",
+        "sha256_after": "e59683945b28a3e33b76aad62967db92e2b8f8ff8839a8b2bc0c5424a141c79d",
+        "lines_before": 42,
+        "lines_after": 66,
+        "mtime_before": "2026-10-01T15:46:45Z"
+      },
+      {
+        "path": "server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/policy/SecondhandFeeSnapshot.java",
+        "sha256_before": "2e327221b6328c51d2a291cd98f0e1181e32df66af706f93c7c02cd4d2216e99",
+        "sha256_after": "a7244189c0bbe60e65cb84567d363bd307ec8a99e9d430d551e2492358b77508",
+        "lines_before": 63,
+        "lines_after": 74,
+        "mtime_before": "2026-10-09T17:37:55Z"
+      },
+      {
+        "path": "server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/trade/SecondhandListing.java",
+        "sha256_before": "75403410d135e7430824133517bfe7de4c76899740db4f75498175676871015d",
+        "sha256_after": "b18fd0c7dd5512e000b2f290cd628645030e898fb916c2977e13ea5a1bf931b3",
+        "lines_before": 388,
+        "lines_after": 431,
+        "mtime_before": "2026-10-28T19:10:40Z"
+      },
+      {
+        "path": "server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandFeeSnapshotApplicationTest.java",
+        "sha256_before": "7dc5b79fbd96a165a24c2c004a810a89f95b8e5aa233d25c2a42b6aa135144f4",
+        "sha256_after": "00bd94d6dc34780bd5f39a1ed05577123bb52cdb9a0f54685522ad873b9f5983",
+        "lines_before": 180,
+        "lines_after": 228,
+        "mtime_before": "2026-10-26T20:56:37Z"
+      },
+      {
+        "path": "server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandFeeSnapshotPayoutTest.java",
+        "sha256_before": "95f43d00c4c17c5722e3977d868ccac1c896db80b3812a8ef149b416f3a7fd1c",
+        "sha256_after": "b533a1bb91505a44fa08cbbf4dab0669dda2e2d199156b920a770aa8a8f654b4",
+        "lines_before": 85,
+        "lines_after": 108,
+        "mtime_before": "2026-10-09T17:37:20Z"
+      },
+      {
+        "path": "server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandListingLifecycleTest.java",
+        "sha256_before": "c96237ff81c0fd1c23b68aac4b1aa19e06dbb9433555f9cf750dbf5f24584b6e",
+        "sha256_after": "b7c64cbe5064ff185fa2d2d0f47f044ecb42fe28e7732695f0ad10c6db2af3d5",
+        "lines_before": 362,
+        "lines_after": 386,
+        "mtime_before": "2026-10-26T20:56:37Z"
+      },
+      {
+        "path": "server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandFeeSnapshotRepository.java",
+        "sha256_before": "d79741ef3eaf3e546fb70ba4fdcae068b14c52409c3744a46320588dede0e4fe",
+        "sha256_after": "90d35d6cf95ad48cf0c19eb5b228bb2e8650fe2a1d562304291c880dc936dd13",
+        "lines_before": 138,
+        "lines_after": 143,
+        "mtime_before": "2026-10-26T20:56:37Z"
+      },
+      {
+        "path": "server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingRepository.java",
+        "sha256_before": "86197af3681cd8d3a871c6b7075dfd57901e680bfddc076d27b81a2f1fd62185",
+        "sha256_after": "a70a9d679e5dade24601ac8d0db1adc0c307c2cacc20082a12e812a094ca9fd2",
+        "lines_before": 808,
+        "lines_after": 816,
+        "mtime_before": "2026-11-08T18:51:07Z"
+      },
+      {
+        "path": "server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingRepositoryTest.java",
+        "sha256_before": "ba9218daa34b5dcf53151ce7624807cd568ec90778eb4dfaeec379f2e9ba616c",
+        "sha256_after": "9b1e9143fcc0e347ec3b8124c7cf82cf55cd994f99383fa25198d2e924ba7243",
+        "lines_before": 262,
+        "lines_after": 264,
+        "mtime_before": "2026-10-26T20:56:37Z"
+      },
+      {
+        "path": "server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ForumSettingRegistry.java",
+        "sha256_before": "d772872f9ae0def68945336aad41bf04f2beeee4ebf5787190498c47c5020597",
+        "sha256_after": "e60732e1e69817e4fe3e9f61e45dd9bc1736ad27a95eaaddf6c914117d226ccd",
+        "lines_before": 420,
+        "lines_after": 422,
+        "mtime_before": "2026-11-08T22:44:59Z"
+      },
+      {
+        "path": "server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java",
+        "sha256_before": "2c3dd6f30f868a58ecf2be1549810739e9b8b36289cb755ab3a3c9d5fb3913c7",
+        "sha256_after": "48d977fda84a998b050a1e090da8fedcfb9c151c66ea294b573490934bf82b39",
+        "lines_before": 1030,
+        "lines_after": 1030,
+        "mtime_before": "2026-11-08T22:22:20Z"
+      },
+      {
+        "path": "server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderController.java",
+        "sha256_before": "719f6c11a7b42bb9f930ab665d96245d6e7e9868a4f827f42c94857535e589be",
+        "sha256_after": "c993f4d1d0180a8e9c7dc7681d8a85a7e65597d85dfb038c3e42cd8fa8551533",
+        "lines_before": 987,
+        "lines_after": 1032,
+        "mtime_before": "2026-11-08T18:51:07Z"
+      },
+      {
+        "path": "server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2ListingController.java",
+        "sha256_before": "d28a9477a2f563315bc6c9d90b0ea7f963ec371eb40a04b774a5e8cb171c4e77",
+        "sha256_after": "76c4ed7eb4b9204e8b846ededf08c0a7086ce9c5597d45379e1cd152c65e4fd6",
+        "lines_before": 576,
+        "lines_after": 584,
+        "mtime_before": "2026-11-09T08:39:44Z"
+      },
+      {
+        "path": "server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ForumSettingsClientControllerTest.java",
+        "sha256_before": "5c3940c390412e62b3b5e325ed7d39befdee799df9a60a31c3d4b9ae6a7ad1e9",
+        "sha256_after": "1f4f9938e6a5d4cd489212192d9639d02dd296c52ce190ea764e1986b5af5e76",
+        "lines_before": 106,
+        "lines_after": 110,
+        "mtime_before": "2026-11-07T11:34:57Z"
+      },
+      {
+        "path": "server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderControllerTest.java",
+        "sha256_before": "a1b0fcd2c682f69eec8f8dc6da7c73dbf78b2eedc7e6db823cc7a6c93610b8fe",
+        "sha256_after": "b64f16b55d99343fbe2f9bde828e0e3859df3f830d685ebdb6448d5389ffdb04",
+        "lines_before": 1296,
+        "lines_after": 1397,
+        "mtime_before": "2026-11-08T18:51:07Z"
+      },
+      {
+        "path": "server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2ListingControllerTest.java",
+        "sha256_before": "24239e5af0367b16ac5c98bb50626a33606468c36be73d8e6fb3daf77d44cc7b",
+        "sha256_after": "792bad5780bd401114c6d086c3da25de48e6a983bbbf3f18723bd178fc2ac0a6",
+        "lines_before": 712,
+        "lines_after": 747,
+        "mtime_before": "2026-11-09T08:41:00Z"
+      }
+    ],
+    "added": [
+      {
+        "path": "apps/mini-program/src/v2/pages-trade/board/index.config.ts",
+        "module": "mini-program",
+        "lines": 4
+      },
+      {
+        "path": "apps/mini-program/src/v2/pages-trade/payments-detail/index.config.ts",
+        "module": "mini-program",
+        "lines": 4
+      },
+      {
+        "path": "apps/mini-program/src/v2/pages-trade/payments/index.config.ts",
+        "module": "mini-program",
+        "lines": 4
+      },
+      {
+        "path": "apps/mini-program/src/v2/pages-trade/verification/index.config.ts",
+        "module": "mini-program",
+        "lines": 4
+      },
+      {
+        "path": "server-v2/dependency-check-suppressions.xml",
+        "module": "server-v2/config",
+        "lines": 36
+      },
+      {
+        "path": "server-v2/feige-bootstrap/src/main/resources/application.yml",
+        "module": "server-v2/config",
+        "lines": 524
+      },
+      {
+        "path": "server-v2/feige-bootstrap/src/main/resources/db/migration/V169__secondhand_listing_weight.sql",
+        "module": "flyway-migration",
+        "lines": 14
+      },
+      {
+        "path": "server-v2/feige-bootstrap/src/main/resources/db/migration/V170__secondhand_errand_fee_merged_payment.sql",
+        "module": "flyway-migration",
+        "lines": 7
+      },
+      {
+        "path": "server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U169__secondhand_listing_weight.sql",
+        "module": "flyway-migration",
+        "lines": 4
+      },
+      {
+        "path": "server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U170__secondhand_errand_fee_merged_payment.sql",
+        "module": "flyway-migration",
+        "lines": 1
+      },
+      {
+        "path": "server-v2/feige-bootstrap/src/test/resources/archunit.properties",
+        "module": "server-v2/config",
+        "lines": 4
+      },
+      {
+        "path": "server-v2/v2-spotbugs-excludes.xml",
+        "module": "server-v2/config",
+        "lines": 175
+      }
+    ],
+    "removed": []
+  }
+}

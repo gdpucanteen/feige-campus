@@ -11,11 +11,8 @@
  *    （绝不返回空串——那样界面上会变成"悄悄消失的文案"）；
  *  - `initMiniI18n()` 在应用入口调用一次：本地存储 → 系统语言 → zh-CN。
  */
-import { ref } from 'vue'
-import zhCNMini from '../../../../../packages/i18n/src/locales/zh-CN/mini.json'
-import enUSMini from '../../../../../packages/i18n/src/locales/en-US/mini.json'
-import zhTWMini from '../../../../../packages/i18n/src/locales/zh-TW/mini.json'
-import jaJPMini from '../../../../../packages/i18n/src/locales/ja-JP/mini.json'
+import { reactive, ref } from 'vue'
+import { STATIC_PACKS, loadPack } from './packs'
 
 export type MiniLocale = 'zh-CN' | 'en-US' | 'zh-TW' | 'ja-JP'
 
@@ -30,16 +27,31 @@ function rootOf(mod: unknown): MessageTree {
   return (root?.mini as MessageTree | undefined) ?? {}
 }
 
-/** 语言包根统一是 `{ "mini": {...} }`（与 i18n 包模块文件约定一致），这里只取 mini 子树。 */
-const MESSAGES: Record<MiniLocale, MessageTree> = {
-  'zh-CN': rootOf(zhCNMini),
-  'en-US': rootOf(enUSMini),
-  'zh-TW': rootOf(zhTWMini),
-  'ja-JP': rootOf(jaJPMini),
+/**
+ * 已装载的语言包。`reactive` 是必需的：H5 端非中文语言包按需加载完成后再写入，
+ * 依赖 `t()` 的模板必须能感知到"这次真的有文案了"。
+ */
+const MESSAGES = reactive<Partial<Record<MiniLocale, MessageTree>>>({})
+
+for (const key of MINI_LOCALES) {
+  const mod = STATIC_PACKS[key]
+  if (mod) MESSAGES[key] = rootOf(mod)
+}
+
+/** 缺包就按需补一次；失败保持 zh-CN 回退（委派给 t() 的缺键回退，不阻断界面）。 */
+function ensurePack(target: MiniLocale): void {
+  if (MESSAGES[target]) return
+  void loadPack(target)
+    .then((mod) => {
+      if (mod && !MESSAGES[target]) MESSAGES[target] = rootOf(mod)
+    })
+    .catch(() => {
+      // 按需包拉取失败：继续用 zh-CN 文案，语言选项仍可切回中文
+    })
 }
 
 /** 供键校验测试读取（只读视图；运行时唯一入口是 t()/setLocale()）。 */
-export const MINI_MESSAGES: Readonly<Record<MiniLocale, MessageTree>> = MESSAGES
+export const MINI_MESSAGES: Readonly<Partial<Record<MiniLocale, MessageTree>>> = MESSAGES
 
 const STORAGE_KEY = 'feige.mini.locale'
 
@@ -125,6 +137,9 @@ function readSystemLocale(): MiniLocale | null {
 /** 当前语言（响应式；模板中调用 t() 即建立依赖）。 */
 export const locale = ref<MiniLocale>(readSavedLocale() ?? readSystemLocale() ?? 'zh-CN')
 
+// H5 下若启动语言不是中文，先补包；补完前界面走 zh-CN 回退，不会出现 key。
+ensurePack(locale.value)
+
 function lookup(tree: MessageTree, key: string): string | undefined {
   let cursor: unknown = tree
   for (const part of key.split('.')) {
@@ -141,7 +156,8 @@ function lookup(tree: MessageTree, key: string): string | undefined {
 export function t(key: string, params?: Record<string, string | number>): string {
   // 源码里的 key 一律带 `mini.` 命名空间前缀（与语言包文件根同名）；查找时剥掉根键。
   const localKey = key.startsWith('mini.') ? key.slice('mini.'.length) : key
-  const text = lookup(MESSAGES[locale.value], localKey) ?? lookup(MESSAGES['zh-CN'], localKey) ?? key
+  const tree = MESSAGES[locale.value]
+  const text = lookup(tree ?? {}, localKey) ?? lookup(MESSAGES['zh-CN'] ?? {}, localKey) ?? key
   if (!params) return text
   return text.replace(/\{(\w+)\}/g, (matched, name: string) => (
     params[name] === undefined ? matched : String(params[name])
@@ -153,12 +169,15 @@ export function setLocale(next: MiniLocale): boolean {
   if (!MINI_LOCALES.includes(next)) return false
   locale.value = next
   writeStored(STORAGE_KEY, next)
+  // H5：切到非中文时按需补包（weapp 早已全量静态，ensurePack 是空操作）。
+  ensurePack(next)
   return true
 }
 
 /** 应用入口调一次：恢复上次选择/跟随系统。返回最终生效语言。 */
 export function initMiniI18n(): MiniLocale {
   locale.value = readSavedLocale() ?? readSystemLocale() ?? 'zh-CN'
+  ensurePack(locale.value)
   return locale.value
 }
 

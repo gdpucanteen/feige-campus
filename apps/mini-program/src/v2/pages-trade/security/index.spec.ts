@@ -13,13 +13,17 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { identityApi, taro } = vi.hoisted(() => ({
+const { identityApi, taro, silentAuth } = vi.hoisted(() => ({
   identityApi: {
     changePassword: vi.fn(),
     listSessions: vi.fn(),
     revokeSession: vi.fn(),
     getSecurityQuestionStatus: vi.fn(),
     enrollSecurityQuestions: vi.fn(),
+    myPermissions: vi.fn(),
+    mfaStatus: vi.fn(),
+    enrollMfa: vi.fn(),
+    verifyMfa: vi.fn(),
   },
   taro: {
     getCurrentInstance: vi.fn(() => ({ router: { params: {} } })),
@@ -30,10 +34,15 @@ const { identityApi, taro } = vi.hoisted(() => ({
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
   },
+  silentAuth: {
+    markLoggedOut: vi.fn(),
+  },
 }))
 
 vi.mock('../../services/api/identity', () => identityApi)
 vi.mock('@tarojs/taro', () => ({ default: taro }))
+// 登录优化批次：退出当前设备 = 登出，必须经 markLoggedOut 抑制无感重登。
+vi.mock('../../services/auth/silent-login', () => silentAuth)
 
 function apiError(code: string, httpStatus: number, message: string): V2ApiError {
   return new V2ApiError({
@@ -283,6 +292,8 @@ describe('登录设备会话', () => {
     // createTaroTokenStore.clear() → 清 storage
     expect(taro.removeStorageSync).toHaveBeenCalled()
     expect(taro.redirectTo).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining('pages/auth/index') }))
+    // 登录优化批次：退出当前设备 = 登出，必须抑制无感重登（否则 auth 页把用户自动签回）
+    expect(silentAuth.markLoggedOut).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
@@ -380,6 +391,45 @@ describe('V72 密保问题登记', () => {
     await flushPromises()
     expect(String(vm.sqError)).toContain('当前密码不正确')
     expect(taro.showToast).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('我的权限：只读展示每条 label+key；非管理员不展示两步验证卡', async () => {
+    identityApi.myPermissions.mockResolvedValue({
+      isAdmin: false,
+      keys: ['content.moderate'],
+      permissions: [{ key: 'content.moderate', label: '内容审核' }],
+      source: 'BUILTIN',
+    })
+    const wrapper = await mountPage()
+    expect(wrapper.findAll('.v2-security__perm-row')).toHaveLength(1)
+    expect(wrapper.text()).toContain('内容审核')
+    expect(wrapper.text()).toContain('content.moderate')
+    expect(wrapper.text()).not.toContain('两步验证')
+    wrapper.unmount()
+  })
+
+  it('两步验证：管理员生成绑定密钥后可读出 TOTP secret', async () => {
+    identityApi.myPermissions.mockResolvedValue({
+      isAdmin: true,
+      keys: [],
+      permissions: [],
+      source: 'BUILTIN',
+    })
+    identityApi.mfaStatus.mockResolvedValue({ enrolled: false, method: 'TOTP' })
+    identityApi.enrollMfa.mockResolvedValue({
+      challengeId: 'challenge-1',
+      verifyRequired: true,
+      provisioningUri: 'otpauth://totp/feige?secret=ABC123XYZ',
+      expiresAt: '2026-11-09T12:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = expose(wrapper)
+    vm.mfaPassword = 'Passw0rd-2026'
+    await vm.startMfaEnroll()
+    await flushPromises()
+    expect(String(vm.mfaStep)).toBe('challenge')
+    expect(String(vm.mfaSecret)).toBe('ABC123XYZ')
     wrapper.unmount()
   })
 })

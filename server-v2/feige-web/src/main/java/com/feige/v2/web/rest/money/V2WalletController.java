@@ -100,7 +100,9 @@ public class V2WalletController {
     @GetMapping
     public WalletView getWallet(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        return viewOf(wallets.walletOf(actor.tenantId(), actor.actorId()));
+        WalletAccount wallet = wallets.walletOf(actor.tenantId(), actor.actorId());
+        // V173 售后冻结：卖家能看见"这部分钱为什么提不走"（口径与提现闸门完全同一个来源）
+        return viewOf(wallet, wallets.afterSaleHold(actor.tenantId(), wallet.accountId()));
     }
 
     // ------------------------------------------------------------------ 充值下单
@@ -213,9 +215,14 @@ public class V2WalletController {
                             Map<String, String> gatewayParams, Instant expiresAt) {
     }
 
-    /** 契约 {@code WalletAccount}。 */
+    /**
+     * 契约 {@code WalletAccount}。
+     *
+     * <p>{@code afterSaleHoldMinor} 只在确有售后冻结时下发（非零），缺省表示没有——
+     * 与 {@code default-property-inclusion: non_null} 一致，不给页面一个"0 元冻结中"的假条目。
+     */
     public record WalletView(String accountId, String currency, long availableAmountMinor, long frozenAmountMinor,
-                             Instant updatedAt) {
+                             Instant updatedAt, Long afterSaleHoldMinor) {
     }
 
     /** 契约 {@code LedgerEntryListResponse}。 */
@@ -230,9 +237,10 @@ public class V2WalletController {
 
     // ------------------------------------------------------------------ 映射
 
-    static WalletView viewOf(WalletAccount wallet) {
+    static WalletView viewOf(WalletAccount wallet, Money afterSaleHold) {
+        Long holdMinor = afterSaleHold == null || afterSaleHold.isZero() ? null : afterSaleHold.minor();
         return new WalletView(wallet.accountId().value(), wallet.currency(), wallet.available().minor(),
-                wallet.frozen().minor(), wallet.updatedAt());
+                wallet.frozen().minor(), wallet.updatedAt(), holdMinor);
     }
 
     static LedgerEntryView viewOf(LedgerEntry entry) {

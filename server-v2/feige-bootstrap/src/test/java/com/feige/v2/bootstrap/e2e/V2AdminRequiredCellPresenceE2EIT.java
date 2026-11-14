@@ -242,9 +242,10 @@ class V2AdminRequiredCellPresenceE2EIT extends V2EndToEndFixture {
                         + " VALUES (?, ?, ?, ?, 'PUBLISHED', ?, ?, 1, ?, 1, ?)",
                 bytes(PublicId.random()), SCHOOL_PRESENCE, "系统维护公告", new byte[] {1, 2},
                 utc(T0.plusSeconds(60)), utc(T0.plusSeconds(3600)), bytes(PublicId.random()), utc(T0));
-        jdbc.update("INSERT INTO page_template (id, tenant_id, slug, name, state, head_revision,"
+        // V174 起 page_key 是 NOT NULL（同逻辑页多方案的稳定标识，存量回填为 slug），种子必须一并给。
+        jdbc.update("INSERT INTO page_template (id, tenant_id, slug, page_key, name, state, head_revision,"
                         + " published_revision, version, created_at, updated_at)"
-                        + " VALUES (?, ?, 'home-presence', '首页', 'PUBLISHED', 2, 2, 2, ?, ?)",
+                        + " VALUES (?, ?, 'home-presence', 'home-presence', '首页', 'PUBLISHED', 2, 2, 2, ?, ?)",
                 bytes(PublicId.random()), SCHOOL_PRESENCE, utc(T0), utc(T0));
         PublicId courseId = PublicId.random();
         jdbc.update("INSERT INTO course (id, tenant_id, code, name, credit, source, version, created_at)"

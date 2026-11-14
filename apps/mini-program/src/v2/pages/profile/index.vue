@@ -1,16 +1,12 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-profile feige-page">
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+    <feige-loading v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-profile__body">
-      <!-- 管理模式黄条（仅管理员可见且手动开启后出现）：提醒当前处于管理视图，长按帖子/评论出管理菜单 -->
-      <view v-if="adminModeEnabled" class="v2-profile__admin-banner">
-        <view class="feige-i feige-i-shield-indigo v2-profile__admin-banner-icon" />
-        <text>{{ t('mini.common.adminModeOn') }}</text>
-      </view>
+      <!-- 不设"管理模式"提示条：管理身份是后台配置的结果，不需要在个人页长期挂一块牌子向旁人昭示 -->
 
       <!-- 账号受限状态卡（被禁言本人视角）：me() 回填 mutedUntil 后由共享 store 驱动。 -->
       <view v-if="restriction.kind === 'MUTED'" class="v2-profile__restrict-card">
@@ -36,14 +32,14 @@
            Threads 式扁平排版（2026-10-07 实测口径）：页面底色直出、无渐变卡/光晕/投影，
            品牌渐变只保留在头像本身（与全站头像同源） -->
       <view class="v2-profile__identity">
-        <view class="feige-avatar feige-avatar--lg v2-profile__avatar">
-          <text>{{ avatarInitial }}</text>
-        </view>
+        <FeigeAvatar class="v2-profile__avatar" :name="avatarInitial" :size="96" />
         <view class="v2-profile__identity-main">
           <text class="v2-profile__nickname">{{ user?.nickname || t('mini.profile.defaultNickname') }}</text>
           <view class="v2-profile__tags">
-            <text v-if="campusBadgeVisible" class="feige-tag">{{ user?.tenantName || t('mini.profile.tenantPrefix', { id: user?.tenantId ?? '-' }) }}</text>
-            <text class="feige-tag" :class="verificationTone === 'ok' ? 'feige-tag--green' : 'feige-tag--orange'">{{ verificationLabel }}</text>
+            <!-- 租户芯片：名称优先，退到「租户 <id>」；两样都没有就整枚不渲染，
+                 别把「租户 -」这种占位当成学校名展示 -->
+            <text v-if="campusBadgeVisible && (user?.tenantName || user?.tenantId)" class="feige-tag">{{ user?.tenantName || t('mini.profile.tenantPrefix', { id: user?.tenantId }) }}</text>
+            <text class="feige-tag v2-profile__verification-tag" :class="verificationTone === 'ok' ? 'feige-tag--green' : 'feige-tag--orange'" @tap="openVerificationHistory">{{ verificationLabel }}</text>
           </view>
         </view>
         <view class="v2-profile__identity-actions">
@@ -120,7 +116,7 @@
           >
             <text class="v2-profile__order-biz">{{ bizLabel(order.bizType) }}</text>
             <text class="v2-profile__order-amount feige-num">{{ formatMoney(order.amountMinor, order.currency) }}</text>
-            <text class="v2-profile__order-state">{{ order.status }}</text>
+            <text class="v2-profile__order-state">{{ orderStatusLabel(order.status) }}</text>
           </view>
         </view>
         <view v-else-if="!paymentsError" class="v2-profile__muted">{{ t('mini.profile.noOrders') }}</view>
@@ -128,12 +124,6 @@
 
       <!-- 功能入口：单色线性图标（与全站图标语言一致，Threads 式极简）；每个入口指向的消费端页面由对应功能提供；入口存在而页面缺失视为缺陷 -->
       <view class="feige-cells">
-        <!-- 管理员订单处置（2026-11-01）：二手/跑腿订单的移动端基本强操作，仅管理角色可见 -->
-        <view v-if="isAdminUser" class="feige-cell" @tap="go('/v2/pages-trade/admin-orders/index')">
-          <view class="feige-i feige-i-shield-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.adminOrders.title') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/notifications/index')">
           <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">{{ t('mini.profile.notifications') }}</text>
@@ -198,6 +188,12 @@
         <view class="feige-cell" @tap="go('/v2/pages-trade/rider-earnings/index')">
           <view class="feige-i feige-i-receipt-indigo v2-profile__menu-glyph" />
           <text class="feige-cell__label">{{ t('mini.errandEarnings.pageTitle') }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <!-- 定向邀约（V175）：后台点名请我接的单；没人请我时是空态，不占用额外入口 -->
+        <view class="feige-cell" @tap="go('/v2/pages-trade/rider-invites/index')">
+          <view class="feige-i feige-i-send-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('mini.profile.riderInvites') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <!-- 校园跑腿产品入口（F1 顶部减法）：信息流四宫格撤下后，跑腿的正式入口在"我的"；
@@ -296,6 +292,7 @@
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 
 /**
  * V2 平行实现：个人中心（身份 + 钱包 + 最近订单）。
@@ -313,7 +310,9 @@ import { copyTextWithToast } from '../../shared/clipboard'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
 import { errorTextOf, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
-import { adminModeEnabled, isAdminRole, setAdminRole } from '../shared/admin-mode'
+import FeigeLoading from '../shared/FeigeLoading.vue'
+import FeigeAvatar from '../shared/FeigeAvatar.vue'
+import { setAdminRole } from '../shared/admin-mode'
 import { accountRestriction, alertAccountRestrictionOnEnter, applyRestrictionFromProfile, formatMuteRemaining } from '../shared/account-restriction'
 // R-15 第二刀：登录态只读消费 session store（不写 storage、不改变数据获取逻辑）。
 import { useSessionStore } from '../../stores/session'
@@ -321,6 +320,7 @@ import { useSessionStore } from '../../stores/session'
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.tpl.profile')
 const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
@@ -371,7 +371,8 @@ const verificationLabel = computed(() => {
 const verificationTone = computed(() => (verificationLabel.value === t('mini.profile.verification.VERIFIED') ? 'ok' : 'warn'))
 
 // ---------- 管理视角（身份驱动）：管理员打开即管，无需手动开关（2026-11-01 PM 审查改造） ----------
-const isAdminUser = computed(() => isAdminRole(user.value?.role))
+// 管理能力不再从角色推导：本页不提供管理入口（后台授权后靠长按使用），故无需本地判定。
+
 
 // ---------- 账号受限状态（被禁言本人视角；me() 回填后由共享 store 驱动） ----------
 const restriction = accountRestriction
@@ -385,6 +386,28 @@ function bizLabel(bizType: string): string {
   return BIZ_LABELS[bizType] ?? bizType
 }
 
+/**
+ * 最近订单的支付状态文案（7.补.80）。
+ *
+ * 模板原先直接渲染 `{{ order.status }}`，数据态实拍里会露出 `PAID` / `SHIPPED` 这种原始枚举，
+ * 与「支付记录」页（pages-trade/payments 有 STATUS_LABELS）中文口径不一致。
+ * 这里复用同一批 i18n 键（mini.payments.status.*），枚举新增时只补键不改代码；未知值兜底回原值，不显示空白。
+ */
+const ORDER_STATUS_KEYS: Record<string, string> = {
+  CREATED: 'mini.payments.status.created',
+  PAYING: 'mini.payments.status.paying',
+  SUCCEEDED: 'mini.payments.status.succeeded',
+  FAILED: 'mini.payments.status.failed',
+  CLOSED: 'mini.payments.status.closed',
+  REFUNDED: 'mini.payments.status.refunded',
+  PARTIAL_REFUNDED: 'mini.payments.status.partialRefunded',
+}
+
+function orderStatusLabel(status: string): string {
+  const key = ORDER_STATUS_KEYS[status]
+  return key ? t(key) : status
+}
+
 /** 复制本人账号 ID（中转交接时发给对方骑手）。 */
 async function copyAccountId(): Promise<void> {
   const id = user.value?.userId
@@ -394,6 +417,11 @@ async function copyAccountId(): Promise<void> {
 
 function goAuth(): void {
   Taro.navigateTo({ url: '/v2/pages/auth/index' })
+}
+
+/** 认证标签进认证中心：被拒/被撤销时用户需要看到具体原因，而不是只有 profile 上变色的一行字。 */
+function openVerificationHistory(): void {
+  Taro.navigateTo({ url: '/v2/pages-trade/verification/index' })
 }
 
 function goSettings(): void {
@@ -539,9 +567,7 @@ defineExpose({
   goSettings,
   goSecurity,
   go,
-  isAdminUser,
   muteStatusText,
-  adminModeEnabled,
 })
 
 onMounted(() => {
@@ -591,11 +617,11 @@ useDidShow(() => {
     &:active { transform: scale(0.97); }
   }
   &__stat-num {
-    font-size: calc(34rpx * var(--feige-font-scale, 1));
+    font-size: calc(36rpx * var(--feige-font-scale, 1));
     font-weight: 800;
     color: var(--feige-text);
   }
-  &__stat-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__stat-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   /* 账号 ID（中转交接用）：骑手把 ID 发给同事，对方在跑腿单里发起交接。 */
   &__account-id {
     display: flex;
@@ -603,14 +629,14 @@ useDidShow(() => {
     gap: 12rpx;
     margin-top: 4rpx;
   }
-  &__account-id-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__account-id-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__account-id-value {
     flex: 1;
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
     word-break: break-all;
   }
-  &__account-id-copy { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary, #4f46e5); }
+  &__account-id-copy { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary, #000000); }
   /* 我的交易宫格（对标闲鱼）：4 列图标入口 */
   &__trade-grid {
     display: flex;
@@ -627,7 +653,7 @@ useDidShow(() => {
     &:active { transform: scale(0.97); }
   }
   &__trade-glyph { width: 44rpx; height: 44rpx; }
-  &__trade-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__trade-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__identity {
     display: flex;
     align-items: center;
@@ -638,7 +664,7 @@ useDidShow(() => {
     box-shadow: var(--feige-shadow-soft);
   }
   &__identity-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12rpx; }
-  &__nickname { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__nickname { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__tags { display: flex; gap: 10rpx; flex-wrap: wrap; }
   &__identity-actions { display: flex; flex-direction: column; gap: 10rpx; }
   /* 主行动（去认证）：CTA 蓝底白字胶囊，与 publish 发布键同口径 */
@@ -646,7 +672,7 @@ useDidShow(() => {
     height: 54rpx;
     line-height: 54rpx;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-on-cta);
     font-weight: 700;
     transition: transform 120ms ease;
     &:active { transform: scale(0.98); }
@@ -662,12 +688,12 @@ useDidShow(() => {
   /* 卡片头图标：单色线性（无底色 chip），与全站图标语言一致 */
   &__card-glyph { width: 32rpx; height: 32rpx; }
   &__card-title { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__card-link { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
-  &__card-error { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__card-link { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__card-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
   &__wallet { display: flex; gap: 24rpx; flex-wrap: wrap; }
   &__amount { display: flex; flex-direction: column; gap: 4rpx; min-width: 140rpx; }
-  &__amount-value { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__amount-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__amount-value { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__amount-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__orders { display: flex; flex-direction: column; }
   &__order {
     display: flex;
@@ -675,13 +701,15 @@ useDidShow(() => {
     gap: 16rpx;
     font-size: calc(26rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
-    border-bottom: 1rpx solid var(--feige-border);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     padding: 24rpx 0;
     &:last-child { border-bottom: 0; padding-bottom: 0; }
   }
-  &__order-biz { width: 150rpx; color: var(--feige-text); font-weight: 600; }
-  &__order-amount { font-weight: 700; color: var(--feige-text); }
-  &__order-state { margin-left: auto; color: var(--feige-text-tertiary); font-size: calc(23rpx * var(--feige-font-scale, 1)); }
+  &__order-biz { width: 150rpx; flex: none; color: var(--feige-text); font-weight: 600; }
+  /* 金额列右对齐：金额位数不同（¥8.00 / ¥129.00 / ¥500.00）时左对齐会让右缘犬牙交错，
+     数字列按财务口径统一右对齐；状态列固定宽再右对齐，整列与右缘齐平。 */
+  &__order-amount { flex: 1; min-width: 0; text-align: right; font-weight: 700; color: var(--feige-text); }
+  &__order-state { flex: none; min-width: 132rpx; text-align: right; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   &__muted { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   /* 菜单行图标：单色线性裸图标（无 chip 底），尺寸对齐 cell 文字节奏；
      cell 上下内边距 24rpx、横向对齐 body 28rpx（不再二次缩进） */
@@ -714,7 +742,7 @@ useDidShow(() => {
     &--banned { background: var(--feige-danger-bg); }
   }
   &__restrict-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-warning); }
-  &__restrict-card--banned &__restrict-title { color: var(--feige-danger); }
-  &__restrict-detail { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__restrict-card--banned &__restrict-title { color: var(--feige-danger-text); }
+  &__restrict-detail { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 }
 </style>

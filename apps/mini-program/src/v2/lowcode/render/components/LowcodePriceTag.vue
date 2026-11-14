@@ -70,6 +70,6 @@ const unitStyle = computed(() => ({
   margin-left: 8rpx;
 }
 .lowcode-price-tag__unit {
-  font-size: calc(22rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 </style>

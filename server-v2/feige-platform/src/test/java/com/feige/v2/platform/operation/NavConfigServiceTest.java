@@ -233,7 +233,7 @@ class NavConfigServiceTest {
     }
 
     @Test
-    @DisplayName("保存成功后本实例用新鲜缓存应答，不打库（60s TTL 命中）")
+    @DisplayName("保存成功后本实例用新鲜缓存应答，不打库（10s TTL 命中）")
     void updateRefreshesCache() {
         FakeStore store = new FakeStore();
         NavConfigService service = service(store);

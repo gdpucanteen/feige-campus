@@ -48,16 +48,17 @@
       </view>
     </view>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
+    <FeigeSkeleton v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-campus__body">
-      <view v-if="state === 'empty'" class="feige-phase">
-        <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-campus__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ EMPTY_TEXT[activeTab] }}</text>
-        <text class="feige-empty__copy">{{ EMPTY_COPY[activeTab] }}</text>
-      </view>
+      <FeigeEmpty
+        v-if="state === 'empty'"
+        icon="feige-i-bell-indigo"
+        :title="EMPTY_TEXT[activeTab]"
+        :copy="EMPTY_COPY[activeTab]"
+      />
 
       <!-- 公告：标题 + 正文 + 发布时间；publishedAt 缺失时如实回退创建时间并标注（契约事实见脚本注释） -->
       <view v-else-if="activeTab === 'announcements'" class="v2-campus__list">
@@ -68,7 +69,7 @@
         </view>
       </view>
 
-      <!-- 活动：字段按 schema UserActivity 有什么渲染什么（无 location/signedUpCount，那是管理端形状） -->
+      <!-- 活动：字段按 schema UserActivity 有什么渲染什么（location 自 V155 起、coverMediaId 自 V161 起是真实列） -->
       <view v-else-if="activeTab === 'activities'" class="v2-campus__list">
         <view
           v-for="item in activities"
@@ -77,12 +78,16 @@
           class="v2-campus__card"
           :class="{ 'v2-campus__card--highlight': item.id === deepLinkActivityId }"
         >
+          <FeigeImage v-if="item.coverMediaId && activityCoverUrls[item.coverMediaId]"
+                      class="v2-campus__cover" mode="aspectFill"
+                      :src="activityCoverUrls[item.coverMediaId]" />
           <view class="v2-campus__card-head">
             <text class="v2-campus__card-title">{{ item.title }}</text>
             <text class="v2-campus__badge">{{ activityStateLabel(item.state) }}</text>
           </view>
           <text v-if="item.description" class="v2-campus__card-text">{{ item.description }}</text>
           <text class="v2-campus__card-meta">{{ t('mini.tpl.event-time') }}{{ activityTimeOf(item) }}</text>
+          <text v-if="item.location" class="v2-campus__card-meta">{{ t('mini.tpl.event-location') }}{{ item.location }}</text>
           <view class="v2-campus__card-foot">
             <text v-if="activityPriceOf(item)" class="v2-campus__price">{{ activityPriceOf(item) }}</text>
             <text v-if="item.capacity !== undefined" class="v2-campus__quota">
@@ -114,9 +119,9 @@
         </view>
       </view>
 
-      <!-- 板块：契约注明 description 在 board 表没有列、响应当前不携带；字段 optional，渲染不到就空着 -->
+      <!-- 板块：description 自 V156 起是服务端真实列（可空），有值才渲染 -->
       <view v-else class="v2-campus__list">
-        <view v-for="item in boards" :key="item.id" class="v2-campus__card">
+        <view v-for="item in boards" :key="item.id" class="v2-campus__card feige-press" @tap="openBoard(item)">
           <view class="v2-campus__card-head">
             <text class="v2-campus__card-title">{{ item.name }}</text>
             <text v-if="item.requiresVerification" class="v2-campus__badge">{{ t('mini.campus.requiresVerification') }}</text>
@@ -136,6 +141,7 @@
 
 <script setup lang="ts">
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -144,12 +150,13 @@ import { useFontScale } from '../../shared/theme'
  *  - GET /api/v2/announcements 只出 PUBLISHED 且在有效期内的公告（schoolId 由服务端从登录态解析，
  *    不接受请求参数）；UserAnnouncement.publishedAt 是可选字段——缺失时如实回退展示 createdAt 并标注。
  *  - GET /api/v2/activities 只出可见状态集合（OPEN/FULL/CLOSED/SETTLED），DRAFT/CANCELLED 不出用户侧；
- *    UserActivity 不带 location/signedUpCount（那是管理端 Activity 的形状），页面不渲染不存在的字段。
- *  - GET /api/v2/boards 只出 ACTIVE 板块；契约注明 description 在 board 表没有列、响应当前不携带。
+ *    UserActivity 带 location（V155 起的真实列，可空）与 signedUpCount，页面有值才渲染。
+ *  - GET /api/v2/boards 只出 ACTIVE 板块；description 自 V156 起是 board 表真实列（可空），有值才渲染。
  * 三个 Tab 复用同一套五态加载状态机，切换即重建游标（旧响应按 generation 丢弃，不覆盖新列表）。
  */
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import Taro, { useReachBottom, useRouter } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import {
   activitiesPager,
   announcementsPager,
@@ -166,9 +173,13 @@ import {
   type UserAnnouncement,
 } from '../../services/api/campus'
 import { runPaymentFlow } from '../../payments/payment-flow'
+import { getMediaDownloadUrls } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
+import FeigeImage from '../../pages/shared/FeigeImage.vue'
 // ── 低代码壳（整页渲染试点）：运行时渲染器与 Taro 平台适配器 ──
 import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
 import { regionStyle } from '../../lowcode/render/region-style'
@@ -179,6 +190,7 @@ import { useLowcodePage } from '../../lowcode/render/use-lowcode-page'
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.profile.campusFeed')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 // ── 低代码壳：整页渲染试点（pageKey=campus-index）。
@@ -260,9 +272,29 @@ const announcements = ref<UserAnnouncement[]>([])
 const activities = ref<UserActivity[]>([])
 const courses = ref<CourseBrowseItem[]>([])
 const boards = ref<Board[]>([])
+const activityCoverUrls = reactive<Record<string, string>>({})
 const loadingMore = ref(false)
 const moreError = ref('')
 const exhausted = ref(false)
+
+/**
+ * 活动封面按 mediaId 现签：列表一次批量换链（services/api/content 的 download-urls），
+ * 单条失败只留空、不因一张坏图让整批活动没有封面。签名 URL 只活在内存，不持久化。
+ */
+async function loadActivityCovers(items: UserActivity[]): Promise<void> {
+  const ids = items
+    .map((item) => item.coverMediaId)
+    .filter((id): id is string => typeof id === 'string' && id !== '' && activityCoverUrls[id] === undefined)
+  if (ids.length === 0) return
+  try {
+    const batch = await getMediaDownloadUrls(ids)
+    for (const [mediaId, entry] of Object.entries(batch.urls)) {
+      if (entry?.url) activityCoverUrls[mediaId] = entry.url
+    }
+  } catch {
+    // 静默降级：封面是列表增强信息，取链失败不打断活动浏览/报名
+  }
+}
 
 // V94 报名：activityId → 我的报名事实（含已取消行，用来区分“没报过”和“取消过”）
 const mySignups = reactive<Record<string, ActivitySignupItem>>({})
@@ -345,14 +377,11 @@ async function signUp(item: UserActivity): Promise<void> {
       })
       await settlePayment(item, result.outcome)
     } else {
-      Taro.showToast({
-        title: receipt.signup.state === 'WAITLISTED'
-          ? t('mini.campus.waitlistSucceeded') : t('mini.campus.signupSucceeded'),
-        icon: 'none',
-      })
+      feigeToast(receipt.signup.state === 'WAITLISTED'
+        ? t('mini.campus.waitlistSucceeded') : t('mini.campus.signupSucceeded'))
     }
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.campus.signupFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.campus.signupFailed')))
   } finally {
     signupBusyId.value = ''
   }
@@ -364,21 +393,18 @@ async function signUp(item: UserActivity): Promise<void> {
  */
 async function settlePayment(item: UserActivity, outcome: string): Promise<void> {
   if (outcome === 'cancelled') {
-    Taro.showToast({ title: t('mini.campus.paymentCancelled'), icon: 'none' })
+    feigeToast(t('mini.campus.paymentCancelled'))
     return
   }
   const settled = await waitForSignup(item.id)
   if (settled) {
     mySignups[item.id] = settled
     if (settled.state === 'SIGNED_UP') {
-      Taro.showToast({ title: t('mini.campus.ticketSignupSucceeded'), icon: 'none' })
+      feigeToast(t('mini.campus.ticketSignupSucceeded'))
       return
     }
   }
-  Taro.showToast({
-    title: outcome === 'paid' ? t('mini.campus.paymentConfirming') : t('mini.campus.paymentPending'),
-    icon: 'none',
-  })
+  feigeToast(outcome === 'paid' ? t('mini.campus.paymentConfirming') : t('mini.campus.paymentPending'))
 }
 
 async function waitForSignup(activityId: string): Promise<ActivitySignupItem | null> {
@@ -405,13 +431,10 @@ async function cancelSignup(item: UserActivity): Promise<void> {
     const receipt = await cancelMyActivitySignup(item.id)
     mySignups[item.id] = receipt.signup
     replaceActivity(receipt.activity)
-    Taro.showToast({
-      title: receipt.refund
-        ? t('mini.campus.refundAccepted') : t('mini.campus.cancelSignupSucceeded'),
-      icon: 'none',
-    })
+    feigeToast(receipt.refund
+      ? t('mini.campus.refundAccepted') : t('mini.campus.cancelSignupSucceeded'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.campus.cancelSignupFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.campus.cancelSignupFailed')))
   } finally {
     signupBusyId.value = ''
   }
@@ -433,6 +456,7 @@ function applyPage(items: UserAnnouncement[] | UserActivity[] | CourseBrowseItem
                    append: boolean): void {
   if (activeTab.value === 'activities') {
     activities.value = append ? [...activities.value, ...(items as UserActivity[])] : (items as UserActivity[])
+    void loadActivityCovers(items as UserActivity[])
   } else if (activeTab.value === 'courses') {
     courses.value = append ? [...courses.value, ...(items as CourseBrowseItem[])] : (items as CourseBrowseItem[])
   } else if (activeTab.value === 'boards') {
@@ -465,6 +489,14 @@ function courseCreditOf(item: CourseBrowseItem): string {
 
 function openCourse(item: CourseBrowseItem): void {
   void Taro.navigateTo({ url: `/v2/pages-trade/course/index?id=${item.id}` })
+}
+
+/** 板块卡片进板块内容流：列表接口只回名称/简介，内容流按 boardId 单独拉。 */
+function openBoard(item: Board): void {
+  const query = [`boardId=${item.id}`]
+  if (item.name) query.push(`name=${encodeURIComponent(item.name)}`)
+  if (item.description) query.push(`desc=${encodeURIComponent(item.description)}`)
+  void Taro.navigateTo({ url: `/v2/pages-trade/board/index?${query.join('&')}` })
 }
 
 // 契约：ticketAmountMinor 缺省不渲染；0 表示免费；金额一律走整数分格式化
@@ -555,6 +587,7 @@ defineExpose({
   settlePayment,
   cancelSignup,
   loadMySignups,
+  activityCoverUrls,
 })
 
 /** 深链定位：首屏活动列表里找到目标卡就滚过去；找不到如实提示，不伪造已定位。 */
@@ -562,7 +595,7 @@ async function revealDeepLinkActivity(): Promise<void> {
   if (deepLinkActivityId === '') return
   await nextTick()
   if (!activities.value.some((item) => item.id === deepLinkActivityId)) {
-    Taro.showToast({ title: t('mini.campus.deepLinkMiss'), icon: 'none' })
+    feigeToast(t('mini.campus.deepLinkMiss'))
     return
   }
   void Taro.pageScrollTo({ selector: `#activity-${deepLinkActivityId}`, duration: 250 }).catch(() => undefined)
@@ -612,29 +645,36 @@ onMounted(() => {
   /* 列表：Threads 式通栏 + 发丝线分隔（同 dm-list 口径），公告/活动/板块共用 */
   &__list { display: flex; flex-direction: column; }
   &__card {
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     border-radius: 0;
     padding: 26rpx 4rpx;
     display: flex; flex-direction: column; gap: 12rpx;
     &:last-child { border-bottom: 0; }
     &--highlight { background: var(--feige-primary-soft); border-radius: var(--feige-radius-md); padding-left: 16rpx; padding-right: 16rpx; }
   }
+  &__cover {
+    width: 100%;
+    height: 320rpx;
+    border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted);
+    margin-bottom: 4rpx;
+  }
   &__card-head { display: flex; align-items: center; gap: 12rpx; }
-  &__card-title { flex: 1; min-width: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__card-title { flex: 1; min-width: 0; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__badge {
     flex-shrink: 0;
     padding: 4rpx 16rpx;
     border-radius: var(--feige-radius-full);
-    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     color: var(--feige-primary);
     background: var(--feige-primary-soft);
   }
   &__card-text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
-  &__card-meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__card-meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__card-foot { display: flex; align-items: center; gap: 20rpx; margin-top: 4rpx; }
-  &__price { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); font-weight: 700; font-variant-numeric: tabular-nums; }
-  &__quota { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__price { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+  &__quota { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__signup { display: flex; align-items: center; gap: 16rpx; margin-top: 12rpx; }
 }
 </style>

@@ -97,6 +97,40 @@ describe('parseNavConfig：契约解析', () => {
       expect(cfg.items[0]?.key).toBe('home')
     }
   })
+
+  // ---------- 2026-11-09 上边框可配：粗细/线型/颜色 ----------
+  it('上边框字段：合法值透传，越界/非法回落缺省', async () => {
+    const m = await freshModule()
+    const ok = m.parseNavConfig({
+      items: [{ key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' }],
+      borderStyle: 'black',
+      borderWidth: 0,
+      borderColor: '#FF00AA',
+      borderLineStyle: 'dashed',
+    })
+    expect(ok.borderWidth).toBe(0)
+    expect(ok.borderColor).toBe('#FF00AA')
+    expect(ok.borderLineStyle).toBe('dashed')
+
+    const bad = m.parseNavConfig({
+      items: [{ key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' }],
+      borderWidth: 99,
+      borderColor: 'red',
+      borderLineStyle: 'wavy',
+    })
+    expect(bad.borderWidth).toBe(16)
+    expect(bad.borderColor).toBeUndefined()
+    expect(bad.borderLineStyle).toBe('solid')
+  })
+
+  it('navBorderCss：none/0 无边框；预设色与自定义色同口径', async () => {
+    const m = await freshModule()
+    expect(m.navBorderCss({ borderStyle: 'none', borderWidth: 2, borderLineStyle: 'solid' })).toBe('0px solid transparent')
+    expect(m.navBorderCss({ borderStyle: 'black', borderWidth: 0, borderLineStyle: 'solid' })).toBe('0px solid transparent')
+    expect(m.navBorderCss({ borderStyle: 'black', borderWidth: 1, borderLineStyle: 'solid' })).toBe('1px solid rgba(0, 0, 0, 0.08)')
+    expect(m.navBorderCss({ borderStyle: 'white', borderWidth: 4, borderLineStyle: 'dotted' })).toBe('2px dotted rgba(255, 255, 255, 0.2)')
+    expect(m.navBorderCss({ borderStyle: 'black', borderWidth: 2, borderColor: '#123456', borderLineStyle: 'dashed' })).toBe('1px dashed #123456')
+  })
 })
 
 describe('storage：load/save 与 Taro 包装格式', () => {

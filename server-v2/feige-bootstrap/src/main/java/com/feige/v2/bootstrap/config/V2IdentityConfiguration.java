@@ -260,6 +260,10 @@ public class V2IdentityConfiguration {
                         securityQuestions, resetChallenges, captchaService, passwordHasher, passwordVerifier,
                         deviceSessions, loginStates, audit, identityConfiguration.policy(), time, unitOfWork);
         recovery.setLockPolicySource(lockPolicySource);
+        if (lockPolicySource instanceof com.feige.v2.identity.application.CachingLoginLockPolicySource caching) {
+            // 找回入口也必须吃同一份动态口令策略：否则管理员调高的长度/组成要求在重置密码通道上形同虚设。
+            recovery.setPasswordPolicySources(caching::passwordMinLength, caching::passwordComposition);
+        }
         return recovery;
     }
 
@@ -604,6 +608,9 @@ public class V2IdentityConfiguration {
         identity.setMetrics(metrics);
         if (lockPolicySource instanceof com.feige.v2.identity.application.CachingLoginLockPolicySource caching) {
             identity.setPasswordMinLengthSource(caching::passwordMinLength);
+            // V88 四个 password_require_* 开关此前只落库、无读者：注册/改密/重置都不执行组成要求。
+            // 现在把同一份 5s 缓存快照解析成组成策略注入，改库后最迟 5 秒生效。
+            identity.setPasswordCompositionSource(caching::passwordComposition);
         }
         return identity;
     }

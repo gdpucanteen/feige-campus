@@ -3,13 +3,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import CompensationCases from './compensation-cases.vue'
 
-const { prompt } = vi.hoisted(() => ({ prompt: vi.fn() }))
+const { prompt, confirm } = vi.hoisted(() => ({ prompt: vi.fn(), confirm: vi.fn(() => Promise.resolve()) }))
 vi.mock('element-plus', async (importOriginal) => {
   const mod = await importOriginal<typeof import('element-plus')>()
   return {
     ...mod,
     ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
-    ElMessageBox: { prompt, confirm: vi.fn(() => Promise.resolve()) },
+    ElMessageBox: { prompt, confirm },
   }
 })
 
@@ -58,6 +58,20 @@ describe('资金补偿工单页', () => {
     expect(api.listAdminCompensationCases).toHaveBeenCalledWith({ state: 'OPEN', limit: 20 })
     expect(wrapper.vm.list.rows.value).toHaveLength(1)
     expect(wrapper.vm.isOpen(row)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('操作列分频：红冲/重试/释放进「更多操作」，未知命令不触发任何资金动作', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.overflowActions(row)).toEqual(['REVERSE', 'RETRY', 'RELEASE'])
+    expect(wrapper.vm.overflowActions({ ...row, state: 'RESOLVED' })).toEqual(['RETRY', 'RELEASE'])
+    expect(wrapper.vm.overflowActions({ ...row, state: 'RESOLVED', subjectType: 'order' })).toEqual([])
+
+    wrapper.vm.rowCommand(row)('UNKNOWN')
+    expect(api.reverseAdminCompensationCase).not.toHaveBeenCalled()
+    expect(api.retryAdminRefund).not.toHaveBeenCalled()
+    expect(api.releaseAdminRefundReservation).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('裁决通过：带 expectedVersion 调 resolve，成功后刷新', async () => {
@@ -114,5 +128,49 @@ describe('资金补偿工单页', () => {
     await flushPromises()
     expect(wrapper.vm.reverseVisible).toBe(false)
     expect(api.reverseAdminCompensationCase).not.toHaveBeenCalled()
+  })
+
+  it('工单详情：单条读取才拿得到处置人与裁决意见；读失败如实报错、不拿列表行冒充', async () => {
+    api.getAdminCompensationCase.mockResolvedValue({
+      ...row,
+      assigneeId: '01JTEST0000000000000000009',
+      resolutionNote: '已与渠道核对，确认赔付',
+      version: 1,
+    } as never)
+    const wrapper = await mountPage()
+
+    await wrapper.vm.openDetail(row)
+    await flushPromises()
+    expect(api.getAdminCompensationCase).toHaveBeenCalledWith(row.id)
+    expect(wrapper.vm.detailVisible).toBe(true)
+    expect(wrapper.vm.detailRow?.resolutionNote).toBe('已与渠道核对，确认赔付')
+
+    api.getAdminCompensationCase.mockRejectedValueOnce(new Error('boom'))
+    await wrapper.vm.openDetail(row)
+    await flushPromises()
+    expect(wrapper.vm.detailRow).toBeNull()
+    expect(wrapper.vm.detailError).not.toBe('')
+  })
+
+  it('W2-S-P1-003：释放资金确认框必须显示金额（撤销前先看清这笔钱）', async () => {
+    prompt.mockResolvedValueOnce(undefined)
+    const wrapper = await mountPage()
+
+    await wrapper.vm.releaseRefund(row)
+    await flushPromises()
+    expect(prompt).toHaveBeenCalledWith(expect.stringContaining('¥35.00'),
+      expect.stringContaining('¥35.00'), expect.anything())
+    expect(api.releaseAdminRefundReservation).not.toHaveBeenCalled()
+  })
+
+  it('W2-S-P1-003：重试退款确认框同样带金额', async () => {
+    confirm.mockRejectedValueOnce(new Error('cancel'))
+    const wrapper = await mountPage()
+
+    await wrapper.vm.retryRefund(row)
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('¥35.00'),
+      expect.stringContaining('¥35.00'))
+    expect(api.retryAdminRefund).not.toHaveBeenCalled()
   })
 })

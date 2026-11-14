@@ -1,9 +1,7 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-growth feige-page">
-    <view v-if="state === 'loading'" class="v2-growth__phase">
-      <view class="feige-spinner" />
-      <text>{{ t('mini.common.loading') }}</text>
-    </view>
+    <feige-loading v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -69,16 +67,24 @@
       <!-- 积分流水 -->
       <view class="feige-card v2-growth__card">
         <text class="v2-growth__sub-title">{{ t('mini.growth.history') }}</text>
-        <view v-if="log.length === 0" class="v2-growth__empty">{{ t('mini.growth.noHistory') }}</view>
+        <view v-if="log.length === 0" class="feige-empty feige-empty--compact">
+          <text class="feige-empty__copy">{{ t('mini.growth.noHistory') }}</text>
+        </view>
         <view v-else class="v2-growth__log">
+          <!-- 7.补.80：流水行原先只有「原因 + 日期」，把契约里已有的 delta 丢掉了——
+               用户看不出这一条是加分还是扣分。左列改成原因在上、日期在下，右侧给增减值（带符号 + success/danger 文本档）。 -->
           <view v-for="item in log" :key="item.id" class="v2-growth__log-row">
-            <text class="v2-growth__log-reason">{{ reasonLabel(item.reason) }}</text>
-            <text class="v2-growth__log-time">{{ formatTime(item.createdAt) }}</text>
+            <view class="v2-growth__log-main">
+              <text class="v2-growth__log-reason">{{ reasonLabel(item.reason) }}</text>
+              <text class="v2-growth__log-time">{{ formatTime(item.createdAt) }}</text>
+            </view>
+            <text
+              class="v2-growth__log-delta feige-num"
+              :class="item.delta < 0 ? 'v2-growth__log-delta--minus' : 'v2-growth__log-delta--plus'"
+            >{{ deltaText(item.delta) }}</text>
           </view>
-          <view v-if="!hasMore" class="v2-growth__end">{{ t('mini.growth.end') }}</view>
-          <button v-else class="v2-growth__more feige-press" :disabled="loadingMore" @tap="loadMore">
-            {{ t('mini.growth.loadMore') }}
-          </button>
+          <view v-if="!hasMore" class="feige-more feige-more--end">{{ t('mini.growth.end') }}</view>
+          <view v-else class="feige-more feige-press" @tap="loadMore">{{ t('mini.growth.loadMore') }}</view>
         </view>
       </view>
     </view>
@@ -86,6 +92,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
 /**
  * 用户成长页（GET /api/v2/me/points、/points/log、POST /me/sign-in、GET /me/rating）。
  * 一页聚合：积分+等级、连续签到、好评率、积分流水。签到 409 视为"今日已签"。
@@ -93,7 +100,9 @@
  */
 import { computed, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import {
   getMyPoints, getMyPointsLog, signInToday, getMyRating,
   type MyGrowthPoints, type PointsLogEntry, type UserRatingSummary,
@@ -101,8 +110,10 @@ import {
 import { V2ApiError } from '../../services/api/client'
 import { describePageError, errorTextOf, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeLoading from '../shared/FeigeLoading.vue'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.growth.title')
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
@@ -166,6 +177,18 @@ function formatTime(iso?: string): string {
   return iso.slice(0, 10)
 }
 
+/**
+ * 积分流水的增减值文案。
+ *
+ * 契约 PointsLogEntry.delta 是有符号整数（正=入账，负=扣除），这里统一成「显式符号 + 绝对值」：
+ * 正数 `+120`、负数 `−120`（U+2212 真减号，和数字字重/基线更贴），零 `0`。
+ * 不做千分位：积分都是整数，小屏上多一个分隔符只会更挤。
+ */
+function deltaText(delta: number): string {
+  if (!delta) return '0'
+  return delta > 0 ? `+${delta}` : `\u2212${Math.abs(delta)}`
+}
+
 function openTasks(): void {
   void Taro.navigateTo({ url: '/v2/pages/tasks/index' })
 }
@@ -176,8 +199,12 @@ function openRewards(): void {
 
 async function loadLog(reset = true): Promise<void> {
   const page = await getMyPointsLog({ cursor: reset ? undefined : cursor.value, limit: 20 })
-  if (reset) log.value = page.rows
-  else log.value = [...log.value, ...page.rows]
+  // 7.补.80：这里直接吃 page.rows。信封键名一旦不是 rows（老服务端回 items），
+  // 就是 undefined 灌进模板的 `log.length` → TypeError → 整页 RENDER_ERROR。
+  // 实测复现过：一条数据形状不对，用户看到的是「页面出了点小问题」而不是空流水。
+  const rows = page.rows ?? []
+  if (reset) log.value = rows
+  else log.value = [...log.value, ...rows]
   hasMore.value = page.hasMore
   cursor.value = page.nextCursor ?? undefined
 }
@@ -204,7 +231,7 @@ async function loadMore(): Promise<void> {
   try {
     await loadLog(false)
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.loadMoreFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.loadMoreFailed')))
   } finally {
     loadingMore.value = false
   }
@@ -216,7 +243,7 @@ async function doSignIn(): Promise<void> {
     const result = await signInToday()
     signedToday.value = true
     signedStreak.value = result.streakDays
-    Taro.showToast({ title: t('mini.growth.signInDone', { n: result.pointsEarned }), icon: 'none' })
+    feigeToast(t('mini.growth.signInDone', { n: result.pointsEarned }))
     // 签到加分后刷新积分与流水。
     points.value = await getMyPoints()
     await loadLog(true)
@@ -224,7 +251,7 @@ async function doSignIn(): Promise<void> {
     if (cause instanceof V2ApiError && cause.httpStatus === 409) {
       signedToday.value = true
     } else {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.common.operationFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
     }
   } finally {
     signing.value = false
@@ -232,38 +259,44 @@ async function doSignIn(): Promise<void> {
 }
 
 load()
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 </script>
 
 <style lang="scss">
 .v2-growth {
   min-height: 100vh;
   background: var(--feige-bg);
-  &__phase { padding: 120rpx 0; text-align: center; color: var(--feige-text-tertiary); }
   &__body { padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 20rpx; }
   &__card { padding: 24rpx; display: flex; flex-direction: column; gap: 14rpx; }
   &__points-row { display: flex; align-items: center; justify-content: space-between; }
   &__points-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__points-num { font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); }
-  &__level-badge { padding: 6rpx 18rpx; border-radius: 999rpx; background: var(--feige-warning-bg); color: var(--feige-warning); font-weight: 700; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+  &__level-badge { padding: 6rpx 18rpx; border-radius: var(--feige-radius-full); background: var(--feige-warning-bg); color: var(--feige-warning); font-weight: 700; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   &__progress { display: flex; flex-direction: column; gap: 8rpx; }
-  &__progress-bar { height: 12rpx; border-radius: 999rpx; background: var(--feige-border); overflow: hidden; }
+  &__progress-bar { height: 12rpx; border-radius: var(--feige-radius-full); background: var(--feige-border); overflow: hidden; }
   &__progress-fill { height: 100%; background: var(--feige-cta); }
-  &__progress-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__progress-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__duo { display: flex; gap: 20rpx; }
   &__tasks-entry { gap: 8rpx; }
   &__tasks-row { display: flex; align-items: baseline; justify-content: space-between; }
-  &__tasks-link { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
-  &__tasks-hint { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__tasks-link { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+  &__tasks-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
   &__duo > * { flex: 1; }
   &__sub-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__streak { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-  &__sign-btn { height: 64rpx; line-height: 64rpx; border-radius: 14rpx; background: var(--feige-cta); color: #fff; font-weight: 700; &--done { background: var(--feige-border); color: var(--feige-text-tertiary); } }
+  &__streak { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__sign-btn { height: 64rpx; line-height: 64rpx; text-align: center; border-radius: var(--feige-radius-sm); background: var(--feige-cta); color: var(--feige-on-cta); font-weight: 700; &--done { background: var(--feige-border); color: var(--feige-text-tertiary); } }
   &__rating-num { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); }
   &__rating-empty { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__empty, &__end { text-align: center; font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); padding: 20rpx 0; }
-  &__log-row { display: flex; justify-content: space-between; padding: 18rpx 0; border-bottom: 1rpx solid var(--feige-border); &:last-child { border-bottom: 0; } }
-  &__log-reason { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-  &__log-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__end { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); padding: 20rpx 0; }
+  &__log-row { display: flex; align-items: center; gap: 16rpx; justify-content: space-between; padding: 18rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); &:last-child { border-bottom: 0; } }
+  &__log-main { display: flex; flex-direction: column; gap: 4rpx; min-width: 0; }
+  &__log-reason { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__log-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  /* 增减值：符号 + 数字，右列对齐；加/扣各用一档文本色（--feige-success-text 5.52 / --feige-danger-text 5.58，见令牌注释） */
+  &__log-delta { flex: none; font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+  &__log-delta--plus { color: var(--feige-success-text); }
+  &__log-delta--minus { color: var(--feige-danger-text); }
   &__more { margin-top: 10rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 }
 </style>

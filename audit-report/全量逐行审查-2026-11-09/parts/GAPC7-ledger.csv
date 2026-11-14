@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/HmacIndexer.java,73,完整读,73,无问题,,已读1-73行补缺行(74起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/JwtTokenAdapter.java,169,完整读,169,无问题,,已读1-169行补缺行(170起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/MfaTicketStore.java,150,完整读,150,无问题,,已读1-150行补缺行(151起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/StudentIdentifierIndex.java,77,完整读,77,无问题,,已读1-77行补缺行(78起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/TokenRevocationStore.java,55,完整读,55,无问题,,已读1-55行补缺行(56起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/Totp.java,137,完整读,137,无问题,,已读1-137行补缺行(138起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/TotpOtpAdapter.java,180,完整读,180,无问题,,已读1-180行补缺行(181起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/JooqMediaAccessAdapter.java,227,完整读,227,无问题,,已读1-227行补缺行(228起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/S3VerificationEvidenceAdapter.java,154,完整读,154,无问题,,已读1-154行补缺行(155起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/UnconfiguredMediaAccessAdapter.java,79,完整读,79,无问题,,已读1-79行补缺行(80起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/UnconfiguredVerificationEvidenceAdapter.java,64,完整读,64,无问题,,已读1-64行补缺行(65起无内容),GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/ai/HttpAiGatewayAdapterTest.java,187,完整读,187,无问题,,已读1-187行 SSE流式断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/cache/RedisContentCacheAdapterTest.java,144,完整读,144,无问题,,已读1-144行 TTL与坏值处理断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/cache/UnconfiguredContentCacheAdapterTest.java,50,完整读,50,无问题,,已读1-50行 拒绝式缓存契约完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/TianqueCallbackVerifierTest.java,163,完整读,163,无问题,,已读1-163行 验签与翻译断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/TianqueCodecTest.java,127,完整读,127,无问题,,已读1-127行 签名金样向量与编解码断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/TianquePaaSGatewayTest.java,245,完整读,245,无问题,,已读1-245行 SSRF闸门与下单/查询/退款映射断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/TianquePaaSProtocolTest.java,187,完整读,187,无问题,,已读1-187行 canonical签名与回调验签断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayoutGatewayTest.java,152,完整读,152,无问题,,已读1-152行 出款异步语义与验签断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayV3CallbackVerifierTest.java,222,完整读,222,无问题,,已读1-222行 RSA验签/AES-GCM解密/状态归一断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/content/WxMediaContentSecurityScannerTest.java,174,完整读,174,无问题,,已读1-174行 机审结果映射与两跳HTTP断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceAnomalyProbeTest.java,151,完整读,151,无问题,,已读1-151行 读数谓词与枚举词表断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifierKeysTest.java,33,完整读,33,无问题,,已读1-33行 模板键对账断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifierTest.java,144,完整读,144,无问题,,已读1-144行 加密落库与dedupe抑制断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqErrandHandoffRepositoryTest.java,123,完整读,123,无问题,,已读1-123行 CAS谓词与生成列断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqErrandOrderRepositoryTest.java,599,完整读,599,无问题,,已读1-599行 69列投影与扫描谓词断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqIdempotentCommandRepositoryTest.java,138,完整读,138,无问题,,已读1-138行 tryClaim/complete/abandon谓词断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqOrderNumberAllocatorTest.java,80,完整读,80,无问题,,已读1-80行 upsert发号与格式断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqPaymentQueryTest.java,204,完整读,204,无问题,,已读1-204行 三语句拼事实与开户断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqReservationRepositoryTest.java,226,完整读,226,无问题,,已读1-226行 条件扣减与补偿删除断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqRiderEligibilityTest.java,514,完整读,514,无问题,,已读1-514行 八分支判定与区域/时段/配额断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandAdminProfileReadPortBuyerConversationTest.java,85,完整读,85,无问题,,已读1-85行 买家会话聚合去重断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandAdminProfileReadPortTest.java,128,完整读,128,无问题,,已读1-128行 信用事件/评价/案号聚合断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandCreditRepositoryTest.java,65,完整读,65,无问题,,已读1-65行 租户+用户双谓词排序断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandGlobalSettingRepositoryTest.java,107,完整读,107,无问题,,已读1-107行 JSON往返与fail-closed断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingCommentRepositoryTest.java,64,完整读,64,无问题,,已读1-64行 租户谓词SQL级收口断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingRepositoryTest.java,263,完整读,263,无问题,,已读1-263行 CAS谓词/AAD绑定/游标方向断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingWantRepositoryTest.java,100,完整读,100,无问题,,已读1-100行 三坐标删除与租户计数断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandOfferRepositoryTest.java,165,完整读,165,无问题,,已读1-165行 版本+状态CAS与双端分页断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandOrderRepositoryTest.java,432,完整读,432,无问题,,已读1-432行 五轴状态CAS与仲裁密文AAD断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandTransactionRatingRepositoryTest.java,201,完整读,201,有问题,GAPC7-P3-001,已读1-201行 三处@DisplayName中文注解乱码,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandUserDirectoryTest.java,106,完整读,106,无问题,,已读1-106行 HMAC精确匹配与fail-closed断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSettlementCommandQueueTest.java,230,完整读,230,无问题,,已读1-230行 三态幂等与租约CAS断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqStateMoveAuditTest.java,206,完整读,206,无问题,,已读1-206行 五轴前后值与截断策略断言完整,GAP@wave1
+GAPC7,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqTimeoutFailureLedgerTest.java,173,完整读,173,无问题,,已读1-173行 CAS退避与DELETE清账断言完整,GAP@wave1

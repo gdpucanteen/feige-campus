@@ -61,7 +61,7 @@ class FeatureSwitchErrandTest {
     private final ErrandApplicationService service = new ErrandApplicationService(orders, settlements, payments,
             riders, notifications, idempotency, events, audit, identifiers, time, policy,
             UnitOfWork.passthrough(), evidenceService, locationService, receiptCodeService, disputes,
-            phoneWindows, new CommerceFakes.RiderProfiles());
+            phoneWindows, new CommerceFakes.RiderProfiles(), new CommerceFakes.SecondhandOrders());
 
     @Test
     @DisplayName("发布 0=拒绝；接单 0=拒绝（闸在落单/状态迁移之前）")

@@ -1,0 +1,12 @@
+id,severity,file,line,category,description
+F01,P2,packages/i18n/src/index.ts,17,i18n-module-mismatch,"MODULE_NAMES 运行时仅10模块不含 mini，但 check-modules.mjs 检查12模块含 mini；en-US.json 有 mini 顶层键(行6025约2900行翻译)但运行时 loader map 无此 key 静默不加载"
+F02,P2,packages/i18n/src/locales/en-US.json,283,translation-drift,"schoolOnly 译为 'School ID only'，应为 'Within school only'；语义错误，管理员会误解为只显示学校ID"
+F03,P2,packages/i18n/src/locales/en-US.json,1316,translation-drift,"feedbackState 三状态(REJECTED/RESOLVED/CLOSED)都译为 Closed，两状态(HANDLING/IN_PROGRESS)都译为 In progress，用户无法区分"
+F04,P2,packages/i18n/scripts/check-missing.mjs,40,gate-fragile,"基准语言用 readdirSync 排序后第一个文件，未硬编码 zh-CN；文件顺序变化导致基准漂移"
+F05,P2,packages/i18n/scripts/check-source-keys.mjs,17,gate-coverage,"仅扫描 apps/mini-program 和 apps/admin/src，不扫描 packages/ 内部消费方，可能漏检 key 引用"
+F06,P3,packages/i18n/src/index.ts,140,runtime-silent-fail,"if(!loader) return 无 warning/error；模块缺失时静默不加载，用户看到原文 key 无提示"
+F07,P3,packages/i18n/src/locales/en-US.json,8487,key-naming,"语言名 key 为 text/text-2/text-3(Simplified/Traditional/Japanese)，命名无语义且易混淆"
+F08,P3,packages/i18n/src/locales/en-US.json,2151,trailing-space,"admin 区段约20处 title 值尾部多一个空格(Dashboard / Access Policy / Activities / Announcements / Orders / Users 等)"
+F09,P1,packages/i18n/src/locales/en-US.json,7041,truncated-key,"mini.tpl 区段约85处 key 被截断到~60字符，如 selected-images-will-be-removed-after-switching- / the-current-page-data-will-refresh-switch-to-thi / confirm-the-buyer-returned-the-item-or-you-refus；若源码以完整中文生成 key 则无法匹配导致回退"
+F10,P1,packages/i18n/src/locales/en-US.json,7079,collision-key,"约30处 key 碰撞用 -2/-3 后缀解决(accepted-2/parcel-pickup-2/closed-2/rider-service-agreement-2/starting-payment-2/buy-now-2/items-3 等)；若代码引用第二条用了原始 slug 则命中第一条错误翻译"
+F11,P3,packages/i18n/src/locales/en-US.json,7708,weird-key,"怪 key：逗号开头(', pull up for more')、问号开头(? The platform...)、空格开头( for this content?... / · Tell the rider...)；中文片段直接做 key"

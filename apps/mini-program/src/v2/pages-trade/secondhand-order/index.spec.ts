@@ -8,6 +8,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 import { resetPaymentFlowCache } from '../../payments/payment-flow'
+import { resetToastDedupeForTest } from '../../shared/toast'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
 
 const { taro, trade, content, identity, media, money } = vi.hoisted(() => ({
@@ -104,6 +105,8 @@ vi.mock('../../services/api/media', () => media)
 vi.mock('../../services/api/money', () => money)
 beforeEach(() => {
   resetPaymentFlowCache()
+  // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
+  resetToastDedupeForTest()
   trade.getSecondhandOrderTimeline.mockResolvedValue({ items: [] })
   trade.listMySecondhandOffers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
   trade.listReceivedSecondhandOffers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
@@ -198,6 +201,7 @@ type ShVm = {
   listings: Record<string, unknown>[]
   buyerOrders: Record<string, unknown>[]
   sellerOrders: Record<string, unknown>[]
+  payoutHoldText: string
   visibleOrders: Record<string, unknown>[]
   mineListings: Record<string, unknown>[]
   mineMore: boolean
@@ -242,6 +246,7 @@ type ShVm = {
   handleWithdrawRefund: (order: Record<string, unknown>) => Promise<void>
   rejectFormOf: (orderId: string) => { reason: string }
   refundDeadlineHintOf: (order: Record<string, unknown>) => string
+  sellerRefundDeadlineHintOf: (order: Record<string, unknown>) => string
   refundRejectHintOf: (order: Record<string, unknown>) => string
   evidenceFormOf: (orderId: string) => { fileReference: string; fileName: string; description: string; uploading: boolean; error: string }
   canSubmitEvidence: (order: Record<string, unknown>) => boolean
@@ -391,6 +396,13 @@ describe('v2 订单评价入口', () => {
     expect(vm.refundRejectHintOf({ refundRejectedAt: '2026-10-31T10:00:00Z', refundRejectReason: '已按描述发出' }))
       .toContain('已按描述发出')
     expect(vm.refundRejectHintOf({ refundRejectedAt: null, refundRejectReason: null })).toBe('')
+    // 同一枚截止时刻，卖家操作区改人称：这个窗口约束的是卖家，得说"请你处理"而不是第三人称播报
+    expect(vm.sellerRefundDeadlineHintOf({ state: 'REFUND_REQUESTED', refundDecisionDeadlineAt: deadline }))
+      .toContain('请在')
+    expect(vm.sellerRefundDeadlineHintOf({ state: 'REFUND_REQUESTED', refundDecisionDeadlineAt: deadline }))
+      .toContain('5')
+    expect(vm.sellerRefundDeadlineHintOf({ state: 'REFUND_REQUESTED', refundDecisionDeadlineAt: null })).toBe('')
+    expect(vm.sellerRefundDeadlineHintOf({ state: 'PAID', refundDecisionDeadlineAt: deadline })).toBe('')
     wrapper.unmount()
   })
 
@@ -599,6 +611,57 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
     expect(text).toContain('¥121.60')
     expect(text).toContain('卖家佣金')
     wrapper.unmount()
+  })
+
+  it('有跑腿费时提示退款按取货线切：已取货运费不退；没有跑腿费不提示', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'so-errand' } } })
+    trade.getListing.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '商品不存在', 404))
+    trade.getSecondhandOrder.mockResolvedValueOnce(shOrder({
+      id: 'so-errand',
+      state: 'PAID',
+      feeBreakdown: {
+        itemAmountMinor: 12800, buyerServiceFeeMinor: 256, sellerCommissionMinor: 384,
+        buyerTotalMinor: 13556, sellerNetMinor: 12416, platformRevenueMinor: 640, errandFeeMinor: 500,
+        currency: 'CNY',
+      },
+    }))
+    const withErrand = await mountPage()
+    await flushPromises()
+    const text = withErrand.text()
+    expect(text).toContain('跑腿费（与商品款一起付）')
+    expect(text).toContain('运费不参与商品款退款')
+    withErrand.unmount()
+  })
+
+  it('订单详情展示货款到账期（V179）：期内显示「至某时」，已过点显示「待解冻」，字段缺席不显示', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'so-hold' } } })
+    trade.getListing.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '商品不存在', 404))
+    trade.getSecondhandOrder.mockResolvedValueOnce(shOrder({
+      id: 'so-hold', state: 'CONFIRMED', escrowReleased: true,
+      payoutHoldUntil: '2099-01-01T00:00:00Z',
+    }))
+    const inWindow = await mountPage()
+    await flushPromises()
+    expect((inWindow.vm as unknown as ShVm).payoutHoldText).toContain('货款到账期至')
+    expect(inWindow.find('.v2-sh-order__detail-meta').text()).toContain('货款到账期至')
+    inWindow.unmount()
+
+    // 到点但后台还没解冻：不能说"到账期至过去某时"，要说"待解冻"
+    trade.getSecondhandOrder.mockResolvedValueOnce(shOrder({
+      id: 'so-hold', state: 'CONFIRMED', escrowReleased: true,
+      payoutHoldUntil: '2020-01-01T00:00:00Z',
+    }))
+    const pastDue = await mountPage()
+    await flushPromises()
+    expect((pastDue.vm as unknown as ShVm).payoutHoldText).toContain('已到账期')
+    pastDue.unmount()
+
+    // 未放款/已解冻：整行缺席，不倒推一个时间
+    trade.getSecondhandOrder.mockResolvedValueOnce(shOrder({ id: 'so-hold', state: 'CONFIRMED' }))
+    const absent = await mountPage()
+    await flushPromises()
+    expect((absent.vm as unknown as ShVm).payoutHoldText).toBe('')
+    absent.unmount()
   })
 
   it('?id= 为订单 id（商品 404）→ 兜底按订单详情展示；两者都 404 → empty', async () => {
@@ -1594,6 +1657,22 @@ describe('v2 二手交易页 · 订单卡与订单详情（对标闲鱼列表卡
     wrapper.unmount()
   })
 
+  it('兜底放款截止（V183 外显）：卖家待放款单播"最迟自动放款"时刻，服务端没给就不播', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([
+      shOrder({
+        id: 'so-ar', state: 'CONFIRMED', escrowReleased: false,
+        autoReleaseDeadlineAt: '2099-01-01T10:00:00Z',
+      }),
+      shOrder({ id: 'so-ar-none', state: 'CONFIRMED', escrowReleased: false }),
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('SELLER')
+    await flushPromises()
+    expect(wrapper.text().split('系统自动放款').length - 1).toBe(1)
+    wrapper.unmount()
+  })
+
   it('再次购买（闲鱼式终态动作）：已完成买家单显示入口，点击拉原商品进下单视图', async () => {
     trade.listSecondhandOrders.mockResolvedValue(page([
       shOrder({ id: 'so-again', state: 'COMPLETED', listingTitle: '旧台灯', listingId: 'ls-again' }),
@@ -1730,6 +1809,39 @@ describe('v2 二手交易页 · 仲裁举证（P2-3 前端接入）', () => {
     wrapper.unmount()
   })
 
+  it('举证截止（V183）：案子开着时在举证区写出截止时刻，已结案的卡片不再出现', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([
+      shOrder({ id: 'so-open', state: 'REFUND_REQUESTED', arbitrationState: 'OPEN', arbitrationCaseId: 'case-1',
+        evidenceDeadline: '2099-01-01T10:00:00Z' }),
+      shOrder({ id: 'so-done', state: 'REFUND_REQUESTED', arbitrationState: 'RESOLVED', arbitrationCaseId: 'case-2' }),
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+    expect(vm.visibleOrders).toHaveLength(2)
+    expect(wrapper.text().split('举证截止').length - 1, '只有开着的那一单播报截止').toBe(1)
+    wrapper.unmount()
+  })
+
+  it('付款/发货截止（V184）：待付款播报付款截止、卖家待发货播报发货截止、服务端不给就不显示', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([
+      shOrder({ id: 'so-unpaid', state: 'AWAITING_PAYMENT', paymentDeadlineAt: '2099-01-01T10:00:00Z' }),
+      shOrder({ id: 'so-paid', state: 'PAID', shipmentDeadlineAt: '2099-01-01T10:00:00Z' }),
+      shOrder({ id: 'so-noconf', state: 'AWAITING_PAYMENT' }),
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+    expect(wrapper.text().split('前付款').length - 1, '待付款的单播报付款截止').toBe(1)
+    await vm.switchTab('SELLER')
+    await flushPromises()
+    expect(wrapper.text().split('前发货').length - 1, '只有已付款待发货的单播报发货截止').toBe(1)
+    expect(wrapper.text(), '后台设成不自动关单时服务端不下发，页面也不该硬造一句').not.toContain('前付款')
+    wrapper.unmount()
+  })
+
   it('未上传图片就提交：拦在本地，不发请求', async () => {
     trade.listSecondhandOrders.mockResolvedValue(page([
       shOrder({ id: 'so-open', state: 'REFUND_REQUESTED', arbitrationState: 'OPEN', arbitrationCaseId: 'case-1' }),
@@ -1851,14 +1963,14 @@ describe('v2 二手交易页 · 仲裁举证（P2-3 前端接入）', () => {
 // + 各写动作的错误码分支与守卫分支
 // ══════════════════════════════════════════════════════════════════════
 describe('v2 二手交易页 · 模板交互面（DOM 驱动）', () => {
-  it('顶栏返回：栈可退则退；退不动兜底 switchTab 回首页，不困用户', async () => {
+  it('顶栏返回（公共页头 FeigeTopbar）：栈可退则退；退不动兜底 switchTab 回首页，不困用户', async () => {
     const wrapper = await mountPage()
-    await wrapper.find('.v2-sh-order__back').trigger('tap')
+    await wrapper.find('.feige-topbar__back').trigger('tap')
     expect(taro.navigateBack).toHaveBeenCalledTimes(1)
     expect(taro.switchTab).not.toHaveBeenCalled()
 
     taro.navigateBack.mockRejectedValueOnce(new Error('no history'))
-    await wrapper.find('.v2-sh-order__back').trigger('tap')
+    await wrapper.find('.feige-topbar__back').trigger('tap')
     await flushPromises()
     expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })
     wrapper.unmount()
@@ -3506,3 +3618,4 @@ describe('v2 二手交易页 · 剩余覆盖率补测（模板事件面 / catch 
     wrapper.unmount()
   })
 })
+

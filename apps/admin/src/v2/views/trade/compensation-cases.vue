@@ -14,7 +14,8 @@
       <div class="v2-comp__filters">
         <el-select v-model="stateFilter" class="v2-comp__select" data-testid="comp-state-filter">
           <el-option :label="t('admin.v2.compensation.allStates')" value="" />
-          <el-option v-for="value in STATES" :key="value" :value="value" :label="value" />
+          <el-option v-for="value in STATES" :key="value" :value="value"
+                     :label="compensationStateText(value)" />
         </el-select>
       </div>
 
@@ -29,7 +30,8 @@
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.compensation.emptyText')" />
 
       <template v-else>
-        <el-table v-loading="list.phase.value === 'loading'" :data="list.rows.value" class="v2-comp__table">
+        <el-table v-loading="list.phase.value === 'loading'" :data="list.rows.value" :fit="false"
+                  scrollbar-always-on class="v2-comp__table">
           <el-table-column :label="t('admin.v2.compensation.colKind')" min-width="210">
             <template #default="{ row }"><code>{{ asRow(row).kind }}</code></template>
           </el-table-column>
@@ -46,7 +48,7 @@
           </el-table-column>
           <el-table-column :label="t('admin.v2.compensation.colState')" width="110">
             <template #default="{ row }">
-              <el-tag :type="stateTag(asRow(row).state)">{{ asRow(row).state }}</el-tag>
+              <el-tag :type="stateTag(asRow(row).state)">{{ compensationStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.compensation.colDetail')" min-width="260">
@@ -59,26 +61,39 @@
           <el-table-column :label="t('admin.v2.compensation.colOpenedAt')" width="170">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).openedAt) || '—' }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.compensation.colActions')" width="300" fixed="right">
+          <el-table-column :label="t('admin.v2.compensation.colActions')" width="270" fixed="right"
+                           class-name="v2-comp__actions-col">
             <template #default="{ row }">
+              <el-button size="small" plain :disabled="list.busy.value"
+                         @click="openDetail(asRow(row))">{{ t('admin.v2.compensation.actionDetail') }}</el-button>
               <template v-if="isOpen(asRow(row))">
                 <el-button size="small" type="success" :disabled="list.busy.value"
                            @click="resolve(asRow(row), true)">{{ t('admin.v2.compensation.actionApprove') }}</el-button>
                 <el-button size="small" type="warning" :disabled="list.busy.value"
                            @click="resolve(asRow(row), false)">{{ t('admin.v2.compensation.actionReject') }}</el-button>
-                <el-button size="small" :disabled="list.busy.value"
-                           @click="reverse(asRow(row))">{{ t('admin.v2.compensation.actionReverse') }}</el-button>
               </template>
-              <el-button v-if="asRow(row).subjectType === 'refund_order'" size="small" plain
-                         :disabled="list.busy.value" @click="retryRefund(asRow(row))">
-                {{ t('admin.v2.compensation.actionRetry') }}
-              </el-button>
-              <el-button v-if="asRow(row).subjectType === 'refund_order'
-                         && asRow(row).kind === 'REFUND_RETRIES_EXHAUSTED'"
-                         size="small" type="danger" plain :disabled="list.busy.value"
-                         @click="releaseRefund(asRow(row))">
-                {{ t('admin.v2.compensation.actionRelease') }}
-              </el-button>
+              <!-- 红冲/重试/释放收进下拉：380px 固定列会盖住差异说明列，
+                   且这三类都是纠偏或重操作，多一步确认反而更稳。 -->
+              <el-dropdown v-if="overflowActions(asRow(row)).length > 0" trigger="click"
+                           :disabled="list.busy.value" @command="rowCommand(asRow(row))">
+                <el-button size="small">{{ t('admin.v2.common.moreActions') }}</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="isOpen(asRow(row))" command="REVERSE"
+                                      class="v2-comp__dropdown-danger">
+                      {{ t('admin.v2.compensation.actionReverse') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="asRow(row).subjectType === 'refund_order'" command="RETRY">
+                      {{ t('admin.v2.compensation.actionRetry') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="asRow(row).subjectType === 'refund_order'
+                                         && asRow(row).kind === 'REFUND_RETRIES_EXHAUSTED'"
+                                      command="RELEASE" class="v2-comp__dropdown-danger">
+                      {{ t('admin.v2.compensation.actionRelease') }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </template>
           </el-table-column>
         </el-table>
@@ -92,7 +107,7 @@
     </el-card>
 
     <!-- P0-05：红冲原事件只能从"该工单差异主体在本校账本里真实落过的事件"中选择，不允许自由输入 -->
-    <el-dialog v-model="reverseVisible" :title="t('admin.v2.compensation.actionReverse')" width="600px"
+    <el-dialog v-model="reverseVisible" :title="t('admin.v2.compensation.actionReverse')" width="560px"
                :close-on-click-modal="false">
       <el-descriptions :column="1" border size="small">
         <el-descriptions-item :label="t('admin.v2.compensation.colSubject')">
@@ -121,6 +136,43 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 工单详情：列表行只带摘要，处置人/裁决意见/时间线要单条读取才有（GET /compensation-cases/{id}） -->
+    <el-drawer v-model="detailVisible" :title="t('admin.v2.compensation.detailTitle')" size="520px">
+      <div v-if="detailLoading" class="v2-comp__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="detailError" class="v2-comp__phase v2-comp__phase--error">
+        <p>{{ detailError }}</p>
+        <el-button @click="reloadDetail">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
+      <el-descriptions v-else-if="detailRow" :column="1" border size="small">
+        <el-descriptions-item :label="t('admin.v2.compensation.colKind')"><code>{{ detailRow.kind }}</code></el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.compensation.colSubject')">
+          {{ detailRow.subjectType }} · {{ detailRow.subjectId }}
+        </el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.compensation.colAmount')">
+          {{ detailRow.amountMinor == null ? '—' : formatMoneyMinor(detailRow.amountMinor ?? 0, detailRow.currency) }}
+        </el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.compensation.colState')">
+          <el-tag :type="stateTag(detailRow.state)">{{ detailRow.state }}</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.compensation.colAssignee')">
+          {{ detailRow.assigneeId ? `…${tail(detailRow.assigneeId)}` : '—' }}
+        </el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.compensation.colResolutionNote')">
+          {{ detailRow.resolutionNote || '—' }}
+        </el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.compensation.colDetail')">
+          {{ detailRow.detail || '—' }}
+        </el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.compensation.colOpenedAt')">
+          {{ formatRfc3339(detailRow.openedAt) || '—' }}
+        </el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.compensation.colUpdatedAt')">
+          {{ formatRfc3339(detailRow.updatedAt) || '—' }}
+        </el-descriptions-item>
+        <el-descriptions-item :label="t('admin.v2.compensation.colVersion')">{{ detailRow.version }}</el-descriptions-item>
+      </el-descriptions>
+    </el-drawer>
   </div>
 </template>
 
@@ -135,6 +187,7 @@ import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  getAdminCompensationCase,
   listAdminCompensationCases,
   listAdminCompensationOriginalEvents,
   releaseAdminRefundReservation,
@@ -145,7 +198,7 @@ import {
   type AdminCompensationCaseState,
 } from '../../api/admin'
 import { generateIdempotencyKey } from '../../api/client'
-import { COMPENSATION_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '../shared/format'
+import { COMPENSATION_STATE_DOMAIN, compensationStateText, formatMoneyMinor, formatRfc3339 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
@@ -267,8 +320,12 @@ async function confirmReverse(): Promise<void> {
 }
 
 async function retryRefund(row: AdminCompensationCase): Promise<void> {
+  const amount = formatMoneyMinor(row.amountMinor ?? 0, row.currency)
   try {
-    await ElMessageBox.confirm(t('admin.v2.compensation.confirmRetry'), t('admin.v2.compensation.actionRetry'))
+    await ElMessageBox.confirm(
+      t('admin.v2.compensation.confirmRetry', { amount }),
+      `${t('admin.v2.compensation.actionRetry')} · ${amount}`,
+    )
   } catch {
     return
   }
@@ -282,8 +339,9 @@ async function retryRefund(row: AdminCompensationCase): Promise<void> {
 }
 
 async function releaseRefund(row: AdminCompensationCase): Promise<void> {
-  const reason = await prompt(t('admin.v2.compensation.releaseReasonPrompt'),
-    t('admin.v2.compensation.actionRelease'))
+  const amount = formatMoneyMinor(row.amountMinor ?? 0, row.currency)
+  const reason = await prompt(t('admin.v2.compensation.releaseReasonPrompt', { amount }),
+    `${t('admin.v2.compensation.actionRelease')} · ${amount}`)
   if (!reason) return
   const outcome = await list.runAction(() => releaseAdminRefundReservation(row.subjectId, { reason }))
   if (!outcome.ok) {
@@ -294,8 +352,58 @@ async function releaseRefund(row: AdminCompensationCase): Promise<void> {
   await list.reload()
 }
 
+/** 面上保留「详情 + 裁决通过/驳回」，红冲与退款重试/释放进「更多操作」。 */
+function overflowActions(row: AdminCompensationCase): string[] {
+  const actions: string[] = []
+  if (isOpen(row)) actions.push('REVERSE')
+  if (row.subjectType === 'refund_order') actions.push('RETRY')
+  if (row.subjectType === 'refund_order' && row.kind === 'REFUND_RETRIES_EXHAUSTED') actions.push('RELEASE')
+  return actions
+}
+
+/** 下拉只认这三个命令，未知 command 不触发任何资金动作。 */
+function rowCommand(row: AdminCompensationCase): (command: string) => void {
+  return (command: string) => {
+    if (command === 'REVERSE') void reverse(row)
+    else if (command === 'RETRY') void retryRefund(row)
+    else if (command === 'RELEASE') void releaseRefund(row)
+  }
+}
+
 function refresh(): void {
   void list.reload()
+}
+
+// ---------------------------------------------------------------- 工单详情（单条读，带处置人与裁决意见）
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detailError = ref('')
+const detailRow = ref<AdminCompensationCase | null>(null)
+const detailId = ref('')
+
+async function openDetail(row: AdminCompensationCase): Promise<void> {
+  detailId.value = row.id
+  detailRow.value = null
+  detailError.value = ''
+  detailLoading.value = true
+  detailVisible.value = true
+  await reloadDetail()
+}
+
+async function reloadDetail(): Promise<void> {
+  if (!detailId.value) return
+  detailLoading.value = true
+  detailError.value = ''
+  try {
+    detailRow.value = await getAdminCompensationCase(detailId.value)
+  } catch (cause) {
+    // 读失败就说读失败：不拿列表行冒充详情（列表行没有 assignee/resolutionNote/updatedAt）
+    detailRow.value = null
+    detailError.value = describeActionFailure(cause)
+  } finally {
+    detailLoading.value = false
+  }
 }
 
 defineExpose({
@@ -307,6 +415,8 @@ defineExpose({
   confirmReverse,
   retryRefund,
   releaseRefund,
+  overflowActions,
+  rowCommand,
   isOpen,
   stateTag,
   asRow,
@@ -315,6 +425,11 @@ defineExpose({
   reverseReason,
   reverseCandidates,
   reversing,
+  openDetail,
+  detailVisible,
+  detailLoading,
+  detailError,
+  detailRow,
 })
 
 onMounted(() => {
@@ -345,10 +460,10 @@ onMounted(() => {
 .v2-comp__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-comp__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-comp__more {
   display: flex;
@@ -366,7 +481,19 @@ onMounted(() => {
   font-size: 12px;
 }
 .v2-comp__detail {
-  color: #606266;
+  color: var(--feige-text-secondary);
   font-size: 12px;
+}
+/* 270px 单行：详情 + 通过/驳回留面上，红冲/重试/释放进「更多操作」。 */
+.v2-comp__table :deep(.v2-comp__actions-col .cell) {
+  white-space: nowrap;
+  padding: 6px 8px;
+}
+.v2-comp__table :deep(.v2-comp__actions-col .cell .el-button) {
+  margin: 0 0 0 6px;
+  padding: 5px 9px;
+}
+.v2-comp__table :deep(.v2-comp__actions-col .cell .el-button:first-child) {
+  margin-left: 0;
 }
 </style>

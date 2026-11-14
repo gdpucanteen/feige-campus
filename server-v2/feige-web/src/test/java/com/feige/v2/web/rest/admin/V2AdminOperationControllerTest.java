@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -32,6 +33,8 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.operation.ActivityApplicationService;
+import com.feige.v2.platform.operation.ActivityCancellationNotifier;
+import com.feige.v2.platform.operation.ActivitySignupApplicationService;
 import com.feige.v2.platform.operation.AdminExportJobWorker;
 import com.feige.v2.platform.operation.AdminQueryService;
 import com.feige.v2.platform.operation.Announcement;
@@ -68,6 +71,11 @@ class V2AdminOperationControllerTest {
     private MediaApplicationService mediaLibrary;
     private V2AdminEndpointHarness.RecordingAudit audit;
     private MockMvc mvc;
+    private FakeActivityRepository activityRepo;
+    private com.feige.v2.platform.port.ActivitySignupRepository signupRepo;
+    private ActivitySignupApplicationService signups;
+    private com.feige.v2.web.rest.campus.ActivityTicketPaymentSupport tickets;
+    private ActivityCancellationNotifier cancellationNotifier;
 
     @BeforeEach
     void setUp() {
@@ -79,32 +87,40 @@ class V2AdminOperationControllerTest {
         idempotency = new InMemoryIdempotencyLog();
         audit = new V2AdminEndpointHarness.RecordingAudit();
         BoardRepository boardRepo = new FakeBoardRepository();
-        ActivityRepository activityRepo = new FakeActivityRepository();
+        activityRepo = new FakeActivityRepository();
+        signupRepo = mock(com.feige.v2.platform.port.ActivitySignupRepository.class);
+        signups = mock(ActivitySignupApplicationService.class);
+        tickets = mock(com.feige.v2.web.rest.campus.ActivityTicketPaymentSupport.class);
+        cancellationNotifier = mock(ActivityCancellationNotifier.class);
         mvc = V2AdminEndpointHarness.mvc(
                 new V2AdminOperationController(operations, pages, adminQueries,
                         new BoardApplicationService(boardRepo, audit, TimeProvider.fixed(V2AdminEndpointHarness.T0)),
                         new ActivityApplicationService(activityRepo, audit,
-                                TimeProvider.fixed(V2AdminEndpointHarness.T0)),
+                                TimeProvider.fixed(V2AdminEndpointHarness.T0), mediaLibrary),
+                        new com.feige.v2.platform.operation.ActivitySettlementApplicationService(activityRepo,
+                                signupRepo, audit, TimeProvider.fixed(V2AdminEndpointHarness.T0)),
                         V2AdminEndpointHarness.adminAudit(audit), exportWorker, idempotency, mediaLibrary,
-                        mock(AuditTrailPort.class)),
+                        mock(AuditTrailPort.class), signups, tickets, com.feige.v2.kernel.tx.UnitOfWork.passthrough(),
+                        cancellationNotifier),
                 V2AdminEndpointHarness.tenants());
     }
 
     private static Announcement announcement(String state) {
         return new Announcement(ANNOUNCEMENT_ID, V2AdminEndpointHarness.TENANT_A, "期末答疑安排",
-                "周三 19:00 在线答疑", state, V2AdminEndpointHarness.T0, null, 3L,
+                "周三 19:00 在线答疑", Announcement.AUDIENCE_ALL, state, V2AdminEndpointHarness.T0, null, 3L,
                 V2AdminEndpointHarness.ADMIN, 1L, V2AdminEndpointHarness.T0);
     }
 
     @Test
     @DisplayName("POST /announcements：创建并立即发布（默认 publishImmediately），返回 PUBLISHED 公告")
     void createsAndPublishesAnnouncement() throws Exception {
-        when(operations.createAnnouncement(any(), any(), any())).thenReturn(announcement(Announcement.DRAFT));
+        when(operations.createAnnouncement(any(), any(), any(), any())).thenReturn(announcement(Announcement.DRAFT));
         when(operations.publishAnnouncement(any(), any(), any(), any()))
                 .thenReturn(announcement(Announcement.PUBLISHED));
 
         mvc.perform(post("/api/v2/admin/announcements")
                         .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "announcement-create-0001")
                         .contentType("application/json")
                         .content("{\"title\":\"期末答疑安排\",\"body\":\"周三 19:00 在线答疑\"}"))
                 .andExpect(status().isCreated())
@@ -114,9 +130,126 @@ class V2AdminOperationControllerTest {
 
         ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
         org.mockito.Mockito.verify(operations).createAnnouncement(actor.capture(),
-                org.mockito.ArgumentMatchers.eq("期末答疑安排"), org.mockito.ArgumentMatchers.eq("周三 19:00 在线答疑"));
+                org.mockito.ArgumentMatchers.eq("期末答疑安排"),
+                org.mockito.ArgumentMatchers.eq("周三 19:00 在线答疑"),
+                org.mockito.ArgumentMatchers.isNull());
         org.assertj.core.api.Assertions.assertThat(actor.getValue().tenantId())
                 .isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("POST /announcements：audience=VERIFIED_ONLY 原样交给应用层（不再是收下不落）")
+    void createsVerifiedOnlyAnnouncement() throws Exception {
+        when(operations.createAnnouncement(any(), any(), any(), any())).thenReturn(announcement(Announcement.DRAFT));
+        when(operations.publishAnnouncement(any(), any(), any(), any()))
+                .thenReturn(announcement(Announcement.PUBLISHED));
+
+        mvc.perform(post("/api/v2/admin/announcements")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "announcement-create-verified-01")
+                        .contentType("application/json")
+                        .content("{\"title\":\"期末答疑安排\",\"body\":\"周三 19:00 在线答疑\",\"audience\":\"VERIFIED_ONLY\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.audience").value("ALL"));
+
+        org.mockito.Mockito.verify(operations).createAnnouncement(any(), any(), any(),
+                org.mockito.ArgumentMatchers.eq("VERIFIED_ONLY"));
+    }
+
+    @Test
+    @DisplayName("POST /announcements：同键同体重放返回首次公告，不再二次落库")
+    void replaysAnnouncementForSameIdempotencyKey() throws Exception {
+        when(operations.createAnnouncement(any(), any(), any(), any())).thenReturn(announcement(Announcement.DRAFT));
+        when(operations.publishAnnouncement(any(), any(), any(), any()))
+                .thenReturn(announcement(Announcement.PUBLISHED));
+        when(operations.announcementOf(any(), any())).thenReturn(announcement(Announcement.PUBLISHED));
+
+        String body = "{\"title\":\"期末答疑安排\",\"body\":\"周三 19:00 在线答疑\"}";
+        mvc.perform(post("/api/v2/admin/announcements")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "announcement-replay-0001")
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(ANNOUNCEMENT_ID.value()));
+
+        mvc.perform(post("/api/v2/admin/announcements")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "announcement-replay-0001")
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(ANNOUNCEMENT_ID.value()))
+                .andExpect(jsonPath("$.state").value("PUBLISHED"));
+
+        verify(operations, times(1)).createAnnouncement(any(), any(), any(), any());
+        verify(operations).announcementOf(any(), eq(ANNOUNCEMENT_ID));
+    }
+
+    @Test
+    @DisplayName("POST /announcements：同键不同体 409 IDEMPOTENT_KEY_REUSED，不产生第二条公告")
+    void rejectsAnnouncementKeyReuseWithDifferentBody() throws Exception {
+        when(operations.createAnnouncement(any(), any(), any(), any())).thenReturn(announcement(Announcement.DRAFT));
+        when(operations.publishAnnouncement(any(), any(), any(), any()))
+                .thenReturn(announcement(Announcement.PUBLISHED));
+
+        mvc.perform(post("/api/v2/admin/announcements")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "announcement-reuse-0001")
+                        .contentType("application/json")
+                        .content("{\"title\":\"期末答疑安排\",\"body\":\"周三 19:00 在线答疑\"}"))
+                .andExpect(status().isCreated());
+
+        mvc.perform(post("/api/v2/admin/announcements")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "announcement-reuse-0001")
+                        .contentType("application/json")
+                        .content("{\"title\":\"换了个标题\",\"body\":\"周三 19:00 在线答疑\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENT_KEY_REUSED"));
+
+        verify(operations, times(1)).createAnnouncement(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /announcements：创建失败会释放已抢占的键，同键重试仍能成功")
+    void releasesAnnouncementKeyWhenCreateFails() throws Exception {
+        when(operations.createAnnouncement(any(), any(), any(), any()))
+                .thenThrow(ErrorCode.CONFLICT.of("公告写入失败，请重试"))
+                .thenReturn(announcement(Announcement.DRAFT));
+        when(operations.publishAnnouncement(any(), any(), any(), any()))
+                .thenReturn(announcement(Announcement.PUBLISHED));
+
+        String payload = "{\"title\":\"期末答疑安排\",\"body\":\"周三 19:00 在线答疑\"}";
+        mvc.perform(post("/api/v2/admin/announcements")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "announcement-retry-0001")
+                        .contentType("application/json")
+                        .content(payload))
+                .andExpect(status().isConflict());
+
+        mvc.perform(post("/api/v2/admin/announcements")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "announcement-retry-0001")
+                        .contentType("application/json")
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.state").value("PUBLISHED"));
+
+        verify(operations, times(2)).createAnnouncement(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /announcements：缺 Idempotency-Key → 400，不进应用层")
+    void announcementCreateRequiresIdempotencyKey() throws Exception {
+        mvc.perform(post("/api/v2/admin/announcements")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"title\":\"期末答疑安排\",\"body\":\"周三 19:00 在线答疑\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verifyNoInteractions(operations);
     }
 
     @Test
@@ -139,25 +272,29 @@ class V2AdminOperationControllerTest {
     }
 
     @Test
-    @DisplayName("POST /pages/drafts：v3 页面 slug≠schema.pageKey 在创建时即拒绝（运行时按 slug 解析，错位即客户端 404）")
-    void createPageDraftRejectsSlugPageKeyMismatch() throws Exception {
+    @DisplayName("POST /pages/drafts：slug 是方案标识、pageKey 取 schema 声明——同页多方案允许 slug≠pageKey，pageKey 原样下传")
+    void createPageDraftKeepsSchemaPageKeyWithDifferentSlug() throws Exception {
         String schema = "{\"schemaVersion\":\"3.0\",\"pageKey\":\"home\",\"target\":[\"h5\",\"mini-program\"]," +
                 "\"pageMeta\":{\"title\":\"Home\",\"route\":{\"h5\":\"/home\",\"miniProgram\":\"/v2/pages/lowcode/index\"},\"templateKey\":\"campus-home-v1\"}," +
                 "\"themeRef\":\"theme-campus-default-v1\",\"regions\":[{\"id\":\"r1\",\"layout\":{\"type\":\"stack\"},\"nodes\":[{\"id\":\"n1\",\"componentType\":\"text\",\"componentVersion\":\"1.0.0\",\"props\":{\"content\":\"hi\"},\"style\":{},\"events\":[],\"visibleWhen\":null}]}]," +
                 "\"actions\":[],\"dataBindings\":[],\"compatibility\":{\"minSupportedVersion\":\"1.0.0\",\"supportedTargets\":[\"h5\",\"mini-program\"],\"maxNodes\":300,\"maxSchemaBytes\":262144}," +
                 "\"fallback\":{\"mode\":\"page-safe-fallback\",\"message\":\"x\"}," +
                 "\"releaseMeta\":{\"createdBy\":\"test\",\"createdAt\":\"2026-10-02T00:00:00Z\"}}";
+        when(pages.createDraft(any(), eq("staging-home"), eq("home"), eq("staging"), any()))
+                .thenReturn(draftSnapshot(1));
 
         mvc.perform(post("/api/v2/admin/pages/drafts")
                         .header("Authorization", "Bearer admin-token")
-                        .header("Idempotency-Key", "idem-slug-mismatch")
+                        .header("Idempotency-Key", "idem-slug-pagekey-companion")
                         .contentType("application/json")
                         .content("{\"slug\":\"staging-home\",\"name\":\"staging\",\"schema\":\""
                                 + schema.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()))
+                .andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.state").value("DRAFT"));
 
-        verifyNoInteractions(pages);
+        verify(pages).createDraft(any(), eq("staging-home"), eq("home"), eq("staging"), eq(schema));
     }
 
     @Test
@@ -182,6 +319,30 @@ class V2AdminOperationControllerTest {
                 .andExpect(jsonPath("$.state").value("HANDLING"))
                 .andExpect(jsonPath("$.reply").value("已复现，排期修复"))
                 .andExpect(jsonPath("$.repliedAt").value("2026-03-01T00:01:00Z"));
+    }
+
+    @Test
+    @DisplayName("POST /feedback（REJECTED）：结单结论落 outcome，不再与 RESOLVED 收敛成同一个无差别 CLOSED")
+    void rejectsFeedbackWithOutcome() throws Exception {
+        FeedbackTicket closed = FeedbackTicket.open(FEEDBACK_ID, V2AdminEndpointHarness.TENANT_A,
+                        V2AdminEndpointHarness.STUDENT, "ABUSE", "重复灌水", null, V2AdminEndpointHarness.T0)
+                .startHandling(V2AdminEndpointHarness.ADMIN, V2AdminEndpointHarness.T0.plusSeconds(60), "已受理")
+                .close(V2AdminEndpointHarness.ADMIN, V2AdminEndpointHarness.T0.plusSeconds(120),
+                        "证据不足，不予处理", FeedbackTicket.OUTCOME_REJECTED);
+        when(operations.closeFeedback(any(), eq(FEEDBACK_ID), eq("证据不足，不予处理"), eq("REJECTED")))
+                .thenReturn(closed);
+
+        mvc.perform(post("/api/v2/admin/feedback")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"feedbackId\":\"" + FEEDBACK_ID
+                                + "\",\"reply\":\"证据不足，不予处理\",\"state\":\"REJECTED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("CLOSED"))
+                .andExpect(jsonPath("$.outcome").value("REJECTED"))
+                .andExpect(jsonPath("$.reply").value("证据不足，不予处理"));
+
+        verify(operations).closeFeedback(any(), eq(FEEDBACK_ID), eq("证据不足，不予处理"), eq("REJECTED"));
     }
 
     @Test
@@ -409,15 +570,39 @@ class V2AdminOperationControllerTest {
     }
 
     @Test
-    @DisplayName("POST /boards：description 在表上没有列——非空值 400 响亮拒绝，不是收下就丢")
-    void boardDescriptionWithoutColumnIsRejected() throws Exception {
+    @DisplayName("PUT /boards/{id}：V157 五格可改，slug 仍在、状态随 active 推导")
+    void boardIsEditableAfterCreation() throws Exception {
+        String created = mvc.perform(post("/api/v2/admin/boards")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"name\":\"跳蚤市场\",\"slug\":\"flea-market\",\"description\":\"旧描述\"}"))
+                .andReturn().getResponse().getContentAsString();
+        String id = com.jayway.jsonpath.JsonPath.read(created, "$.id");
+
+        mvc.perform(put("/api/v2/admin/boards/{id}", id)
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"name\":\"闲置交易区\",\"description\":\"新描述\",\"requiresVerification\":true,"
+                                + "\"sortIndex\":7,\"state\":\"INACTIVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("闲置交易区"))
+                .andExpect(jsonPath("$.description").value("新描述"))
+                .andExpect(jsonPath("$.requiresVerification").value(true))
+                .andExpect(jsonPath("$.sortIndex").value(7))
+                .andExpect(jsonPath("$.state").value("INACTIVE"))
+                .andExpect(jsonPath("$.slug").value("flea-market"));
+    }
+
+    @Test
+    @DisplayName("POST /boards：description 自 V156 起是真实列——201 且回执回显描述")
+    void boardDescriptionIsStored() throws Exception {
         mvc.perform(post("/api/v2/admin/boards")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
                         .content("{\"name\":\"跳蚤市场\",\"slug\":\"flea-market\",\"description\":\"二手好物\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        assertThat(audit.appended).isEmpty();
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.description").value("二手好物"));
+        assertThat(audit.appended).as("建板块仍要留痕（BOARD_CREATE）").isNotEmpty();
     }
 
     @Test
@@ -463,22 +648,150 @@ class V2AdminOperationControllerTest {
     }
 
     @Test
-    @DisplayName("POST /activities：location 与 coverMediaId 无列——非空值 400 响亮拒绝")
-    void activityFieldsWithoutColumnAreRejected() throws Exception {
+    @DisplayName("POST /activities：location/coverMediaId 自 V155/V161 起为真实列（201 且回显）；未过审封面 4xx")
+    void activityLocationAndCoverAreStoredWhileUnapprovedCoverIsRejected() throws Exception {
+        PublicId cover = PublicId.random();
         mvc.perform(post("/api/v2/admin/activities")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
-                        .content("{\"title\":\"社团之夜\",\"location\":\"大礼堂\","
+                        .content("{\"title\":\"社团之夜\",\"location\":\"大礼堂\",\"coverMediaId\":\""
+                                + cover.value() + "\","
                                 + "\"startsAt\":\"2026-10-01T12:00:00Z\",\"endsAt\":\"2026-10-01T18:00:00Z\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.location").value("大礼堂"))
+                .andExpect(jsonPath("$.coverMediaId").value(cover.value()));
+        verify(mediaLibrary).requireAdminApprovedMedia(any(), eq(cover));
+
+        org.mockito.Mockito.doThrow(ErrorCode.CONTENT_REVIEW_REQUIRED.of("媒体尚未通过审核，不可分发"))
+                .when(mediaLibrary).requireAdminApprovedMedia(any(), any());
         mvc.perform(post("/api/v2/admin/activities")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
                         .content("{\"title\":\"社团之夜\",\"coverMediaId\":\"" + PublicId.random().value() + "\","
                                 + "\"startsAt\":\"2026-10-01T12:00:00Z\",\"endsAt\":\"2026-10-01T18:00:00Z\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONTENT_REVIEW_REQUIRED"));
+    }
+
+    @Test
+    @DisplayName("V158 活动介绍：创建回显；GET 详情可回填；PUT 文案三格生效且审计 ACTIVITY_UPDATE")
+    void activityDescriptionIsCreatableAndCopyIsEditable() throws Exception {
+        String created = mvc.perform(post("/api/v2/admin/activities")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"title\":\"社团之夜\",\"description\":\"大礼堂见\",\"location\":\"大礼堂\","
+                                + "\"startsAt\":\"2026-10-01T12:00:00Z\",\"endsAt\":\"2026-10-01T18:00:00Z\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.description").value("大礼堂见"))
+                .andReturn().getResponse().getContentAsString();
+        String activityId = com.jayway.jsonpath.JsonPath.read(created, "$.id");
+
+        mvc.perform(get("/api/v2/admin/activities/" + activityId)
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.description").value("大礼堂见"));
+
+        mvc.perform(put("/api/v2/admin/activities/" + activityId)
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"title\":\"社团之夜（改期到室内）\",\"description\":\"改到 301\",\"location\":\"301\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("社团之夜（改期到室内）"))
+                .andExpect(jsonPath("$.description").value("改到 301"))
+                .andExpect(jsonPath("$.location").value("301"));
+        assertThat(audit.appended.get(audit.appended.size() - 1).action()).isEqualTo("ACTIVITY_UPDATE");
+    }
+
+    @Test
+    @DisplayName("V161 活动封面：建后可在编辑里换图；传 null 即清空并回显缺席")
+    void activityCoverCanBeReplacedAndCleared() throws Exception {
+        PublicId first = PublicId.random();
+        String created = mvc.perform(post("/api/v2/admin/activities")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"title\":\"社团之夜\",\"coverMediaId\":\"" + first.value() + "\","
+                                + "\"startsAt\":\"2026-10-01T12:00:00Z\",\"endsAt\":\"2026-10-01T18:00:00Z\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String activityId = com.jayway.jsonpath.JsonPath.read(created, "$.id");
+        PublicId second = PublicId.random();
+
+        mvc.perform(put("/api/v2/admin/activities/" + activityId)
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"title\":\"社团之夜\",\"coverMediaId\":\"" + second.value() + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.coverMediaId").value(second.value()));
+
+        mvc.perform(put("/api/v2/admin/activities/" + activityId)
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"title\":\"社团之夜\",\"coverMediaId\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.coverMediaId").doesNotExist());
+        verify(mediaLibrary).requireAdminApprovedMedia(any(), eq(first));
+        verify(mediaLibrary).requireAdminApprovedMedia(any(), eq(second));
+    }
+
+    @Test
+    @DisplayName("V159 取消活动：活动落 CANCELLED、回执带作废数与退款数，退款逐笔交给支付支持")
+    void cancelActivityVoidsSignupsAndRefundsPaidTickets() throws Exception {
+        String created = mvc.perform(post("/api/v2/admin/activities")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"title\":\"取消测试\",\"startsAt\":\"2026-10-01T12:00:00Z\","
+                                + "\"endsAt\":\"2026-10-01T18:00:00Z\",\"ticketAmountMinor\":2000}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String activityId = com.jayway.jsonpath.JsonPath.read(created, "$.id");
+        ActivitySignupApplicationService.RefundInstruction instruction =
+                new ActivitySignupApplicationService.RefundInstruction(PublicId.random(), V2AdminEndpointHarness.ADMIN);
+        when(signups.cancelAllForActivity(any(), any()))
+                .thenReturn(new ActivitySignupApplicationService.ActivityCancelReceipt(java.util.List.of(),
+                        java.util.List.of(instruction)));
+        when(tickets.refund(any(), any(), any()))
+                .thenReturn(mock(com.feige.v2.web.rest.money.V2PaymentController.RefundView.class));
+
+        mvc.perform(post("/api/v2/admin/activities/" + activityId + "/cancel")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activity.state").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelledSignups").value(0))
+                .andExpect(jsonPath("$.refunds").value(1));
+        verify(tickets).refund(any(), org.mockito.ArgumentMatchers.eq(instruction), any());
+        verify(cancellationNotifier).notifyCancelled(any(), any(),
+                org.mockito.ArgumentMatchers.eq(java.util.List.of()), any());
+        assertThat(audit.appended.get(audit.appended.size() - 1).action()).isEqualTo("ACTIVITY_CANCEL");
+    }
+
+    @Test
+    @DisplayName("V161 结算活动：活动落 SETTLED、settledAt 出现在回执，六类计数逐个透出")
+    void settleActivityFreezesSnapshot() throws Exception {
+        PublicId activityId = PublicId.random();
+        activityRepo.rows.put(activityId, new com.feige.v2.platform.operation.Activity(activityId,
+                V2AdminEndpointHarness.TENANT_A, "结算测试", "封账后只读", "大礼堂",
+                com.feige.v2.platform.operation.Activity.KIND_SIGNUP, 20, 0, 0,
+                com.feige.v2.kernel.money.Money.ofMinor(0L, "CNY"),
+                V2AdminEndpointHarness.T0.minusSeconds(7200), V2AdminEndpointHarness.T0.minusSeconds(3600),
+                V2AdminEndpointHarness.T0.minusSeconds(3600),
+                com.feige.v2.platform.operation.Activity.STATE_CLOSED, 1L, null, null));
+        when(signupRepo.countsOf(V2AdminEndpointHarness.TENANT_A, activityId))
+                .thenReturn(new com.feige.v2.platform.port.ActivitySignupRepository.SignupCounts(
+                        2, 1, 7, 3, 4, 0));
+
+        mvc.perform(post("/api/v2/admin/activities/" + activityId + "/settle")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activity.state").value("SETTLED"))
+                .andExpect(jsonPath("$.activity.settledAt").exists())
+                .andExpect(jsonPath("$.signedUp").value(2))
+                .andExpect(jsonPath("$.checkedIn").value(7))
+                .andExpect(jsonPath("$.waitlisted").value(1))
+                .andExpect(jsonPath("$.cancelled").value(3))
+                .andExpect(jsonPath("$.expired").value(4))
+                .andExpect(jsonPath("$.pendingPayment").value(0))
+                .andExpect(jsonPath("$.totalSignups").value(17));
+        assertThat(audit.appended.get(audit.appended.size() - 1).action()).isEqualTo("ACTIVITY_SETTLE");
     }
 
     @Test
@@ -982,6 +1295,16 @@ class V2AdminOperationControllerTest {
         }
 
         @Override
+        public boolean update(com.feige.v2.platform.operation.Board board, long expectedVersion) {
+            com.feige.v2.platform.operation.Board current = byCode.get(board.tenantId() + "/" + board.code());
+            if (current == null || current.version() != expectedVersion) {
+                return false;
+            }
+            byCode.put(board.tenantId() + "/" + board.code(), board.withVersion(expectedVersion + 1));
+            return true;
+        }
+
+        @Override
         public java.util.Optional<com.feige.v2.platform.operation.Board> findById(PublicId id) {
             return byCode.values().stream().filter(board -> board.id().equals(id)).findFirst();
         }
@@ -1013,6 +1336,26 @@ class V2AdminOperationControllerTest {
         @Override
         public java.util.Optional<com.feige.v2.platform.operation.Activity> findById(PublicId id) {
             return java.util.Optional.ofNullable(rows.get(id));
+        }
+
+        @Override
+        public boolean updateCopy(com.feige.v2.platform.operation.Activity activity, long expectedVersion) {
+            com.feige.v2.platform.operation.Activity current = rows.get(activity.id());
+            if (current == null || current.version() != expectedVersion) {
+                return false;
+            }
+            rows.put(activity.id(), activity.withVersion(expectedVersion + 1));
+            return true;
+        }
+
+        @Override
+        public boolean updateState(com.feige.v2.platform.operation.Activity activity, long expectedVersion) {
+            com.feige.v2.platform.operation.Activity current = rows.get(activity.id());
+            if (current == null || current.version() != expectedVersion) {
+                return false;
+            }
+            rows.put(activity.id(), activity.withVersion(expectedVersion + 1));
+            return true;
         }
 
         @Override

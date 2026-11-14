@@ -133,6 +133,10 @@ describe('状态文案', () => {
   })
 
   it('未知/缺失状态直出原文或破折号，绝不猜一个合理的词', () => {
+    // AdminOrderState 里 UNPAID 是合法真值域，曾只有下拉项没有文案，列表会直出英文/告警；
+    // 这里钉住「契约状态必须有中文」，避免再漏一格。
+    expect(orderStateText('UNPAID')).toBe('未支付')
+    expect(orderStateText('RESERVED')).toBe('已预留')
     expect(orderStateText('SOMETHING_NEW')).toBe('SOMETHING_NEW')
     expect(orderStateText(undefined)).toBe('—')
     expect(accountStatusText(undefined)).toBe('—')

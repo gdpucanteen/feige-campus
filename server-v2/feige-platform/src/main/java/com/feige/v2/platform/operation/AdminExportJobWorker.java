@@ -346,21 +346,51 @@ public class AdminExportJobWorker {
         return values;
     }
 
-    /** RFC 4180 转义：含逗号/引号/换行的值整体包引号并翻倍内部引号。 */
+    /**
+     * RFC 4180 转义 + 公式注入中和。
+     *
+     * <p>CSV 被 Excel / WPS / Numbers 打开时，以 {@code = + - @} 或制表符/回车开头的单元格会被当成公式
+     * （DDE 载荷可执行外部命令）。导出列里有用户可控内容（昵称、标题、备注），因此除 RFC 4180 的
+     * 引号转义外，还要在没有被引号包裹前先给危险前缀加一个单引号，让表格软件按文本处理。
+     * 单引号在 Excel 单元格里不显示，仅作为"强制文本"标记。
+     */
     private static String csvLine(List<String> values) {
         StringBuilder line = new StringBuilder();
         for (int i = 0; i < values.size(); i++) {
             if (i > 0) {
                 line.append(',');
             }
-            String value = values.get(i);
+            String value = neutralizeFormula(values.get(i));
             if (value.indexOf(',') >= 0 || value.indexOf('"') >= 0 || value.indexOf('\n') >= 0
-                    || value.indexOf('\r') >= 0) {
+                    || value.indexOf('\r') >= 0 || value.indexOf('\t') >= 0) {
                 line.append('"').append(value.replace("\"", "\"\"")).append('"');
             } else {
                 line.append(value);
             }
         }
         return line.toString();
+    }
+
+    /**
+     * 中和表格软件的公式解析：首字符（跳过前导空格）为 {@code = + - @ \t \r} 时前置单引号。
+     *
+     * <p>只为导出安全，不改业务数据；XLSX 产物走 {@code t="inlineStr"}，本身不会被当公式求值，
+     * 因此这里只作用于 CSV。
+     */
+    static String neutralizeFormula(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        int i = 0;
+        while (i < raw.length() && raw.charAt(i) == ' ') {
+            i++;
+        }
+        if (i >= raw.length()) {
+            return raw;
+        }
+        return switch (raw.charAt(i)) {
+            case '=', '+', '-', '@', '\t', '\r' -> "'" + raw;
+            default -> raw;
+        };
     }
 }

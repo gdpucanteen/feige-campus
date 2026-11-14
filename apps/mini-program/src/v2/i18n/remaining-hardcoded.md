@@ -12,7 +12,7 @@
 | **脚本代码级（.vue script，去注释后）** | 384 | **3（全部登记例外）** | ✅ 其余 0；3 条为协议正则/数据值，非展示文案 |
 | 脚本含注释行（信息性上限） | 517 | 25 = 22 注释行 + 3 例外 | ✅ 注释不计债 |
 | 页面目录 `.ts` | 0 | 0 | ✅ 保持零债务 |
-| 平台 `.config.ts` 静态标题 | 25 | 25 | 登记例外（见下） |
+| 平台 `.config.ts` 静态标题 | 25 | 25 | ✅ **已结案（2026-11-14 UI 深度优化批次）**：50 页接入运行期 `usePageTitle()`，config 标题保留作首屏兜底，见下 |
 | 非页面 `.ts` 内部报障 | 53 | 53 | 登记例外（见下） |
 
 **语言包**：`packages/i18n/src/locales/<lang>/mini.json` 现 **1826 键 × 4 语言**
@@ -39,8 +39,11 @@
 2. **`apps/mini-program/src/v2/pages-trade/listing-publish/index.vue`**
    - `const CATEGORY_PRESETS = ['教材教辅', …] as const`：中文分类是**数据值**（随商品提交/存储），
      不是展示文案；展示层另有 i18n key。
-3. **`.config.ts` 25 个页面标题**：Taro 编译期静态配置，无法在 setup 调 `t()`；维持第七批决策
-   （产品确认多语言上线后再改运行期 `setNavigationBarTitle`）。
+3. **`.config.ts` 25 个页面标题**：✅ **已结案（2026-11-14 UI 深度优化批次）**——新铺 `v2/shared/use-page-title.ts`
+   （onMounted `setNavigationBarTitle` + `watch(locale)` 语言切换重设 + 卸载停 watch；weapp 走 wx API、
+   H5 写 document.title），50 页接入（主包 21 + 分包 29；auth/chat/topic-feed/topics/search 五页 config
+   已是编译期 t() 化先例不接）。config.ts 静态标题保留作首屏/无 JS 兜底；新增键复用既有命名空间 +
+   `mini.*` 12 键四语言同步。证据：i18n 门禁 8 项全绿、mini 全量绿。
 4. **非页面 `.ts` 53 行**（`services/api/*`、`lowcode/{action,data,runtime,render}`）：内部报障/校验信息，
    仅进日志/控制台/测试；维持第七批"保留中文排障原文"决策。
 5. **注释**：口径明确不计债（含行尾 ` // 中文`）。
@@ -67,6 +70,6 @@ pnpm --filter @feige/i18n test                              # 8 项 i18n 门禁�
 - **en-US 质量打磨**：本轮英文为工程人工翻译（按上下文逐条），建议母语审校走查长句/术语
   （尤其骑手协议、考试题、支付/仲裁文案）；ja-JP 仍为英文占位，待母语翻译。
 - **3 条协议/数据例外**：若后端错误码协议化（不再回中文原话）或分类改为 code 值，可同步清除。
-- `.config.ts` 标题运行期化：25 页统一 `usePageTitle()`（产品确认多语言后执行）。
+- ~~`.config.ts` 标题运行期化：25 页统一 `usePageTitle()`~~ ✅ 已结案（2026-11-14，50 页接入，见例外清单第 3 条）。
 
 **结论：R-12 结构整改完成、`.vue` 中文清零、门禁闭环，按本台账结案。**

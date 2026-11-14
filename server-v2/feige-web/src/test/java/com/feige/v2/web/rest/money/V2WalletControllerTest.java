@@ -29,6 +29,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.money.application.PaymentApplicationService;
 import com.feige.v2.money.application.WalletApplicationService;
@@ -90,6 +91,25 @@ class V2WalletControllerTest {
                 .andExpect(jsonPath("$.escrowHeldAmountMinor").doesNotExist())
                 .andExpect(jsonPath("$.pointsBalance").doesNotExist())
                 .andExpect(jsonPath("$.state").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /wallet：有售后冻结时下发 afterSaleHoldMinor，为零则整体省略（不给假条目）")
+    void walletShowsAfterSaleHoldOnlyWhenNonZero() throws Exception {
+        when(wallets.walletOf(TENANT_A, STUDENT)).thenReturn(
+                V2MoneyEndpointHarness.wallet(TENANT_A, WALLET, 8_888L, 0L));
+        when(wallets.afterSaleHold(TENANT_A, WALLET)).thenReturn(Money.ofCnyMinor(2_600L));
+
+        mvc.perform(get("/api/v2/wallet").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableAmountMinor").value(8_888))
+                .andExpect(jsonPath("$.afterSaleHoldMinor").value(2_600));
+
+        when(wallets.afterSaleHold(TENANT_A, WALLET)).thenReturn(Money.ZERO_CNY);
+
+        mvc.perform(get("/api/v2/wallet").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.afterSaleHoldMinor").doesNotExist());
     }
 
     @Test

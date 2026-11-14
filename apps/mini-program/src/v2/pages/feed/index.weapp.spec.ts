@@ -237,7 +237,9 @@ describe('v2 首页瀑布流 · weapp 分支', () => {
     await flushPromises()
     expect(taro.canvasToTempFilePath).toHaveBeenCalledWith(expect.objectContaining({ canvas: canvasNode, fileType: 'png' }))
     expect(taro.saveImageToPhotosAlbum).toHaveBeenCalledWith({ filePath: '/tmp/poster.png' })
-    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '海报已保存到相册', icon: 'none' })
+    // 双码降级 toast 与保存成功 toast 分属两条异步链（draw/save 各自 select 一次），
+    // 保存链先完成时降级提示可能后到；这里只钉“保存成功如实提示”，不钉最后一条。
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '海报已保存到相册', icon: 'none' })
     wrapper.unmount()
   })
 

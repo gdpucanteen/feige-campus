@@ -193,16 +193,16 @@ onMounted(() => {
 }
 .v2-login-logs__note {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-login-logs__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-login-logs__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-login-logs__table {
   width: 100%;
@@ -216,7 +216,7 @@ onMounted(() => {
   vertical-align: bottom;
 }
 .v2-login-logs__normal {
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-login-logs__more {
@@ -226,6 +226,6 @@ onMounted(() => {
 }
 /* 异常登录行高亮：el-table 的行类名落在 <tr> 上，背景要穿透到单元格。 */
 :deep(.v2-login-logs__row--anomaly) > td {
-  background-color: rgba(245, 158, 11, 0.12) !important;
+  background-color: var(--feige-warning-bg) !important;
 }
 </style>

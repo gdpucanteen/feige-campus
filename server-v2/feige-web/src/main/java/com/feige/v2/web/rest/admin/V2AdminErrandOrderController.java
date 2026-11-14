@@ -13,6 +13,7 @@ import com.feige.v2.commerce.application.ErrandEvidenceService;
 import com.feige.v2.commerce.application.ErrandLocationService;
 import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason;
+import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
 import com.feige.v2.commerce.domain.errand.ErrandEvidence;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
@@ -94,6 +95,9 @@ public class V2AdminErrandOrderController {
                                                       @RequestParam(required = false) String riskLevel,
                                                       @RequestParam(required = false) Boolean disputeOpen,
                                                       @RequestParam(required = false) Boolean pendingConfirmation,
+                                                      @RequestParam(required = false) String sourceKind,
+                                                      @RequestParam(required = false) String sourceOrderId,
+                                                      @RequestParam(required = false) String closeKind,
                                                       @RequestParam(required = false) String cursor,
                                                       @RequestParam(defaultValue = "20") int limit,
                                                       HttpServletRequest request) {
@@ -104,7 +108,11 @@ public class V2AdminErrandOrderController {
                 new AdminListFilter(requireEnum("state", state, ErrandOrderState.class),
                         requireEnum("blockReason", blockReason, ErrandAutoCompletionBlockReason.class),
                         requireEnum("riskLevel", riskLevel, ErrandRiskLevel.class),
-                        disputeOpen, pendingConfirmation, time.now()),
+                        disputeOpen, pendingConfirmation, time.now(),
+                        // V154 来源筛选：闭集校验在进 SQL 之前（域外取值不是空页，是 400）
+                        AdminStateVocabulary.requireSourceKind(sourceKind), optionalId(sourceOrderId),
+                        // V155 关单方式筛选：同样先过词表（只收 ErrandCloseKind 六值，域外 400）
+                        requireEnum("closeKind", closeKind, ErrandCloseKind.class)),
                 requireCursor(cursor), limit);
         return new AdminErrandOrderPage(page.items().stream().map(V2AdminErrandOrderController::rowOf).toList(),
                 page.nextCursor(), page.hasMore());
@@ -164,7 +172,11 @@ public class V2AdminErrandOrderController {
                 // 值域登记在 Row 格坐标（Detail allOf 复用 AdminErrandOrderRow 的字段集）
                 AdminStateVocabulary.emitOrOmit("AdminErrandOrderRow.itemType",
                         order.itemType() == null ? null : order.itemType()),
-                order.itemDescription(), order.itemValueMinor(), order.serviceWindowEnd());
+                order.itemDescription(), order.itemValueMinor(), order.serviceWindowEnd(),
+                // 详情与行同源：来源两格走同一枚出参闸，避免"列表说这是二手单、点开却说不是"
+                AdminStateVocabulary.requireEmitted("AdminErrandOrderRow.sourceKind",
+                        order.source() == null ? "NONE" : order.source().kind(), order.orderId()),
+                order.source() == null ? null : order.source().sourceOrderId().uuid());
     }
 
     // ------------------------------------------------------------------ 敏感动作
@@ -234,7 +246,8 @@ public class V2AdminErrandOrderController {
                                       Instant autoCompleteDeadlineAt, Instant deliveredAt, Instant completedAt,
                                       UUID publisherId, UUID riderId, Long rewardAmountMinor, String currency,
                                       String closeKind, Instant createdAt, long version,
-                                      String pickupPoint, String deliverToPoint, String itemType) {
+                                      String pickupPoint, String deliverToPoint, String itemType,
+                                      String sourceKind, UUID sourceOrderId) {
     }
 
     /** 契约 {@code AdminErrandOrderDetail}：行全字段 + 五段事实 + V74 物品事实（详情全量）。 */
@@ -247,7 +260,8 @@ public class V2AdminErrandOrderController {
                                          AdminLocationView location, AdminPhoneWindowView phoneWindow,
                                          AdminReceiptView receipt,
                                          String pickupPoint, String deliverToPoint, String itemType,
-                                         String itemDescription, Long itemValueMinor, Instant serviceWindowEnd) {
+                                         String itemDescription, Long itemValueMinor, Instant serviceWindowEnd,
+                                         String sourceKind, UUID sourceOrderId) {
     }
 
     /** 契约 {@code AdminErrandEvidenceItem}：管理员可见全量（含拒绝原因与上传人）。 */
@@ -306,12 +320,19 @@ public class V2AdminErrandOrderController {
                 order.completedAt(), order.publisherId().uuid(),
                 order.riderId() == null ? null : order.riderId().uuid(), order.fee().minor(),
                 order.fee().currency(),
-                AdminStateVocabulary.emitOrOmit("AdminErrandOrderRow.closeKind",
-                        order.closeKind() == null ? null : order.closeKind().name()),
+                // V155：关单方式改成必发格——NONE = 这单没被关。能按它筛的格必须每行都说清楚，
+                // 否则"按 SOURCE_INVALIDATED 筛得出来、行上却读不回来"就是自相矛盾的页面。
+                AdminStateVocabulary.requireEmitted("AdminErrandOrderRow.closeKind",
+                        order.closeKind() == null ? "NONE" : order.closeKind().name(), order.orderId()),
                 order.createdAt(), order.version(),
                 order.pickUpPoint(), order.deliverToPoint(),
                 AdminStateVocabulary.emitOrOmit("AdminErrandOrderRow.itemType",
-                        order.itemType() == null ? null : order.itemType()));
+                        order.itemType() == null ? null : order.itemType()),
+                // V154 来源：恒下发（契约 required）。直接发单（含历史单）发 NONE——
+                // 可筛的格必须每行都说清楚，源单号则随事实省略。
+                AdminStateVocabulary.requireEmitted("AdminErrandOrderRow.sourceKind",
+                        order.source() == null ? "NONE" : order.source().kind(), order.orderId()),
+                order.source() == null ? null : order.source().sourceOrderId().uuid());
     }
 
     /** 完成方式取权威完成事实；未完成整格省略（镜像列只用于 SQL 筛选）。 */
@@ -387,6 +408,14 @@ public class V2AdminErrandOrderController {
             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
         }
         return PublicId.parse(raw);
+    }
+
+    /** 可选来源单号：不传即不按来源反查；传了就必须是合法标识（空串当没传，非法值 400）。 */
+    private static PublicId optionalId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return requireId(raw.trim());
     }
 
 }

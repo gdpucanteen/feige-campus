@@ -1,0 +1,165 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+B4-identity,server-v2,server-v2/feige-identity/pom.xml,25,完整读,25,无问题,,已读 1-25，模块 POM 无问题,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/AccountRecoveryService.java,438,完整读,438,有问题,B4-P3-002,找回密码挑战发起频率限制不在域层,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/AdminIdentityOpsService.java,289,完整读,289,无问题,,已读 1-289，管理员操作鉴权+MFA 校验正确,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/AdminMfaService.java,229,完整读,229,无问题,,已读 1-229，MFA 绑定/校验/撤销状态机闭合,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/AdminPermissionCatalog.java,247,完整读,247,无问题,,已读 1-247，权限目录固定、角色权限集定义清晰,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/AdminPermissionService.java,423,完整读,423,无问题,,已读 1-423，权限判定+数据范围双校验存在,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/CachingLoginLockPolicySource.java,127,完整读,127,无问题,,已读 1-127，带缓存的策略源，容错回落正确,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/CampusAdminService.java,285,完整读,285,无问题,,已读 1-285，校区管理操作走 MFA+审计,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/CaptchaService.java,179,完整读,179,有问题,B4-P3-001,验证码签发限流不在域层,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/ConsentApplicationService.java,73,完整读,73,无问题,,已读 1-73，同意记录幂等落库正确,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/ConsentInput.java,20,完整读,20,无问题,,已读 1-20,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/ConsentRules.java,115,完整读,115,无问题,,已读 1-115，注册+再同意共用校验规则,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/CrossSchoolQuery.java,24,完整读,24,无问题,,已读 1-24，跨校查询 DTO 显式化,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/DomainEventFactory.java,47,完整读,47,无问题,,已读 1-47,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/GrowthApplicationService.java,363,完整读,363,无问题,,已读 1-363，积分账号级（USER_OWNED），跨校跟随,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/GrowthTask.java,68,完整读,68,无问题,,已读 1-68,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/GrowthTaskApplicationService.java,106,完整读,106,无问题,,已读 1-106，每日任务领取幂等,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/IdentityApplicationService.java,559,完整读,559,无问题,,已读 1-559，注册/登录/改密/封禁核心逻辑，租户从可信身份解析,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/IdentityServiceSupport.java,226,完整读,226,无问题,,已读 1-226，共享支撑逻辑,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/InviteApplicationService.java,366,完整读,366,无问题,,已读 1-366，邀请码/兑换/阶梯，并发裁决在 SQL,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/MembershipSelection.java,50,完整读,50,无问题,,已读 1-50，同校多角色确定性选择,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/PasswordAcceptance.java,67,完整读,67,无问题,,已读 1-67，密码组成校验正确,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/RegistrationService.java,86,完整读,86,无问题,,已读 1-86，注册三步写同事务,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/RequestContext.java,64,完整读,64,无问题,,已读 1-64,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/RewardApplicationService.java,410,完整读,410,无问题,,已读 1-410，积分兑换库存/限购在行锁后,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/SecurityQuestionCatalog.java,55,完整读,55,无问题,,已读 1-55，固定目录不接受自由问答,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/SessionAuthService.java,619,完整读,619,无问题,,已读 1-619，登录/刷新/登出核心，token 版本绑定+族撤销,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/SessionTokenIssuer.java,141,完整读,141,无问题,,已读 1-141，令牌签发草稿全部服务端事实,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/StudentVerificationApplicationService.java,816,完整读,816,无问题,,已读 1-816，认证审核状态机+MFA+证据ACL,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/TenantApplicationService.java,419,完整读,419,无问题,,已读 1-419，租户上下文只从 token 解析，客户端 schoolId 被忽略,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/WechatPayerQueryService.java,37,完整读,37,无问题,,已读 1-37,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/config/IdentityConfiguration.java,179,完整读,179,有问题,B4-P2-001;B4-P3-003,二参 compose 内存兜底无护栏+BCrypt 字节截断检查,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/AccessTokenDraft.java,41,完整读,41,无问题,,已读 1-41,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/Account.java,232,完整读,232,无问题,,已读 1-232，状态机闭合，封禁/禁言/注销有操作者+原因,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/AccountSecurityQuestion.java,43,完整读,43,无问题,,已读 1-43，答案 BCrypt 哈希存储,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/AccountStatus.java,23,完整读,23,无问题,,已读 1-23,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/AdminRole.java,85,完整读,85,无问题,,已读 1-85,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/AuthorizedViewScope.java,62,完整读,62,无问题,,已读 1-62，跨校范围逐个校验授权,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/CaptchaChallenge.java,73,完整读,73,有问题,B4-P3-001,4位码+一次性消费，签发限流不在域层,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/ConsentRecord.java,41,完整读,41,无问题,,已读 1-41,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/Credential.java,110,完整读,110,无问题,,已读 1-110，passwordVersion 改密即踢旧态,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/DeviceDescriptor.java,37,完整读,37,无问题,,已读 1-37,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/DeviceSession.java,224,完整读,224,无问题,,已读 1-224，会话族轮换+重放检测+绝对TTL,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/DomainGuard.java,43,完整读,43,无问题,,已读 1-43,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/EvidenceAccessRule.java,38,完整读,38,无问题,,已读 1-38，证据读取 ACL 收窄,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/EvidenceDescriptor.java,30,完整读,30,无问题,,已读 1-30,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/EvidenceReader.java,40,完整读,40,无问题,,已读 1-40,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/GrowthLevel.java,89,完整读,89,无问题,,已读 1-89,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/GrowthReward.java,153,完整读,153,无问题,,已读 1-153,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/HighRiskAction.java,46,完整读,46,无问题,,已读 1-46，高风险动作枚举全覆盖 MFA 要求,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/IdentityPolicy.java,64,完整读,64,无问题,,已读 1-64，跨字段不变量构造期校验,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/InviteCode.java,116,完整读,116,无问题,,已读 1-116,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/InviteLeaderboardWindow.java,64,完整读,64,无问题,,已读 1-64,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/InviteRedemption.java,42,完整读,42,无问题,,已读 1-42,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/InviterRank.java,28,完整读,28,无问题,,已读 1-28,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/InviteTier.java,68,完整读,68,无问题,,已读 1-68,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/InviteTierAward.java,52,完整读,52,无问题,,已读 1-52,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/IssuedTokens.java,50,完整读,50,无问题,,已读 1-50,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/LoginIdentifierMasker.java,55,完整读,55,无问题,,已读 1-55，手机/邮箱脱敏规则正确,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/LoginLockPolicy.java,26,完整读,26,无问题,,已读 1-26,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/LoginLockPolicySource.java,24,完整读,24,无问题,,已读 1-24,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/MembershipStatus.java,14,完整读,14,无问题,,已读 1-14,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/PasswordComposition.java,72,完整读,72,无问题,,已读 1-72，至少含字母是硬底线,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/PasswordResetChallenge.java,107,完整读,107,有问题,B4-P3-002,挑战发起频率限制不在域层,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/PrincipalLoginState.java,96,完整读,96,无问题,,已读 1-96，锁定计数落库+CAS,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/RevocationReason.java,36,完整读,36,无问题,,已读 1-36,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/RewardRedemption.java,102,完整读,102,无问题,,已读 1-102,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/School.java,135,完整读,135,无问题,,已读 1-135,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/SchoolAccessPolicy.java,91,完整读,91,无问题,,已读 1-91，effectiveMode() 收敛判定入口,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/SchoolStatus.java,15,完整读,15,无问题,,已读 1-15,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/SecurityPolicyDefaults.java,143,完整读,143,无问题,,已读 1-143，配置缺失回落默认值,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/SessionStatus.java,16,完整读,16,无问题,,已读 1-16,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/StudentNumber.java,42,完整读,42,无问题,,已读 1-42，学号格式校验+掩码,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/StudentNumberFingerprint.java,35,完整读,35,无问题,,已读 1-35，摘要与HMAC索引不同密钥体系,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/StudentVerification.java,210,完整读,210,无问题,,已读 1-210，状态机闭合+effectiveStatus 时间推导,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/TaskClaim.java,39,完整读,39,无问题,,已读 1-39,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/TenantMembership.java,120,完整读,120,无问题,,已读 1-120，tenantVersion 切校即失效旧token,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/TokenClaims.java,49,完整读,49,无问题,,已读 1-49,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/TokenMaterial.java,29,完整读,29,无问题,,已读 1-29，toString 掩码硬要求,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/VerificationSource.java,26,完整读,26,无问题,,已读 1-26,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/VerificationStatusTransitions.java,57,完整读,57,无问题,,已读 1-57，迁移矩阵唯一权威定义,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/VerificationType.java,30,完整读,30,无问题,,已读 1-30,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/event/AccessPolicyChanged.java,36,完整读,36,无问题,,已读 1-36,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/event/StudentVerificationChanged.java,38,完整读,38,无问题,,已读 1-38，事件不含学号/材料引用,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/AccountAnonymizationPort.java,75,完整读,75,无问题,,已读 1-75，注销匿名化端口契约清晰,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/AccountRepository.java,31,完整读,31,无问题,,已读 1-31,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/AdminIpWhitelistPort.java,70,完整读,70,有问题,B4-P2-002,空表=不限制默认放行,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/AdminRoleRepository.java,197,完整读,197,无问题,,已读 1-197,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/AuditTrailPort.java,92,完整读,92,无问题,,已读 1-92,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/CaptchaStore.java,68,完整读,68,无问题,,已读 1-68，CAS 消费一次性,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/ConsentRepository.java,31,完整读,31,无问题,,已读 1-31,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/CredentialRepository.java,39,完整读,39,无问题,,已读 1-39,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/DeviceSessionRepository.java,39,完整读,39,无问题,,已读 1-39，族撤销原子语句契约,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/DomainEventPublisher.java,15,完整读,15,无问题,,已读 1-15,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/GrowthRepository.java,90,完整读,90,无问题,,已读 1-90，积分账号级USER_OWNED跨校跟随,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/GrowthTaskRepository.java,26,完整读,26,无问题,,已读 1-26,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/HmacIndexer.java,21,完整读,21,无问题,,已读 1-21，digest 与 index 不同密钥体系,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/IdempotentRequestLog.java,46,完整读,46,无问题,,已读 1-46,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/InviteRepository.java,104,完整读,104,无问题,,已读 1-104，条件 UPDATE 裁决并发,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/LoginAuditPort.java,224,完整读,224,无问题,,已读 1-224，IP /24 前缀+PII 口径,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/LoginStateRepository.java,111,完整读,111,无问题,,已读 1-111，CAS+重读重试,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/OtpPort.java,62,完整读,62,无问题,,已读 1-62,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/PasswordHasher.java,14,完整读,14,无问题,,已读 1-14,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/PasswordResetChallengeStore.java,70,完整读,70,无问题,,已读 1-70，CAS 状态迁移,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/PasswordVerifier.java,23,完整读,23,无问题,,已读 1-23,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/PublishedAgreementQueryPort.java,29,完整读,29,无问题,,已读 1-29,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/RewardRepository.java,90,完整读,90,无问题,,已读 1-90，行锁+条件UPDATE,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/SchoolAccessPolicyRepository.java,27,完整读,27,无问题,,已读 1-27,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/SchoolRepository.java,30,完整读,30,无问题,,已读 1-30,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/SecurityAlertPort.java,95,完整读,95,无问题,,已读 1-95，告警不阻断登录主流程,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/SecurityPolicyPort.java,82,完整读,82,无问题,,已读 1-82,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/SecurityQuestionRepository.java,41,完整读,41,无问题,,已读 1-41,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/StudentVerificationRepository.java,48,完整读,48,无问题,,已读 1-48,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/TenantAccountProvisioningPort.java,19,完整读,19,无问题,,已读 1-19,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/TenantMembershipRepository.java,39,完整读,39,无问题,,已读 1-39,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/TokenIssuer.java,65,完整读,65,无问题,,已读 1-65,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/TokenVerifier.java,26,完整读,26,无问题,,已读 1-26，验签+撤销清单,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/VerificationEvidencePort.java,83,完整读,83,无问题,,已读 1-83，签名URL掩码toString,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/WechatBindingRepository.java,36,完整读,36,无问题,,已读 1-36，双向唯一约束,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/WechatGateway.java,40,完整读,40,无问题,,已读 1-40，fail-closed 未配置即拒绝,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/AccountRecoveryCaptchaTest.java,461,完整读,461,无问题,,已读 1-461，验证码一次性+密保找回全路径真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/AdminAccountActionsTest.java,169,完整读,169,无问题,,已读 1-169，会话吊销/角色回收越权矩阵真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/AdminCredentialResetTest.java,169,完整读,169,无问题,,已读 1-169，管理员重置凭据全路径真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/AdminRbacTest.java,208,完整读,208,无问题,,已读 1-208，RBAC 防提权/覆盖语义/生命周期真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/AdminRoleAssignAtomicityTest.java,268,完整读,268,无问题,,已读 1-268，事务边界探针真断言非空转,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/CachingLoginLockPolicySourceTest.java,126,完整读,126,无问题,,已读 1-126，策略缓存/回落/热读真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/ConsentApplicationServiceTest.java,106,完整读,106,无问题,,已读 1-106，同意幂等/版本不符真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/DeletedAccountManagementGuardTest.java,95,完整读,95,无问题,,已读 1-95，墓碑账号守卫真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/DeviceSessionQueryTest.java,124,完整读,124,无问题,,已读 1-124，会话查询IDOR防护真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/FeatureSwitchIdentityTest.java,52,完整读,52,无问题,,已读 1-52，注册/登录开关真生效真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/IdentityHarness.java,295,完整读,295,无问题,,已读 1-295，测试台经三参compose组装根,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/IdentitySecurityWriteAtomicityTest.java,357,完整读,357,无问题,,已读 1-357，事务回滚/故障注入真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/LoginAuditPiiTest.java,106,完整读,106,无问题,,已读 1-106，PII脱敏/保留期真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/LoginAuditRecordTest.java,135,完整读,135,无问题,,已读 1-135，登录审计记录/异常标记真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/LoginLockoutPersistenceTest.java,169,完整读,169,无问题,,已读 1-169，锁定持久化/CAS并发真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/MembershipSelectionTest.java,125,完整读,125,无问题,,已读 1-125，角色选择确定性真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/RegistrationAtomicityTest.java,228,完整读,228,无问题,,已读 1-228，注册三步写事务边界真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/RegistrationConsentTest.java,194,完整读,194,无问题,,已读 1-194，同意闭环全路径真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/StudentVerificationLifecycleTest.java,622,完整读,622,无问题,,已读 1-622，认证状态机/ACL/越权全矩阵真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/TenantIsolationTest.java,257,完整读,257,无问题,,已读 1-257，租户隔离/伪造schoolId真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/TokenRotationTest.java,269,完整读,269,无问题,,已读 1-269，令牌轮换/重放/过期真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/V2Assertions.java,39,完整读,39,无问题,,已读 1-39，错误码断言工具类,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/WechatSessionLoginTest.java,290,完整读,290,无问题,,已读 1-290，微信登录全路径真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/AdminMfaEnrollmentGuardTest.java,91,完整读,91,无问题,,已读 1-91，MFA口令证明测试mock外部端口非被测逻辑,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/AdminMfaSecondFactorThrottleTest.java,130,完整读,130,无问题,,已读 1-130，MFA限流测试mock外部端口非被测逻辑,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/CampusAdminServiceTest.java,141,完整读,141,无问题,,已读 1-141，校区管理权限/开户真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/FeatureSwitchCheckinTest.java,89,完整读,89,无问题,,已读 1-89，签到开关闸在repo前真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/GrowthPointsAntiAbuseTest.java,204,完整读,204,无问题,,已读 1-204，积分防刷/对冲回收真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/GrowthTaskApplicationServiceTest.java,212,完整读,212,无问题,,已读 1-212，每日任务领取幂等真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/InviteApplicationServiceTest.java,785,完整读,785,无问题,,已读 1-785，邀请码/兑换/阶梯/排行榜全路径真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/RewardRedemptionTest.java,694,完整读,694,无问题,,已读 1-694，积分兑换/库存/限购/核销全路径真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/domain/AccountMuteTest.java,88,完整读,88,无问题,,已读 1-88，禁言状态机真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/domain/GrowthLevelTest.java,37,完整读,37,无问题,,已读 1-37，等级进度计算真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/domain/InviteCodeTest.java,78,完整读,78,无问题,,已读 1-78，邀请码不变量真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/domain/InviteLeaderboardWindowTest.java,65,完整读,65,无问题,,已读 1-65，排行榜窗口/解析真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/domain/LoginIdentifierMaskerTest.java,38,完整读,38,无问题,,已读 1-38，脱敏规则真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/domain/PasswordAcceptanceTest.java,112,完整读,112,无问题,,已读 1-112，密码组成开关真生效真断言,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/fakes/ConsentFakes.java,129,完整读,129,无问题,,已读 1-129，同意内存替身,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/fakes/FaultInjectingPorts.java,151,完整读,151,无问题,,已读 1-151，故障注入端口装饰器,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/fakes/InMemoryRepositories.java,603,完整读,603,无问题,,已读 1-603，内存仓储真语义（CAS/唯一键/分页）非mock被测逻辑,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/fakes/RecordingPorts.java,194,完整读,194,无问题,,已读 1-194，观察型端口替身,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/fakes/Snapshotable.java,20,完整读,20,无问题,,已读 1-20，快照接口,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/fakes/SnapshotUnitOfWork.java,119,完整读,119,无问题,,已读 1-119，回滚感知事务替身,B4-identity@wave1
+B4-identity,server-v2,server-v2/feige-identity/src/test/java/com/feige/v2/identity/fakes/StubSecurityPorts.java,289,完整读,289,无问题,,已读 1-289，安全端口确定性替身,B4-identity@wave1

@@ -93,4 +93,16 @@ public final class JooqSecondhandListingWantRepository implements SecondhandList
                 .fetchOne(0, long.class);
         return count == null ? 0L : count;
     }
+
+    @Override
+    public java.util.List<PublicId> wantUserIds(long tenantId, PublicId listingId) {
+        Objects.requireNonNull(listingId, "listingId");
+        return dsl.select(USER_ID).from(WANTS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .orderBy(USER_ID.asc())
+                .stream()
+                .map(r -> PublicId.of(UuidBytes.fromBytes(r.get(USER_ID, byte[].class))))
+                .toList();
+    }
 }

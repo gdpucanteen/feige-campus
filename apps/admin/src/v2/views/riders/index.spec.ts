@@ -529,4 +529,40 @@ describe('骑手列表页（V2）', () => {
     expect(wrapper.text()).toContain('暂无地址')
     wrapper.unmount()
   })
+
+  /*
+   * 2026-11-13：8 颗动作收进「更多操作」后，命令分发是新的攻击面——下拉 teleport 到 body，
+   * 误传命令不能落到写操作上。资质/时段/区域沿用 qualifiable 闸门，证件查看不受状态限制。
+   */
+  it('更多操作：未知命令不误开弹窗；资质/时段/区域只对已审批档案开，证件不受状态限制', async () => {
+    mockAdminApi.listErrandRiderDocuments.mockResolvedValue({ riderId: ID, documents: [] })
+    const wrapper = await mountPage()
+
+    wrapper.vm.rowCommand(rider(), 'NOT_A_COMMAND')
+    expect(wrapper.vm.qualifyOpen).toBe(false)
+    expect(wrapper.vm.serviceWindowOpen).toBe(false)
+    expect(wrapper.vm.serviceZoneOpen).toBe(false)
+    expect(wrapper.vm.documentsVisible).toBe(false)
+
+    wrapper.vm.rowCommand(rider({ state: 'PENDING' }), 'QUALIFY')
+    wrapper.vm.rowCommand(rider({ state: 'PENDING' }), 'SERVICE_WINDOW')
+    wrapper.vm.rowCommand(rider({ state: 'PENDING' }), 'SERVICE_ZONE')
+    expect(wrapper.vm.qualifyOpen, '待审档案不得调整资质').toBe(false)
+    expect(wrapper.vm.serviceWindowOpen, '待审档案不得配置时段').toBe(false)
+    expect(wrapper.vm.serviceZoneOpen, '待审档案不得配置区域').toBe(false)
+
+    wrapper.vm.rowCommand(rider(), 'QUALIFY')
+    expect(wrapper.vm.qualifyOpen).toBe(true)
+    wrapper.vm.qualifyOpen = false
+    wrapper.vm.rowCommand(rider(), 'SERVICE_WINDOW')
+    expect(wrapper.vm.serviceWindowOpen).toBe(true)
+    wrapper.vm.serviceWindowOpen = false
+    wrapper.vm.rowCommand(rider(), 'SERVICE_ZONE')
+    expect(wrapper.vm.serviceZoneOpen).toBe(true)
+
+    wrapper.vm.rowCommand(rider({ state: 'PENDING' }), 'DOCUMENTS')
+    await flushPromises()
+    expect(wrapper.vm.documentsVisible, '证件查看是审批前置，待审态必须能看').toBe(true)
+    wrapper.unmount()
+  })
 })

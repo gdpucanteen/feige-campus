@@ -4,7 +4,7 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-auth">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+    <feige-loading v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadSession" />
 
@@ -39,30 +39,36 @@
           class="v2-auth__mode-tab v2-auth__mode-tab--active feige-press"
           @tap="switchMode('login')"
         >{{ t('mini.auth.backToLogin') }}</text>
-        <input
-          v-if="credentialFormVisible"
-          v-model="identifier"
-          class="v2-auth__input"
-          :placeholder="t('mini.auth.accountPlaceholder')"
-        />
-        <input
-          v-if="credentialFormVisible"
-          v-model="credential"
-          class="v2-auth__input"
-          :password="true"
-          :placeholder="t('mini.auth.passwordPlaceholder')"
-        />
+        <view class="v2-auth__phw">
+          <input
+            v-if="credentialFormVisible"
+            v-model="identifier"
+            class="v2-auth__input"
+            :placeholder="t('mini.auth.accountPlaceholder')"
+          />
+        </view>
+        <view class="v2-auth__phw">
+          <input
+            v-if="credentialFormVisible"
+            v-model="credential"
+            class="v2-auth__input"
+            :password="true"
+            :placeholder="t('mini.auth.passwordPlaceholder')"
+          />
+        </view>
         <!-- 图形验证码（V71，登录必填）：一次性，答错或提交失败后点图重拉 -->
         <view
           v-if="credentialFormVisible"
           class="v2-auth__captcha"
         >
-          <input
-            v-model="captchaCode"
-            class="v2-auth__input v2-auth__captcha-input"
-            :maxlength="8"
-            :placeholder="t('mini.auth.captchaPlaceholder')"
-          />
+          <view class="v2-auth__phw v2-auth__phw--captcha">
+            <input
+              v-model="captchaCode"
+              class="v2-auth__input v2-auth__captcha-input"
+              :maxlength="8"
+              :placeholder="t('mini.auth.captchaPlaceholder')"
+            />
+          </view>
           <image
             v-if="captcha !== null"
             class="v2-auth__captcha-image"
@@ -99,26 +105,32 @@
         <!-- 忘记密码（V72）：手机号+全名+验证码 → 密保作答 → 重置 -->
         <template v-if="mode === 'recover'">
           <text class="v2-auth__section">{{ t('mini.auth.step1') }}</text>
-          <input
-            v-model="recoverForm.phone"
-            class="v2-auth__input"
-            type="number"
-            :maxlength="15"
-            :placeholder="t('mini.auth.phonePlaceholder')"
-          />
-          <input
-            v-model="recoverForm.fullName"
-            class="v2-auth__input"
-            :maxlength="64"
-            :placeholder="t('mini.auth.realNamePlaceholder')"
-          />
-          <view class="v2-auth__captcha">
+          <view class="v2-auth__phw">
             <input
-              v-model="recoverCaptchaCode"
-              class="v2-auth__input v2-auth__captcha-input"
-              :maxlength="8"
-              :placeholder="t('mini.auth.captchaPlaceholder')"
+              v-model="recoverForm.phone"
+              class="v2-auth__input"
+              type="number"
+              :maxlength="15"
+              :placeholder="t('mini.auth.phonePlaceholder')"
             />
+          </view>
+          <view class="v2-auth__phw">
+            <input
+              v-model="recoverForm.fullName"
+              class="v2-auth__input"
+              :maxlength="64"
+              :placeholder="t('mini.auth.realNamePlaceholder')"
+            />
+          </view>
+          <view class="v2-auth__captcha">
+            <view class="v2-auth__phw v2-auth__phw--captcha">
+              <input
+                v-model="recoverCaptchaCode"
+                class="v2-auth__input v2-auth__captcha-input"
+                :maxlength="8"
+                :placeholder="t('mini.auth.captchaPlaceholder')"
+              />
+            </view>
             <image
               v-if="recoverCaptcha !== null"
               class="v2-auth__captcha-image"
@@ -153,14 +165,16 @@
                 :placeholder="t('mini.tpl.answer-placeholder', { label: question.label })"
               />
             </view>
-            <input
-              v-model="recoverNewPassword"
-              class="v2-auth__input"
-              type="text"
-              :password="true"
-              :maxlength="72"
-              :placeholder="t('mini.auth.newPasswordPlaceholder')"
-            />
+            <view class="v2-auth__phw">
+              <input
+                v-model="recoverNewPassword"
+                class="v2-auth__input"
+                type="text"
+                :password="true"
+                :maxlength="72"
+                :placeholder="t('mini.auth.newPasswordPlaceholder')"
+              />
+            </view>
             <button
               class="v2-auth__primary feige-press"
               :disabled="recoverBusy"
@@ -169,28 +183,34 @@
           </template>
         </template>
 
-        <input
-          v-if="mode === 'register'"
-          v-model="regForm.phone"
-          class="v2-auth__input"
-          type="number"
-          :maxlength="15"
-          :placeholder="t('mini.tpl.phone-11-digits')"
-        />
-        <input
-          v-if="mode === 'register'"
-          v-model="regForm.nickname"
-          class="v2-auth__input"
-          :maxlength="32"
-          :placeholder="t('mini.tpl.nickname')"
-        />
-        <input
-          v-if="mode === 'register'"
-          v-model="regForm.credential"
-          class="v2-auth__input"
-          :password="true"
-          :placeholder="t('mini.auth.credentialNewPlaceholder')"
-        />
+        <view class="v2-auth__phw">
+          <input
+            v-if="mode === 'register'"
+            v-model="regForm.phone"
+            class="v2-auth__input"
+            type="number"
+            :maxlength="15"
+            :placeholder="t('mini.tpl.phone-11-digits')"
+          />
+        </view>
+        <view class="v2-auth__phw">
+          <input
+            v-if="mode === 'register'"
+            v-model="regForm.nickname"
+            class="v2-auth__input"
+            :maxlength="32"
+            :placeholder="t('mini.tpl.nickname')"
+          />
+        </view>
+        <view class="v2-auth__phw">
+          <input
+            v-if="mode === 'register'"
+            v-model="regForm.credential"
+            class="v2-auth__input"
+            :password="true"
+            :placeholder="t('mini.auth.credentialNewPlaceholder')"
+          />
+        </view>
         <!-- 注册选校：公开校区列表单选（chip）+「就近校区」haversine 预选；
              列表为空或拉取失败才回退手填学校编号，注册不因列表故障硬阻塞 -->
         <template v-if="mode === 'register'">
@@ -214,12 +234,14 @@
           </template>
           <template v-else>
             <text class="v2-auth__campus-hint v2-auth__campus-unavailable">{{ t('mini.tpl.campus-list-unavailable-enter-the-campus-id-ask-') }}</text>
-            <input
-              v-model="manualSchoolId"
-              class="v2-auth__input"
-              type="number"
-              :placeholder="t('mini.tpl.campus-id-ask-your-campus-admin')"
-            />
+            <view class="v2-auth__phw">
+              <input
+                v-model="manualSchoolId"
+                class="v2-auth__input"
+                type="number"
+                :placeholder="t('mini.tpl.campus-id-ask-your-campus-admin')"
+              />
+            </view>
             <text class="v2-auth__campus-retry feige-press" @tap="reloadCampuses">{{ t('mini.tpl.retry-loading-campuses') }}</text>
           </template>
         </template>
@@ -289,6 +311,7 @@
       </view>
       <view v-else-if="verification" class="feige-card v2-auth__card">
         <text class="v2-auth__meta">{{ verificationLabel }}（{{ verification.studentNumberMasked ?? '' }}）</text>
+        <text class="v2-auth__history-link" @tap="openVerificationHistory">{{ t('mini.verification.viewHistory') }}</text>
       </view>
 
       <!--
@@ -322,13 +345,9 @@
 
 <script lang="ts">
 /**
- * weapp 退出登录后抑制一次自动静默登录的标志（模块作用域）。
- * 必须放普通 script 而非 <script setup>：handleLogout → reLaunch 会重建本页实例，
- * setup 级 let 随实例销毁丢失；模块级闭包在小程序生命周期内存活，跨 reLaunch 仍能拦住
- * onMounted 里的 silentWechatLogin，避免退出后被服务端直接签回新 token。
- * 用户主动点登录按钮成功后重置为 false。
+ * S1 抑制标志已收编进 services/auth/silent-login（markLoggedOut/clearLoginSuppression）：
+ * auth/settings/security 三处登出路径统一走唯一出口，auth 页不再持有模块级标志。
  */
-let suppressAutoLogin = false
 </script>
 
 <script setup lang="ts">
@@ -346,6 +365,9 @@ import PrivacyAuthorizationSheet from '../shared/PrivacyAuthorizationSheet.vue'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
+// 登录优化批次：无感登录唯一实现（auth 页 onMounted 是三个触发点之一）。
+import { attemptSilentWechatLogin, clearLoginSuppression, markLoggedOut } from '../../services/auth/silent-login'
 import { wechatSession, getCaptcha, type AuthCaptchaIssue } from '../../services/api/identity'
 import { listPublicCampuses, type CampusPublicItem } from '../../services/api/campus'
 // 邀请自动绑定（V137）：登录/注册成功后兑换深链带来的邀请码（先到先得）。
@@ -373,6 +395,7 @@ import { guessMimeType, putBytesToUploadUrl, readFileBytes } from '../../service
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { applyRestrictionFromServer, restrictionFromProfile } from '../shared/account-restriction'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeLoading from '../shared/FeigeLoading.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -437,7 +460,7 @@ async function redeemPendingInvite(): Promise<void> {
   if (!inviteCode) return
   try {
     const result = await redeemInviteCode(inviteCode, { skipRetry: true })
-    await Taro.showToast({ title: t('mini.invite.redeemRewards', { points: result.inviteeRewardPoints }), icon: 'none' })
+    feigeToast(t('mini.invite.redeemRewards', { points: result.inviteeRewardPoints }))
   } catch {
     // 已被邀请过（uk_invite_invitee 先到先得）/码无效/网络失败：静默清除，登录流照常继续
   }
@@ -567,7 +590,7 @@ async function handleRecoverReset(): Promise<void> {
     recoverNewPassword.value = ''
     recoverChallenge.value = null
     identifier.value = recoverForm.value.phone.trim()
-    await Taro.showToast({ title: t('mini.tpl.password-reset-sign-in-with-the-new-password'), icon: 'none' })
+    feigeToast(t('mini.tpl.password-reset-sign-in-with-the-new-password'))
     mode.value = 'login'
     void loadCaptcha()
   } catch (cause) {
@@ -654,7 +677,7 @@ async function applyNearestCampus(silent: boolean): Promise<void> {
       .sort((a, b) => a.distanceKm - b.distanceKm)
     if (ranked.length === 0) {
       if (!silent) {
-        await Taro.showToast({ title: t('mini.tpl.campus-coordinates-are-not-configured-choose-man'), icon: 'none' })
+        feigeToast(t('mini.tpl.campus-coordinates-are-not-configured-choose-man'))
       }
       return
     }
@@ -665,7 +688,7 @@ async function applyNearestCampus(silent: boolean): Promise<void> {
     selectedSchoolId.value = ranked[0].campus.tenantId
   } catch {
     if (!silent) {
-      await Taro.showToast({ title: t('mini.tpl.location-not-authorized-choose-a-campus-manually'), icon: 'none' })
+      feigeToast(t('mini.tpl.location-not-authorized-choose-a-campus-manually'))
     }
   } finally {
     locating.value = false
@@ -1025,7 +1048,8 @@ async function handleLogin(): Promise<void> {
     }, { skipRetry: true })
     tokenStore.saveTokens(tokens)
     sessionStore.syncFromStorage()
-    suppressAutoLogin = false
+    // 用户主动登录成功：解除登出抑制（silent-login 服务成功路径也会自清，双保险）
+    clearLoginSuppression()
     await loadSession()
     // 邀请自动绑定（V137）：登录成功即兑换深链带来的邀请码（409 静默，不阻断跳转）
     await redeemPendingInvite()
@@ -1044,29 +1068,31 @@ async function handleLogin(): Promise<void> {
 const wechatNeedPhone = ref(false)
 const wechatBusy = ref(false)
 
-/** 静默尝试：wx.login → wechatSession。新客 409 NEED_PHONE → 亮出手机号授权按钮；其余失败按 errorText 如实提示。 */
+/** 静默尝试：委托 silent-login 服务（单飞/抑制统一收口），按 outcome 映射页面 UI。
+ *  logged-in → 落库后 loadSession 回填 viewer；need-phone → 亮手机号授权按钮；
+ *  failed → 按 errorText 如实呈现（weapp 无账密兜底）；其余 outcome 停在当前态。 */
 async function silentWechatLogin(): Promise<void> {
-  try {
-    const loginResult = await Taro.login()
-    const tokens: AuthTokens = await wechatSession(loginResult.code, undefined, { skipRetry: true })
-    tokenStore.saveTokens(tokens)
-    sessionStore.syncFromStorage()
+  const result = await attemptSilentWechatLogin()
+  if (result.outcome === 'need-phone') {
+    wechatNeedPhone.value = true
+    // 微信新客注册同样受同意门槛约束（服务端缺 consents 400）：随手机号授权一起征集。
+    void loadConsentsRequired()
+    return
+  }
+  if (result.outcome === 'logged-in') {
     await loadSession()
     // 邀请自动绑定（V137）：静默登录也算登录成功——weapp 用户点分享卡片进来、
-    // 老客直接被签回时，深链邀请码在这里兑换（新客走 NEED_PHONE → onWechatPhone 那条）
+    // 老客直接被签回时，深链邀请码在这里兑换（原 V56 路径保留；服务内已 syncFromStorage）。
     await redeemPendingInvite()
-  } catch (cause) {
-    if (cause instanceof V2ApiError && cause.code === 'AUTH_WECHAT_NEED_PHONE') {
-      wechatNeedPhone.value = true
-      // 微信新客注册同样受同意门槛约束（服务端缺 consents 400）：随手机号授权一起征集。
-      void loadConsentsRequired()
-      return
-    }
+    return
+  }
+  if (result.outcome === 'failed') {
     // weapp 端没有账密兜底：渠道故障（未配 appid 的 503、网络失败）静默吞掉只会留下一张
     // 按不动的面板，所以按 errorText 如实呈现；面板保持在 empty，用户仍可点授权按钮重试。
-    noteLoginError(cause)
-    errorText.value = errorTextOf(cause, t('mini.tpl.wechat-login-is-temporarily-unavailable-try-agai'))
+    noteLoginError(result.error)
+    errorText.value = errorTextOf(result.error, t('mini.tpl.wechat-login-is-temporarily-unavailable-try-agai'))
   }
+  // suppressed / unsupported / already：停在当前态（服务内已判定，页面不动作）
 }
 
 /** 微信手机号授权回调：fresh wx.login（旧 code 已消费）+ phoneCode 重发 session。 */
@@ -1090,7 +1116,8 @@ async function onWechatPhone(e: { detail?: { code?: string } }): Promise<void> {
     const tokens: AuthTokens = await wechatSession(loginResult.code, phoneCode, { skipRetry: true }, consents)
     tokenStore.saveTokens(tokens)
     sessionStore.syncFromStorage()
-    suppressAutoLogin = false
+    // 手机号授权注册/登录成功：解除登出抑制
+    clearLoginSuppression()
     await loadSession()
     // 邀请自动绑定（V137）：微信手机号授权登录成功同样兑换（weapp 分享卡片链路）
     await redeemPendingInvite()
@@ -1102,6 +1129,10 @@ async function onWechatPhone(e: { detail?: { code?: string } }): Promise<void> {
   } finally {
     wechatBusy.value = false
   }
+}
+
+function openVerificationHistory(): void {
+  Taro.navigateTo({ url: '/v2/pages-trade/verification/index' })
 }
 
 async function handleVerify(): Promise<void> {
@@ -1143,7 +1174,8 @@ async function handleLogout(): Promise<void> {
     // M6：搜索历史存在本地 storage，退出时一并清掉，避免下一个账号看到上一个账号的搜索词
     try { Taro.removeStorageSync('v2_search_history') } catch { /* 存储不可用静默 */ }
     // S1：reLaunch 回 auth 页后，onMounted 不得再静默 wechat 登录把用户登回来
-    suppressAutoLogin = true
+    // （抑制标志收编进 silent-login 服务，auth/settings/security 登出路径共用）
+    markLoggedOut()
     currentUser.value = null
     verification.value = null
     state.value = 'empty'
@@ -1235,12 +1267,8 @@ onMounted(() => {
   }
   state.value = 'empty'
   if (feigeWeappRuntime) {
-    if (suppressAutoLogin) {
-      // S1：刚由"退出登录"reLaunch 回来——停在"微信一键登录"按钮态，
-      // 不静默 wx.login 让服务端重新签 token。标志在用户主动登录成功后重置。
-      return
-    }
-    // 微信无感登陆（V56）：weapp 的唯一登录入口
+    // 微信无感登陆（V56）：weapp 的唯一登录入口。S1 抑制在服务内判定：
+    // 登出后 markLoggedOut() 让本页静默尝试返回 suppressed，停在"微信一键登录"按钮态。
     void silentWechatLogin()
   } else {
     // 图形验证码（V71）：H5 账密表单的必填项，进入表单即拉图
@@ -1264,14 +1292,14 @@ onMounted(() => {
     padding: 60rpx 0 40rpx;
   }
   &__brand-mark {
-    width: 128rpx; height: 128rpx; border-radius: 40rpx;
+    width: 128rpx; height: 128rpx; border-radius: var(--feige-radius-xl);
     background: var(--feige-primary-grad);
     display: flex; align-items: center; justify-content: center;
     margin-bottom: 10rpx;
   }
   &__brand-glyph { width: 60rpx; height: 60rpx; }
   &__title { font-size: calc(42rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__subtitle { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__subtitle { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__form-card {
     padding: 8rpx 0;
     display: flex; flex-direction: column; gap: 22rpx;
@@ -1291,12 +1319,13 @@ onMounted(() => {
   &__card {
     padding: 28rpx 0;
     display: flex; flex-direction: column; gap: 16rpx;
-    &--verify { border: 0; border-bottom: 1rpx solid var(--feige-hairline); }
+    &--verify { border: 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
   }
-  &__card--me { flex-direction: row; align-items: center; gap: 22rpx; padding: 20rpx 0; border-bottom: 1rpx solid var(--feige-hairline); }
+  &__card--me { flex-direction: row; align-items: center; gap: 22rpx; padding: 20rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
   &__me-main { display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
-  &__nickname { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__nickname { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__meta { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__history-link { margin-top: 12rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
   &__section { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__forgot {
     text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1));
@@ -1304,13 +1333,17 @@ onMounted(() => {
   }
   &__field { display: flex; flex-direction: column; gap: 8rpx; }
   &__field-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  /* 占位壳：H5 下 input 没有内层 <input>，placeholder 不渲染（7.补.42）。
+     壳只负责定位，宽度与下划线仍由 __input 画，视觉不变。 */
+  &__phw { position: relative; display: flex; flex-direction: column; }
+  &__phw--captcha { flex: 1; min-width: 0; }
   &__input {
     min-height: 80rpx; padding: 8rpx 0; box-sizing: border-box;
     /* H5：taro-input-core 是 46px 高盒，行高只有一半会让文字贴顶——flex 垂直居中并穿透内层 input */
     display: flex; align-items: center;
     background: transparent;
     border: 0;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
     input {
       flex: 1; min-width: 0; height: 100%; padding: 0; margin: 0;
@@ -1328,31 +1361,34 @@ onMounted(() => {
   }
   &__captcha-loading {
     display: flex; align-items: center; justify-content: center;
-    color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-placeholder); font-size: calc(26rpx * var(--feige-font-scale, 1));
   }
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: var(--feige-cta); color: #ffffff;
+  text-align: center;
+    height: 84rpx; line-height: 84rpx; background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     margin-top: 8rpx;
     &::after { border: 0; }
     &:active { transform: scale(0.98); background: var(--feige-cta-press); }
-    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   }
   /* 微信手机号授权按钮（V56，weapp NEED_PHONE 分支）——微信绿为平台品牌色，保留 */
   &__wechat-btn {
-    height: 84rpx; line-height: 84rpx; background: #07c160; color: #ffffff;
+  text-align: center;
+    height: 84rpx; line-height: 84rpx; background: #07c160; color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__ghost {
+  text-align: center;
     height: 84rpx; line-height: 84rpx; background: var(--feige-surface-muted); color: var(--feige-text);
     border: 0; border-radius: var(--feige-radius-full); font-size: calc(26rpx * var(--feige-font-scale, 1));
     box-shadow: none;
     &::after { border: 0; }
   }
-  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
-  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  &__error { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
+  &__ok { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); }
   /* 注册选校：校区 chip 单选 + 就近建议 + 列表不可用回退 */
   &__campus-list { display: flex; flex-wrap: wrap; gap: 14rpx; }
   &__campus-chip {
@@ -1363,8 +1399,8 @@ onMounted(() => {
       background: var(--feige-text); color: var(--feige-bg); font-weight: 600;
     }
   }
-  &__campus-hint { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
-  &__campus-unavailable { color: var(--feige-danger); }
+  &__campus-hint { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__campus-unavailable { color: var(--feige-danger-text); }
   &__campus-retry { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 
   // V-20 同意闭环
@@ -1372,12 +1408,12 @@ onMounted(() => {
   &__consent-row { display: flex; align-items: flex-start; gap: 12rpx; }
   &__consent-check { display: flex; align-items: center; gap: 10rpx; }
   &__consent-box {
-    width: 34rpx; height: 34rpx; border-radius: 8rpx; border: 2rpx solid var(--feige-text-tertiary);
+    width: 34rpx; height: 34rpx; border-radius: var(--feige-radius-xs); border: 2rpx solid var(--feige-text-tertiary);
     display: flex; align-items: center; justify-content: center;
-    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: #fff;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-on-cta);
   }
   &__consent-box--on { background: var(--feige-primary); border-color: var(--feige-primary); }
-  &__consent-label { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
-  &__consent-link { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); text-decoration: underline; }
+  &__consent-label { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__consent-link { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); text-decoration: underline; }
 }
 </style>

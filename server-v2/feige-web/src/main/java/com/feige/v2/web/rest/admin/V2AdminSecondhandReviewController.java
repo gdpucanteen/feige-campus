@@ -4,9 +4,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+import com.feige.v2.commerce.application.SecondhandListingCommentApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingReviewApplicationService;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandListingComment;
 import com.feige.v2.commerce.port.SecondhandListingReviewRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -45,16 +47,22 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2AdminSecondhandReviewController {
 
     private final SecondhandListingReviewApplicationService reviews;
+    private final SecondhandListingCommentApplicationService comments;
     private final com.feige.v2.content.port.AuthorQueryPort authors;
     private final AdminAuditService adminAudit;
 
     /** 契约 {@code Limit.maximum}。 */
     private static final int MAX_PAGE_SIZE = 100;
 
+    /** 详情抽屉内嵌留言的默认/上限条数（详情不是分页列表，首屏给够看即可）。 */
+    private static final int DEFAULT_DETAIL_COMMENTS = 20;
+
     public V2AdminSecondhandReviewController(SecondhandListingReviewApplicationService reviews,
+                                             SecondhandListingCommentApplicationService comments,
                                              com.feige.v2.content.port.AuthorQueryPort authors,
                                              AdminAuditService adminAudit) {
         this.reviews = Objects.requireNonNull(reviews, "reviews");
+        this.comments = Objects.requireNonNull(comments, "comments");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
     }
@@ -79,6 +87,35 @@ public class V2AdminSecondhandReviewController {
         CursorPage<SecondhandListing> page = reviews.queue(admin.tenantId(), stateFilter,
                 cursor == null || cursor.isBlank() ? null : cursor, limit);
         return new ListingPageView(page.items().stream().map(this::viewOf).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 管理端商品详情（契约 {@code adminSecondhandListingDetail}，2026-11-07）：
+     * 单条商品全字段 + 当前仍挂着的留言（首屏 20 条，可带 {@code commentCursor} 续读）。
+     *
+     * <p>此前管理端只有队列（只能按状态翻页看列表行），时间线里点开一件商品没有任何
+     * 读端点可走——本端点补齐"商品详情 + 留言治理入口"这一环。跨校 404（不确认存在性），
+     * 已下架/已驳回/已售商品一并可读（管理员回看需要）。
+     */
+    @GetMapping("/listings/{id}")
+    public ListingDetailView detail(@PathVariable String id,
+                                    @RequestParam(required = false) String cursor,
+                                    @RequestParam(defaultValue = "" + DEFAULT_DETAIL_COMMENTS) int limit,
+                                    HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.schoolAdministrator(request);
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw ErrorCode.VALIDATION_FAILED.of("留言分页尺寸必须落在 1~" + MAX_PAGE_SIZE + "，收到 " + limit);
+        }
+        String commentCursor = cursor == null || cursor.isBlank() ? null : cursor;
+        if (commentCursor != null && !PublicId.isValid(commentCursor)) {
+            throw ErrorCode.VALIDATION_FAILED.of("留言游标必须是合法的资源 ID");
+        }
+        PublicId listingId = requireId(id);
+        SecondhandListing listing = reviews.detail(admin, listingId);
+        CursorPage<SecondhandListingComment> page = comments.adminList(admin, listingId, commentCursor, limit);
+        return new ListingDetailView(viewOf(listing),
+                page.items().stream().map(this::commentViewOf).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -130,6 +167,48 @@ public class V2AdminSecondhandReviewController {
     }
 
     /**
+     * 人工排序位写入（P2-3，V153）：管理端把在售商品拖成的先后顺序落库，
+     * 浏览列表按 {@code sort=CURATED} 读同一份顺序。
+     *
+     * <p>为什么是"整批有序 ID"而不是"把 A 挪到 B 前面"：拖拽在客户端得到的就是一串最终次序，
+     * 换成相对移动需要服务端复算并处理并发插入，反而更容易出现两条商品抢同一个位次。
+     * 服务端只认次序、位次由它自己按步长生成（留缝，便于后续单点插入）。
+     *
+     * <p>只影响在售商品：已下架/已售出的不会因这次排序被改（写入行数可能小于入参个数），
+     * 契约把两个数字都回给前端，让管理端能如实提示"其中 N 条已不可编排"。
+     */
+    @PostMapping("/listings/order")
+    public ListingOrderView orderListings(@RequestBody @Valid ListingOrderRequest body,
+                                          HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.schoolAdministrator(request);
+        if (body.orderedIds().isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("人工排序至少要包含一条商品");
+        }
+        java.util.List<PublicId> ordered = new java.util.ArrayList<>(body.orderedIds().size());
+        for (String raw : body.orderedIds()) {
+            if (raw == null || !PublicId.isValid(raw)) {
+                throw ErrorCode.VALIDATION_FAILED.of("排序列表里存在非法商品 ID: " + raw);
+            }
+            ordered.add(PublicId.parse(raw));
+        }
+        int written = reviews.promoteOrder(admin.tenantId(), ordered);
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.SECONDHAND_LISTING_REVIEW,
+                "secondhand_listing", ordered.get(0), body.reason().trim(), ordered.get(0).value(),
+                "rank=batch", "rank=" + ordered.size(), V2AdminRequests.clientIp(request),
+                TraceIdFilter.of(request));
+        return new ListingOrderView(ordered.size(), written, ordered.get(0).value());
+    }
+
+    /** 人工排序结果（P2-3）：requested 为提交条数，applied 为实际落位条数（差额=已不在售）。 */
+    public record ListingOrderView(int requested, int applied, String firstListingId) {
+    }
+
+    /** 排序入参：order 即最终次序；reason 进审计（4~200 字，与其它管理写路径同一口径）。 */
+    public record ListingOrderRequest(@NotBlank @Size(min = 1, max = 200) java.util.List<String> orderedIds,
+                                      @NotBlank @Size(min = 4, max = 200) String reason) {
+    }
+
+    /**
      * 佣金对账列表（V2 PM 审查 C 新增）：按租户拉全部费用快照，倒序（最新订单在前）。
      *
      * <p>只读本端点：费用事实由下单/降价写路径产生，管理端不提供改写。
@@ -173,22 +252,18 @@ public class V2AdminSecondhandReviewController {
     }
 
     /** 契约 {@code AuthorSnapshotPublic} 的可交付子集（与 V2ListingController 同口径）。 */
-    public record SellerView(String authorId, String handle, String verification) {
+    public record SellerView(String authorId, String handle, String verification,
+                             String anonymousName, String anonymousAvatar, Boolean anonymous) {
+    }
 
-        static SellerView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId) {
-            // verification 是**可选格**：身份侧读不到该账号行、或读不到认证态时，整键缺席（不是 null，
-            // 更不是 500）。契约把 AuthorSnapshotPublic 的 required 收窄到只剩 authorId，正是为了不让
-            // "这一格没说"反过来把整页审核队列打死——fail-closed 只对必发格成立。
-            return authors.findAuthor(sellerId)
-                    .map(snapshot -> new SellerView(sellerId.value(), snapshot.handle(),
-                            AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.verification",
-                                    snapshot.verification() == null ? null : snapshot.verification().name())))
-                    // 缺席分支同样过闸（emitOrOmit(null) 仍返回 null）：闸是这一枚格的唯一出口，
-                    // 契约哪天把它改回必发，require 的收口就在 AdminStateVocabulary 一处，
-                    // 而不会出现"有的构造点接了闸、有的原样把值放出去"的半边状态。
-                    .orElseGet(() -> new SellerView(sellerId.value(), null,
-                            AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.verification", null)));
-        }
+    /** 契约 {@code AdminSecondhandListingDetailResponse}（商品 + 留言首屏）。 */
+    public record ListingDetailView(ListingView listing, List<AdminCommentView> comments,
+                                    String commentsNextCursor, boolean commentsHasMore) {
+    }
+
+    /** 契约 {@code AdminSecondhandCommentView}（管理端读真实作者，匿名不掩码）。 */
+    public record AdminCommentView(String id, String authorId, String body, Boolean anonymous,
+                                   String verification, String state, Instant createdAt) {
     }
 
     /** 契约 {@code SecondhandListingReviewRequest}。 */
@@ -226,11 +301,11 @@ public class V2AdminSecondhandReviewController {
     private ListingView viewOf(SecondhandListing listing) {
         // 枚举格出闸：闸调用内联进构造参数（与 V2AdminReadController 同形）。
         // verification 与 conditionLevel 同为可选格：值域外的存量值走省略，而不是让一行脏数据打死整页。
-        SellerView sellerView = SellerView.of(authors, listing.sellerId());
+        SellerView sellerView = AdminStateVocabulary.requirePresent("SecondhandListing.seller",
+                AdminSellerViews.from(authors, listing.sellerId(), listing.tenantId(), listing.anonymous()),
+                listing.listingId());
         return new ListingView(listing.listingId().value(),
-                new SellerView(sellerView.authorId(), sellerView.handle(),
-                        AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.verification",
-                                sellerView.verification())),
+                sellerView,
                 listing.anonymous(),
                 listing.title(), listing.description(),
                 AdminStateVocabulary.emitOrOmit("SecondhandListing.conditionLevel",
@@ -250,6 +325,19 @@ public class V2AdminSecondhandReviewController {
                 // 校园担保交易标识（V2 PM 审查 C 新增）：本平台二手交易一律走 escrow 担保资金流，
                 // 恒 true；未来若开放线下当面交易可按 listing 维度关。
                 Boolean.TRUE);
+    }
+
+    private AdminCommentView commentViewOf(SecondhandListingComment comment) {
+        // state 只回 PUBLISHED（仓储查询固定该谓词）；verification 是发言时的认证快照，
+        // 历史行可能没有 → null 由 non_null 序列化整键省略（契约把它放在可选位）。
+        // 这一层是嵌套行，不在契约"响应枚举格"的派生面内（门禁只认行 schema 的直接属性），
+        // 所以这里不做 AdminStateVocabulary 闸：值来自同一枚领域枚举，词汇天然同集。
+        return new AdminCommentView(comment.id().value(), comment.authorId().value(), comment.body(),
+                comment.anonymous(),
+                comment.verification() == null || comment.verification().verification() == null
+                        ? null : comment.verification().verification().name(),
+                comment.state().name(),
+                comment.createdAt());
     }
 
     private static PublicId requireId(String raw) {

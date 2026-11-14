@@ -37,6 +37,7 @@ public final class JooqSecondhandFeeSnapshotRepository implements SecondhandFeeS
     private static final Field<Long> BUYER_TOTAL = field(name("secondhand_fee_snapshot", "buyer_total_minor"), Long.class);
     private static final Field<Long> SELLER_NET = field(name("secondhand_fee_snapshot", "seller_net_minor"), Long.class);
     private static final Field<Long> PLATFORM = field(name("secondhand_fee_snapshot", "platform_revenue_minor"), Long.class);
+    private static final Field<Long> ERRAND = field(name("secondhand_fee_snapshot", "errand_fee_minor"), Long.class);
     private static final Field<String> CURRENCY = field(name("secondhand_fee_snapshot", "currency"), String.class);
     private static final Field<LocalDateTime> CREATED = field(name("secondhand_fee_snapshot", "created_at"), LocalDateTime.class);
     private static final int MAX_PAGE_SIZE = 100;
@@ -51,6 +52,7 @@ public final class JooqSecondhandFeeSnapshotRepository implements SecondhandFeeS
                     .set(ITEM, s.itemAmount().minor()).set(BUYER_FEE, s.buyerServiceFee().minor())
                     .set(SELLER_FEE, s.sellerCommission().minor()).set(BUYER_TOTAL, s.buyerTotal().minor())
                     .set(SELLER_NET, s.sellerNet().minor()).set(PLATFORM, s.platformRevenue().minor())
+                    .set(ERRAND, s.errandFee().minor())
                     .set(CURRENCY, s.itemAmount().currency()).set(CREATED, utc(s.createdAt())).execute();
             return true;
         } catch (RuntimeException ex) {
@@ -62,7 +64,8 @@ public final class JooqSecondhandFeeSnapshotRepository implements SecondhandFeeS
     @Override
     public Optional<SecondhandFeeSnapshot> find(long tenantId, PublicId orderId) {
         Objects.requireNonNull(orderId, "orderId");
-        return dsl.select(TENANT, ITEM, BUYER_FEE, SELLER_FEE, BUYER_TOTAL, SELLER_NET, PLATFORM, CURRENCY, CREATED)
+        return dsl.select(TENANT, ITEM, BUYER_FEE, SELLER_FEE, BUYER_TOTAL, SELLER_NET, PLATFORM, ERRAND,
+                        CURRENCY, CREATED)
                 .from(TABLE).where(TENANT.eq(tenantId)).and(ORDER.eq(UuidBytes.toBytes(orderId.uuid())))
                 .limit(1).fetchOptional(r -> map(orderId, r));
     }
@@ -77,6 +80,7 @@ public final class JooqSecondhandFeeSnapshotRepository implements SecondhandFeeS
                 .set(BUYER_TOTAL, s.buyerTotal().minor())
                 .set(SELLER_NET, s.sellerNet().minor())
                 .set(PLATFORM, s.platformRevenue().minor())
+                .set(ERRAND, s.errandFee().minor())
                 .set(CURRENCY, s.itemAmount().currency())
                 .set(CREATED, utc(s.createdAt()))
                 .where(TENANT.eq(s.tenantId()))
@@ -92,7 +96,7 @@ public final class JooqSecondhandFeeSnapshotRepository implements SecondhandFeeS
         Condition condition = cursor == null ? predicate
                 : predicate.and(ORDER.lt(UuidBytes.toBytes(cursor.uuid())));
         List<SecondhandFeeSnapshot> fetched = dsl.select(TENANT, ORDER, ITEM, BUYER_FEE, SELLER_FEE,
-                        BUYER_TOTAL, SELLER_NET, PLATFORM, CURRENCY, CREATED)
+                        BUYER_TOTAL, SELLER_NET, PLATFORM, ERRAND, CURRENCY, CREATED)
                 .from(TABLE)
                 .where(condition)
                 .orderBy(ORDER.desc())
@@ -133,6 +137,7 @@ public final class JooqSecondhandFeeSnapshotRepository implements SecondhandFeeS
                 Money.ofMinor(requireColumn(r.get(BUYER_TOTAL), "buyer_total_minor", "费用快照", orderId), currency),
                 Money.ofMinor(requireColumn(r.get(SELLER_NET), "seller_net_minor", "费用快照", orderId), currency),
                 Money.ofMinor(requireColumn(r.get(PLATFORM), "platform_revenue_minor", "费用快照", orderId), currency),
+                Money.ofMinor(requireColumn(r.get(ERRAND), "errand_fee_minor", "费用快照", orderId), currency),
                 requireInstant(r.get(CREATED), "created_at", "费用快照", orderId));
     }
 }

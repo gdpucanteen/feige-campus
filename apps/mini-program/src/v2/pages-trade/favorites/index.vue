@@ -6,7 +6,7 @@
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
+    <FeigeSkeleton v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -29,11 +29,12 @@
       <text v-if="createError" class="v2-fav__create-error">{{ createError }}</text>
 
       <!-- 文件夹维度列表：点文件夹进入条目列表（GET /favorites/folders/{id}/items，游标分页） -->
-      <view v-if="folders.length === 0" class="feige-phase">
-        <view class="feige-empty__icon"><view class="feige-i feige-i-star-gray v2-fav__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ t('mini.favorites.emptyFoldersTitle') }}</text>
-        <text class="feige-empty__copy">{{ t('mini.favorites.emptyFoldersCopy') }}</text>
-      </view>
+      <FeigeEmpty
+        v-if="folders.length === 0"
+        icon="feige-i-star-gray"
+        :title="t('mini.favorites.emptyFoldersTitle')"
+        :copy="t('mini.favorites.emptyFoldersCopy')"
+      />
       <view v-else class="v2-fav__list">
         <view v-for="folder in folders" :key="folder.id" class="v2-fav__folder feige-press" @tap="openFolder(folder)">
           <view class="v2-fav__folder-main">
@@ -55,11 +56,12 @@
         </view>
         <view v-if="folderItemsLoading" class="feige-more">{{ t('mini.favorites.itemsLoading') }}</view>
         <view v-else-if="folderItemsError" class="feige-more feige-more--error" @tap="openFolder(selectedFolder)">{{ folderItemsError }} {{ t('mini.tpl.tap-to-retry') }}</view>
-        <view v-else-if="folderItems.length === 0" class="feige-phase">
-          <view class="feige-empty__icon"><view class="feige-i feige-i-star-gray v2-fav__empty-glyph" /></view>
-          <text class="feige-empty__title">{{ t('mini.favorites.folderEmptyTitle') }}</text>
-          <text class="feige-empty__copy">{{ t('mini.favorites.folderEmptyCopy') }}</text>
-        </view>
+        <FeigeEmpty
+          v-else-if="folderItems.length === 0"
+          icon="feige-i-star-gray"
+          :title="t('mini.favorites.folderEmptyTitle')"
+          :copy="t('mini.favorites.folderEmptyCopy')"
+        />
         <view v-else class="v2-fav__item-list">
           <view v-for="item in folderItems" :key="item.id" class="v2-fav__item">
             <view class="v2-fav__item-main feige-press" @tap="openItem(item)">
@@ -89,6 +91,7 @@
 
 <script setup lang="ts">
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -100,15 +103,19 @@ import { useFontScale } from '../../shared/theme'
  */
 import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { createFavoriteFolder, deleteFavoriteFolder, getContent, listFavoriteFolders, listFavoriteItems, removeReaction, updateFavoriteFolder } from '../../services/api/content'
 import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
 import { contentDetailPath } from '../../pages/shared/content-status'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.lcTpl.favorites.title')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type FavoriteFolder = components['schemas']['FavoriteFolder']
@@ -289,7 +296,7 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
       folders.value = folders.value.map((entry) => (entry.id === folder.id ? updated : entry))
       if (selectedFolder.value?.id === folder.id) selectedFolder.value = updated
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.rename-failed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.tpl.rename-failed')))
     }
     return
   }
@@ -299,7 +306,7 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
       folders.value = folders.value.map((entry) => (entry.id === folder.id ? updated : entry))
       if (selectedFolder.value?.id === folder.id) selectedFolder.value = updated
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-change-visibility')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.tpl.failed-to-change-visibility')))
     }
     return
   }
@@ -316,9 +323,9 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
         selectedFolder.value = null
         folderItems.value = []
       }
-      Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
+      feigeToast(t('mini.common.deleted'))
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.common.deleteFailed')))
     }
   }
 }
@@ -341,9 +348,9 @@ async function removeItem(item: FavoriteItem): Promise<void> {
       folders.value = folders.value.map((entry) =>
         entry.id === folder.id ? { ...entry, itemCount: Math.max(0, (entry.itemCount ?? 1) - 1) } : entry)
     }
-    Taro.showToast({ title: t('mini.tpl.removed-from-favorites'), icon: 'none' })
+    feigeToast(t('mini.tpl.removed-from-favorites'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-remove-favorite')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tpl.failed-to-remove-favorite')))
   } finally {
     removingItemId.value = ''
   }
@@ -414,53 +421,53 @@ onMounted(() => {
   &__create { display: flex; gap: 16rpx; align-items: center; padding: 8rpx 0 12rpx; }
   &__create-input {
     flex: 1; height: 76rpx; padding: 0 28rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__create-btn {
     flex-shrink: 0; width: 200rpx; height: 76rpx; line-height: 76rpx; padding: 0; margin: 0;
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
-  &__create-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__create-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
   /* Threads 通栏列表：发丝线分隔，无卡片描边/阴影 */
   &__list { display: flex; flex-direction: column; }
   &__items { display: flex; flex-direction: column; gap: 16rpx; }
   &__items-head { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; padding: 8rpx 0; }
-  &__items-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__items-title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__items-back { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
   &__item-list { display: flex; flex-direction: column; }
   &__item {
     padding: 24rpx 8rpx;
     display: flex; align-items: center; gap: 16rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
   }
   &__item-main { flex: 1; display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
-  &__item-remove { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; }
-  &__item-type { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__item-remove { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; }
+  &__item-type { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
   &__item-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 600; line-height: 1.4; }
-  &__item-id { font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
-  &__item-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__item-id { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
+  &__item-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__folder {
     padding: 26rpx 8rpx;
     display: flex; align-items: center; gap: 16rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
   }
   &__folder-main { flex: 1; display: flex; align-items: center; gap: 12rpx; min-width: 0; flex-wrap: wrap; }
-  &__folder-name { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__folder-name { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__folder-badge {
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     color: var(--feige-primary); background: var(--feige-primary-soft);
     padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
   }
   &__folder-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__folder-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); opacity: 0.8; }
+  &__folder-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); opacity: 0.8; }
   &__folder-manage { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; padding: 8rpx 0 8rpx 12rpx; flex-shrink: 0; }
 }
 </style>

@@ -16,6 +16,8 @@ const { taro, campusApi } = vi.hoisted(() => ({
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
+    showLoading: vi.fn(),
+    hideLoading: vi.fn(),
     navigateTo: vi.fn(),
     useRouter: vi.fn(() => ({ params: {} })),
   },
@@ -83,6 +85,21 @@ describe('v2 意见反馈', () => {
     expect(vm.canSubmit).toBe(false)
     await vm.submit()
     expect(campusApi.submitFeedback).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('提交期间 showLoading(mask) 且 finally hideLoading 兜底（提交反馈统一通道）', async () => {
+    campusApi.submitFeedback.mockRejectedValueOnce(new Error('提交失败'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { category: string | null; body: string; submit: () => Promise<void> }
+    vm.category = 'BUG'
+    vm.body = '占位内容'
+    await vm.submit()
+    await flushPromises()
+    // 失败路径同样走 finally 收口：showLoading(mask) 开启 → hideLoading 兜底
+    expect(taro.showLoading).toHaveBeenCalledTimes(1)
+    expect(taro.showLoading).toHaveBeenCalledWith({ title: '', mask: true })
+    expect(taro.hideLoading).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

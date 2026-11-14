@@ -17,6 +17,7 @@ import static org.jooq.impl.DSL.table;
 import static org.jooq.impl.DSL.val;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -96,6 +97,13 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     private static final Field<String> ITEM_DESCRIPTION =
             field(name("errand_order", "item_description"), String.class);
     private static final Field<Long> ITEM_VALUE_MINOR = field(name("errand_order", "item_value_minor"), Long.class);
+    /** V154 来源事实三列：直接发单全 NULL，与历史行同形。 */
+    private static final Field<String> SOURCE_KIND =
+            field(name("errand_order", "source_kind"), String.class);
+    private static final Field<byte[]> SOURCE_ORDER_ID =
+            field(name("errand_order", "source_order_id"), byte[].class);
+    private static final Field<byte[]> SOURCE_COUNTERPARTY_ID =
+            field(name("errand_order", "source_counterparty_id"), byte[].class);
     private static final Field<Long> FEE_MINOR = field(name("errand_order", "fee_minor"), Long.class);
     private static final Field<String> CURRENCY = field(name("errand_order", "currency"), String.class);
     private static final Field<Long> PAID_MINOR = field(name("errand_order", "paid_minor"), Long.class);
@@ -104,6 +112,12 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             field(name("errand_order", "payer_account_id"), byte[].class);
     private static final Field<byte[]> HOLDING_ACCOUNT =
             field(name("errand_order", "holding_account_id"), byte[].class);
+    /** V171 合票代收事实：1 = 跑腿费随来源单一次性收妥，本单不单独退款。 */
+    private static final Field<Byte> COVERED_BY_SOURCE =
+            field(name("errand_order", "covered_by_source_order"), Byte.class);
+    /** V172：卖家包邮·平台垫付（结算时从卖家净额扣回），与 COVERED_BY_SOURCE 互斥。 */
+    private static final Field<Byte> SELLER_PAYOUT_ADVANCE =
+            field(name("errand_order", "seller_payout_advance"), Byte.class);
     private static final Field<Long> RIDER_INCOME_MINOR =
             field(name("errand_order", "rider_income_minor"), Long.class);
     private static final Field<Long> RIDER_DEBIT_MINOR =
@@ -212,7 +226,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_NO, PUBLISHER_ID, RIDER_ID, CAMPUS_ID,
             REQUIRED_TIER, DISTANCE_METERS, WINDOW_START, WINDOW_END, PICKUP_POINT, DELIVER_TO_POINT,
             ITEM_TYPE, ITEM_DESCRIPTION, ITEM_VALUE_MINOR,
-            FEE_MINOR, CURRENCY, PAID_MINOR, REFUNDED_MINOR, PAYER_ACCOUNT, HOLDING_ACCOUNT,
+            FEE_MINOR, CURRENCY, PAID_MINOR, REFUNDED_MINOR, PAYER_ACCOUNT, HOLDING_ACCOUNT, COVERED_BY_SOURCE,
+            SELLER_PAYOUT_ADVANCE,
             RIDER_INCOME_MINOR, RIDER_DEBIT_MINOR,
             ORDER_STATE, PAYMENT_STATE, SETTLEMENT_STATE,
             PAID_AT, ACCEPTED_AT, PICKED_UP_AT, DELIVERED_AT, COMPLETED_AT, CANCELLED_AT,
@@ -226,7 +241,9 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             FACT_METHOD, FACT_OPERATOR, FACT_OPERATOR_KIND, FACT_AT, FACT_ORDER_VERSION, FACT_SUMMARY,
             FACT_JOB_ID, FACT_BACKFILLED,
             // V147 快照五列追加在尾部：既有投影位次不动
-            ACCEPT_WINDOW, PICKUP_WINDOW, DELIVERY_WINDOW, COMMISSION_BPS, RIDER_DEFAULT_BPS};
+            ACCEPT_WINDOW, PICKUP_WINDOW, DELIVERY_WINDOW, COMMISSION_BPS, RIDER_DEFAULT_BPS,
+            // V154 来源事实三列同样追加在尾部
+            SOURCE_KIND, SOURCE_ORDER_ID, SOURCE_COUNTERPARTY_ID};
 
     private final DSLContext dsl;
 
@@ -275,6 +292,12 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                     .set(ITEM_TYPE, order.itemType())
                     .set(ITEM_DESCRIPTION, order.itemDescription())
                     .set(ITEM_VALUE_MINOR, order.itemValueMinor())
+                    // V154 来源事实：三列同生同灭（有 kind 才有 id/对手方，否则全 NULL）
+                    .set(SOURCE_KIND, order.source() == null ? null : order.source().kind())
+                    .set(SOURCE_ORDER_ID, order.source() == null ? null
+                            : UuidBytes.toBytes(order.source().sourceOrderId().uuid()))
+                    .set(SOURCE_COUNTERPARTY_ID, order.source() == null ? null
+                            : UuidBytes.toBytes(order.source().counterpartyId().uuid()))
                     .set(field(name("service_type"), String.class), SERVICE_TYPE_OTHER)
                     .set(FEE_MINOR, order.fee().minor())
                     .set(CURRENCY, order.fee().currency())
@@ -282,6 +305,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                     .set(REFUNDED_MINOR, order.refundedAmount().minor())
                     .set(PAYER_ACCOUNT, bytes(order.funds().payerAccountId()))
                     .set(HOLDING_ACCOUNT, bytes(order.funds().holdingAccountId()))
+                    .set(COVERED_BY_SOURCE, (byte) (order.funds().coveredBySource() ? 1 : 0))
+                .set(SELLER_PAYOUT_ADVANCE, (byte) (order.sellerAdvance() ? 1 : 0))
                     .set(RIDER_INCOME_MINOR, order.riderEarning() == null ? null : order.riderEarning().minor())
                     .set(RIDER_DEBIT_MINOR, order.riderDebitAmount() == null ? null : order.riderDebitAmount().minor())
                     .set(ORDER_STATE, order.orderState().name())
@@ -346,6 +371,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 .set(REFUNDED_MINOR, next.refundedAmount().minor())
                 .set(PAYER_ACCOUNT, bytes(next.funds().payerAccountId()))
                 .set(HOLDING_ACCOUNT, bytes(next.funds().holdingAccountId()))
+                .set(COVERED_BY_SOURCE, (byte) (next.funds().coveredBySource() ? 1 : 0))
+                .set(SELLER_PAYOUT_ADVANCE, (byte) (next.sellerAdvance() ? 1 : 0))
                 .set(RIDER_INCOME_MINOR, next.riderEarning() == null ? null : next.riderEarning().minor())
                 .set(RIDER_DEBIT_MINOR, next.riderDebitAmount() == null ? null : next.riderDebitAmount().minor())
                 .set(ORDER_STATE, next.orderState().name())
@@ -580,6 +607,25 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                     .and(AUTO_DEADLINE.isNotNull())
                     .and(AUTO_DEADLINE.le(utc(filter.now().plus(java.time.Duration.ofHours(24)))));
         }
+        if (filter.sourceKind() != null) {
+            // V154 来源筛选：NONE = 只看直接发单（source_kind 为空的那些行，含名 V154 之前的历史单）；
+            // 其余取值按 source_kind 等值。source_kind 与 source_order_id 同生同灭，谓词只需一枚。
+            predicate = predicate.and("NONE".equals(filter.sourceKind())
+                    ? SOURCE_KIND.isNull()
+                    : SOURCE_KIND.eq(filter.sourceKind()));
+        }
+        if (filter.sourceOrderId() != null) {
+            // 反查面：给一张来源单 ID 就能捞出它叫过的全部跑腿单（含历史上已终态的，供对账与赔付出账）
+            predicate = predicate.and(SOURCE_ORDER_ID.eq(
+                    UuidBytes.toBytes(filter.sourceOrderId().uuid())));
+        }
+        if (filter.closeKind() != null) {
+            // V155 关单方式筛选：NONE 是"这单没被关"的哨兵（close_kind 为空），其余按等值。
+            // close_kind 只有 CANCELLED 态有值，所以带非 NONE 值时本谓词天然只剩取消单。
+            predicate = predicate.and("NONE".equals(filter.closeKind())
+                    ? CLOSE_KIND.isNull()
+                    : CLOSE_KIND.eq(filter.closeKind()));
+        }
         return scan(predicate, cursor, limit);
     }
 
@@ -720,6 +766,57 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 ErrandOrderState.COMPLETED_ADMIN.name()};
     }
 
+    /**
+     * 仍占着来源单的态（V154 去重闸口径，单一事实来源在 {@link ErrandOrderState#occupiesSource()}）：货没到
+     * 买家手里就算在途。完成/取消放行；售后期争议也放行——争议必在完成之后，退货上门取件是正当的第二趟。
+     */
+    private static String[] sourceOccupyingStates() {
+        return Arrays.stream(ErrandOrderState.values())
+                .filter(ErrandOrderState::occupiesSource)
+                .map(Enum::name)
+                .toArray(String[]::new);
+    }
+
+    @Override
+    public Optional<ErrandOrder> findActiveBySource(long tenantId, String sourceKind, PublicId sourceOrderId) {
+        Objects.requireNonNull(sourceKind, "sourceKind");
+        Objects.requireNonNull(sourceOrderId, "sourceOrderId");
+        // 与 findLatestBySource 同形，多的只是"还占着来源单"谓词与 limit 1：被挡的人要看到的是
+        // "挡你的那张单长什么样"，而不是"有没有"。
+        return dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
+                        .eq(ID))
+                .where(TENANT_ID.eq(tenantId))
+                .and(SOURCE_KIND.eq(sourceKind))
+                .and(SOURCE_ORDER_ID.eq(UuidBytes.toBytes(sourceOrderId.uuid())))
+                .and(ORDER_STATE.in(sourceOccupyingStates()))
+                .orderBy(ID.desc())
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public Optional<ErrandOrder> findLatestBySource(long tenantId, String sourceKind, PublicId sourceOrderId) {
+        Objects.requireNonNull(sourceKind, "sourceKind");
+        Objects.requireNonNull(sourceOrderId, "sourceOrderId");
+        // 与 fetchOne 同形（COLUMNS 里有完成事实列，必须带 COMPLETIONS 左连接），只多一条"最新在前"的排序。
+        return dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
+                        .eq(ID))
+                .where(TENANT_ID.eq(tenantId))
+                .and(SOURCE_KIND.eq(sourceKind))
+                .and(SOURCE_ORDER_ID.eq(UuidBytes.toBytes(sourceOrderId.uuid())))
+                .orderBy(ID.desc())
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
     // ---------------------------------------------------------------- 内部
 
     private CursorPage<ErrandOrder> scan(Condition predicate, String cursor, int limit) {
@@ -774,7 +871,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                         minor(row, RIDER_INCOME_MINOR, CURRENCY, orderId),
                         minor(row, RIDER_DEBIT_MINOR, CURRENCY, orderId),
                         id(row.get(PAYER_ACCOUNT)),
-                        id(row.get(HOLDING_ACCOUNT))),
+                        id(row.get(HOLDING_ACCOUNT)),
+                        Byte.valueOf((byte) 1).equals(row.get(COVERED_BY_SOURCE))),
                 new ErrandOrder.Status(
                         ErrandOrderState.valueOf(requireColumn(row.get(ORDER_STATE), "order_state", "跑腿订单",
                                 orderId)),
@@ -792,7 +890,20 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                         instant(row.get(COMPLETED_AT)),
                         instant(row.get(CANCELLED_AT))),
                 requireColumn(row.get(VERSION), "version", "跑腿订单", orderId),
-                id(row.get(PENDING_REFUND_TICKET)));
+                id(row.get(PENDING_REFUND_TICKET)),
+                source(row, orderId),
+                Byte.valueOf((byte) 1).equals(row.get(SELLER_PAYOUT_ADVANCE)));
+    }
+
+    /** V154 来源事实：kind 为 NULL = 直接发单（历史行同形）；有 kind 必须有另外两列。 */
+    private ErrandOrder.ErrandSource source(Record row, PublicId orderId) {
+        String kind = row.get(SOURCE_KIND);
+        if (kind == null || kind.isBlank()) {
+            return null;
+        }
+        return new ErrandOrder.ErrandSource(kind,
+                requireColumn(id(row.get(SOURCE_ORDER_ID)), "source_order_id", "跑腿订单", orderId),
+                requireColumn(id(row.get(SOURCE_COUNTERPARTY_ID)), "source_counterparty_id", "跑腿订单", orderId));
     }
 
     /** V4 履约事实束：策略快照 + 完成事实（权威行）+ 争议镜像 + 门槛事实。 */

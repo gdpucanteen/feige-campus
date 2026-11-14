@@ -2,9 +2,10 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-abk">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
+    <!-- 公共页头（FeigeTopbar）：全站二级页统一 88rpx 高 / 32rpx 居中标题 -->
+    <FeigeTopbar :title="t('mini.common.addressBook')" />
     <view class="v2-abk__head">
-      <text class="v2-abk__title">{{ t('mini.common.addressBook') }}</text>
-      <text class="v2-abk__sub">{{ t('mini.addressBook.sub') }}</text>
+      <text class="v2-abk__lead">{{ t('mini.addressBook.sub') }}</text>
     </view>
 
     <view class="v2-abk__search">
@@ -14,20 +15,14 @@
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="loadError && entries.length === 0" class="v2-abk__phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-warn-gray" /></view>
-      <text class="v2-abk__phase-text">{{ loadError }}</text>
-      <button class="v2-abk__phase-retry feige-press" @tap="load">{{ t('mini.common.retry') }}</button>
-    </view>
-    <view v-else-if="loading && entries.length === 0" class="v2-abk__phase">
-      <view class="feige-spinner" />
-      <text class="v2-abk__phase-text">{{ t('mini.addressBook.loading') }}</text>
-    </view>
-    <view v-else-if="filtered.length === 0" class="v2-abk__phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-home-gray" /></view>
-      <text class="feige-empty__title">{{ search ? t('mini.tpl.no-matching-address') : t('mini.tpl.no-saved-addresses-yet') }}</text>
-      <text class="feige-empty__copy">{{ search ? t('mini.tpl.try-another-keyword') : t('mini.tpl.add-a-saved-address-to-fill-it-in-one-tap') }}</text>
-    </view>
+    <FeigeErrorPhase v-if="loadError && entries.length === 0" :text="loadError" @retry="load" />
+    <FeigeSkeleton v-else-if="loading && entries.length === 0" />
+    <FeigeEmpty
+      v-else-if="filtered.length === 0"
+      icon="feige-i-home-gray"
+      :title="search ? t('mini.tpl.no-matching-address') : t('mini.tpl.no-saved-addresses-yet')"
+      :copy="search ? t('mini.tpl.try-another-keyword') : t('mini.tpl.add-a-saved-address-to-fill-it-in-one-tap')"
+    />
 
     <view v-else class="v2-abk__list">
       <view v-for="entry in filtered" :key="entry.id" class="v2-abk__item">
@@ -93,6 +88,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast, withSubmitFeedback } from '../../shared/toast'
 import {
   createAddress,
   deleteAddress,
@@ -102,7 +98,12 @@ import {
   type AddressBookEntry,
 } from '../../services/api/trade'
 import { errorTextOf } from '../../pages/shared/page-utils'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -112,6 +113,7 @@ import { useFontScale } from '../../shared/theme'
  */
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.common.addressBook')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const entries = ref<AddressBookEntry[]>([])
@@ -282,8 +284,11 @@ async function save(): Promise<void> {
     isDefault: form.value.isDefault,
   }
   try {
-    if (editingId.value) await updateAddress(editingId.value, body)
-    else await createAddress(body)
+    // 提交反馈统一通道：showLoading(mask) 防双击，finally hideLoading 兜底（新建/编辑同路）
+    await withSubmitFeedback(async () => {
+      if (editingId.value) await updateAddress(editingId.value, body)
+      else await createAddress(body)
+    })
     await load()
     backToList()
   } catch (cause) {
@@ -297,7 +302,7 @@ async function save(): Promise<void> {
 }
 
 function toast(title: string): void {
-  void Taro.showToast({ title, icon: 'none' })
+  feigeToast(title)
 }
 
 // ---------- 展示 ----------
@@ -315,28 +320,37 @@ function subOf(entry: AddressBookEntry): string {
 .v2-abk {
   min-height: 100vh;
   background: var(--feige-bg);
-  padding: 28rpx 28rpx calc(80rpx + env(safe-area-inset-bottom));
+  padding: 0 28rpx calc(80rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 24rpx;
 
   &__head { display: flex; flex-direction: column; gap: 10rpx; }
-  &__title { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__sub { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  /* 页头说明段落：必须折行（文案 30+ 字，单行会被省略号截掉一半）。
+     7.补.79：这里原本也叫 &__sub，与行内副文案 &__sub（24rpx + nowrap + ellipsis）
+     撞成同一个选择器 .v2-abk__sub，后定义的那条胜出 → 页头被截成一行且字号被压到 24rpx
+     （360 宽实测 scrollWidth 456 / clientWidth 332）。改名 __lead 隔离两种角色。 */
+  &__lead { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
 
   &__search {
     display: flex;
     align-items: center;
     gap: 12rpx;
-    height: 76rpx;
-    padding: 0 26rpx;
-    background: var(--feige-surface-muted);
+    height: 84rpx;
+    padding: 0 28rpx;
+    background: var(--feige-field-bg);
     border-radius: var(--feige-radius-full);
+    position: relative;
   }
   &__search-icon { width: 30rpx; height: 30rpx; flex-shrink: 0; }
-  &__search-input { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-  &__ph { color: var(--feige-text-tertiary); }
+  /* Taro 的 input 外壳在 flex 容器里没有固有高度，会塌成 0（点了才有光标的空条）；
+     搜索框必须显式给高度，字号与全站搜索框统一 28rpx。 */
+  &__search-input {
+    flex: 1; min-width: 0; height: 84rpx;
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+  }
+  &__ph { color: var(--feige-text-placeholder); }
 
   &__list { display: flex; flex-direction: column; }
   &__item { position: relative; overflow: hidden; }
@@ -353,10 +367,10 @@ function subOf(entry: AddressBookEntry): string {
     align-items: center;
     justify-content: center;
     width: 118rpx;
-    font-size: calc(25rpx * var(--feige-font-scale, 1));
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     &--pin { background: var(--feige-primary-soft); color: var(--feige-primary); }
-    &--del { background: var(--feige-danger-bg); color: var(--feige-danger); }
+    &--del { background: var(--feige-danger-bg); color: var(--feige-danger-text); }
   }
   &__row {
     position: relative;
@@ -365,7 +379,7 @@ function subOf(entry: AddressBookEntry): string {
     gap: 20rpx;
     padding: 24rpx 8rpx;
     background: var(--feige-surface);
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     transition: transform 0.18s ease;
     &--open { transform: translateX(-236rpx); }
   }
@@ -379,7 +393,7 @@ function subOf(entry: AddressBookEntry): string {
     border-radius: 50%;
     background: var(--feige-surface-muted);
     color: var(--feige-text-secondary);
-    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-size: calc(32rpx * var(--feige-font-scale, 1));
     font-weight: 700;
   }
   &__body {
@@ -404,7 +418,7 @@ function subOf(entry: AddressBookEntry): string {
     background: var(--feige-primary-soft);
     color: var(--feige-primary);
     border-radius: var(--feige-radius-full);
-    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     font-weight: 600;
   }
   &__sub {
@@ -416,44 +430,21 @@ function subOf(entry: AddressBookEntry): string {
   }
   &__chevron { width: 28rpx; height: 28rpx; flex-shrink: 0; }
 
-  &__phase {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 16rpx;
-    padding: 90rpx 20rpx;
-  }
-  &__phase-text {
-    font-size: calc(26rpx * var(--feige-font-scale, 1));
-    color: var(--feige-text-secondary);
-    text-align: center;
-    line-height: 1.6;
-  }
-  &__phase-retry {
-    margin: 8rpx 0 0;
-    padding: 0 48rpx;
-    height: 72rpx;
-    line-height: 72rpx;
-    background: var(--feige-text);
-    color: var(--feige-bg);
-    border-radius: var(--feige-radius-full);
-    font-size: calc(26rpx * var(--feige-font-scale, 1));
-    font-weight: 600;
-    &::after { border: 0; }
-  }
-
   &__add {
     height: 84rpx;
     line-height: 84rpx;
+    text-align: center;
+    padding: 0 40rpx;
+    box-sizing: border-box;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-on-cta);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     &::after { border: 0; }
     &:active { transform: scale(0.98); background: var(--feige-cta-press); }
-    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   }
 }
 
@@ -466,13 +457,13 @@ function subOf(entry: AddressBookEntry): string {
 
   &__field { display: flex; flex-direction: column; gap: 10rpx; }
   &__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-  &__req { font-style: normal; color: var(--feige-danger); margin-left: 6rpx; }
+  &__req { font-style: normal; color: var(--feige-danger-text); margin-left: 6rpx; }
   &__input {
     height: 80rpx;
     padding: 0;
     background: transparent;
     border: 0;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     border-radius: 0;
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     box-sizing: border-box;
@@ -500,14 +491,17 @@ function subOf(entry: AddressBookEntry): string {
   }
   &__error {
     font-size: calc(24rpx * var(--feige-font-scale, 1));
-    color: var(--feige-danger);
+    color: var(--feige-danger-text);
     line-height: 1.5;
   }
   &__save {
     height: 84rpx;
     line-height: 84rpx;
+    text-align: center;
+    padding: 0 40rpx;
+    box-sizing: border-box;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-on-cta);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
@@ -515,7 +509,7 @@ function subOf(entry: AddressBookEntry): string {
     margin-top: 8rpx;
     &::after { border: 0; }
     &:active { transform: scale(0.98); background: var(--feige-cta-press); }
-    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); transform: none; }
   }
   &__back {
     height: 80rpx;

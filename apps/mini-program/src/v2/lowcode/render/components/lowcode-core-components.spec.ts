@@ -47,10 +47,20 @@ describe('低代码核心组件 · 地址选择器（跑腿模板取送地址）
     wrapper.unmount()
   })
 
-  it('change 事件：选择第 2 项上抛对应 value 与 label', () => {
+  it('未配置配色时回落到 --feige-field-*，不出现白底灰块（暗色页一致）', () => {
+    const wrapper = mount(LowcodeAddressPicker, { props: { options: [] }, global })
+    const style = wrapper.find('.lowcode-address-picker').attributes('style') ?? ''
+    expect(style).toContain('background-color: var(--feige-field-bg)')
+    expect(style).toContain('border-color: var(--feige-field-border)')
+    expect(style).not.toContain('rgb(255, 255, 255)')
+    wrapper.unmount()
+  })
+
+  it('change 事件：选择第 2 项上抛 value/label，且本地选中态立即显示（不等父层回写）', async () => {
     const wrapper = mount(LowcodeAddressPicker, {
       props: {
         label: '送货地址',
+        placeholder: '请选择',
         options: [{ value: 'dorm-b', label: '宿舍楼 B 栋' }, { value: 'canteen', label: '第一食堂' }],
       },
       global,
@@ -59,6 +69,9 @@ describe('低代码核心组件 · 地址选择器（跑腿模板取送地址）
     const anyVm = wrapper.vm as unknown as { onPick: (e: { detail: { value: string | number } }) => void }
     anyVm.onPick({ detail: { value: 1 } })
     expect(wrapper.emitted('change')?.[0]).toEqual(['canteen', '第一食堂'])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('第一食堂')
+    expect(wrapper.text()).not.toContain('请选择')
     wrapper.unmount()
   })
 })

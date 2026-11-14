@@ -119,18 +119,16 @@ describe('安全中心 · 安全策略设置', () => {
     wrapper.unmount()
   })
 
-  it('业务阈值变更也只提交对应键，布尔值按服务端字符串承载', async () => {
+  it('业务阈值只读：无消费方的阈值不进保存体，布尔开关仍按服务端字符串承载', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PolicyVm
     vm.form.notifyNewIp = false
+    // 程序化改动阈值也不该被提交（控件 disabled，且键没有消费方）
     vm.skeleton.disputeRateAlertThreshold = 6.5
     await nextTick()
     await vm.onSave()
     expect(mockAdminApi.updateSecurityPolicy).toHaveBeenCalledWith({
-      values: {
-        alert_on_new_ip: 'false',
-        alert_dispute_rate_threshold: '6.5',
-      },
+      values: { alert_on_new_ip: 'false' },
     }, '')
     wrapper.unmount()
   })

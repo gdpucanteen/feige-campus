@@ -87,6 +87,7 @@
       :font-size="numProp('fontSize') ?? styleNumProp('fontSize')"
       :border-color="nodeStyleColor(strProp('borderColor') || styleStrProp('borderColor'))"
       :border-width="numProp('borderWidth') ?? styleNumProp('borderWidth')"
+      :border-style="styleStrProp('borderStyle')"
       :text-align="strProp('textAlign') || styleStrProp('textAlign')"
       @input="onFormFieldInput"
     />
@@ -101,6 +102,104 @@
       :font-weight="strProp('fontWeight') || styleStrProp('fontWeight')"
       :border-color="nodeStyleColor(strProp('borderColor') || styleStrProp('borderColor'))"
       :border-width="numProp('borderWidth') ?? styleNumProp('borderWidth')"
+    />
+    <lowcode-switch-row
+      v-else-if="type === 'switch-row'"
+      :label="strProp('label')"
+      :description="strProp('description')"
+      :value="boolProp('value')"
+      :disabled="boolProp('disabled')"
+      :accent-color="nodeStyleColor(strProp('accentColor'))"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :bg-color="nodeStyleColor(styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(styleStrProp('borderColor'))"
+      :border-width="styleNumProp('borderWidth')"
+      :radius="styleNumProp('borderRadius')"
+      @change="(value) => onFormFieldChange(value ? 'true' : 'false')"
+    />
+    <lowcode-radio-group
+      v-else-if="type === 'radio-group'"
+      :label="strProp('label')"
+      :description="strProp('description')"
+      :value="strProp('value')"
+      :direction="strProp('direction') === 'horizontal' ? 'horizontal' : 'vertical'"
+      :options="radioOptions"
+      :accent-color="nodeStyleColor(strProp('accentColor'))"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :bg-color="nodeStyleColor(styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(styleStrProp('borderColor'))"
+      :border-width="styleNumProp('borderWidth')"
+      :radius="styleNumProp('borderRadius')"
+      @change="onFormFieldChange"
+    />
+    <lowcode-settings-appearance
+      v-else-if="type === 'settings-appearance'"
+      :title="strProp('title')"
+      :description="strProp('description')"
+      :show-language="boolProp('showLanguage')"
+      :show-theme="boolProp('showTheme')"
+      :show-font="boolProp('showFont')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(strProp('borderColor') || styleStrProp('borderColor'))"
+      :border-width="numProp('borderWidth') ?? styleNumProp('borderWidth')"
+      :radius="numProp('radius') ?? styleNumProp('borderRadius')"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :hint-color="nodeStyleColor(strProp('hintColor'))"
+      :accent-color="nodeStyleColor(strProp('accentColor'))"
+      :divider-color="nodeStyleColor(strProp('dividerColor'))"
+      :row-bg-color="nodeStyleColor(strProp('rowBgColor'))"
+    />
+    <lowcode-settings-notification
+      v-else-if="type === 'settings-notification'"
+      :title="strProp('title')"
+      :description="strProp('description')"
+      :show-entry="boolProp('showEntry')"
+      :show-kinds="boolProp('showKinds')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(strProp('borderColor') || styleStrProp('borderColor'))"
+      :border-width="numProp('borderWidth') ?? styleNumProp('borderWidth')"
+      :radius="numProp('radius') ?? styleNumProp('borderRadius')"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :hint-color="nodeStyleColor(strProp('hintColor'))"
+      :accent-color="nodeStyleColor(strProp('accentColor'))"
+      :divider-color="nodeStyleColor(strProp('dividerColor'))"
+      :row-bg-color="nodeStyleColor(strProp('rowBgColor'))"
+    />
+    <lowcode-settings-consent
+      v-else-if="type === 'settings-consent'"
+      :title="strProp('title')"
+      :description="strProp('description')"
+      :show-history="boolProp('showHistory')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(strProp('borderColor') || styleStrProp('borderColor'))"
+      :border-width="numProp('borderWidth') ?? styleNumProp('borderWidth')"
+      :radius="numProp('radius') ?? styleNumProp('borderRadius')"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :hint-color="nodeStyleColor(strProp('hintColor'))"
+      :accent-color="nodeStyleColor(strProp('accentColor'))"
+      :divider-color="nodeStyleColor(strProp('dividerColor'))"
+      :row-bg-color="nodeStyleColor(strProp('rowBgColor'))"
+      :action-bg-color="nodeStyleColor(strProp('actionBgColor'))"
+      :action-text-color="nodeStyleColor(strProp('actionTextColor'))"
+    />
+    <lowcode-settings-account
+      v-else-if="type === 'settings-account'"
+      :title="strProp('title')"
+      :description="strProp('description')"
+      :show-agreements="boolProp('showAgreements')"
+      :show-delete-account="boolProp('showDeleteAccount')"
+      :show-logout="boolProp('showLogout')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(strProp('borderColor') || styleStrProp('borderColor'))"
+      :border-width="numProp('borderWidth') ?? styleNumProp('borderWidth')"
+      :radius="numProp('radius') ?? styleNumProp('borderRadius')"
+      :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
+      :hint-color="nodeStyleColor(strProp('hintColor'))"
+      :danger-color="nodeStyleColor(strProp('dangerColor'))"
+      :divider-color="nodeStyleColor(strProp('dividerColor'))"
+      :row-bg-color="nodeStyleColor(strProp('rowBgColor'))"
+      :button-bg-color="nodeStyleColor(strProp('buttonBgColor'))"
+      :button-text-color="nodeStyleColor(strProp('buttonTextColor'))"
     />
     <lowcode-address-picker
       v-else-if="type === 'address-picker'"
@@ -146,6 +245,7 @@
         @action="(payload) => emit('action', payload)"
         @render-issue="(payload) => emit('render-issue', payload)"
         @form-field="(payload) => emit('form-field', payload)"
+        @load-more="(payload) => emit('load-more', payload)"
         @shell-tap="(payload) => emit('shell-tap', payload)"
         @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
         @shell-dragover="(payload) => emit('shell-dragover', payload)"
@@ -193,6 +293,7 @@
           @action="(payload) => emit('action', payload)"
           @render-issue="(payload) => emit('render-issue', payload)"
           @form-field="(payload) => emit('form-field', payload)"
+        @load-more="(payload) => emit('load-more', payload)"
           @shell-tap="(payload) => emit('shell-tap', payload)"
           @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
           @shell-dragover="(payload) => emit('shell-dragover', payload)"
@@ -215,6 +316,7 @@
           @action="(payload) => emit('action', payload)"
           @render-issue="(payload) => emit('render-issue', payload)"
           @form-field="(payload) => emit('form-field', payload)"
+        @load-more="(payload) => emit('load-more', payload)"
           @shell-tap="(payload) => emit('shell-tap', payload)"
           @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
           @shell-dragover="(payload) => emit('shell-dragover', payload)"
@@ -310,7 +412,218 @@
       :card-radius="numProp('cardRadius')"
       :card-padding="numProp('cardPadding')"
       :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :empty-text="strProp('emptyText')"
       @item-tap="onItemTap"
+    />
+    <lowcode-wallet-ledger
+      v-else-if="type === 'wallet-ledger-list'"
+      :items="dataListItems"
+      :account="walletAccount"
+      :available-amount-minor="numProp('availableAmountMinor')"
+      :frozen-amount-minor="numProp('frozenAmountMinor')"
+      :currency="strProp('currency')"
+      :show-account="boolPropOn('showAccount')"
+      :title="strProp('title')"
+      :empty-text="strProp('emptyText')"
+      :show-balance="boolPropOn('showBalance')"
+      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :category-size="nodeStyleFontSize(numProp('categorySize'))"
+      :category-color="nodeStyleColor(strProp('categoryColor'))"
+      :amount-size="nodeStyleFontSize(numProp('amountSize') ?? styleNumProp('fontSize'))"
+      :amount-color="nodeStyleColor(strProp('amountColor'))"
+      :card-radius="numProp('cardRadius')"
+      :card-padding="numProp('cardPadding')"
+      :card-background="nodeStyleColor(strProp('cardBackground'))"
+    />
+    <lowcode-feedback-thread
+      v-else-if="type === 'feedback-thread-list'"
+      :items="dataListItems"
+      :title="strProp('title')"
+      :empty-text="strProp('emptyText')"
+      :reply-label="strProp('replyLabel')"
+      :no-reply-text="strProp('noReplyText')"
+      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :meta-size="nodeStyleFontSize(numProp('metaSize'))"
+      :content-size="nodeStyleFontSize(numProp('contentSize'))"
+      :content-color="nodeStyleColor(strProp('contentColor'))"
+      :card-radius="numProp('cardRadius')"
+      :card-padding="numProp('cardPadding')"
+      :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :reply-background="nodeStyleColor(strProp('replyBackground'))"
+    />
+    <lowcode-invite-tier
+      v-else-if="type === 'invite-tier-list'"
+      :summary="inviteSummary"
+      :code="inviteCode"
+      :invited-count="numProp('invitedCount')"
+      :points-earned="numProp('pointsEarned')"
+      :tiers="inviteTiers"
+      :title="strProp('title')"
+      :empty-text="strProp('emptyText')"
+      :show-code="boolPropOn('showCode')"
+      :show-stats="boolPropOn('showStats')"
+      :show-tiers="boolPropOn('showTiers')"
+      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :meta-size="nodeStyleFontSize(numProp('metaSize'))"
+      :content-size="nodeStyleFontSize(numProp('contentSize'))"
+      :code-size="nodeStyleFontSize(numProp('codeSize') ?? styleNumProp('fontSize'))"
+      :card-radius="numProp('cardRadius')"
+      :card-padding="numProp('cardPadding')"
+      :card-background="nodeStyleColor(strProp('cardBackground'))"
+    />
+    <lowcode-help-faq
+      v-else-if="type === 'help-faq-list'"
+      :items="helpFaqItems"
+      :title="strProp('title')"
+      :title-i18n-key="strProp('titleI18nKey')"
+      :search-placeholder="strProp('searchPlaceholder')"
+      :search-placeholder-i18n-key="strProp('searchPlaceholderI18nKey')"
+      :empty-text="strProp('emptyText')"
+      :empty-text-i18n-key="strProp('emptyTextI18nKey')"
+      :ask-label="strProp('askLabel')"
+      :ask-label-i18n-key="strProp('askLabelI18nKey')"
+      :ask-action-id="buttonActionId"
+      :show-search="boolPropOn('showSearch')"
+      :show-categories="boolPropOn('showCategories')"
+      :show-ask="boolPropOn('showAsk')"
+      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :search-height="numProp('searchHeight')"
+      :search-background="nodeStyleColor(strProp('searchBackground'))"
+      :search-border-width="numProp('searchBorderWidth')"
+      :search-radius="numProp('searchRadius')"
+      :chip-background="nodeStyleColor(strProp('chipBackground'))"
+      :chip-color="nodeStyleColor(strProp('chipColor'))"
+      :chip-active-background="nodeStyleColor(strProp('chipActiveBackground'))"
+      :chip-active-color="nodeStyleColor(strProp('chipActiveColor'))"
+      :chip-radius="numProp('chipRadius')"
+      :question-size="nodeStyleFontSize(numProp('questionSize') ?? styleNumProp('fontSize'))"
+      :question-color="nodeStyleColor(strProp('questionColor'))"
+      :answer-size="nodeStyleFontSize(numProp('answerSize'))"
+      :answer-color="nodeStyleColor(strProp('answerColor'))"
+      :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :card-border-width="numProp('cardBorderWidth')"
+      :card-border-color="nodeStyleColor(strProp('cardBorderColor'))"
+      :card-radius="numProp('cardRadius')"
+      :card-padding="numProp('cardPadding')"
+      @action="onComponentAction"
+    />
+    <lowcode-errand-order
+      v-else-if="type === 'errand-order-card'"
+      :items="errandOrderItems"
+      :title="strProp('title')"
+      :title-i18n-key="strProp('titleI18nKey')"
+      :empty-text="strProp('emptyText')"
+      :empty-text-i18n-key="strProp('emptyTextI18nKey')"
+      :action-id="buttonActionId"
+      :open-label="strProp('openLabel')"
+      :open-label-i18n-key="strProp('openLabelI18nKey')"
+      :show-title="boolPropOn('showTitle')"
+      :show-rider-net="boolPropOn('showRiderNet')"
+      :show-locations="boolPropOn('showLocations')"
+      :show-item="boolPropOn('showItem')"
+      :show-expected="boolPropOn('showExpected')"
+      :show-created="boolPropOn('showCreated')"
+      :show-parties="boolPropOn('showParties')"
+      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :card-border-width="numProp('cardBorderWidth')"
+      :card-border-color="nodeStyleColor(strProp('cardBorderColor'))"
+      :card-radius="numProp('cardRadius')"
+      :card-padding="numProp('cardPadding')"
+      :state-size="nodeStyleFontSize(numProp('stateSize'))"
+      :state-color="nodeStyleColor(strProp('stateColor'))"
+      :state-background="nodeStyleColor(strProp('stateBackground'))"
+      :state-radius="numProp('stateRadius')"
+      :meta-size="nodeStyleFontSize(numProp('metaSize'))"
+      :meta-color="nodeStyleColor(strProp('metaColor'))"
+      :amount-size="nodeStyleFontSize(numProp('amountSize'))"
+      :amount-color="nodeStyleColor(strProp('amountColor'))"
+      @action="onComponentAction"
+    />
+    <lowcode-secondhand-order
+      v-else-if="type === 'secondhand-order-card'"
+      :items="secondhandOrderItems"
+      :title="strProp('title')"
+      :title-i18n-key="strProp('titleI18nKey')"
+      :empty-text="strProp('emptyText')"
+      :empty-text-i18n-key="strProp('emptyTextI18nKey')"
+      :action-id="buttonActionId"
+      :open-label="strProp('openLabel')"
+      :open-label-i18n-key="strProp('openLabelI18nKey')"
+      :show-title="boolPropOn('showTitle')"
+      :show-order-no="boolPropOn('showOrderNo')"
+      :show-counterparty="boolPropOn('showCounterparty')"
+      :show-amount="boolPropOn('showAmount')"
+      :show-refund="boolPropOn('showRefund')"
+      :show-delivery="boolPropOn('showDelivery')"
+      :show-escrow="boolPropOn('showEscrow')"
+      :show-times="boolPropOn('showTimes')"
+      :show-pickup="boolPropOn('showPickup')"
+      :show-arbitration="boolPropOn('showArbitration')"
+      :show-errand="boolPropOn('showErrand')"
+      :show-remark="boolPropOn('showRemark')"
+      :subject-size="nodeStyleFontSize(numProp('subjectSize'))"
+      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :card-border-width="numProp('cardBorderWidth')"
+      :card-border-color="nodeStyleColor(strProp('cardBorderColor'))"
+      :card-radius="numProp('cardRadius')"
+      :card-padding="numProp('cardPadding')"
+      :state-size="nodeStyleFontSize(numProp('stateSize'))"
+      :state-color="nodeStyleColor(strProp('stateColor'))"
+      :state-background="nodeStyleColor(strProp('stateBackground'))"
+      :state-radius="numProp('stateRadius')"
+      :meta-size="nodeStyleFontSize(numProp('metaSize'))"
+      :meta-color="nodeStyleColor(strProp('metaColor'))"
+      :amount-size="nodeStyleFontSize(numProp('amountSize'))"
+      :amount-color="nodeStyleColor(strProp('amountColor'))"
+      @action="onComponentAction"
+    />
+    <lowcode-rider-onboarding
+      v-else-if="type === 'rider-onboarding-card'"
+      :state="strProp('state')"
+      :online="optionalBoolProp('online')"
+      :service-areas="stringArrayProp('serviceAreas')"
+      :completed-count="numProp('completedCount')"
+      :updated-at="strProp('updatedAt')"
+      :eligible="optionalBoolProp('eligible')"
+      :reasons="stringArrayProp('reasons')"
+      :required-documents="stringArrayProp('requiredDocuments')"
+      :submitted-documents="stringArrayProp('submittedDocuments')"
+      :denied-reason="strProp('deniedReason')"
+      :evaluated-at="strProp('evaluatedAt')"
+      :today="objectProp('today')"
+      :week="objectProp('week')"
+      :month="objectProp('month')"
+      :title="strProp('title')"
+      :title-i18n-key="strProp('titleI18nKey')"
+      :empty-text="strProp('emptyText')"
+      :empty-text-i18n-key="strProp('emptyTextI18nKey')"
+      :action-id="buttonActionId"
+      :open-label="strProp('openLabel')"
+      :open-label-i18n-key="strProp('openLabelI18nKey')"
+      :show-title="boolPropOn('showTitle')"
+      :show-eligibility="boolPropOn('showEligibility')"
+      :show-profile="boolPropOn('showProfile')"
+      :show-earnings="boolPropOn('showEarnings')"
+      :show-documents="boolPropOn('showDocuments')"
+      :show-times="boolPropOn('showTimes')"
+      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
+      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :card-border-width="numProp('cardBorderWidth')"
+      :card-border-color="nodeStyleColor(strProp('cardBorderColor'))"
+      :card-radius="numProp('cardRadius')"
+      :card-padding="numProp('cardPadding')"
+      :meta-size="nodeStyleFontSize(numProp('metaSize'))"
+      :meta-color="nodeStyleColor(strProp('metaColor'))"
+      @action="onComponentAction"
     />
     <lowcode-data-card
       v-else-if="type === 'data-card'"
@@ -325,7 +638,7 @@
     <view v-else-if="type === 'error-state'" class="lowcode-state lowcode-state--error" :style="stateDescriptionStyle">
       <text>{{ strProp('title') }}</text><text v-if="boolProp('retryable')">{{ t('mini.lowcode.clickRetry') }}</text>
     </view>
-    <view v-else-if="type === 'load-more'" class="lowcode-load-more" :style="loadMoreStyle"><text>{{ strProp('state') === 'exhausted' ? (strProp('exhaustedText') || t('mini.common.noMore')) : (strProp('text') || t('mini.common.loadMore')) }}</text></view>
+    <view v-else-if="type === 'load-more'" v-show="!boolProp('hidden')" class="lowcode-load-more" :style="loadMoreStyle" @tap.stop="onLoadMoreTap"><text>{{ strProp('state') === 'exhausted' ? (strProp('exhaustedText') || t('mini.common.noMore')) : (strProp('text') || t('mini.common.loadMore')) }}</text></view>
     <view v-else-if="type === 'activity-entry'" class="lowcode-business-entry" @tap="onActivityEntryTap">
       <lowcode-image v-if="strProp('coverAssetId')" :asset="{ assetId: strProp('coverAssetId') }" fit="cover" :resolve-asset="resolveAsset" @asset-failed="reportAssetFailed" />
       <text class="lowcode-business-entry__title">{{ strProp('title') || t('mini.lowcode.activityEntry') }}</text>
@@ -425,6 +738,8 @@
       :bio="strProp('bio')"
       :is-verified="boolProp('isVerified')"
       :follow-status="strProp('followStatus')"
+      :disabled="boolProp('disabled')"
+      :disabled-text="strProp('disabledText')"
       :avatar-size="numProp('avatarSize')"
       :avatar-border="strProp('avatarBorder')"
       :name-size="numProp('nameSize') ?? styleNumProp('fontSize')"
@@ -516,6 +831,13 @@ import LowcodeDivider from './components/LowcodeDivider.vue'
 import LowcodeSpacer from './components/LowcodeSpacer.vue'
 import LowcodeSwiperBanner from './components/LowcodeSwiperBanner.vue'
 import LowcodeDataList from './components/LowcodeDataList.vue'
+import LowcodeWalletLedger from './components/LowcodeWalletLedger.vue'
+import LowcodeFeedbackThread from './components/LowcodeFeedbackThread.vue'
+import LowcodeInviteTier from './components/LowcodeInviteTier.vue'
+import LowcodeHelpFaq from './components/LowcodeHelpFaq.vue'
+import LowcodeErrandOrder from './components/LowcodeErrandOrder.vue'
+import LowcodeSecondhandOrder from './components/LowcodeSecondhandOrder.vue'
+import LowcodeRiderOnboarding from './components/LowcodeRiderOnboarding.vue'
 import LowcodeDataCard from './components/LowcodeDataCard.vue'
 import LowcodeActivityCountdown from './components/LowcodeActivityCountdown.vue'
 import LowcodeControlledEntry from './components/LowcodeControlledEntry.vue'
@@ -537,6 +859,12 @@ import LowcodeStatusPill from './components/LowcodeStatusPill.vue'
 import LowcodeContainer from './components/LowcodeContainer.vue'
 import LowcodeFormInput from './components/LowcodeFormInput.vue'
 import LowcodeFormButton from './components/LowcodeFormButton.vue'
+import LowcodeSwitchRow from './components/LowcodeSwitchRow.vue'
+import LowcodeRadioGroup, { type RadioOption } from './components/LowcodeRadioGroup.vue'
+import LowcodeSettingsAppearance from './components/LowcodeSettingsAppearance.vue'
+import LowcodeSettingsNotification from './components/LowcodeSettingsNotification.vue'
+import LowcodeSettingsConsent from './components/LowcodeSettingsConsent.vue'
+import LowcodeSettingsAccount from './components/LowcodeSettingsAccount.vue'
 import LowcodeAddressPicker, { type AddressOption } from './components/LowcodeAddressPicker.vue'
 import { useMiniI18n } from '../../i18n'
 
@@ -572,6 +900,7 @@ const emit = defineEmits<{
   (e: 'shell-resize', payload: { nodeId: string; width: string | null; height: string | null }): void
   (e: 'shell-absolute-move', payload: { nodeId: string; left: string | null; top: string | null }): void
   (e: 'form-field', payload: { nodeId: string; key: string; value: string }): void
+  (e: 'load-more', payload: { nodeId: string; sourceId: string }): void
 }>()
 
 const type = computed(() => String(props.node.componentType))
@@ -838,8 +1167,16 @@ function propOf(key: string): unknown {
   return record?.[key]
 }
 function strProp(key: string): string {
-  const value = propOf(key)
-  return typeof value === 'string' ? value : ''
+  return localizedText(propOf(key), propOf(`${key}I18nKey`))
+}
+/** 文案：`*I18nKey` 命中当前语言时取译文，缺键/非法时回退字面值（key 不上屏）。 */
+function localizedText(literal: unknown, i18nKey: unknown): string {
+  const key = typeof i18nKey === 'string' ? i18nKey.trim() : ''
+  if (key.length > 0) {
+    const translated = t(key)
+    if (translated.length > 0 && translated !== key) return translated
+  }
+  return typeof literal === 'string' ? literal : ''
 }
 
 /**
@@ -864,6 +1201,16 @@ function numProp(key: string): number | undefined {
 function boolProp(key: string): boolean {
   return propOf(key) === true
 }
+/** 可缺席布尔：undefined 表示“字段未下发”，不能折叠成 false（在线状态/资格结论都不能猜）。 */
+function optionalBoolProp(key: string): boolean | undefined {
+  const value = propOf(key)
+  return typeof value === 'boolean' ? value : undefined
+}
+/** 单对象数据源的桶字段（today/week/month）：只收非数组对象。 */
+function objectProp(key: string): Record<string, unknown> | undefined {
+  const value = propOf(key)
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+}
 /**
  * 节点级样式读取：编辑器把字号/字重/颜色/对齐写在 node.style 上。
  * 组件若内部 class 固定了这些值，编辑器改了看不见——这里统一取出，
@@ -884,8 +1231,22 @@ function styleStrProp(key: string): string | undefined {
 const addressPickerOptions = computed<AddressOption[]>(() =>
   arrayProp('options')
     .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
-    .map((v) => ({ value: String(v.value ?? ''), label: String(v.label ?? '') }))
+    .map((v) => ({
+      value: String(v.value ?? ''),
+      label: localizedText(v.label, v.labelI18nKey),
+    }))
     .filter((o) => o.label.length > 0),
+)
+/** 单选设置组选项：schema 数组 → 归一化后的 {value,label,hint} 列表。 */
+const radioOptions = computed<RadioOption[]>(() =>
+  arrayProp('options')
+    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
+    .map((v) => ({
+      value: String(v.value ?? ''),
+      label: localizedText(v.label ?? v.value, v.labelI18nKey),
+      hint: localizedText(v.hint, v.hintI18nKey),
+    }))
+    .filter((o) => o.value.length > 0),
 )
 /** 布尔 props：未配置时回退 true（页面壳开关类：返回/分隔线/安全区/自动播放/指示点默认开）。 */
 function boolPropOn(key: string): boolean {
@@ -940,6 +1301,46 @@ const quickEntries = computed(() =>
     .filter((v) => v.icon !== '' && v.label !== ''))
 const dataListLayout = computed<'plain' | 'card'>(() => strProp('itemLayout') === 'card' ? 'card' : 'plain')
 const dataListItems = computed<DataItem[]>(() => arrayProp('items').filter((value): value is DataItem => Boolean(value && typeof value === 'object' && !Array.isArray(value))))
+/** 帮助 FAQ：默认空数组让组件走同源 12 条；管理员传 items 时才覆盖。 */
+const helpFaqItems = computed<DataItem[]>(() => arrayProp('items').filter((value): value is DataItem => Boolean(value && typeof value === 'object' && !Array.isArray(value))))
+/** 跑腿订单卡片：只收对象行，空数组时组件显示模板空态，不造假单。 */
+const errandOrderItems = computed<DataItem[]>(() => arrayProp('items').filter((value): value is DataItem => Boolean(value && typeof value === 'object' && !Array.isArray(value))))
+/** 二手订单卡片：只收对象行，空数组时组件显示模板空态，不造假单。 */
+const secondhandOrderItems = computed<DataItem[]>(() => arrayProp('items').filter((value): value is DataItem => Boolean(value && typeof value === 'object' && !Array.isArray(value))))
+/** `help-faq-list` 的 action 只带 actionId/item，补上当前节点 id 后交给页面级执行器。 */
+function onComponentAction(payload: Record<string, unknown>): void {
+  const actionId = typeof payload.actionId === 'string' ? payload.actionId : ''
+  if (!actionId) return
+  const item = payload.item && typeof payload.item === 'object' && !Array.isArray(payload.item)
+    ? (payload.item as Record<string, unknown>)
+    : undefined
+  emit('action', {
+    nodeId: String(props.node.id),
+    actionId,
+    event: 'tap',
+    ...(item ? { item } : {}),
+  })
+}
+/** 邀请汇总：dataBinding 把 ds-invite-summary 整体写进 props.summary（对象，不是列表）。 */
+const inviteSummary = computed<DataItem | null>(() => {
+  const value = propOf('summary')
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as DataItem) : null
+})
+/** 邀请数据源的四个字段分别绑定：code 是对象，tiers 是数组，缺省不传避免空态被 [] 误判为有数据。 */
+const inviteCode = computed<DataItem | null | undefined>(() => {
+  const value = propOf('code')
+  if (value === undefined) return undefined
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as DataItem) : null
+})
+const inviteTiers = computed<DataItem[] | undefined>(() => {
+  const value = propOf('tiers')
+  return Array.isArray(value) ? value.filter((item): item is DataItem => Boolean(item && typeof item === 'object' && !Array.isArray(item))) : undefined
+})
+/** 钱包账户：dataBinding 把 ds-wallet 整体写进 props.account（对象，可空）。 */
+const walletAccount = computed<DataItem | null>(() => {
+  const value = propOf('account')
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as DataItem) : null
+})
 const tabItems = computed<DataItem[]>(() => arrayProp('items').filter((value): value is DataItem => Boolean(value && typeof value === 'object' && !Array.isArray(value))))
 const orderTimeline = computed<DataItem[]>(() => arrayProp('timeline').filter((value): value is DataItem => Boolean(value && typeof value === 'object' && !Array.isArray(value))))
 const dataCardData = computed<DataItem>(() => {
@@ -988,7 +1389,7 @@ const layoutTitleStrongStyle = computed<InlineTextStyle>(() => ({ ...layoutTitle
 const tabsItemStyle = computed<InlineTextStyle>(() => ({ ...layoutTitleStyle.value, color: undefined }))
 const tabsActiveItemStyle = computed<InlineTextStyle>(() => ({
   ...layoutTitleStyle.value,
-  color: layoutTitleStyle.value.color ?? '#1677ff',
+  color: layoutTitleStyle.value.color ?? 'var(--feige-primary)',
   fontWeight: layoutTitleStyle.value.fontWeight ?? '600',
 }))
 const collapseTitleStyle = computed<InlineTextStyle>(() => layoutTitleStrongStyle.value)
@@ -1011,6 +1412,16 @@ function onItemTap(item: Record<string, unknown>): void { fire(view.value.rootTa
 /** 页面壳族交互区（返回/右侧区/轮播/入口/运营位/公告条）点击：统一走 node 级 tap action。 */
 function onShellZoneTap(): void { fire(view.value.rootTapActionId, 'tap') }
 
+/**
+ * 加载更多：先上抛 sourceId 让页面按游标取下一页，再照常触发节点 tap 动作（埋点不丢）。
+ * tap 必须 stop：否则同一击会冒泡到根节点，变成两次动作。
+ */
+function onLoadMoreTap(): void {
+  const sourceId = strProp('sourceId')
+  if (sourceId) emit('load-more', { nodeId: nodeId.value, sourceId })
+  fire(view.value.rootTapActionId, 'tap')
+}
+
 /** 受控入口点击：事件系统 tap actionId 优先，否则回退组件预设 actionKey（页面动作表存在对应 id 时执行）。 */
 function onEntryPress(actionKey: string | undefined): void {
   fire(view.value.rootTapActionId ?? actionKey, 'tap')
@@ -1032,13 +1443,15 @@ function reportAssetFailed(message: string): void {
   justify-content: center;
   min-height: 64rpx;
   padding: 16rpx;
-  border: 1rpx dashed #c0c4cc;
+  border: 1rpx dashed var(--feige-border-strong);
   border-radius: 8rpx;
-  color: #909399;
+  color: var(--feige-text-tertiary);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 
-.lowcode-layout, .lowcode-state, .lowcode-load-more, .lowcode-business-entry, .lowcode-order-status { display: flex; flex-direction: column; gap: 8rpx; padding: 20rpx; border-radius: 12rpx; background: #fff; }
+/* 低代码容器/状态的默认面走主题令牌：此前写死 #fff/#ebeef5/#1677ff，#fff 在深色页面里
+   会浮出一整块白卡（论坛首页/个人页实测）。改为 surface + hairline + primary 后与原生页同语言。 */
+.lowcode-layout, .lowcode-state, .lowcode-load-more, .lowcode-business-entry, .lowcode-order-status { display: flex; flex-direction: column; gap: 8rpx; padding: 20rpx; border-radius: 12rpx; background: var(--feige-surface); }
 .lowcode-layout--row { flex-direction: row; }
 .lowcode-layout--container { padding: 20rpx; }
 .lowcode-layout--container.lowcode-layout--horizontal { flex-direction: row; align-items: flex-start; }
@@ -1046,23 +1459,23 @@ function reportAssetFailed(message: string): void {
 /* 3.2 自由坐标容器：子节点按 style.left/top 绝对定位，容器作为包含块 */
 .lowcode-layout--container.lowcode-layout--absolute { display: block; position: relative; }
 .lowcode-layout--container.lowcode-layout--absolute > .lowcode-node { flex: none; }
-.preview-node-resize { position: absolute; right: -2rpx; bottom: -2rpx; width: 24rpx; height: 24rpx; background: #6366f1; border: 4rpx solid #fff; border-radius: 6rpx 0 12rpx 0; cursor: nwse-resize; }
-.preview-node-move { position: absolute; left: -2rpx; top: -2rpx; width: 24rpx; height: 24rpx; background: #10b981; border: 4rpx solid #fff; border-radius: 12rpx 0 6rpx 0; cursor: move; }
+.preview-node-resize { position: absolute; right: -2rpx; bottom: -2rpx; width: 24rpx; height: 24rpx; background: var(--feige-primary, #000000); border: 4rpx solid var(--feige-bg, #ffffff); border-radius: 6rpx 0 12rpx 0; cursor: nwse-resize; }
+.preview-node-move { position: absolute; left: -2rpx; top: -2rpx; width: 24rpx; height: 24rpx; background: var(--feige-text-secondary, #666666); border: 4rpx solid var(--feige-bg, #ffffff); border-radius: 12rpx 0 6rpx 0; cursor: move; }
 .lowcode-node.preview-node-shell { position: relative; }
 /* 网格：列数由 props.columns 内联 repeat(columns, minmax(0,1fr)) 注入；此处只兜底等宽两列 */
 .lowcode-layout--grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.lowcode-layout--card { border: 1rpx solid #ebeef5; box-shadow: 0 4rpx 18rpx rgba(0,0,0,.06); }
+.lowcode-layout--card { border: 1rpx solid var(--feige-border); box-shadow: var(--feige-shadow-hover); }
 .lowcode-layout__title { font-weight: 600; }
-.lowcode-tabs__bar { display: flex; gap: 24rpx; padding-bottom: 8rpx; border-bottom: 1rpx solid #ebeef5; }
-.lowcode-tabs__item { color: #606266; }
-.lowcode-tabs__item.is-active { color: #1677ff; font-weight: 600; }
+.lowcode-tabs__bar { display: flex; gap: 24rpx; padding-bottom: 8rpx; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
+.lowcode-tabs__item { color: var(--feige-text-secondary); }
+.lowcode-tabs__item.is-active { color: var(--feige-primary); font-weight: 600; }
 .lowcode-collapse__head { display: flex; align-items: center; justify-content: space-between; }
 .lowcode-collapse__title { font-weight: 600; }
-.lowcode-collapse__state { color: #909399; }
+.lowcode-collapse__state { color: var(--feige-text-tertiary); }
 .lowcode-collapse__body { display: flex; flex-direction: column; gap: 8rpx; }
-.lowcode-state--empty, .lowcode-load-more { align-items: center; color: #909399; }
+.lowcode-state--empty, .lowcode-load-more { align-items: center; color: var(--feige-text-tertiary); }
 .lowcode-state__title, .lowcode-business-entry__title, .lowcode-order-status__label { font-weight: 600; }
-.lowcode-state__description, .lowcode-order-status__item { color: #606266; }
-.lowcode-state--error { color: #f56c6c; }
+.lowcode-state__description, .lowcode-order-status__item { color: var(--feige-text-secondary); }
+.lowcode-state--error { color: var(--feige-danger-text); }
 
 </style>

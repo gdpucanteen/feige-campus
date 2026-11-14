@@ -77,9 +77,65 @@ class SecondhandFeeSnapshotPayoutTest {
     }
 
     @Test
+    @DisplayName("合票：跑腿费并进买家实付，卖家净额与平台收入都不含它")
+    void errandFeeIsCollectedNotShared() {
+        SecondhandFeeBreakdown base = SecondhandFeeCalculator.calculate(Money.ofCnyMinor(10_000), false,
+                new SecondhandGlobalSettings.FeePolicy(500, 1_000, 0, 0));
+        SecondhandFeeBreakdown merged = base.withErrandFee(Money.ofCnyMinor(300));
+
+        assertThat(merged.buyerTotal()).isEqualTo(Money.ofCnyMinor(10_800));
+        assertThat(merged.sellerNet()).isEqualTo(Money.ofCnyMinor(9_000));
+        assertThat(merged.platformRevenue())
+                .as("跑腿费是替骑手代收，不能计入平台佣金收入")
+                .isEqualTo(Money.ofCnyMinor(1_500));
+        assertThat(merged.errandFee()).isEqualTo(Money.ofCnyMinor(300));
+
+        SecondhandFeeSnapshot snapshot = SecondhandFeeSnapshot.of(TENANT, PublicId.random(), merged, T0);
+        assertThat(snapshot.sellerNetOn(snapshot.buyerTotal()))
+                .as("担保户里躺着 10800，卖家仍只该拿 9000")
+                .isEqualTo(Money.ofCnyMinor(9_000));
+        assertThat(snapshot.platformFeeOn(Money.ofCnyMinor(10_800)))
+                .as("佣金腿 = 担保余额 − 卖家净额 − 代收跑腿费：1500 而不是 1800")
+                .isEqualTo(Money.ofCnyMinor(1_500));
+        assertThat(snapshot.errandFeeOn(Money.ofCnyMinor(10_800)))
+                .as("跑腿费全额留在担保护里，等骑手结算时才转出")
+                .isEqualTo(Money.ofCnyMinor(300));
+        assertThat(snapshot.platformFeeOn(Money.ofCnyMinor(7_200)))
+                .as("部分退款：佣金 1500×2/3=1000、跑腿 300×2/3=200")
+                .isEqualTo(Money.ofCnyMinor(1_000));
+        assertThat(snapshot.sellerNetOn(Money.ofCnyMinor(7_200))
+                .add(snapshot.platformFeeOn(Money.ofCnyMinor(7_200)))
+                .add(snapshot.errandFeeOn(Money.ofCnyMinor(7_200))).minor())
+                .as("卖家净额 + 平台佣金 + 代收跑腿费 = 担保余额，一分不差")
+                .isEqualTo(7_200L);
+        assertThat(snapshot.sellerNetOn(Money.ofCnyMinor(7_200)))
+                .as("部分退款按未退比例切卖家净额（跑腿费同比例退回买家，卖家不多拿也不少拿）")
+                .isEqualTo(Money.ofCnyMinor(6_000));
+    }
+
+    @Test
     @DisplayName("全额退款后担保余额为 0，放款为 0 而不是抛异常")
     void fullyRefundedBalancePaysNothing() {
         assertThat(snapshot(10_000, 500, 1_000).sellerNetOn(Money.ofCnyMinor(0)))
                 .isEqualTo(Money.ofCnyMinor(0));
     }
+
+    @Test
+    @DisplayName("卖家包邮：平台垫付的那一趟从卖家净额扣回；不够扣就扣到 0，不放负款")
+    void sellerAdvanceIsRecoveredFromPayout() {
+        SecondhandFeeSnapshot fees = snapshot(10_000, 500, 1_000);
+
+        assertThat(fees.payoutOn(Money.ofCnyMinor(10_500), Money.ofCnyMinor(500)))
+                .as("冻结净额 9000 − 垫付 500")
+                .isEqualTo(Money.ofCnyMinor(8_500));
+        assertThat(fees.payoutOn(Money.ofCnyMinor(10_500), Money.ZERO_CNY))
+                .isEqualTo(Money.ofCnyMinor(9_000));
+        assertThat(fees.payoutOn(Money.ofCnyMinor(10_500), Money.ofCnyMinor(20_000)))
+                .as("扣到 0 为止，差额记平台售后成本")
+                .isEqualTo(Money.ofCnyMinor(0));
+        // 部分退款时先按未退比例切净额，再扣垫付：7000/10500 的净额是 6000
+        assertThat(fees.payoutOn(Money.ofCnyMinor(7_000), Money.ofCnyMinor(500)))
+                .isEqualTo(Money.ofCnyMinor(5_500));
+    }
+
 }

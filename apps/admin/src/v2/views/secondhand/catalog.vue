@@ -16,6 +16,10 @@
         <el-tab-pane :label="t('admin.v2.secondhandCatalog.tabConditions')" name="conditions" />
       </el-tabs>
 
+      <!-- 口径诚实：category 在契约里是自由文本标签，服务端发布不按此表校验；停用只影响客户端选择器。 -->
+      <el-alert type="info" :closable="false" class="v2-sh-catalog__scope" data-test="catalog-enabled-scope"
+        :title="t('admin.v2.secondhandCatalog.enabledScopeHint')" />
+
       <div v-if="phase === 'loading'" class="v2-sh-catalog__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="phase === 'error'" class="v2-sh-catalog__phase v2-sh-catalog__phase--error">
         <p>{{ errorText }}</p>
@@ -43,7 +47,7 @@
               />
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="160">
+          <el-table-column fixed="right" :label="t('admin.v2.common.colActions')" width="160">
             <template #default="{ row }">
               <el-button size="small" text type="primary" @click="openEdit(row)">{{ t('admin.v2.common.edit') }}</el-button>
               <el-button size="small" text type="danger" @click="remove(row)">{{ t('admin.v2.common.delete') }}</el-button>
@@ -53,8 +57,8 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="editing ? t('admin.v2.secondhandCatalog.editTitle') : t('admin.v2.secondhandCatalog.createTitle')" width="480px">
-      <el-form label-width="100px">
+    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :title="editing ? t('admin.v2.secondhandCatalog.editTitle') : t('admin.v2.secondhandCatalog.createTitle')" width="480px">
+      <el-form label-width="96px">
         <el-form-item :label="t('admin.v2.secondhandCatalog.colCode')" required>
           <el-input v-model="form.code" :disabled="!!editing" maxlength="32" />
         </el-form-item>
@@ -236,10 +240,10 @@ defineExpose({ phase, items, activeTab, reload, openCreate, openEdit, submit, to
   text-align: center;
 }
 .v2-sh-catalog__phase--error {
-  color: #c0392b;
+  color: var(--feige-danger-text);
 }
 .v2-sh-catalog__error {
-  color: #c0392b;
+  color: var(--feige-danger-text);
   font-size: 13px;
   margin-top: 8px;
 }

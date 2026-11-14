@@ -1,21 +1,20 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- 整页低代码宿主：errand-order-lowcode 已发布 → 渲染整页；未发布/失败 → 原生兜底 -->
+  <LowcodeShell page-key="errand-order-lowcode">
   <view class="v2-errand">
     <!-- ═══════════════════════════════════════════════════════════
          顶部壳（低代码可配区 / top shell slot）：顶栏 + 筛选 Tab
          —— 返回/标题 + 我发布的/我接的/接单广场 切换；后续低代码化可整体替换
          ═══════════════════════════════════════════════════════════ -->
+    <LowcodeShell page-key="errand-order-shell" />
     <!-- Threads 顶栏三段式：返回 | 居中标题 | 占位 -->
-    <view class="v2-errand__topbar">
-      <view class="v2-errand__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-errand__back-icon" /></view>
-      <text class="v2-errand__topbar-title">{{ view === 'detail' ? t('mini.errandOrder.titleDetail') : t('mini.errandOrder.titleList') }}</text>
-      <view class="v2-errand__topbar-spacer" />
-    </view>
+    <FeigeTopbar :title="view === 'detail' ? t('mini.errandOrder.titleDetail') : t('mini.errandOrder.titleList')" sticky fallback="/v2/pages/feed/index" />
     <!-- ═══════════════════════════════════════════════════════════
          顶部壳：顶栏到此结束（筛选 Tab 在下方 body 内随列表模式渲染）
          ═══════════════════════════════════════════════════════════ -->
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+    <feige-loading v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -74,15 +73,19 @@
 
       <template v-else-if="showCards">
         <view v-for="item in visibleOrders" :key="item.id" class="v2-errand__card">
-          <text class="v2-errand__state" :class="stateTagClass(item.state)">{{ STATE_LABELS[item.state] ?? item.state }}</text>
-          <text class="v2-errand__meta">{{ t('mini.errandOrder.labelService') }}{{ SERVICE_LABELS[item.serviceType ?? ''] ?? t('mini.tpl.errand') }} · {{ t('mini.errandOrder.labelReward') }}{{ formatMoney(item.rewardAmountMinor, item.currency) }}</text>
+          <text class="v2-errand__state" :class="stateTagClass(item.state)">{{ errandStateLabel(item.state) }}</text>
+          <text class="v2-errand__meta">{{ t('mini.errandOrder.labelService') }}{{ errandServiceLabel(item.serviceType ?? '') || t('mini.tpl.errand') }} · {{ t('mini.errandOrder.labelReward') }}{{ formatMoney(item.rewardAmountMinor, item.currency) }}</text>
           <!-- 骑手净额（对接单/履约中的骑手）：悬赏减平台佣金后的预计到手，契约 riderEarningAmountMinor -->
           <text v-if="roleFor() === 'RIDER' && item.riderEarningAmountMinor != null" class="v2-errand__meta">{{ t('mini.errandOrder.labelRiderNet') }}{{ formatMoney(item.riderEarningAmountMinor, item.currency) }}</text>
           <text v-if="item.pickupLocation" class="v2-errand__meta">{{ t('mini.errandOrder.labelPickup') }}{{ squareAddress(item.pickupLocation) }}</text>
           <text v-if="item.dropoffLocation" class="v2-errand__meta">{{ t('mini.errandOrder.labelDropoff') }}{{ squareAddress(item.dropoffLocation) }}</text>
           <!-- 物品/时限事实（V74）：物品类型必发，描述/价值声明未填缺席；要求送达时间 = 发单时冻结的 serviceWindowEnd -->
-          <text v-if="item.itemType" class="v2-errand__meta">{{ t('mini.errandOrder.labelItem') }}{{ ITEM_TYPE_LABELS[item.itemType] ?? item.itemType }}{{ item.itemDescription ? ` · ${item.itemDescription}` : '' }}<template v-if="item.itemValueMinor != null"> · {{ t('mini.errandOrder.labelValue') }} {{ formatMoney(item.itemValueMinor, item.currency) }}</template></text>
+          <text v-if="item.itemType" class="v2-errand__meta">{{ t('mini.errandOrder.labelItem') }}{{ errandItemLabel(item.itemType) }}{{ item.itemDescription ? ` · ${item.itemDescription}` : '' }}<template v-if="item.itemValueMinor != null"> · {{ t('mini.errandOrder.labelValue') }} {{ formatMoney(item.itemValueMinor, item.currency) }}</template></text>
+        <!-- 来源事实（V154）：只做展示，不代表跑腿送达会驱动来源单状态 -->
+        <text v-if="item.source" class="v2-errand__meta">{{ t('mini.errandOrder.labelSource') }}{{ errandSourceLabel(item.source.kind) }} · {{ shortId(item.source.sourceOrderId) }}</text>
           <text v-if="item.expectedWindowEnd" class="v2-errand__meta">{{ t('mini.errandOrder.expectedDeliveryPrefix') }}{{ t('mini.errandOrder.expectedDelivery', { time: formatDateTime(item.expectedWindowEnd) }) }}<template v-if="deliveryTimeRemaining(item)">（{{ deliveryTimeRemaining(item) }}）</template></text>
+          <!-- 节点时限外显（V185）：接单/取货/送达/售后期四个截止都由服务端按本单快照算好，逾期是真的会执行的闸 -->
+          <text v-if="nodeDeadlineText(item)" class="v2-errand__deadline">{{ nodeDeadlineText(item) }}</text>
 
           <!-- 自动完结倒计时：只按服务端 autoCompleteDeadlineAt - serverNow 推导，不用本机时钟 -->
           <text v-if="autoCompletionCountdown(item)" class="v2-errand__countdown">{{ autoCompletionCountdown(item) }}</text>
@@ -104,7 +107,7 @@
               <view v-for="group in evidenceGroupsOf(item)" :key="group.stage" class="v2-errand__evidence-group">
                 <text class="v2-errand__meta">{{ group.label }}</text>
                 <view v-for="entry in group.items" :key="entry.evidenceId" class="v2-errand__evidence-row">
-                  <image
+                  <FeigeImage
                     v-if="entry.url"
                     :src="entry.url"
                     mode="aspectFill"
@@ -293,10 +296,7 @@
         </view>
       </template>
 
-      <view v-if="showEmpty" class="v2-errand__empty">
-        <view class="feige-empty__icon"><view class="feige-i feige-i-box-gray v2-errand__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ emptyText }}</text>
-      </view>
+      <FeigeEmpty v-if="showEmpty" class="v2-errand__empty" icon="feige-i-box-gray" :title="emptyText" />
       <view v-if="more" class="v2-errand__more" @tap="loadMore">{{ loadingMore ? t('mini.common.loadingMore') : t('mini.common.loadMore') }}</view>
       <view v-else-if="moreError" class="v2-errand__more v2-errand__more--error" @tap="switchTab(activeTab)">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
 
@@ -305,17 +305,38 @@
         <text>{{ feedback }}</text>
       </view>
 
+      <!-- 评分与评价（详情）：counterpart 受互不可见策略；聚合分来自 /errand/ratings/{accountId}/summary -->
+      <view v-if="view === 'detail' && order" class="v2-errand__rating-card">
+        <text class="v2-errand__section">{{ t('mini.errandRating.detailTitle') }}</text>
+        <view v-if="counterpartRating && counterpartRating.ratingCount > 0" class="v2-errand__rating-summary">
+          <text class="v2-errand__rating-avg">{{ t('mini.errandRating.avg', { stars: avgStarsText(counterpartRating.avgScoreBp), count: counterpartRating.ratingCount }) }}</text>
+        </view>
+        <text v-else class="v2-errand__meta">{{ t('mini.errandRating.summaryEmpty') }}</text>
+
+        <view v-if="orderRating?.mine" class="v2-errand__rating-side">
+          <text class="v2-errand__meta">{{ t('mini.errandRating.mineTitle') }}</text>
+          <text class="v2-errand__meta">{{ ratingSideText(orderRating.mine) }}</text>
+        </view>
+        <view v-if="orderRating?.counterpart" class="v2-errand__rating-side">
+          <text class="v2-errand__meta">{{ t('mini.errandRating.counterpartTitle') }}</text>
+          <text class="v2-errand__meta">{{ ratingSideText(orderRating.counterpart) }}</text>
+        </view>
+        <text v-else-if="orderRating?.counterpartHidden" class="v2-errand__meta">{{ t('mini.errandRating.counterpartHidden') }}</text>
+      </view>
+
       <view v-if="view === 'detail'" class="v2-errand__more" @tap="load">{{ t('mini.tpl.refresh-order-status') }}</view>
       <!-- ═══════════════════════════════════════════════════════════
            业务芯 end
            ═══════════════════════════════════════════════════════════ -->
     </view>
   </view>
+  </LowcodeShell>
 </template>
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { requestSubscribe } from '../../shared/subscribe'
 
 /**
@@ -346,9 +367,18 @@ import { requestSubscribe } from '../../shared/subscribe'
  *  - 角色与动作可操作性全部来自服务端返回的订单状态（state），客户端不做本地裁决。
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import Taro, { useDidHide, useDidShow, usePullDownRefresh, useUnload, useShareAppMessage } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { V2ApiError } from '../../services/api/client'
+import {
+  ERRAND_ORDER_STATE_KEYS,
+  ERRAND_ORDER_SERVICE_KEYS,
+  ERRAND_ORDER_ITEM_KEYS,
+  ERRAND_ORDER_SOURCE_KEYS,
+  errandLabelOf,
+} from '../../shared/errand-order'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '@api-schema'
 import {
@@ -376,6 +406,8 @@ import {
   regenerateErrandReceiptCode,
   releaseErrandOrder,
   reportErrandLocation,
+  getErrandOrderRating,
+  getErrandRatingSummary,
   submitErrandRating,
   submitErrandReceiptCode,
   urgeErrandOrder,
@@ -386,15 +418,22 @@ import type {
   ErrandEvidenceItem,
   ErrandHandoff,
   ErrandOrder,
+  ErrandRatingOrderView,
+  ErrandRatingSummary,
   RiderEligibility,
 } from '../../services/api/trade'
 import { runPaymentFlow } from '../../payments/payment-flow'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeImage from '../../pages/shared/FeigeImage.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.errandOrder.titleList')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type OrderCancelInput = components['schemas']['OrderCancelRequest']
@@ -417,41 +456,11 @@ const TABS = [
 ] as const
 type TabKey = (typeof TABS)[number]['key']
 
-/** ErrandOrderState V4 词表（11 值），逐值对应服务端状态，客户端不做派生折叠。 */
-const STATE_LABELS: Record<string, string> = {
-  get UNPAID() { return t('mini.enums.data.awaiting-payment') },
-  get PAID() { return t('mini.enums.data.awaiting-acceptance') },
-  get ACCEPTED() { return t('mini.enums.data.accepted-2') },
-  get PICKED_UP() { return t('mini.enums.data.picked-up') },
-  get DELIVERED_AWAITING_CONFIRMATION() { return t('mini.enums.data.awaiting-receipt-confirmation') },
-  get COMPLETED_MANUAL() { return t('mini.enums.data.rider-completed') },
-  get COMPLETED_AUTO() { return t('mini.enums.data.auto-completed-by-system') },
-  get COMPLETED_ADMIN() { return t('mini.enums.data.completed-by-admin') },
-  CANCELLED: t('mini.common.cancelled'),
-  get DISPUTED() { return t('mini.enums.data.issue-in-progress') },
-  get POST_COMPLETION_DISPUTE() { return t('mini.enums.data.after-sales-in-progress') },
-}
-
-const SERVICE_LABELS: Record<string, string> = {
-  get PICKUP_PACKAGE() { return t('mini.enums.data.parcel-pickup') },
-  get DELIVER_PACKAGE() { return t('mini.enums.data.parcel-drop-off') },
-  get BUY_ERRAND() { return t('mini.enums.data.purchase-on-behalf') },
-  get QUEUE() { return t('mini.enums.data.queue-service') },
-  get OTHER() { return t('mini.enums.data.other-errand') },
-}
-
-/** 物品类型词表中文名（契约 ErrandItemType，与发单页网格一致）。 */
-const ITEM_TYPE_LABELS: Record<string, string> = {
-  get CATERING() { return t('mini.enums.data.food-delivery') },
-  get DOCUMENT() { return t('mini.enums.data.documents') },
-  get FRESH() { return t('mini.enums.data.fresh-food') },
-  get CAKE() { return t('mini.enums.data.cake') },
-  get FLOWER() { return t('mini.enums.data.flowers') },
-  get DIGITAL() { return t('mini.enums.data.digital') },
-  get CLOTHING() { return t('mini.enums.data.apparel') },
-  get EXPRESS() { return t('mini.enums.data.parcel-pickup-2') },
-  get OTHER() { return t('mini.enums.data.other') },
-}
+/** ErrandOrderState V4 词表（11 值），原生页与低代码卡片共用 `shared/errand-order.ts`。 */
+const errandStateLabel = (code: string): string => errandLabelOf(ERRAND_ORDER_STATE_KEYS, code, t)
+const errandServiceLabel = (code: string): string => errandLabelOf(ERRAND_ORDER_SERVICE_KEYS, code, t)
+const errandItemLabel = (code: string): string => errandLabelOf(ERRAND_ORDER_ITEM_KEYS, code, t)
+const errandSourceLabel = (code: string): string => errandLabelOf(ERRAND_ORDER_SOURCE_KEYS, code, t)
 
 const PUBLISHER_CANCELLABLE_STATES = ['UNPAID', 'PAID']
 const AWAITING_CONFIRMATION_STATES = ['DELIVERED_AWAITING_CONFIRMATION', 'DISPUTED']
@@ -499,6 +508,9 @@ const riderGateReasons = ref<string[]>([])
 
 // 详情模式（?id=）：GET /errand/orders/{id} 单订单聚合视图
 const order = ref<ErrandOrder | null>(null)
+/** 详情页评分区：对方评价（互不可见策略由服务端裁决）+ 对方历史评分聚合。 */
+const orderRating = ref<ErrandRatingOrderView | null>(null)
+const counterpartRating = ref<ErrandRatingSummary | null>(null)
 
 /**
  * 微信转发卡片（跑腿单详情视图）：卡片标题=服务类型 + 悬赏金额，落地路径=单号直达；
@@ -513,7 +525,7 @@ useShareAppMessage?.(() => {
   if (!target) {
     return { title: t('mini.tpl.errand'), path: '/v2/pages-trade/errand-order/index' }
   }
-  const service = SERVICE_LABELS[target.serviceType ?? ''] ?? t('mini.tpl.errand')
+  const service = errandServiceLabel(target.serviceType ?? '') || t('mini.tpl.errand')
   const reward = formatMoney(target.rewardAmountMinor, target.currency)
   return {
     title: `${service} · ${t('mini.errandOrder.labelReward')}${reward}`.slice(0, 40),
@@ -543,8 +555,15 @@ const handoffLoadingOrderId = ref('')
 const handoffByOrder = reactive<Record<string, ErrandHandoff | null>>({})
 const handoffTargets = reactive<Record<string, string>>({})
 
-function shortId(value: string): string {
-  return value.slice(0, 8)
+// 合约里 fromRider / toRider / sourceOrderId 都是必填，但模板里这几个 id 只用于"缩略展示"：
+// 少一个就 value.slice 抛 TypeError，整页被崩溃遮罩盖住（7.补.81 实测踩到）。
+// 缩略号缺失时回空串，最坏只显示「订单 · 骑手：」而不整页崩。
+//
+// 取「后 6 位」而不是前 8 位：本系统 id 是 ULID，前导是同一毫秒级时间戳，
+// 同一天生成的两个订单前 8 位完全相同（实测 order 与 rider 都显示 "01J8ZQ00"，
+// 用户无法分辨谁是谁）；末尾 6 位是随机段，才有区分度。
+function shortId(value?: string | null): string {
+  return (value ?? '').slice(-6)
 }
 
 /** 拉"给我的交接要约"：失败静默保留旧值，不影响订单主流程。 */
@@ -570,7 +589,7 @@ async function toggleHandoffPanel(target: ErrandOrder): Promise<void> {
     if (cause instanceof V2ApiError && cause.httpStatus === 404) {
       handoffByOrder[target.id] = null
     } else {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.errandOrder.handoffLoadFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.errandOrder.handoffLoadFailed')))
     }
   } finally {
     handoffLoadingOrderId.value = ''
@@ -581,16 +600,16 @@ async function offerHandoff(target: ErrandOrder): Promise<void> {
   if (handoffBusyId.value !== '') return
   const toRider = (handoffTargets[target.id] ?? '').trim()
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(toRider)) {
-    Taro.showToast({ title: t('mini.errandOrder.handoffTargetInvalid'), icon: 'none' })
+    feigeToast(t('mini.errandOrder.handoffTargetInvalid'))
     return
   }
   handoffBusyId.value = target.id
   try {
     handoffByOrder[target.id] = await offerErrandHandoff(target.id, toRider)
     handoffTargets[target.id] = ''
-    Taro.showToast({ title: t('mini.errandOrder.handoffOffered'), icon: 'none' })
+    feigeToast(t('mini.errandOrder.handoffOffered'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.errandOrder.handoffOfferFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.errandOrder.handoffOfferFailed')))
   } finally {
     handoffBusyId.value = ''
   }
@@ -601,9 +620,9 @@ async function withdrawHandoff(target: ErrandOrder): Promise<void> {
   handoffBusyId.value = target.id
   try {
     handoffByOrder[target.id] = await cancelErrandHandoff(target.id)
-    Taro.showToast({ title: t('mini.errandOrder.handoffWithdrawn'), icon: 'none' })
+    feigeToast(t('mini.errandOrder.handoffWithdrawn'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.errandOrder.handoffWithdrawFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.errandOrder.handoffWithdrawFailed')))
   } finally {
     handoffBusyId.value = ''
   }
@@ -616,10 +635,10 @@ async function confirmIncomingHandoff(handoff: ErrandHandoff): Promise<void> {
   try {
     await confirmErrandHandoff(handoff.orderId)
     incomingHandoffs.value = incomingHandoffs.value.filter((row) => row.id !== handoff.id)
-    Taro.showToast({ title: t('mini.errandOrder.handoffConfirmed'), icon: 'none' })
+    feigeToast(t('mini.errandOrder.handoffConfirmed'))
     await silentRefreshCurrent()
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.errandOrder.handoffConfirmFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.errandOrder.handoffConfirmFailed')))
   } finally {
     handoffBusyId.value = ''
   }
@@ -710,6 +729,10 @@ const routerParams = (): Record<string, string | undefined> =>
 
 const orderIdParam = computed(() => routerParams().id ?? '')
 const roleParam = computed(() => (routerParams().role === 'RIDER' ? 'RIDER' : 'PUBLISHER'))
+const tabParam = (): TabKey => {
+  const tab = routerParams().tab
+  return tab === 'RIDER' || tab === 'OPEN' ? tab : 'PUBLISHER'
+}
 
 const visibleOrders = computed<ErrandOrder[]>(() => {
   if (view.value === 'detail') return order.value ? [order.value] : []
@@ -835,6 +858,39 @@ function autoCompletionCountdown(target: ErrandOrder): string {
  * 骑手视角的"还剩多久送达"：只对可接单/履约中的订单展示（已完成/已取消没有"要求"可言）。
  * 与自动完结倒计时同一口径——serverNow 为基准 + 分钟心跳推进，不用设备本地时钟。
  */
+/**
+ * 节点时限文案（V185）：接单 / 取货 / 送达 / 售后期四个截止都由服务端按本单快照算好下发。
+ *
+ * <p>这四个时钟都"有牙齿"：接单截止到点无人接 = 自动过期全额退款；取货截止到点 = 判骑手违约
+ * （自动退款 + 违约回退）；送达截止到点 = 进送达超时救援队列；售后期截止到点 = 不再受理售后。
+ * 被约束的人（尤其骑手）必须在被罚之前看到时钟，否则规则只存在于扫描任务里。
+ *
+ * <p>服务端不给（未付款/未接单/未取货/该单没有售后期）就整行不显示——客户端绝不兜一个默认倒计时。
+ */
+function nodeDeadlineText(target: ErrandOrder): string {
+  const text = (iso?: string | null): string => {
+    if (!iso) return ''
+    return Number.isNaN(new Date(iso).getTime()) ? '' : formatDateTime(iso)
+  }
+  // 待付款（V186）：这单还没付钱，到点未付会被扫描自动关闭（EXPIRED_NO_PAYMENT）——发布者得先看到这个时钟
+  if (target.state === 'UNPAID' && text(target.paymentDeadlineAt)) {
+    return t('mini.errandOrder.paymentDeadline', { time: text(target.paymentDeadlineAt) })
+  }
+  if (target.state === 'PAID' && !target.rider && text(target.acceptanceDeadlineAt)) {
+    return t('mini.errandOrder.acceptanceDeadline', { time: text(target.acceptanceDeadlineAt) })
+  }
+  if (target.state === 'ACCEPTED' && text(target.pickupDeadlineAt)) {
+    return t('mini.errandOrder.pickupDeadline', { time: text(target.pickupDeadlineAt) })
+  }
+  if (target.state === 'PICKED_UP' && text(target.deliveryDeadlineAt)) {
+    return t('mini.errandOrder.deliveryDeadline', { time: text(target.deliveryDeadlineAt) })
+  }
+  if (AFTER_SALE_STATES.includes(target.state) && text(target.postSaleDeadlineAt)) {
+    return t('mini.errandOrder.afterSaleDeadline', { time: text(target.postSaleDeadlineAt) })
+  }
+  return ''
+}
+
 function deliveryTimeRemaining(target: ErrandOrder): string {
   const deliveryWindowActiveStates = ['PAID', 'ACCEPTED', 'PICKED_UP']
   if (!deliveryWindowActiveStates.includes(target.state)) return ''
@@ -1224,6 +1280,33 @@ function loadMore(): Promise<void> {
   })
 }
 
+async function loadRatingInfo(): Promise<void> {
+  orderRating.value = null
+  counterpartRating.value = null
+  const current = order.value
+  if (!current) return
+  try {
+    orderRating.value = await getErrandOrderRating(current.id)
+  } catch {
+    // 未完结 / 无评价时服务端可不返回视图；评分区保持空态，不影响主流程。
+  }
+  const counterpartId = role.value === 'PUBLISHER' ? current.rider?.authorId : current.publisher?.authorId
+  if (!counterpartId) return
+  try {
+    counterpartRating.value = await getErrandRatingSummary(counterpartId)
+  } catch {
+    counterpartRating.value = null
+  }
+}
+
+function avgStarsText(avgScoreBp: number): string {
+  return (avgScoreBp / 10000 * 5).toFixed(1)
+}
+
+function ratingSideText(side: { stars: number; tags: string[]; comment?: string }): string {
+  return [`★ ${side.stars}`, side.tags.join('、'), side.comment ?? ''].filter(Boolean).join(' · ')
+}
+
 async function loadExisting(): Promise<void> {
   if (!orderIdParam.value) {
     state.value = 'empty'
@@ -1236,6 +1319,7 @@ async function loadExisting(): Promise<void> {
   try {
     order.value = await getErrandOrder(orderIdParam.value)
     state.value = 'success'
+    void loadRatingInfo()
     syncFulfillmentPanels([order.value])
     // P2-12：从列表重进详情页也要按最新状态恢复骑手自己进行中订单的定位上报
     syncHeartbeatsWithVisibleOrders()
@@ -1255,11 +1339,6 @@ async function loadExisting(): Promise<void> {
 /** 发布入口：POST /errand/orders 已在契约开放，创建成功为 UNPAID 待支付（发布页如实呈现）。 */
 function goPublish(): void {
   void Taro.navigateTo({ url: ERRAND_PUBLISH_URL })
-}
-
-/** 页内返回箭头：栈可退则退回，兜底回跑腿 tab 所在的我的页，不困用户。 */
-function goBack(): void {
-  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/profile/index' }))
 }
 
 /** 状态标签配色：待支付橙 / 进行中蓝 / 完成绿 / 取消灰 / 争议红。 */
@@ -1299,6 +1378,7 @@ async function load(): Promise<void> {
     return
   }
   view.value = 'list'
+  activeTab.value = tabParam()
   if (activeTab.value === 'RIDER' || activeTab.value === 'OPEN') {
     await switchTab(activeTab.value)
     return
@@ -1944,7 +2024,7 @@ defineExpose({
   orderIdParam,
   minuteTick,
   heartbeatFailures,
-  STATE_LABELS,
+  errandStateLabel,
   publisherCanCancel,
   publisherCanDispute,
   disputeBlocked,
@@ -2016,17 +2096,8 @@ onMounted(() => {
   padding: 0 28rpx calc(180rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  /* ── Threads 顶栏三段式：返回 | 居中标题 | 占位 ── */
-  &__topbar {
-    position: sticky; top: 0; z-index: 20;
-    display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
-    padding: calc(env(safe-area-inset-top, 0px) + 16rpx) 0 12rpx;
-    background: var(--feige-bg);
-  }
-  &__back { display: flex; padding: 8rpx; }
-  &__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-  &__topbar-title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__topbar-spacer { flex-shrink: 0; width: 56rpx; height: 1rpx; }
+  /* 页头统一走 FeigeTopbar（sticky + 安全区、返回键 88rpx 热区），
+     原先的自绘三段式顶栏已移除，避免与全局返回栏叠出双标题/双箭头。 */
 
   /* FAB：CTA 蓝大胶囊 */
   &__fab {
@@ -2042,11 +2113,11 @@ onMounted(() => {
     height: 88rpx;
     padding: 0 48rpx;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-on-cta);
     border-radius: var(--feige-radius-full);
-    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 700;
-    text { color: #ffffff; }
+    text { color: var(--feige-on-cta); }
     transition: transform 120ms ease;
     &:active { transform: translateX(-50%) scale(0.97); }
   }
@@ -2069,7 +2140,7 @@ onMounted(() => {
   /* 订单卡：Threads 拍平——无描边无阴影，卡片间发丝线分隔 */
   &__card {
     background: var(--feige-surface);
-    border-top: 1rpx solid var(--feige-hairline);
+    border-top: var(--feige-divider-width) solid var(--feige-divider-color);
     padding: 28rpx 0;
     display: flex; flex-direction: column; gap: 14rpx;
   }
@@ -2086,19 +2157,33 @@ onMounted(() => {
     font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &--warn { color: var(--feige-warning); background: var(--feige-warning-bg); }
     &--active { color: var(--feige-info); background: var(--feige-info-bg); }
-    &--done { color: var(--feige-success); background: var(--feige-success-bg); }
+    &--done { color: var(--feige-success-text); background: var(--feige-success-bg); }
     &--idle { color: var(--feige-text-secondary); background: var(--feige-surface-muted); }
-    &--danger { color: var(--feige-danger); background: var(--feige-danger-bg); }
+    &--danger { color: var(--feige-danger-text); background: var(--feige-danger-bg); }
   }
   &__countdown { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-gold); font-variant-numeric: tabular-nums; }
   /* 当前收货码：四位大字只读展示，发布者不必先换码 */
-  &__code { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-info); letter-spacing: 6rpx; font-variant-numeric: tabular-nums; }
-  &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
+  &__code { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-info); letter-spacing: 6rpx; font-variant-numeric: tabular-nums; }
+  &__meta { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
+  &__rating-card {
+    margin-top: 20rpx; padding: 26rpx 24rpx;
+    border: var(--feige-card-border-width) solid var(--feige-card-border-color);
+    border-radius: var(--feige-card-radius);
+    background: var(--feige-card-bg);
+    display: flex; flex-direction: column; gap: 10rpx;
+  }
+  &__rating-summary { display: flex; align-items: center; gap: 12rpx; }
+  &__rating-avg { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__rating-side {
+    padding-top: 12rpx;
+    border-top: var(--feige-divider-width) solid var(--feige-divider-color);
+    display: flex; flex-direction: column; gap: 6rpx;
+  }
   &__contact { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
   &__location { margin-top: 4rpx; }
   &__input {
     height: 84rpx; padding: 0 28rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border: 0; border-radius: var(--feige-radius-md);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
@@ -2117,19 +2202,19 @@ onMounted(() => {
     align-self: flex-end;
     height: 72rpx; line-height: 72rpx; padding: 0 36rpx;
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-    border: 0; border-radius: var(--feige-radius-full); font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
     transition: transform 120ms ease;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
     &[disabled] { opacity: 0.45; }
-    &--inline { height: 56rpx; line-height: 56rpx; padding: 0 26rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); }
+    &--inline { height: 56rpx; line-height: 56rpx; padding: 0 26rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   }
   /* 主行动：CTA 蓝胶囊，右对齐 */
   &__primary {
     align-self: flex-end;
     min-width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0 44rpx;
-    background: var(--feige-cta); color: #ffffff;
-    border: 0; border-radius: var(--feige-radius-full); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    background: var(--feige-cta); color: var(--feige-on-cta);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     transition: transform 120ms ease;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
@@ -2138,8 +2223,8 @@ onMounted(() => {
   &__ghost {
     align-self: flex-end;
     min-width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0 44rpx;
-    background: var(--feige-danger-bg); color: var(--feige-danger);
-    border: 0; border-radius: var(--feige-radius-full); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    background: var(--feige-danger-bg); color: var(--feige-danger-text);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     transition: transform 120ms ease;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
@@ -2152,23 +2237,23 @@ onMounted(() => {
   }
   &__empty-glyph { width: 64rpx; height: 64rpx; }
   &__more { padding: 26rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
-    &--error { color: var(--feige-danger); }
+    &--error { color: var(--feige-danger-text); }
   }
-  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
-  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  &__error { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
+  &__ok { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
 
   /* 双向评价（P0-1）：星级与词表标签的轻量点选样式 */
   &__rating-row { display: flex; flex-wrap: wrap; gap: 10rpx; margin: 6rpx 0; }
   &__rating-star {
-    font-size: 40rpx; line-height: 1.2; color: var(--feige-border, #ccc); cursor: pointer; /* a11y:fixed: 评分星星图标固定 */
+    font-size: 40rpx; line-height: 1.2; color: var(--feige-border, #efefef); cursor: pointer; /* a11y:fixed: 评分星星图标固定 */
     &--on { color: var(--feige-gold); }
   }
   &__rating-tag {
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
-    padding: 4rpx 16rpx; border-radius: 999rpx;
-    border: 1rpx solid var(--feige-border, #ccc); color: var(--feige-text-secondary, #666);
-    &--on { border-color: var(--feige-primary, #1d6ce0); color: var(--feige-primary, #1d6ce0); }
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
+    border: 1rpx solid var(--feige-border, #efefef); color: var(--feige-text-secondary, #666666);
+    &--on { border-color: var(--feige-primary, #000000); color: var(--feige-primary, #000000); }
   }
   /* 好评/差评评价骑手弹窗：底部抽屉 */
   &__sheet-mask {
@@ -2177,21 +2262,21 @@ onMounted(() => {
   }
   &__sheet {
     width: 100%; background: var(--feige-surface, #fff);
-    border-radius: 24rpx 24rpx 0 0; padding: 32rpx 28rpx calc(40rpx + env(safe-area-inset-bottom));
+    border-radius: var(--feige-radius-lg) var(--feige-radius-lg) 0 0; padding: 32rpx 28rpx calc(40rpx + env(safe-area-inset-bottom));
     display: flex; flex-direction: column; gap: 18rpx;
   }
-  &__sheet-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); text-align: center; }
+  &__sheet-title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); text-align: center; }
   &__review-row { display: flex; gap: 18rpx; }
   &__review-btn {
-    flex: 1; height: 88rpx; line-height: 88rpx; border-radius: 16rpx;
-    border: 2rpx solid var(--feige-border, #e5e5e5); background: transparent;
+    flex: 1; height: 88rpx; line-height: 88rpx; border-radius: var(--feige-radius-sm);
+    border: 2rpx solid var(--feige-border, #efefef); background: transparent;
     color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
-    &--on { border-color: var(--feige-success); background: var(--feige-success-bg); color: var(--feige-success); }
+    &--on { border-color: var(--feige-success-text); background: var(--feige-success-bg); color: var(--feige-success-text); }
     &--bad {
-      border-color: var(--feige-danger);
-      color: var(--feige-danger);
-      &--on { border-color: var(--feige-danger); background: var(--feige-danger-bg); color: var(--feige-danger); }
+      border-color: var(--feige-danger-text);
+      color: var(--feige-danger-text);
+      &--on { border-color: var(--feige-danger-text); background: var(--feige-danger-bg); color: var(--feige-danger-text); }
     }
   }
 }

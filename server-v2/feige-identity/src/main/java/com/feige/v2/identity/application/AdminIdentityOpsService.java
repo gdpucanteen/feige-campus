@@ -2,6 +2,7 @@ package com.feige.v2.identity.application;
 
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -20,6 +21,7 @@ import com.feige.v2.identity.domain.Credential;
 import com.feige.v2.identity.domain.DomainGuard;
 import com.feige.v2.identity.domain.HighRiskAction;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 
 /**
@@ -131,9 +133,11 @@ final class AdminIdentityOpsService {
         support.adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCOUNT_BAN, cmd.otpCode());
         Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "封禁/解封",
                 "identity.account.ban", now);
-        DomainGuard.requireState(target.status() != AccountStatus.DISABLED, ErrorCode.CONFLICT,
+        DomainGuard.requireState(!target.bannedNow(now), ErrorCode.CONFLICT,
                 "账号已处于封禁状态");
-        Account banned = target.disable(admin.actorId(), cmd.reason(), now);
+        Instant until = cmd.durationMinutes() != null && cmd.durationMinutes() > 0
+                ? now.plusSeconds(cmd.durationMinutes() * 60L) : null;
+        Account banned = target.disableUntil(admin.actorId(), cmd.reason(), until, now);
         // 状态行与会话撤销、动作审计同一工作单元：撤销失败时"已封禁但旧 refresh 仍可轮换"的
         // 半完成状态不会落库（BUG-02）。撤销条数刻意不接：账号本来就可能没有活跃会话，0 不是失败信号。
         return support.inTransaction(() -> {
@@ -141,7 +145,7 @@ final class AdminIdentityOpsService {
             support.tokenIssuer.revokeAllForAccount(saved.accountId(), admin.actorId(),
                     com.feige.v2.identity.domain.RevocationReason.ACCOUNT_BANNED);
             support.audit.allow(admin, "identity.account.ban", "account", saved.accountId().value(),
-                    cmd.reason(), now, ctx.traceId());
+                    cmd.reason() + (until == null ? "；永久封禁" : "；至 " + until), now, ctx.traceId());
             return saved;
         });
     }
@@ -156,6 +160,33 @@ final class AdminIdentityOpsService {
         support.audit.allow(admin, "identity.account.unban", "account", unbanned.accountId().value(), cmd.reason(), now,
                 ctx.traceId());
         return unbanned;
+    }
+
+    /**
+     * 限时封禁到期自动解封：只处理 {@code DISABLED + banned_until <= now}，每批上限 100。
+     *
+     * <p>读路径已用 {@link Account#effectiveStatus(Instant)} 立即放行，本任务只负责把状态落干净：
+     * 管理端列表、审计与"当前是否封禁"都读同一列，不依赖任务准时。CAS 冲突说明别的写已经动过这行，
+     * 留给下一轮，不在这里重试覆盖。
+     */
+    public int liftExpiredBans(Instant now) {
+        int lifted = 0;
+        List<Account> due = support.accounts.findExpiredBans(now, 100);
+        for (Account target : due) {
+            try {
+                Account unbanned = support.accounts.update(target.expireBan(now), target.version());
+                support.audit.recordSystem("封禁到期任务", unbanned.tenantId(),
+                        "identity.account.ban.expire", "account", unbanned.accountId().value(),
+                        "封禁到期自动解封", now, null,
+                        com.feige.v2.identity.port.AuditTrailPort.Outcome.ALLOWED);
+                lifted++;
+            } catch (V2Exception ex) {
+                if (ex.errorCode() != ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
+                    throw ex;
+                }
+            }
+        }
+        return lifted;
     }
 
     /**
@@ -213,7 +244,7 @@ final class AdminIdentityOpsService {
                 .map(membership -> membership.role().name())
                 .orElse(null);
         return new AccountDetail(target.accountId(), target.tenantId(), target.displayName(),
-                target.status() == AccountStatus.DISABLED, target.statusReason(),
+                target.bannedNow(now), target.statusReason(), target.bannedUntil(),
                 target.mutedUntil(), target.muteReason(), target.createdAt(), target.lastLoginAt(),
                 target.mutedNow(now), role);
     }
@@ -247,25 +278,33 @@ final class AdminIdentityOpsService {
         return target;
     }
 
-    /** 一次性临时密码生成器：SecureRandom、16 字符、必含大小写与数字（62 字母表 ≈ 95 bit 熵）。 */
+    /** 一次性临时密码生成器：SecureRandom、16 字符、必含大小写、数字与特殊字符（≈95 bit 熵）。 */
     private static final class TemporaryPasswords {
 
         private static final String UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
         private static final String LOWER = "abcdefghijklmnopqrstuvwxyz";
         private static final String DIGITS = "0123456789";
-        private static final String ALL = UPPER + LOWER + DIGITS;
+        /** 特殊字符集：任何一档 {@code password_require_special_char} 打开时都必须满足。 */
+        private static final String SPECIAL = "!@#$%^&*-_";
+        private static final String ALL = UPPER + LOWER + DIGITS + SPECIAL;
         private static final int LENGTH = 16;
 
         private TemporaryPasswords() {
         }
 
-        /** 先保证每类至少一位，其余从全字母表取，最后 Fisher–Yates 洗掉"前三位的类别固定"这一模式。 */
+        /**
+         * 先保证四类各至少一位，其余从全字母表取，最后 Fisher–Yates 洗掉"前四位的类别固定"这一模式。
+         *
+         * <p>为什么要凑满四类：临时密码同样要过 {@code requireAcceptablePassword}，
+         * 而组成开关是管理员可开的；少给一类就会让"管理员重置凭据"在开启该开关后永远失败。
+         */
         static String generate(SecureRandom random) {
             char[] chosen = new char[LENGTH];
             chosen[0] = UPPER.charAt(random.nextInt(UPPER.length()));
             chosen[1] = LOWER.charAt(random.nextInt(LOWER.length()));
             chosen[2] = DIGITS.charAt(random.nextInt(DIGITS.length()));
-            for (int i = 3; i < LENGTH; i++) {
+            chosen[3] = SPECIAL.charAt(random.nextInt(SPECIAL.length()));
+            for (int i = 4; i < LENGTH; i++) {
                 chosen[i] = ALL.charAt(random.nextInt(ALL.length()));
             }
             for (int i = LENGTH - 1; i > 0; i--) {

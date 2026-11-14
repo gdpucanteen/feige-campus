@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
+import com.feige.v2.commerce.application.SecondhandErrandPricingService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService.CancelOrder;
@@ -16,17 +17,20 @@ import com.feige.v2.commerce.application.TradeApplicationService.ReleaseEscrow;
 import com.feige.v2.commerce.application.TradeApplicationService.RequestRefund;
 import com.feige.v2.commerce.application.TradeApplicationService.ReturnGoods;
 import com.feige.v2.commerce.application.TradeApplicationService.ShipOrder;
+import com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.domain.trade.TradeEscrowState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
+import com.feige.v2.commerce.application.SecondhandListingErrandBearerService;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository.PartyRole;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -122,6 +126,13 @@ public class V2SecondhandOrderController {
     /** 议价用例（V131）：下单携带 offerId 时校验并消费报价；旧测试构造器为 null。 */
     private final com.feige.v2.commerce.application.SecondhandOfferApplicationService offers;
     private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
+    /**
+     * 跑腿域只读投影（V155）：二手订单详情里的「已发起跑腿送货」。旧测试构造器为 null，
+     * 此时视图如实省略整格——不为测试编一个假跑腿单。
+     */
+    private final com.feige.v2.commerce.application.ErrandApplicationService errands;
+    private final SecondhandErrandPricingService errandPricing;
+    private final com.feige.v2.commerce.application.SecondhandListingErrandBearerService errandBearers;
 
     @org.springframework.beans.factory.annotation.Autowired
     public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings,
@@ -131,7 +142,10 @@ public class V2SecondhandOrderController {
                                        com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport,
                                        com.feige.v2.commerce.config.CommercePolicy commercePolicy,
                                        com.feige.v2.commerce.application.SecondhandOfferApplicationService offers,
-                                       com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+                                       com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
+                                       com.feige.v2.commerce.application.ErrandApplicationService errands,
+                                       SecondhandErrandPricingService errandPricing,
+                                       com.feige.v2.commerce.application.SecondhandListingErrandBearerService errandBearers) {
         this.trades = Objects.requireNonNull(trades, "trades");
         this.listings = Objects.requireNonNull(listings, "listings");
         this.authors = Objects.requireNonNull(authors, "authors");
@@ -142,9 +156,26 @@ public class V2SecondhandOrderController {
         this.commercePolicy = Objects.requireNonNull(commercePolicy, "commercePolicy");
         this.offers = offers; // 旧测试构造器可为 null；携带 offerId 的请求在 create 里显式拒绝
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.errands = errands;
+        this.errandPricing = errandPricing;
+        this.errandBearers = errandBearers;
     }
 
-    /** 旧测试构造器：不带议价；生产装配走 @Autowired 版本。 */
+    /** 旧生产装配签名（无跑腿计价）：测试与历史装配零改动；此时合票跑腿费恒为 0。 */
+    public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings,
+                                       com.feige.v2.content.port.AuthorQueryPort authors,
+                                       PaymentApplicationService payments, WalletApplicationService wallets,
+                                       LedgerApplicationService ledger,
+                                       com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport,
+                                       com.feige.v2.commerce.config.CommercePolicy commercePolicy,
+                                       com.feige.v2.commerce.application.SecondhandOfferApplicationService offers,
+                                       com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
+                                       com.feige.v2.commerce.application.ErrandApplicationService errands) {
+        this(trades, listings, authors, payments, wallets, ledger, channelSupport, commercePolicy, offers,
+                unitOfWork, errands, null, null);
+    }
+
+    /** 旧测试构造器：不带议价，也不带跑腿投影；生产装配走 @Autowired 版本。 */
     public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings,
                                        com.feige.v2.content.port.AuthorQueryPort authors,
                                        PaymentApplicationService payments, WalletApplicationService wallets,
@@ -152,7 +183,7 @@ public class V2SecondhandOrderController {
                                        com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport,
                                        com.feige.v2.commerce.config.CommercePolicy commercePolicy) {
         this(trades, listings, authors, payments, wallets, ledger, channelSupport, commercePolicy, null,
-                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough(), null);
     }
 
     // ------------------------------------------------------------------ 下单
@@ -198,9 +229,10 @@ public class V2SecondhandOrderController {
         }
         Money price = offer == null ? listing.price() : offer.amount();
         requireClientPriceMatches(body, price, offer != null);
+        Money errandFee = errandFeeFor(actor.tenantId(), listing);
         PlaceSecondhandOrder command = new PlaceSecondhandOrder(actor.tenantId(), listing.listingId(),
                 listing.sellerId(), actor.actorId(), listing.title(), price, SINGLE_UNIT,
-                TraceIdFilter.of(request), body.pickupAddress(), body.remark());
+                TraceIdFilter.of(request), body.pickupAddress(), body.remark(), errandFee);
         final com.feige.v2.commerce.domain.trade.SecondhandOffer acceptedOffer = offer;
         SecondhandOrder placed = acceptedOffer == null ? trades.placeOrder(command, actor, key)
                 : unitOfWork.inTransaction(() -> {
@@ -232,7 +264,19 @@ public class V2SecondhandOrderController {
         // 封面批量收口：一页订单一次查询，禁止逐单 N+1
         java.util.Map<PublicId, PublicId> covers = listings.coverMediaIdsIn(actor.tenantId(),
                 page.items().stream().map(SecondhandOrder::listingId).toList());
-        return new SecondhandOrderPage(page.items().stream().map(order -> viewOf(order, covers)).toList(),
+        // 买卖双方身份一把 IN 查询批量取（此前每单两次 findAuthor，一页 20 单放大成 40 次身份查询）
+        java.util.List<PublicId> partyIds = page.items().stream()
+                .flatMap(order -> java.util.stream.Stream.of(order.buyerId(), order.sellerId()))
+                .distinct().toList();
+        java.util.Map<PublicId, com.feige.v2.contracts.identity.AuthorSnapshot> parties = new java.util.HashMap<>();
+        for (com.feige.v2.contracts.identity.AuthorSnapshot snapshot : authors.findAuthors(partyIds)) {
+            parties.put(snapshot.authorId(), snapshot);
+        }
+        // V179 到账期投影：一页一次 IN 查询（禁止逐单点查），卖方能看见"货款到账期至某时、期满可提现"
+        java.util.Map<PublicId, Instant> holdUntil = trades.payoutHoldUntilOf(actor.tenantId(),
+                page.items().stream().map(SecondhandOrder::orderId).toList());
+        return new SecondhandOrderPage(page.items().stream()
+                .map(order -> viewOf(order, covers, parties, null, holdUntil)).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -244,7 +288,10 @@ public class V2SecondhandOrderController {
      */
     @GetMapping("/{id}")
     public SecondhandOrderView getSecondhandOrder(@PathVariable String id, HttpServletRequest request) {
-        return viewOf(trades.findForActor(V2Requests.tenant(request), requireId(id)));
+        SecondhandOrder order = trades.findForActor(V2Requests.tenant(request), requireId(id));
+        java.util.Map<PublicId, PublicId> covers =
+                listings.coverMediaIdsIn(order.tenantId(), java.util.List.of(order.listingId()));
+        return viewOf(order, covers, null, errandLinkOf(order), holdUntilOf(order));
     }
 
     // ------------------------------------------------------------------ 履约与售后动作
@@ -267,6 +314,7 @@ public class V2SecondhandOrderController {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request);
         requireTrackedDelivery(body);
+        requireErrandOnTheWay(actor.tenantId(), requireId(id), body);
         SecondhandOrder shipped = trades.ship(new ShipOrder(actor.tenantId(), requireId(id),
                 body.deliveryMode().name(), body.trackingNo() == null ? null : body.trackingNo().trim(),
                 body.note(), null, TraceIdFilter.of(request)), actor);
@@ -593,9 +641,15 @@ public class V2SecondhandOrderController {
     public record SecondhandShipRequest(@NotNull DeliveryMode deliveryMode, @Size(max = 64) String trackingNo,
                                         @Size(max = 200) String note) {
 
-        /** 契约 {@code SecondhandShipRequest.deliveryMode}。 */
+        /**
+         * 契约 {@code SecondhandShipRequest.deliveryMode}。
+         *
+         * <p>{@code ERRAND}（2026-11-09）：卖家叫了跑腿、骑手把这货送到买家手上。它是**无运单交付**，
+         * 但比自取更严格：必须已经有一笔挂在<b>本单</b>名下的跑腿单，且那笔跑腿单已收到钱——
+         * 否则买家会看到"已发货·跑腿送达"而根本没人在跑（见 {@code requireErrandOnTheWay}）。
+         */
         public enum DeliveryMode {
-            CAMPUS_PICKUP, EXPRESS, IN_PERSON
+            CAMPUS_PICKUP, EXPRESS, IN_PERSON, ERRAND
         }
     }
 
@@ -657,7 +711,43 @@ public class V2SecondhandOrderController {
                                       Instant confirmedAt, Instant completedAt, String pickupAddress,
                                       Instant autoConfirmDeadlineAt, FeeBreakdownView feeBreakdown,
                                       Instant refundDecisionDeadlineAt, Instant refundRejectedAt,
-                                      String refundRejectReason) {
+                                      String refundRejectReason, ErrandLinkView errand,
+                                      /**
+                                       * 货款到账期截止时刻（V179）：{@code null} = 这单没有到账期
+                                       * （还没放款 / 已解冻 / 未接线）。有值时表示"这笔钱已进卖家账户、
+                                       * 到这一刻前不可提现，期内可原路退款"，期满后平台只调解。
+                                       */
+                                      Instant payoutHoldUntil,
+                                      /**
+                                       * 仲裁举证截止时刻（V183）：举证时长按后台配置（1~168 小时，默认 48），
+                                       * 立案那一刻算死、随案件落库，事后改配置不回改已开案件。
+                                       * 只在最近一件案子仍处于举证中（{@code arbitrationState=OPEN}）时出现；
+                                       * 从未立案/已结案一律 {@code null}——不给当事人一个已经过去的倒计时。
+                                       */
+                                      Instant evidenceDeadline,
+                                      /**
+                                       * 买方付款截止时刻（V184）：窗口按后台配置（{@code commerce.trade.paymentWindowMinutes}，
+                                       * 默认 30 分钟）。只在待付款时给值；配置成"不自动关单"时为 {@code null}，
+                                       * 客户端据此不显示一个到点也不会发生任何事的倒计时。
+                                       */
+                                      Instant paymentDeadlineAt,
+                                      /**
+                                       * 卖家发货截止时刻：窗口按后台配置（{@code commerce.trade.shipDeadlineHours}，默认 72 小时）。
+                                       * 只在"已付款未发货"给值；配置成 0（不自动关单）时为 {@code null}。
+                                       */
+                                      Instant shipmentDeadlineAt,
+                                      /**
+                                       * 兜底放款截止时刻（V183 的"兜底放款等待"对外可读版）：确认收货后钱仍压在担保里时，
+                                       * 卖家最迟何时会被系统自动放款 = {@code receivedAt + 后台配置天数（默认 7 天）}。
+                                       * 钱已放款 / 退款在途 / 结算已提交时为 {@code null}。
+                                       */
+                                      Instant autoReleaseDeadlineAt,
+                                      /**
+                                       * 二手评价截止时刻（2026-11-14）：订单完结后，后台配置的窗口
+                                       *（{@code commerce.trade.ratingWindowDays}，默认 15 天，0=不设限）走完就不可再评。
+                                       * 未完结点或窗口设成 0 时为 {@code null}；有值时客户端提示当事人"在此刻前可评价"。
+                                       */
+                                      Instant ratingDeadlineAt) {
 
         /** 契约 {@code SecondhandOrderState}。 */
         public enum State {
@@ -673,7 +763,16 @@ public class V2SecondhandOrderController {
     /** 契约 {@code SecondhandFeeBreakdown}：费用快照的真实分项（分）。 */
     public record FeeBreakdownView(long itemAmountMinor, long buyerServiceFeeMinor, long sellerCommissionMinor,
                                    long buyerTotalMinor, long sellerNetMinor, long platformRevenueMinor,
-                                   String currency) {
+                                   long errandFeeMinor, String currency) {
+    }
+
+    /**
+     * 契约 {@code SecondhandOrderErrandLink}：这笔二手交易叫过的跑腿单（V155 只读投影）。
+     *
+     * <p>只有三个事实：单号、{@code ErrandOrderState} 原词、发起时刻。**不**带骑手、手机号、
+     * 收货码、赏金——那是跑腿单自己的可见性口径，不因为"是这笔交易的当事人"就顺带下发。
+     */
+    public record ErrandLinkView(String orderNo, String state, Instant createdAt) {
     }
 
     /**
@@ -686,9 +785,15 @@ public class V2SecondhandOrderController {
 
         /** 契约 {@code AuthorSnapshotPublic} 要求 handle/verification 必填：由身份侧作者快照供给真实事实。 */
         public static PartyView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId accountId) {
-            return authors.findAuthor(accountId)
-                    .map(snapshot -> new PartyView(accountId, snapshot.handle(), snapshot.verification().name()))
-                    .orElseGet(() -> new PartyView(accountId, null, null));
+            return ofSnapshot(accountId, authors.findAuthor(accountId).orElse(null));
+        }
+
+        /** 批量路径直构（订单列表 N+1 收口）：快照由调用方 {@code findAuthors} 一把取齐。 */
+        public static PartyView ofSnapshot(PublicId accountId,
+                                           com.feige.v2.contracts.identity.AuthorSnapshot snapshot) {
+            return snapshot == null
+                    ? new PartyView(accountId, null, null)
+                    : new PartyView(accountId, snapshot.handle(), snapshot.verification().name());
         }
     }
 
@@ -699,25 +804,85 @@ public class V2SecondhandOrderController {
         return viewOf(order, listings.coverMediaIdsIn(order.tenantId(), java.util.List.of(order.listingId())));
     }
 
+    /** 单订单的到账期查法：走同一批量口子，只是这批发一条——不另写一份 SQL 口径。 */
+    private java.util.Map<PublicId, Instant> holdUntilOf(SecondhandOrder order) {
+        return trades.payoutHoldUntilOf(order.tenantId(), java.util.List.of(order.orderId()));
+    }
+
     /**
      * 领域订单 → 契约 {@code SecondhandOrder}。订单卡/详情直接展示商品标题快照
      * （{@code itemTitle}，下单时冻结）与封面（批量取，软删/无图缺席即"无图占位"）——
      * 买家点开历史订单时不因商品下架而失去"这单买过什么"的事实。
      */
     SecondhandOrderView viewOf(SecondhandOrder order, java.util.Map<PublicId, PublicId> covers) {
+        return viewOf(order, covers, null, null, holdUntilOf(order));
+    }
+
+    /**
+     * 来源反查（V155）：这笔交易"最新一张"跑腿单，拿不到就是没有（不猜、不造）。
+     *
+     * <p>关闭入口后前端仍在旧版本时这里照样能读（三列为 NULL 的历史单直接缺席），因此不需要
+     * 功能开关；跨域失败不应该把整张订单详情打成错误态——反查是附加事实，读写分离在这里
+     * 是刻意的：查询异常向上抛反而会让"订单详情"不可用。
+     */
+    private ErrandLinkView errandLinkOf(SecondhandOrder order) {
+        if (errands == null) {
+            return null; // 旧测试构造器没有跑腿域，视图如实省略整格
+        }
+        return errands.sourceLink(order.tenantId(),
+                        com.feige.v2.commerce.domain.errand.ErrandOrder.ErrandSource.SECONDHAND_ORDER,
+                        order.orderId())
+                .map(link -> new ErrandLinkView(link.orderNo(), link.state(), link.createdAt()))
+                .orElse(null);
+    }
+
+    private SecondhandOrderView viewOf(SecondhandOrder order, java.util.Map<PublicId, PublicId> covers,
+                                       java.util.Map<PublicId, com.feige.v2.contracts.identity.AuthorSnapshot> parties,
+                                       ErrandLinkView errand,
+                                       java.util.Map<PublicId, Instant> holdUntil) {
         Money price = order.price();
         // 自动确认收货截止时刻：仅发货后（shippedAt 非空）才有意义；未发货/已终态缺席（领域方法本身已守卫）。
-        Instant autoConfirmDeadline = order.autoConfirmDeadline(commercePolicy.timeouts());
+        Instant autoConfirmDeadline = trades.autoConfirmDeadline(order).orElse(null);
+        // 付款截止（V184）与发货截止：与超时扫描同一口径（读后台热值），配置成"不自动"时缺席。
+        Instant paymentDeadline = trades.paymentDeadline(order).orElse(null);
+        Instant shipmentDeadline = trades.shipmentDeadline(order).orElse(null);
+        Instant autoReleaseDeadline = trades.autoReleaseDeadline(order).orElse(null);
+        // 评价截止（2026-11-14）：完结才有；窗口设成 0（不设限）或缺席时不外显
+        Instant ratingDeadline = trades.ratingDeadline(order).orElse(null);
+        PartyView buyer = parties == null
+                ? PartyView.of(authors, order.buyerId())
+                : PartyView.ofSnapshot(order.buyerId(), parties.get(order.buyerId()));
+        PartyView seller = parties == null
+                ? PartyView.of(authors, order.sellerId())
+                : PartyView.ofSnapshot(order.sellerId(), parties.get(order.sellerId()));
         return new SecondhandOrderView(order.orderId(), order.listingId(), order.orderNo(), order.itemTitle(),
-                covers.get(order.listingId()), PartyView.of(authors, order.buyerId()),
-                PartyView.of(authors, order.sellerId()), stateOf(order), price.minor(),
+                covers.get(order.listingId()), buyer, seller, stateOf(order), price.minor(),
                 order.refundedAmount().isPositive() ? order.refundedAmount().minor() : null, price.currency(),
                 order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
                 order.latestArbitrationCaseId(), order.carrierCode(), order.trackingNo(),
                 order.remark(), order.shipNote(), order.version(), order.createdAt(), order.paidAt(),
                 order.shippedAt(), order.receivedAt(), order.completedAt(), order.pickupAddress(),
                 autoConfirmDeadline, feeBreakdownOf(order), refundDecisionDeadlineOf(order),
-                order.refundRejectedAt(), order.refundRejectReason());
+                order.refundRejectedAt(), order.refundRejectReason(), errand,
+                holdUntil == null ? null : holdUntil.get(order.orderId()), evidenceDeadlineOf(order),
+                paymentDeadline, shipmentDeadline, autoReleaseDeadline, ratingDeadline);
+    }
+
+    /**
+     * 举证截止：只有案子还在举证中才有意义。
+     *
+     * <p>取 {@code arbitrations} 末项（最近一件）的 {@code evidenceDeadline}：案子已裁决/已执行时该时刻
+     * 成为历史事实，不下发——否则当事人会看到一个早已过去、也早已不再约束任何人的"倒计时"。
+     * 直接从值列表取而不是走 {@code latestArbitrationCaseId()} + {@code arbitration(caseId)}：
+     * 视图映射在测试里跑在订单替身上，聚合方法拿不到真实现，用访问器更稳。
+     */
+    private Instant evidenceDeadlineOf(SecondhandOrder order) {
+        List<ArbitrationCase> cases = order.arbitrations();
+        if (cases == null || cases.isEmpty()) {
+            return null;
+        }
+        ArbitrationCase latest = cases.get(cases.size() - 1);
+        return latest.state() == ArbitrationCase.State.FILED ? latest.evidenceDeadline() : null;
     }
 
     /**
@@ -726,10 +891,7 @@ public class V2SecondhandOrderController {
      * 必须就是调度器据以自动通过的同一个时刻，不能各写一份。
      */
     private Instant refundDecisionDeadlineOf(SecondhandOrder order) {
-        if (order.paymentState() != PaymentState.REFUND_REQUESTED || order.cancelledAt() == null) {
-            return null;
-        }
-        return order.cancelledAt().plus(commercePolicy.settlementRetryDelay());
+        return trades.refundDecisionDeadline(order).orElse(null);
     }
 
     /** 费用快照 → 契约明细；历史无快照的订单省略整格，不用当前费率补算。 */
@@ -738,7 +900,8 @@ public class V2SecondhandOrderController {
                 .map(snapshot -> new FeeBreakdownView(snapshot.itemAmount().minor(),
                         snapshot.buyerServiceFee().minor(), snapshot.sellerCommission().minor(),
                         snapshot.buyerTotal().minor(), snapshot.sellerNet().minor(),
-                        snapshot.platformRevenue().minor(), snapshot.itemAmount().currency()))
+                        snapshot.platformRevenue().minor(), snapshot.errandFee().minor(),
+                        snapshot.itemAmount().currency()))
                 .orElse(null);
     }
 
@@ -862,6 +1025,26 @@ public class V2SecondhandOrderController {
      * 商品价的核对值"，不等即 409。只比分位不够——12800 日元与 12800 元在数值上相同，
      * 而订单金额与担保资金都只认 CNY。
      */
+    /**
+     * 买家承担时这一趟的跑腿费（合票，owner 2026-11-09）：商品详情里<b>卖家填的重量</b> +
+     * 后台按公斤档位配置的价格；卖家承担或商品没标重量则不收（0）。
+     *
+     * <p>跑腿费是"预估"而不是客户输入：重量是商品事实、档位是后台配置，两者都在服务端，
+     * 客户端只拿到合票金额，无从影响其中任何一项。超最重档/后台未开启 ⇒ 本次不收（0），
+     * 由卖家发货时再走人工报价——这与"超重不给价、提示人工报价"的既有口径一致。
+     */
+    private Money errandFeeFor(long tenantId, SecondhandListing listing) {
+        if (errandPricing == null || listing.weightGrams() <= 0) return Money.ZERO_CNY;
+        FeeBearer bearer = errandBearers == null
+                ? errandPricing.current(tenantId).defaultFeeBearer()
+                : errandBearers.bearerOr(tenantId, listing.listingId(),
+                        errandPricing.current(tenantId).defaultFeeBearer());
+        if (bearer != FeeBearer.BUYER) return Money.ZERO_CNY;
+        return errandPricing.resolveFee(tenantId, listing.weightGrams())
+                .map(SecondhandErrandPricingService.PricedFee::fee)
+                .orElse(Money.ZERO_CNY);
+    }
+
     private static void requireClientPriceMatches(SecondhandOrderCreateRequest body, Money price,
                                                   boolean fromOffer) {
         Money quoted = Money.ofMinor(body.amountMinor(), body.currency());
@@ -895,6 +1078,28 @@ public class V2SecondhandOrderController {
      * 小程序与管理端档案按"运单号"显示，运营据此去追一条并不存在的快递；列注释与
      * {@code SecondhandOrder.ShipmentProof} 的口径都是"无运单交付保持 NULL"。
      */
+    /**
+     * 「跑腿送达」发货闸门：跑腿单必须已存在且已付。
+     *
+     * <p>这一档最容易撒谎：卖家点一下就能把订单标成已发货，而货还在宿舍里。所以不放行"先标已发、
+     * 再慢慢叫骑手"——要求来源单上最新一张跑腿单的 {@code paymentState} 已真实持款（{@code PAID} 或已捕获）。
+     * 合票（V170）买家承担时，那笔钱在二手担保户里，本闸门暂时仍要求跑腿单自身已付：
+     * 跨单代收到账（V171+）落地后这里才放宽，绝不在闸门上先假设"钱已经在了"。
+     */
+    private void requireErrandOnTheWay(long tenantId, PublicId orderId, SecondhandShipRequest body) {
+        if (body.deliveryMode() != SecondhandShipRequest.DeliveryMode.ERRAND) {
+            return;
+        }
+        Invariant.check(errands != null, ErrorCode.CAPABILITY_NOT_CONFIGURED,
+                "跑腿能力未装配，不能按「跑腿送达」发货");
+        var link = errands.sourceLink(tenantId,
+                        com.feige.v2.commerce.domain.errand.ErrandOrder.ErrandSource.SECONDHAND_ORDER, orderId)
+                .orElseThrow(() -> ErrorCode.CONFLICT.of(
+                        "这笔订单还没有跑腿任务：请先叫跑腿（带 source=本单）再按「跑腿送达」发货"));
+        Invariant.check(link.paid(), ErrorCode.CONFLICT,
+                "跑腿单 " + link.orderNo() + " 还没收到跑腿费，不能先标「跑腿送达」");
+    }
+
     private static void requireTrackedDelivery(SecondhandShipRequest body) {
         if (body.deliveryMode() == SecondhandShipRequest.DeliveryMode.EXPRESS
                 && (body.trackingNo() == null || body.trackingNo().isBlank())) {

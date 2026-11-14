@@ -1,0 +1,56 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP5-b8,api-contract,packages/api-contract/src/lowcode/action-registry.ts,155,完整读,155,无问题,,残差149-155：required字段过滤排除showForTargets条件字段，逻辑自洽,GAP5@wave1
+GAP5-b8,i18n,packages/i18n/scripts/check-source-keys.mjs,133,完整读,133,无问题,,残差127-133：错误退出与成功console输出，无新逻辑,GAP5@wave1
+GAP5-b8,admin,apps/admin/src/v2/assets/anon/duck.png,12,完整读,12,无问题,,二进制PNG资产非源码,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/action/action-token-matrix.spec.ts,73,完整读,73,无问题,,残差68-73：主题token断言收尾，纯测试闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeButton.vue,109,完整读,109,无问题,,残差104-109：纯CSS opacity样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeNoticeBar.vue,77,完整读,77,无问题,,残差72-77：CSS keyframes滚动动画闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeOperationSlot.vue,68,完整读,68,无问题,,残差63-68：纯CSS箭头样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeOrderCard.vue,103,完整读,103,无问题,,残差98-103：纯CSS价格样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodePostCard.vue,154,完整读,154,无问题,,残差149-154：纯CSS操作区样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeRichText.vue,64,完整读,64,无问题,,残差59-64：纯CSS富文本样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeStatsRow.vue,84,完整读,84,无问题,,残差79-84：纯CSS行高样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeTopicChip.vue,63,完整读,63,无问题,,残差58-63：纯CSS计数颜色样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeUserCard.vue,150,完整读,150,无问题,,残差145-150：纯CSS用户卡样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/pages-trade/offers/index.vue,199,完整读,199,无问题,,残差194-199：纯CSS按钮/备注样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/pages-trade/rider-earnings/index.vue,217,完整读,217,无问题,,残差212-217：纯CSS提现状态样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/pages/content-detail/index.vue,3704,完整读,3704,无问题,,残差3699-3704：纯CSS count-bump动画闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/pages/tasks/index.vue,146,完整读,146,无问题,,残差141-146：纯CSS任务按钮样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/services/api/campus.spec.ts,62,完整读,62,无问题,,残差57-62：测试finally mockRestore闭合,GAP5@wave1
+GAP5-b8,server-v2/java,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAnnouncementRepository.java,202,完整读,202,无问题,,残差197-202：AAD辅助方法announcement:{id}:body，加密标准模式,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/a11y-font-scale.spec.ts,59,完整读,59,无问题,,残差55-59：expect(violations).toEqual([])测试闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/i18n/packs.h5.spec.ts,32,完整读,32,无问题,,残差28-32：未知语言返回null测试闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/i18n/packs.h5.ts,31,完整读,31,无问题,,残差27-31：loader查找→异步加载→default兜底，正确,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeDataCard.spec.ts,48,完整读,48,无问题,,残差44-48：断言副标题/日期闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeStatsRow.spec.ts,73,完整读,73,无问题,,残差69-73：断言样式属性闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/transports.ts,116,完整读,116,无问题,,残差112-116：toast实现Taro.showToast icon:none，正确,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/pages/auth/index.vue,1389,完整读,1389,无问题,,残差1385-1389：纯CSS同意框样式闭合,GAP5@wave1
+GAP5-b8,api-contract,packages/api-contract/src/lowcode/component-registry.ts,1144,完整读,1144,无问题,,残差1140-1144：return {blocking, advisories}校验函数收尾,GAP5@wave1
+GAP5-b8,server-v2/java,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminReadGateway.java,968,完整读,968,无问题,,残差964-968：错误消息拼接+return spec+类闭合,GAP5@wave1
+GAP5-b8,server-v2/java,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqFeedbackTicketRepository.java,263,完整读,263,无问题,,残差259-263：AAD辅助feedback_ticket:{id}:{column}，加密标准模式,GAP5@wave1
+GAP5-b8,server-v2/java,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminModerationControllerTest.java,744,完整读,744,无问题,,残差740-744：CourseRating测试工厂方法闭合,GAP5@wave1
+GAP5-b8,ci,.github/workflows/ci-v2.yml,448,完整读,448,无问题,,残差445-448：上传v2-gate-evidence制品retention 90天,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeBadge.vue,51,完整读,51,无问题,,残差48-51：纯CSS danger样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeButton.spec.ts,40,完整读,40,无问题,,残差37-40：断言无border-radius测试闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeContainer.vue,49,完整读,49,无问题,,残差46-49：条件minHeight样式绑定+script闭合，正确,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeControlledEntry.vue,51,完整读,51,无问题,,残差48-51：纯CSS验证/提示/标签样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeDivider.vue,58,完整读,58,无问题,,残差55-58：纯CSS分割线样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeFormButton.spec.ts,55,完整读,55,无问题,,残差52-55：断言边框样式测试闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeFormButton.vue,65,完整读,65,无问题,,残差62-65：纯CSS hover opacity样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeIcon.vue,25,完整读,25,无问题,,残差22-25：GLYPHS查找兜底空串+font-size计算属性，正确,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodePriceTag.vue,75,完整读,75,无问题,,残差72-75：纯CSS单位字号样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/pages/growth/index.vue,274,完整读,274,无问题,,残差271-274：纯CSS日志时间/更多样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/pages/profile/index.vue,714,完整读,714,无问题,,残差711-714：纯CSS封禁卡片样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/pages/rewards/index.vue,297,完整读,297,无问题,,残差294-297：纯CSS更多/结束/备注样式闭合,GAP5@wave1
+GAP5-b8,mini-program,apps/mini-program/src/v2/services/api/identity.ts,288,完整读,288,无问题,,残差285-288：updateProfilePrivacy PUT客户端方法，标准封装,GAP5@wave1
+GAP5-b8,server-v2/java,server-v2/feige-identity/src/main/java/com/feige/v2/identity/port/AccountRepository.java,35,完整读,35,无问题,,残差32-35：findExpiredBans端口方法，注释明确自动解封语义,GAP5@wave1
+GAP5-b9,mini-program,apps/mini-program/src/v2/lowcode/render/region-style.ts,22,完整读,22,无问题,,残差21-22：return flex column样式对象收尾,GAP5@wave1
+GAP5-b9,mini-program,apps/mini-program/src/v2/pages-trade/invite/index.vue,665,完整读,665,无问题,,残差664-665：纯CSS海报加载样式闭合,GAP5@wave1
+GAP5-b9,mini-program,apps/mini-program/src/v2/pages/settings/index.vue,810,完整读,810,无问题,,残差809-810：闭合括号+style标签，无实质内容,GAP5@wave1
+GAP5-b9,mini-program,apps/mini-program/src/v2/pages/user-profile/index.vue,664,完整读,664,无问题,,残差663-664：闭合括号+style标签，无实质内容,GAP5@wave1
+GAP5-b9,api-contract,packages/api-contract/tests/data-source-registry.spec.ts,88,完整读,88,无问题,,残差87-88：闭合括号，无实质内容,GAP5@wave1
+GAP5-b9,api-contract,packages/api-contract/tests/route-registry.spec.ts,231,完整读,231,无问题,,残差230-231：闭合括号，无实质内容,GAP5@wave1
+GAP5-b9,server-v2/java,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqAnnouncementRepositoryTest.java,157,完整读,157,无问题,,残差156-157：闭合括号+类闭合，无实质内容,GAP5@wave1
+GAP5-b9,docker-v2,docker-v2/nginx/gate/nginx-health,1,完整读,1,无问题,,内容ok，网关健康标记,GAP5@wave1
+GAP5-b9,docker-v2,docker-v2/nginx/gate/write-enabled,1,完整读,1,无问题,,内容open，网关停写标记,GAP5@wave1
+GAP5-b9,docker-v2,docker-v2/rabbitmq/enabled_plugins,1,完整读,1,无问题,,内容[rabbitmq_management,rabbitmq_prometheus].，插件清单,GAP5@wave1

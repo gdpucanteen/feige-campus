@@ -161,6 +161,22 @@ final class V2AdminEndpointHarness {
             return new CursorPage<>(List.of(), null, false);
         }
 
+        /**
+         * 全局配置历史：替身按 append 收件箱真筛（动作码 + 目标类型），与 jOOQ 实现同语义。
+         *
+         * <p>原先这里连读路径都返回空页——若历史端点走的是"注入替身的服务"，一条也查不出来，
+         * 测试看上去绿、真实行为是空的。按收件箱筛至少让替身的语义与生产一致。
+         */
+        @Override
+        public CursorPage<OperationAuditEntry> listByActionAcrossTenants(String action, String targetType,
+                                                                        PublicId cursor, int limit) {
+            return new CursorPage<>(appended.stream()
+                    .filter(entry -> entry.action().equals(action))
+                    .filter(entry -> targetType == null || targetType.isBlank()
+                            || targetType.equals(entry.targetType()))
+                    .limit(limit).toList(), null, false);
+        }
+
         @Override
         public Optional<OperationAuditEntry> findById(PublicId id) {
             return appended.stream().filter(entry -> entry.id().equals(id)).findFirst();

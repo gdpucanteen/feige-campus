@@ -225,6 +225,25 @@ public class SecondhandListingCommentApplicationService {
     }
 
     /**
+     * 管理端留言列表（2026-11-07）：与读者侧 {@link #list} 的区别只有两点——
+     * 不做"商品对查看者可见"的前置判定（管理员要能读已下架商品的留言），
+     * 并要求管理员身份。租户谓词仍在仓储查询里，跨校留言读不出来。
+     *
+     * <p>只回 {@code PUBLISHED}（仓储查询固定该谓词）：治理页要看的是"还挂着的留言"，
+     * 已软删的行既无正文价值也不该在详情里复活。
+     */
+    public CursorPage<SecondhandListingComment> adminList(ActiveTenant admin, PublicId listingId, String cursor,
+                                                          int limit) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(listingId, "listingId");
+        Invariant.check(admin.role().administrative(), ErrorCode.ACCESS_DENIED, "商品留言治理需要管理员身份");
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须落在 1~" + MAX_PAGE_SIZE + "，收到 " + limit);
+        }
+        return comments.findPageByListing(admin.tenantId(), listingId, cursor, limit);
+    }
+
+    /**
      * 作者删除自己的留言（软删）。对已删留言重复删静默幂等（返回不区分"本次删的"与"早已删的"）——
      * 对调用方而言两者都是"这条留言现在不可见"。
      */

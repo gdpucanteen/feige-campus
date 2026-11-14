@@ -25,57 +25,76 @@
 
       <template v-else>
         <el-table :data="rows" class="v2-verification-review__table">
+          <!-- 2026-11-13：11 列 1740 压进 1082 会把「审核时限 / 结论」整块切在固定列底下。
+               不删事实，改合并同义列：版本并入学号、审核结论并入状态、认证有效期并入审核时限。
+               结果 8 列 1075，全部单行可读。 -->
           <el-table-column :label="t('admin.v2.verification.colStudentNumber')" min-width="130">
-            <template #default="{ row }">{{ asRow(row).studentNumberMasked ?? '—' }}</template>
+            <template #default="{ row }">
+              <div class="v2-verification-review__stack">
+                <span>{{ asRow(row).studentNumberMasked ?? '—' }}</span>
+                <span class="v2-verification-review__sub" :title="t('admin.v2.verification.colVersion')">
+                  v{{ asRow(row).version ?? '—' }}
+                </span>
+              </div>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.verification.colType')" width="110">
+          <el-table-column :label="t('admin.v2.verification.colType')" width="168" show-overflow-tooltip>
             <template #default="{ row }">{{ verificationTypeText(asRow(row).verificationType) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.verification.colEvidence')" width="110">
+          <el-table-column :label="t('admin.v2.verification.colEvidence')" width="80">
             <!-- V69：hasEvidence=true 才有可读的凭证材料（一次性上传槽）；免材料通道与 V69 之前的历史行
                  恒为 false——显示 '—' 是事实，不是缺功能。 -->
             <template #default="{ row }">
-              <el-button v-if="asRow(row).hasEvidence" size="small"
+              <el-button v-if="asRow(row).hasEvidence" link type="primary" size="small"
                          :disabled="phase === 'submitting'" @click="openEvidence(asRow(row))">{{ t('admin.v2.verification.viewEvidence') }}</el-button>
               <span v-else class="v2-verification-review__noop">—</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colState')" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" min-width="156">
             <template #default="{ row }">
-              <el-tag :type="verificationStatusTag(asRow(row).status)">{{ verificationStatusText(asRow(row).status) }}</el-tag>
+              <div class="v2-verification-review__stack">
+                <el-tag :type="verificationStatusTag(asRow(row).status)">{{ verificationStatusText(asRow(row).status) }}</el-tag>
+                <span
+                  v-if="reviewOutcomeText(asRow(row)) !== '—'"
+                  class="v2-verification-review__sub v2-verification-review__outcome"
+                  :title="reviewOutcomeText(asRow(row))"
+                >{{ reviewOutcomeText(asRow(row)) }}</span>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="120">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="110">
             <!-- 跨校可见性由服务端决定，本页不下发任何租户入参，只呈现响应里的 tenantId -->
             <template #default="{ row }">{{ asRow(row).tenantId ?? '—' }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.verification.colSubmittedAt')" min-width="140">
+          <el-table-column :label="t('admin.v2.verification.colSubmittedAt')" min-width="135">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.verification.colDeadline')" min-width="140">
+          <el-table-column :label="t('admin.v2.verification.colDeadline')" min-width="132">
             <!-- 认证审核 SLA 到期（服务端下发，默认 14 天窗口）：超时红色、剩不足 24 小时橙色、
-                 其余常规色。倒计时按 now 重算（60s 步进），时刻仅供参考——列表响应没有 serverTime。 -->
+                 其余常规色。倒计时按 now 重算（60s 步进），时刻仅供参考——列表响应没有 serverTime。
+                 2026-11-13：有效期（DateOnly，按 UTC 日末落库）并到本列第二行，不再单独占 120px。 -->
             <template #default="{ row }">
-              <el-tag v-if="deadlineCell(asRow(row))" :type="deadlineCell(asRow(row))?.type ?? 'info'">
-                {{ deadlineCell(asRow(row))?.text ?? '—' }}
-              </el-tag>
-              <span v-else class="v2-verification-review__noop">—</span>
+              <div class="v2-verification-review__stack">
+                <el-tag v-if="deadlineCell(asRow(row))" :type="deadlineCell(asRow(row))?.type ?? 'info'">
+                  {{ deadlineCell(asRow(row))?.text ?? '—' }}
+                </el-tag>
+                <span v-else class="v2-verification-review__noop">—</span>
+                <span class="v2-verification-review__sub" :title="t('admin.v2.verification.colExpiresAt')">
+                  {{ asRow(row).expiresAt?.slice(0, 10) ?? '—' }}
+                </span>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.verification.colVersion')" width="70">
-            <template #default="{ row }">{{ asRow(row).version ?? '—' }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.verification.colOutcome')" min-width="150">
-            <template #default="{ row }">{{ reviewOutcomeText(asRow(row)) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="210" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="150" fixed="right"
+                           class-name="v2-verification-review__actions-col">
             <template #default="{ row }">
               <template v-if="asRow(row).status === 'PENDING'">
-                <el-button size="small" type="success" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'APPROVE')">{{ t('admin.v2.contentReview.approve') }}</el-button>
-                <el-button size="small" type="warning" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'REJECT')">{{ t('admin.v2.contentReview.reject') }}</el-button>
+                <el-button link type="success" size="small" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'APPROVE')">{{ t('admin.v2.contentReview.approve') }}</el-button>
+                <el-button link type="warning" size="small" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'REJECT')">{{ t('admin.v2.contentReview.reject') }}</el-button>
               </template>
               <el-button
                 v-else-if="asRow(row).status === 'VERIFIED'"
+                link
                 size="small"
                 type="danger"
                 :disabled="phase === 'submitting'"
@@ -92,7 +111,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
+    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :title="dialogTitle" width="560px">
       <p class="v2-verification-review__dialog-fact">
         {{ t('admin.v2.verification.colStudentNumber') }} {{ activeRow?.studentNumberMasked ?? '—' }} · {{ t('admin.v2.feedback.dialogSubmittedAt') }} {{ formatRfc3339(activeRow?.submittedAt) }} ·
         {{ t('admin.v2.verification.dialogLockVersion') }} v{{ activeRow?.version ?? '—' }}（{{ t('admin.v2.verification.dialogLockNote') }}）
@@ -106,9 +125,7 @@
         <el-form-item v-if="showExpiresInput" :label="t('admin.v2.verification.labelExpiresAt')">
           <el-date-picker v-model="form.expiresAt" type="date" value-format="YYYY-MM-DD" :placeholder="t('admin.v2.verification.expiresPlaceholder')" />
         </el-form-item>
-        <el-form-item v-else-if="activeAction === 'APPROVE'" :label="t('admin.v2.verification.labelExpiresAt')">
-          <el-alert class="v2-verification-review__gap" type="info" :closable="false" :title="EXPIRES_AT_GAP?.notice" />
-        </el-form-item>
+
 
         <el-form-item v-if="activeAction === 'REJECT'" :label="t('admin.v2.verification.labelRejectReason')">
           <el-select v-model="form.reason" class="v2-verification-review__reason">
@@ -142,7 +159,7 @@
     </el-dialog>
 
     <!-- 凭证原图（V69）：短时签名 URL 按请求签发；点大图预览，有效期如实展示，绝不把 URL 落日志 -->
-    <el-dialog v-model="evidenceVisible" :title="t('admin.v2.verification.evidenceTitle')" width="520px">
+    <el-dialog v-model="evidenceVisible" :title="t('admin.v2.verification.evidenceTitle')" width="560px">
       <p v-if="evidenceLoading" class="v2-verification-review__note">{{ t('admin.v2.common.loading') }}</p>
       <template v-else-if="evidenceUrl">
         <el-image :src="evidenceUrl" fit="contain" :preview-src-list="[evidenceUrl]" hide-on-click-modal
@@ -165,8 +182,8 @@
  *    409 OPTIMISTIC_LOCK_CONFLICT——本页把它与行数据绑定，行缺 version 时宁可拦下操作也不发请求
  *    （fail-closed），并发冲突时明确提示并刷新列表，绝不静默重试。
  *  - 通过（AdminReviewRequest）：note 必填（minLength 2，进审计），otpCode 可选；
- *    `expiresAt` 契约有、服务端收下但**不参与裁决**（`ReviewCommand` 没有这个分量），所以本页不提供
- *    该输入框，理由走登记表 `POST /api/v2/admin/verifications/approve#expiresAt`（W1 接上后删条目即可放开）；
+ *    `expiresAt`（YYYY-MM-DD）可选：传入则把认证有效期缩短到该 UTC 日末，服务端拒绝晚于默认有效期
+ *    上限的日期；不传则走学校默认有效期。列表同步展示 `expiresAt`，设置完能在原行看到结果；
  *  - 驳回（AdminRejectRequest）/撤销（AdminRevokeRequest）：reason 是封闭枚举必填，note/otpCode 可选；
  *  - otpCode 不是"可选增强"：真进程复现（2026-09-20）表明审核/驳回/撤销三条都走
  *    {@code AdminMfaService#requireSecondFactor}，管理员未绑定 MFA 直接 403 AUTH_MFA_REQUIRED，
@@ -181,7 +198,6 @@ import { ElMessage } from 'element-plus'
 import { approveVerification, getVerificationEvidenceUrl, listAdminVerifications, rejectVerification, revokeVerification } from '../../api/admin'
 import type { StudentVerification } from '../../api/admin'
 import { V2ApiError } from '../../api/client'
-import { capabilityGap } from '../shared/capability'
 import { formatRfc3339, verificationStatusTag, verificationStatusText } from '../shared/format'
 import type { TagType } from '../shared/format'
 import { describeFailure, describeLoadFailure, presentError } from '../shared/errors'
@@ -195,9 +211,6 @@ type RevokeReason = Schemas['AdminRevokeRequest']['reason']
 const OPTIMISTIC_LOCK_CONFLICT_CODE = 'OPTIMISTIC_LOCK_CONFLICT'
 
 const { t } = useI18n()
-
-/** 服务端当前忽略通过命令里的 expiresAt ⇒ 弹窗不给输入框，只给理由（登记表是唯一开关）。 */
-const EXPIRES_AT_GAP = capabilityGap('POST /api/v2/admin/verifications/approve#expiresAt')
 
 const REJECT_REASONS: Array<{ value: RejectReason; label: string }> = [
   { value: 'MATERIAL_UNCLEAR', label: t('admin.v2.verificationReview.rejectMaterialUnclear') },
@@ -346,8 +359,8 @@ const dialogTitle = computed(() => {
   return ''
 })
 
-/** 只有登记缺口被摘掉（服务端真接上 expiresAt）才显示日期输入框；开关本身在登记表里。 */
-const showExpiresInput = computed(() => activeAction.value === 'APPROVE' && EXPIRES_AT_GAP === undefined)
+/** 通过时可选填认证有效期；留空走学校默认有效期，填写也只允许缩短。 */
+const showExpiresInput = computed(() => activeAction.value === 'APPROVE')
 
 const confirmButtonText = computed(() => {
   if (activeAction.value === 'APPROVE') return t('admin.v2.verificationReview.confirmApprove')
@@ -601,10 +614,10 @@ onMounted(() => {
 .v2-verification-review__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-verification-review__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-verification-review__more {
   display: flex;
@@ -612,12 +625,35 @@ onMounted(() => {
   padding-top: 12px;
 }
 .v2-verification-review__noop {
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
+}
+/* 合并列的上下两行：主事实在上、版本/结论/有效期在下；次级色 + 等宽数字便于对齐。 */
+.v2-verification-review__stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  line-height: 1.4;
+}
+.v2-verification-review__sub {
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.v2-verification-review__outcome {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-verification-review__table :deep(.v2-verification-review__actions-col .cell) {
+  white-space: nowrap;
+  padding: 6px 8px;
 }
 .v2-verification-review__dialog-fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-verification-review__evidence {

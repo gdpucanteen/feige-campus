@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC2,packages,packages/api-contract/vitest.config.ts,26,完整读,26,无问题,,补读 21-26：resolve.alias 收尾，无逻辑,GAP@wave1
+GAPC2,packages,packages/api-core/package.json,17,完整读,17,无问题,,start=17 已等于末行 17，no-gap,GAP@wave1
+GAPC2,packages,packages/api-core/src/index.spec.ts,265,完整读,265,无问题,,补读 229-265：buildUrlParams 与 canRetryOn401 测试，断言充分,GAP@wave1
+GAPC2,packages,packages/api-core/src/index.ts,189,完整读,189,无问题,,补读 157-189：buildUrlParams/CacheEntry/canRetryOn401 实现，逻辑正确,GAP@wave1
+GAPC2,packages,packages/api-core/tsconfig.json,15,完整读,15,无问题,,start=15 已等于末行 15，no-gap,GAP@wave1
+GAPC2,packages,packages/api-core/vitest.config.ts,24,完整读,24,无问题,,补读 24：闭合括号，无逻辑,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/en-US/payment.json,89,完整读,89,无问题,,start=89 已等于末行 89，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/en-US/social.json,114,完整读,114,无问题,,start=114 已等于末行 114，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/en-US/trade.json,26,完整读,26,无问题,,start=26 已等于末行 26，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/en-US/user.json,56,完整读,56,无问题,,start=56 已等于末行 56，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/en-US/validation.json,10,完整读,10,无问题,,start=10 已等于末行 10，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/ai.json,10,完整读,10,无问题,,start=10 已等于末行 10，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/common.json,56,完整读,56,无问题,,start=56 已等于末行 56，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/content.json,66,完整读,66,无问题,,start=66 已等于末行 66，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/course.json,11,完整读,11,无问题,,start=11 已等于末行 11，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/errand.json,34,完整读,34,无问题,,start=34 已等于末行 34，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/mini.json,3052,完整读,3052,无问题,,补读 2879-3052：adminOrders/board/payments 日语翻译串，JSON 闭合正确；含 @review:needs-native-review 标记,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/payment.json,90,完整读,90,无问题,,start=90 已等于末行 90，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/social.json,115,完整读,115,无问题,,start=115 已等于末行 115，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/trade.json,27,完整读,27,无问题,,start=27 已等于末行 27，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/user.json,57,完整读,57,无问题,,start=57 已等于末行 57，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/ja-JP/validation.json,11,完整读,11,无问题,,start=11 已等于末行 11，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/ai.json,9,完整读,9,无问题,,start=9 已等于末行 9，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/common.json,55,完整读,55,无问题,,start=55 已等于末行 55，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/content.json,65,完整读,65,无问题,,start=65 已等于末行 65，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/course.json,10,完整读,10,无问题,,start=10 已等于末行 10，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/errand.json,33,完整读,33,无问题,,start=33 已等于末行 33，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/payment.json,89,完整读,89,无问题,,start=89 已等于末行 89，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/social.json,114,完整读,114,无问题,,start=114 已等于末行 114，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/trade.json,26,完整读,26,无问题,,start=26 已等于末行 26，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/user.json,56,完整读,56,无问题,,start=56 已等于末行 56，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-CN/validation.json,10,完整读,10,无问题,,start=10 已等于末行 10，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/ai.json,9,完整读,9,无问题,,start=9 已等于末行 9，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/common.json,55,完整读,55,无问题,,start=55 已等于末行 55，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/content.json,65,完整读,65,无问题,,start=65 已等于末行 65，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/course.json,10,完整读,10,无问题,,start=10 已等于末行 10，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/errand.json,33,完整读,33,无问题,,start=33 已等于末行 33，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/mini.json,3051,完整读,3051,无问题,,补读 2879-3051：adminOrders/board/payments 繁中翻译串，JSON 闭合正确,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/payment.json,89,完整读,89,无问题,,start=89 已等于末行 89，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/social.json,114,完整读,114,无问题,,start=114 已等于末行 114，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/trade.json,26,完整读,26,无问题,,start=26 已等于末行 26，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/user.json,56,完整读,56,无问题,,start=56 已等于末行 56，no-gap,GAP@wave1
+GAPC2,packages,packages/i18n/src/locales/zh-TW/validation.json,10,完整读,10,无问题,,start=10 已等于末行 10，no-gap,GAP@wave1
+GAPC2,packages,packages/ui/package.json,30,完整读,30,无问题,,start=30 已等于末行 30，no-gap,GAP@wave1
+GAPC2,packages,packages/ui/src/components.spec.ts,377,完整读,377,无问题,,补读 338-377：LanguageSwitcher 语言回退/点击外部/无 localStorage 测试，断言充分,GAP@wave1

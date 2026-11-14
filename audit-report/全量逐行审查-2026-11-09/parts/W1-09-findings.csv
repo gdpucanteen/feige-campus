@@ -1,0 +1,10 @@
+finding_id,severity,file,line,category,evidence,verdict
+F-1,P3,feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java,110-112,死代码/重复,原文连续三段 areMethodsCalledOnThatClass(JsonMapper.class) 条件完全相同(110/111/112行),冗余重复粘贴不影响判定效力建议删两行
+F-2,观察,feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/EventTransportWiringTest.java,72-84,内存替身,rabbit分支仅assertThat(EventTransport).isInstanceOf(RabbitEventPublisher)不连broker;类注释:24已诚实声明且真rabbit由V2EventBackedE2EIT真broker覆盖,非冒充集成
+GAP-1,P1,feige-bootstrap/src/test (无VIP用户端E2E),0,覆盖缺口,ContractsValueTest.java:20仅PaymentBizType.VIP枚举存在;LedgerInvariantTest.java:217-251仅账本层VIP_PURCHASE;无VIP购买→支付→发权益/到期回退的E2E,会员付费用户端必经链路无出口测试
+GAP-2,观察,feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2EndToEndFixture.java,65,运行约束,基座events.transport=memory;代码默认值memory见V2InfrastructureConfiguration.java:310;生产/staging有V2ProductionCapabilityGuardTest强制rabbit故非泄漏;本地裸跑须EVENTS_TRANSPORT=rabbit否则事件静默丢
+BACKDOOR-1,已闭环,feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2EndToEndFixture.java,70,测试后门,captcha-required=false仅@TestPropertySource;生产默认true见AuthController.java:87 ${...captcha-required:true},非test不可达
+BACKDOOR-2,已闭环,feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2EndToEndFixture.java,75,测试后门,ratelimit.enabled=false仅本台架;V2RateLimitFilterConfiguration.java:29-37过滤器无条件注册,非test不可达
+BACKDOOR-3,已闭环,feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2E2EObjectStorageDouble.java,20-40,测试后门,S3内存替身key->byte[];真S3由S3BlobStorageIT(Testcontainers)覆盖,非生产替身
+BACKDOOR-4,已闭环,feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2EndToEndFixture.java,535,测试后门,提权走测试库SQL UPDATE tenant_membership;无生产后门端点
+BACKDOOR-5,已闭环,feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2EndToEndFixture.java,490,测试后门,微信绑定走测试库SQL INSERT;无生产后门端点

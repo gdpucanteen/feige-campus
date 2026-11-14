@@ -1,0 +1,2 @@
+id,slice,module,severity,disposition,file,line_range,title,problem,impact,recommendation,evidence
+GAPC7-P3-001,GAPC7,server-v2,P3,A,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandTransactionRatingRepositoryTest.java,39;60;118,@DisplayName中文注解编码乱码,三处@DisplayName注解为UTF-8被按GBK解码后的mojibake乱码,测试报告可读性差开发者无法从注解理解测试意图,以正确UTF-8重写这三条@DisplayName注解,"@DisplayName(\"璁㈠崟鏂硅鍙栧湪 SQL 涓悓鏃堕檺瀹氱鎴峰拰璁㈠崟 ID\")"

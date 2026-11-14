@@ -69,8 +69,31 @@ describe('v2 用户成长页', () => {
     wrapper.unmount()
   })
 
-  it('等级进度来自服务端 levelProgressPercent，不再使用硬编码 35%', async () => {
-    mocks.getMyPoints.mockResolvedValue(points({ levelProgressPercent: 73 }))
+  /**
+   * 7.补.80：流水行必须带增减值。
+   *
+   * 契约 PointsLogEntry.delta 是有符号整数，页面原先只画了「原因 + 日期」，
+   * 用户看不出这一条是加分还是扣分（数据态实拍发现）。断言三件事：
+   * 正数带 `+`、负数用 U+2212 真减号、两条各挂对应的文本档（success / danger）。
+   */
+  it('流水行显示带符号的增减值，并区分加/扣两档颜色', async () => {
+    mocks.getMyPointsLog.mockResolvedValue(
+      logPage([
+        { id: 'l1', reason: 'POST', delta: 10, createdAt: '2026-10-20T00:00:00Z' },
+        { id: 'l2', reason: 'REDEEM', delta: -300, createdAt: '2026-10-20T00:00:00Z' },
+      ]),
+    )
+    const wrapper = await mountPage()
+    const deltas = wrapper.findAll('.v2-growth__log-delta')
+    expect(deltas).toHaveLength(2)
+    expect(deltas[0].text()).toBe('+10')
+    expect(deltas[0].classes()).toContain('v2-growth__log-delta--plus')
+    expect(deltas[1].text()).toBe('\u2212300')
+    expect(deltas[1].classes()).toContain('v2-growth__log-delta--minus')
+    wrapper.unmount()
+  })
+
+  it('等级进度来自服务端 levelProgressPercent，不再使用硬编码 35%', async () => {    mocks.getMyPoints.mockResolvedValue(points({ levelProgressPercent: 73 }))
     const wrapper = await mountPage()
     const fill = wrapper.find('.v2-growth__progress-fill')
     expect(fill.exists()).toBe(true)
@@ -119,7 +142,7 @@ describe('v2 用户成长页', () => {
       .mockResolvedValueOnce(logPage([logRow('l1')], true))
       .mockResolvedValueOnce(logPage([logRow('l2')], false))
     const wrapper = await mountPage()
-    const more = wrapper.findAll('button').find((b) => b.text().includes('加载'))
+    const more = wrapper.findAll('.feige-more').find((b) => b.text().includes('加载'))
     expect(more).toBeTruthy()
     await more!.trigger('tap')
     await flushPromises()

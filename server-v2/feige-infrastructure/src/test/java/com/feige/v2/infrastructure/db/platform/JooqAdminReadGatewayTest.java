@@ -38,6 +38,7 @@ class JooqAdminReadGatewayTest {
     private static final Field<LocalDateTime> F_CREATED =
             field(name("created_at"), LocalDateTime.class);
     private static final Field<String> F_KIND = field(name("kind"), String.class);
+    private static final Field<String> F_OUTCOME = field(name("outcome"), String.class);
 
     private RecordingDatabase db;
     private JooqAdminReadGateway gateway;
@@ -53,13 +54,13 @@ class JooqAdminReadGatewayTest {
     private Object[] feedbackRow(PublicId id) {
         return new Object[] {com.feige.v2.infrastructure.db.UuidBytes.toBytes(id.uuid()), 7L, "OPEN",
                 LocalDateTime.ofInstant(Instant.parse("2026-09-19T02:00:00Z"), ZoneOffset.UTC),
-                "BUG"};
+                "BUG", null};
     }
 
     @Test
     @DisplayName("list：租户谓词进 WHERE（IN filter）；联系方式列不在投影，但登记为 masked 字段")
     void listNarrowedAndMasked() {
-        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND},
+        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND, F_OUTCOME},
                 feedbackRow(PublicId.random()));
 
         CursorPage<AdminRow> page = gateway.list(TenantScoped.self(7L, requesterId),
@@ -74,6 +75,37 @@ class JooqAdminReadGatewayTest {
         AdminField masked = row.fields().stream()
                 .filter(AdminField::masked).findFirst().orElseThrow();
         assertThat(masked.value()).isEqualTo("[MASKED]");
+    }
+
+    @Test
+    @DisplayName("list：activity 投影含 settled_at，封账时刻能随列表读回（不是只写不读）")
+    void activityProjectionReadsSettledAt() {
+        PublicId id = PublicId.random();
+        PublicId cover = PublicId.random();
+        LocalDateTime settledAt = LocalDateTime.ofInstant(
+                Instant.parse("2026-11-09T03:00:00Z"), ZoneOffset.UTC);
+        db.enqueueRows(RecordingDatabase.fields(
+                F_ID, F_TENANT, F_STATE,
+                field(name("title"), String.class),
+                field(name("location"), String.class),
+                field(name("cover_media_id"), byte[].class),
+                field(name("start_at"), LocalDateTime.class),
+                field(name("end_at"), LocalDateTime.class),
+                field(name("settled_at"), LocalDateTime.class),
+                field(name("capacity"), Integer.class),
+                field(name("fee_minor"), Long.class),
+                field(name("currency"), String.class)),
+                new Object[] {PlatformValues.bytes(id), 7L, "SETTLED", "社团之夜", "301",
+                        PlatformValues.bytes(cover), settledAt.minusSeconds(7200), settledAt, settledAt,
+                        50, 0L, "CNY"});
+
+        CursorPage<AdminRow> page = gateway.list(TenantScoped.self(7L, requesterId),
+                "activity", null, 10, AdminFilter.none());
+
+        assertThat(db.last().normalised()).contains("`settled_at`");
+        AdminField field = page.items().get(0).fields().stream()
+                .filter(candidate -> "settledAt".equals(candidate.name())).findFirst().orElseThrow();
+        assertThat(field.value()).isEqualTo(settledAt.toString());
     }
 
     @Test
@@ -109,7 +141,7 @@ class JooqAdminReadGatewayTest {
     @Test
     @DisplayName("exportBatch：同一投影、同一收窄（与 list 共用），供导出门禁核对")
     void exportBatchSameNarrowing() {
-        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND},
+        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND, F_OUTCOME},
                 feedbackRow(PublicId.random()));
 
         List<AdminRow> batch = gateway.exportBatch(TenantScoped.self(7L, requesterId),
@@ -123,7 +155,7 @@ class JooqAdminReadGatewayTest {
     @Test
     @DisplayName("跨校显式授权：filter 为显式集合时 IN 条件展开")
     void crossTenantExplicitScope() {
-        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND},
+        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND, F_OUTCOME},
                 feedbackRow(PublicId.random()));
 
         gateway.list(new TenantScoped(7L, List.of(7L, 9L), true, requesterId), "FEEDBACK_TICKET",
@@ -134,7 +166,7 @@ class JooqAdminReadGatewayTest {
     @Test
     @DisplayName("list：state 过滤下推成一条 `state` = ? 谓词，且先被 trim")
     void stateFilterBecomesOneEqualityPredicate() {
-        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND},
+        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND, F_OUTCOME},
                 feedbackRow(PublicId.random()));
 
         gateway.list(TenantScoped.self(7L, requesterId), "FEEDBACK_TICKET", null, 10,
@@ -183,6 +215,21 @@ class JooqAdminReadGatewayTest {
     }
 
     @Test
+    @DisplayName("user：keyword 只下推 display_name 明文列，手机号 HMAC 列不参与 LIKE")
+    void userKeywordSearchesDisplayNameOnly() {
+        gateway.list(TenantScoped.self(7L, requesterId), "user", null, 10,
+                new AdminFilter(null, " 小明 ", null, null));
+
+        assertThat(db.wherePart())
+                .as("账号表可搜的明文列只有 display_name；phone 是 HMAC 索引，不能进 LIKE")
+                .contains("`display_name` like ?")
+                .doesNotContain("phone_hmac_index")
+                .doesNotContain("`phone`");
+        assertThat(db.lastBindings()).as("两端空白先 trim，再包 %")
+                .contains("%小明%").doesNotContain("% 小明 %");
+    }
+
+    @Test
     @DisplayName("keyword 里的 % 与 _ 按字面量转义：搜「100%」不该退化成「任意后续」而返回全表")
     void likeMetaCharactersAreEscaped() {
         gateway.list(TenantScoped.self(7L, requesterId), "course", null, 10,
@@ -213,11 +260,12 @@ class JooqAdminReadGatewayTest {
     }
 
     @Test
-    @DisplayName("没有事实源的分量一律响亮拒绝：掩码列不许被 LIKE，非联合表不许按 bizType 筛")
+    @DisplayName("没有事实源的分量一律响亮拒绝：未登记可搜列的 subject 不许 LIKE，非联合表不许按 bizType 筛")
     void componentsWithoutFactSourceAreRefused() {
-        // user 的 phone 是 HMAC 索引（masked 占位，列不进 SELECT）：给它开 LIKE 等于允许"猜完整手机号"
-        assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "user", null, 10,
-                new AdminFilter(null, "138", null, null)))
+        // user 的 keyword 只登记 display_name（见上一条）；公告连明文可搜列都没登记：
+        // 收下 keyword 却不过滤等于给管理员一个"看起来搜过"的全量页。
+        assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "announcement", null, 10,
+                new AdminFilter(null, "公告", null, null)))
                 .isInstanceOf(V2Exception.class).extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
         assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "content", null, 10,
                 new AdminFilter(null, null, "ERRAND", null)))

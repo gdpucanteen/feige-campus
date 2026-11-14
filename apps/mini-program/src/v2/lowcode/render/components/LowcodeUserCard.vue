@@ -17,7 +17,8 @@
       </view>
       <text v-if="bio" class="lowcode-user-card__bio" :style="bioStyle">{{ bio }}</text>
     </view>
-    <text class="lowcode-user-card__button" :style="buttonStyle" @tap.stop="onButtonTap">{{ followStatus }}</text>
+    <text v-if="disabled" class="lowcode-user-card__disabled">{{ disabledText || t('mini.lcTxt.account-unavailable') }}</text>
+    <text v-else class="lowcode-user-card__button" :style="buttonStyle" @tap.stop="onButtonTap">{{ followStatus }}</text>
   </view>
 </template>
 
@@ -28,6 +29,9 @@
  * 卡片点击上抛 tap；按钮点击单独上抛 follow-tap（阻止冒泡）。
  */
 import { computed } from 'vue'
+import { useMiniI18n } from '../../../i18n'
+
+const { t } = useMiniI18n()
 
 const props = defineProps<{
   name: string
@@ -35,6 +39,9 @@ const props = defineProps<{
   bio?: string
   isVerified?: boolean
   followStatus?: string
+  /** 账号不可用（封禁/停用）：只显示状态文案，不给一个还能点的关注/私信按钮 */
+  disabled?: boolean
+  disabledText?: string
   // 样式覆盖
   avatarSize?: number
   avatarBorder?: string
@@ -130,8 +137,8 @@ function onButtonTap(): void { emit('follow-tap') }
   height: 28rpx;
   border-radius: 50%;
   background: var(--feige-primary);
-  color: #ffffff;
-  font-size: calc(18rpx * var(--feige-font-scale, 1));
+  color: var(--feige-on-cta);
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 700;
 }
 .lowcode-user-card__bio {
@@ -146,5 +153,16 @@ function onButtonTap(): void { emit('follow-tap') }
   border-radius: var(--feige-radius-full);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 600;
+}
+.lowcode-user-card__disabled {
+  flex-shrink: 0;
+  padding: 0 20rpx;
+  height: 56rpx;
+  line-height: 56rpx;
+  border-radius: var(--feige-radius-full);
+  border: 1rpx solid var(--feige-border);
+  background: var(--feige-surface);
+  color: var(--feige-text-secondary);
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 </style>

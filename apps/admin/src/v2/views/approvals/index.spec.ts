@@ -13,6 +13,7 @@ const mockAdminApi = {
   createApproval: vi.fn(),
   decideApproval: vi.fn(),
   getApproval: vi.fn(),
+  getApprovalSummary: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -58,6 +59,7 @@ async function mountPage() {
 beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listApprovals.mockResolvedValue(page([approval()]))
+  mockAdminApi.getApprovalSummary.mockResolvedValue({ pendingCount: 3 })
 })
 
 describe('审批中心页（V129）', () => {
@@ -164,6 +166,26 @@ describe('审批中心页（V129）', () => {
     await flushPromises()
     expect(wrapper.vm.detailVisible).toBe(false)
     expect(mockElMessage.error).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('待复核存量卡：进页面即取汇总，复核后重取；读失败不显示 0', async () => {
+    const wrapper = await mountPage()
+    expect(mockAdminApi.getApprovalSummary).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.getApprovalSummary).toHaveBeenCalledWith({ skipCache: true })
+    expect(wrapper.vm.summary?.pendingCount).toBe(3)
+
+    mockAdminApi.decideApproval.mockResolvedValue(approval({ state: 'APPROVED', approvedCount: 1 }))
+    wrapper.vm.openDecision(approval(), 'APPROVE')
+    await wrapper.vm.submitDecision()
+    await flushPromises()
+    expect(mockAdminApi.getApprovalSummary).toHaveBeenCalledTimes(2)
+
+    mockAdminApi.getApprovalSummary.mockRejectedValue(new Error('汇总不可用'))
+    await wrapper.vm.loadSummary()
+    // 失败时 summary 置 null 且留错误码：0 会被读成"没有待办了"。
+    expect(wrapper.vm.summary).toBeNull()
+    expect(wrapper.vm.summaryError).toContain('汇总不可用')
     wrapper.unmount()
   })
 })

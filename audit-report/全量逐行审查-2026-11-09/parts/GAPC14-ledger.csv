@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/AdminIpWhitelistProperties.java,102,完整读,152,有问题,GAPC14-P3-002,读51-152；空白名单=全放行 allows() L87,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/FlywayEndpointMigrationStatusSource.java,25,完整读,95,无问题,读71-95；按installedRank取head逻辑正确，无问题,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2GatewayProperties.java,0,完整读,80,无问题,前批已覆盖至末行(start=80=EOF)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2RateLimitProperties.java,0,完整读,54,无问题,前批已覆盖至末行(start=60>EOF=54)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2ValueJsonModule.java,0,完整读,55,无问题,前批已覆盖至末行(start=55=EOF)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2WebConfiguration.java,137,完整读,241,有问题,GAPC14-P3-002;GAPC14-P3-003,读105-241；permitAll L236与require-configured默认false,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/error/RestErrorHandler.java,0,完整读,164,无问题,前批已覆盖至末行(start=180>EOF=164)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/error/TraceIdFilter.java,38,完整读,108,无问题,读71-108；traceId字符集校验与require()拒绝空trace，无问题,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/AdminStateVocabulary.java,0,完整读,720,无问题,前批已覆盖至末行(start=822>EOF=720)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminActivitySignupController.java,0,完整读,92,无问题,前批已覆盖至末行(start=102>EOF=92)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminAdSlotController.java,0,完整读,131,无问题,前批已覆盖至末行(start=147>EOF=131)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminAgreementController.java,0,完整读,152,无问题,前批已覆盖至末行(start=169>EOF=152)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminApprovalController.java,0,完整读,190,无问题,前批已覆盖至末行(start=223>EOF=190)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminCampusController.java,0,完整读,128,无问题,前批已覆盖至末行(start=141>EOF=128)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminClientErrorReportController.java,0,完整读,116,无问题,前批已覆盖至末行(start=129>EOF=116)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminContactConfigController.java,0,完整读,87,无问题,前批已覆盖至末行(start=98>EOF=87)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminDirectMessageController.java,0,完整读,117,无问题,前批已覆盖至末行(start=133>EOF=117)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandConfigController.java,58,完整读,338,有问题,GAPC14-P3-001,读281-338；fee-sharing配置审计L312用浮点除法,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandOrderController.java,0,完整读,380,无问题,前批已覆盖至末行(start=421>EOF=380)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandProfileController.java,0,完整读,127,无问题,前批已覆盖至末行(start=144>EOF=127)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandRiderController.java,0,完整读,494,无问题,前批已覆盖至末行(start=533>EOF=494)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandRiskController.java,0,完整读,414,无问题,前批已覆盖至末行(start=462>EOF=414)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandZoneController.java,0,完整读,144,无问题,前批已覆盖至末行(start=166>EOF=144)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminForumSettingsController.java,0,完整读,66,无问题,前批已覆盖至末行(start=75>EOF=66)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminFundsController.java,0,完整读,262,无问题,前批已覆盖至末行(start=292>EOF=262)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminModerationController.java,778,完整读,1078,有问题,GAPC14-P2-001;GAPC14-P2-002,读301-1078；批量审核理由缺省与幂等键共享,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminNavConfigController.java,27,完整读,119,无问题,读93-119；NavConfigUpdateRequest契约字段齐全，无问题,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminNotificationChannelsController.java,0,完整读,98,无问题,前批已覆盖至末行(start=107>EOF=98)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java,0,完整读,895,无问题,前批已覆盖至末行(start=949>EOF=895)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOrderController.java,252,完整读,602,有问题,GAPC14-P3-004,读351-602；课程导入学期起点缺省LocalDate.now() L442,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPaymentChannelConfigController.java,0,完整读,171,无问题,前批已覆盖至末行(start=187>EOF=171)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPaymentSettingsController.java,0,完整读,184,无问题,前批已覆盖至末行(start=206>EOF=184)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPushTasksController.java,0,完整读,131,无问题,前批已覆盖至末行(start=144>EOF=131)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReadController.java,601,完整读,801,无问题,读201-801；读模型行视图/统计/审计日志，金额均long minor经V2Wire换算，无问题,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReportController.java,0,完整读,182,无问题,前批已覆盖至末行(start=208>EOF=182)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRequests.java,0,完整读,81,无问题,前批已覆盖至末行(start=91>EOF=81)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReviewNotificationController.java,0,完整读,37,无问题,前批已覆盖至末行(start=43>EOF=37)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRewardController.java,0,完整读,222,无问题,前批已覆盖至末行(start=250>EOF=222)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRoleController.java,0,完整读,162,无问题,前批已覆盖至末行(start=192>EOF=162)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandCatalogController.java,0,完整读,95,无问题,前批已覆盖至末行(start=116>EOF=95)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandCommentController.java,0,完整读,53,无问题,前批已覆盖至末行(start=61>EOF=53)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandDisputeController.java,0,完整读,157,无问题,前批已覆盖至末行(start=176>EOF=157)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandProfileController.java,0,完整读,205,无问题,前批已覆盖至末行(start=229>EOF=205)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandReviewController.java,0,完整读,332,无问题,前批已覆盖至末行(start=363>EOF=332)，本批无gap,reviewer=GAP@wave1
+GAPC14,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandSettingsController.java,0,完整读,196,无问题,前批已覆盖至末行(start=210>EOF=196)，本批无gap,reviewer=GAP@wave1

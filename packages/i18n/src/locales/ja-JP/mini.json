@@ -9,12 +9,16 @@
       "party-poll-unavailable": "オフ会・投票は匿名投稿できません（安全と公開のポリシー）"
     },
     "common": {
+      "notificationsCenter": "通知",
       "loading": "Loading…",
       "adminModeOn": "管理者ビュー：投稿/コメントを長押しで管理操作",
       "read": "Read",
       "unread": "Unread",
       "confirm": "OK",
       "cancel": "Cancel",
+      "undo": "元に戻す",
+      "pending-work": "対応待ち",
+      "pending-work-hint": "注文と審査に対応事項があります",
       "needLogin": "Sign-in required",
       "loadFailedTitle": "Failed to load",
       "reload": "Reload",
@@ -104,15 +108,22 @@
       "abnormalHandling": "Exception handling",
       "blacklistUser": "Block user",
       "muteUser": "Mute user",
-      "campusCircle": "Campus circle"
+      "campusCircle": "Campus circle",
+      "empty": "まだ何もありません"
     },
     "shared": {
+      "missingParamsTitle": "リンクが不完全です",
+      "forbiddenTitle": "アクセスできません",
+      "forbiddenCopy": "この内容は自校限定です。またはこの権限がありません",
+      "verifyRequiredTitle": "学生認証が必要です",
       "studentVerifyGuide": "Complete student verification to view",
       "studentVerifyAction": "Complete student verification",
       "signInAction": "Sign in",
       "networkUnstable": "Network is unstable, please check and retry",
       "loginToView": "Sign in to view this content",
       "requestFailed": "Request failed, please try again later",
+        "resourceGone": "この内容は存在しないか、削除されました",
+        "goneTitle": "内容が見つかりません",
       "justNow": "Just now",
       "minutesAgo": "{count} min",
       "hoursAgo": "{count} h",
@@ -159,6 +170,20 @@
       "step3Title": "Call a runner",
       "step3Desc": "Get parcels and meals delivered to your dorm",
       "publishBubble": "Tap here to post your first moment"
+    },
+    "page": {
+      "agreement": "規約とポリシー",
+      "contentDetail": "コンテンツ詳細",
+      "course": "講座詳細",
+      "editorPreview": "Feige Campus ページプレビュー",
+      "feedback": "フィードバック",
+      "follows": "フォローとフォロワー",
+      "listingPublish": "中古商品を出品",
+      "lowcode": "ローコードページ",
+      "membership": "中古マーケット会員",
+      "secondhandOrder": "中古注文",
+      "settings": "プライバシー設定",
+      "userProfile": "プロフィール"
     },
     "contentDetail": {
       "verifyCta": "Complete student verification",
@@ -293,6 +318,7 @@
       "ratingTagAccuracy": "説明どおり",
       "ratingTagHandoff": "受け渡しがスムーズ",
       "sellerRefundHint": "返金を承認",
+      "sellerRefundDeadlineHint": "{minutes} 分以内に対応してください（承認または拒否）。超過すると購入者の請求額で自動返金されます",
       "sellerApproveConfirm": "承認すると購入者へ返金されます。不同意の場合は購入者に仲裁を案内してください。",
       "refundApproved": "返金を承認しました。入金を待っています",
       "refundApproveFailed": "返金承認に失敗しました",
@@ -322,18 +348,34 @@
       "youMayLike": "You may also like",
       "inPersonPickup": "Meet up / pickup",
       "viewerCountLine": "{count} 人が閲覧",
-      "newViewerCountLine": " · 今日 {count} 人追加"
+      "newViewerCountLine": " · 今日 {count} 人追加",
+      "payoutHoldUntil": "代金到着期間は {time} まで（終了後に出金可能）",
+      "payoutHoldOver": "到着期間は終了済み。解除後に出金できます",
+      "ordersEmpty": "中古注文はまだありません",
+      "openDetail": "詳細を開いて対応",
+      "arbitrationOpen": "仲裁中",
+      "arbitrationResolved": "仲裁完了",
+      "arbitrationRejected": "仲裁却下",
+      "evidenceDeadline": "証拠提出期限 {time}（期限後の提出は遅延として記録されます）",
+      "paymentDeadline": "{time} までにお支払いください（超過で注文は自動クローズ）",
+      "shipmentDeadline": "{time} までに発送してください（超過で自動クローズ・返金）",
+      "autoReleaseBefore": "遅くとも {time} に自動で送金されます",
+      "ratingDeadline": "{time} までに評価できます（超過分は受理されません）"
     },
     "wallet": {
+      "paymentsCta": "支払い履歴",
       "title": "Wallet",
       "available": "Available balance",
       "frozen": "Frozen",
+      "afterSaleHold": "アフターケア保留",
+      "afterSaleHoldNote": "中古注文の受取確認後、代金は一定期間保留されます。未解決の仲裁を含め注文が完全に終結すると自動的に解除され、出金できます。",
       "topupPlaceholder": "Enter top-up amount (CNY)",
       "topupCta": "Top up",
       "notOpened": "Wallet not opened yet — it opens automatically on your first top-up",
       "ledgerTitle": "Transactions",
       "ledgerLoading": "Loading transactions…",
       "ledgerEmpty": "No transactions yet",
+      "balanceAfter": "残高 {amount}",
       "loadingMore": "Loading more…",
       "retrySuffix": "tap to retry",
       "exhausted": "No more transactions",
@@ -492,6 +534,7 @@
       "membership": "Membership",
       "publishSecondhand": "Sell secondhand",
       "riderOnboarding": "Become a rider",
+      "riderInvites": "指名依頼",
       "errand": "Campus errands",
       "addressBook": "Address book",
       "feedback": "Send feedback",
@@ -514,6 +557,18 @@
       "verified": "Verified",
       "unverified": "Not verified",
       "pending": "Under review",
+      "board": {
+        "title": "ボード",
+        "loading": "ボードの内容を読み込み中…",
+        "empty": "このボードにはまだ投稿がありません",
+        "emptyNote": "最初にここへ投稿してみましょう。",
+        "loadingMore": "読み込み中…",
+        "retrySuffix": "タップで再試行",
+        "exhausted": "最後まで表示しました",
+        "loadFailed": "ボードの内容を読み込めませんでした",
+        "loadMoreFailed": "追加の読み込みに失敗しました",
+        "anonymous": "匿名ユーザー"
+      },
       "verification": {
         "UNVERIFIED": "Not verified",
         "PENDING": "Under review",
@@ -544,8 +599,14 @@
       "labelPickup": "Pickup: ",
       "labelDropoff": "Dropoff: ",
       "labelItem": "Item: ",
+      "labelSource": "出所：",
       "labelValue": "Declared value",
       "expectedDelivery": "by {time}",
+      "acceptanceDeadline": "{time} までに受注者が現れない場合、自動的に期限切れとなり全額返金されます",
+      "pickupDeadline": "{time} までに受け取りが必要です（超過はライダーの不履行とみなされます）",
+      "deliveryDeadline": "{time} までに配達が必要です（超過時はプラットフォームが介入します）",
+      "afterSaleDeadline": "アフターサービス期限は {time} まで（以降は受付しません）",
+      "paymentDeadline": "{time} までに支払いを完了してください（期限を過ぎると自動的にクローズされます）",
       "expectedDeliveryPrefix": "Delivery ",
       "emptyPublisher": "No errand orders you published yet",
       "emptyRider": "No errand orders you accepted yet",
@@ -565,7 +626,8 @@
       "handoffWithdrawFailed": "引き継ぎの撤回に失敗しました。後でもう一度お試しください",
       "handoffConfirmed": "引き継ぎを承認しました",
       "handoffConfirmFailed": "引き継ぎの承認に失敗しました。後でもう一度お試しください",
-      "handoffLoadFailed": "引き継ぎ状態の読み込みに失敗しました"
+      "handoffLoadFailed": "引き継ぎ状態の読み込みに失敗しました",
+      "openDetail": "詳細を見る"
     },
     "riderOnboarding": {
       "sectionQualification": "Rider qualification",
@@ -579,7 +641,9 @@
       "submittedDocsPrefix": "Submitted: ",
       "evaluatedAtPrefix": "Evaluated at: ",
       "termsVersionPrefix": "Rider terms version: ",
-      "noEvaluation": "No qualification evaluation yet; it will be generated after you submit materials"
+      "noEvaluation": "No qualification evaluation yet; it will be generated after you submit materials",
+      "noProfile": "配達員プロフィールがまだありません。登録ページで書類を提出してください。",
+      "openEntry": "登録ページを開く"
     },
     "publish": {
       "composeTitle": "New post",
@@ -642,6 +706,15 @@
       "tradeModeMeetup": "Meetup",
       "tradeModeShippingBuyer": "Shipping · buyer pays",
       "tradeModeFreeShipping": "Free shipping",
+      "errandFeeTitle": "配送料",
+      "errandWeightPlaceholder": "商品の重量",
+      "errandWeightUnit": "g",
+      "errandFeeBearerHint": "配達を依頼した時だけ発生します。金額は学内の重量表で決まり、負担者だけ選んでください。",
+      "errandFeeBearerSeller": "送料無料（出品者負担）",
+      "errandFeeBearerBuyer": "購入者負担",
+      "errandFeeEstimate": "配送料の目安 {fee}（{kg}kg）",
+      "errandFeeOverweight": "学内の対応上限（最大 {kg}kg）を超えています。サポートにご連絡ください。",
+      "errandFeeDisabled": "この学内では中古品の配達は未対応です",
       "followSeller": "Follow seller",
       "following": "Following",
       "followSuccess": "Seller followed",
@@ -713,7 +786,19 @@
       "suggestedFee": "Suggested CNY {amount} (estimated by distance; you make the final price)",
       "suggestedEta": "約 {minutes} 分で届く見込み（参考）",
       "modeNative": "ネイティブフォーム",
-      "modePreview": "低コード版プレビュー"
+      "modePreview": "低コード版プレビュー",
+      "sourceSecondhandHint": "この依頼はフリマ注文の配送です。受け取り・配送先は買い手と合意した実際の場所を入力してください。配送料と商品代金は別々に精算されます。",
+      "estimatePending": "スマート見積もり中…",
+      "estimateTier": "最大 {p1} kg の料金帯で計算",
+      "estimateNoListing": "商品情報を取得できないため送料を見積もれません：注文ページから再度開いてください",
+      "estimateNoWeight": "この商品は重量が未入力です：商品に重量を入力してから配達を依頼してください",
+      "estimateDisabled": "このキャンパスでは重量制の料金設定が有効になっていないため、配達を依頼できません",
+      "estimateOverweight": "商品が設定された最重量帯（{p1} kg）を超えています：サポートへ人工見積もりをご依頼ください",
+      "estimateFailed": "送料の見積もりに失敗しました。しばらくしてから再試行してください",
+      "sellerBorneAdvanceHint": "出品者負担：この送料はプラットフォームが立て替え、精算時に売上から差し引きます",
+      "confirmTitle": "商品の準備はできましたか？",
+      "confirmContent": "確認すると配達員がこの注文で受け取りに伺います。見積もり {p1} はプラットフォームが立て替え、精算時に売上から差し引きます。",
+      "sourceDuplicate": "このフリマ注文には進行中の配送依頼があります。配送注文で完了またはキャンセルしてください。"
     },
     "settings": {
       "dmPermissionTitle": "Who can message me",
@@ -800,9 +885,110 @@
       "selfHint": "This is your profile",
       "showcaseTitle": "On sale",
       "noImage": "No image",
-      "emptyFeedCopy": "Posts will appear here after you publish or follow someone."
+      "emptyFeedCopy": "Posts will appear here after you publish or follow someone.",
+      "unavailableNotice": "このアカウントは現在利用できません。フォローとメッセージ送信はできません。"
+    },
+    "payments": {
+      "title": "支払い履歴",
+      "hint": "すべての支払いと返金の履歴。行を開くと返金状況を確認できます。",
+      "loading": "読み込み中…",
+      "empty": "支払い履歴はまだありません",
+      "loadFailed": "支払い履歴を読み込めませんでした",
+      "loadMoreFailed": "追加の読み込みに失敗しました",
+      "loadingMore": "追加読み込み中…",
+      "retrySuffix": "タップして再試行",
+      "exhausted": "これ以上ありません",
+      "refunded": "返金済み {p1}",
+      "detailTitle": "支払い詳細",
+      "bizLabel": "取引種別",
+      "channelLabel": "支払いチャネル",
+      "createdAt": "作成日時",
+      "paidAt": "支払い日時",
+      "refundedLabel": "返金済み金額",
+      "refundTitle": "返金",
+      "refundAmount": "返金額",
+      "refundReason": "返金理由",
+      "refundCreatedAt": "申請日時",
+      "refundSettledAt": "返金完了日時",
+      "refreshRefund": "返金状況を更新",
+      "applyTitle": "返金を申請",
+      "applyHint": "セルフ返金はウォレット入金など非エスクロー支払いのみ。フリマ/代行/イベントは該当注文ページから申請してください。",
+      "amountLabel": "返金額（元）",
+      "amountPlaceholder": "残りの返金可能額まで",
+      "reasonLabel": "返金理由",
+      "reasonPlaceholder": "理由を入力（2〜500文字）",
+      "applyCta": "返金申請を送信",
+      "notRefundable": "この支払いはここでは返金できません。エスクロー取引は注文ページで処理してください。",
+      "missingId": "支払いIDがないため詳細を開けません",
+      "amountInvalid": "正しい返金額を入力してください",
+      "amountTooLarge": "返金額が残りの返金可能額を超えています",
+      "reasonInvalid": "返金理由は2〜500文字で入力してください",
+      "applyFailed": "返金申請の送信に失敗しました。後でもう一度お試しください",
+      "refundLoadFailed": "返金状況を更新できませんでした",
+      "biz": {
+        "walletTopUp": "ウォレット入金",
+        "vip": "会員",
+        "aiToken": "AIクレジット",
+        "scoreRedeem": "ポイント交換",
+        "tip": "チップ",
+        "errand": "代行",
+        "secondhand": "フリマ",
+        "activity": "イベント"
+      },
+      "status": {
+        "created": "作成済み",
+        "paying": "支払い中",
+        "succeeded": "支払い済み",
+        "failed": "支払い失敗",
+        "closed": "クローズ",
+        "refunded": "全額返金済み",
+        "partialRefunded": "一部返金"
+      },
+      "channel": {
+        "wechat": "WeChat Pay",
+        "tianque": "Tianque Pay",
+        "wallet": "ウォレット残高",
+        "offline": "オフライン"
+      },
+      "refundStatus": {
+        "requested": "申請済み",
+        "processing": "返金処理中",
+        "succeeded": "返金成功",
+        "failed": "返金失敗"
+      }
     },
     "security": {
+      "permissionsTitle": "自分の権限",
+      "permissionsHint": "この学校での有効な権限を読み取り専用で表示します。実際の強制はサーバー側で行われます。",
+      "permissionsLoading": "権限を読み込み中…",
+      "permissionsError": "権限の読み込みに失敗しました",
+      "permissionsCustom": "カスタムロール：{p1}",
+      "permissionsBuiltin": "組み込みロールの権限",
+      "permissionsEmpty": "追加の権限はありません",
+      "permissionsLoadFailed": "権限を読み込めませんでした。後でもう一度お試しください",
+      "mfaTitle": "二段階認証",
+      "mfaHint": "管理者アカウントがTOTP認証器を連携すると、返金や付与などの高リスク操作にワンタイムコードが必要になります。",
+      "mfaLoading": "連携状況を確認中…",
+      "mfaLoadFailed": "二段階認証の状況を確認できませんでした",
+      "mfaEnrolled": "TOTP認証器が連携されています。機種変更時はプラットフォーム管理者が解除したうえで再連携してください。",
+      "mfaStart": "認証器を連携",
+      "mfaPasswordPlaceholder": "現在のパスワードを入力",
+      "mfaPasswordHint": "連携時に現在のパスワードを再確認し、トークン盗難によるMFA乗っ取りを防ぎます。",
+      "mfaPasswordInvalid": "現在のパスワードは8〜128文字である必要があります",
+      "mfaGenerate": "連携キーを生成",
+      "mfaEnrollFailed": "連携キーの生成に失敗しました。後でもう一度お試しください",
+      "mfaAlreadyEnrolled": "このアカウントはMFA連携済みです。機種変更時はプラットフォーム管理者に解除を依頼してください",
+      "mfaAdminOnly": "管理者アカウントのみ二段階認証を連携できます",
+      "mfaScanHint": "Google Authenticator / Microsoft Authenticator に次のキーを手動で追加してください。",
+      "mfaSecret": "TOTPキー",
+      "mfaCopySecret": "キーをコピー",
+      "mfaExpires": "連携チケットの有効期限：{p1}",
+      "mfaCode": "ワンタイムコード",
+      "mfaCodePlaceholder": "6桁のコードを入力",
+      "mfaCodeInvalid": "コードの形式が正しくありません",
+      "mfaConfirm": "連携を確認",
+      "mfaVerifyFailed": "コード検証に失敗しました。端末の時刻同期を確認して再試行してください",
+      "mfaSuccess": "二段階認証を連携しました",
       "changePassword": "Change password",
       "changePasswordHint": "Other devices will be signed out; the current device stays signed in",
       "currentPassword": "Current password",
@@ -1287,7 +1473,390 @@
       "errorCopy": "Please pull down to refresh and retry later",
       "staleNotice": "Failed to load the new version; showing the latest valid version"
     },
+    "lcTxt": {
+      "secondhand-order-page-title": "自分の中古注文",
+      "secondhand-order-empty": "中古注文はまだありません",
+      "secondhand-order-open": "詳細を開いて対応",
+      "secondhand-order-buy": "買った注文",
+      "secondhand-order-sell": "売った注文",
+      "secondhand-order-discover": "フリマ市場",
+      "secondhand-order-mine": "出品中",
+      "errand-order-page-title": "自分の代行依頼",
+      "errand-order-empty": "代行依頼はまだありません",
+      "errand-order-open": "詳細を開いて対応",
+      "errand-order-publish": "代行依頼を出す",
+      "errand-order-published": "自分が依頼した注文",
+      "errand-order-accepted": "自分が受注した注文",
+      "errand-order-board": "受注広場",
+      "help-page-title": "ヘルプとサポート",
+      "help-faq-title": "よくある質問",
+      "help-search-placeholder": "質問を検索",
+      "help-empty": "該当する質問が見つかりません",
+      "help-ask-this": "この質問について問い合わせる",
+      "invite-page-title": "クラスメートを招待",
+      "feedback-page-title": "マイフィードバック",
+      "wallet-page-title": "ウォレット",
+      "feedback-submit": "フィードバックを送信",
+      "invite-tier-title": "招待ステップ特典",
+      "feedback-reply-label": "サポートの返信",
+      "feedback-empty": "まだフィードバックを送信していません",
+      "invite-load-failed": "招待情報の読み込みに失敗しました",
+      "feedback-history-title": "マイフィードバック",
+      "help-and-customer-service": "ヘルプとサポート",
+      "wallet-ledger-title": "明細",
+      "feedback-no-reply": "返信はまだありません",
+      "wallet-ledger-empty": "明細はまだありません",
+      "invite-redeem": "招待コードを引き換える",
+      "wallet-topup": "チャージ",
+      "wallet-withdraw": "出金",
+      "wallet-withdrawals": "出金履歴",
+      "wallet-payments": "支払い履歴",
+      "feige-campus": "飛鴿キャンパス",
+      "secondhand-errands-and-events-campus-life-in-one": "中古・配送・イベント、キャンパスライフをまとめて",
+      "campus-events": "キャンパスイベント",
+      "club-recruitment": "サークル募集",
+      "event-plaza": "イベント広場",
+      "campus-notices": "キャンパスお知らせ",
+      "share-platform": "シェアプラットフォーム",
+      "latest-events": "最新イベント",
+      "contact-support": "サポートに連絡",
+      "create-post": "投稿する",
+      "event-title-tap-to-edit": "イベントタイトル（タップして編集）",
+      "registration-open": "受付中",
+      "time-left-to-register": "受付締切まで",
+      "sign-in-to-register": "ログインして申し込む",
+      "register-now": "今すぐ申し込む",
+      "you-may-also-like": "おすすめ",
+      "product-title-tap-to-edit": "商品タイトル（タップして編集）",
+      "price-and-discounts-are-final-at-checkout": "価格と割引は購入手続き画面が優先",
+      "7-day-returns": "7日以内返品可",
+      "student-verification": "学生認証",
+      "more-for-you": "こちらもどうぞ",
+      "buy-now": "今すぐ購入",
+      "list-title-tap-to-edit": "リストタイトル（タップして編集）",
+      "search": "検索",
+      "all": "すべて",
+      "popular": "人気",
+      "no-content-yet-tap-the-button-below-to": "まだ内容がありません。下のボタンから最初の投稿を公開しましょう。",
+      "load-more": "さらに読み込む",
+      "no-more": "これ以上ありません",
+      "article-title-tap-to-edit": "記事タイトル（タップして編集）",
+      "author": "著者",
+      "related": "関連おすすめ",
+      "back-to-home": "ホームに戻る",
+      "share": "シェア",
+      "username-tap-to-edit": "ユーザー名（タップして編集）",
+      "verified": "認証済み",
+      "publish": "投稿",
+      "followers": "フォロワー",
+      "likes": "いいね",
+      "my-orders": "注文履歴",
+      "my-favorites": "お気に入り",
+      "my-wallet": "マイウォレット",
+      "address-book": "住所帳",
+      "membership": "メンバーシップ",
+      "my-posts": "自分の投稿",
+      "notifications": "通知センター",
+      "settings": "設定",
+      "campus-forum": "キャンパスフォーラム",
+      "trending-topics-peer-q-a-and-group-orders": "人気トピック・Q&A・共同購入",
+      "help": "助けを求める",
+      "secondhand": "中古",
+      "group-up": "グループ募集",
+      "new-post": "投稿する",
+      "go-to-plaza": "広場へ",
+      "campus-errands": "キャンパス配送",
+      "campus-pickup-and-delivery-fully-trackable": "学内配送・全行程追跡",
+      "order-details": "注文情報",
+      "pickup-address": "集荷先",
+      "select-pickup-address": "集荷先を選択",
+      "delivery-address": "配達先",
+      "select-delivery-address": "配達先を選択",
+      "item-name-specs-optional": "品名・仕様（任意）",
+      "expected-delivery-fee-cny": "希望配送料（元）",
+      "base-fee-the-final-amount-is-shown-on": "基本配送料。実際の金額は受注画面で確定",
+      "place-order": "今すぐ注文",
+      "a-campus-rider-will-accept-and-deliver-after": "投稿後、学内配送員が受注して配達します",
+      "secondhand-marketplace": "中古マーケット",
+      "electronics": "デジタル",
+      "books": "本",
+      "lifestyle": "生活",
+      "no-listings-yet-tap-the-button-below-to": "まだ出品がありません。下のボタンから最初の商品を出品しましょう。",
+      "post-listing": "出品する",
+      "for-you": "おすすめ",
+      "latest": "最新",
+      "same-school": "同じ学校",
+      "no-posts-yet-share-an-update-so-classmates": "まだ投稿がありません。近況を投稿して同級生に見つけてもらいましょう。",
+      "post-update": "近況を投稿",
+      "write-something": "何か書いてみましょう",
+      "text-images-topics-polls-and-group-posts-support": "テキスト・画像・トピック・投票・グループ募集に対応。下書きは自動保存されます。",
+      "open-composer": "投稿画面を開く",
+      "post-details": "投稿詳細",
+      "feed": "フィード",
+      "post-title": "投稿タイトル",
+      "comments": "コメント",
+      "no-comments-yet-be-the-first-to-say": "まだコメントがありません。最初の一言をどうぞ。",
+      "load-more-comments": "コメントをさらに読み込む",
+      "no-more-comments": "これ以上コメントはありません",
+      "back-to-feed": "フィードに戻る",
+      "messages": "メッセージ",
+      "new-message": "メッセージを送る",
+      "no-messages-yet-start-a-chat-from-a": "まだメッセージがありません。プロフィールや商品詳細から会話を始めましょう。",
+      "chat": "チャット",
+      "message-list": "メッセージ一覧",
+      "no-messages-yet-open-the-chat-page-to": "まだメッセージがありません。チャット画面で最初のメッセージを送りましょう。",
+      "reply": "返信する",
+      "search-posts-and-topics-as-you-type": "投稿やトピックを入力と同時に検索",
+      "enter-a-keyword-to-search": "キーワードを入力して検索",
+      "site-search": "サイト内検索",
+      "search-posts-classmates-and-listings-as-you-type": "投稿・同級生・中古品を入力と同時に検索",
+      "posts": "投稿",
+      "no-matching-posts": "一致する投稿はありません",
+      "load-more-posts": "投稿をさらに読み込む",
+      "no-more-posts": "これ以上投稿はありません",
+      "classmates": "同級生",
+      "no-matching-classmates": "一致する同級生はいません",
+      "load-more-classmates": "同級生をさらに読み込む",
+      "no-more-classmates": "これ以上同級生はいません",
+      "no-matching-listings": "一致する出品はありません",
+      "load-more-listings": "出品をさらに読み込む",
+      "no-more-listings": "これ以上出品はありません",
+      "notifications-2": "通知",
+      "no-notifications-yet-interactions-and-system-ale": "通知はまだありません。リアクションやシステム通知がここに表示されます。",
+      "manage-in-notifications": "通知センターで確認",
+      "notifications-and-messages": "通知とメッセージ",
+      "master-switch-quiet-hours-and-per-type-opt": "全体スイッチ・通知停止時間帯・種類別の配信停止。保存後すぐに反映されます。",
+      "who-can-message-me": "メッセージを受け取る相手",
+      "users-who-do-not-meet-the-criteria-will": "条件を満たさないユーザーには、プロフィールや投稿にメッセージボタンが表示されません。",
+      "everyone": "すべてのユーザー",
+      "any-campus-user-except-signed-out-visitors": "未ログインの訪問者を除くすべてのキャンパスユーザー",
+      "verified-users-only": "認証済みユーザーのみ",
+      "users-who-completed-campus-verification": "キャンパス認証を完了したユーザー",
+      "people-i-follow-only": "フォロー中のユーザーのみ",
+      "only-people-you-follow-can-start-a-conversation": "フォローしているユーザーのみ会話を開始できます",
+      "messages-off": "メッセージを無効化",
+      "no-message-entry-is-shown-to-anyone": "すべてのユーザーにメッセージ入口を表示しません",
+      "show-my-following-list": "フォローリストを表示",
+      "when-off-others-cannot-see-who-you-follow": "オフにすると、他のユーザーはプロフィールでフォロー相手を見られません。自分のフォロー画面は影響を受けません。",
+      "show-my-favorites": "お気に入りを表示",
+      "favorites-has-no-public-entry-yet-so-enabling": "お気に入りには現在公開入口がないため、オンにしても新しい公開場所は生まれません。サーバー状態を反映するためスイッチを保持します。",
+      "show-wallet-entry-on-profile": "プロフィールにウォレット入口を表示",
+      "when-off-the-wallet-entry-disappears-from-your": "オフにすると公開プロフィールからウォレット入口が消えます。自分のウォレット利用には影響しません。",
+      "allow-search-by-nickname": "ニックネームでの検索を許可",
+      "when-off-you-can-still-search-others-by": "オフでも他のユーザーをニックネームで検索できますが、相手はあなたを見つけられません。",
+      "show-campus-verification-badge": "キャンパス認証バッジを表示",
+      "when-off-the-badge-is-hidden-from-your": "オフにするとプロフィールにバッジが表示されません。認証状態自体は取り消されません。",
+      "save-privacy-settings": "プライバシー設定を保存",
+      "changes-apply-immediately-and-sync-to-the-server": "保存後すぐに反映され、サーバーに同期されます。別の端末でも同じ設定が適用されます。",
+      "appearance-and-language": "外観と言語",
+      "language-theme-and-text-size-are-stored-on": "言語・テーマ・文字サイズはこの端末にのみ保存され、変更後すぐに反映されます。",
+      "consent-records": "同意記録",
+      "current-required-agreements-and-accepted-version": "現在の必須同意事項と同意済みバージョン。バージョン更新後はここで再同意できます。",
+      "legal-and-account": "法務とアカウント",
+      "terms-privacy-policy-account-deletion-and-sign-o": "利用規約・プライバシーポリシー・アカウント削除・ログアウト。危険な操作は引き続き再確認が必要です。",
+      "no-favorites-yet-create-the-first-one-in": "お気に入りはまだありません。お気に入り画面で最初の1件を作成しましょう。",
+      "manage-favorites": "お気に入りを管理",
+      "no-addresses-yet-add-one-to-use-errand": "住所がまだありません。追加すると配送と中古品の受け取りが利用できます。",
+      "add-or-manage-addresses": "住所を追加・管理",
+      "topics": "トピック広場",
+      "no-topics-yet-topics-are-managed-by-the": "トピックはまだありません。運営側で管理しています。後でもう一度ご確認ください。",
+      "topic-feed": "トピック内容",
+      "no-posts-in-this-topic-yet-include-the": "このトピックにはまだ投稿がありません。投稿時にトピックを付けましょう。",
+      "profile": "プロフィール",
+      "campus-user": "キャンパスユーザー",
+      "campus-profile": "キャンパスプロフィール",
+      "posts-2": "投稿",
+      "this-user-has-no-posts-yet": "このユーザーはまだ投稿がありません",
+      "listings-for-sale": "出品中",
+      "this-user-has-no-listings-yet": "このユーザーはまだ出品がありません",
+      "notice-be-civil-and-kind": "お知らせ：礼儀正しく、思いやりを持って交流しましょう。",
+      "safety-tip-always-verify-identity-before-any-tra": "安全のヒント：送金時は必ず相手の身元を確認してください。",
+      "search-covers-posts-users-and-listings-refine-fu": "検索は投稿・ユーザー・出品の3種類に対応。結果画面でさらに絞り込めます。",
+      "this-profile-is-maintained-by-the-user-report": "プロフィールは本人が管理しています。なりなりを発見した場合は右上のメニューから報告してください。",
+      "from": "〜",
+      "dormitory-a": "寮A棟",
+      "dormitory-b": "寮B棟",
+      "library": "図書館",
+      "canteen-1": "第1食堂",
+      "parcel-station": "宅配便ステーション",
+      "account-unavailable": "アカウントは利用できません",
+      "rider-onboarding-page-title": "配達員登録",
+      "rider-onboarding-empty": "配達員プロフィールがまだありません",
+      "rider-onboarding-open": "登録ページを開く"
+    },
+    "lcTpl": {
+      "secondhandOrder": {
+        "title": "自分の中古注文"
+      },
+      "errandOrder": {
+        "title": "自分の代行依頼"
+      },
+      "help": {
+        "title": "ヘルプとサポート"
+      },
+      "wallet": {
+        "title": "ウォレット"
+      },
+      "invite": {
+        "title": "クラスメートを招待"
+      },
+      "feedback": {
+        "title": "フィードバック"
+      },
+      "campusHome": {
+        "title": "キャンパスホーム"
+      },
+      "activityDetail": {
+        "title": "イベント詳細"
+      },
+      "productDetail": {
+        "title": "商品詳細"
+      },
+      "genericList": {
+        "title": "汎用リスト"
+      },
+      "contentArticle": {
+        "title": "記事ページ"
+      },
+      "profile": {
+        "title": "マイページ"
+      },
+      "forumHome": {
+        "title": "フォーラムホーム"
+      },
+      "errandPublish": {
+        "title": "配送依頼"
+      },
+      "secondhandList": {
+        "title": "中古品"
+      },
+      "feed": {
+        "title": "フィード"
+      },
+      "publish": {
+        "title": "投稿"
+      },
+      "contentDetail": {
+        "title": "投稿詳細"
+      },
+      "dmList": {
+        "title": "ダイレクトメッセージ"
+      },
+      "chat": {
+        "title": "チャット履歴"
+      },
+      "search": {
+        "title": "検索"
+      },
+      "searchAll": {
+        "title": "サイト内検索"
+      },
+      "notifications": {
+        "title": "通知"
+      },
+      "settings": {
+        "title": "設定"
+      },
+      "favorites": {
+        "title": "お気に入り"
+      },
+      "addressBook": {
+        "title": "住所帳"
+      },
+      "topics": {
+        "title": "トピック広場"
+      },
+      "topicFeed": {
+        "title": "トピック内容"
+      },
+      "userProfilePublic": {
+        "title": "プロフィール"
+      },
+      "riderOnboarding": {
+        "title": "配達員登録"
+      },
+      "contentDetailShell": {
+        "title": "投稿詳細の告知枠"
+      },
+      "dmListShell": {
+        "title": "メッセージ一覧ヘッダー"
+      },
+      "chatShell": {
+        "title": "チャット告知枠"
+      },
+      "searchShell": {
+        "title": "検索ページ告知枠"
+      },
+      "userProfileShell": {
+        "title": "プロフィール告知枠"
+      },
+      "walletShell": {
+        "title": "ウォレット・上部告知"
+      },
+      "inviteShell": {
+        "title": "招待・上部告知"
+      },
+      "feedbackShell": {
+        "title": "フィードバック・上部告知"
+      },
+      "helpShell": {
+        "title": "ヘルプ・上部告知"
+      },
+      "errandOrderShell": {
+        "title": "配達依頼・上部告知"
+      },
+      "secondhandOrderShell": {
+        "title": "中古注文・上部告知"
+      },
+      "riderOnboardingShell": {
+        "title": "配達員登録・上部告知"
+      }
+    },
+    "lcShell": {
+      "walletNotice": "ウォールト：入金/出金に異常があれば先に明細を確認し、重複送信しないでください。お問い合わせは「ヘルプとサポート」から。",
+      "inviteNotice": "招待：報酬は招待された方が初回注文を完了した場合のみ。同一端末/アカウントの重複登録は対象外です。",
+      "feedbackNotice": "フィードバック：送信後はこのページで対応状況を確認できます。緊急の場合は「ヘルプとサポート」へ。",
+      "helpNotice": "ヘルプ：まずキーワード検索。解決しない場合は、スクリーンショット付きのチケットを送信してください。",
+      "errandOrderNotice": "配送依頼：注文状況はサーバーが正です。住所変更・キャンセルは注文詳細から行ってください。",
+      "secondhandOrderNotice": "中古注文：取引はプラットフォームのエスクロー決済で。外部送金や外部チャットは保護されません。",
+      "riderOnboardingNotice": "配達員登録：提出書類は審査のみに使用します。証明写真は鮮明で遮りのないものにしてください。"
+    },
     "tpl": {
+      "holding-to-drag": "商品を長押しして上下にドラッグすると順序が変わります。離してから「保存」を押してください",
+      "exit-sort": "並び替えを終了",
+      "save-sort": "保存",
+      "save-sort-title": "商品の順序を保存",
+      "save-sort-body": "現在の在庫 {p1} 件を新しい順序で保存します。理由は監査ログに記録されます（空欄は既定の理由）。",
+      "sort-saved": "{p1} 件を新しい順序で保存しました",
+      "sort-partial": "{p1} 件を保存しました。{p2} 件は販売中でないため対象外です",
+      "no-listing-to-sort": "並び替えできる在庫商品がありません",
+      "no-permission": "商品管理の権限がありません",
+      "load-failed": "読み込みに失敗しました。タップで再試行",
+      "batch-select": "まとめて選択",
+      "batch-selected": "{p1} 件を選択中",
+      "batch-exit": "終了",
+      "batch-dispose": "処理",
+      "batch-delete": "まとめて削除",
+      "batch-restore": "まとめて復元",
+      "batch-pin": "まとめて固定",
+      "batch-unpin": "まとめて固定解除",
+      "batch-confirm-title": "一括処理",
+      "batch-confirm-body": "{p1} 件を処理します。理由は監査ログに記録されます（空欄は既定の理由）。",
+      "batch-done": "{p1} 件を処理しました",
+      "batch-partial": "成功 {p1} 件、失敗 {p2} 件",
+      "user-record": "アカウント情報",
+      "user-banned-yes": "状態：停止中",
+      "user-banned-no": "状態：正常",
+      "user-ban-reason": "停止理由",
+      "user-muted-until": "ミュート期限",
+      "user-not-muted": "ミュートされていません",
+      "user-last-active": "最終アクティブ",
+      "user-unban": "停止を解除",
+      "user-unmute": "ミュートを解除",
+      "user-unbanned": "停止を解除しました",
+      "user-unmuted": "ミュートを解除しました",
+      "user-card-failed": "アカウント情報の読み込みに失敗しました。しばらくしてから再試行してください",
+      "user-card-no-action": "このアカウントに解除すべき処分はありません（または現在の権限に処置が含まれていません）",
       "image-loading": "Image loading…",
       "pay": "Pay",
       "escrow-released": "Escrow released",
@@ -1314,6 +1883,9 @@
       "starting-payment": "Starting payment…",
       "confirm-receipt": "Confirm receipt",
       "confirm-shipment": "Confirm shipment",
+      "ask-errand-to-send": "配送依頼を出す",
+      "ask-errand-hint": "配送はあなたが発注し、配送料は別途精算されます。配送完了は自動的に受け取り確認にならず、商品代金はエスクロー手順で精算されます。",
+      "source-secondhand-order": "フリマ注文",
       "release-payment": "Release payment",
       "mark-return-received": "Mark return received",
       "start-arbitration": "Start arbitration",
@@ -1337,6 +1909,8 @@
       "feeBreakdownTitle": "費用内訳",
       "feeItemAmount": "商品金額",
       "feeBuyerService": "購入者サービス料",
+      "feeErrandFee": "配送代行料（商品代金と一緒に支払い）",
+      "feeErrandRefundNote": "配送代行料は商品代金の返金に含まれません。配達員が受け取る前は商品代金と一緒に返金され、受け取った後は返金されません。",
       "feeBuyerTotal": "購入者支払額",
       "feeSellerCommission": "出品者手数料",
       "feeSellerNet": "出品者受取額",
@@ -1671,6 +2245,27 @@
       "post-hidden": "Post hidden",
       "deleted-by-admin": "Deleted by admin",
       "featured": "Featured",
+      "unpin-post": "固定を解除",
+      "unfeature-post": "注目を解除",
+      "unfold-post": "折り畳みを解除",
+      "restore-post": "投稿を復元",
+      "unpinned": "固定を解除しました",
+      "unfeatured": "注目を解除しました",
+      "unfolded": "折り畳みを解除しました",
+      "restored": "復元しました",
+      "admin-reason-fold": "公開に適さないため非表示（折り畳み）",
+      "admin-reason-unfold": "確認後に再表示し、折り畳みを解除",
+      "admin-reason-delete": "規約違反のため削除",
+      "admin-reason-restore": "確認後に再表示し、削除を撤回",
+      "admin-reason-pin": "学内の重要情報のため固定表示",
+      "admin-reason-unpin": "情報が古くなったため固定を解除",
+      "admin-reason-feature": "内容が良好なためおすすめに追加",
+      "admin-reason-unfeature": "確認後におすすめを解除",
+      "admin-reason-comment": "規約違反のコメントを削除",
+      "admin-reason-mute": "度重なる違反のため投稿を制限",
+      "admin-reason-ban": "重大な違反のためアカウント停止",
+      "admin-reason-unban": "異議申し立てを承認し停止を解除",
+      "admin-reason-editable-hint": "理由を一言入力（空欄なら既定の理由）",
       "delete-comment": "Delete comment",
       "send-after-saving-the-poster": "· Send after saving the poster",
       "feige-campus": "Feige Campus",
@@ -1733,6 +2328,7 @@
       "tenant-id": "Tenant ID: ",
       "saved-2": "Saved ·",
       "event-time": "Event time: ",
+      "event-location": "開催場所： ",
       "created": "Created: ",
       "contact-2": "Contact: ",
       "rider-location": "Rider location: ",
@@ -1767,6 +2363,11 @@
       "confirmed-at": "受取確認：",
       "completed-at": "完了：",
       "delivery-mode": "Delivery mode: ",
+      "ship-mode-errand": "配送代行でお届け",
+      "errand-delivery": "配送依頼：",
+      "errand-phase-active": "進行中",
+      "errand-phase-done": "完了",
+      "errand-phase-cancelled": "キャンセル済み",
       "tracking-no-2": "Tracking No.: ",
       "accepted": "Accepted",
       "order-board": "Order board",
@@ -2438,9 +3039,18 @@
       "partyRosterFailed": "名簿の読み込みに失敗しました",
       "partyMemberNo": "メンバー {no}",
       "viewersLine": "{count} 人が閲覧",
-      "newViewersLine": " · 今日 {count} 人追加"
+      "newViewersLine": " · 今日 {count} 人追加",
+      "trace-comment-author": "コメント投稿者を追跡",
+      "trace-comment-not-found": "このページに該当コメントがありません",
+      "trace-comment-failed": "追跡に失敗しました"
     },
     "errandRating": {
+      "detailTitle": "評価とレビュー",
+      "avg": "相手の評価 ★ {stars} · {count}件",
+      "summaryEmpty": "相手はまだ評価を受けていません",
+      "mineTitle": "自分の評価",
+      "counterpartTitle": "相手から自分への評価",
+      "counterpartHidden": "相互非表示期間中のため相手の評価は表示されません",
       "title": "評価（完了後 7 日以内）",
       "ratedAs": "{stars} つ星で評価済み",
       "commentPlaceholder": "ひとこと（任意、200 字まで）",
@@ -2553,6 +3163,48 @@
         "submitFailed": "出金申請に失敗しました。後でもう一度お試しください"
       }
     },
+    "verification": {
+      "title": "学生認証",
+      "loading": "認証記録を読み込み中…",
+      "loadFailed": "認証記録を読み込めませんでした",
+      "loadMoreFailed": "追加の読み込みに失敗しました",
+      "historyTitle": "認証記録",
+      "historyNote": "提出と審査結果はここに残ります。否認された場合は理由を確認できます。",
+      "empty": "まだ認証を提出していません",
+      "emptyNote": "学生認証を完了すると、キャンパス取引とフォーラムの全機能を利用できます。",
+      "submittedAt": "{time} に提出",
+      "reviewedAt": "{time} に審査",
+      "reviewDeadline": "{time} までに審査完了予定",
+      "rejectReason": "否認理由",
+      "revokeReason": "取り消し理由",
+      "submit": "認証を提出する",
+      "resubmit": "認証を再提出する",
+      "viewHistory": "認証記録を見る",
+      "loadingMore": "読み込み中…",
+      "retrySuffix": "タップで再試行",
+      "exhausted": "最後まで表示しました",
+      "typeUnknown": "学生認証",
+      "noteUnverified": "学生認証はまだ提出されていません。",
+      "notePending": "書類は提出済みで審査中です。しばらくお待ちください。",
+      "noteVerified": "認証済みです。キャンパス機能をすべて利用できます。",
+      "noteRejected": "認証は否認されました。理由を確認して再提出してください。",
+      "noteExpired": "認証の有効期限が切れました。書類を再提出してください。",
+      "noteRevoked": "認証は取り消されました。不明な点は管理者にお問い合わせください。",
+      "status": {
+        "UNVERIFIED": "未認証",
+        "PENDING": "審査中",
+        "VERIFIED": "認証済み",
+        "REJECTED": "否認",
+        "EXPIRED": "期限切れ",
+        "REVOKED": "取り消し"
+      },
+      "type": {
+        "STUDENT_CARD": "学生証",
+        "CAMPUS_CARD": "キャンパスカード",
+        "ENROLLMENT_PROOF": "在学証明書",
+        "ACADEMIC_NETWORK": "学信網スクリーンショット"
+      }
+    },
     "withdrawals": {
       "title": "出金履歴",
       "loading": "出金履歴を読み込み中…",
@@ -2565,6 +3217,22 @@
       },
       "reviewNoteLabel": "却下理由",
       "paidAt": "{time} に振込"
+    },
+    "riderInvites": {
+      "title": "指名依頼",
+      "loading": "指名依頼を読み込み中…",
+      "empty": "今は指名依頼がありません",
+      "emptyHint": "管理側から指名された依頼がここに表示されます。通常の受注は配達代行の一覧から",
+      "lead": "以下の注文は管理側があなたを指名したものです。受けるかどうかはあなた次第です。",
+      "window": "対応時間帯",
+      "pickup": "受け取り",
+      "deliver": "届け先",
+      "expires": "有効期限 {time}",
+      "accept": "受注する",
+      "decline": "今回は受けない",
+      "declining": "処理中…",
+      "declineFailed": "失敗しました。しばらくしてからお試しください",
+      "acceptHint": "受注には位置情報の同意と資格・当日枠の確認が必要です。この画面は指名のみで、代わりに判断はしません。"
     },
     "course": {
       "noAverage": "評価はまだありません",
@@ -2586,7 +3254,8 @@
       "deleteFailed": "削除に失敗しました。後でもう一度お試しください",
       "emptyRatings": "レビューはまだありません",
       "needScore": "先に評価を選んでください",
-      "loadFailed": "授業の読み込みに失敗しました"
+      "loadFailed": "授業の読み込みに失敗しました",
+      "missingId": "講義 ID がないため詳細を開けません"
     },
     "offers": {
       "title": "値引き交渉",
@@ -2594,10 +3263,13 @@
       "tabReceived": "届いた",
       "empty": "オファーはありません",
       "loadFailed": "読み込みに失敗しました",
-      "note": "最新 50 件のみ表示。期限切れは自動で無効になります。",
+      "note": "最新 100 件のみ表示。期限切れは自動で無効になります。",
       "listingGone": "商品は削除されました",
       "offerAmount": "オファー",
       "goOrder": "注文へ",
+      "offerValidUntil": "値引き提案の有効期限は {time} まで",
+      "orderBefore": "{time} までに注文してください（超過で提案は無効）",
+      "orderBeforeBuyer": "買い手は {time} までに注文してください。超過すると提案は自動的に無効になります",
       "state": {
         "PENDING": "返答待ち",
         "ACCEPTED": "承認済み",
@@ -2678,6 +3350,8 @@
       "claimSuccess": "+{points} ポイント獲得",
       "claimFailed": "受け取りに失敗しました。しばらくしてから再試行してください",
       "loadFailed": "タスクの読み込みに失敗しました",
+      "emptyTitle": "タスクはまだありません",
+      "emptyCopy": "タスクは自然日ごとにリセットされます。また明日確認してください。",
       "note": "タスクは北京時間の自然日ごとにリセットされます。進捗は当日付与されたポイント記録に基づきます。",
       "name": {
         "POST": "投稿する",
@@ -2722,6 +3396,41 @@
       }
     },
     "adminOrders": {
+      "invite": {
+        "title": "騎手を指名する",
+        "hint": "ここで書くのは「この人に頼んだ」だけです。受注は騎手本人の操作（位置情報の同意 + 資格 + 当日枠）が必要で、指名は受注ではありません。",
+        "pick": "騎手を選んで指名する",
+        "pickTitle": "騎手を選ぶ",
+        "pickHint": "受注できる騎手だけを表示します。タップで指名、同じ人をもう一度タップすると有効期限の更新だけになります",
+        "noRider": "このキャンパスにはまだ受注できる騎手がいません",
+        "invite": "指名する",
+        "done": "指名を送りました",
+        "ttlLabel": "有効期限（応答までの猶予）",
+        "ttl": {
+          "m30": "30分",
+          "h1": "1時間",
+          "h2": "2時間",
+          "h6": "6時間",
+          "h12": "12時間",
+          "h24": "24時間"
+        },
+        "invitedTitle": "指名済み",
+        "statePending": "返答待ち",
+        "stateDeclined": "辞退",
+        "stateExpired": "期限切れ",
+        "riderState": {
+          "PENDING": "審査中",
+          "ACTIVE": "受注可",
+          "SUSPENDED": "停止中",
+          "DENIED": "未承認"
+        },
+        "level": {
+          "BASIC": "基本",
+          "VERIFIED": "認証済み",
+          "PRO": "プロ"
+        }
+      },
+      "sortListings": "商品の並び替え",
       "title": "管理者注文",
       "noAccessTitle": "アクセス権がありません",
       "noAccessBody": "このページは管理者専用です。現在のアカウントに管理ロールがないため、PC 管理コンソールから対応してください。",
@@ -2730,6 +3439,22 @@
       "empty": "注文はありません",
       "refundedLabel": "返金済み",
       "dispose": "対応",
+      "daily": {
+        "open": "詳細",
+        "title": "注文の詳細",
+        "refundAsk": "返金請求額",
+        "timeline": "状態の履歴",
+        "approveRefund": "返金を承認",
+        "cancel": "注文をキャンセル",
+        "complete": "完了を確認",
+        "noDailyAction": "この状態で直接実行できる日常操作はありません。強制的な資金操作は「処置」（承認が必要）から行ってください。",
+        "errandHint": "配達代行の再割り当てとキャンセルは PC 側のみです。スマホでは事実の閲覧のみで、押しても失敗するボタンは置きません。",
+        "done": {
+          "APPROVE_REFUND": "返金を承認しました",
+          "CANCEL": "注文をキャンセルしました",
+          "COMPLETE": "注文を完了しました"
+        }
+      },
       "action": {
         "FORCE_REFUND": "強制返金",
         "FORCE_RELEASE_ESCROW": "入金実行",
@@ -2738,6 +3463,8 @@
         "CLOSE": "注文を閉じる"
       },
       "form": {
+        "amountPreview": "約 ¥{yuan}（サーバー側の決済額が優先）",
+        "submitting": "送信中…",
         "title": "注文対応",
         "approvalLabel": "承認チケット（必須）",
         "approvalHint": "強制操作にはレビュー済みの承認チケットが必要です（4アイ原則。サーバー側で欠落すると 409）。下の一覧からこの注文に使えるチケットを選ぶか、チケット ID を貼り付けてください。",
@@ -2756,7 +3483,7 @@
         "amountNotPositive": "返金額は 0 より大きい必要があります",
         "amountExceedsOrder": "返金額は注文金額 {total} を超えられません",
         "confirm": "実行する",
-        "submitting": "送信中…"
+        "vipNoAction": "会員注文はここでは処理できません（会員センターで対応してください）"
       },
       "receipt": {
         "applied": "受け付けました（{state}）",
@@ -2781,6 +3508,28 @@
         "DISPUTED": "異議対応中",
         "POST_COMPLETION_DISPUTE": "完了後異議"
       }
+    },
+    "board": {
+      "missingId": "掲示板IDが不足しているため、開けません",
+      "title": "ボード",
+      "loading": "ボードの内容を読み込み中…",
+      "empty": "このボードにはまだ投稿がありません",
+      "emptyNote": "最初にここへ投稿してみましょう。",
+      "loadingMore": "読み込み中…",
+      "retrySuffix": "タップで再試行",
+      "exhausted": "最後まで表示しました",
+      "loadFailed": "ボードの内容を読み込めませんでした",
+      "loadMoreFailed": "追加の読み込みに失敗しました",
+      "anonymous": "匿名ユーザー",
+      "statsViews": "回閲覧",
+      "statsComments": "コメント"
+    },
+    "privacy": {
+      "sheetTitle": "プライバシーポリシー",
+      "sheetBody": "先ほど開始した機能を提供するため、プライバシーポリシーに基づき関連情報を取り扱います。全文を先に確認することも、同意せずに、これらの情報を必要としない機能のみを利用することもできます。",
+      "viewContract": "プライバシーポリシーを見る",
+      "agree": "同意して続行",
+      "disagree": "今回は同意しない"
     }
   }
 }

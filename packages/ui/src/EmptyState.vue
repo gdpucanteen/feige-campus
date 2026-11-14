@@ -45,7 +45,7 @@ defineEmits<{ action: [] }>()
 }
 .empty-action {
   padding: 8px 20px;
-  background: #4f46e5;
+  background: var(--feige-primary, #2563eb);
   color: #fff;
   border: none;
   border-radius: 6px;

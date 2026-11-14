@@ -906,6 +906,17 @@ public final class V2PlatformTestFakes {
                     filter, limit);
         }
 
+        /** 全局单行配置历史：与 jOOQ 实现同语义——按动作码取行、不按租户/操作者收窄。 */
+        @Override
+        public CursorPage<OperationAuditEntry> listByActionAcrossTenants(String action, String targetType,
+                                                                        PublicId cursor, int limit) {
+            return new CursorPage<>(entries.stream()
+                    .filter(entry -> entry.action().equals(action))
+                    .filter(entry -> targetType == null || targetType.isBlank()
+                            || targetType.equals(entry.targetType()))
+                    .limit(limit).toList(), null, false);
+        }
+
         /** 与 jOOQ 实现同一套筛选语义：替身不筛，测试就会把"参数没穿过去"读成绿灯。 */
         private static CursorPage<OperationAuditEntry> page(java.util.stream.Stream<OperationAuditEntry> rows,
                                                             AuditFilter filter, int limit) {
@@ -1241,6 +1252,30 @@ public final class V2PlatformTestFakes {
         @Override
         public List<String> availableMetrics() {
             return List.of("dau", "gmv_minor");
+        }
+    }
+
+    /** 派生写侧的测试替身：只记录入参，不碰数据库。 */
+    public static final class FakeCrossTenantRollup implements CrossTenantRollupGateway {
+
+        public List<Long> lastSchools = List.of();
+        public LocalDate lastFrom;
+        public LocalDate lastTo;
+        public int calls;
+        public int rowsWritten;
+
+        @Override
+        public List<String> metrics() {
+            return List.of("dau", "gmv_minor");
+        }
+
+        @Override
+        public int rebuild(LocalDate from, LocalDate to, List<Long> tenantIds) {
+            calls++;
+            lastFrom = from;
+            lastTo = to;
+            lastSchools = List.copyOf(tenantIds);
+            return rowsWritten;
         }
     }
 

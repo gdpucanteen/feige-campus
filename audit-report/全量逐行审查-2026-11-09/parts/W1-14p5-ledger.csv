@@ -1,0 +1,20 @@
+file,lines_inventory,lines_actual_read,flat_keys,read_status,notes
+packages/i18n/src/locales/en-US/mini.json,2879,2920,2702+@review,read_full_1to2920,逐行读完；无CJK残留/空值/占位符不匹配；-2后缀碰撞键多处
+packages/i18n/src/locales/en-US/payment.json,90,89,85,read_full,键集与ja一致
+packages/i18n/src/locales/en-US/social.json,115,114,110,read_full,键集与ja一致；banConfirm占位{action}两端匹配
+packages/i18n/src/locales/en-US/trade.json,27,26,22,read_full,键集与ja一致
+packages/i18n/src/locales/en-US/user.json,57,56,52,read_full,键集与ja一致
+packages/i18n/src/locales/en-US/validation.json,11,10,6,read_full,无@review元键
+packages/i18n/src/locales/ja-JP/admin.json,5562,5592,约1300,read_full_1to5592,含空值1处/中文残留3处/英文残留10处/病句1处/缺UNPAID键
+packages/i18n/src/locales/ja-JP/ai.json,11,10,7,read_full,ja独有命名空间
+packages/i18n/src/locales/ja-JP/common.json,57,56,约25,read_full,ja独有命名空间
+packages/i18n/src/locales/ja-JP/content.json,67,66,约20,read_full,ja独有命名空间
+packages/i18n/src/locales/ja-JP/course.json,12,11,6,read_full,ja独有命名空间
+packages/i18n/src/locales/ja-JP/errand.json,35,34,约12,read_full,ja独有；status.*与stateXxx.*两套状态词重叠
+packages/i18n/src/locales/ja-JP/mini.json,2879,2878,2702+@review,read_full_1to2878,1933键值与en完全相同(英文未译)；enums命名空间188/189未译
+packages/i18n/src/locales/ja-JP/payment.json,91,90,84+@review,read_full,键集与en一致
+packages/i18n/src/locales/ja-JP/social.json,116,115,110+@review,read_full,键集与en一致
+packages/i18n/src/locales/ja-JP/trade.json,28,27,21+@review,read_full,键集与en一致
+packages/i18n/src/locales/ja-JP/user.json,58,57,52+@review,read_full,键集与en一致
+packages/i18n/src/locales/ja-JP/validation.json,12,11,6+@review,read_full,键集与en一致
+TOTAL,12107,12162,—,18/18 files read,实际行数比清单多55行(mini en +41/admin +30等)；零真重复全路径键

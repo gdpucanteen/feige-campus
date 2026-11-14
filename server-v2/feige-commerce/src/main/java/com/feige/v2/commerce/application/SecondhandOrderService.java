@@ -14,6 +14,7 @@ import com.feige.v2.commerce.application.TradeApplicationService.PaymentSucceede
 import com.feige.v2.commerce.application.TradeApplicationService.PlaceSecondhandOrder;
 import com.feige.v2.commerce.application.TradeApplicationService.RefundFinalPayload;
 import com.feige.v2.commerce.application.TradeApplicationService.RefundReceipt;
+import com.feige.v2.commerce.application.TradeApplicationService.RefundRejection;
 import com.feige.v2.commerce.application.TradeApplicationService.RejectRefund;
 import com.feige.v2.commerce.application.TradeApplicationService.Reprice;
 import com.feige.v2.commerce.application.TradeApplicationService.RepriceResult;
@@ -43,6 +44,7 @@ import com.feige.v2.commerce.domain.trade.TradeEscrowState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.port.DomainEventPublisher;
+import com.feige.v2.commerce.port.ErrandSourceInvalidationPort;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
@@ -116,6 +118,142 @@ final class SecondhandOrderService {
     private final SecondhandFeeSnapshotRepository feeSnapshots;
     private final SecondhandListingRepository listings;
 
+    /**
+     * 平台垫付查询（V172，可空后置注入）：卖家包邮时平台已经替卖家把这一趟运费付给骑手了，
+     * 结算放款必须扣回；{@code null} = 不扣（历史装配与纯单测行为不变）。
+     */
+    volatile com.feige.v2.commerce.port.ErrandAdvancePort errandAdvances;
+
+    /** 售后冻结（V173）：确认收货后货款先冻、到期解冻；缺省不冻结，保持旧行为。 */
+    volatile SecondhandPayoutHoldService payoutHolds;
+
+    /** 生产装配后置注入：{@code null} 会让"卖家包邮"的垫付永远收不回来，所以必须显式给。 */
+    void setErrandAdvances(com.feige.v2.commerce.port.ErrandAdvancePort port) {
+        this.errandAdvances = port;
+    }
+
+    /** 卖家售后欠款台账（V177）：退款被拒时记账，退款成交时冲销。未接线 = 不记账（旧行为）。 */
+    private SecondhandSellerDebtService sellerDebts;
+
+    void setSellerDebts(SecondhandSellerDebtService service) {
+        this.sellerDebts = service;
+    }
+
+    void setPayoutHolds(SecondhandPayoutHoldService service) {
+        this.payoutHolds = service;
+    }
+
+    /**
+     * 交易节点时限（V183）：兜底放款等待按租户读。未接线（{@code null}）= 沿用原固定 7 天，
+     * 保证既有装配与单测行为不变。
+     */
+    volatile SecondhandTradeNodeSettingsService nodeSettings;
+
+    void setTradeNodeSettings(SecondhandTradeNodeSettingsService service) {
+        this.nodeSettings = service;
+    }
+
+    /**
+     * 跑腿取货判据（未收货取消窗口）：缺省 {@code null} = 只认 {@code NOT_SHIPPED}，保持旧行为。
+     */
+    volatile com.feige.v2.commerce.port.SecondhandErrandPickupPort errandPickup;
+
+    void setErrandPickup(com.feige.v2.commerce.port.SecondhandErrandPickupPort port) {
+        this.errandPickup = port;
+    }
+
+    /** 这单叫的跑腿是否"还没取货"；没接线/没叫过跑腿一律 false，快递发货不受影响。 */
+    private boolean goodsNotYetHandedOver(SecondhandOrder order) {
+        if (errandPickup == null || goodsHandedOverToRider(order)) {
+            // 取货事实一旦成立，就不再算"还没取货"——与卖家有没有点发货无关。
+            return false;
+        }
+        return order.shippingState().shippedOrLater()
+                && errandPickup.notYetHandedOver(order.tenantId(), order.orderId());
+    }
+
+    /** 货是否已交到骑手手上（取货及之后）；没接线/没叫过跑腿一律 false。 */
+    private boolean goodsHandedOverToRider(SecondhandOrder order) {
+        return errandPickup != null && errandPickup.handedOverToRider(order.tenantId(), order.orderId());
+    }
+
+    /**
+     * 可退上限（owner 2026-11-14「退款按骑手取货切」）：
+     * <ul>
+     *   <li>没取货：可退余额全额，【整票取消且未取货】才把运费一起退；</li>
+     *   <li>已取货：运费已经是骑手这一趟的成本，留在担保户里等骑手结算，
+     *       退款上限 = 可退余额 − 冻结运费（扣到 0 为止，不制造负退款）。</li>
+     * </ul>
+     *
+     * <p>运费只认<b>创建时冻结</b>的 {@code SecondhandFeeSnapshot#errandFee()}；历史无快照、
+     * 卖家包邮垫付、或本就没让买家付运费的单都是 0，上限即原可退余额。
+     * 部分退款先退掉的钱不在运费这一段里重复保护（运费永远排在被退队列的最后）。
+     *
+     * <p>管理端仲裁队列也用它显示"最多可退"，避免运营判全额退款时才发现超上限——这里必须是
+     * 与 {@code approveRefundInTx}/{@code cancelInTx} 同一个实现，不能在控制器里另算一遍。
+     */
+    public Money refundCeiling(SecondhandOrder order) {
+        Money refundable = order.refundable();
+        if (!refundable.isPositive() || !goodsHandedOverToRider(order) || feeSnapshots == null) {
+            return refundable;
+        }
+        Money freight = feeSnapshots.find(order.tenantId(), order.orderId())
+                .map(com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot::errandFee)
+                .orElse(Money.ZERO_CNY);
+        if (!freight.isPositive()) {
+            return refundable;
+        }
+        if (freight.isGreaterThan(refundable)) {
+            return new Money(0L, refundable.currency());
+        }
+        return refundable.subtract(freight);
+    }
+
+    /**
+     * 售后退款的出款账户（V176）：货款已落进卖家钱包的单 → 卖家收款钱包；其余 → {@code null}（仍走担保户）。
+     *
+     * <p>判据只有一条：<b>结算已成功（{@code SETTLED}）并且冻结台账里记着这单的钱包</b>。不能只看台账——
+     * 台账在"放款命令已投递"时就写了，命令失败/在途时钱还在担保户，那时按钱包出款会把一条本来能退的
+     * 退款卡成余额不足。也不能只看结算态——钱包账户只记在台账里，没有台账就拼不出出款账户。
+     */
+    PublicId refundFundingAccount(SecondhandOrder order) {
+        if (payoutHolds == null || order.settlementState() != SettlementState.SETTLED) {
+            return null;
+        }
+        return payoutHolds.releasedWalletOf(order.tenantId(), order.orderId()).orElse(null);
+    }
+
+    /**
+     * 按"这单放没放过款"生成退款命令的唯一口子：应用层只决定资金来源，退款金额、收款方与幂等键
+     * 仍由聚合把门（换账户不允许换键）。
+     */
+    SettlementCommand refundCommand(SecondhandOrder order, PublicId ticketId, Money amount, Instant at,
+                                    String traceId) {
+        PublicId funding = refundFundingAccount(order);
+        return funding == null
+                ? order.escrowRefundCommand(ticketId, amount, at, traceId)
+                : order.refundCommandFrom(funding, ticketId, amount, at, traceId);
+    }
+
+    /**
+     * 一批订单的到账期截止时刻（V179 只读投影）：订单列表/详情拿它回答"卖家什么时候能提现"。
+     *
+     * <p>没接线（纯交易单测、未启用二手）返回空表，视图就缺席这一格，不猜时间。
+     */
+    public java.util.Map<PublicId, java.time.Instant> payoutHoldUntilOf(long tenantId,
+                                                                        java.util.Collection<PublicId> orderIds) {
+        return payoutHolds == null ? java.util.Map.of() : payoutHolds.holdUntilOf(tenantId, orderIds);
+    }
+
+    /**
+     * 确认收货后的仲裁是否还在售后窗口内（窗口 = 这单货款的冻结核销期）。
+     *
+     * <p>没接线/没冻结（0 天）一律 {@code false}：没有窗口就没有收货后的追偿通道，只认发货前的争议。
+     */
+    boolean afterSaleOpen(SecondhandOrder order, Instant now) {
+        return payoutHolds != null && payoutHolds.afterSaleOpen(order.tenantId(), order.orderId(), now);
+    }
+
     /** 可选（退款申请结果埋点）：默认 noop，纯交易单测环境零感知；装配期由门面转发注入。 */
     private volatile V2Metrics metrics = V2Metrics.noop();
 
@@ -161,6 +299,16 @@ final class SecondhandOrderService {
         this.metrics = metrics == null ? V2Metrics.noop() : metrics;
     }
 
+    /**
+     * 来源失效联动（V155）：默认 {@link ErrandSourceInvalidationPort#NOOP}，交易单测零感知；
+     * 装配期由 {@code CommerceConfiguration} 用跑腿应用服务的 {@code invalidateSource} 注入。
+     */
+    volatile ErrandSourceInvalidationPort errandInvalidation = ErrandSourceInvalidationPort.NOOP;
+
+    void setErrandInvalidation(ErrandSourceInvalidationPort port) {
+        this.errandInvalidation = port == null ? ErrandSourceInvalidationPort.NOOP : port;
+    }
+
     // ------------------------------------------------------------------ 下单与支付
 
     void requireCertifiedBuyer(ActiveTenant actor) {
@@ -189,7 +337,9 @@ final class SecondhandOrderService {
                         command.tenantId(), ACTION_PLACE, orderId, now, null, fingerprint)),
                 ErrorCode.CONFLICT, "下单请求正在处理中，请以同一幂等键重试");
 
-        SecondhandFeeBreakdown fees = calculateFees(command, now);
+        // 合票（owner 2026-11-09）：买家承担时把预估跑腿费并进"这张票"的买家实付，
+        // 于是 order.price()（= buyerTotal）就是支付意图金额，下单页"商品 + 预估运费"一次付清。
+        SecondhandFeeBreakdown fees = calculateFees(command, now).withErrandFee(command.errandFee());
         SecondhandOrder created = SecondhandOrder.open(new SecondhandOrder.NewOrder(orderId, command.tenantId(),
                 identifiers.nextOrderNo(command.tenantId(), OrderNumberGenerator.Channel.SECONDHAND, now),
                 command.listingId(), command.sellerId(), command.buyerId(), command.itemTitle(),
@@ -366,11 +516,13 @@ final class SecondhandOrderService {
     SecondhandOrder requestRefundInTx(RequestRefund command, ActiveTenant actor) {
         try {
             SecondhandOrder order = load(command.tenantId(), command.orderId());
+            Invariant.check(!goodsHandedOverToRider(order), ErrorCode.TRADE_ALREADY_SHIPPED,
+                    "骑手已取货，货已在路上：不能再按取消/退款拿走运费，只能等跑腿单结案或走仲裁");
             Supervision supervision = supervisionFor(actor, reason(command.reason(), "买家申请退款"),
                     command.approvalRef());
             SecondhandOrder requested = order.requestRefund(new SecondhandOrder.RefundTicket(command.ticketId(),
                     command.amount(), reason(command.reason(), "买家申请退款")), supervision, order.orderState(),
-                    order.version());
+                    order.version(), goodsNotYetHandedOver(order));
             commit(order, requested, ACTION_REFUND_REQUEST, supervision, command.traceId());
             notify(requested.sellerId(), requested, "secondhand.refund.requested");
             metrics.refundRequest("success");
@@ -385,14 +537,16 @@ final class SecondhandOrderService {
     /** 退款审核整链（CAS + 审计 + 命令投递 + Outbox 事件 + 通知）一个工作单元。 */
     SettlementSubmission approveRefundInTx(ApproveRefund command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
+        Invariant.check(!goodsHandedOverToRider(order), ErrorCode.TRADE_ALREADY_SHIPPED,
+                "骑手已取货，运费不参与退款：审核通道已关闭，请走仲裁按「商品款可退、运费不退」处置");
         Instant now = time.now();
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "退款审核通过"),
                 command.approvalRef());
         SecondhandOrder approved = order.approveRefund(new SecondhandOrder.RefundTicket(command.ticketId(),
                 command.amount(), reason(command.reason(), "退款审核通过")), supervision, order.orderState(),
-                order.version());
+                order.version(), goodsNotYetHandedOver(order));
         commit(order, approved, ACTION_REFUND_APPROVE, supervision, command.traceId());
-        SettlementSubmission submission = submit(approved.escrowRefundCommand(command.ticketId(), command.amount(),
+        SettlementSubmission submission = submit(refundCommand(approved, command.ticketId(), command.amount(),
                 now, command.traceId()), command.traceId(), approved);
         notify(approved.buyerId(), approved, "secondhand.refund.approved");
         return submission;
@@ -448,6 +602,11 @@ final class SecondhandOrderService {
                 receipt.refundedAmount(), "退款到账回执"), channel, order.orderState(), order.version());
         commit(order, refunded, ACTION_REFUND_RECEIPT, channel, receipt.traceId());
         idempotency.complete(scopedKey, refunded.orderId(), time.now());
+        // V177：这一笔退款真的到账了 → 之前记的"卖家欠买家"随之冲销（没有台账行是空操作）。
+        if (sellerDebts != null) {
+            sellerDebts.settleOnRefundSuccess(order.tenantId(), order.orderId(), receipt.refundedAmount(),
+                    time.now());
+        }
         // 全额退款意味着交易不再履行：把商品从 LOCKED 放回在售并释放预占。
         // 取消/关闭路径早已这么做；退款路径此前漏了，卖家会永久失去这件商品。
         // 与取消/关闭同一出口，保证三态（取消/关闭/全额退款）行为一致。
@@ -462,6 +621,23 @@ final class SecondhandOrderService {
         // NT-03 单事件单出口：refundFinal 通知由 secondhand.refundFinal 事件扇出
         // （TradeOrderNotificationHandler）唯一承担，这里不再直写。
         return refunded;
+    }
+
+    /**
+     * 退款被资金侧拒绝的回执（V179：不再记"卖家欠款"）。
+     *
+     * <p><b>口径变更（2026-11-11 PM 复核 §10.24）</b>：平台只在货款到账期（放款后的冻结期）内承担强制退款——
+     * 这期间钱冻在卖家钱包里，退款一定付得出；冻结期一过卖家可自由提现，平台不再从卖家口袋追款
+     * （行业同口径：转转调处规范第三十条"卖家账户余额不足…由买卖双方自行协商或通过其他途径解决"）。
+     *
+     * <p>因此这里只剩"通知"：让卖家和运营知道这笔退款没付出去，由人工重投/冲正/线下处理。
+     * 台账 {@code secondhand_seller_debt} 与提现、发布两处闸门保留——历史行仍会被拦截、仍能随退款成交冲销，
+     * 但 V179 起不再产生新行。
+     */
+    SecondhandOrder refundRejectedInTx(RefundRejection rejection) {
+        SecondhandOrder order = load(rejection.tenantId(), rejection.orderId());
+        notify(order.sellerId(), order, "secondhand.refund.failed");
+        return order;
     }
 
     // ------------------------------------------------------------------ 放款与结算回执
@@ -486,15 +662,28 @@ final class SecondhandOrderService {
             Optional<SecondhandFeeSnapshot> feeSnapshot = feeSnapshots.find(requested.tenantId(), requested.orderId());
             Invariant.check(feeSnapshot.isPresent(), ErrorCode.VALIDATION_FAILED,
                     "fee snapshot missing for settlement: " + requested.orderId());
+            // V172 卖家包邮：平台先垫的那一趟从卖家净额扣回（扣到 0 为止，差额记平台售后成本）。
+            // 取"垫了多少"要先于 payout 计算，因为它是放款额的减项。
+            Money advance = errandAdvances == null ? Money.ZERO_CNY
+                    : errandAdvances.advanceForSource(requested.tenantId(), requested.orderId());
             // V50 语义：费率冻结于创建时，放款按未退款比例切冻结的卖家净额（买家服务费不进卖家账户）
-            payout = feeSnapshot.get().sellerNetOn(requested.heldBalance());
+            payout = feeSnapshot.get().payoutOn(requested.heldBalance(), advance);
         }
         // 平台佣金确认收入：担保持有 = 买家实付（货款+买家服务费），卖家应得 = sellerNet，
         // 差额（买家服务费 + 卖家佣金）必须从担保负债转成平台收入，否则永久挂在担保户里：
         // 收入少计、负债虚高，四方对账也发现不了。与放款拆成两条幂等命令——佣金腿失败时
         // 订单进入可重试的 SETTLEMENT_FAILED，下一轮 release() 会按同一幂等键重投两条命令。
         // 只有费快照路径才有"平台佣金"这一事实；旧的 policy.sellerPayout 口径（无快照）保持原行为。
-        Money platformFee = requested.heldBalance().subtract(payout);
+        // 合票（V170）后担保余额含代收的跑腿费：佣金腿必须扣掉那一段（`platformFeeOn`），
+        // 否则骑手的钱被记成平台收入。跑腿费本身留在担保户当负债，待骑手结算时从担保持有转出。
+        // 佣金腿仍按 platformFeeOn(held) 走，绝不把垫付的钱记成平台佣金收入；
+        // 担保余额里因此正好留下这笔垫付，抵掉平台在骑手结算时从担保池付出的钱。
+        Money held = requested.heldBalance();
+        Money platformFee = feeSnapshots == null
+                ? held.subtract(payout)
+                : feeSnapshots.find(requested.tenantId(), requested.orderId())
+                        .map(snapshot -> snapshot.platformFeeOn(held))
+                        .orElse(held.subtract(payout));
         if (feeSnapshots != null && platformFee.isPositive()) {
             SettlementSubmission feeSubmission = submit(
                     requested.secondhandPlatformFeeCommand(platformFee, time.now(), traceId), traceId, requested);
@@ -517,6 +706,12 @@ final class SecondhandOrderService {
                     requested.orderState(), requested.version());
             commit(requested, failed, ACTION_RELEASE, supervision, traceId);
             return new Release(failed, submission);
+        }
+        // 放款成功即冻结（V173）：钱进卖家钱包，但在售后窗口内不许提。
+        // 必须放在"资金上下文已接受"之后——被拒的放款指令不能占住卖家的可提现额度。
+        if (payoutHolds != null) {
+            payoutHolds.hold(requested.tenantId(), requested.orderId(), requested.sellerId(), sellerAccount,
+                    payout, time.now());
         }
         return new Release(requested, submission);
     }
@@ -544,6 +739,10 @@ final class SecondhandOrderService {
     /** 取消整链（CAS + 审计 + 库存归还 + 在途退款命令投递）一个工作单元。 */
     SecondhandOrder cancelInTx(CancelOrder command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
+        // 取货线（owner 2026-11-14）：骑手一旦取走，取消窗口就关了——哪怕卖家忘了点发货也不能靠
+        // shippingState 蒙过去；此时全额退款会把骑手这一趟的成本甩给平台。
+        Invariant.check(!goodsHandedOverToRider(order), ErrorCode.TRADE_ALREADY_SHIPPED,
+                "骑手已取货，货已在路上：不能再取消订单，请等跑腿单结案或走仲裁");
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "取消订单"), command.approvalRef());
         SecondhandOrder cancelled = order.cancel(order.cancelsIntoRefund() ? identifiers.nextPublicId() : null,
                 supervision, order.orderState(), order.version());
@@ -576,8 +775,12 @@ final class SecondhandOrderService {
         commit(order, reprised, ACTION_REPRICE, supervision, command.traceId());
         // 降价只允许在付款前发生：同事务按新价重算费用快照，否则放款按旧快照比例切款，卖家少收。
         if (feeSnapshots != null) {
+            // 降价只动商品款：已冻结的跑腿费原样带过去，不能被"按新价重算"顺手抹成 0。
+            Money errandFee = feeSnapshots.find(reprised.tenantId(), reprised.orderId())
+                    .map(SecondhandFeeSnapshot::errandFee)
+                    .orElse(Money.ZERO_CNY);
             SecondhandFeeBreakdown fees = calculateFees(reprised.price(), reprised.tenantId(),
-                    reprised.buyerId(), now);
+                    reprised.buyerId(), now).withErrandFee(errandFee);
             SecondhandFeeSnapshot refreshed = SecondhandFeeSnapshot.of(reprised.tenantId(), reprised.orderId(),
                     fees, now);
             Invariant.check(feeSnapshots.update(refreshed), ErrorCode.CONFLICT,
@@ -601,15 +804,31 @@ final class SecondhandOrderService {
                 "timeout:" + task.kind().name(), task.kind().name() + ":" + order.orderId().value(), time.now());
         OrderTimeoutPolicy timeouts = policy.timeouts();
         return switch (task.kind()) {
-            case PAYMENT_TIMEOUT -> order.orderState().awaitingPayment() && timeouts.paymentExpired(order.createdAt(), time)
+            // 支付超时同源修正（2026-11-13）：与 SHIPMENT/AUTO_CONFIRM 同一写法——扫描已经按热值算出 deadline 就认它，
+            // 只有 deadline 为空（历史任务/无热值上下文）才回落静态窗口。此前这里只读静态 policy.timeouts()，
+            // 于是后台把支付超时改成 10 分钟时：扫描 10 分钟就把单挑出来，这里按 30 分钟判"还没到"，静默放过，
+            // 调度器每轮重试直到 30 分钟才真关——页面播 10 分钟、实际 30 分钟关单（与 V186 跑腿侧同一个毛病）。
+            case PAYMENT_TIMEOUT -> order.orderState().awaitingPayment()
+                    && (task.deadline() == null
+                    ? timeouts.paymentExpired(order.createdAt(), time)
+                    : !time.now().isBefore(task.deadline()))
                     ? Optional.of(closeTimeout(order, system, traceId)) : Optional.empty();
             case SHIPMENT_OVERDUE -> order.orderState() == TradeOrderState.PAID
-                    && timeouts.shipmentOverdue(order.paidAt(), time)
+                    && (task.deadline() == null
+                    ? timeouts.shipmentOverdue(order.paidAt(), time)
+                    : !time.now().isBefore(task.deadline()))
                     ? Optional.of(cancelTimeout(order, system, traceId)) : Optional.empty();
             case AUTO_CONFIRM -> order.orderState() == TradeOrderState.SHIPPED
-                    && timeouts.autoConfirmDue(order.shippedAt(), time)
+                    && (task.deadline() == null
+                    ? timeouts.autoConfirmDue(order.shippedAt(), time)
+                    : !time.now().isBefore(task.deadline()))
                     ? Optional.of(confirmReceiptTimeout(order, system, traceId)) : Optional.empty();
+            // 退款自动通过（V187）：与扫描同源——扫描按热值窗口算出 deadline 就认它，
+            // 只有 deadline 为空（历史任务/未接线）才不再复判时钟。
+            // 此前这条只判"申请状态 + 是否已发货"，不看时间：运营把窗口从 10 分钟改成 2 小时后，
+            // 扫描确实 2 小时才挑出来，但一条 2 小时前的旧任务进来仍会被立刻通过——两段不同源。
             case REFUND_AUTO_APPROVAL -> !order.shippingState().shippedOrLater() && order.refundApprovable()
+                    && (task.deadline() == null || !time.now().isBefore(task.deadline()))
                     ? Optional.of(approveRefundTimeout(order, system, traceId)) : Optional.empty();
             // 退款在途时放款命令必然被领域层拒绝（毛额会两头出账）：这里必须跳过而不是抛出去，
             // 否则调度器每个周期对同一条单记一次异常——与 REFUND_AUTO_APPROVAL 那条是同一件事的两半。
@@ -621,10 +840,24 @@ final class SecondhandOrderService {
                     && order.escrowState() == TradeEscrowState.RELEASE_READY
                     && order.settlementState() == SettlementState.NOT_SETTLED
                     && order.receivedAt() != null
-                    && !time.now().isBefore(order.receivedAt().plus(java.time.Duration.ofDays(7)))
+                    && !time.now().isBefore(order.receivedAt().plus(releaseGrace(order.tenantId())))
                     && !order.refundInFlight()
                     ? Optional.of(release(order, system, traceId).order()) : Optional.empty();
         };
+    }
+
+    /**
+     * 兜底放款等待（V183）：按租户配置读当前值；未接线或未配置回落 7 天。
+     *
+     * <p>这是所有租户共用的扫描任务里的最后一关，必须在这里按订单租户精判——扫描候选窗是
+     * 「最小等待 1 天」的超集（见 {@code SecondhandListingReadService#dueTimeouts}），
+     * 拿某一家的等待天数去判别家的单一定会出错。
+     */
+    private java.time.Duration releaseGrace(long tenantId) {
+        SecondhandTradeNodeSettingsService service = this.nodeSettings;
+        return service == null
+                ? com.feige.v2.commerce.domain.policy.SecondhandTradeNodeSettings.DEFAULTS.autoReleaseGrace()
+                : service.settings(tenantId).autoReleaseGrace();
     }
 
     // ------------------------------------------------------------------ 私有辅助
@@ -773,9 +1006,10 @@ final class SecondhandOrderService {
         }
         PublicId ticketId = identifiers.nextPublicId();
         SecondhandOrder approved = order.approveRefund(new SecondhandOrder.RefundTicket(ticketId, approvedAmount,
-                "卖家未响应退款申请，系统自动通过"), system, order.orderState(), order.version());
+                "卖家未响应退款申请，系统自动通过"), system, order.orderState(), order.version(),
+                goodsNotYetHandedOver(order));
         commit(order, approved, ACTION_REFUND_APPROVE, system, traceId);
-        submit(approved.escrowRefundCommand(ticketId, approvedAmount, time.now(), traceId), traceId, approved);
+        submit(refundCommand(approved, ticketId, approvedAmount, time.now(), traceId), traceId, approved);
         return approved;
     }
 
@@ -789,7 +1023,7 @@ final class SecondhandOrderService {
         if (ticketId == null || !remaining.isPositive()) {
             return;
         }
-        submit(order.escrowRefundCommand(ticketId, remaining, time.now(), traceId), traceId, order);
+        submit(refundCommand(order, ticketId, remaining, time.now(), traceId), traceId, order);
     }
 
     /** 投递结算命令：只有首次受理才广播 {@code settlement.requested}，重放不得产生第二条事件。 */
@@ -819,6 +1053,11 @@ final class SecondhandOrderService {
                     + current.orderState() + "/v" + current.version());
         }
         audit.record(StateMove.of(action, before, next, actor, traceId));
+        if (!before.paymentState().fullyRefunded() && next.paymentState().fullyRefunded()) {
+            // 钱已经全退给买家 ⇒ 这笔交易的货不必再送：收口"还没开始跑"的跑腿单（V155）。
+            // 已接单的单不在这一步处理，理由见 ErrandSettlementService#invalidateSource。
+            errandInvalidation.invalidateSource(next.tenantId(), next.orderId(), traceId);
+        }
         return next;
     }
 

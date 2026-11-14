@@ -201,7 +201,11 @@ public class V2AdminModerationController {
         PublicId exposed = author == null ? null : author.exposedAuthorId();
         String handle = author == null ? null : author.handle();
         boolean masked = author == null || author.masked();
-        return new AdminContentDetail.Author(exposed == null ? null : exposed.value(), handle, masked);
+        var persona = author == null ? null : author.persona();
+        return new AdminContentDetail.Author(exposed == null ? null : exposed.value(), handle, masked,
+                persona == null ? null : persona.alias(),
+                AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.anonymousAvatar",
+                        persona == null ? null : persona.avatarKey()));
     }
 
     /**
@@ -258,7 +262,8 @@ public class V2AdminModerationController {
                                      java.time.Instant closedAt) {
         }
 
-        public record Author(String authorId, String handle, boolean masked) {
+        public record Author(String authorId, String handle, boolean masked,
+                             String anonymousName, String anonymousAvatar) {
         }
 
         public record AdminMedia(String mediaId, String url) {
@@ -413,7 +418,8 @@ public class V2AdminModerationController {
         RequestContext ctx = V2Requests.context(request);
         return switch (body.action()) {
             case DISABLE -> userReceipt(admin, body, identity.banAccount(admin, ctx,
-                    new BanCommand(body.userId(), body.reason(), body.otpCode())),
+                    new BanCommand(body.userId(), body.reason(), body.otpCode(),
+                            body.durationMinutes())),
                     AdminAuditService.SensitiveAction.ACCOUNT_BAN, request);
             case ENABLE -> userReceipt(admin, body, identity.unbanAccount(admin, ctx,
                     new UnbanCommand(body.userId(), body.reason(), body.otpCode())),
@@ -492,7 +498,7 @@ public class V2AdminModerationController {
         RequestContext ctx = V2Requests.context(request);
         PublicId userId = requireUserId(id);
         Account account = identity.banAccount(admin, ctx,
-                new BanCommand(userId, body.reason(), body.otpCode()));
+                new BanCommand(userId, body.reason(), body.otpCode(), body.durationMinutes()));
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_BAN, "account",
                 account.accountId(), body.reason(), null, null, "status=" + account.status(),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
@@ -507,7 +513,7 @@ public class V2AdminModerationController {
     }
 
     @PostMapping("/users/{id}/unban")
-    public ActionReceipt unbanUser(@PathVariable String id, @RequestBody @Valid BanRequest body,
+    public ActionReceipt unbanUser(@PathVariable String id, @RequestBody @Valid UnbanRequest body,
                                   HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         RequestContext ctx = V2Requests.context(request);
@@ -542,7 +548,7 @@ public class V2AdminModerationController {
         IdentityApplicationService.AccountDetail detail = identity.adminAccountDetail(admin, userId);
         var verification = profiles.adminLatestFor(admin, userId, detail.tenantId());
         return new AdminUserDetail(detail.accountId().value(), V2Wire.tenant(detail.tenantId()),
-                detail.displayName(), detail.banned(), detail.banReason(),
+                detail.displayName(), detail.banned(), detail.banReason(), detail.bannedUntil(),
                 detail.mutedUntil(), detail.muteReason(), detail.registeredAt(), detail.lastActiveAt(),
                 detail.mutedNow(), detail.role(),
                 verification.map(v -> v.status().name()).orElse(null),
@@ -569,7 +575,8 @@ public class V2AdminModerationController {
         StudentVerification granted = profiles.grant(admin, V2Requests.context(request),
                 new StudentVerificationApplicationService.GrantCommand(userId,
                         com.feige.v2.identity.domain.StudentNumber.of(body.studentNumber()),
-                        body.reason(), body.otpCode()));
+                        body.reason(), body.otpCode(),
+                        AdminDateOnly.endOfDay(body.expiresAt())));
         adminAudit.record(admin, AdminAuditService.SensitiveAction.VERIFICATION_GRANT, "student_verification",
                 granted.verificationId(), body.reason(), null, null, "认证状态 " + granted.status(),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
@@ -614,7 +621,7 @@ public class V2AdminModerationController {
                         c.summary(AccessDecision.allow(), 100),
                         c.status().name(),
                         c.createdAt(),
-                        0L, 0L, null, null, null, null, null, null))
+                        0L, 0L, null, null, null, null, null, null, null, null))
                 .toList();
         return new TimelineResponse(items, page.nextCursor(), page.hasMore());
     }
@@ -631,8 +638,9 @@ public class V2AdminModerationController {
                             o.createdAt(),
                             null, null,
                             role,
-                            o.funds().fee().decimal(),
-                            null, null, null, null);
+                            o.funds().fee().minor(),
+                            o.funds().fee().currency(),
+                            null, null, null, null, null);
                 })
                 .toList();
         return new TimelineResponse(items, page.nextCursor(), page.hasMore());
@@ -646,7 +654,8 @@ public class V2AdminModerationController {
         List<TimelineItem> items = page.items().stream()
                 .map(r -> new TimelineItem(r.id(), timelineExcerpt(r.title(), 100),
                         "SELLER".equals(r.role()) ? mapListingState(r.state()) : mapTradeState(r.state()),
-                        r.createdAt(), null, null, r.role(), r.price().decimal(), null, null, null, null))
+                        r.createdAt(), null, null, r.role(), null, null, null,
+                        r.price().minor(), r.price().currency(), null, null))
                 .toList();
         return new TimelineResponse(items, page.nextCursor(), page.hasMore());
     }
@@ -673,7 +682,7 @@ public class V2AdminModerationController {
                         timelineExcerpt(r.body(), 100),
                         r.status(),
                         r.createdAt(),
-                        null, null, null, null, null, null, null,
+                        null, null, null, null, null, null, null, null, null,
                         r.contentId() == null ? null : r.contentId().value()))
                 .toList();
         return new TimelineResponse(items, page.nextCursor(), page.hasMore());
@@ -689,7 +698,7 @@ public class V2AdminModerationController {
                         timelineExcerpt(r.detail(), 100),
                         r.status().name(),
                         r.createdAt(),
-                        null, null, r.targetType().name(), null, null, null, null,
+                        null, null, r.targetType().name(), null, null, null, null, null, null,
                         r.targetId().value()))
                 .toList();
         return new TimelineResponse(items, page.nextCursor(), page.hasMore());
@@ -713,7 +722,7 @@ public class V2AdminModerationController {
                         (r.delta() >= 0 ? "+" : "") + r.delta() + " " + r.reason(),
                         null,
                         r.createdAt().toInstant(java.time.ZoneOffset.UTC),
-                        null, null, null, null, null, null, null, null))
+                        null, null, null, null, null, null, null, null, null, null))
                 .toList();
         return new TimelineResponse(items, page.nextCursor() == null ? null : page.nextCursor().toString(),
                 page.hasMore());
@@ -807,20 +816,24 @@ public class V2AdminModerationController {
     public record UnmuteRequest(@NotBlank @Size(min = 2, max = 500) String reason, String otpCode) {
     }
 
-    public record BanRequest(@NotBlank @Size(min = 2, max = 500) String reason, String otpCode) {
+    public record BanRequest(@NotBlank @Size(min = 2, max = 500) String reason, String otpCode,
+                             Integer durationMinutes) {
+    }
+
+    public record UnbanRequest(@NotBlank @Size(min = 2, max = 500) String reason, String otpCode) {
     }
 
     public record AdminUserDetail(String userId, String tenantId, String displayName,
-                                  boolean banned, String banReason,
+                                  boolean banned, String banReason, Instant bannedUntil,
                                   Instant mutedUntil, String muteReason,
                                   Instant registeredAt, Instant lastActiveAt, boolean mutedNow,
                                   String role, String verification, String verificationId) {
     }
 
-    /** 手动认证请求体：学号原文不落审计、不回显；理由必填（回答"凭什么给他过"）。 */
+    /** 手动认证请求体：学号原文不落审计、不回显；理由必填（回答"凭什么给他过"）；expiresAt 可选（只可缩短）。 */
     public record VerificationGrantRequest(@NotBlank @Size(min = 4, max = 32) String studentNumber,
                                            @NotBlank @Size(min = 2, max = 512) String reason,
-                                           String otpCode) {
+                                           String otpCode, String expiresAt) {
     }
 
     public record VerificationGrantResult(String verificationId, String status, String studentNumberMasked) {
@@ -1027,8 +1040,9 @@ public class V2AdminModerationController {
 
     public record TimelineItem(String id, String excerpt, String state, Instant createdAt,
                                 Long likeCount, Long commentCount,
-                                String role, BigDecimal fee,
-                                String title, BigDecimal price, String status, String refId) {
+                                String role, Long feeMinor, String feeCurrency,
+                                String title, Long priceMinor, String priceCurrency,
+                                String status, String refId) {
     }
 
     public record BatchActionRequest(@NotBlank String action,

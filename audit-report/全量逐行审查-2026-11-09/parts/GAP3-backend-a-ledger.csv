@@ -1,0 +1,6 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP3-backend-a,test-admin,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminErrandControllerTest.java,1430,完整读,1430,有问题,GAP3-P3-003,已读 1-1430；断言全部为 jsonPath().value/verify/assertThat equals，无 assertNotNull 凑数、无 @Disabled、无注释断言；仅 @DisplayName 错别字,P3-29 时段越界用例标题乱码"400４位置）",GAP3@wave1
+GAP3-backend-a,test-integration,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/admin/AdminReadModelIT.java,1255,完整读,1255,有问题,GAP3-P3-006,已读 1-1255；Testcontainers 真 MySQL，断言精确到值/集合相等/密文不落列；无 @Disabled；仅 funnel 正数断言用 isGreaterThanOrEqualTo（共享容器导致），GAP3@wave1
+GAP3-backend-a,test-admin,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java,1250,完整读,1250,有问题,GAP3-P3-002,已读 1-1250；断言真实；无 @Disabled；仅 PublicId/TimeProvider 重复 import,P3 整洁度,GAP3@wave1
+GAP3-backend-a,config,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2CommerceConfiguration.java,1130,完整读,1130,有问题,GAP3-P2-001;GAP3-P3-001;GAP3-P3-004;GAP3-P3-005,已读 1-1130；Bean 装配无循环依赖、无内部端口暴露；feature flag 缺省 fail-open 为主要风险,GAP3@wave1
+GAP3-backend-a,config,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2PlatformConfiguration.java,1127,完整读,1127,无问题,,已读 1-1127；外部适配器严格互补条件装配（matchIfMissing 桩+log.warn），无内部端口暴露，无循环依赖,GAP3@wave1

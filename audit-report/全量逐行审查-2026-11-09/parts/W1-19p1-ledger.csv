@@ -1,0 +1,53 @@
+slice_id,file,total_lines,read_to_line,depth,note
+W1-19p1,apps/admin/src/v2/api/admin-lowcode-contract.spec.ts,72,72,full,契约路径钉测试
+W1-19p1,apps/admin/src/v2/api/admin.ai.spec.ts,150,150,full,SSE 重连/幂等/4xx 测试
+W1-19p1,apps/admin/src/v2/api/admin.media.spec.ts,18,18,full,媒体完成上传测试
+W1-19p1,apps/admin/src/v2/api/admin.spec.ts,479,479,assertion,API 编排断言(生产源码已逐行读)
+W1-19p1,apps/admin/src/v2/api/admin.ts,1912,1912,full,逐行读完;RBAC/审核/配置/资金出口
+W1-19p1,apps/admin/src/v2/api/agreements.spec.ts,66,66,full,协议 API 路径/幂等测试
+W1-19p1,apps/admin/src/v2/api/agreements.ts,84,84,full,协议 CRUD
+W1-19p1,apps/admin/src/v2/api/auth.spec.ts,83,83,full,认证路径/动词测试
+W1-19p1,apps/admin/src/v2/api/auth.ts,160,160,full,login/mfa/sessions/switchSchool
+W1-19p1,apps/admin/src/v2/api/client-errors.ts,49,49,full,监控错误上报 API
+W1-19p1,apps/admin/src/v2/api/client.spec.ts,682,682,full,401单飞/幂等/退避/缓存隔离测试
+W1-19p1,apps/admin/src/v2/api/client.ts,932,932,full,HTTP 核心:401/403/426/幂等键/租户拒绝
+W1-19p1,apps/admin/src/v2/api/contract-shape.spec.ts,99,99,full,契约必填性类型钉
+W1-19p1,apps/admin/src/v2/api/device.ts,108,108,full,设备两件套
+W1-19p1,apps/admin/src/v2/api/notificationChannels.ts,58,58,full,通知渠道
+W1-19p1,apps/admin/src/v2/api/platformNotifications.ts,84,84,full,平台通知
+W1-19p1,apps/admin/src/v2/api/pushTasks.ts,52,52,full,推送任务
+W1-19p1,apps/admin/src/v2/api/session.ts,58,58,full,会话 token store
+W1-19p1,apps/admin/src/v2/shared/permissions.spec.ts,61,61,full,fail-open/并发合并测试
+W1-19p1,apps/admin/src/v2/shared/permissions.ts,84,84,full,权限点前端单例
+W1-19p1,apps/admin/src/v2/shared/reviewNotifications.spec.ts,110,110,full,SSE 401 不空转测试
+W1-19p1,apps/admin/src/v2/shared/reviewNotifications.ts,189,189,full,审核 SSE 订阅
+W1-19p1,apps/admin/src/v2/views/import-and-verdict.spec.ts,219,219,full,courses/ratings 行为测试
+W1-19p1,apps/admin/src/v2/views/readonly-queues.spec.ts,223,223,full,boards/activities 行为测试
+W1-19p1,apps/admin/src/v2/views/access-policy/index.spec.ts,175,175,full,访问策略交互测试
+W1-19p1,apps/admin/src/v2/views/access-policy/index.vue,268,268,full,只读+mode 编辑+理由+MFA
+W1-19p1,apps/admin/src/v2/views/activities/index.spec.ts,443,443,assertion,活动页行为断言(生产已读)
+W1-19p1,apps/admin/src/v2/views/activities/index.vue,626,626,full,列表/创建/取消确认/签到
+W1-19p1,apps/admin/src/v2/views/agreements/index.spec.ts,175,175,full,协议页行为测试
+W1-19p1,apps/admin/src/v2/views/agreements/index.vue,408,408,full,协议列表/编辑/发布/下线理由闸
+W1-19p1,apps/admin/src/v2/views/ai/index.spec.ts,196,196,full,AI 工作台行为测试
+W1-19p1,apps/admin/src/v2/views/ai/index.vue,395,395,full,对话/SSE/用量抽屉/错误态
+W1-19p1,apps/admin/src/v2/views/announcements/index.spec.ts,224,224,full,公告页行为测试
+W1-19p1,apps/admin/src/v2/views/announcements/index.vue,365,365,full,公告创建/发布/撤回确认
+W1-19p1,apps/admin/src/v2/views/audit-logs/index.spec.ts,302,302,assertion,审计日志行为断言(生产已读)
+W1-19p1,apps/admin/src/v2/views/audit-logs/index.vue,589,589,full,游标分页/筛选/导出/脱敏
+W1-19p1,apps/admin/src/v2/views/boards/index.spec.ts,290,290,assertion,板块行为断言(生产已读)
+W1-19p1,apps/admin/src/v2/views/boards/index.vue,312,312,full,板块列表/创建/slug 校验
+W1-19p1,apps/admin/src/v2/views/contact-config/index.spec.ts,176,176,assertion,客服配置行为断言(生产已读)
+W1-19p1,apps/admin/src/v2/views/contact-config/index.vue,396,396,full,二维码/公告/理由/乐观锁
+W1-19p1,apps/admin/src/v2/views/content-review/index.spec.ts,775,775,full,审核台行为/竞态/匿名/处置测试
+W1-19p1,apps/admin/src/v2/views/content-review/index.vue,1319,1319,full,审核队列/动作表/理由/揭示/禁言拉黑
+W1-19p1,apps/admin/src/v2/views/courses/index.spec.ts,177,177,assertion,课程导入行为断言(生产已读)
+W1-19p1,apps/admin/src/v2/views/courses/index.vue,305,305,full,课程列表/导入试算/校验
+W1-19p1,apps/admin/src/v2/views/error/404.vue,42,42,full,404 外壳
+W1-19p1,apps/admin/src/v2/views/feedback/index.spec.ts,187,187,assertion,反馈行为断言(生产已读)
+W1-19p1,apps/admin/src/v2/views/feedback/index.vue,328,328,full,反馈列表/详情/回复
+W1-19p1,apps/admin/src/v2/views/forum/sensitive-words.spec.ts,135,135,assertion,敏感词行为断言(生产已读)
+W1-19p1,apps/admin/src/v2/views/forum/sensitive-words.vue,189,189,full,敏感词增删/启停/乐观锁
+W1-19p1,apps/admin/src/v2/views/forum/settings.spec.ts,223,223,assertion,论坛设置行为断言(生产已读)
+W1-19p1,apps/admin/src/v2/views/forum/settings.vue,310,310,full,13 键参数/理由/乐观锁
+W1-19p1,apps/admin/src/v2/views/login/index.spec.ts,328,328,full,登录/验证码/忘记密码测试(无 login.vue 在本切片)

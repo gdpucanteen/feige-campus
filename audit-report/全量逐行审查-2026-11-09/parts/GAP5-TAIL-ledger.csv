@@ -1,0 +1,4 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP5-TAIL,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java,1030,完整读,1030,有问题,GAP5-P2-001;GAP5-P3-002,"已读1-1030；尾部新增段为private视图映射/mapState，无新@*Mapping端点；粗闸administrator/moneyOperator+细闸+租户谓词成立；listExports的limit无上下界，注释枚举数与实际11值不符",GAP5@wave1
+GAP5-TAIL,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java,1345,完整读,1345,无问题,,"已读1-1345；尾部71行为InMemoryIdempotencyLog/FakeBoardRepository/FakeActivityRepository测试替身，业务用例jsonPath+verify真断言，无@Disabled",GAP5@wave1
+GAP5-TAIL,docs,docs/operations/V2-LOWCODE-PUBLISH-SYNC.md,107,完整读,107,有问题,GAP5-P3-003,"已读1-107；runtime/page-skins端点、miniapp.editor权限键、证据文件均核实存在；唯PAGE_ROUTES应为LOWCODE_PAGE_ROUTES",GAP5@wave1

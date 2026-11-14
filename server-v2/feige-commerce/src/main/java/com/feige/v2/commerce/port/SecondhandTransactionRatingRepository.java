@@ -20,8 +20,16 @@ public interface SecondhandTransactionRatingRepository {
     /** 管理员 360 档案读取用户收到的评价，必须同时带租户和被评价用户条件。 */
     List<SecondhandTransactionRating> findForUser(long tenantId, PublicId userId);
 
+    /**
+     * @param completedAt 订单完结时刻（COMPLETED 才有值）；评价窗口以它起算。
+     *                    老调用方不传时为空，等价于"该单没有评价截止"——只用于不测窗口的夹具。
+     */
     record OrderFacts(PublicId orderId, long tenantId, PublicId buyerId, PublicId sellerId,
-                      TradeOrderState state) {
+                      TradeOrderState state, java.time.Instant completedAt) {
+        public OrderFacts(PublicId orderId, long tenantId, PublicId buyerId, PublicId sellerId,
+                          TradeOrderState state) {
+            this(orderId, tenantId, buyerId, sellerId, state, null);
+        }
     }
 
     /** 存量明文评价：ciphertext 为空、comment_text 有值的行。 */

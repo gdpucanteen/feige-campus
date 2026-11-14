@@ -203,8 +203,12 @@ public record SecondhandOrder(
         }
         if (orderState == TradeOrderState.COMPLETED) {
             Invariant.check(completedAt != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "完成态缺少完成时间");
-            Invariant.check(shippingState == TradeShippingState.RECEIVED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
-                    "完成态必须是已签收");
+            // 已放款的单在售后窗口内仍可登记退货（裁决全额退款的前置事实是"货已退回"）：
+            // 完成事实不变（货款已结），物流事实从 RECEIVED 推进到 RETURNED（V176）。
+            Invariant.check(shippingState == TradeShippingState.RECEIVED
+                            || (settlementState == SettlementState.SETTLED
+                                    && shippingState == TradeShippingState.RETURNED),
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "完成态必须是已签收");
         }
         if (orderState == TradeOrderState.CANCELLED) {
             Invariant.check(cancelledAt != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "取消态缺少取消时间");
@@ -451,6 +455,25 @@ public record SecondhandOrder(
     /** 退款命令：原路退回付款账户，幂等键精确到工单（未发货退款用 ticketId，裁决退款用仲裁案号）。 */
     public SettlementCommand escrowRefundCommand(PublicId ticketId, Money approvedAmount, Instant at,
                                                  String traceId) {
+        // 担保户退款的唯一合法前提是"这单还没放款"。已放款的单担保户已清零，只能走
+        // refundCommandFrom(卖家钱包)：否则队列里的命令永远余额不足，订单卡在待退款、买家拿不到钱。
+        Invariant.check(settlementState != SettlementState.SETTLED, ErrorCode.SETTLEMENT_ALREADY_DONE,
+                "已放款订单的退款必须指定卖家钱包出款，不得从担保户退");
+        return refundCommandFrom(holdingAccountId, ticketId, approvedAmount, at, traceId);
+    }
+
+    /**
+     * 指定出款账户的退款命令（V176）：钱从哪儿来，由应用层按"这单放没放过款"决定。
+     *
+     * <p>放款之后本单的担保持有额已经清零（{@code escrowReleaseCommand} 把整笔转给卖家），再从担保户退
+     * 必然撞 {@code LEDGER_INSUFFICIENT_BALANCE}；此时唯一真实的资金来源是卖家钱包。这个重载让聚合
+     * 只负责"退多少、退给谁、幂等键是什么"，"从哪个账户退"交给应用层判断，聚合不做账户推断。
+     *
+     * <p>幂等键仍然是 {@code orderId:ESCROW_REFUND:ticketId}：同一笔退款只可能有一条资金事实，
+     * 换账户不允许换键。
+     */
+    public SettlementCommand refundCommandFrom(PublicId fundingAccountId, PublicId ticketId, Money approvedAmount,
+                                               Instant at, String traceId) {
         // 出账咽喉：命令必须对应聚合里那笔已登记的在途退款（approveRefund / 裁决执行 登记的案号）。
         // 不这样要求的话，换一个工单号再审一次就能对同一笔担保资金投出第二条命令（P0-F）。
         Invariant.check(ticketId != null && ticketId.equals(pendingRefundTicket),
@@ -463,7 +486,7 @@ public record SecondhandOrder(
                 "退款命令金额 " + approvedAmount + " 超过可退余额 " + refundable());
         return new SettlementCommand(escrowRefundEventId(ticketId),
                 SettlementCommand.SettlementKind.ESCROW_REFUND, orderId, AGGREGATE_TYPE, tenantId,
-                Invariant.requireNonNull(holdingAccountId, ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "订单无担保持有账户"),
+                Invariant.requireNonNull(fundingAccountId, ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "订单无担保持有账户"),
                 Invariant.requireNonNull(payerAccountId, ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "订单无原付款账户"),
                 approvedAmount, at, traceId);
     }
@@ -575,17 +598,31 @@ public record SecondhandOrder(
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations);
     }
 
-    /**
-     * 申请退款：唯一无需裁决的退款入口，前提是一个字都没发出去。
-     * 一旦 {@code shippingState} 越过 NOT_SHIPPED，固定抛 {@link ErrorCode#TRADE_ALREADY_SHIPPED}。
-     */
+    /** 申请退款（严格口径）：一个物流事实都没发生才能直接退。 */
     public SecondhandOrder requestRefund(RefundTicket ticket, Supervision actor, TradeOrderState expectedState,
                                          long expectVersion) {
+        return requestRefund(ticket, actor, expectedState, expectVersion, false);
+    }
+
+    /**
+     * 申请退款：唯一无需裁决的退款入口。
+     *
+     * <p>常规前提是一个字都没发出去；但如果这单是<b>叫跑腿送的、货还在卖家手上没被骑手取走</b>，
+     * 买家反悔也走这里（owner 2026-11-10：*"没收到货之前还是能够反悔的、还能取消订单的"*）。
+     * 一旦骑手取货（{@code goodsNotYetHandedOver=false} 且已发货），固定抛
+     * {@link ErrorCode#TRADE_ALREADY_SHIPPED}，只能等跑腿单结案或走仲裁。
+     *
+     * @param goodsNotYetHandedOver 跑腿已叫、骑手还没取货——只由应用服务按来源跑腿单状态给出，
+     *                              快递发货永远传 false
+     */
+    public SecondhandOrder requestRefund(RefundTicket ticket, Supervision actor, TradeOrderState expectedState,
+                                         long expectVersion, boolean goodsNotYetHandedOver) {
         Objects.requireNonNull(ticket, "ticket");
         requireConditional(expectedState, expectVersion, TradeOrderState.CANCELLED, "申请退款");
         authorizePartyOrAdmin(actor, buyerId, "申请退款");
-        Invariant.check(shippingState == TradeShippingState.NOT_SHIPPED, ErrorCode.TRADE_ALREADY_SHIPPED,
-                "已发货（" + shippingState + "）不得绕过担保直接退款，请走仲裁/退货退款路径");
+        Invariant.check(shippingState == TradeShippingState.NOT_SHIPPED || goodsNotYetHandedOver,
+                ErrorCode.TRADE_ALREADY_SHIPPED,
+                "已发货（" + shippingState + "）且货已交付骑手，不得绕过担保直接退款，请走仲裁/退货退款路径");
         Invariant.check(paymentState != PaymentState.REFUND_REQUESTED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "已有待处理的退款申请，不得重复发起");
         requireRefundable(ticket.amount());
@@ -605,10 +642,20 @@ public record SecondhandOrder(
      */
     public SecondhandOrder approveRefund(RefundTicket ticket, Supervision actor, TradeOrderState expectedState,
                                          long expectVersion) {
+        return approveRefund(ticket, actor, expectedState, expectVersion, false);
+    }
+
+    /**
+     * 退款审核通过：与 {@link #requestRefund} 共用同一个"货没被取走"的口子——
+     * 申请能过的场景审核也必须能过，否则卖家一点同意就撞 TRADE_ALREADY_SHIPPED。
+     */
+    public SecondhandOrder approveRefund(RefundTicket ticket, Supervision actor, TradeOrderState expectedState,
+                                         long expectVersion, boolean goodsNotYetHandedOver) {
         Objects.requireNonNull(ticket, "ticket");
         requireConditional(expectedState, expectVersion, orderState, "退款审核");
         authorizePartyOrAdmin(actor, sellerId, "退款审核");
-        Invariant.check(!shippingState.shippedOrLater(), ErrorCode.TRADE_ALREADY_SHIPPED,
+        Invariant.check(!shippingState.shippedOrLater() || goodsNotYetHandedOver,
+                ErrorCode.TRADE_ALREADY_SHIPPED,
                 "已发货后的退款只能由仲裁裁决驱动（见 executeArbitration）");
         Invariant.check(paymentState == PaymentState.REFUND_REQUESTED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "没有待审核的退款申请（当前 " + paymentState + "）");
@@ -689,7 +736,9 @@ public record SecondhandOrder(
                 "退款回执行号 " + ticket.ticketId() + " 与本单在途退款 " + pendingRefundTicket + " 不匹配");
         Money prospective = refundedAmount.add(ticket.amount());
         // 全额退款意味着交易不再履行，主流程落到取消；部分退款继续原流程。
-        TradeOrderState target = prospective.equals(paidAmount) ? TradeOrderState.CANCELLED : orderState;
+        // 已放款的单是"完成后的售后回冲"，主流程保持 COMPLETED（取消会与"放款后必须完成态"的轴检冲突）。
+        TradeOrderState target = prospective.equals(paidAmount)
+                && settlementState != SettlementState.SETTLED ? TradeOrderState.CANCELLED : orderState;
         return applyRefund(ticket.amount(), channel.at(), arbitrations, target);
     }
 
@@ -765,7 +814,13 @@ public record SecondhandOrder(
 
     // ------------------------------------------------------------------ 仲裁
 
-    /** 立案仲裁：已发货后唯一的退款/放款通道，案号将作为审批引用被状态机核对。 */
+    /**
+     * 立案仲裁：已发货后唯一的退款/放款通道，案号将作为审批引用被状态机核对。
+     *
+     * <p>完成态（{@code COMPLETED}）同样可以立案（owner 2026-11-10：*"买家已经确认收款的话，他要退的话，
+     * 走仲裁"*）：确认收货之后货款已经放给卖家，买家要退只能靠仲裁裁定。受理时限（售后窗口）
+     * 由应用层按租户配置的冻结天数把门——聚合只认"这笔订单仍有售后争议事实"。
+     */
     public SecondhandOrder openArbitration(ArbitrationFiling filing, Supervision actor, OrderTimeoutPolicy timeouts,
                                            TradeOrderState expectedState, long expectVersion) {
         Objects.requireNonNull(filing, "filing");
@@ -777,7 +832,8 @@ public record SecondhandOrder(
         Invariant.check(filing.applicantId().equals(buyerId) || filing.applicantId().equals(sellerId),
                 ErrorCode.ACCESS_DENIED, "只有交易双方可以发起仲裁");
         Invariant.check(orderState.inFulfilment() || orderState == TradeOrderState.SHIPPED
-                        || orderState == TradeOrderState.CANCELLED,
+                        || orderState == TradeOrderState.CANCELLED
+                        || orderState == TradeOrderState.COMPLETED,
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单当前 " + orderState + " 无可争议事实");
         Invariant.check(!hasOpenArbitration(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "已有进行中的仲裁案");
         ArbitrationCase created = ArbitrationCase.file(filing.caseId(), filing.applicantId(), filing.respondentId(),
@@ -811,6 +867,19 @@ public record SecondhandOrder(
      */
     public SecondhandOrder executeArbitration(PublicId caseId, RefundTicket ticket, Supervision executor,
                                               TradeOrderState expectedState, long expectVersion) {
+        return executeArbitration(caseId, ticket, executor, expectedState, expectVersion, false);
+    }
+
+    /**
+     * 执行仲裁裁决（可指定退款资金源）。
+     *
+     * @param refundFundedBySellerWallet 这笔裁决退款是否已确定由<b>卖家钱包</b>出款。放款之后
+     *        （{@code settlementState=SETTLED}/{@code escrow=RELEASED}）唯一的合法取值是 {@code true}：
+     *        担保持有额已经清零，再从共享担保池退等于拿别的订单的钱替这一单赔。
+     */
+    public SecondhandOrder executeArbitration(PublicId caseId, RefundTicket ticket, Supervision executor,
+                                              TradeOrderState expectedState, long expectVersion,
+                                              boolean refundFundedBySellerWallet) {
         Objects.requireNonNull(ticket, "ticket");
         requireConditional(expectedState, expectVersion, orderState, "执行仲裁裁决");
         Invariant.check(executor.executedByAdmin(), ErrorCode.ACCESS_DENIED, "执行仲裁裁决需要管理员身份");
@@ -822,7 +891,7 @@ public record SecondhandOrder(
                 "执行仲裁必须以案号 " + caseId.value() + " 作为审批引用");
         List<ArbitrationCase> nextCases = replaceCase(target.markExecuted());
         return switch (target.ruling()) {
-            case CONTINUE_PERFORMANCE, DISMISS_CLAIM -> {
+            case CONTINUE_PERFORMANCE, DISMISS_CLAIM, MEDIATED -> {
                 // 驳回/继续履行要撤掉的是"钱正在退回买家"这个标记。命令已经投出去了，
                 // 撤回标记只会让回执落地时无人认领——真撤回得先由资金侧冲正那条命令（本轮不做，见 §30 P0-G）。
                 Invariant.check(!refundInFlight() || pendingRefundTicket == null,
@@ -837,12 +906,13 @@ public record SecondhandOrder(
             case REFUND_FULL -> {
                 Invariant.check(shippingState == TradeShippingState.RETURNED, ErrorCode.TRADE_ALREADY_SHIPPED,
                         "裁决全额退款需先完成退货登记（当前 " + shippingState + "）");
-                yield approveRuledRefund(target, TradeOrderState.CANCELLED, executor, nextCases);
+                yield approveRuledRefund(target, TradeOrderState.CANCELLED, executor, nextCases,
+                        refundFundedBySellerWallet);
             }
             case REFUND_PARTIAL -> {
                 Invariant.check(ticket.amount().equals(target.refundAmount()), ErrorCode.VALIDATION_FAILED,
                         "执行退款金额与裁决金额 " + target.refundAmount() + " 不一致");
-                yield approveRuledRefund(target, orderState, executor, nextCases);
+                yield approveRuledRefund(target, orderState, executor, nextCases, refundFundedBySellerWallet);
             }
             case RELEASE_ESCROW -> {
                 Invariant.check(paymentRequired(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "0 元订单无担保资金可放款");
@@ -918,17 +988,22 @@ public record SecondhandOrder(
      * {@code SettlementCommand(ESCROW_REFUND)} 与后续 {@link #confirmRefund} 回执完成。
      */
     private SecondhandOrder approveRuledRefund(ArbitrationCase ruled, TradeOrderState targetOrder,
-                                               Supervision executor, List<ArbitrationCase> cases) {
+                                               Supervision executor, List<ArbitrationCase> cases,
+                                               boolean refundFundedBySellerWallet) {
         Money amount = Invariant.requireNonNull(ruled.refundAmount(), ErrorCode.VALIDATION_FAILED,
                 "裁决退款金额为空，案号 " + ruled.caseId());
-        // 担保轴守卫（fullaudit-20261006 D-FA-011）：担保资金已放款（RELEASED/SETTLED）时执行
-        // 裁决退款 = 卖家已拿走净额、买家再拿裁决金额，同一笔担保资金两头出账、差额由共享
-        // 担保池垫付。对照 REFUND_FULL 会走 COMPLETED→CANCELLED 被轴检拦下，只有 PARTIAL 能穿，
-        // 所以这里必须显式判担保轴。遗留的已放款订单纠纷走平台侧赔付，不进本聚合的退款通道。
-        Invariant.check(!settlementState.alreadyDone() && escrowState != TradeEscrowState.RELEASED,
+        // 担保轴守卫（fullaudit-20261006 D-FA-011）：担保资金已放款（RELEASED/SETTLED）时，卖家已拿走净额，
+        // 再从共享担保池退裁决金额就是"同一笔担保资金两头出账、差额由别的订单垫付"。
+        // V176 起放款后的裁决退款可以执行，但**资金源必须是卖家钱包**（{@code refundFundedBySellerWallet}）：
+        // 钱从卖家自己的账户回冲，滴水不进担保池，D-FA-011 的顾虑（垫付/池内串账）随之消失。
+        Invariant.check(!settlementState.alreadyDone() && escrowState != TradeEscrowState.RELEASED
+                        || refundFundedBySellerWallet,
                 ErrorCode.SETTLEMENT_ALREADY_DONE,
                 "担保资金已放款（escrow=" + escrowState + " settlement=" + settlementState
-                        + "），裁决退款不得再执行");
+                        + "），裁决退款不得从担保池执行；放款后的退款须由卖家钱包出款");
+        Invariant.check(!refundFundedBySellerWallet || settlementState == SettlementState.SETTLED,
+                ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "卖家钱包出款的裁决退款只适用于已放款订单（settlement=" + settlementState + "）");
         Invariant.check(paymentState == PaymentState.PAID || paymentState == PaymentState.REFUNDED_PARTIAL
                         || paymentState == PaymentState.REFUND_REQUESTED,
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED, "当前付款态 " + paymentState + " 不可执行裁决退款");
@@ -940,7 +1015,11 @@ public record SecondhandOrder(
         // 谁来执行裁决都不能再投第二条（工单号用案号，回执也按案号对）。
         Invariant.check(pendingRefundTicket == null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "本单已有一条在途退款命令（工单 " + pendingRefundTicket + "），裁决执行不得再投一条");
-        return with(targetOrder, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
+        // 已放款的单全额退款也只改付款事实：主流程仍是"已完成"（货款已结、担保已释放），
+        // 退款是一条售后回冲，不把订单改写成取消、也不把担保态改成 REFUNDED（那会撞
+        // "RELEASED 必须配 SETTLED"的不变量，且事实本就不成立）。
+        TradeOrderState nextOrder = settlementState == SettlementState.SETTLED ? orderState : targetOrder;
+        return with(nextOrder, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, executor.at(), cases,
                 price, ruled.caseId(), null, carrierCode, trackingNo, shipNote,
                 refundRejectedAt, refundRejectReason, false);
@@ -954,7 +1033,10 @@ public record SecondhandOrder(
                 "累计退款 " + refunded + " 超过实付 " + paidAmount);
         PaymentState nextPayment = refunded.equals(paidAmount) ? PaymentState.REFUNDED_FULL
                 : PaymentState.REFUNDED_PARTIAL;
+        // 已放款的单（结算 SETTLED/担保 RELEASED）没有"担保态退回"这回事：货款早已出账，
+        // 售后回冲只改付款事实，担保轴保持 RELEASED（否则撞"RELEASED 必须配 SETTLED"不变量）。
         TradeEscrowState nextEscrow = nextPayment == PaymentState.REFUNDED_FULL
+                && settlementState != SettlementState.SETTLED
                 ? TradeEscrowState.REFUNDED : escrowState;
         // 回执落地 ⇒ 在途命令被消费，工单号随之释放：下一笔退款可以重新申请、重新审核。
         // 买家主张额同时清空（该笔退款已落账），避免下一笔申请沿用旧额。

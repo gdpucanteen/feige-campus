@@ -386,7 +386,7 @@ defineExpose({
 }
 .v2-sla-tasks__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-sla-tasks__filters {
@@ -405,10 +405,10 @@ defineExpose({
 .v2-sla-tasks__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-sla-tasks__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-sla-tasks__more {
   display: flex;
@@ -417,7 +417,7 @@ defineExpose({
 }
 .v2-sla-tasks__create {
   margin-top: 16px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--feige-border-color);
 }
 .v2-sla-tasks__create-form {
   display: flex;
@@ -432,11 +432,11 @@ defineExpose({
   width: 340px;
 }
 .is-overdue {
-  color: #d03050;
+  color: var(--feige-danger-text);
   font-weight: 600;
 }
 .is-soon {
-  color: #e6a23c;
+  color: var(--feige-warning-text);
   font-weight: 600;
 }
 </style>

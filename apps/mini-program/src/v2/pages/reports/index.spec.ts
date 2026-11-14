@@ -119,3 +119,107 @@ describe('我的举报结果页', () => {
     wrapper.unmount()
   })
 })
+
+/**
+ * 覆盖率补齐（2026-11-12）：枚举全映射、空态、加载更多（追加去重/失败提示）、
+ * 目标跳转的第三条腿（商品）与"跳不过去要说一声"。
+ */
+type ReportsVmFull = ReportsVm & {
+  statusClass: (status: string) => string
+  targetLabel: (type: string) => string
+  hasMore: boolean
+  loadingMore: boolean
+  loadMore: () => Promise<void>
+}
+
+describe('我的举报结果页 · 分支补齐', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('状态/理由/目标三套枚举逐值都有中文，不留空串', async () => {
+    contentApi.listMyReports.mockResolvedValue({ items: [report()], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReportsVmFull
+    const statuses = ['RECEIVED', 'IN_REVIEW', 'RESOLVED', 'DISMISSED']
+    for (const s of statuses) {
+      expect(vm.statusLabel(s)).not.toBe('')
+      expect(vm.statusClass(s)).toMatch(/^v2-reports__status--/)
+    }
+    const reasons = ['SPAM', 'HARASSMENT', 'FRAUD', 'PRIVACY_LEAK', 'ILLEGAL', 'OTHER']
+    for (const r of reasons) expect(vm.reasonLabel(r)).not.toBe('')
+    const targets = ['CONTENT', 'COMMENT', 'LISTING', 'COURSE', 'USER']
+    for (const tt of targets) expect(vm.targetLabel(tt)).not.toBe('')
+    // 状态样式四档互不相同（避免退化成同一个底色）
+    expect(new Set(statuses.map((s) => vm.statusClass(s))).size).toBe(4)
+    wrapper.unmount()
+  })
+
+  it('目标跳转：商品走二手详情；课程没有页面就不摆假入口', async () => {
+    contentApi.listMyReports.mockResolvedValue({ items: [report()], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReportsVmFull
+    expect(vm.targetPathOf(report({ targetType: 'LISTING', targetId: 'li-9' })))
+      .toBe('/v2/pages-trade/secondhand-order/index?listingId=li-9')
+    expect(vm.targetPathOf(report({ targetType: 'COURSE', targetId: 'co-9' }))).toBe('')
+    vm.openTarget(report({ targetType: 'LISTING', targetId: 'li-9' }))
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/secondhand-order/index?listingId=li-9' })
+    wrapper.unmount()
+  })
+
+  it('跳转失败：提示打不开，而不是静默什么都没发生', async () => {
+    contentApi.listMyReports.mockResolvedValue({ items: [report()], nextCursor: null, hasMore: false })
+    taro.navigateTo.mockRejectedValueOnce(new Error('route missing'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReportsVmFull
+    vm.openTarget(report({ targetType: 'USER', targetId: 'u-9' }))
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ icon: 'none' }))
+    wrapper.unmount()
+  })
+
+  it('空态：一条举报都没有时给引导，不渲染列表', async () => {
+    contentApi.listMyReports.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReportsVmFull
+    expect(vm.state).toBe('empty')
+    expect(wrapper.text()).toContain('还没有举报记录')
+    wrapper.unmount()
+  })
+
+  it('加载更多：按游标追加并去掉重复 id；到底后不再请求', async () => {
+    contentApi.listMyReports
+      .mockResolvedValueOnce({ items: [report({ id: 'rp-a' })], nextCursor: 'c1', hasMore: true })
+      .mockResolvedValueOnce({
+        items: [report({ id: 'rp-a' }), report({ id: 'rp-b', status: 'RECEIVED' })],
+        nextCursor: null,
+        hasMore: false,
+      })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReportsVmFull
+    expect(vm.hasMore).toBe(true)
+    await vm.loadMore()
+    await flushPromises()
+    expect(vm.items.map((item) => item.id)).toEqual(['rp-a', 'rp-b'])
+    expect(contentApi.listMyReports).toHaveBeenLastCalledWith({ cursor: 'c1', limit: 20 })
+
+    const calls = contentApi.listMyReports.mock.calls.length
+    await vm.loadMore()
+    expect(contentApi.listMyReports).toHaveBeenCalledTimes(calls)
+    wrapper.unmount()
+  })
+
+  it('加载更多失败：toast 如实提示，已有列表不被清空', async () => {
+    contentApi.listMyReports
+      .mockResolvedValueOnce({ items: [report({ id: 'rp-c' })], nextCursor: 'c1', hasMore: true })
+      .mockRejectedValueOnce(new Error('flaky'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReportsVmFull
+    await vm.loadMore()
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenCalled()
+    expect(vm.items.map((item) => item.id)).toEqual(['rp-c'])
+    expect(vm.loadingMore).toBe(false)
+    wrapper.unmount()
+  })
+})

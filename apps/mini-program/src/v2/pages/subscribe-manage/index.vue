@@ -2,10 +2,7 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-sub-manage">
     <!-- 配置表加载相位：加载中 / 失败（可重试）/ 成功三态；失败绝不伪装成"暂未开通" -->
-    <view v-if="state === 'loading'" class="v2-sub-manage__phase">
-      <view class="feige-spinner" />
-      <text>{{ t('mini.tpl.loading-2') }}</text>
-    </view>
+    <feige-loading v-if="state === 'loading'" class="v2-sub-manage__phase" :text="t('mini.tpl.loading-2')" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -63,15 +60,18 @@
  * 行内不渲染授权按钮，改为如实说明：微信订阅消息仅微信小程序端可用，H5 使用站内通知。
  */
 import { onMounted, ref } from 'vue'
-import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { requestSubscribe, type SubscribeKind } from '../../shared/subscribe'
 import { listNotificationSubscriptions } from '../../services/api/content'
 import { describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeLoading from '../shared/FeigeLoading.vue'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.subscribe.entryTitle')
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
@@ -138,10 +138,7 @@ async function reauthorize(kind: SubscribeKind): Promise<void> {
   try {
     const result = await requestSubscribe([kind])
     // 一次性授权：不区分 accept/reject 弹不同文案（用户拒绝也不该被追问），统一提示已处理
-    void Taro.showToast({
-      title: result.accepted.length > 0 ? t('mini.subscribe.authorized') : t('mini.subscribe.requestedSilently'),
-      icon: 'none',
-    })
+    feigeToast(result.accepted.length > 0 ? t('mini.subscribe.authorized') : t('mini.subscribe.requestedSilently'))
   } finally {
     busyKind.value = ''
   }
@@ -159,10 +156,9 @@ onMounted(() => {
   color: var(--feige-text);
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
 
-  &__phase { padding: 160rpx 0; text-align: center; color: var(--feige-text-secondary); }
   &__body { padding: 24rpx 28rpx 0; display: flex; flex-direction: column; gap: 28rpx; }
   &__intro { display: flex; flex-direction: column; gap: 8rpx; padding: 8rpx 0; }
-  &__intro-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__intro-title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__intro-body { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
   &__card {
     background: transparent; border: 0; border-radius: 0; box-shadow: none;
@@ -170,29 +166,29 @@ onMounted(() => {
   }
   &__row {
     display: flex; align-items: center; gap: 16rpx;
-    padding: 22rpx 0; border-bottom: 1rpx solid var(--feige-hairline);
+    padding: 22rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: none; }
   }
   &__row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
   &__row-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-  &__row-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__row-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   // H5 行尾的平台说明（替代假按钮）：右对齐、弱化色，说明"仅微信小程序端可用"
   &__row-h5hint {
     flex-shrink: 0;
     max-width: 280rpx;
     text-align: right;
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
   }
   &__btn {
     flex-shrink: 0;
     height: 64rpx; line-height: 64rpx; padding: 0 28rpx;
     border: 0; border-radius: var(--feige-radius-full);
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.5; }
   }
-  &__footnote { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
+  &__footnote { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
 }
 </style>

@@ -82,7 +82,7 @@ function onTap(): void { emit('tap') }
 .lowcode-order-card__status {
   flex-shrink: 0;
   padding: 4rpx 16rpx;
-  font-size: calc(22rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 600;
 }
 .lowcode-order-card__title {

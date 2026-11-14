@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorkerTest.java,190,完整读,189,无问题,,已读 1-189，批处理 worker 单测断言充分（轮数上限/单失败不拖垮/0 行推进/幂等二跑）,GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/content/ContentTitleIT.java,189,完整读,188,无问题,,已读 1-188，真库 IT 验证标题明文/NULL/超长/存量兼容, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2WechatClaimE2EIT.java,189,完整读,188,无问题,,已读 1-188，微信认领 E2E 验证 HMAC 索引/绑定落行/409 拒第二微信, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminEndpointHarness.java,189,完整读,188,无问题,,已读 1-188，管理端测试公共台架，token/角色/审计替身, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/ErrandRiderIncomeNullContractIT.java,187,完整读,186,无问题,,已读 1-186，VC-150 rider_income_minor NULL 契约真库回归, GAP2@wave1
+GAP2-b15,admin,apps/admin/src/v2/views/operation/ad-slots.spec.ts,186,完整读,185,无问题,,已读 1-185，广告位页 spec 验证列形状/游标/409, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/content/ContentScheduledPublishIT.java,186,完整读,185,无问题,,已读 1-185，定时帖编辑重审三列清空真库回归, GAP2@wave1
+GAP2-b15,mini-program,apps/mini-program/src/v2/shared/nav-config.spec.ts,185,完整读,218,无问题,,已读 1-218，底部导航配置解析/换签/回退, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandRatingServiceTest.java,185,完整读,184,无问题,,已读 1-184，双向评价服务单测（窗口/互不可见/敏感词）, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/social/SocialContextWiringTest.java,183,完整读,182,无问题,,已读 1-182，社交上下文装配 fail-closed 验证, GAP2@wave1
+GAP2-b15,admin,apps/admin/src/v2/views/media-review/index.spec.ts,181,完整读,180,无问题,,已读 1-180，媒体审核台 spec（预览按需签发/冲突不刷新）, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandFeeSnapshotApplicationTest.java,181,完整读,180,无问题,,已读 1-180，二手费快照下单冻结/会员折扣金额验证, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/InfrastructureSecurityTest.java,179,完整读,178,无问题,,已读 1-178，AES-GCM/HMAC/微信支付 V3 验签原语, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminReportControllerTest.java,178,完整读,177,无问题,,已读 1-177，举报队列/裁决/审计/幂等键, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2IdentityE2EIT.java,177,完整读,176,无问题,,已读 1-176，身份 E2E（register/login/refresh 重放撤销族/切校）, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminAgreementControllerTest.java,176,完整读,175,无问题,,已读 1-175，协议文档管理端/审计/权限, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/AddressBookApplicationServiceTest.java,175,完整读,174,无问题,,已读 1-174，地址簿私有/默认/上限/软删幂等, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/TradeApplicationServiceTransactionBoundaryTest.java,175,完整读,174,无问题,,已读 1-174，所有写用例显式事务边界断言, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/AuthSessionEndpointTest.java,175,完整读,174,无问题,,已读 1-174，会话详情交付面/404/401/契约外键不下发, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminTopicControllerTest.java,173,完整读,172,无问题,,已读 1-172，话题管理/幂等创建/CAS 改名/软删理由, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandSourceInvalidationHookTest.java,170,完整读,169,无问题,,已读 1-169，V155 全额退款触发跑腿失效通知, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSensitiveWordControllerTest.java,170,完整读,169,无问题,,已读 1-169，敏感词库管理/审计/CAS, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/MediaReclaimWorkerTest.java,169,完整读,168,无问题,,已读 1-168，媒体回收 worker 并发 purge 0 不删字节, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2AdminExportE2EIT.java,167,完整读,166,无问题,,已读 1-166，管理端导出 E2E/PII 列核对/词表翻译, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminErrandZoneControllerTest.java,166,完整读,165,无问题,,已读 1-165，校园服务区域租户隔离/CAS/越界 400, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/MoneyContextWiringTest.java,164,完整读,163,无问题,,已读 1-163，资金装配 fail-closed 拒绝式渠道桩, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/events/RabbitPublisherConfirmIT.java,161,完整读,160,无问题,,已读 1-160，真 RabbitMQ confirm/mandatory 退回, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminDirectMessageControllerTest.java,159,完整读,158,无问题,,已读 1-158，私信治理查看即审计/理由必填, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminFundsControllerTest.java,156,完整读,155,无问题,,已读 1-155，资金流水租户隔离/分页上限/退款重试, GAP2@wave1
+GAP2-b15,mini-program,apps/mini-program/src/v2/pages-trade/errand-order/index.spec.ts,156,完整读,1606,无问题,,已读 1451-1606，心跳前后台恢复/支付意图 503/409/FAB 导航, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2RecoveryCaptchaE2EIT.java,155,完整读,154,有问题,GAP2-b15-P3-001,已读 1-154；行 111 种子未使用的验证码行 burnedForChallenge 落库后从不消费，残留死行, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminContactConfigControllerTest.java,154,完整读,153,无问题,,已读 1-153，客服联系方式乐观锁/审计/版本冲突, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/security/V2RateLimitE2EIT.java,153,完整读,152,无问题,,已读 1-152，限流 429/Retry-After/XFF 伪造不换桶, GAP2@wave1
+GAP2-b15,admin,apps/admin/src/v2/views/notification-channels/index.spec.ts,152,完整读,151,无问题,,已读 1-151，通知渠道配置 fail-closed 降级态渲染, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/infra/S3BlobStorageIT.java,151,完整读,150,无问题,,已读 1-150，真 MinIO SigV4 端到端/认证材料 stage-seal-purge, GAP2@wave1
+GAP2-b15,mini-program,apps/mini-program/src/v2/services/api/money.spec.ts,150,完整读,149,无问题,,已读 1-149，资金 API 路径/幂等键/skipRetry 不换键重发, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandCreditApplicationServiceTest.java,149,完整读,148,无问题,,已读 1-148，信用分事件驱动/重放幂等/0 与 100 收敛, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminPaymentChannelConfigControllerTest.java,148,完整读,147,无问题,,已读 1-147，支付渠道保险柜脱敏/审计不进材料, GAP2@wave1
+GAP2-b15,mini-program,apps/mini-program/src/v2/services/api/growth.spec.ts,148,完整读,147,无问题,,已读 1-147，成长 API 路径/转义/options 透传, GAP2@wave1
+GAP2-b15,mini-program,apps/mini-program/src/v2/lowcode/render/__tests__/LowcodeNode.spec.ts,147,完整读,1424,无问题,,已读 1279-1424，低代码节点壳层拖拽/缩放/空值回退, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminForumSettingsControllerTest.java,147,完整读,146,无问题,,已读 1-146，论坛设置乐观锁/字符串键/版本冲突, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/ContentReviewNotificationHandlerTest.java,147,完整读,146,无问题,,已读 1-146，审核结论通知幂等/跨租户跳过/已删跳过, GAP2@wave1
+GAP2-b15,mini-program,apps/mini-program/src/v2/stores/draft.ts,147,完整读,146,有问题,GAP2-b15-P3-002,已读 1-146；writeFormDraft 失败返回 false 但 lastSavedAt 不更新语义正确；readMediaDraft 行 109 冗余 typeof 检查无害；整体无功能缺陷, GAP2@wave1
+GAP2-b15,admin,apps/admin/src/v2/views/monitoring/errors/index.spec.ts,144,完整读,143,无问题,,已读 1-143，客户端错误上报监控/脱敏/理由必填, GAP2@wave1
+GAP2-b15,server-v2,server-v2/feige-money/src/test/java/com/feige/v2/money/SameKeyCreatePaymentConcurrencyTest.java,143,完整读,222,无问题,,已读 81-222，同键并发创建支付 100 路收敛/不同请求体拒, GAP2@wave1

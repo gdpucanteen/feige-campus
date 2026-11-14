@@ -285,6 +285,24 @@ public final class CommerceFakes {
             store.put(listing.listingId(), listing);
         }
 
+        /** 人工编排位（V153）：与端口同口径——步长 10，只认本租户、未软删、在售的行。 */
+        private final Map<PublicId, Integer> curatedRank = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized int writeCuratedRank(long tenantId, java.util.List<PublicId> orderedIds) {
+            int written = 0;
+            for (PublicId id : orderedIds) {
+                SecondhandListing listing = store.get(id);
+                if (listing == null || deleted.contains(id) || listing.tenantId() != tenantId
+                        || listing.state() != SecondhandListing.State.ON_SALE) {
+                    continue;
+                }
+                written++;
+                curatedRank.put(id, 10 * written);
+            }
+            return written;
+        }
+
         @Override
         public synchronized Optional<SecondhandListing> findById(PublicId listingId) {
             return Optional.ofNullable(store.get(listingId)).filter(item -> !deleted.contains(listingId));
@@ -307,8 +325,7 @@ public final class CommerceFakes {
         }
 
         @Override
-        public synchronized boolean incrementViewCount(PublicId listingId) {
-            SecondhandListing current = store.get(listingId);
+        public synchronized boolean incrementViewCount(PublicId listingId) {            SecondhandListing current = store.get(listingId);
             if (current == null) {
                 return false;
             }
@@ -1256,6 +1273,19 @@ public final class CommerceFakes {
                             && order.autoCompleteDeadlineAt() != null && filter.now() != null
                             && !order.autoCompleteDeadlineAt()
                             .isAfter(filter.now().plus(java.time.Duration.ofHours(24)))))
+                    .filter(order -> filter.sourceKind() == null
+                            || ("NONE".equals(filter.sourceKind())
+                            ? order.source() == null
+                            : order.source() != null && filter.sourceKind().equals(order.source().kind())))
+                    .filter(order -> filter.sourceOrderId() == null
+                            || (order.source() != null
+                            && filter.sourceOrderId().equals(order.source().sourceOrderId())))
+                    // V155 关单方式：NONE = 这单没被关（closeKind 为空），其余按等值，与 jOOQ 同语义
+                    .filter(order -> filter.closeKind() == null
+                            || ("NONE".equals(filter.closeKind())
+                            ? order.closeKind() == null
+                            : order.closeKind() != null
+                            && filter.closeKind().equals(order.closeKind().name())))
                     .toList();
             return page(matched, ErrandOrder::orderId, cursor, limit);
         }
@@ -1353,6 +1383,31 @@ public final class CommerceFakes {
                     .filter(order -> role == PartyRole.PUBLISHER
                             ? partyId.equals(order.publisherId()) : partyId.equals(order.riderId()))
                     .count();
+        }
+
+        /** 与 jOOQ 侧同谓词：租户 + 来源 + 仍占着来源单（{@link ErrandOrderState#occupiesSource()}），主键降序取第一张。 */
+        @Override
+        public synchronized java.util.Optional<ErrandOrder> findActiveBySource(long tenantId, String sourceKind,
+                                                                               PublicId sourceOrderId) {
+            return store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> order.source() != null
+                            && sourceKind.equals(order.source().kind())
+                            && sourceOrderId.equals(order.source().sourceOrderId()))
+                    .filter(order -> order.orderState().occupiesSource())
+                    .max(Comparator.comparing(ErrandOrder::orderId, BY_ID));
+        }
+
+        /** 与 jOOQ 侧同谓词：租户 + 来源，主键降序取第一张（不判状态）。 */
+        @Override
+        public synchronized java.util.Optional<ErrandOrder> findLatestBySource(long tenantId, String sourceKind,
+                                                                              PublicId sourceOrderId) {
+            return store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> order.source() != null
+                            && sourceKind.equals(order.source().kind())
+                            && sourceOrderId.equals(order.source().sourceOrderId()))
+                    .max(Comparator.comparing(ErrandOrder::orderId, BY_ID));
         }
 
         /** 与 jOOQ 侧同谓词：总数那一组再叠加三种完成态。 */
@@ -2409,6 +2464,14 @@ public final class CommerceFakes {
         public synchronized long countWant(long tenantId, PublicId listingId) {
             String prefix = tenantId + ":" + listingId.value() + ":";
             return store.keySet().stream().filter(key -> key.startsWith(prefix)).count();
+        }
+
+        @Override
+        public synchronized java.util.List<PublicId> wantUserIds(long tenantId, PublicId listingId) {
+            String prefix = tenantId + ":" + listingId.value() + ":";
+            return store.keySet().stream().filter(key -> key.startsWith(prefix))
+                    .map(key -> PublicId.parse(key.substring(prefix.length())))
+                    .sorted().toList();
         }
 
         public synchronized int size() {

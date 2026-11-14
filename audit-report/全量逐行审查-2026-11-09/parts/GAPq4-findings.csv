@@ -1,0 +1,4 @@
+id,severity,file,line,category,title,detail
+P3-01,P3,apps/admin/src/utils/frontend-helpers.ts,178-187,resource-leak,setupNetworkMonitor 无取消函数,注册 window offline/online 事件监听但返回 void 且不返回取消函数；重复调用会叠加多个监听器导致重复 toast。建议返回 unsubscribe 或用 onUnmounted 清理。
+P3-02,P3,apps/admin/src/test/mount-helper.ts,66-71,test-inconsistency,ElTable 通用桩合成行字段形状与契约不符,ElTable/ElTableColumn stub 硬编码 `amount: 100`（裸数字）和 `amountMinor: 0`（分单位）并存，且含 `averageScore: 4.5` 等 V1 残留字段；真实契约行已统一 `*Minor` 分单位。notification-channels 等页已用自定义桩规避，但通用桩仍可能误导新页面。
+P3-03,P3,apps/admin/src/layout/index.vue,267-268,performance,权限在 onMounted 和每次路由切换时都 reload,reloadPerms() 在 onMounted 调用一次，又 watch route.path 每次切换都调；路由频繁跳转时会重复拉权限列表。建议加短 TTL 缓存或仅在 401/会话失效时刷新。

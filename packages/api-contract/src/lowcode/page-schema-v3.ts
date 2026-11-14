@@ -11,6 +11,8 @@
  */
 import type { components } from '../../generated/typescript/schema'
 import { LOWCODE_STYLE_FIELDS, LOWCODE_STYLE_KEYS } from './style-spec'
+import { LOWCODE_I18N_KEY_RE } from './i18n-key-spec'
+import { findSettingsOperation } from './settings-operations'
 
 export type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 
@@ -89,9 +91,9 @@ const ROOT_FIELDS: readonly string[] = [
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 /** 素材 ID = UUIDv7（与 openapi 的 UuidV7 同源，分享图引用它）。 */
 const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const PAGE_META_FIELDS: readonly string[] = ['title', 'route', 'templateKey', 'pageBackground', 'navigation', 'share']
-const NAVIGATION_FIELDS: readonly string[] = ['style', 'title', 'backgroundColor', 'textColor']
-const SHARE_FIELDS: readonly string[] = ['title', 'description', 'imageAssetId']
+const PAGE_META_FIELDS: readonly string[] = ['title', 'titleI18nKey', 'route', 'templateKey', 'pageBackground', 'navigation', 'share']
+const NAVIGATION_FIELDS: readonly string[] = ['style', 'title', 'titleI18nKey', 'backgroundColor', 'textColor']
+const SHARE_FIELDS: readonly string[] = ['title', 'titleI18nKey', 'description', 'imageAssetId']
 const ROUTE_FIELDS: readonly string[] = ['h5', 'miniProgram']
 const REGION_FIELDS: readonly string[] = ['id', 'layout', 'nodes']
 const LAYOUT_FIELDS: readonly string[] = ['type', 'gap', 'columns']
@@ -133,12 +135,12 @@ export const PAGE_IDENTITY_SOURCES: ReadonlySet<string> = new Set(Object.values(
 // 校验器、注册表 allowlist、编辑器面板三侧同时跟着动。
 const STYLE_FIELDS: readonly string[] = LOWCODE_STYLE_KEYS
 const LENGTH_FIELDS: readonly string[] = ['value', 'unit']
-const CONDITION_FIELDS: readonly string[] = ['fieldPath', 'operator', 'value']
+const CONDITION_FIELDS: readonly string[] = ['fieldPath', 'operator', 'value', 'onMissing']
 const EVENT_FIELDS: readonly string[] = ['event', 'actionId']
 const ACTION_FIELDS: readonly string[] = ['id', 'actionType', 'config']
 const ACTION_CONFIG_FIELDS: readonly string[] = [
   'target', 'pageKey', 'route', 'externalUrl', 'params', 'continueActionId',
-  'title', 'content', 'text', 'phoneNumber', 'eventKey', 'nativeActionKey', 'fieldMapping',
+  'title', 'content', 'text', 'phoneNumber', 'eventKey', 'nativeActionKey', 'fieldMapping', 'operationKey',
 ]
 const PARAM_VALUE_FIELDS: readonly string[] = ['type', 'value']
 const PARAM_VALUE_TYPES: readonly string[] = ['literal', 'item', 'route']
@@ -150,8 +152,9 @@ const RELEASE_META_FIELDS: readonly string[] = ['createdBy', 'createdAt']
 
 /** 动作类型白名单；action-registry（编辑器表单派生源）与本清单由契约测试钉住同步。 */
 export const ACTION_TYPES: readonly string[] = [
-  'navigate', 'login-gate', 'open-modal', 'copy-text', 'call-phone', 'share', 'track-event', 'native-business-action',
+  'navigate', 'back', 'login-gate', 'open-modal', 'copy-text', 'call-phone', 'share', 'track-event', 'native-business-action',
   'form-submit',
+  'settings-save',
 ]
 
 export interface ActionRule {
@@ -161,6 +164,7 @@ export interface ActionRule {
 
 export const ACTION_RULES: Record<string, ActionRule> = {
   navigate: { required: ['target'], allowed: ['target', 'pageKey', 'route', 'externalUrl', 'params'] },
+  back: { required: [], allowed: [] },
   'login-gate': { required: ['continueActionId'], allowed: ['continueActionId'] },
   'open-modal': { required: [], allowed: ['title', 'content'] },
   'copy-text': { required: ['text'], allowed: ['text'] },
@@ -169,6 +173,7 @@ export const ACTION_RULES: Record<string, ActionRule> = {
   'track-event': { required: ['eventKey'], allowed: ['eventKey', 'params'] },
   'native-business-action': { required: ['nativeActionKey'], allowed: ['nativeActionKey', 'params'] },
   'form-submit': { required: ['nativeActionKey', 'fieldMapping'], allowed: ['nativeActionKey', 'fieldMapping'] },
+  'settings-save': { required: ['operationKey'], allowed: ['operationKey'] },
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -222,6 +227,20 @@ function checkPageBackground(value: unknown, issues: LowcodeSchemaIssue[]): void
   }
 }
 
+/**
+ * 页面外壳文案的语言键：与组件 props 的 `*I18nKey` 共用形态（`i18n-key-spec`）。
+ * 空串等同于"未配置"，让编辑器 clearable 清空后能直接保存。
+ */
+function checkPageI18nKey(value: unknown, path: string, issues: LowcodeSchemaIssue[]): void {
+  if (value === undefined) return
+  if (typeof value !== 'string' || (value !== '' && !LOWCODE_I18N_KEY_RE.test(value))) {
+    // 同一个 messageKey（validationMsgs.jsonSchemaI18nKeyInvalid）在组件属性侧（component-registry.ts）
+    // 用的是「字段 "X" 必须是合法语言键」，与 zh-CN 语言包原文一致。这里原先写短句「语言键形态非法」，
+    // 会让 check-validation-msgs 判"同键两套文案"，用户看到的提示也少了字段路径——统一到带字段名的那一句。
+    fail(issues, 'PAGE_META_INVALID', path, `字段 "${path}" 必须是合法语言键`, 'validationMsgs.jsonSchemaI18nKeyInvalid', { field: path })
+  }
+}
+
 function checkPageNavigation(value: unknown, issues: LowcodeSchemaIssue[]): void {
   if (value === undefined) return
   if (!isPlainObject(value)) {
@@ -236,6 +255,7 @@ function checkPageNavigation(value: unknown, issues: LowcodeSchemaIssue[]): void
   if (value.title !== undefined && (typeof value.title !== 'string' || value.title.length > 30)) {
     fail(issues, 'PAGE_META_INVALID', 'pageMeta.navigation.title', '导航栏标题不超过 30 字符', 'validationMsgs.navigationTitle')
   }
+  checkPageI18nKey(value.titleI18nKey, 'pageMeta.navigation.titleI18nKey', issues)
   if (value.backgroundColor !== undefined && (typeof value.backgroundColor !== 'string' || !HEX_COLOR_RE.test(value.backgroundColor))) {
     fail(issues, 'PAGE_META_INVALID', 'pageMeta.navigation.backgroundColor', '导航栏背景色必须是 #RRGGBB', 'validationMsgs.navigationColorShape')
   }
@@ -255,6 +275,7 @@ function checkPageShare(value: unknown, issues: LowcodeSchemaIssue[]): void {
   if (typeof value.title !== 'string' || value.title.length < 1 || value.title.length > 60) {
     fail(issues, 'PAGE_META_INVALID', 'pageMeta.share.title', '分享标题必填且不超过 60 字符', 'validationMsgs.shareTitle')
   }
+  checkPageI18nKey(value.titleI18nKey, 'pageMeta.share.titleI18nKey', issues)
   if (value.description !== undefined && (typeof value.description !== 'string' || value.description.length > 120)) {
     fail(issues, 'PAGE_META_INVALID', 'pageMeta.share.description', '分享描述不超过 120 字符', 'validationMsgs.shareDescription')
   }
@@ -435,6 +456,9 @@ function checkCondition(cond: unknown, path: string, issues: LowcodeSchemaIssue[
     ok = fail(issues, 'CONDITION_INVALID', `${path}.fieldPath`, 'fieldPath 必须是受限字段路径', 'validationMsgs.conditionFieldPath')
   }
   const operator = cond.operator
+  if (cond.onMissing !== undefined && cond.onMissing !== 'show' && cond.onMissing !== 'hide') {
+    ok = fail(issues, 'CONDITION_INVALID', `${path}.onMissing`, 'onMissing 只允许 show/hide', 'validationMsgs.conditionOnMissing')
+  }
   if (operator === 'eq' || operator === 'ne') {
     if (cond.value === undefined) {
       ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'eq/ne 必须提供 value', 'validationMsgs.conditionValueRequired')
@@ -588,6 +612,11 @@ function checkAction(
       }
     }
   }
+  if (actionType === 'settings-save') {
+    if (typeof config.operationKey !== 'string' || findSettingsOperation(config.operationKey) === null) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.operationKey`, `settings-save 必须引用登记的设置操作（当前：${String(config.operationKey)}）`, 'validationMsgs.settingsOperationUnknown', { operation: String(config.operationKey) })
+    }
+  }
   if (!checkParams(config.params, `${p}.config.params`, issues)) ok = false
   if (typeof action.id === 'string') {
     if (actionIds.has(action.id)) {
@@ -721,6 +750,7 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
     if (typeof pageMeta.title !== 'string' || pageMeta.title.length < 1 || pageMeta.title.length > 60) {
       fail(issues, 'MISSING_REQUIRED_FIELD', 'pageMeta.title', 'title 必填且不超过 60 字符', 'validationMsgs.titleRequired')
     }
+    checkPageI18nKey(pageMeta.titleI18nKey, 'pageMeta.titleI18nKey', issues)
     const route = pageMeta.route
     if (route !== undefined) {
       if (!isPlainObject(route)) {

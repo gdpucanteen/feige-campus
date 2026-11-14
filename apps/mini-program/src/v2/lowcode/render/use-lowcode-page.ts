@@ -128,9 +128,33 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
 
   /** 页面级表单字段收集：form-input/address-picker 输入实时写入，form-submit 动作读取并预填原生页。 */
   const formValues = ref<Record<string, string>>({})
+  /** 表单驱动的数据源防抖（搜索框连续输入只取最后一次，不每次按键都发请求）。 */
+  const FORM_DATA_RELOAD_MS = 300
+  let formReloadTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** 当前页面里由表单值提供上下文参数的数据源 key（只有这些字段变化才需要重新取数）。 */
+  function formContextKeys(schema: LowcodePageSchemaV3): Set<string> {
+    const keys = new Set<string>()
+    for (const binding of schema.dataBindings ?? []) {
+      const registration = findDataSource(String(binding.sourceId))
+      for (const contextParam of registration?.contextParams ?? []) {
+        if (contextParam.source === 'form') keys.add(contextParam.key)
+      }
+    }
+    return keys
+  }
+
   function setFormField(key: string, value: string): void {
     if (!key) return
     formValues.value = { ...formValues.value, [key]: value }
+    // 搜索类数据源跟随输入重取；普通表单（跑腿地址/费用等）没有 source=form 的绑定，不会触发。
+    const current = page.value
+    if (!current || !formContextKeys(current).has(key)) return
+    if (formReloadTimer !== null) clearTimeout(formReloadTimer)
+    formReloadTimer = setTimeout(() => {
+      formReloadTimer = null
+      if (page.value) void loadData(page.value)
+    }, FORM_DATA_RELOAD_MS)
   }
 
   let runner: ReturnType<typeof createActionRunner> | null = null
@@ -143,6 +167,40 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
       layout: region.layout as BoundRegionView['layout'],
       nodes: applyOverlaysToNodes(region.nodes, overlays, degrade).map((node) => ({ node })),
     }))
+  }
+
+  /**
+   * 设置控件初值回填：switch-row / radio-group 的 props.value 被数据绑定覆盖后，
+   * 同步写入 formValues。否则用户只改一个开关时，settings-save 的「全量字段」校验会缺项，
+   * 整单保存失败——看起来像"保存按钮坏了"。
+   *
+   * 只回填这两类控件的 fieldKey；form-input 有本地输入态，强行回填会把用户正在输入的值冲掉。
+   */
+  const SETTINGS_CONTROL_TYPES = new Set(['switch-row', 'radio-group'])
+
+  function hydrateSettingsFormValues(regions: BoundRegionView[]): void {
+    const next = { ...formValues.value }
+    let changed = false
+    const walk = (nodes: BoundNodeView[]): void => {
+      for (const bound of nodes) {
+        const node = bound.node as LowcodeComponentNode & { props?: Record<string, unknown> }
+        const componentType = String(node.componentType ?? '')
+        const fieldKey = node.props?.fieldKey
+        if (SETTINGS_CONTROL_TYPES.has(componentType) && typeof fieldKey === 'string' && fieldKey !== '') {
+          const value = node.props?.value
+          if (typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number') {
+            const text = String(value)
+            if (next[fieldKey] !== text) {
+              next[fieldKey] = text
+              changed = true
+            }
+          }
+        }
+        if (node.nodes) walk(node.nodes.map((child) => ({ node: child })))
+      }
+    }
+    walk(regions.flatMap((region) => region.nodes))
+    if (changed) formValues.value = next
   }
 
   /**
@@ -173,16 +231,69 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
     const registration = findDataSource(sourceId)
     const context: Record<string, string> = {}
     for (const contextParam of registration?.contextParams ?? []) {
-      const value = deps.routeContext?.[contextParam.key]
+      // 详情类默认取路由参数；source=form 才读页面表单（搜索 q），
+      // 不让任意表单字段混进详情数据源。
+      const value = contextParam.source === 'form'
+        ? formValues.value[contextParam.key]
+        : deps.routeContext?.[contextParam.key]
       if (value !== undefined) context[contextParam.key] = value
     }
     return context
   }
 
+  /** 取数代际：搜索框连续输入会并发多次 loadData，旧请求回来不能覆盖新关键词的结果。 */
+  let dataLoadSeq = 0
+  /** 当前页各绑定目标已注入的 overlay（分页追加时在其上累加，不能丢掉其它字段）。 */
+  let currentOverlays: OverlayMap = new Map()
+  /** 首屏算出的失能降级计划；翻页只追加数据，不能把首屏已降级的交易入口又放出来。 */
+  let currentDegrade: DegradePlan | undefined
+  /** 各数据源当前游标与是否还有下一页（load-more 点击时据此取下一页）。 */
+  const dataCursors = new Map<string, { cursor: string | null; hasMore: boolean }>()
+
+  /** 找出绑定了该数据源的 load-more 节点（含布局容器里的子节点）。 */
+  function loadMoreNodeIds(schema: LowcodePageSchemaV3, sourceId: string): string[] {
+    const ids: string[] = []
+    const walk = (nodes: readonly LowcodeComponentNode[]): void => {
+      for (const node of nodes) {
+        if (String(node.componentType) === 'load-more' && String((node.props as Record<string, unknown> | undefined)?.sourceId ?? '') === sourceId) {
+          ids.push(String(node.id))
+        }
+        if (Array.isArray(node.nodes)) walk(node.nodes as readonly LowcodeComponentNode[])
+      }
+    }
+    for (const region of schema.regions ?? []) walk(region.nodes as readonly LowcodeComponentNode[])
+    return ids
+  }
+
+  /** 把“还有没有下一页”写回 load-more 的 state，末尾显示“没有更多了”而不是一直“加载更多”。 */
+  function applyLoadMoreStates(schema: LowcodePageSchemaV3, overlays: Map<string, Record<string, unknown>>): void {
+    for (const [sourceId, cursorState] of dataCursors) {
+      const hasItems = (schema.dataBindings ?? [])
+        .filter((binding) => String(binding.sourceId) === sourceId)
+        .some((binding) => {
+          const items = overlays.get(String(binding.targetNodeId))?.items
+          return Array.isArray(items) && items.length > 0
+        })
+      for (const nodeId of loadMoreNodeIds(schema, sourceId)) {
+        overlays.set(nodeId, {
+          ...(overlays.get(nodeId) ?? {}),
+          state: cursorState.hasMore ? 'idle' : 'exhausted',
+          // 空结果时不显示“加载更多/没有更多了”：列表已经写明空态，再加一行只会像故障。
+          hidden: !hasItems,
+        })
+      }
+    }
+  }
+
   async function loadData(schema: LowcodePageSchemaV3): Promise<void> {
+    const seq = ++dataLoadSeq
+    currentOverlays = new Map()
+    currentDegrade = undefined
+    dataCursors.clear()
     if ((schema.dataBindings ?? []).length === 0) {
       dataErrors.value = []
       regions.value = buildRegions(schema, new Map())
+      hydrateSettingsFormValues(regions.value)
       return
     }
     loadingData.value = true
@@ -203,20 +314,69 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
           overlay[toKey] = mapping.from === 'items' ? result.items : result.items[0]?.[String(mapping.from)]
         }
         overlays.set(String(binding.targetNodeId), overlay)
+        dataCursors.set(sourceId, { cursor: result.nextCursor, hasMore: result.hasMore })
       } catch (error) {
         failedSourceIds.add(sourceId)
+        // 取数失败也要登记一个“无下一页”游标：否则空列表下面会挂着“加载更多”，
+        // 点下去什么也不发生，看起来像按钮坏了。
+        dataCursors.set(sourceId, { cursor: null, hasMore: false })
         // 领域错误（LowcodeDataSourceError）携带稳定错误码：带码前缀便于诊断与测试定位
         const code = (error as { code?: string }).code
         const message = (error as Error).message
         errors.push(`${sourceId}: ${code ? `[${code}] ` : ''}${message}`)
       }
     }))
+    if (seq !== dataLoadSeq) return
     loadingData.value = false
     dataErrors.value = errors
-    regions.value = buildRegions(schema, overlays, buildDegradePlan(schema, boundSourceIds, failedSourceIds))
+    currentOverlays = overlays
+    applyLoadMoreStates(schema, overlays)
+    currentDegrade = buildDegradePlan(schema, boundSourceIds, failedSourceIds)
+    regions.value = buildRegions(schema, overlays, currentDegrade)
+    hydrateSettingsFormValues(regions.value)
+  }
+
+  /**
+   * 加载下一页：load-more 节点带 sourceId，点到时把对应绑定的游标再取一页，
+   * 追加到目标节点的 items 上（不是替换）。没有更多/无绑定/取数中直接忽略。
+   */
+  async function loadMore(sourceId: string): Promise<void> {
+    const schema = page.value
+    const cursorState = dataCursors.get(sourceId)
+    if (!schema || !cursorState || !cursorState.hasMore || loadingData.value) return
+    const bindings = (schema.dataBindings ?? []).filter((binding) => String(binding.sourceId) === sourceId)
+    if (bindings.length === 0) return
+    loadingData.value = true
+    try {
+      const result = await fetcher.fetch(sourceId, {
+        cursor: cursorState.cursor ?? undefined,
+        context: pickContext(sourceId),
+      })
+      const overlays = new Map(currentOverlays)
+      for (const binding of bindings) {
+        const targetNodeId = String(binding.targetNodeId)
+        const existing = overlays.get(targetNodeId) ?? {}
+        const currentItems = Array.isArray(existing.items) ? existing.items as Record<string, unknown>[] : []
+        overlays.set(targetNodeId, { ...existing, items: [...currentItems, ...result.items] })
+      }
+      currentOverlays = overlays
+      dataCursors.set(sourceId, { cursor: result.nextCursor, hasMore: result.hasMore })
+      applyLoadMoreStates(schema, overlays)
+      regions.value = buildRegions(schema, overlays, currentDegrade)
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      const message = (error as Error).message
+      dataErrors.value = [...dataErrors.value, `${sourceId}: ${code ? `[${code}] ` : ''}${message}`]
+    } finally {
+      loadingData.value = false
+    }
   }
 
   async function refresh(): Promise<void> {
+    if (formReloadTimer !== null) {
+      clearTimeout(formReloadTimer)
+      formReloadTimer = null
+    }
     const result = await store.fetch(pageKey)
     status.value = result.status
     releaseId.value = result.releaseId
@@ -261,6 +421,6 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
   return {
     status, releaseId, page, theme, regions, dataErrors, renderIssues, loadingData,
     formValues, setFormField,
-    refresh, runAction, reportRenderIssue,
+    refresh, loadMore, runAction, reportRenderIssue,
   }
 }

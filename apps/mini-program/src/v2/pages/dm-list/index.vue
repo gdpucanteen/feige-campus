@@ -2,13 +2,16 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-dm-list">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
-    <!-- Threads 式页头：大标题 = tab 名「消息」（2026-10-08 实测 /messages 大标题 + 右上动作位） -->
-    <view class="v2-dm-list__header">
-      <text class="v2-dm-list__title">{{ t('mini.dmList.title') }}</text>
-      <view class="v2-dm-list__compose feige-press" :aria-label="t('mini.dmList.newMessage')" @tap="openDmNew">
-        <view class="feige-i feige-i-edit-gray v2-dm-list__compose-icon" />
+    <!-- Threads 式页头：大标题 = tab 名「消息」（2026-10-08 实测 /messages 大标题 + 右上动作位）
+         发布 dm-list-shell 后整体替换；未发布渲染下面的原生页头，逐像素不变 -->
+    <LowcodeShell page-key="dm-list-shell">
+      <view class="v2-dm-list__header">
+        <text class="v2-dm-list__title">{{ t('mini.dmList.title') }}</text>
+        <view class="v2-dm-list__compose feige-press" :aria-label="t('mini.dmList.newMessage')" @tap="openDmNew">
+          <view class="feige-i feige-i-edit-strong v2-dm-list__compose-icon" />
+        </view>
       </view>
-    </view>
+    </LowcodeShell>
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
@@ -48,15 +51,16 @@
         </view>
       </view>
 
-      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.dmList.loading') }}</text></view>
+      <FeigeSkeleton v-if="state === 'loading'" />
 
       <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
-      <view v-else-if="state === 'empty'" class="feige-phase">
-        <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-dm-list__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ emptyTitle }}</text>
-        <text class="feige-empty__copy">{{ activeScope === 'dm' ? t('mini.dmList.inboxEmptyHint') : t('mini.dmList.requestsEmptyHint') }}</text>
-      </view>
+      <FeigeEmpty
+        v-else-if="state === 'empty'"
+        icon="feige-i-comment-gray"
+        :title="emptyTitle"
+        :copy="activeScope === 'dm' ? t('mini.dmList.inboxEmptyHint') : t('mini.dmList.requestsEmptyHint')"
+      />
 
       <view v-else class="v2-dm-list__content">
         <!-- Threads 式搜索：仅收件箱。本地过滤已加载会话 + 服务端"搜人开聊"（R-6b）——
@@ -158,7 +162,9 @@
 
 <script setup lang="ts">
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import PrivacyAuthorizationSheet from '../shared/PrivacyAuthorizationSheet.vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -172,6 +178,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh, useReachBottom } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import {
   acceptDmRequest,
   createDmConversation,
@@ -188,6 +195,8 @@ import {
 import type { DmConversation, UserSummary } from '../../services/api/content'
 import { errorTextOf, relativeTimeCn, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../shared/FeigeSkeleton.vue'
 import NotificationsPanel from '../shared/NotificationsPanel.vue'
 // R-15 第三刀：登录态只读消费 session store（不写 storage、不改请求参数）。
 import { useSessionStore } from '../../stores/session'
@@ -195,6 +204,7 @@ import { useSessionStore } from '../../stores/session'
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.dmList.title')
 const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
@@ -254,7 +264,7 @@ async function startChatWith(peerUserId: string): Promise<void> {
     const conversation = await createDmConversation({ peerUserId, source: 'SEARCH' })
     await Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversation.id}` })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToStartDm')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.dmList.failedToStartDm')))
   }
 }
 
@@ -309,10 +319,10 @@ function openDmNew(): void {
 async function acceptRequest(conversationId: string): Promise<void> {
   try {
     await acceptDmRequest(conversationId)
-    Taro.showToast({ title: t('mini.dmList.movedToInbox'), icon: 'none' })
+    feigeToast(t('mini.dmList.movedToInbox'))
     void load({ silent: true })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToAccept')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.dmList.failedToAccept')))
   }
 }
 
@@ -321,7 +331,7 @@ async function hideRequest(conversationId: string): Promise<void> {
     await hideDmRequest(conversationId)
     void load({ silent: true })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToHide')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.dmList.failedToHide')))
   }
 }
 
@@ -330,7 +340,7 @@ async function unhideRequest(conversationId: string): Promise<void> {
     await unhideDmRequest(conversationId)
     void load({ silent: true })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToUnhide')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.dmList.failedToUnhide')))
   }
 }
 
@@ -353,7 +363,7 @@ function openConversationActions(conversation: DmConversation): void {
         }
         void load({ silent: true })
       } catch (cause) {
-        Taro.showToast({ title: errorTextOf(cause, t('mini.dmList.failedToTogglePref')), icon: 'none' })
+        feigeToast(errorTextOf(cause, t('mini.dmList.failedToTogglePref')))
       }
     },
   })
@@ -583,12 +593,12 @@ useReachBottom(() => {
   &__search {
     display: flex; align-items: center; gap: 14rpx;
     height: 76rpx; padding: 0 28rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border-radius: var(--feige-radius-full);
     margin: 8rpx 0 20rpx;
   }
   &__search-glyph { width: 30rpx; height: 30rpx; }
-  &__search-input { flex: 1; height: 76rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__search-input { flex: 1; height: 76rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   /* Threads 式通栏列表（2026-10-07 实测 threads.com/messages）：无卡片边框，发丝线分隔 */
   &__list {
     overflow: hidden;
@@ -597,7 +607,7 @@ useReachBottom(() => {
     display: flex;
     gap: 20rpx;
     padding: 26rpx 8rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     transition: background-color 160ms ease;
     &:last-child { border-bottom: 0; }
     &:active { background: var(--feige-surface-muted); }
@@ -610,14 +620,14 @@ useReachBottom(() => {
   &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
   &__row { display: flex; align-items: center; gap: 16rpx; min-width: 0; }
   &__row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10rpx; }
-  &__peer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(29rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 500; }
+  &__peer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 500; }
   /* 商品咨询标记（IM 打磨 2026-10-24）：不占位抢宽，昵称截断让位 */
   &__listing-tag {
     flex-shrink: 0;
     padding: 2rpx 10rpx;
     border-radius: 8rpx;
     background: var(--feige-surface-muted);
-    font-size: calc(19rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
   }
   /* V125：置顶/免打扰行内小标签（与 listing-tag 同尺寸，不抢昵称宽度） */
@@ -625,7 +635,7 @@ useReachBottom(() => {
     flex-shrink: 0;
     padding: 2rpx 10rpx;
     border-radius: 8rpx;
-    font-size: calc(19rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     &--pin { background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
     &--mute { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
   }
@@ -635,12 +645,12 @@ useReachBottom(() => {
     padding: 0 28rpx 12rpx;
   }
   &__people-title {
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
     padding: 8rpx 0;
   }
   &__people-note {
-    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
     padding: 12rpx 0;
   }
@@ -651,28 +661,39 @@ useReachBottom(() => {
     height: 30rpx;
     padding: 0 8rpx;
     border-radius: 15rpx;
-    background: var(--feige-danger, #f04438);
-    color: #ffffff;
-    font-size: calc(19rpx * var(--feige-font-scale, 1));
+    background: var(--feige-danger, #ed4956);
+    color: var(--feige-primary-contrast);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     display: inline-flex;
     align-items: center;
     justify-content: center;
     margin-left: 8rpx;
   }
-  &__time { margin-left: auto; flex-shrink: 0; font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-  &__preview { flex: 1; min-width: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* 收件箱/请求/已隐藏 子页签（Threads requests 双胶囊同型） */
+  &__time { margin-left: auto; flex-shrink: 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__preview { flex: 1; min-width: 0; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 收件箱/请求/已隐藏 子页签：降级为文字页签 + 下划线。
+     此前与一级「私信/通知」同为黑底胶囊，一屏两枚黑胶囊分不清主次（390 实测两行胶囊堆叠）。 */
   &__scopes {
     display: flex;
-    gap: 16rpx;
-    padding: 4rpx 28rpx 12rpx;
+    gap: 34rpx;
+    padding: 2rpx 28rpx 6rpx;
   }
   &__scope {
+    position: relative;
     display: flex; align-items: center;
-    height: 60rpx; padding: 0 30rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-surface-muted);
-    text { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
-    &--on { background: var(--feige-text); text { color: var(--feige-bg); } }
+    height: 56rpx; padding: 0;
+    background: transparent;
+    text { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 500; color: var(--feige-text-tertiary); }
+    &--on {
+      background: transparent;
+      text { color: var(--feige-text); font-weight: 700; }
+      &::after {
+        content: '';
+        position: absolute; left: 0; right: 0; bottom: 6rpx;
+        height: 3rpx; border-radius: 2rpx;
+        background: var(--feige-text);
+      }
+    }
   }
   &__compose {
     margin-left: auto;
@@ -692,8 +713,8 @@ useReachBottom(() => {
   /* 主行动（接受陌生请求）= CTA 蓝；隐藏/取消隐藏走 --plain 灰 */
   &__req-btn--cta.feige-pill {
     background: var(--feige-cta);
-    color: #ffffff;
-    text { color: #ffffff; }
+    color: var(--feige-primary-contrast);
+    text { color: var(--feige-primary-contrast); }
   }
   /* 嵌入的通知面板：tab 页内不需要 100vh 撑高 */
   &__notify .v2-notify { min-height: auto; padding-top: 8rpx; }

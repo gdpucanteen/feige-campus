@@ -7,7 +7,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 import { resetReactionKindSettings } from '../shared/reaction-kinds'
-import { setAdminModeEnabled } from '../shared/admin-mode'
+import { resetToastDedupeForTest } from '../../shared/toast'
+import { resetAbilities, __setAbilitiesForTest } from '../shared/abilities'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
@@ -32,7 +33,7 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     // 同步回调执行：页内 submitReply 的滚动定位依赖 nextTick，走真实调度会漏覆盖
     nextTick: vi.fn((callback: () => void) => callback()),
   },
-  identity: { me: vi.fn() },
+  identity: { me: vi.fn(), myPermissions: vi.fn() },
   contentApi: {
     CONTENT_PATHS: { collection: '/api/v2/contents' },
     getContent: vi.fn(),
@@ -77,12 +78,17 @@ const shareCallback = vi.hoisted(() => ({ current: null as null | (() => unknown
 const adminApi = vi.hoisted(() => ({
   MUTE_DURATION_LABELS: { '1H': '1小时', '24H': '24小时', '7D': '7天', '30D': '30天', PERMANENT: '永久' } as Record<string, string>,
   adminHideContent: vi.fn(),
+  adminUnfoldContent: vi.fn(),
+  adminRestoreContent: vi.fn(),
   adminDeleteContent: vi.fn(),
   adminPinContent: vi.fn(),
   adminFeatureContent: vi.fn(),
   adminDeleteComment: vi.fn(),
   adminMuteUser: vi.fn(),
   adminBanUser: vi.fn(),
+  adminGetUserDetail: vi.fn(),
+  adminListContentComments: vi.fn(),
+  adminUnmuteUser: vi.fn(),
 }))
 
 /** 写守卫：默认放行（与生产 NONE 态同口径），受限用例按需一次性翻转。 */
@@ -165,9 +171,14 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
+  resetToastDedupeForTest()
   taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1' } } })
   taro.getStorageSync.mockReturnValue('')
   identity.me.mockResolvedValue({ userId: 'self-1', nickname: '本人' })
+  // 管理能力默认空（普通用户视角）；管理用例经 __setAbilitiesForTest 注入权限键
+  resetAbilities()
+  __setAbilitiesForTest([])
   contentApi.listComments.mockResolvedValue(emptyComments())
   contentApi.listCommentReplies.mockResolvedValue(emptyComments())
   // 串文链（V60 串文 v1）：默认空链，串用例自行覆盖
@@ -175,7 +186,7 @@ beforeEach(() => {
     next: () => Promise.resolve({ items: [], hasMore: false }),
   })
   // 管理动作默认成功（用例按需翻转）；禁言子菜单档位键与契约一一对应
-  for (const action of ['adminHideContent', 'adminDeleteContent', 'adminPinContent', 'adminFeatureContent', 'adminDeleteComment', 'adminMuteUser', 'adminBanUser'] as const) {
+  for (const action of ['adminHideContent', 'adminUnfoldContent', 'adminRestoreContent', 'adminDeleteContent', 'adminPinContent', 'adminFeatureContent', 'adminDeleteComment', 'adminMuteUser', 'adminBanUser', 'adminUnmuteUser'] as const) {
     adminApi[action].mockResolvedValue(undefined)
   }
   // 论坛设置 client 键：默认空值 → loader 按全默认降级（五档可见、主档 LIKE）。
@@ -184,9 +195,10 @@ beforeEach(() => {
   contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
 })
 
-// 管理模式是模块级单例 ref：每个用例后强制复位，防止开关状态泄漏进后续用例
+// 管理能力是模块级集合：每个用例后强制复位，防止权限泄漏进后续用例
 afterEach(() => {
-  setAdminModeEnabled(false)
+  __setAbilitiesForTest([])
+  resetAbilities()
 })
 
 describe('v2 内容详情页', () => {
@@ -1542,6 +1554,36 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
+  it('匿名评论：匿名只标在 Comment 顶层、author 里残留 handle/头像时仍按匿名渲染', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{
+        ...comment('cm-anon', '匿名楼'),
+        anonymous: true,
+        // 服务端只标了顶层匿名、author 快照里残留真实 handle 与头像：展示层不能照抄
+        author: { authorId: 'alias-7', handle: '真名同学', avatarUrl: 'https://cdn.example.com/real.png' },
+      }],
+      nextCursor: null, hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<Record<string, unknown>>
+      commentDisplayNameOf: (c: Record<string, unknown>) => string
+      commentAvatarUrlOf: (c: Record<string, unknown>) => string | undefined
+      commentAvatarInitialOf: (c: Record<string, unknown>) => string
+      commentAuthorInteractable: (c: Record<string, unknown>) => boolean
+      openCommenter: (c: Record<string, unknown>) => void
+    }
+    const target = vm.comments[0]
+    expect(vm.commentDisplayNameOf(target)).toBe('匿名同学')
+    expect(vm.commentAvatarUrlOf(target)).toBeUndefined()
+    expect(vm.commentAvatarInitialOf(target)).toBe('匿')
+    expect(vm.commentAuthorInteractable(target)).toBe(false)
+    vm.openCommenter(target)
+    expect(taro.navigateTo).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('编辑：updateContent 带 expectedVersion 保存；409 → 「内容已被修改，请刷新后重试」', async () => {
     contentApi.getContent.mockResolvedValue(content())
     const wrapper = await mountPage()
@@ -2222,20 +2264,20 @@ describe('v2 内容详情页 · 入口 / 媒体 / 回复抽屉 / 评论交互', 
   })
 })
 
-describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一出口）', () => {
-  /** 管理员身份 + 本地开关：loadSelf 的角色闸不复位开关，管理模式才留得下来。 */
+describe('v2 内容详情页 · 管理能力（长按菜单 / 处置理由 / 反向动作）', () => {
+  /** 注入管理能力（能力驱动，不再看角色）。 */
   function asAdmin(): void {
     identity.me.mockResolvedValue({ userId: 'admin-1', role: 'MODERATOR', nickname: '管理员' })
-    setAdminModeEnabled(true)
+    __setAbilitiesForTest(['forum.contents', 'users.act'])
   }
 
-  it('管理模式：渲染黄色提示条；长按主帖出管理菜单，他人作者可处置', async () => {
+  it('有内容/用户能力：长按主帖出管理菜单，他人作者可处置；无能力时长按不出菜单', async () => {
     asAdmin()
     contentApi.getContent.mockResolvedValue(content())
     const wrapper = await mountPage()
     await flushPromises()
-    expect(wrapper.find('.v2-detail__admin-banner').exists()).toBe(true)
-    expect(wrapper.text()).toContain('管理员视角：长按帖子/评论可执行管理操作')
+    // 不再有"管理模式"黄条：管理身份不在页面顶部昭示
+    expect(wrapper.find('.v2-detail__admin-banner').exists()).toBe(false)
 
     const vm = wrapper.vm as unknown as {
       adminPostSheetVisible: boolean
@@ -2249,20 +2291,19 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
       'admin-hide', 'admin-delete', 'admin-pin', 'admin-feature', 'admin-mute', 'admin-ban', 'admin-view-user',
     ])
     wrapper.unmount()
-  })
 
-  it('管理模式关闭时：不渲染提示条，长按主帖不出管理菜单', async () => {
+    __setAbilitiesForTest([])
     contentApi.getContent.mockResolvedValue(content())
-    const wrapper = await mountPage()
+    const plain = await mountPage()
     await flushPromises()
-    expect(wrapper.find('.v2-detail__admin-banner').exists()).toBe(false)
-    const vm = wrapper.vm as unknown as { adminPostSheetVisible: boolean; onPostLongPress: () => void }
-    vm.onPostLongPress()
-    expect(vm.adminPostSheetVisible).toBe(false)
-    wrapper.unmount()
+    expect(plain.find('.v2-detail__admin-banner').exists()).toBe(false)
+    const plainVm = plain.vm as unknown as { adminPostSheetVisible: boolean; onPostLongPress: () => void }
+    plainVm.onPostLongPress()
+    expect(plainVm.adminPostSheetVisible).toBe(false)
+    plain.unmount()
   })
 
-  it('管理模式动作：隐藏/置顶/加精走统一出口（成功 toast），服务端失败原样上屏', async () => {
+  it('处置动作带具体理由（不再统一写"小程序处置"），成功 toast、失败原样上屏', async () => {
     asAdmin()
     contentApi.getContent.mockResolvedValue(content())
     const wrapper = await mountPage()
@@ -2274,15 +2315,17 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
     }
     vm.onPostLongPress()
     await vm.onAdminPostPick('admin-hide')
-    expect(adminApi.adminHideContent).toHaveBeenCalledWith('ct-1')
+    // 第二个参数是给人看的理由（≥2 字），不是固定模板
+    expect(adminApi.adminHideContent).toHaveBeenCalledWith('ct-1', expect.any(String))
+    expect((adminApi.adminHideContent as ReturnType<typeof vi.fn>).mock.calls[0]![1]).toContain('折叠')
     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已隐藏帖子', icon: 'none' })
 
     await vm.onAdminPostPick('admin-pin')
-    expect(adminApi.adminPinContent).toHaveBeenCalledWith('ct-1', true)
+    expect(adminApi.adminPinContent).toHaveBeenCalledWith('ct-1', true, expect.any(String))
     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已置顶', icon: 'none' })
 
     await vm.onAdminPostPick('admin-feature')
-    expect(adminApi.adminFeatureContent).toHaveBeenCalledWith('ct-1', true)
+    expect(adminApi.adminFeatureContent).toHaveBeenCalledWith('ct-1', true, expect.any(String))
     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已加精', icon: 'none' })
 
     // 失败：服务端原因原样上屏（不替它编一句话）
@@ -2292,18 +2335,125 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
     wrapper.unmount()
   })
 
-  it('管理模式删除帖子：二次确认后删并返回；取消确认不发请求', async () => {
+  it('反向动作：置顶/加精成功后面板给出取消置顶/取消加精（不再是单向操作）', async () => {
     asAdmin()
     contentApi.getContent.mockResolvedValue(content())
-    taro.showModal.mockResolvedValue({ confirm: true })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      onPostLongPress: () => void
+      onAdminPostPick: (key: string) => Promise<void>
+      adminPostSheetActions: Array<{ key: string }>
+    }
+    vm.onPostLongPress()
+    await vm.onAdminPostPick('admin-pin')
+    await vm.onAdminPostPick('admin-feature')
+    expect(vm.adminPostSheetActions.map((action) => action.key)).toContain('admin-unpin')
+    expect(vm.adminPostSheetActions.map((action) => action.key)).toContain('admin-unfeature')
+
+    // 取消置顶/取消加精走同一个端点，动作码取反
+    await vm.onAdminPostPick('admin-unpin')
+    expect(adminApi.adminPinContent).toHaveBeenLastCalledWith('ct-1', false, expect.any(String))
+    await vm.onAdminPostPick('admin-unfeature')
+    expect(adminApi.adminFeatureContent).toHaveBeenLastCalledWith('ct-1', false, expect.any(String))
+    wrapper.unmount()
+  })
+
+  it('已折叠的内容：面板把「隐藏帖子」换成「取消折叠」并调 UNFOLD', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content({ state: 'FOLDED' }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      onPostLongPress: () => void
+      onAdminPostPick: (key: string) => Promise<void>
+      adminPostSheetActions: Array<{ key: string }>
+    }
+    vm.onPostLongPress()
+    expect(vm.adminPostSheetActions.map((action) => action.key)).toContain('admin-unfold')
+    await vm.onAdminPostPick('admin-unfold')
+    expect(adminApi.adminUnfoldContent).toHaveBeenCalledWith('ct-1', expect.any(String))
+    wrapper.unmount()
+  })
+
+  it('已下架的内容：面板只给「恢复帖子」并调 RESTORE（补上此前没有的恢复入口）', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content({ state: 'REMOVED' }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      onPostLongPress: () => void
+      onAdminPostPick: (key: string) => Promise<void>
+      adminPostSheetActions: Array<{ key: string }>
+    }
+    vm.onPostLongPress()
+    expect(vm.adminPostSheetActions.map((action) => action.key)).toEqual([
+      'admin-restore', 'admin-mute', 'admin-ban', 'admin-view-user',
+    ])
+    await vm.onAdminPostPick('admin-restore')
+    expect(adminApi.adminRestoreContent).toHaveBeenCalledWith('ct-1', expect.any(String))
+    wrapper.unmount()
+  })
+
+  it('撤销条：置顶后出现撤销，点撤销反向取消置顶并复位本地标记', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      undoState: { text: string } | null
+      runUndo: () => Promise<void>
+      onPostLongPress: () => void
+      onAdminPostPick: (key: string) => Promise<void>
+      postPatches: { pinned?: boolean }
+    }
+    vm.onPostLongPress()
+    await vm.onAdminPostPick('admin-pin')
+    expect(vm.undoState).toEqual(expect.objectContaining({ text: '已置顶' }))
+    // 撤销条渲染在页面上（不是只存了个变量）
+    expect(wrapper.find('.v2-detail__undo').exists()).toBe(true)
+    expect(vm.postPatches.pinned).toBe(true)
+
+    await vm.runUndo()
+    expect(adminApi.adminPinContent).toHaveBeenLastCalledWith('ct-1', false, expect.any(String))
+    expect(vm.postPatches.pinned).toBe(false)
+    expect(vm.undoState).toBeNull()
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已恢复', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('撤销条：处置失败不出撤销（没有成功就没什么可回滚）', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    adminApi.adminFeatureContent.mockRejectedValueOnce(apiError('FORBIDDEN', '无权限', 403))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      undoState: { text: string } | null
+      onPostLongPress: () => void
+      onAdminPostPick: (key: string) => Promise<void>
+    }
+    vm.onPostLongPress()
+    await vm.onAdminPostPick('admin-feature')
+    expect(vm.undoState).toBeNull()
+    expect(wrapper.find('.v2-detail__undo').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('删除帖子：二次确认后删并返回；取消确认不发请求', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    taro.showModal.mockResolvedValue({ confirm: true, content: '搬运内容刷屏' })
     taro.navigateBack.mockResolvedValue(undefined)
     const wrapper = await mountPage()
     await flushPromises()
     const vm = wrapper.vm as unknown as { onPostLongPress: () => void; onAdminPostPick: (key: string) => Promise<void> }
     vm.onPostLongPress()
     await vm.onAdminPostPick('admin-delete')
-    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({ title: '管理员删除' }))
-    expect(adminApi.adminDeleteContent).toHaveBeenCalledWith('ct-1')
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({ title: '管理员删除', editable: true }))
+    // 写的理由进审计；不写就回落默认那句
+    expect(adminApi.adminDeleteContent).toHaveBeenCalledWith('ct-1', '搬运内容刷屏')
     expect(taro.vibrateLong).toHaveBeenCalled()
     expect(taro.navigateBack).toHaveBeenCalled()
 
@@ -2313,7 +2463,7 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
     wrapper.unmount()
   })
 
-  it('管理模式删除失败：错误原因原样 toast，不返回', async () => {
+  it('删除失败：错误原因原样 toast，不返回', async () => {
     asAdmin()
     contentApi.getContent.mockResolvedValue(content())
     taro.showModal.mockResolvedValue({ confirm: true })
@@ -2328,7 +2478,7 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
     wrapper.unmount()
   })
 
-  it('管理模式禁言：主帖菜单与评论菜单共用禁言时长子菜单；档位键驱动 adminMuteUser', async () => {
+  it('禁言：主帖菜单与评论菜单共用禁言时长子菜单；档位键驱动 adminMuteUser（带理由）', async () => {
     asAdmin()
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '他人评论')], nextCursor: null, hasMore: false })
@@ -2343,36 +2493,31 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
       openCommentMenu: (comment: { id: string; author?: { authorId?: string; handle?: string } }) => void
       onCommentMenuPick: (key: string) => void
     }
-    // 档位清单与契约 MUTE_DURATION_LABELS 一一对应
     expect(vm.muteSheetActions.map((action) => action.key)).toEqual(['mute-1H', 'mute-24H', 'mute-7D', 'mute-30D', 'mute-PERMANENT'])
 
-    // 主帖菜单 → 禁言用户：打开时长子菜单（目标记为主帖作者）
     vm.onPostLongPress()
     await vm.onAdminPostPick('admin-mute')
     expect(vm.muteSheetVisible).toBe(true)
 
-    // 时长子菜单选档（7D）→ adminMuteUser('a-1', '7D')
     vm.onMuteDurationPick('mute-7D')
     await flushPromises()
-    expect(adminApi.adminMuteUser).toHaveBeenCalledWith('a-1', '7D')
+    expect(adminApi.adminMuteUser).toHaveBeenCalledWith('a-1', '7D', expect.any(String))
     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已禁言 7天', icon: 'none' })
 
-    // 评论菜单 → 禁言用户：目标切到该评论作者
     vm.openCommentMenu({ id: 'cm-1', author: { authorId: 'a-2', handle: '同学B' } })
     vm.onCommentMenuPick('admin-mute-comment')
     expect(vm.muteSheetVisible).toBe(true)
     vm.onMuteDurationPick('mute-PERMANENT')
     await flushPromises()
-    expect(adminApi.adminMuteUser).toHaveBeenLastCalledWith('a-2', 'PERMANENT')
+    expect(adminApi.adminMuteUser).toHaveBeenLastCalledWith('a-2', 'PERMANENT', expect.any(String))
 
-    // 未知档位键：静默忽略（不发请求）
     const calls = (adminApi.adminMuteUser as ReturnType<typeof vi.fn>).mock.calls.length
     vm.onMuteDurationPick('mute-NOPE')
     expect((adminApi.adminMuteUser as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls)
     wrapper.unmount()
   })
 
-  it('管理模式拉黑：确认弹窗确认后 ban；取消/无作者 ID 不发请求', async () => {
+  it('拉黑：确认弹窗确认后 ban；取消/无作者 ID 不发请求', async () => {
     asAdmin()
     contentApi.getContent.mockResolvedValue(content())
     taro.showModal.mockResolvedValue({ confirm: true })
@@ -2385,15 +2530,15 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
     }
     vm.onPostLongPress()
     await vm.onAdminPostPick('admin-ban')
-    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({ title: '拉黑用户' }))
-    expect(adminApi.adminBanUser).toHaveBeenCalledWith('a-1', true)
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({ title: '拉黑用户', editable: true }))
+    // 确认框留空 → 默认理由（不把空串送服务端）
+    expect(adminApi.adminBanUser).toHaveBeenCalledWith('a-1', true, '严重违规，封禁账号')
     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已拉黑用户', icon: 'none' })
 
     taro.showModal.mockResolvedValue({ confirm: false })
     await vm.confirmBanAuthor('a-1', '同学A')
     expect(adminApi.adminBanUser).toHaveBeenCalledTimes(1)
 
-    // 无作者 ID（匿名别名缺失等）：直接返回，不弹确认也不发请求
     const modalCalls = taro.showModal.mock.calls.length
     await vm.confirmBanAuthor(undefined, '匿名')
     expect(taro.showModal.mock.calls.length).toBe(modalCalls)
@@ -2401,7 +2546,7 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
     wrapper.unmount()
   })
 
-  it('管理模式查看主页：admin-view-user 跳作者主页（匿名作者时 openAuthorProfile 自行短路）', async () => {
+  it('查看主页：admin-view-user 跳作者主页（匿名作者时 openAuthorProfile 自行短路）', async () => {
     asAdmin()
     contentApi.getContent.mockResolvedValue(content())
     const wrapper = await mountPage()
@@ -2413,7 +2558,7 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
     wrapper.unmount()
   })
 
-  it('管理模式评论菜单：他人评论追加管理三项；匿名作者别名不处置；本人评论只给删除', async () => {
+  it('评论菜单：匿名评论仍可删（P0-4）；用户级处置对匿名别名不挂；本人评论只给删除', async () => {
     asAdmin()
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listComments.mockResolvedValue({
@@ -2436,34 +2581,117 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
       'reply', 'copy', 'report', 'admin-delete-comment', 'admin-mute-comment', 'admin-ban-comment',
     ])
     vm.onCommentMenuPick('admin-delete-comment')
-    expect(adminApi.adminDeleteComment).toHaveBeenCalledWith('cm-1')
+    expect(adminApi.adminDeleteComment).toHaveBeenCalledWith('cm-1', expect.any(String))
     await flushPromises()
     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已删除评论', icon: 'none' })
 
-    // 匿名作者 authorId 是别名：用户级处置不挂（无处可处置）
+    // 匿名作者：删评论仍可用（只需 commentId）；禁言/拉黑不挂（authorId 是别名）
     vm.openCommentMenu({ id: 'cm-2', author: { authorId: 'alias-9', anonymous: true } })
-    expect(vm.commentMenuActions.map((action) => action.key)).toEqual(['reply', 'copy', 'report'])
+    expect(vm.commentMenuActions.map((action) => action.key)).toEqual([
+      'reply', 'copy', 'report', 'admin-delete-comment',
+    ])
+    vm.onCommentMenuPick('admin-delete-comment')
+    expect(adminApi.adminDeleteComment).toHaveBeenLastCalledWith('cm-2', expect.any(String))
 
-    // 本人评论：只给行内删除语义的「删除」，不叠管理三项
+    // 本人评论：只给行内删除语义的「删除」，不叠管理动作
     vm.selfUserId = 'a-2'
     vm.openCommentMenu({ id: 'cm-3', author: { authorId: 'a-2' } })
     expect(vm.commentMenuActions.map((action) => action.key)).toEqual(['reply', 'copy', 'delete'])
     wrapper.unmount()
   })
 
-  it('管理模式自动复位：me() 角色不再是管理员 → 开关强制关闭（换号/角色回收不残留）', async () => {
-    setAdminModeEnabled(true)
-    identity.me.mockResolvedValue({ userId: 'self-1', role: 'STUDENT', nickname: '普通同学' })
+  it('匿名评论追溯（P2-5）：users.read 才挂入口，命中治理视角的真实作者则打开账号档案', async () => {
+    __setAbilitiesForTest(['forum.contents', 'users.read'])
     contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-5', '匿名评论')],
+      nextCursor: null,
+      hasMore: false,
+    })
+    adminApi.adminListContentComments.mockResolvedValue({
+      items: [{
+        commentId: 'cm-5',
+        contentId: 'c-1',
+        rootId: 'cm-5',
+        body: '匿名评论',
+        authorId: 'real-7',
+        anonymous: true,
+        status: 'VISIBLE',
+        replyCount: 0,
+        createdAt: '2026-11-07T00:00:00Z',
+      }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    adminApi.adminGetUserDetail.mockResolvedValue({
+      userId: 'real-7',
+      tenantId: 't-1',
+      displayName: '真实作者',
+      banned: false,
+      registeredAt: '2026-01-01T00:00:00Z',
+      mutedNow: false,
+    })
     const wrapper = await mountPage()
     await flushPromises()
-    const vm = wrapper.vm as unknown as { adminModeEnabled: boolean }
-    expect(vm.adminModeEnabled).toBe(false)
-    expect(wrapper.find('.v2-detail__admin-banner').exists()).toBe(false)
+    const vm = wrapper.vm as unknown as {
+      openCommentMenu: (comment: { id: string; author?: { authorId?: string; handle?: string; anonymous?: boolean } }) => void
+      commentMenuActions: Array<{ key: string }>
+      onCommentMenuPick: (key: string) => void
+      userCardVisible: boolean
+      userCardTargetId: string
+      userCardDetail: { displayName?: string } | null
+    }
+    // 匿名作者：公开面只有稳定别名，治理视角才有真实账号 ID，故单独给「追溯」而不是禁用处置
+    vm.openCommentMenu({ id: 'cm-5', author: { authorId: 'alias-5', handle: '匿名同学', anonymous: true } })
+    expect(vm.commentMenuActions.map((action) => action.key)).toEqual([
+      'reply', 'copy', 'report', 'admin-delete-comment', 'admin-reveal-comment-author',
+    ])
+    vm.onCommentMenuPick('admin-reveal-comment-author')
+    await flushPromises()
+    expect(adminApi.adminListContentComments).toHaveBeenCalledWith(expect.any(String), { limit: 50 })
+    expect(vm.userCardTargetId).toBe('real-7')
+    expect(vm.userCardVisible).toBe(true)
+    expect(adminApi.adminGetUserDetail).toHaveBeenCalledWith('real-7')
+    expect(vm.userCardDetail?.displayName).toBe('真实作者')
     wrapper.unmount()
   })
 
-  it('管理模式菜单关闭事件：遮罩/面板 close 均收起（两个管理 sheet 同口径）', async () => {
+  it('匿名评论追溯：治理视角这一页里没有该评论时如实提示，不拿别名去猜账号', async () => {
+    __setAbilitiesForTest(['forum.contents', 'users.read'])
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-6', '匿名评论')], nextCursor: null, hasMore: false })
+    adminApi.adminListContentComments.mockResolvedValue({
+      items: [{
+        commentId: 'cm-other',
+        contentId: 'c-1',
+        rootId: 'cm-other',
+        body: '别的楼层',
+        authorId: 'real-9',
+        anonymous: false,
+        status: 'VISIBLE',
+        replyCount: 0,
+        createdAt: '2026-11-07T00:00:00Z',
+      }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      openCommentMenu: (comment: { id: string; author?: { authorId?: string; anonymous?: boolean } }) => void
+      onCommentMenuPick: (key: string) => void
+      userCardVisible: boolean
+    }
+    vm.openCommentMenu({ id: 'cm-6', author: { authorId: 'alias-6', anonymous: true } })
+    vm.onCommentMenuPick('admin-reveal-comment-author')
+    await flushPromises()
+    expect(adminApi.adminGetUserDetail).not.toHaveBeenCalled()
+    expect(vm.userCardVisible).toBe(false)
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '这一页里没有该评论，请稍后重试', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('管理菜单关闭事件：遮罩/面板 close 均收起（两个管理 sheet 同口径）', async () => {
     asAdmin()
     contentApi.getContent.mockResolvedValue(content())
     const wrapper = await mountPage()
@@ -2479,10 +2707,8 @@ describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一
     expect(sheets).toHaveLength(4)
     vm.onPostLongPress()
     expect(vm.adminPostSheetVisible).toBe(true)
-    // 主帖管理菜单 close → 收起
     sheets[2]!.vm.$emit('close')
     expect(vm.adminPostSheetVisible).toBe(false)
-    // 时长子菜单 close → 收起（选「禁言用户」后打开）
     await vm.onAdminPostPick('admin-mute')
     expect(vm.muteSheetVisible).toBe(true)
     sheets[3]!.vm.$emit('close')
@@ -3276,6 +3502,110 @@ describe('v2 内容详情页 · 回复抽屉 / 编辑器 / 媒体 / 分享 / 举
     await flushPromises()
     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '取消失败', icon: 'none' })
     expect(vm.favoritedItemId).toBe('fi-2')
+    wrapper.unmount()
+  })
+})
+
+/**
+ * P1 账号档案抽屉（用户处置卡）：审查发现此前全库只有 `adminBanUser(id,true)`、
+ * 没有任何解除路径。本组用例锁住三条事实：
+ *  - 档案事实只信服务端（GET /admin/users/{id}），客户端不猜封禁/禁言状态；
+ *  - 解除按钮按事实出（banned → 解除封禁，mutedNow → 解除禁言），两者都没有就不给按钮；
+ *  - 只读权限（users.read）能看档案但不能处置（users.act 才出按钮）。
+ */
+describe('v2 内容详情页 · 账号档案（用户处置卡）', () => {
+  type CardVm = {
+    adminPostSheetVisible: boolean
+    onPostLongPress: () => void
+    adminPostSheetActions: Array<{ key: string }>
+    userCardVisible: boolean
+    userCardError: string
+    userCardDetail: Record<string, unknown> | null
+    userCardFacts: string[]
+    userCardActions: Array<{ key: string; label: string }>
+    openUserCard: (authorId: string | undefined, label: string) => Promise<void>
+    runUserCardAction: (key: 'UNBAN' | 'UNMUTE') => Promise<void>
+  }
+
+  function detail(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      userId: '018f0000-0000-7000-8000-0000000000a1',
+      tenantId: '101',
+      displayName: '小明',
+      banned: false,
+      mutedNow: false,
+      registeredAt: '2026-09-01T00:00:00Z',
+      ...overrides,
+    }
+  }
+
+  it('已封禁账号：档案抽屉给出「解除封禁」，点后走 unban 并回源重取档案', async () => {
+    identity.me.mockResolvedValue({ userId: 'admin-1', role: 'MODERATOR', nickname: '管理员' })
+    __setAbilitiesForTest(['users.read', 'users.act'])
+    contentApi.getContent.mockResolvedValue(content())
+    adminApi.adminGetUserDetail
+      .mockResolvedValueOnce(detail({ banned: true, banReason: '多次发布违规内容' }))
+      .mockResolvedValueOnce(detail({ banned: false }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as CardVm
+
+    await vm.openUserCard('018f0000-0000-7000-8000-0000000000a1', '小明')
+    await flushPromises()
+    expect(vm.userCardVisible).toBe(true)
+    expect(adminApi.adminGetUserDetail).toHaveBeenCalledWith('018f0000-0000-7000-8000-0000000000a1')
+    // 事实行里要出现"已封禁"与封禁理由，不靠客户端推断
+    expect(vm.userCardFacts.join(' ')).toContain('已封禁')
+    expect(vm.userCardFacts.join(' ')).toContain('多次发布违规内容')
+    expect(vm.userCardActions.map((action) => action.key)).toEqual(['UNBAN'])
+
+    await vm.runUserCardAction('UNBAN')
+    await flushPromises()
+    expect(adminApi.adminBanUser).toHaveBeenCalledWith('018f0000-0000-7000-8000-0000000000a1', false, expect.any(String))
+    // 解除成功后重新取档案：不把"刚解除"说成"从未封禁"
+    expect(adminApi.adminGetUserDetail).toHaveBeenCalledTimes(2)
+    expect(vm.userCardDetail?.banned).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('禁言生效中：只给「解除禁言」，走 unmute 而不是 ban', async () => {
+    identity.me.mockResolvedValue({ userId: 'admin-1', role: 'MODERATOR', nickname: '管理员' })
+    __setAbilitiesForTest(['users.read', 'users.act'])
+    contentApi.getContent.mockResolvedValue(content())
+    adminApi.adminGetUserDetail.mockResolvedValue(detail({
+      mutedNow: true, mutedUntil: '2026-11-20T00:00:00Z', muteReason: '刷屏',
+    }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as CardVm
+
+    await vm.openUserCard('018f0000-0000-7000-8000-0000000000a1', '小明')
+    await flushPromises()
+    expect(vm.userCardActions.map((action) => action.key)).toEqual(['UNMUTE'])
+    await vm.runUserCardAction('UNMUTE')
+    await flushPromises()
+    expect(adminApi.adminUnmuteUser).toHaveBeenCalledWith('018f0000-0000-7000-8000-0000000000a1', expect.any(String))
+    expect(adminApi.adminBanUser).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('只有 users.read：能看档案但一个处置按钮都不出（读权不等于处置权）', async () => {
+    identity.me.mockResolvedValue({ userId: 'admin-2', role: 'MODERATOR', nickname: '审计员' })
+    __setAbilitiesForTest(['users.read'])
+    contentApi.getContent.mockResolvedValue(content())
+    adminApi.adminGetUserDetail.mockResolvedValue(detail({ banned: true }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as CardVm
+
+    // 主帖菜单里出现"账号档案"入口（users.read 就够）
+    vm.onPostLongPress()
+    expect(vm.adminPostSheetActions.map((action) => action.key)).toContain('admin-user-card')
+
+    await vm.openUserCard('018f0000-0000-7000-8000-0000000000a1', '小明')
+    await flushPromises()
+    expect(vm.userCardActions).toEqual([])
+    expect(adminApi.adminBanUser).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

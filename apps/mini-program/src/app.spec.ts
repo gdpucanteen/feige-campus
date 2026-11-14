@@ -12,7 +12,10 @@ function navDefaultsOf(file: string, marker: string): Array<{ key: string; path:
   return [...block.matchAll(/key:\s*'([^']+)'[\s\S]*?path:\s*'([^']+)'/g)].map((m) => ({ key: m[1]!, path: m[2]! }))
 }
 
-const { mockApp, mockTaro, mockApiClient, realtimeMock } = vi.hoisted(() => ({
+const { mockApp, mockTaro, mockApiClient, realtimeMock, mockSilentLogin } = vi.hoisted(() => ({
+  mockSilentLogin: {
+    attemptSilentWechatLogin: vi.fn(() => Promise.resolve({ outcome: 'already' })),
+  },
   mockApp: {
     use: vi.fn(),
     component: null as unknown,
@@ -30,6 +33,10 @@ const { mockApp, mockTaro, mockApiClient, realtimeMock } = vi.hoisted(() => ({
     onUnauthorized: vi.fn(),
     onClientUpgrade: vi.fn(),
     onWriteFrozen: vi.fn(),
+    // 登录优化批次：weapp 注册死会话原地恢复
+    onDeadSessionRecovery: vi.fn(),
+    // V120 API 失败上报钩子（installErrorReporter 订阅）
+    onRequestError: vi.fn(),
     // R-15 第三刀：app 入口订阅 token 生命周期（登录/刷新/登出 → session store）
     onTokensLifecycle: vi.fn((_event: string) => () => undefined),
     // session store 的 syncFromStorage 只经这一个口子读令牌；下面真的触发 tokens 回调，
@@ -55,6 +62,10 @@ vi.mock('./v2/services/api/client', () => ({
   currentAccessToken: mockApiClient.currentAccessToken,
 }))
 vi.mock('./v2/services/realtime-notify', () => realtimeMock)
+// 登录优化批次：app 入口的启动预登录与 recovery 注册走 silent-login 服务，替身断言接线。
+vi.mock('./v2/services/auth/silent-login', () => ({
+  attemptSilentWechatLogin: mockSilentLogin.attemptSilentWechatLogin,
+}))
 
 describe('app entry', () => {
   beforeEach(() => { vi.clearAllMocks(); vi.resetModules() })
@@ -149,5 +160,16 @@ describe('app entry', () => {
     const config = readFileSync(resolve(process.cwd(), 'src', 'app.config.ts'), 'utf8')
     const list = config.match(/list:\s*\[([\s\S]*?)\n\s*\],/)?.[1] ?? ''
     expect(list).toContain("pagePath: 'v2/pages/dm-list/index'")
+  })
+
+  it('登录优化批次：weapp 注册死会话原地恢复并启动预登录', async () => {
+    process.env.TARO_ENV = 'weapp'
+    try {
+      await import('./app')
+      expect(mockApiClient.onDeadSessionRecovery).toHaveBeenCalledTimes(1)
+      expect(mockSilentLogin.attemptSilentWechatLogin).toHaveBeenCalledTimes(1)
+    } finally {
+      delete process.env.TARO_ENV
+    }
   })
 })

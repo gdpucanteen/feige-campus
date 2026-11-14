@@ -88,7 +88,7 @@
         :closable="false"
         :title="t('admin.v2.agreements.publishedFrozenNotice')"
       />
-      <el-form label-width="100px">
+      <el-form label-width="96px">
         <el-form-item :label="t('admin.v2.agreements.labelDocKey')">
           <el-input :model-value="editingDocKey" disabled />
         </el-form-item>
@@ -145,12 +145,44 @@
  * 富文本用 @wangeditor/editor（Vue3 适配 editor-for-vue@5）：只在编辑弹窗里挂载，
  * 弹窗 destroy-on-close，编辑器实例随弹窗销毁，不污染列表页。
  */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, type Ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, type Component, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-// @ts-expect-error wangeditor 无 Vue3 类型声明，运行时直出组件
-import { Editor, Toolbar } from '@wangeditor/editor-for-vue'
+/**
+ * 富文本编辑器按需加载。
+ *
+ * 原先 `import { Editor, Toolbar } from '@wangeditor/editor-for-vue'` 是静态引入，
+ * 于是 editor + toolbar + 各自依赖在同一个页面块里，实测 `agreements-*.js` 808.8KB
+ * （gzip 276KB）——而编辑器只在"编辑"弹窗里出现，列表页根本用不到。
+ * 改异步组件后列表页不再下载编辑器，首次点"编辑"才拉那一块。
+ *
+ * suspensible: false 是必须的：弹窗内容用异步组件时，父级 Suspense（这里是
+ * 路由/弹窗的渲染上下文）不该被编辑器加载拖住，否则点开弹窗整块空白。
+ *
+ * 样式仍静态引入（15KB，随路由 CSS 一起到）：编辑器挂载瞬间就该有骨架，
+ * 不能等 JS 回来再补样式，否则会看到一次"裸工具栏"闪烁。
+ */
+/** 样式静态引入：编辑器挂载瞬间就该有骨架，不能等 JS 回来再补样式。 */
 import '@wangeditor/editor/dist/css/style.css'
+
+const loadEditorModule = () =>
+  // @ts-expect-error wangeditor 无 Vue3 类型声明，运行时直出组件
+  import('@wangeditor/editor-for-vue') as Promise<{ Editor: Component; Toolbar: Component }>
+
+const Editor = defineAsyncComponent({
+  loader: () => loadEditorModule().then((m) => m.Editor),
+  suspensible: false,
+  delay: 0,
+})
+const Toolbar = defineAsyncComponent({
+  loader: () => loadEditorModule().then((m) => m.Toolbar),
+  suspensible: false,
+  delay: 0,
+})
+// 异步壳的组件名默认是 AsyncComponentWrapper；单测按 `Editor` / `Toolbar` 名字 stub，
+// 显式命名才能让 stub 命中（见 index.spec.ts 的 config.stubs）。
+;(Editor as { name?: string }).name = 'Editor'
+;(Toolbar as { name?: string }).name = 'Toolbar'
 import type { IDomEditor } from '@wangeditor/editor'
 import {
   getAgreement,

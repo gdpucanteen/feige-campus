@@ -684,6 +684,34 @@ class MediaApplicationTest {
     }
 
     @Test
+    @DisplayName("V161 内容位写入门禁：未过审 409、跨租户 403、已删除 410，过审后放行")
+    void adminApprovedMediaGateMatchesPreviewRules() {
+        ActiveTenant admin = new ActiveTenant(owner, V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_A,
+                ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(8), "cover.jpg", "image/jpeg");
+
+        assertThatThrownBy(() -> service.requireAdminApprovedMedia(admin, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_REVIEW_REQUIRED);
+        service.applyModerationResult(receipt.mediaId(), true);
+        service.requireAdminApprovedMedia(admin, receipt.mediaId());
+
+        ActiveTenant other = new ActiveTenant(owner, V2PlatformTestFakes.SCHOOL_B, V2PlatformTestFakes.SCHOOL_B,
+                ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
+        assertThatThrownBy(() -> service.requireAdminApprovedMedia(other, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        service.retire(admin, receipt.mediaId());
+        assertThatThrownBy(() -> service.requireAdminApprovedMedia(admin, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_DELETED);
+    }
+
+    @Test
     @DisplayName("挂载内容的媒体下载授权来自内容策略：非作者且策略拒绝即不可读")
     void downloadAuthorizationUsesStrategyPort() {
         MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(8), "c.jpg", "image/jpeg");

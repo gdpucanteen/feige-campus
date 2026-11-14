@@ -1,13 +1,16 @@
 package com.feige.v2.commerce.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import com.feige.v2.commerce.domain.support.TradeDeadlineSource;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating;
 import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating.Dimensions;
@@ -31,7 +34,7 @@ class SecondhandTransactionRatingApplicationServiceTest {
     private final PublicId buyerId = PublicId.random();
     private final PublicId sellerId = PublicId.random();
     private final InMemoryRatings ratings = new InMemoryRatings();
-    private final TimeProvider time = TimeProvider.mutable(NOW);
+    private final TimeProvider.MutableTimeProvider time = TimeProvider.mutable(NOW);
     private final SecondhandTransactionRatingApplicationService service =
             new SecondhandTransactionRatingApplicationService(ratings, time);
     private ActiveTenant buyer;
@@ -119,6 +122,95 @@ class SecondhandTransactionRatingApplicationServiceTest {
 
         assertThat(catchThrowable(() -> service.rate(buyer, command(100)))).isInstanceOf(V2Exception.class);
         assertThat(ratings.findForOrder(TENANT, orderId)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("评价窗口现货：完结 20 天后按默认 15 天窗口必须拒绝，14 天内仍可评（边界 = 到点即拒）")
+    void ratingWindowIsEnforcedFromCompletion() {
+        ratings.order = new SecondhandTransactionRatingRepository.OrderFacts(
+                orderId, TENANT, buyerId, sellerId, TradeOrderState.COMPLETED, NOW.minus(Duration.ofDays(20)));
+
+        assertThatThrownBy(() -> service.rate(buyer, command(90)))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("Rating window has closed");
+        assertThat(ratings.saved).isEmpty();
+
+        // 差一天：仍在窗口内
+        time.advance(Duration.ofDays(-19));
+        var accepted = service.rate(buyer, command(90));
+        assertThat(accepted.score()).isEqualTo(90);
+
+        // 恰好在截止时刻：现在 >= 截止即拒（不给"最后一秒"制造不确定的边界）
+        ratings.saved.clear();
+        time.advance(Duration.ofDays(1));
+        ratings.order = new SecondhandTransactionRatingRepository.OrderFacts(
+                orderId, TENANT, buyerId, sellerId, TradeOrderState.COMPLETED, time.now().minus(Duration.ofDays(15)));
+        assertThatThrownBy(() -> service.rate(buyer, command(90)))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("Rating window has closed");
+
+        var deadline = service.ratingDeadline(orderId, time.now().minus(Duration.ofDays(15)));
+        assertThat(deadline).contains(time.now());
+    }
+
+    @Test
+    @DisplayName("窗口设成 0 = 不设限：完结一百天后仍可评，且不向客户端下发截止时刻")
+    void zeroWindowMeansNoDeadline() {
+        var unlimited = new SecondhandTransactionRatingApplicationService(ratings, time, ratingWindow(null));
+        ratings.order = new SecondhandTransactionRatingRepository.OrderFacts(
+                orderId, TENANT, buyerId, sellerId, TradeOrderState.COMPLETED, NOW.minus(Duration.ofDays(100)));
+
+        var rating = unlimited.rate(buyer, command(90));
+
+        assertThat(rating.score()).isEqualTo(90);
+        assertThat(unlimited.ratingDeadline(orderId, NOW.minus(Duration.ofDays(100)))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("窗口读热值：同一单在改小窗口后立刻按新值判（不靠重启、不锁存旧快照）")
+    void windowFollowsCurrentConfiguration() {
+        var wide = new SecondhandTransactionRatingApplicationService(ratings, time,
+                ratingWindow(Duration.ofDays(90)));
+        var narrow = new SecondhandTransactionRatingApplicationService(ratings, time,
+                ratingWindow(Duration.ofDays(3)));
+        ratings.order = new SecondhandTransactionRatingRepository.OrderFacts(
+                orderId, TENANT, buyerId, sellerId, TradeOrderState.COMPLETED, NOW.minus(Duration.ofDays(10)));
+
+        assertThat(wide.rate(buyer, command(90)).score()).isEqualTo(90);
+        ratings.saved.clear();
+        assertThatThrownBy(() -> narrow.rate(buyer, command(90)))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("Rating window has closed");
+    }
+
+    /** 只钉评价窗口的时限替身：其余窗口全关（本类用例只关心评价）。 */
+    private static TradeDeadlineSource ratingWindow(Duration window) {
+        return new TradeDeadlineSource() {
+            @Override
+            public Optional<Duration> paymentWindow() {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<Duration> shipmentWindow() {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<Duration> buyerAutoConfirmWindow() {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<Duration> refundApproveWindow() {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<Duration> ratingWindow() {
+                return Optional.ofNullable(window);
+            }
+        };
     }
 
     private SecondhandTransactionRatingApplicationService.RateCommand command(int score) {

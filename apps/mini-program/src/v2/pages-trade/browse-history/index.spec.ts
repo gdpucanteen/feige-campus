@@ -80,8 +80,10 @@ describe('v2 浏览足迹页', () => {
   it('getListing 失败的 id → 占位行，整列不崩', async () => {
     mocks.getListing.mockRejectedValueOnce(new Error('deleted'))
     const wrapper = await mountPage()
-    // 占位行仍渲染（用 listingId 兜底标题）
-    expect(wrapper.text()).toContain('l1')
+    // 占位行仍渲染，但标题回落成"商品已删除"、价格整段不渲染：
+    // 屏幕上不该是一串 ULID 加一个孤零零的「¥」（7.补.81 实拍修正）
+    expect(wrapper.text()).toContain('商品已删除')
+    expect(wrapper.text()).not.toContain('¥')
     wrapper.unmount()
   })
 
@@ -110,6 +112,76 @@ describe('v2 浏览足迹页', () => {
     const wrapper = await mountPage()
     await wrapper.find('.v2-history__row').trigger('tap')
     expect(mocks.navigateTo).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining('listingId=l1') }))
+    wrapper.unmount()
+  })
+})
+
+describe('v2 浏览足迹页 · 分支补齐', () => {
+  it('还有下一页：footer 给「加载更多」，点后追加；到底变「没有更多了」', async () => {
+    mocks.listBrowseHistory
+      .mockResolvedValueOnce({ items: [{ listingId: 'l1', lastAt: '2026-10-28T01:00:00Z' }], nextCursor: 'c1', hasMore: true })
+      .mockResolvedValueOnce({ items: [{ listingId: 'l2', lastAt: '2026-10-28T02:00:00Z' }], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('加载更多')
+    await wrapper.find('.feige-more').trigger('tap')
+    await flushPromises()
+    expect(wrapper.text()).toContain('二手l2')
+    expect(wrapper.text()).toContain('没有更多了')
+    expect(mocks.listBrowseHistory).toHaveBeenLastCalledWith({ limit: 20, cursor: 'c1' })
+    wrapper.unmount()
+  })
+
+  it('加载更多失败：footer 显示「加载更多失败」并能再点重试', async () => {
+    mocks.listBrowseHistory
+      .mockResolvedValueOnce({ items: [{ listingId: 'l1', lastAt: '2026-10-28T01:00:00Z' }], nextCursor: 'c1', hasMore: true })
+      .mockRejectedValueOnce(new Error('flaky'))
+      .mockResolvedValueOnce({ items: [{ listingId: 'l3', lastAt: '2026-10-28T03:00:00Z' }], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    await wrapper.find('.feige-more').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.feige-more--error').exists()).toBe(true)
+    expect(wrapper.text()).toContain('加载更多失败')
+    await wrapper.find('.feige-more--error').trigger('tap')
+    await flushPromises()
+    expect(wrapper.text()).toContain('二手l3')
+    wrapper.unmount()
+  })
+
+  it('商品没有价格/封面、浏览时刻缺失：占位而不是空串或 NaN', async () => {
+    mocks.getListing.mockResolvedValue(listing('l1', { priceAmountMinor: 0, mediaIds: [] }))
+    mocks.listBrowseHistory.mockResolvedValue({ items: [{ listingId: 'l1', lastAt: null }], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('¥0.00')
+    expect(wrapper.find('.v2-history__cover-img').exists()).toBe(false)
+    expect(wrapper.find('.v2-history__cover-ph').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('浏览时刻是坏值：不渲染时间，也不显示 Invalid Date', async () => {
+    mocks.listBrowseHistory.mockResolvedValue({ items: [{ listingId: 'l1', lastAt: 'not-a-time' }], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    expect(wrapper.text()).not.toContain('Invalid')
+    wrapper.unmount()
+  })
+
+  it('清空失败：toast 如实报失败，列表不假装已清空', async () => {
+    mocks.clearBrowseHistory.mockRejectedValueOnce(new Error('boom'))
+    const wrapper = await mountPage()
+    const clearBtn = wrapper.findAll('button').find((b) => b.text().includes('清空'))
+    await clearBtn!.trigger('tap')
+    await flushPromises()
+    expect(mocks.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '操作失败' }))
+    expect(wrapper.text()).toContain('二手l1')
+    wrapper.unmount()
+  })
+
+  it('确认弹窗自身失败（被系统拒掉）：按"未确认"处理，不发清空请求', async () => {
+    mocks.showModal.mockRejectedValueOnce(new Error('modal blocked'))
+    const wrapper = await mountPage()
+    const clearBtn = wrapper.findAll('button').find((b) => b.text().includes('清空'))
+    await clearBtn!.trigger('tap')
+    await flushPromises()
+    expect(mocks.clearBrowseHistory).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

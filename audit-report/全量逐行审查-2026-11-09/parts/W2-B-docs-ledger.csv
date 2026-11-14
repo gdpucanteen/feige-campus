@@ -1,0 +1,15 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+W2-B-docs,operations,V2-RELEASE-CHECKLIST.md,382,complete,382,reviewed,F-W2-B-01;F-W2-B-02,发布判据本体；19 条判据；脚本门禁全在；2 处文档漂移,W2-B@wave1
+W2-B-docs,operations,V2-OPERATIONS.md,529,complete,529,reviewed,F-W2-B-03,运行手册；6 条判据；V2_OUTBOX_WORKER_ID 未进 .env.example,W2-B@wave1
+W2-B-docs,operations,V2-RECOVERY-DRILL.md,291,complete,291,reviewed,F-W2-B-04,恢复演练；备份告警阈值 900s 与实际 1800s 不一致（P2）,W2-B@wave1
+W2-B-docs,operations,V2-EVIDENCE-POLICY.md,31,complete,31,reviewed,F-W2-B-05,7 天证据时效规则无自动化脚本（P2）,W2-B@wave1
+W2-B-docs,operations,V2-PAYMENT-GO-LIVE.md,47,complete,47,reviewed,,支付上线清单；env 与 harness 均在；真凭据外部,W2-B@wave1
+W2-B-docs,operations,V2-PAYOUT-INTEGRATION.md,47,complete,47,reviewed,,出款集成；WechatPayoutGateway/UnconfiguredPayoutGateway 均在,W2-B@wave1
+W2-B-docs,operations,V2-PERF-MEASURE-GUIDE.md,190,complete,190,reviewed,,性能测量指南；PERFORMANCE-BASELINE.md 与 V2PerformanceBaselineIT 均在,W2-B@wave1
+W2-B-docs,operations,V2-EXTERNAL-BLOCKERS.md,865,complete,865,reviewed,,R-01~R-13 外部阻断手册；引用脚本全部存在；真集群/真凭据外部,W2-B@wave1
+W2-B-docs,operations,V2-LAUNCH-GUIDE.md,193,complete,193,reviewed,F-W2-B-06,上线指南；subscribe.ts 本地占位表已删（文档过期）,W2-B@wave1
+W2-B-docs,operations,V2-PRELAUNCH-INSPECTION-PLAN.md,418,complete,418,reviewed,F-W2-B-07,预检计划；迁移版本号 V1-V52 过期（实际 V99+）,W2-B@wave1
+W2-B-docs,operations,V2-LOWCODE-PUBLISH-SYNC.md,76,complete,76,reviewed,,低码发布 runbook；无发布判据,W2-B@wave1
+W2-B-docs,operations,V2-LOWCODE-REBUILD-PLAN.md,187,complete,187,reviewed,,低码重建历史计划；非当前判据,W2-B@wave1
+W2-B-docs,operations,V2-RELEASE-SMOKE-V77-V80.md,74,complete,74,reviewed,,V77→V80 历史冒烟记录；端口 8082 与 compose 一致,W2-B@wave1
+W2-B-docs,operations,V2-SCHEMA-ORPHAN-CLEANUP-2026-09-22.md,68,complete,68,reviewed,,2026-09-22 历史清理记录；非当前判据,W2-B@wave1

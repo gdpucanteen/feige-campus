@@ -756,6 +756,24 @@ public final class MediaApplicationService {
      * （低代码编辑器素材预览等），且对象仍须已过审。
      */
     public BlobStorageGateway.SignedUrl issueAdminPreviewUrl(ActiveTenant admin, PublicId mediaId) {
+        MediaObject object = requireAdminApprovedMediaObject(admin, mediaId);
+        return storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object));
+    }
+
+    /**
+     * 「这个媒体能否作为对外内容位（活动封面等）」的写入门禁：不看文件本身，只校验归属与审核态。
+     *
+     * <p>写路径必须在落库前调用：指向别校媒体 → {@code TENANT_MISMATCH}；已进回收 → {@code CONTENT_DELETED}；
+     * 待审/已拒/隔离 → {@code CONTENT_REVIEW_REQUIRED}。预览签发与写入门禁共用同一套判定，
+     * 避免"能存但签不出 URL"或"能签 URL 但存不进去"两套口径。
+     */
+    public void requireAdminApprovedMedia(ActiveTenant admin, PublicId mediaId) {
+        requireAdminApprovedMediaObject(admin, mediaId);
+    }
+
+    private MediaObject requireAdminApprovedMediaObject(ActiveTenant admin, PublicId mediaId) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(mediaId, "mediaId");
         MediaObject object = require(mediaId);
         admin.requireSameTenant(object.tenantId());
         if (object.deleted()) {
@@ -764,7 +782,7 @@ public final class MediaApplicationService {
         if (object.quarantine() || !MediaObject.APPROVED.equals(object.moderationState())) {
             throw ErrorCode.CONTENT_REVIEW_REQUIRED.of("媒体尚未通过审核，不可分发: " + mediaId);
         }
-        return storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object));
+        return object;
     }
 
     /**

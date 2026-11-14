@@ -18,15 +18,16 @@
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
+    <FeigeSkeleton v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
-    <view v-else-if="items.length === 0" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-user-indigo v2-follows__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ relation === 'FOLLOWING' ? t('mini.tpl.not-following-anyone-yet') : t('mini.tpl.no-followers-yet') }}</text>
-      <text class="feige-empty__copy">{{ relation === 'FOLLOWING' ? t('mini.tpl.classmates-you-follow-appear-here') : t('mini.tpl.classmates-who-follow-you-appear-here') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="items.length === 0"
+      icon="feige-i-user-indigo"
+      :title="relation === 'FOLLOWING' ? t('mini.tpl.not-following-anyone-yet') : t('mini.tpl.no-followers-yet')"
+      :copy="relation === 'FOLLOWING' ? t('mini.tpl.classmates-you-follow-appear-here') : t('mini.tpl.classmates-who-follow-you-appear-here')"
+    />
 
     <view v-else class="v2-follows__list">
       <view v-for="entry in items" :key="entry.userId" class="v2-follows__row feige-press" @tap="openProfile(entry.userId)">
@@ -73,19 +74,24 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { listFollows, setFollow } from '../../services/api/content'
 import type { components } from '@api-schema'
 import { me } from '../../services/api/identity'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 
 type Follow = components['schemas']['Follow']
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.page.follows')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const relation = ref<'FOLLOWING' | 'FOLLOWERS'>('FOLLOWING')
@@ -202,9 +208,9 @@ async function unfollow(entry: Follow): Promise<void> {
   try {
     await setFollow({ targetUserId: entry.userId, follow: false })
     items.value = items.value.filter((row) => row.userId !== entry.userId)
-    Taro.showToast({ title: t('mini.common.unfollowed'), icon: 'none' })
+    feigeToast(t('mini.common.unfollowed'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-unfollow')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tpl.failed-to-unfollow')))
   } finally {
     pendingId.value = ''
   }
@@ -217,9 +223,9 @@ async function followBack(entry: Follow): Promise<void> {
   try {
     await setFollow({ targetUserId: entry.userId, follow: true })
     followedBackIds.value = new Set([...followedBackIds.value, entry.userId])
-    Taro.showToast({ title: t('mini.tpl.followed-back'), icon: 'none' })
+    feigeToast(t('mini.tpl.followed-back'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-follow-back')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tpl.failed-to-follow-back')))
   } finally {
     pendingId.value = ''
   }
@@ -253,7 +259,7 @@ onMounted(() => {
   &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__tabs {
     display: flex; gap: 40rpx; padding: 20rpx 28rpx 12rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
   }
   &__tab { color: var(--feige-text-tertiary); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; }
   &__tab--active { color: var(--feige-text); font-weight: 800; }
@@ -261,34 +267,34 @@ onMounted(() => {
   &__row {
     display: flex; align-items: center; gap: 20rpx;
     padding: 24rpx 28rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
     &:active { background: var(--feige-surface-muted); }
   }
   &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
   &__name-row { display: flex; align-items: center; gap: 8rpx; }
-  &__handle { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__handle { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__verified { width: 26rpx; height: 26rpx; }
-  &__meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__unfollow {
     margin: 0; padding: 0 30rpx; height: 58rpx; line-height: 58rpx;
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__followback {
     margin: 0; padding: 0 30rpx; height: 58rpx; line-height: 58rpx;
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__followedback {
     flex-shrink: 0; padding: 0 20rpx;
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
   }
 }
 </style>

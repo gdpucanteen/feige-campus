@@ -221,16 +221,27 @@ public final class WechatSubscribeMessageChannelAdapter implements NotificationC
 
     /**
      * 跳转 page 解析：事件自带 route（具体路径，含 id）> 配置 route_template 渲染 > 装配 defaultPage。
+     *
+     * <p>抽成包内静态方法是为了能直接单测"历史行带占位符时回落默认页"这条分支——它一旦错，
+     * 用户点开通知看到的就是 {@code ?id=} 这种坏链接，而发送本身是成功的。
      */
-    private String resolvePage(NotificationDelivery delivery, NotificationChannelConfigPort.ConfigView config) {
-        if (delivery.route() != null && !delivery.route().isBlank()) {
-            return delivery.route();
+    static String pageOf(String deliveryRoute, NotificationChannelConfigPort.ConfigView config,
+                         String defaultPage) {
+        if (deliveryRoute != null && !deliveryRoute.isBlank()) {
+            return deliveryRoute;
         }
-        if (config != null && config.routeTemplate() != null && !config.routeTemplate().isBlank()) {
-            // delivery 不携 targetId；{id} 占位符渲染为空（事件未给 route 的兜底场景）
+        if (config != null && config.routeTemplate() != null && !config.routeTemplate().isBlank()
+                && config.routeTemplate().indexOf('{') < 0) {
+            // delivery 不携 targetId；{id} 占位符渲染为空（事件未给 route 的兜底场景）。
+            // 历史行可能已存了带占位符的模板（写入侧 2026-11-07 起已拒绝）：这种模板渲染出来是坏链接，
+            // 直接跳过、退回装配默认页，而不是把用户导到一个 id 为空的页面。
             return JooqNotificationChannelConfigRepository.renderRouteTemplate(config.routeTemplate(), null);
         }
         return defaultPage;
+    }
+
+    private String resolvePage(NotificationDelivery delivery, NotificationChannelConfigPort.ConfigView config) {
+        return pageOf(delivery.route(), config, defaultPage);
     }
 
     /**

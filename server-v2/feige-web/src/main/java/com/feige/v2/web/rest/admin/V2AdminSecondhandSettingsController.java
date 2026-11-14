@@ -5,7 +5,10 @@ import java.util.List;
 import java.util.Objects;
 
 import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
+import com.feige.v2.commerce.application.SecondhandPayoutHoldService;
 import com.feige.v2.commerce.application.SecondhandSettingsApplicationService;
+import com.feige.v2.commerce.application.SecondhandTradeNodeSettingsService;
+import com.feige.v2.commerce.application.SecondhandTradeTimingService;
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -46,14 +49,26 @@ public class V2AdminSecondhandSettingsController {
 
     private final SecondhandPolicyApplicationService policy;
     private final SecondhandSettingsApplicationService settings;
+    /** 售后冻结天数（V173）：运营自己填，0..30；不写在代码里也不写在部署配置里。 */
+    private final SecondhandPayoutHoldService payoutHolds;
+    /** 议价时限（V182）：还价有效期与接受后下单窗口，运营自己填。 */
+    private final SecondhandTradeTimingService tradeTimings;
+    /** 交易节点时限（V183）：兜底放款等待与仲裁举证窗，运营自己填。 */
+    private final SecondhandTradeNodeSettingsService tradeNodes;
     private final AdminAuditService adminAudit;
     private final TimeProvider time;
 
     public V2AdminSecondhandSettingsController(SecondhandPolicyApplicationService policy,
                                                SecondhandSettingsApplicationService settings,
+                                               SecondhandPayoutHoldService payoutHolds,
+                                               SecondhandTradeTimingService tradeTimings,
+                                               SecondhandTradeNodeSettingsService tradeNodes,
                                                AdminAuditService adminAudit, TimeProvider time) {
         this.policy = Objects.requireNonNull(policy, "policy");
         this.settings = Objects.requireNonNull(settings, "settings");
+        this.payoutHolds = Objects.requireNonNull(payoutHolds, "payoutHolds");
+        this.tradeTimings = Objects.requireNonNull(tradeTimings, "tradeTimings");
+        this.tradeNodes = Objects.requireNonNull(tradeNodes, "tradeNodes");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
         this.time = Objects.requireNonNull(time, "time");
     }
@@ -114,7 +129,161 @@ public class V2AdminSecondhandSettingsController {
         return viewOf(operator.tenantId());
     }
 
+    // ------------------------------------------------------- 售后冻结天数（V173）
+
+    /**
+     * 读当前生效的售后冻结天数（契约 {@code GET /api/v2/admin/secondhand/payout-hold}）。
+     *
+     * <p>没配过返回默认 1 天并标 {@code configured=false}——运营能一眼看出这是系统默认还是自己设的。
+     */
+    @GetMapping("/payout-hold")
+    PayoutHoldView payoutHold(HttpServletRequest request) {
+        ActiveTenant operator = V2AdminRequests.schoolAdministrator(request);
+        return new PayoutHoldView(payoutHolds.settings(operator.tenantId()).holdDays(),
+                payoutHolds.configured(operator.tenantId()));
+    }
+
+    /**
+     * 改售后冻结天数（契约 {@code PUT /api/v2/admin/secondhand/payout-hold}）。
+     *
+     * <p>只影响之后确认收货的单；已经在冻结里的按入冻时算死的解冻时刻走完，
+     * 不会因为这里改小而提前放款（详见设计文档 §12.2）。
+     */
+    @PutMapping("/payout-hold")
+    PayoutHoldView updatePayoutHold(@RequestBody @Valid PayoutHoldUpdateRequest body,
+                                    HttpServletRequest request) {
+        ActiveTenant operator = V2AdminRequests.schoolAdministrator(request);
+        // 契约 3：所有写操作必须带 Idempotency-Key（重放由前端复用同键，服务端只做形状校验）。
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("更新售后冻结天数必须携带 Idempotency-Key 头");
+        }
+        int before = payoutHolds.settings(operator.tenantId()).holdDays();
+        var saved = payoutHolds.saveSettings(operator.tenantId(), body.holdDays(), operator.actorId(), time.now());
+        adminAudit.record(operator, AdminAuditService.SensitiveAction.SECONDHAND_SETTINGS_UPDATE,
+                "secondhand_payout_hold_setting", null, body.reason(), null,
+                "holdDays=" + before, "holdDays=" + saved.holdDays(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new PayoutHoldView(saved.holdDays(), true);
+    }
+
+    // ---------------------------------------------------- 议价时限（V182）
+
+    /**
+     * 读当前生效的议价时限（契约 {@code GET /api/v2/admin/secondhand/trade-timing}）。
+     *
+     * <p>没配过返回默认 24 小时 / 2 小时并标 {@code configured=false}——运营能一眼看出这是系统默认还是自己设的。
+     */
+    @GetMapping("/trade-timing")
+    TradeTimingView tradeTiming(HttpServletRequest request) {
+        ActiveTenant operator = V2AdminRequests.schoolAdministrator(request);
+        var current = tradeTimings.settings(operator.tenantId());
+        return new TradeTimingView(current.offerTtlHours(), current.acceptedTtlHours(),
+                tradeTimings.configured(operator.tenantId()));
+    }
+
+    /**
+     * 改议价时限（契约 {@code PUT /api/v2/admin/secondhand/trade-timing}）。
+     *
+     * <p>只影响之后发出的报价；已发出/已接受的按入单时算死的 {@code expiresAt} 走完，不会因为这里改小而
+     * 让倒计时凭空跳变（与售后冻结的"入单即定死"同一口径）。
+     */
+    @PutMapping("/trade-timing")
+    TradeTimingView updateTradeTiming(@RequestBody @Valid TradeTimingUpdateRequest body,
+                                      HttpServletRequest request) {
+        ActiveTenant operator = V2AdminRequests.schoolAdministrator(request);
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("更新议价时限必须携带 Idempotency-Key 头");
+        }
+        var before = tradeTimings.settings(operator.tenantId());
+        var saved = tradeTimings.saveSettings(operator.tenantId(), body.offerTtlHours(), body.acceptedTtlHours(),
+                operator.actorId(), time.now());
+        adminAudit.record(operator, AdminAuditService.SensitiveAction.SECONDHAND_SETTINGS_UPDATE,
+                "secondhand_trade_timing", null, body.reason(), null,
+                "offerTtlHours=" + before.offerTtlHours() + ", acceptedTtlHours=" + before.acceptedTtlHours(),
+                "offerTtlHours=" + saved.offerTtlHours() + ", acceptedTtlHours=" + saved.acceptedTtlHours(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new TradeTimingView(saved.offerTtlHours(), saved.acceptedTtlHours(), true);
+    }
+
+    // ---------------------------------------------------- 交易节点时限（V183）
+
+    /**
+     * 读当前生效的交易节点时限（契约 {@code GET /api/v2/admin/secondhand/trade-nodes}）。
+     *
+     * <p>没配过返回默认 7 天 / 48 小时并标 {@code configured=false}——运营能一眼看出这是系统默认还是自己设的。
+     */
+    @GetMapping("/trade-nodes")
+    TradeNodeView tradeNodes(HttpServletRequest request) {
+        ActiveTenant operator = V2AdminRequests.schoolAdministrator(request);
+        var current = tradeNodes.settings(operator.tenantId());
+        return new TradeNodeView(current.autoReleaseGraceDays(), current.evidenceHours(),
+                tradeNodes.configured(operator.tenantId()));
+    }
+
+    /**
+     * 改交易节点时限（契约 {@code PUT /api/v2/admin/secondhand/trade-nodes}）。
+     *
+     * <p>只影响之后到期的判定：兜底放款等待在扫描/放款时按租户读当前值；举证时限只在立案那一刻
+     * 算成 {@code evidenceDeadline} 落库，已开案件不回改（改小当天就让在办案件"举证过期"是不可接受的）。
+     */
+    @PutMapping("/trade-nodes")
+    TradeNodeView updateTradeNodes(@RequestBody @Valid TradeNodeUpdateRequest body,
+                                   HttpServletRequest request) {
+        ActiveTenant operator = V2AdminRequests.schoolAdministrator(request);
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("更新交易节点时限必须携带 Idempotency-Key 头");
+        }
+        var before = tradeNodes.settings(operator.tenantId());
+        var saved = tradeNodes.saveSettings(operator.tenantId(), body.autoReleaseGraceDays(), body.evidenceHours(),
+                operator.actorId(), time.now());
+        adminAudit.record(operator, AdminAuditService.SensitiveAction.SECONDHAND_SETTINGS_UPDATE,
+                "secondhand_trade_node_setting", null, body.reason(), null,
+                "autoReleaseGraceDays=" + before.autoReleaseGraceDays() + ", evidenceHours="
+                        + before.evidenceHours(),
+                "autoReleaseGraceDays=" + saved.autoReleaseGraceDays() + ", evidenceHours="
+                        + saved.evidenceHours(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new TradeNodeView(saved.autoReleaseGraceDays(), saved.evidenceHours(), true);
+    }
+
     // ------------------------------------------------------------------ 契约形状
+
+
+    /** 契约 {@code SecondhandPayoutHoldSettings}。 */
+    public record PayoutHoldView(@NotNull @Min(0) @Max(30) Integer holdDays, boolean configured) {
+    }
+
+    /** 契约 {@code SecondhandTradeTiming}。 */
+    public record TradeTimingView(@NotNull @Min(1) @Max(72) Integer offerTtlHours,
+                                  @NotNull @Min(1) @Max(24) Integer acceptedTtlHours,
+                                  boolean configured) {
+    }
+
+    /** 契约 {@code SecondhandTradeNodeSettings}。 */
+    public record TradeNodeView(@NotNull @Min(1) @Max(30) Integer autoReleaseGraceDays,
+                                @NotNull @Min(1) @Max(168) Integer evidenceHours,
+                                boolean configured) {
+    }
+
+    /** 契约 {@code SecondhandTradeNodeSettingsUpdateRequest}。 */
+    public record TradeNodeUpdateRequest(@NotNull @Min(1) @Max(30) Integer autoReleaseGraceDays,
+                                         @NotNull @Min(1) @Max(168) Integer evidenceHours,
+                                         @NotBlank @Size(min = 4, max = 200) String reason) {
+    }
+
+    /** 契约 {@code SecondhandTradeTimingUpdateRequest}。 */
+    public record TradeTimingUpdateRequest(@NotNull @Min(1) @Max(72) Integer offerTtlHours,
+                                           @NotNull @Min(1) @Max(24) Integer acceptedTtlHours,
+                                           @NotBlank @Size(min = 4, max = 200) String reason) {
+    }
+
+    /** 契约 {@code SecondhandPayoutHoldSettingsUpdateRequest}。 */
+    public record PayoutHoldUpdateRequest(@NotNull @Min(0) @Max(30) Integer holdDays,
+                                          @NotBlank @Size(min = 4, max = 200) String reason) {
+    }
 
     /** 契约 {@code SecondhandGlobalSettings}。 */
     public record SettingsView(long version, Instant updatedAt, QuotaPayload quota, MembershipPayload membership,
@@ -202,7 +371,10 @@ public record FeePolicyPayload(@NotNull @Min(0) @Max(10_000) Integer buyerServic
                         global.graduationSeason().startsAt(), global.graduationSeason().endsAt(),
                         global.graduationSeason().quota(), global.graduationSeason().unlimited(),
                         global.graduationSeason().title(), global.graduationSeason().announcement()),
-                new ImRetentionPayload(90, true),
+                // 回显必须是"读回来的生效配置"，不能写死 90/true——
+                // 写死会让保存成功后的页面继续显示平台默认值，与 worker 实际使用的配置脱节（V-63）
+                new ImRetentionPayload(global.imRetention().retentionDays(),
+                        global.imRetention().destroyEnabled()),
                 new ModerationPayload(global.moderation().reviewEnabled()),
                 new ExpiryHandlingPayload(global.expiryHandling().overQuotaStrategy().name(),
                         global.expiryHandling().keepRecentN()),

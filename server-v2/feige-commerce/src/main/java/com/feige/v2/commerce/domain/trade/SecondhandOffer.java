@@ -15,8 +15,8 @@ import com.feige.v2.kernel.money.Money;
  * <ol>
  *   <li><b>一人一商品同时只有一张有效报价</b>（PENDING/ACCEPTED）：由 {@code uk_offer_active}
  *       生成列唯一键兜底，服务层"先查后插"只用于生成错误消息。</li>
- *   <li><b>只有卖家能接受/拒绝，只有买家能撤销</b>；接受后有效期重设为接受时刻 + 2h，
- *       给买家留出下单窗口。</li>
+ *   <li><b>只有卖家能接受/拒绝，只有买家能撤销</b>；接受后有效期重设为接受时刻 + 接受窗口
+ *       （`ACCEPTED_TTL` 默认 2h；V182 起生产路径按租户后台配置传入），给买家留出下单窗口。</li>
  *   <li><b>单次消费</b>：下单时按版本 CAS 把 ACCEPTED 推进到 CONSUMED 并写入 orderId，
  *       与订单落库同一事务；动作失败回滚，报价不被烧掉。</li>
  * </ol>
@@ -57,10 +57,21 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
 
     public static SecondhandOffer request(PublicId id, long tenantId, PublicId listingId, PublicId buyerId,
                                           PublicId sellerId, Money amount, String message, Instant now) {
+        return request(id, tenantId, listingId, buyerId, sellerId, amount, message, TTL, now);
+    }
+
+    /**
+     * 按租户配置的有效期建报价（V182）：小时数来自后台"议价时限"设置，{@code expiresAt} 在此刻算死落库，
+     * 之后运营改配置不会回改这张报价。
+     */
+    public static SecondhandOffer request(PublicId id, long tenantId, PublicId listingId, PublicId buyerId,
+                                          PublicId sellerId, Money amount, String message, Duration ttl,
+                                          Instant now) {
         Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(ttl, "ttl");
         String normalized = message == null || message.isBlank() ? null : message.trim();
         return new SecondhandOffer(id, tenantId, listingId, buyerId, sellerId, amount, normalized,
-                State.PENDING, now, now, now.plus(TTL), null, null, 1L);
+                State.PENDING, now, now, now.plus(ttl), null, null, 1L);
     }
 
     public boolean active() {
@@ -71,10 +82,19 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
         return active() && !now.isBefore(expiresAt);
     }
 
-    /** 卖家接受：PENDING → ACCEPTED，有效期延长到接受时刻 + 2h。 */
+    /** 卖家接受：PENDING → ACCEPTED，有效期延长到接受时刻 + 2h（默认口径）。 */
     public SecondhandOffer accept(PublicId actorId, Instant now) {
+        return accept(actorId, now, ACCEPTED_TTL);
+    }
+
+    /**
+     * 按租户配置的下单窗口接受（V182）：买家必须在 {@code acceptedTtl} 内下单，过期后报价自动失效、
+     * 商品回到可买；同 {@link #request}，接受时刻算死，改配置不回改。
+     */
+    public SecondhandOffer accept(PublicId actorId, Instant now, Duration acceptedTtl) {
+        Objects.requireNonNull(acceptedTtl, "acceptedTtl");
         requirePending(actorId, now);
-        return with(State.ACCEPTED, now, now.plus(ACCEPTED_TTL), orderId, version + 1, now);
+        return with(State.ACCEPTED, now, now.plus(acceptedTtl), orderId, version + 1, now);
     }
 
     public SecondhandOffer reject(PublicId actorId, Instant now) {

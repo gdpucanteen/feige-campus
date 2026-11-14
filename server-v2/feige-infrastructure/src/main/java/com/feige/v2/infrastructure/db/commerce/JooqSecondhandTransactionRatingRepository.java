@@ -1,6 +1,7 @@
 package com.feige.v2.infrastructure.db.commerce;
 
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.instant;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireInstant;
@@ -81,6 +82,9 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
     private static final Field<byte[]> BUYER = field(name("secondhand_order", "buyer_id"), byte[].class);
     private static final Field<byte[]> SELLER = field(name("secondhand_order", "seller_id"), byte[].class);
     private static final Field<String> ORDER_STATE = field(name("secondhand_order", "order_state"), String.class);
+    /** 评价窗口起算点（2026-11-14）：COMPLETED 时非空。 */
+    private static final Field<LocalDateTime> ORDER_COMPLETED_AT =
+            field(name("secondhand_order", "completed_at"), LocalDateTime.class);
 
     private static final Field<?>[] RATING_COLUMNS = {ID, TENANT, ORDER, RATER, RATEE, SIDE, SCORE,
             COMMUNICATION, ITEM_ACCURACY, HANDOFF, COMMENT, COMMENT_CIPHERTEXT, CREATED_AT};
@@ -96,7 +100,7 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
     @Override
     public Optional<OrderFacts> findOrder(long tenantId, PublicId orderId) {
         Objects.requireNonNull(orderId, "orderId");
-        return dsl.select(ORDER_ID, ORDER_TENANT, BUYER, SELLER, ORDER_STATE)
+        return dsl.select(ORDER_ID, ORDER_TENANT, BUYER, SELLER, ORDER_STATE, ORDER_COMPLETED_AT)
                 .from(ORDERS)
                 .where(ORDER_TENANT.eq(tenantId))
                 .and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))
@@ -106,7 +110,11 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
                         requireColumn(row.get(ORDER_TENANT), "tenant_id", "订单", orderId),
                         requireColumn(id(row.get(BUYER)), "buyer_id", "订单", orderId),
                         requireColumn(id(row.get(SELLER)), "seller_id", "订单", orderId),
-                        TradeOrderState.valueOf(requireColumn(row.get(ORDER_STATE), "order_state", "订单", orderId))));
+                        TradeOrderState.valueOf(requireColumn(row.get(ORDER_STATE), "order_state", "订单", orderId)),
+                        // completed_at 可空（未完结单）；评价窗口只在 COMPLETED 上有意义。
+                        // 走 CommerceValues.instant()：与 JooqSecondhandOrderRepository 写这一列用的 utc() 是同一对换算，
+                        // 不在本类里另造一套时区口径（写 UTC、读 UTC，差一小时都会让窗口整体错位）。
+                        instant(row.get(ORDER_COMPLETED_AT))));
     }
 
     @Override

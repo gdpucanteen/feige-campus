@@ -1,8 +1,8 @@
 /**
  * 公告管理页（V2）交互测试。
  *
- * 关键钉子是那条"没有落点的字段就不给控件"：请求体里 audience 恒为契约缺省 ALL、
- * 不出现 boardId，且弹窗顶部把原因显示给管理员。
+ * 关键钉子：受众是真设置项——默认 ALL，管理员选 VERIFIED_ONLY 后请求体必须真带出去；
+ * 服务端没有 board 成员关系事实，所以页面不提供 boardId / BOARD_ONLY。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -61,6 +61,8 @@ beforeEach(() => {
   mockAdminApi.withdrawAnnouncement.mockResolvedValue(row({ state: 'WITHDRAWN' }))
   mockAdminApi.getAnnouncementDetail.mockResolvedValue(row({ body: '原正文' }))
   mockAdminApi.updateAnnouncement.mockResolvedValue(row({ title: '新标题', body: '新正文' }))
+  // 发布路径带二次确认（W2-S-P1-001）：默认视为管理员点了"确认"，个案再按需改成取消。
+  mockElMessageBox.confirm.mockResolvedValue('confirm')
 })
 
 describe('公告管理页（V2）', () => {
@@ -69,7 +71,7 @@ describe('公告管理页（V2）', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       list: { rows: { value: Row[] } }
-      form: { title: string; body: string; offlineAt: string; publishImmediately: boolean }
+      form: { title: string; body: string; audience: 'ALL' | 'VERIFIED_ONLY'; offlineAt: string; publishImmediately: boolean }
       dialogMode: string
       openEdit: (row: Row) => Promise<void>
       confirm: () => Promise<void>
@@ -84,7 +86,7 @@ describe('公告管理页（V2）', () => {
     vm.form.body = '新正文'
     await vm.confirm()
     await flushPromises()
-    expect(mockAdminApi.updateAnnouncement).toHaveBeenCalledWith(ID, { title: '新标题', body: '新正文' })
+    expect(mockAdminApi.updateAnnouncement).toHaveBeenCalledWith(ID, { title: '新标题', body: '新正文' }, { idempotencyKey: expect.any(String) })
     expect(mockAdminApi.createAnnouncement).not.toHaveBeenCalled()
     expect(mockElMessage.success).toHaveBeenCalled()
     expect(mockAdminApi.listAnnouncements).toHaveBeenCalledTimes(2)
@@ -116,7 +118,7 @@ describe('公告管理页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('发布：只提交服务端会消费的字段，audience 恒为 ALL、不带 boardId', async () => {
+  it('发布：默认受众 ALL，请求体带 audience 且不带 boardId', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openCreate()
     wrapper.vm.form.title = '  国庆期间跑腿停运通知  '
@@ -129,31 +131,85 @@ describe('公告管理页（V2）', () => {
       body: '10 月 1—3 日校园内跑腿暂停。',
       audience: 'ALL',
       publishImmediately: true,
-    })
+    }, { idempotencyKey: expect.any(String) })
     const sent = mockAdminApi.createAnnouncement.mock.calls[0][0] as Record<string, unknown>
     expect('boardId' in sent).toBe(false)
     expect('offlineAt' in sent).toBe(false)
     wrapper.unmount()
   })
 
-  it('服务端不按 Idempotency-Key 去重：同一会话重复提交的条数要如实说出来', async () => {
-    expect(mockElMessage.success).not.toHaveBeenCalled()
+  it('W2-S-P1-001：发布前二次确认回显受众与标题；取消则一条也不发', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.vm.DEDUPE_NOTICE).toContain('Idempotency-Key')
     wrapper.vm.openCreate()
+    wrapper.vm.form.title = '国庆期间跑腿停运通知'
+    wrapper.vm.form.body = '10 月 1—3 日校园内跑腿暂停。'
+    mockElMessageBox.confirm.mockRejectedValueOnce(new Error('cancel'))
+    await wrapper.vm.confirm()
+    await flushPromises()
+
+    expect(mockElMessageBox.confirm.mock.calls[0][0]).toContain('全校可见')
+    expect(mockElMessageBox.confirm.mock.calls[0][0]).toContain('国庆期间跑腿停运通知')
+    expect(mockAdminApi.createAnnouncement).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('W2-S-P1-001：确认框被关掉（非 confirm 返回）同样不发请求', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openCreate()
+    wrapper.vm.form.title = '临时停水通知'
+    wrapper.vm.form.body = '今晚 22:00 起停水 3 小时。'
+    mockElMessageBox.confirm.mockResolvedValueOnce(undefined)
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.createAnnouncement).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('发布：选择 VERIFIED_ONLY 后请求体真带该受众', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openCreate()
+    wrapper.vm.form.title = '仅认证学生可见的公告'
+    wrapper.vm.form.body = '需完成学籍认证后查看。'
+    wrapper.vm.form.audience = 'VERIFIED_ONLY'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.createAnnouncement).toHaveBeenCalledWith({
+      title: '仅认证学生可见的公告',
+      body: '需完成学籍认证后查看。',
+      audience: 'VERIFIED_ONLY',
+      publishImmediately: true,
+    }, { idempotencyKey: expect.any(String) })
+    wrapper.unmount()
+  })
+
+  it('同一次创建的失败重试复用同一个 Idempotency-Key，服务端据此重放而不是落第二条', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.createAnnouncement.mockRejectedValueOnce(new Error('network down'))
+    wrapper.vm.openCreate()
+    const key = wrapper.vm.createKey
     wrapper.vm.form.title = '第一次'
     wrapper.vm.form.body = '第一条公告正文。'
     await wrapper.vm.confirm()
     await flushPromises()
-    expect(mockElMessage.success.mock.calls[0][0]).not.toContain('本页已提交')
+    expect(mockElMessage.error).toHaveBeenCalled()
 
+    mockAdminApi.createAnnouncement.mockResolvedValueOnce(row())
+    // 关掉弹窗再打开：结果未知的那次提交不能因为换了一次弹窗就换键，否则重试会落第二条。
+    wrapper.vm.dialogVisible = false
     wrapper.vm.openCreate()
-    wrapper.vm.form.title = '第二次'
-    wrapper.vm.form.body = '第二条公告正文。'
+    expect(wrapper.vm.createKey).toBe(key)
+    wrapper.vm.form.title = '第一次'
+    wrapper.vm.form.body = '第一条公告正文。'
     await wrapper.vm.confirm()
     await flushPromises()
-    expect(mockElMessage.success.mock.calls[1][0]).toContain('本页已提交 2 条')
-    expect(mockAdminApi.createAnnouncement).toHaveBeenCalledTimes(2)
+
+    const calls = mockAdminApi.createAnnouncement.mock.calls
+    expect(calls).toHaveLength(2)
+    const first = calls[0][1] as { idempotencyKey: string }
+    const second = calls[1][1] as { idempotencyKey: string }
+    expect(second).toEqual(first)
+    expect(second.idempotencyKey).toBe(key)
+    expect(mockElMessage.success).toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -167,7 +223,7 @@ describe('公告管理页（V2）', () => {
     wrapper.vm.form.publishImmediately = false
     await wrapper.vm.confirm()
     await flushPromises()
-    expect(mockAdminApi.createAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ publishImmediately: false }))
+    expect(mockAdminApi.createAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ publishImmediately: false }), { idempotencyKey: expect.any(String) })
     expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('草稿事实已落地'))
     wrapper.unmount()
   })
@@ -195,7 +251,7 @@ describe('公告管理页（V2）', () => {
     wrapper.vm.form.offlineAt = '2026-11-10T16:00:00Z'
     await wrapper.vm.confirm()
     await flushPromises()
-    expect(mockAdminApi.createAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ offlineAt: '2026-11-10T16:00:00Z' }))
+    expect(mockAdminApi.createAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ offlineAt: '2026-11-10T16:00:00Z' }), { idempotencyKey: expect.any(String) })
     wrapper.unmount()
   })
 

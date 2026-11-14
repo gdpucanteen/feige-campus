@@ -142,6 +142,7 @@ export function verificationStatusTag(status: string | undefined): TagType {
 const BIZ_TYPE_KEY: Record<string, string> = {
   SECONDHAND: 'admin.v2.domain.bizType.SECONDHAND',
   ERRAND: 'admin.v2.domain.bizType.ERRAND',
+  VIP: 'admin.v2.domain.bizType.VIP',
 }
 
 export function bizTypeText(bizType: string): string {
@@ -260,6 +261,7 @@ const ORDER_STATE_KEY: Record<string, string> = {
   RESERVED: 'admin.v2.domain.orderState.RESERVED',
   PAID: 'admin.v2.domain.orderState.PAID',
   SHIPPED: 'admin.v2.domain.orderState.SHIPPED',
+  UNPAID: 'admin.v2.domain.orderState.UNPAID',
   COMPLETED: 'admin.v2.domain.orderState.COMPLETED',
   CANCELLED: 'admin.v2.domain.orderState.CANCELLED',
   CLOSED: 'admin.v2.domain.orderState.CLOSED',
@@ -284,6 +286,7 @@ const ORDER_STATE_TAG: Record<string, TagType> = {
   RESERVED: 'warning',
   PAID: 'success',
   SHIPPED: 'primary',
+  UNPAID: 'warning',
   COMPLETED: 'success',
   CANCELLED: 'info',
   CLOSED: 'info',
@@ -329,15 +332,16 @@ export function ratingStateTag(state: string | undefined): TagType {
 /**
  * 反馈工单状态文案。行上真能出现的只有前三格（`feedback_ticket.state` = OPEN/HANDLING/CLOSED，
  * 出处 platform/operation/FeedbackTicket 常量）；后三格是**动作入参**的词汇
- * （契约 `FeedbackReplyRequest.state` = IN_PROGRESS/RESOLVED/REJECTED），只在弹窗标题里用到，
- * 绝不会出现在列表行上——服务端把 RESOLVED 与 REJECTED 收敛成同一个 CLOSED（能力登记表那条就是它）。
+ * （契约 `FeedbackReplyRequest.state` = IN_PROGRESS/RESOLVED/REJECTED），只在弹窗标题里用到。
+ * 结单结论（RESOLVED/REJECTED）另由 `feedback_ticket.outcome` 承载，页面用 outcomeResolved/
+ * outcomeRejected 两枚独立文案渲染，不再把两者说成同一个 CLOSED。
  */
 const FEEDBACK_STATE_KEY: Record<string, string> = {
   OPEN: 'admin.v2.domain.feedbackState.OPEN',
   HANDLING: 'admin.v2.domain.feedbackState.HANDLING',
   CLOSED: 'admin.v2.domain.feedbackState.CLOSED',
-  // 下面三格是**动作入参**的词汇，且给的是它落库之后那一格的中文：受理后行上就是 HANDLING，
-  // 结单后就是 CLOSED —— 不给 RESOLVED/REJECTED 编两种说法，服务端把两者收敛成了同一个事实。
+  // 下面三格是**动作入参**的词汇：受理后行上就是 HANDLING，结单后就是 CLOSED；
+  // 结单的两种结论不再走这里，统一读 Feedback.outcome。
   IN_PROGRESS: 'admin.v2.domain.feedbackState.IN_PROGRESS',
   RESOLVED: 'admin.v2.domain.feedbackState.RESOLVED',
   REJECTED: 'admin.v2.domain.feedbackState.REJECTED',
@@ -576,7 +580,7 @@ export const ERRAND_APPEAL_STATUS_DOMAIN: readonly AdminSchemas['ErrandRiskAppea
 ]
 
 export const ORDER_BIZ_TYPE_DOMAIN: readonly AdminSchemas['AdminOrderRecord']['bizType'][] = [
-  'SECONDHAND', 'ERRAND',
+  'SECONDHAND', 'ERRAND', 'VIP',
 ]
 
 /**
@@ -652,6 +656,28 @@ export const ERRAND_BLOCK_REASON_DOMAIN: readonly AdminSchemas['ErrandAutoComple
 export const ERRAND_RISK_LEVEL_DOMAIN: readonly AdminSchemas['ErrandRiskLevel'][] = [
   'LOW', 'MEDIUM', 'HIGH', 'CRITICAL',
 ]
+
+/**
+ * 跑腿来源类型筛选值域（契约 `AdminErrandOrderSourceKind`，V154，逐字同序）。
+ *
+ * <p>`NONE` 是"这一单不来自任何别的业务"（直接发单与 V154 之前的历史单），它不是缺失值——
+ * 契约把这一格写进了行必发清单，所以每一行都说得清自己是哪种来源。来源是**事实投影**而不是
+ * 新的状态轴：它不参与状态机、也不驱动资金。后台按 SECONDHAND_ORDER 筛出"二手成交那批叫了跑腿的单"，
+ * 再用行上的来源单号与二手订单对齐。
+ */
+export const ERRAND_SOURCE_KIND_DOMAIN: readonly AdminSchemas['AdminErrandOrderSourceKind'][] = [
+  'NONE', 'SECONDHAND_ORDER',
+]
+
+const ERRAND_SOURCE_KIND_KEY: Record<string, string> = {
+  NONE: 'admin.v2.errand.sourceNone',
+  SECONDHAND_ORDER: 'admin.v2.errand.sourceSecondhandOrder',
+}
+
+/** 来源类型文案；未知词原样回显（新增来源忘了加文案时看得见，而不是空白）。 */
+export function errandSourceKindText(kind: string | undefined): string {
+  return kind ? t(ERRAND_SOURCE_KIND_KEY[kind] ?? kind) : '—'
+}
 
 /**
  * 媒体审核队列的机审结论筛选值域（契约 {@code ModerationMachineDecision}）。
@@ -791,13 +817,26 @@ export function disputeStatusTag(status: string | undefined): TagType {
   return 'info'
 }
 
-/** 关单方式（closeKind，仅 CANCELLED 态携带）：随事实出现，缺省不补。 */
+/**
+ * 关单方式筛选值域（V155，契约 {@code AdminErrandOrderCloseKind}）。
+ *
+ * <p>前置 {@code NONE} 不是"第七种关法"，而是"这单还没被关"——这一格必须每行下发，
+ * 非取消态只能发哨兵。抄本必须与契约逐字同序（顺序同时是下拉的显示顺序），漂移就是门禁红。
+ */
+export const ERRAND_CLOSE_KIND_DOMAIN: readonly AdminSchemas['AdminErrandOrderCloseKind'][] = [
+  'NONE', 'USER_CANCEL', 'ADMIN_CANCEL', 'EXPIRED_NO_PAYMENT', 'EXPIRED_NO_RIDER', 'RIDER_DEFAULT',
+  'SOURCE_INVALIDATED',
+]
+
+/** 关单方式文案（NONE = 未被关闭）。 */
 const ERRAND_CLOSE_KIND_KEY: Record<string, string> = {
+  NONE: 'admin.v2.domain.errandCloseKind.NONE',
   USER_CANCEL: 'admin.v2.domain.errandCloseKind.USER_CANCEL',
   ADMIN_CANCEL: 'admin.v2.domain.errandCloseKind.ADMIN_CANCEL',
   EXPIRED_NO_PAYMENT: 'admin.v2.domain.errandCloseKind.EXPIRED_NO_PAYMENT',
   EXPIRED_NO_RIDER: 'admin.v2.domain.errandCloseKind.EXPIRED_NO_RIDER',
   RIDER_DEFAULT: 'admin.v2.domain.errandCloseKind.RIDER_DEFAULT',
+  SOURCE_INVALIDATED: 'admin.v2.domain.errandCloseKind.SOURCE_INVALIDATED',
 }
 
 export function closeKindText(kind: string | undefined): string {
@@ -901,6 +940,18 @@ function durationText(millis: number): string {
 export const COMPENSATION_STATE_DOMAIN: readonly AdminSchemas['CompensationCaseState'][] = [
   'OPEN', 'IN_REVIEW', 'RESOLVED', 'REJECTED',
 ]
+
+/** 补偿工单状态文案键：下拉与状态列共用，币种代码/类别仍保留服务端原文。 */
+export const COMPENSATION_STATE_KEY: Record<AdminSchemas['CompensationCaseState'], string> = {
+  OPEN: 'admin.v2.domain.compensationState.OPEN',
+  IN_REVIEW: 'admin.v2.domain.compensationState.IN_REVIEW',
+  RESOLVED: 'admin.v2.domain.compensationState.RESOLVED',
+  REJECTED: 'admin.v2.domain.compensationState.REJECTED',
+}
+
+export function compensationStateText(state: string | undefined): string {
+  return state ? t(COMPENSATION_STATE_KEY[state as AdminSchemas['CompensationCaseState']] ?? state) : '—'
+}
 
 export const WITHDRAWAL_STATE_DOMAIN: readonly AdminSchemas['AdminWithdrawalState'][] = [
   'PENDING', 'PAYOUT_ACCEPTED', 'STUCK', 'SETTLED', 'FAILED', 'REVERSED',

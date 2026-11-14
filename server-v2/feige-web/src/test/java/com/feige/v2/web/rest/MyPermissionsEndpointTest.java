@@ -109,6 +109,7 @@ class MyPermissionsEndpointTest {
                 .andExpect(jsonPath("$.permissions.length()").value(2))
                 .andExpect(jsonPath("$.permissions[0].key").value("feedback.manage"))
                 .andExpect(jsonPath("$.permissions[0].label").value("反馈工单"))
+                .andExpect(jsonPath("$.isAdmin").value(false))
                 .andExpect(jsonPath("$.roleId").doesNotExist())
                 .andExpect(jsonPath("$.roleName").doesNotExist());
     }

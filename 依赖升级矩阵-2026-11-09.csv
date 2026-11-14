@@ -1,0 +1,52 @@
+﻿分类,组件,当前版本,目标版本,升级类型,兼容性风险,必改点/前置条件,验证命令,建议批次
+工具链,Node.js,22.14.0/22.23.2,24.x LTS,大版本,中,Taro/webpack 构建需实测；本地与 CI 与 Docker 三处同步,node -v + pnpm build,独立立项(C)
+工具链,pnpm,10.0.0,10.34.9,同线补丁,低,锁文件格式不变, pnpm install --frozen-lockfile,A
+工具链,pnpm,10.0.0,12.18.0,大版本,高,配置项/锁文件/hook 行为变化,不建议,C
+工具链,Java,21.0.11,25 LTS,大版本,中,JaCoCo≥0.8.14、SpotBugs/ArchUnit/CI/Docker 同步,mvn clean test,2027Q1 评估(C)
+工具链,Maven,3.9.16,3.9.x 最新,同线补丁,低,无,mvn -v,A
+后端,Spring Boot,4.1.1,4.1.2,同线补丁,低,删除 pom 的 tomcat.version 覆盖；BOM 接管 Tomcat 11.0.27,mvn -B -ntp clean test,A
+后端,Spring Boot,4.1.1,4.2.0-RC2,候选版,高,RC 不上生产,不建议,D
+后端,Tomcat(嵌入式),11.0.27(手工覆盖),11.0.27(BOM),版本管理,低,删属性,同上,A
+后端,jOOQ,3.21.7,3.21.9(随4.1.2),同线补丁,低,生成代码需重跑,mvn -Pci verify,A
+后端,Jackson,3.1.5,3.1.7(随4.1.2),同线补丁,低,序列化行为回归,集成测试,A
+后端,Flyway,12.4.0,13.12.1,大版本,高,MySQL 支持矩阵/校验和/baseline 行为,不建议,C
+后端,MySQL Connector/J,9.7.0(BOM),26.10.0,日历版本大跳,高,时区/SSL/批量行为,保持 BOM,D
+后端,JaCoCo,0.8.12,0.8.16,同线,中,覆盖率读数漂移；0.55/0.75 棘轮需重标定,mvn -Pintegration test,A
+后端,SpotBugs,4.9.8.2,4.10.5.0,大版本,中,新检测器可能新增告警；刷新 excludes,mvn -Pci verify,A
+后端,OWASP dependency-check,10.0.4,13.0.0,大版本,高,漏洞库 schema 变化；发布证据不可复现,保持钉死,D
+后端,Testcontainers,2.0.5,2.0.5,已最新,低,无,-,无需
+后端,Java-JWT,4.6.2,4.6.2,已最新,低,无,-,无需
+后端,Resilience4j,2.4.0,2.4.0,已最新,低,无,-,无需
+后端,ArchUnit,1.5.1,1.5.1,已最新,低,无,-,无需
+前端,Vue,3.5.40,3.5.45,同线补丁,低,无,pnpm test,A
+前端,Vite,8.3.5,8.3.6,同线补丁,低,无,pnpm build,A
+前端,Vue Router,4.6.4,5.4.0,大版本,高,全局路由/守卫/类型,不建议,C
+前端,Pinia,4.0.2,4.1.0,小版本,低,store 相关测试,pnpm test,A
+前端,Element Plus,2.14.7,2.14.8,同线补丁,低,无,pnpm build,A
+前端,ECharts,6.1.0,6.1.0,已最新,低,无,-,无需
+前端,Vue I18n,11.4.8,11.4.18,同线补丁,低,i18n 用例全绿,pnpm test,A
+前端,@element-plus/icons-vue,2.3.1,2.3.2,同线补丁,低,无,pnpm build,A
+前端,@vitejs/plugin-vue,6.0.7,6.0.10,同线补丁,低,无,pnpm build,A
+前端,TypeScript,5.9.3,7.0.2,大版本,极高,typescript-eslint peer <6.1.0 不支持；vue-tsc 未验证,禁止,C
+前端,vue-tsc,3.3.14,3.3.14,已最新,低,与 TS 版本绑定,保持,D
+前端,Vitest,4.1.11,5.1.0,大版本,中,peer 支持 Vite 8；mock/snapshot 迁移,pnpm test,B
+前端,jsdom,26.1.0,31.x,大版本,中,DOM 行为更严格；暴露假通过用例,pnpm test,B
+前端,@vue/test-utils,2.4.6,2.5.1,小版本,低,attachTo/trigger 行为,pnpm test,B
+前端,@playwright/test,1.62.x,1.65.x,小版本,低,浏览器版本同步,pnpm test:e2e,B
+前端,Sass,1.102.0,1.108.x,同线,中,@import/除法弃用告警可能升级,pnpm build,B
+前端,@sentry/vue,9.47.1,11.11.0,大版本,中,app 选项/browserTracingIntegration 参数变化；同时加 beforeSend 脱敏,pnpm build,B
+前端,unplugin-auto-import,0.19.x,21.1.x,大版本,高,Element Plus 解析行为/产物变化,不建议,C
+前端,unplugin-vue-components,0.28.x,32.1.x,大版本,高,chunk 体积与按需引入,不建议,C
+前端,@wangeditor/editor,5.1.23,5.1.23(停更),替换,高,已停更无安全修复；建议 Tiptap/Lexical,HTML 白名单先行,C
+前端,@types/node,22.20.1,22.x 最新(或随 Node 线),同线,低,必须与运行时 Node 线一致,pnpm type-check,A
+小程序,Taro,4.3.0,4.3.2,同线补丁,中,patch 绑定 4.3.0；需重做或删除；H5/weapp 双端实测,pnpm dev:h5 + 微信构建,B
+小程序,webpack,5.105.x,随 Taro 托管,间接,低,不要单独升,-,无需
+基础设施,nginx,1.28-alpine,1.30.6-alpine,同线,低,CVE-2026-1517 修复,compose up + 冒烟,A
+基础设施,Node 基础镜像,22.14.0-alpine3.21,24-alpine 或 22-alpine 最新,大版本,中,Taro 构建实测,docker build,A/C
+基础设施,eclipse-temurin,21-jre-alpine,21-jre-alpine 最新 digest,补丁,低,无,docker build,A
+基础设施,Redis,7.4-alpine,8.10-alpine,大版本,高,Lettuce/序列化/Lua/Streams；许可需法务确认,集成测试,C
+基础设施,RabbitMQ,4.3-management-alpine(浮动),4.3.x 具体 patch+digest,固定,低,浮动 tag 破坏可复现性,compose up,A
+基础设施,MySQL,8.4,8.4 最新补丁,补丁,低,不跳 9.x innovation,迁移+集成,A
+基础设施,Elasticsearch,8.17.0,8.19.x 或移除,小版本/下线,中,确认是否真在使用,A
+基础设施,ClamAV,1.4,1.5.x,小版本,低,病毒库与媒体扫描回归,A
+基础设施,Grafana/Prometheus/Alertmanager,12.4.12/3.13.0/0.34.1,保持当前线,补丁,低,不要跨大版本,A

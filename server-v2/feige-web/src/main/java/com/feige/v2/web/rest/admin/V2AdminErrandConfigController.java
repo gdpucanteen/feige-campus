@@ -41,12 +41,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2AdminErrandConfigController {
 
     private final com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs;
+    private final com.feige.v2.commerce.application.SecondhandErrandPricingService secondhandPricing;
     private final AdminAuditService adminAudit;
 
     public V2AdminErrandConfigController(
             com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs,
+            com.feige.v2.commerce.application.SecondhandErrandPricingService secondhandPricing,
             AdminAuditService adminAudit) {
         this.configs = Objects.requireNonNull(configs, "configs");
+        this.secondhandPricing = Objects.requireNonNull(secondhandPricing, "secondhandPricing");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
     }
 
@@ -265,6 +268,100 @@ public class V2AdminErrandConfigController {
         if (V2Requests.idempotencyKey(request) == null) {
             throw ErrorCode.VALIDATION_FAILED.of("配置写操作必须携带 Idempotency-Key 头");
         }
+    }
+
+    // ------------------------------------------------------------------ 二手闲置跑腿计价（V164）
+
+    /**
+     * 契约 {@code AdminSecondhandErrandPricingConfig}：价目表 + 三个开关 + 审计尾巴。
+     *
+     * <p>{@code revision = 0} 且 {@code updatedAt/updatedBy} 为空，表示"从未配置、当前是缺省价目表"
+     * （≤1kg ¥3、≤3kg ¥5、≤5kg ¥8），前端照缺省值渲染，不要显示成"未启用"。
+     */
+    public record SecondhandPricingTierView(int tierNo, int maxWeightGrams, long feeMinor) {
+    }
+
+    public record SecondhandErrandPricingView(List<SecondhandPricingTierView> tiers, boolean enabled,
+                                              String defaultFeeBearer,
+                                              int revision, Instant updatedAt, java.util.UUID updatedBy) {
+    }
+
+    /** 读：本校当前价目表与开关（缺行回落缺省口径）。 */
+    @GetMapping("/secondhand-pricing")
+    public SecondhandErrandPricingView getSecondhandPricing(HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        return toView(secondhandPricing.view(admin.tenantId()));
+    }
+
+    /**
+     * 保存：整份覆盖价目表与开关，revision +1，写 {@code CONFIG_PUBLISH} 审计。
+     *
+     * <p>档位序号由服务层按重量升序重排成 1..N，后台表单删了中间一档也不会出现序号空洞；
+     * 取值域（费用 1 分~200 元、最多 8 档、重量严格递增）由领域构造兜底，越界 422。
+     */
+    @PostMapping("/secondhand-pricing")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SecondhandErrandPricingView saveSecondhandPricing(
+            @RequestBody @Valid SecondhandErrandPricingRequest body, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        List<com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.WeightPriceTier> tiers =
+                new java.util.ArrayList<>(body.tiers().size());
+        for (int index = 0; index < body.tiers().size(); index++) {
+            SecondhandPricingTierInput tier = body.tiers().get(index);
+            // tierNo 是可选字段（契约里就是 Integer）：省略时先按位置补 1..N，服务层随后统一压实，
+            // 不能在这里拆箱——null 拆成 int 会变成 500，而不是一条能看懂的校验失败。
+            int tierNo = tier.tierNo() == null ? index + 1 : tier.tierNo();
+            tiers.add(new com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.WeightPriceTier(
+                    tierNo, tier.maxWeightGrams(),
+                    com.feige.v2.kernel.money.Money.ofCnyMinor(tier.feeMinor())));
+        }
+        var next = new com.feige.v2.commerce.domain.errand.SecondhandErrandPricing(
+                tiers, body.enabled(),
+                com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer.parseOrThrow(
+                        body.defaultFeeBearer(),
+                        com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer.SELLER));
+        var view = secondhandPricing.update(admin.tenantId(), next, admin.actorId());
+        String action = "二手闲置跑腿计价：" + (next.enabled() ? "启用" : "停用")
+                + "，" + next.tiers().size() + " 档（最重 " + next.heaviestGrams() / 1000.0 + "kg、最贵 ¥"
+                + view.pricing().tiers().stream()
+                        .mapToLong(tier -> tier.fee().minor()).max().orElse(0L) / 100.0
+                + "），默认" + ("SELLER".equals(next.defaultFeeBearer().name()) ? "卖家承担" : "买家承担")
+                + "；超过最重档不给价（提示人工报价）";
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_PUBLISH,
+                "errand_secondhand_pricing_settings", null, action,
+                null, null, "revision=" + view.revision(), V2AdminRequests.clientIp(request),
+                TraceIdFilter.of(request));
+        return toView(view);
+    }
+
+    /** 契约 {@code SecondhandErrandPricingTierInput}：一档。序号可省略（服务层会重排）。 */
+    public record SecondhandPricingTierInput(Integer tierNo,
+                                          @NotNull @Min(1) @Max(1_000_000) Integer maxWeightGrams,
+                                          @NotNull @Min(1) @Max(20_000) Long feeMinor) {
+    }
+
+    /**
+     * 契约 {@code SecondhandErrandPricingRequest}。
+     *
+     * <p>{@code defaultFeeBearer} 只收 {@code SELLER}/{@code BUYER}：写成自由字符串是为了不和契约里的枚举格
+     * 撞门禁，真正的取值校验在领域 {@code FeeBearer#parseOrThrow}（非法值 400，不静默回落）。
+     */
+    public record SecondhandErrandPricingRequest(
+            @NotNull @Size(min = 1, max = 8) List<@Valid SecondhandPricingTierInput> tiers,
+            @NotNull Boolean enabled,
+            @NotBlank @Size(max = 16) String defaultFeeBearer) {
+    }
+
+    private static SecondhandErrandPricingView toView(
+            com.feige.v2.commerce.application.SecondhandErrandPricingService.View view) {
+        List<SecondhandPricingTierView> tiers = view.pricing().tiers().stream()
+                .map(tier -> new SecondhandPricingTierView(tier.tierNo(), tier.maxWeightGrams(), tier.fee().minor()))
+                .toList();
+        return new SecondhandErrandPricingView(tiers, view.pricing().enabled(),
+                view.pricing().defaultFeeBearer().name(),
+                view.revision(), view.updatedAt(),
+                view.updatedBy() == null ? null : view.updatedBy().uuid());
     }
 
     // ------------------------------------------------------------------ 共享参数校验

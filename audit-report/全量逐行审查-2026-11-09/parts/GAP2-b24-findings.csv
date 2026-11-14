@@ -1,0 +1,6 @@
+file,line,severity,category,description
+packages/i18n/src/locales/ja-JP.json,6121-8669,high,i18n-untranslated,"mini 模块（小程序端）存在数百条未翻译英文字符串，覆盖 mini.common/shared/feed/onboarding/contentDetail/chat/secondhandOrder/wallet/profile/riderOnboarding/publish/auth/secondhandV2/errandPublish/settings/userProfile/security/favorites/search/addressBook/dmList/notificationsPanel/enums/misc/topicFeed/topics/dmNew/favoriteSheet/lowcode/tpl 等约 30 个子模块。文件末尾 @review: needs-native-review 已标记此问题。日语用户在小程序端将看到大量英文 UI 文案。"
+packages/i18n/src/locales/ja-JP.json,2308,middle,i18n-untranslated,"admin.activities.form.labelTitle = ""Activity title"" 应为日语"
+packages/i18n/src/locales/ja-JP.json,2322-2326,middle,i18n-untranslated,"admin.activities.form.labelCapacity/labelTicket/feeUnit/labelStartsAt/labelEndsAt 均为英文，应为日语"
+packages/i18n/src/locales/ja-JP.json,2582-2584,middle,i18n-untranslated,"admin.boards.form.labelName/labelSlug/slugHint 为英文，应为日语"
+packages/i18n/src/locales/ja-JP.json,2595,middle,i18n-untranslated,"admin.boards.form.labelSortIndex 为英文，应为日语"

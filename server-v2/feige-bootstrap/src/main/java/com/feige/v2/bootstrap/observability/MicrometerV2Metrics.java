@@ -102,6 +102,18 @@ public final class MicrometerV2Metrics implements V2Metrics {
         registry.counter("feige_v2_errand_order_create_total", "result", normalize(result)).increment();
     }
 
+    @Override public void errandSourceOrder(String sourceKind) {
+        registry.counter("feige_v2_errand_source_order_total", "source_kind", normalize(sourceKind)).increment();
+    }
+
+    @Override public void errandSourceDuplicateBlocked() {
+        registry.counter("feige_v2_errand_source_duplicate_blocked_total").increment();
+    }
+
+    @Override public void errandSourceCounterpartyRejected() {
+        registry.counter("feige_v2_errand_source_counterparty_rejected_total").increment();
+    }
+
     @Override public void authLogin(String method, String result) {
         registry.counter("feige_v2_auth_login_total", "method", normalize(method), "result", normalize(result)).increment();
     }

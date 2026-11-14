@@ -62,6 +62,7 @@ export interface LowcodeBatchStyleResult {
 export interface LowcodePageNavigationPatch {
   style: 'default' | 'custom'
   title?: string
+  titleI18nKey?: string
   backgroundColor?: string
   textColor?: '#000000' | '#ffffff'
 }
@@ -69,12 +70,15 @@ export interface LowcodePageNavigationPatch {
 /** 分享卡片（与 openapi LowcodePageShare 同形）。 */
 export interface LowcodePageSharePatch {
   title: string
+  titleI18nKey?: string
   description?: string
   imageAssetId?: string
 }
 
 export interface LowcodePageMetaPatch {
   title?: string
+  /** 页面标题语言键；`null` = 清除（运行时回退 title 字面值）。 */
+  titleI18nKey?: string | null
   routeH5?: string
   routeMiniProgram?: string
   /**
@@ -891,6 +895,9 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         if (!slot) continue
         const props: Record<string, unknown> = { ...(slot.node.props as Record<string, unknown> | undefined) }
         props[key] = value
+        // 手改文案即脱离模板 i18n：保留 key 会让端上继续用翻译覆盖用户输入。
+        const companion = ({ content: 'contentI18nKey', label: 'labelI18nKey', alt: 'altI18nKey', hint: 'hintI18nKey' } as Record<string, string>)[key]
+        if (companion) delete props[companion]
         slot.array[slot.index] = { ...slot.node, props }
         return
       }
@@ -1070,6 +1077,10 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   function updatePageMeta(patch: LowcodePageMetaPatch): void {
     commit((draft) => {
       if (patch.title !== undefined) draft.pageMeta.title = patch.title
+      if (patch.titleI18nKey !== undefined) {
+        if (patch.titleI18nKey === null) delete draft.pageMeta.titleI18nKey
+        else draft.pageMeta.titleI18nKey = patch.titleI18nKey
+      }
       if (patch.routeH5 !== undefined || patch.routeMiniProgram !== undefined) {
         if (!draft.pageMeta.route) draft.pageMeta.route = {}
         if (patch.routeH5 !== undefined) draft.pageMeta.route.h5 = patch.routeH5

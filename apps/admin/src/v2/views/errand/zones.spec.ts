@@ -94,6 +94,59 @@ describe('校园区域配置（V2）', () => {
     expect(mockAdminApi.listErrandZones).toHaveBeenLastCalledWith(expect.objectContaining({ campusId: CAMPUS_ID }))
     wrapper.unmount()
   })
+
+  /* 7.补.62：本校校区是系统已知的值，不该让人抄 UUIDv7；锁只锁"本校那一行"，别人的行必须能改。 */
+  it('新建弹窗默认锁定本校校区并把值带出来；点手动填写解锁且值保留；重开复位', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.schoolCampusId).toBe(CAMPUS_ID)
+    wrapper.vm.openCreateDialog()
+    expect(wrapper.vm.createCampusLocked).toBe(true)
+    expect(wrapper.vm.createCampusId).toBe(CAMPUS_ID)
+
+    wrapper.vm.campusManualCreate = true
+    await flushPromises()
+    expect(wrapper.vm.createCampusLocked).toBe(false)
+    /* 解锁不是为了让人重打：原值必须还在 */
+    expect(wrapper.vm.createCampusId).toBe(CAMPUS_ID)
+
+    wrapper.vm.createVisible = false
+    wrapper.vm.openCreateDialog()
+    await flushPromises()
+    expect(wrapper.vm.campusManualCreate).toBe(false)
+    expect(wrapper.vm.createCampusLocked).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('取不到本校校区时不锁定、不编造：直接退回手输并说明原因', async () => {
+    mockAdminApi.getErrandCampus.mockRejectedValueOnce(new V2ApiError({
+      code: 'INTERNAL_ERROR', number: 50_000, httpStatus: 502, message: '上游不可用',
+      traceId: 'tr-z', retryable: true, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.schoolCampusId).toBe('')
+    wrapper.vm.openCreateDialog()
+    await flushPromises()
+    expect(wrapper.vm.createCampusLocked).toBe(false)
+    expect(wrapper.vm.createCampusId).toBe('')
+    wrapper.unmount()
+  })
+
+  it('编辑：本校校区的行锁定，别的校区的行留着可改（改校区等于把区域搬到别校）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openEditDialog(zoneRow())
+    await flushPromises()
+    expect(wrapper.vm.editCampusLocked).toBe(true)
+    expect(wrapper.vm.editCampusId).toBe(CAMPUS_ID)
+
+    const otherCampus = '0198cccc-7bbb-7ccc-8ddd-eeeeffff0009'
+    wrapper.vm.editVisible = false
+    wrapper.vm.openEditDialog(zoneRow({ id: 'z-other', campusId: otherCampus }))
+    await flushPromises()
+    expect(wrapper.vm.editCampusLocked).toBe(false)
+    expect(wrapper.vm.editCampusId).toBe(otherCampus)
+    wrapper.unmount()
+  })
+
 
   it('新建：campusId/名称形状不对不发请求；合法时按契约 body 提交（无 version 字段）并刷新', async () => {
     const wrapper = await mountPage()

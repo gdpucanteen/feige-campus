@@ -7,6 +7,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.function.Function;
 
 import com.feige.v2.infrastructure.security.AesGcmCipher;
@@ -36,6 +37,7 @@ class JooqPageTemplateRepositoryTest {
     private static final Field<byte[]> T_ID = field(name("id"), byte[].class);
     private static final Field<Long> T_TENANT = field(name("tenant_id"), Long.class);
     private static final Field<String> T_SLUG = field(name("slug"), String.class);
+    private static final Field<String> T_PAGE_KEY = field(name("page_key"), String.class);
     private static final Field<String> T_NAME = field(name("name"), String.class);
     private static final Field<String> T_STATE = field(name("state"), String.class);
     private static final Field<Integer> T_HEAD = field(name("head_revision"), Integer.class);
@@ -176,6 +178,72 @@ class JooqPageTemplateRepositoryTest {
         db.enqueueUpdateCount(0);
         assertThat(repository.repointPublished(newRelease, supersededId, 4L)).isFalse();
         assertThat(db.executed()).hasSize(executedBefore + 2);
+    }
+
+    @Test
+    @DisplayName("archivePublishedSiblings：先读兄弟 release 再按 release id 收回，模板置 ARCHIVED 且版本 +1")
+    void archivePublishedSiblingsSteps() {
+        PublicId siblingA = PublicId.random();
+        PublicId siblingB = PublicId.random();
+        PublicId releaseA = PublicId.random();
+        PublicId releaseB = PublicId.random();
+
+        db.enqueueRows(RecordingDatabase.fields(P_ID, P_TEMPLATE, P_REVISION),
+                new Object[] {BYTES.apply(releaseA.value()), BYTES.apply(siblingA.value()), 2},
+                new Object[] {BYTES.apply(releaseB.value()), BYTES.apply(siblingB.value()), 3});
+        db.enqueueUpdateCount(2);
+        db.enqueueUpdateCount(2);
+
+        List<PageModel.ArchivedSibling> archived = repository.archivePublishedSiblings(
+                7L, "home", templateId, T0.plusSeconds(5));
+
+        assertThat(archived).hasSize(2);
+        assertThat(archived.get(0).templateId()).isEqualTo(siblingA);
+        assertThat(archived.get(0).releaseId()).isEqualTo(releaseA);
+        assertThat(archived.get(0).revision()).isEqualTo(2);
+        assertThat(archived.get(1).templateId()).isEqualTo(siblingB);
+        assertThat(db.executed()).hasSize(3);
+
+        assertThat(db.at(0).wherePart()).contains("`state` = ?").contains("`page_key` = ?");
+        assertThat(db.at(1).setPart()).contains("`state` = ?");
+        assertThat(db.at(1).bindings()).contains(PageModel.Release.ROLLED_BACK);
+        assertThat(db.at(1).wherePart()).contains("`id` in");
+        assertThat(db.at(1).bindings()).contains(BYTES.apply(releaseA.value()), BYTES.apply(releaseB.value()));
+
+        assertThat(db.at(2).setPart()).contains("`state` = ?").contains("`version` = (`version` + ?)")
+                .contains("`updated_at` = ?");
+        assertThat(db.at(2).bindings()).contains(PageModel.Template.ARCHIVED)
+                .contains(BYTES.apply(templateId.value()), "home");
+    }
+
+    @Test
+    @DisplayName("archivePublishedSiblings：没有兄弟方案时不写任何状态（幂等空操作）")
+    void archivePublishedSiblingsNoopWhenNoSibling() {
+        db.enqueueRows(RecordingDatabase.fields(P_ID, P_TEMPLATE, P_REVISION));
+
+        assertThat(repository.archivePublishedSiblings(7L, "home", templateId, T0)).isEmpty();
+        assertThat(db.executed()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("findAppliedByPageKey：只认 PUBLISHED 且 published_revision 非空的方案，归档方案不参与运行时")
+    void findAppliedByPageKeyFiltersUnpublishedAndArchived() {
+        db.enqueueRows(RecordingDatabase.fields(T_ID, T_TENANT, T_SLUG, T_PAGE_KEY, T_NAME, T_STATE, T_HEAD,
+                        T_PUBLISHED, T_VERSION, T_CREATED, T_UPDATED),
+                new Object[] {BYTES.apply(templateId.value()), 7L, "home", "home", "首页",
+                        PageModel.Template.PUBLISHED, 1, 1, 3L, UTC_T0, UTC_T0});
+
+        PageModel.Template applied = repository.findAppliedByPageKey(7L, "home").orElseThrow();
+        assertThat(applied.pageKey()).isEqualTo("home");
+        assertThat(applied.state()).isEqualTo(PageModel.Template.PUBLISHED);
+        assertThat(applied.publishedRevision()).isEqualTo(1);
+        assertThat(db.at(0).wherePart()).contains("`page_key` = ?").contains("`state` = ?")
+                .contains("`published_revision` is not null");
+        assertThat(db.at(0).bindings()).contains(7L, "home", PageModel.Template.PUBLISHED);
+
+        db.enqueueRows(RecordingDatabase.fields(T_ID, T_TENANT, T_SLUG, T_PAGE_KEY, T_NAME, T_STATE, T_HEAD,
+                T_PUBLISHED, T_VERSION, T_CREATED, T_UPDATED));
+        assertThat(repository.findAppliedByPageKey(7L, "home")).isEmpty();
     }
 
     @Test

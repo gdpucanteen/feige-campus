@@ -298,21 +298,33 @@ export function can(key: Ability): boolean { return abilities.value.has(key) }
 
 ### 5.3 性能内核（分两步走，先止血再根治）
 
-**Step 1（低风险，先落地）**
-1. `cards` 预计算：`computed(() => items.map(toCard))`，模板只读 `card.xxx`，消灭 11 次/卡重复构造。
-2. 图片：固定比例容器（按 4:5 / 1:1 两档）+ 首图 `priority` + 其余 `lazy-load`；去掉 `widthFix`。
-3. 面板：去级联、180ms、关闭 120ms。
-4. 预取：剩余 ≤ 5 条时拉下一页；首页 20 条（现状 10）。
-5. 乐观更新：本地先改状态并落"待确认"队列，失败回滚 + 明确文案。
+**Step 1（已落地，2026-11-07）**
+1. `cards` 预计算 → 落地为 `cardViews` computed + `cardOf(item)`（每卡一次）。
+2. 图片：单图固定 4:3 容器 + `aspectFill`，去掉 `widthFix`；多图 `lazy-load` 保留。
+3. 面板去级联：`FeigeActionSheet` `stagger` + 关闭动画。
+4. 预取：落地为 `schedulePrefetch()`（离底一屏预取，水位按实测页高算）。
+5. 额外落地：分批渲染（`RENDER_CHUNK=60`）；防回退护栏 `index-perf.spec.ts`（8 用例）。
 
-**Step 2（根治，需回归）**
+> 量化目标（掉帧率、长按延迟、setData 体积、冷启动）**仍是目标值**，本轮没有任何一项做过真机实测。采集方法、判定阈值与记录表见 `MINI-ADMIN-PERF-VERIFY-CHECKLIST.md`。
 
-虚拟列表：`scroll-view` + 估高（文本按行数估、图片按比例估）+ 渲染后 `createSelectorQuery` 回填真实高度 + 上下各 1 屏缓冲。风险点：
-- 滚动位置恢复（`settleScrollRestore`）要改为"锚定 item id + 偏移"；
-- 双击点赞（`onMediaTap` 的 280ms 判定）不能跨节点丢失；
-- 卡片内 `scroll-view` 横向轮播与纵向虚拟滚动的手势冲突，需要回归。
+**Step 2（已于 2026-11-08 落地：不换滚动容器的"等高占位回收"）**
 
-> 若你更看重"这周就不卡"，Step 1 + "渲染上限 80 条（超出折叠为'继续加载'占位）"能立刻把最坏情况压住；Step 2 再排期。
+原计划是 A/B 二选一（A 换 `scroll-view` 绝对定位、B 回收后 `pageScrollTo` 补偿）。**实际执行的是第三方案，它同时消掉了 B 的唯一硬伤**：
+
+| 项 | 内容 |
+|---|---|
+| 做法 | 窗口起点 `renderStart` + 顶部占位 `spacerTop`：回收掉顶部一批时，把这批卡片的**实测高度和**写成一条空盒，页面总高度与下方每张卡的 y 坐标都不变 |
+| 为什么不跳 | **不需要滚动补偿**。B 的跳动源于"删内容 → 再用异步 `pageScrollTo` 追回位置"，本方案让内容量守恒，位置天然不动 |
+| 回收三道闸 | ① 窗口 ≥ 120 张；② 顶部那批已**完全**滑出视口（按实测高度判，不凭 `scrollTop` 猜）；③ 量到的矩形条数必须等于窗口条数（量不到就放弃回收） |
+| 两个必要细节 | 实测是"全窗口矩形查询"，**500ms 节流**，否则测量自己成为卡顿源；上滑到"占位上方一屏半"就把占位还原成真实卡片，避免撞见空白 |
+| 与还位置的关系 | `applyRememberedScroll` 必须先清 `renderStart/spacerTop` 再 `pageScrollTo`，否则目标位置整体下移一段（偏差恰好等于占位高度） |
+| 样式坑 | `.v2-feed__list` 是 flex 列，占位盒必须 `flex: none`，否则高度被 shrink 压掉＝页面变短＝下方卡片上移 |
+| 首帖判定坑 | 卡片的"首帖无分隔线"必须按**全局下标**（`renderStart + index === 0`）判；只判 `index === 0` 会让回收后窗口的第一张卡误丢分隔线，列表中间突然断一条线 |
+| 仍未做 | 底部未放行条目的占位（估高一旦偏大就会把列表尾部拉到视线外，收益小于风险） |
+
+**结论**：A 不再需要拍板。原 B 的"跳动"风险已被绕开，DOM 与滚动条数解耦的收益也拿到了，只是没有做到"DOM 恒定一屏"这一档。
+
+> **真机未验**：回收依赖 `createSelectorQuery` 实测高度，单测环境量不到，代码走"量不到就不回收"的降级分支。验收步骤与判定阈值见 `MINI-ADMIN-PERF-VERIFY-CHECKLIST.md` A 组。
 
 ### 5.4 队列形态：不做"管理员入口"，做"待办"
 
@@ -326,20 +338,35 @@ export function can(key: Ability): boolean { return abilities.value.has(key) }
 
 同时**撤掉三处常驻黄色横幅**（`feed:39`、`detail:38`、`profile:10`）——它们只是在告诉旁人"这人是管理员"，没有功能价值。
 
-### 5.5 订单：把四眼闭环搬进小程序（零后端改动）
+### 5.5 订单：日常走业务审批，只有"强制动钱"才四眼
+
+**先纠正一个关键分层**（2026-11-07 复查结论）：小程序里现在的 5 个动作全是 `FORCE_*`（管理员单方面强制干预），所以全要审批单。但真实日常是两类完全不同的动作：
+
+| 场景 | 真实动作 | 现有后端路径 | 是否需要四眼 |
+|---|---|---|---|
+| 买家在小程序申请退款，管理员看详情后同意 | 卖家侧的"退款审核"由管理员代为执行 | `POST /secondhand/orders/{id}/refund/approve`；领域 `authorizePartyOrAdmin(actor, sellerId, "退款审核")`（`SecondhandOrder.java:606-610`），金额/工单号取订单聚合 | **不需要**。用户的申请本身就是第一道确认，管理员是第二道 |
+| 用户打电话要求取消订单、原路退回 | 代买家取消 → 触发退款 | `POST /secondhand/orders/{id}/cancel`；`authorizePartyOrAdmin(actor, buyerId, "取消订单")`（`SecondhandOrder.java:719-723`） | **不需要** |
+| 平台主动退款（没有用户申请） | 强制退款 | `POST /admin/orders` `FORCE_REFUND` | 需要（防单人挪钱） |
+| 平台强制放款/强制完成 | 强制结算 | `FORCE_RELEASE_ESCROW` / `FORCE_COMPLETE` | 需要 |
+
+**结论**：日常处置（同意退款、代客取消）用**现有 C 端端点 + 管理员身份**即可，一键完成、原路退回，零后端改动。原来的四眼只保护"没有用户申请、平台自己动钱"的场景，这部分留在 PC 或在小程序里标成"强制干预（需审批）"，不与日常按钮混排。
+
+**小程序要做的是**：
 
 ```
-管理员 A 发现异常订单
-   └─ 长按订单 / 详情页 → 选动作（退款/放款/完成/取消/关闭）
-        └─ 若已有 APPROVED 审批单 → 直接用
-        └─ 否则 → [发起审批]（POST /admin/approvals：action+targetType+targetId+amount+reason）
-              └─ 管理员 B 在手机"审批待办"里看到 → [批准]/[驳回]
-                    └─ A 的手机收到"已批准" → [执行]（POST /admin/orders 带 approvalId）
+订单详情（点行进入）
+   ├─ 状态区：买家/卖家/金额/当前状态/退款申请金额（来自订单聚合）
+   ├─ 证据区：聊天记录（GET /admin/orders/{id}/conversation）、时间线
+   └─ 动作区（按状态 + 权限动态出现）
+        ├─ 待退款申请 → [同意退款]（一键，可填说明）
+        ├─ 未付款 → [取消订单]
+        ├─ 已付款未发货 → [取消并退款]
+        └─ 需要强制干预 → 折叠在"更多"里，标注"需第二人审批"
 ```
 
-- 后端已保证：申请人不能自审、动作/目标/金额必须逐字一致、单次使用、并发 CAS（`ApprovalRequest.java:137-155`）。
-- 需要至少 2 名持 `trade.orders` 的管理员。若只有你一个人，四眼永远走不通——这时才需要讨论"零金额动作免审批"（见决策 D3）。
-- 建议按金额分级：`FORCE_REFUND` / `FORCE_RELEASE_ESCROW` 恒四眼；`CLOSE`（未收款）与 `FORCE_CANCEL`（未收款）可只要求理由。**这需要改 commerce 域的审批策略，属于后端改动**，不在"零改动"范围内。
+**留存与追溯**：这两个动作走的是业务路径，服务端照常落 `operation_audit` 与订单时间线；管理员代操作的身份会体现在监督者字段里，事后可查"是谁代卖的同意"。
+
+> 若你坚持"连强制退款也要一键"，那是改 commerce 域审批策略（`ADMIN_ACTION_REQUIRES_APPROVAL`），属于资金风控口径变更，需要单独确认，不在本轮默认范围内。
 
 ### 5.6 指派骑手：两案
 
@@ -370,9 +397,9 @@ export function can(key: Ability): boolean { return abilities.value.has(key) }
 | 期 | 内容 | 交付物 | 估算 |
 |---|---|---|---|
 | **P0** | §5.1 权限换轨（含撤入口/横幅、403 降级）；§5.2 管理面板独立 + 去级联 + 防连点 + 理由快选 + 撤销条；P0-2 反向动作；P0-4 匿名评论可删 | 纯前端 + 契约无改动 | 3–4 人日 |
-| **P1** | §5.3 Step 1（卡片预计算/图片/预取/乐观更新）；§5.5 审批闭环（创建+决策 UI）；订单详情/分域/筛选；用户处置卡（档案+时间线+解禁）；二手商品审核/下架 | 前端为主，复用现有端点 | 4–6 人日 |
-| **P2** | §5.3 Step 2 虚拟列表；多选批量；§5.6-A 定向邀约；§5.7-A 精选位；匿名评论 reveal | 含后端与迁移 | 8–12 人日 |
-| **P3** | 全量拖拽排序；管理员代派单；零金额动作免四眼 | 需产品与风控确认 | 另议 |
+| **P1** | §5.3 Step 1（卡片预计算/图片/预取/乐观更新）；§5.5 日常退款/取消（一键）+ 订单详情；订单分域/筛选；用户处置卡（档案+时间线+解禁）；二手商品审核/下架 | 前端为主，复用现有端点 | 5–7 人日 |
+| **P2** | §5.3 Step 2 虚拟列表；多选批量；§5.7-B **全量拖拽排序**（rank 列 + 重排端点 + sort_version）；§5.6-A 定向邀约；匿名评论 reveal | 含后端与迁移 | 14–20 人日 |
+| **P3** | 管理员代派单（B 案）；强制动作免四眼（改资金风控口径） | 需产品与风控确认 | 另议 |
 
 **回归面**（每期必跑）：
 `pnpm type-check`、`pnpm test`、`node scripts/v2/check-contract-sync.mjs`（若动契约）、i18n 四语言同步（`scripts/v2/i18n-check.cjs`）、小程序真机冒烟（长按/滚动/返回手势）。
@@ -389,14 +416,146 @@ export function can(key: Ability): boolean { return abilities.value.has(key) }
 
 ---
 
-## 8. 需要你拍板的 4 个决策
+## 8. 已拍板（2026-11-07）
 
-| # | 决策 | 选项 | 我的建议 |
+| # | 决策 | 你的选择 | 落地口径 |
 |---|---|---|---|
-| D1 | 本轮做到哪 | A. P0+P1 前端闭环（不动后端）／B. 再加 P2（含迁移）／C. 只留审查，不改代码 | **A**：先把"权限对了、可撤销、不卡"做实，P2 单独立项 |
-| D2 | 商品排序 | A. 精选位 8 槽（可拖拽）／B. 全量拖拽排序／C. 暂不做 | **A**：满足"我能挪"，且不破坏分页 |
-| D3 | 订单四眼 | A. 保留四眼 + 手机端审批闭环／B. 零金额动作免审批（改域策略）／C. 维持现状 | **A**：后端已完备，风险最低；B 等你确认只有一名管理员时再谈 |
-| D4 | 管理入口形态 | A. 通知待办（有积压才出现）／B. 我的页待办行／C. 完全无入口 | **A**：最接近"不要入口"，又不会让订单类工作变成死路 |
+| D1 | 本轮做到哪 | **P0+P1+P2** | 按 §6 分期推进，P0 先交付并回归，P2 含迁移 |
+| D2 | 商品排序 | **全量拖拽排序（B 案）** | `rank` 列 + 重排端点 + `sort_version`；拖拽只在"编辑模式"下生效，保存走批量 PUT，提交后作废旧游标 |
+| D3 | 订单四眼 | **改成你描述的业务口径** | 日常"同意退款 / 代客取消"走现有业务端点，一键、无需第二人；`FORCE_*` 强制动钱仍四眼，收进"更多 · 需审批" |
+| D4 | 管理入口形态 | **通知待办** | 通知中心"管理待办"，权限驱动、有积压才出现；撤掉我的页固定行与三处横幅 |
+
+**关于 D3 的说明**：四眼不是"多一道手续"，它只保护"没有用户申请、平台自己动钱"的场景。你描述的两种日常场景，用户的申请/来电就是第一道确认，管理员点"同意"就是第二道——这已经是四眼，只是第二眼是你本人。所以不需要额外审批单，代码里也是这么分的。
+
+---
+
+## 9. 开工顺序（本轮实际执行）
+
+1. 权限内核：`abilities` 模块 → `admin-mode` 改为能力驱动 → 三处页面 gate 换轨。
+2. 撤固定入口与横幅，加入"管理待办"入口。
+3. 管理面板：长按直出、去级联、防连点、理由快选、撤销条、反向动作。
+4. 匿名评论可删（拆开排除条件）。
+5. 回归：`pnpm type-check`、`pnpm test`、i18n 四语言、docs 索引。
+
+---
+
+## 10. 实施进展（滚动更新）
+
+### P0（已落地，工具链路全绿）
+
+| 项 | 落点 |
+|---|---|
+| 能力内核（`/auth/permissions` 为唯一事实源，60s TTL，失败即清空） | `pages/shared/abilities.ts` + `abilities.spec.ts`（10 用例） |
+| 角色白名单彻底移除 | `pages/shared/admin-mode.ts` 改写为兼容层 |
+| 三处 gate 换轨（我的页 / 订单页 / 信息流 / 详情） | `profile`、`pages-trade/admin-orders`、`feed`、`content-detail` |
+| 撤固定入口与三处横幅，改通知待办 | `NotificationsPanel.vue` `&__work*` |
+| 长按直出、零级联 | `FeigeActionSheet.vue` `stagger`（面板最坏 300ms → 0 级联） |
+| 处置理由逐次传入、绝不送空串 | `services/api/admin.ts` `normalizeReason` + `ADMIN_REASON_FALLBACK` |
+| 撤销条（折叠/置顶/加精/删除可回滚） | `feed`、`content-detail` 的 `undoState` |
+| 匿名评论可删（删评论与禁言拆开判） | `content-detail` 评论菜单两段式 |
+
+### P1（本轮已落地 3 项）
+
+| 项 | 落点 | 用例 |
+|---|---|---|
+| 订单详情抽屉 + 日常一键动作 | `pages-trade/admin-orders/index.vue`（`openDaily/loadDaily/runDailyAction`） | `index.spec.ts` 13 用例（+4） |
+| 日常动作按**详情聚合状态**决定（不按列表行猜） | 同上 `dailyActions` computed | 同上 |
+| 账号档案抽屉（解禁 / 解除禁言，补上全库缺失的反向出口） | `content-detail/index.vue` + `services/api/admin.ts`（`adminGetUserDetail/adminUnmuteUser`） | `content-detail/index.spec.ts` 127（+3）、`admin.spec.ts` 12（+3） |
+
+**P1 已随 P2-1 一并落地（不再是缺口）**：图片固定比例、卡片视图模型、列表预取三项都在 P2-1 那一轮做完，见下表。
+
+### P2 落地汇总（截至 2026-11-07 晚）
+
+| 项 | 落点 | 状态 |
+|---|---|---|
+| 批量多选处置 | `feed/index.vue`（`enterBatchMode/onBatchPick`）+ `adminBatchContentAction` | 已落地，`index-admin.spec.ts` 8 用例 |
+| 二手商品全量拖拽排序 | 迁移 `V153` + `rank` 列 + `POST /admin/secondhand/listings/order` + `pages-trade/admin-listings` | 已落地（端到端），`index.spec.ts` 5 用例 + 后端 `BUILD SUCCESS` |
+| 信息流性能 · 封面定高 `aspectFill` | `feed/index.vue` `.v2-feed__post-cover-wrap` | 已落地（消除每图落地重排） |
+| 信息流性能 · 预取水位 | `schedulePrefetch()` + `usePageScroll` | 已落地（离底一屏预取；量不到则退回触底加载） |
+| 信息流性能 · 卡片视图模型 | `cardViews` computed + `cardOf(item)` | 已落地：覆盖 `display/covers/body/badge/partyWhen/partyFull/repostLabel/liked/reposted/repostCount` 十项；原先每次渲染要调 `displayOf`×6、`coverUrlsOf`×5、`bodyOf`、`pinnedBadgeOf`、`partyWhenOf`、`repostQuoteAuthorLabel`、`likedOf`×3、`repostedOf`、`repostCountOf` |
+| 信息流性能 · 分批渲染 | `RENDER_CHUNK=60` + `renderLimit` + `maybeInflate()` | 已落地（首帧/回填不再整列表挂出） |
+| 信息流性能 · 每页 20 条 | `FEED_PAGE_SIZE = 20`（原 10） | 已落地：翻页往返次数砍半。与 `RENDER_CHUNK` 是两个独立旋钮（一个是"一次要多少条数据"，一个是"一次挂多少张上屏"），首帧并未变重 |
+| 内容详情 · 评论区分批渲染 | `COMMENT_CHUNK = 30` + `renderedComments` | 已落地：评论区可攒到几百层（每层带回复/媒体/行内动作），一次全挂就是成百上千节点。现在只挂前 30 层，触底放行一批（放完才走服务端翻页）；**楼层锚点跳转前先把窗口推到目标层**，否则 `#c-<id>` 找不到节点、定位静默失效；翻页后把新页整页放行，避免"点了加载更多没反应"。护栏 `index-perf.spec.ts` 4 用例 |
+| 信息流 · 顶部回收（等高占位，不跳位置） | `renderStart` + `spacerTop` + `pages/shared/list-window.ts` 的 `decideRecycle` | 已落地：窗口满两批后，把已完全滑出视口的那一批换成一条**实测等高**占位盒，再从 `renderStart` 往后渲染窗口。页面总高度与下方卡片 y 坐标都不变，所以**不需要滚动补偿**（补偿会跳，跳动正落在管理员找帖那一下，跳一下就可能长按错行）。判定（窗口≥两批 / 量到条数与窗口一致 / 本批高度>0 / `scrollTop` 越过"占位+本批高度"）已抽成**纯函数** `decideRecycle`，页面只做测量与记账；500ms 节流；往回滚到"占位上方一屏半"就还原成真实卡片。还位置前必须清占位（否则目标位置整体下移一段）。护栏：内核 7 条单测 + `index-perf.spec.ts` 8 用例 |
+| 顶部回收判定内核（共享） | `pages/shared/list-window.ts` + `list-window.spec.ts`（7 用例） | 已落地：把"最容易算错"的判定抽成不碰 Taro/DOM/ref 的纯函数，两个长列表共用。7 条单测钉住：不足两批不收、条数不齐不收、全 0 高度不收、差 1px 未完全滑出不收、刚好越过返回实测高度和、**连续回收门槛必须算累计占位**（`spacerTop=6000` 时 `scrollTop=6100` 不收、`12000` 才收）、高矮不一时按实测累加不用平均 |
+| 管理订单页 · 分批渲染 + 顶部回收 | `ORDER_CHUNK = 30` + `renderedOrders` + `orderStart/orderSpacerTop` | 已落地：订单列表靠"加载更多"能攒到几百条，每条还带金额/状态徽标/操作按钮。分批：只挂前 30 条，触底两段式（先放完渲染窗口再翻页），翻页后整页放行。回收：与信息流同一套（共用 `decideRecycle`），把滑出视口的一批换成等高占位盒，不做滚动补偿；首屏加载清零起点与占位；滚动钩子用运行时空值判断注册（mock 缺 `usePageScroll` 不能炸 setup）。护栏 `pages-trade/admin-orders/index-perf.spec.ts` 9 用例（分批 3 + 回收 6） |
+| 未做分批/回收的两个列表（判定：不做） | `pages-trade/admin-listings`、`pages/shared/NotificationsPanel` | 商品排序页必须**全量在手**做拖拽下标切分（分批会让落点算错），且行是 132rpx 定高、内容极薄，成本本来低；通知面板是"当前可见待办"，本就有条数收敛。两处都不加窗口，理由记在此处，避免以后被当成漏做 |
+| 信息流性能 · 防回退护栏 | `pages/feed/index-perf.spec.ts`（8 用例，读页面源码断言写法） | 已落地：钉住 aspectFill/定高框、`cardOf` 十字段取值、`renderedItems`、单一 `usePageScroll`、每页 20 条、还位置先放行、回收只靠占位不靠补偿 |
+| 评论级匿名追溯 | `adminListContentComments` + 评论菜单 `admin-reveal-comment-author` | 已落地（复用账号档案抽屉），2 用例 |
+| 跑腿定向邀约 | 迁移 `V175`（邀约表）+ `V176`（通知渠道配置）+ 4 条路由 + `errand.riderInvited` 事件触达（站内 + WS + 微信）+ 后台抽屉「邀约骑手」（小程序 + PC 双端，有效期 6 档自选）+ 骑手待办页 `pages-trade/rider-invites` | **已落地（2026-11-11，口径：邀约 ≠ 指派）**：只写"我请了他"，接单仍走原有 `POST /errand/orders/{id}/accept`（定位同意 + 资质 + 配额 + CAS 一个不少）；过期不落库、读时推导；后台每次发起写 `ERRAND_RIDER_INVITE` 审计（不动钱、不改订单，故不守四眼）。邀约落库后发 `errand.riderInvited` 事件，由 `TradeOrderNotificationHandler` 落通知事实并扇出 WS/微信（同一单同一骑手只提醒一次，失败不回滚邀约；`V176` 种好渠道配置行，模板 ID 待运维填）。设计全文见 [ERRAND-RIDER-INVITE-2026-11-11.md](./ERRAND-RIDER-INVITE-2026-11-11.md)。
+| 真正的虚拟列表（视口外回收） | `feed` 已用"等高占位"实现顶部回收（见上）；尚未做的是**底部未放行条目的占位**，仍按 `RENDER_CHUNK` 一批批放行 | 部分落地：无跳动的回收已生效，DOM 上限不再随滚动条数无限增长；差的是"底部也占位"这一步，收益小于风险（底部占位一旦估高就会把列表尾部拉到视线外） |
+
+### 验证基线（2026-11-11 复核，含订单页顶部回收 + 定向邀约 + 字号/键位修复）
+- 小程序：**2181 用例全过**（2026-11-11 复跑，并行会话新增 10 条后仍全绿）；`vue-tsc` 0 error。此前并行的 lowcode 字号红（`LowcodeSettings{Account,Appearance,Consent,Notification}.vue` 的 `34rpx / 30rpx`）已改为随 `--feige-font-scale` 缩放，a11y 用例转绿。
+- `i18n-check`：`mini` **3145 × 4 对齐**、`admin` 四语全量对齐（ja-JP 那 22 处 `payoutHold*` 键位漂移已从 `agreements` 归位到 `accessPolicy`）。
+- `check-docs-index`：139 份通过。`check-v2-migrations`：工作树 V1..V177 连续、回滚一对一（本任务用 V175/V176，V177 属并行批次）；链上 HEAD V1..V152（并行批次已推进）。`check-contract-sync`、`check-schema-catalog`：通过。
+- PC 后台：`apps/admin` 全量 **1453 条，1450 过 / 3 红**（2026-11-11 复跑）；`vue-tsc` 0 error。3 条红全在 `views/page-editor-v3`（`registry-descs.spec.ts` 2 条 + `panel.spec.ts` 1 条），失败原因是**并行会话正在给低代码注册表加 `admin.v2.propFieldDescs.*` 描述键而语言包还没补齐**（`propFieldDescs` 在 `admin.json` 里尚不存在），不在本任务范围。
+- 本任务迁移 `V153__secondhand_listing_rank.sql` 在并行批次合并后**仍在链上且无撞号**（V154 起为他人新增）；`V175__errand_rider_invite.sql` 为本轮新增，未与任何并行迁移撞号。
+
+### 2026-11-11 事实核对（避免把别人的状态算成我的）
+- 跑腿域**仍在并行作业**（`errand-order` / `errand-publish` / `rider-earnings` / `ErrandApplicationService` 等在改）。**定向邀约已开工并落地**（V175，见上表），落点刻意与并行批次的文件错开：新表 + 新控制器 + 新页面，不修改 `ErrandOrder` / `accept` 状态机；唯一碰到的共用点是 `admin-orders` 详情抽屉与 `admin.ts`，两边都是本任务的落点。
+- 全仓未提交文件 1044 个（多域 WIP），**不能**据此判断"别人做完了"；唯一判据是跑腿域相关文件是否清零。
+- 并行批次提交 `e540f75e8` 已把本任务的 `admin-listings` / `abilities` / `feed` 等落点带上链；`content-detail/index.vue` 仍是本任务未提交的在途改动。
+
+### 明确未验证（不得当作已验证）
+
+1. **性能量化目标全部未真机采样**：掉帧率 <5%、长按→面板 P95 ≤100ms、单次 setData ≤100KB、冷启动 ≤800ms。当前只有结构性证据（消除重排、降低分配次数、限制首帧节点数）。
+2. **预取水位 / 分批放行无端上实测**：两者都依赖 `createSelectorQuery` 实测高度，单测环境量不到（代码刻意降级为"不预取 / 按到底处理"），需真机验证水位是否过早或过晚。
+3. **虚拟列表只做了一半**：`feed` 与管理订单页已做**顶部回收**（滑出视口的一批换成等高占位盒，无滚动补偿），DOM 不再随滚动条数无限增长；**底部未放行条目的占位仍未做**，底部仍按批次一批批挂上屏（底部占位一旦估高就会把列表尾部拉到视线外，收益小于风险）。
+4. **订单页顶部回收同样未真机验证**：与信息流同一套实测逻辑，单测环境量不到卡片高度，代码走"量不到就不回收"的降级分支；真机要确认的首屏是否回收、连续回收是否收早。
+
+### P1 尚未落地：无（原缺口已随 P2-1 合并完成）
+
+
+### P2（本轮已落地 1 项）
+
+| 项 | 落点 | 用例 |
+|---|---|---|
+| 批量多选处置（`POST /admin/content/batch-action`，1~100 条，失败收进 `failedIds` 不回滚） | `pages/feed/index.vue`（`selectMode/selectedIds/onBatchPick`）+ `services/api/admin.ts`（`adminBatchContentAction`） | `pages/feed/index-admin.spec.ts` 8 用例（+3）、`admin.spec.ts` 12（+1） |
+
+批量入口仍在长按菜单里（「批量选择」），信息流顶部不放常驻管理按钮；多选态下点卡片=切换选中、长按=切换选中，不跳详情。
+
+**P2 未落地（均含后端/迁移，需各自一轮完整闭环）**：
+1. **虚拟列表**（与 P1 剩余三项合并）：信息流改 `scroll-view` + 测高回收，需重排页面滚动骨架与滚动位置记忆。
+2. **二手商品全量拖拽排序**（`secondhand_listing.rank` 列 + 重排端点 + `(rank,id)` 排序分支 + 契约与测试）：
+   后端与前端均已落地，见下表；尚未真机实测拖拽手感与 300 条列表性能。
+
+| 层 | 落点 |
+|---|---|
+| 迁移 | `V153__secondhand_listing_rank.sql`（`rank INT NULL` + `idx_listing_rank(tenant_id, rank)`）/ 回滚 `U153` |
+| 排序口径 | `SecondhandListingRepository.Sort` 新增 `CURATED`；`JooqSecondhandListingRepository.compositeScan` 以 `COALESCE(rank, Integer.MAX_VALUE)` 升序 + id 升序，复用既有双键游标（NULL 不排到最前） |
+| 读路径 | `GET /api/v2/secondhand/listings?sort=CURATED`（`V2ListingController.Sort` 同步扩枚举） |
+| 写路径 | `SecondhandListingReviewApplicationService.promoteOrder`（1~200 条闸）+ `SecondhandListingRepository.writeCuratedRank`（事务内按步长 10 落位，只写本租户 ON_SALE 未软删行） |
+| 端点 | `POST /api/v2/admin/secondhand/listings/order`（`adminReorderSecondhandListings`，理由 4~200 字进审计，返回 `requested/applied`） |
+| 权限 | 命中既有路径规则 `/api/v2/admin/secondhand/listings**` → `secondhand.review`，未新增权限键 |
+| 小程序 UI | `pages-trade/admin-listings`（长按进排序模式、定高行拖拽、保存整批提交）；入口在管理员订单页顶栏「商品排序」（`can('secondhand.review')` 才出现） |
+| 用例 | `admin-listings/index.spec.ts` 5 用例（进排序/换位不发请求/整批提交/部分落位/取消不丢状态） |
+
+**为什么拖拽用定高行**：拖拽位移要按行高切分下标，变高卡片每帧 measure 必然掉帧；排序模式把卡片压成"缩略图+标题+价格"的 132rpx 定高行，位移计算是纯算术（`ROW_RPX` 与样式同值，改一处必须同时改两处）。
+
+3. **信息流滚动骨架（P2-1 第一部分已落地）**：
+
+| 改动 | 落点 | 为什么 |
+|---|---|---|
+| 单图封面固定 4:3 + `aspectFill` | `pages/feed/index.vue` `.v2-feed__post-cover-wrap` | 原先 `widthFix` 要等图片解码完才知道高度，每张图落地都重排一次；定高后卡片高度渲染前确定，滚动不再为图片重排 |
+| 预取水位 | `schedulePrefetch()` + `usePageScroll` | 从"触底才拉"改成"离底一屏就拉"，把下一页请求藏进滚动里；水位按列表实测高度算，量不到就退回触底加载 |
+| 列表容器 id | `#feed-list` | 预取水位测量的锚点 |
+| 卡片视图模型 `cardOf(item)` | `cardViews` computed（按 `item.id` 缓存，10 个字段） | 模板里 `displayOf` 每卡调 6 次、`coverUrlsOf` 调 5 次（多图那支还带 `v-for`）、`bodyOf`/`pinnedBadgeOf`/`partyWhenOf`/`repostQuoteAuthorLabel`/`likedOf`×3/`repostedOf`/`repostCountOf` 各若干次，每次调用都要新建对象/数组或做字符串处理；落成每卡算一次后，点赞/面板开合/多选勾选这类渲染直接命中缓存 |
+| 分批渲染 `RENDER_CHUNK=60` | `renderLimit` + `renderedItems` + `maybeInflate()` | items 可攒到几百条（翻十几页 + 切 Tab 回填），一次全挂就是上千节点 + 一次上千节点 diff；首帧只挂 60，滚到渲染区尾部再放行下一批，未渲染条目仍在 `items` 里（翻页/去重/撤销口径不变） |
+
+**分批渲染的已知代价（诚实记账）**：
+1. **顶部已回收，但底部不占位**：滚过去的卡片换成等高空白（见 §5.3 Step 2），所以 DOM 不再随条数无限增长；但"还没放行"的尾部条目不做占位，靠一批批放行（每批 60）。也就是说它**不是**"DOM 恒定一屏"的完整虚拟列表。
+2. **与"返回原位置"冲突时以正确性优先**：`applyRememberedScroll` 要还到深处时先把 `renderLimit` 放到 `items.length` 并清掉占位（否则页高不够或坐标整体下移，`pageScrollTo` 会还错位置）。这一次渲染的代价与改动前相同（改动前本来就全渲染），属"没有新增开销"，但也意味着**返回旧位置的那一屏不享受分批收益**。
+3. **占位依赖实测**：量不到卡片高度（H5 骨架期、部分基础库）时回收自动停用，退回"只分批不回收"，属预期降级。
+
+**仍未做的最后一档**：底部占位（要求能估准入屏高度）。估高偏小会露出空白、偏大会把列表尾部拉出视线，收益小于风险，故不做；需要时再单独立项。
+**预取水位未单测**：它依赖端上 `createSelectorQuery` 实测高度，单测环境量不到（代码里刻意降级为"不预取"），需真机验证。
+**性能量化目标仍未实测**：掉帧率、面板 P95、单次 setData 体积都要真机/开发者工具采样，当前只有"结构性优化已落地"这一层证据。
+
+4. **跑腿定向邀约（2026-11-11 已落地，V175）**：新表 `errand_rider_invite`，状态只有 `PENDING/DECLINED` 两个落库值——`EXPIRED` 不落库、由读时的 `expires_at` 比较推导（避免定时任务漏跑出现"过期了还显示待处理"）。**口径定为"邀约 ≠ 指派"**：后台只写"我请了他"，`riderId/ACCEPTED` 仍只能由骑手本人的 `accept` 动作写入（定位同意/资质/配额/CAS 一个不少）。端点 4 条（后台邀约/查询、骑手收件箱/拒绝），小程序后台抽屉 + 骑手待办页 + "我的"页入口。未做：邀约推送（拉取式待办）、管理后台 PC 端入口、真机全链路实测。设计全文 [ERRAND-RIDER-INVITE-2026-11-11.md](./ERRAND-RIDER-INVITE-2026-11-11.md)。
+5. **评论级匿名追溯（P2-5 已落地）**：核实结论与审查时的假设不同——**服务端早就有了**：治理视角评论列表 `GET /api/v2/admin/content/{contentId}/comments`（`adminListContentComments`）本就"不过滤状态、作者给真实账号 ID + 匿名标志"。所以不需要新增端点，缺的只是小程序里的入口。本轮做的是**入口**：`adminListContentComments(contentId, {limit})` + 评论长按菜单 `admin-reveal-comment-author`（仅 `users.read` + 匿名 + 非本人）→ 命中后复用已有的账号档案抽屉。口径是"先看是谁，再决定处置"，**不拿别名去猜账号**；治理列表按内容分页、没有"按评论 ID 取单条"，故只扫第一页（50 条），翻不到的深楼层如实提示"这一页里没有该评论"。用例 2 条（命中打开档案 / 未命中只提示不猜）。
+
+**跑腿管理员一键取消/完成的最终裁定（本轮已核到源码，不再是"未证实"）**：`ErrandSettlementService.cancelInTx` → `supervisionFor(actor, reason, approvalRef)`；`ErrandServiceSupport.supervisionFor` 对 `actor.role().administrative()` 一律走 `requireApproval(approvalRef)`，且跑腿取消在 `abortsIntoRefund()` 时投递退款命令。结论：**管理员侧代取消/代完成必须携带审批单（四眼），不能做成一键**。小程序订单抽屉对跑腿保持只读是正确口径，不是缺陷。
 
 ---
 

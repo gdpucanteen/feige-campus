@@ -1,0 +1,15 @@
+{
+  "master_rows": 3106,
+  "resolved_to_disk": 3106,
+  "unresolved_rows": 0,
+  "unresolved_list": [],
+  "denom_files": 3050,
+  "denom_lines": 665734,
+  "read_files": 3045,
+  "read_lines": 662264,
+  "exempt_files": 56,
+  "exempt_lines": 41808,
+  "core_pct": 99.48,
+  "gap_count": 109,
+  "gap_lines": 3470
+}

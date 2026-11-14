@@ -2,9 +2,11 @@
   <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <!-- ══════ 顶部壳 end ══════ -->
+  <!-- 整页低代码宿主：settings-lowcode 已发布 → 渲染低代码整页；未发布/失败 → 原生兜底 -->
+  <LowcodeShell page-key="settings-lowcode">
   <view class="v2-settings">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
+    <feige-loading v-if="state === 'loading'" :text="t('mini.tpl.loading-2')" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -183,7 +185,7 @@
         </view>
         <view class="v2-settings__option feige-press" @tap="handleDeleteAccount">
           <view class="v2-settings__option-main">
-            <text class="v2-settings__option-label" style="color: var(--feige-danger)">{{ t('mini.settings.deleteAccount') }}</text>
+            <text class="v2-settings__option-label" style="color: var(--feige-danger-text)">{{ t('mini.settings.deleteAccount') }}</text>
             <text class="v2-settings__option-hint">{{ t('mini.settings.deleteAccountHint') }}</text>
           </view>
           <view class="feige-i feige-i-chevron-grayLight" />
@@ -252,6 +254,7 @@
       <!-- ══════ 底部壳 end ══════ -->
     </view>
   </view>
+  </LowcodeShell>
 </template>
 
 <script setup lang="ts">
@@ -264,6 +267,7 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import {
   getProfilePrivacy,
   logout,
@@ -277,12 +281,19 @@ import {
 } from '../../services/api/identity'
 import { getNotificationPreferences, updateNotificationPreferences, type NotificationPreferenceKind } from '../../services/api/content'
 import { apiClient, createTaroTokenStore } from '../../services/api/client'
+// 登录优化批次：登出抑制唯一出口——settings 登出/注销后不得被无感自动签回。
+import { markLoggedOut } from '../../services/auth/silent-login'
 // R-15 第三刀：登出后 reset session（与 auth 页同口径；token 清理由既有 token store 封装负责）。
 import { useSessionStore } from '../../stores/session'
 import { useFontScale, useTheme, type FontScale, type ThemeMode } from '../../shared/theme'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+// 提交反馈统一通道（B 包收尾）：showLoading(mask) → fn → finally hideLoading 兜底。
+import { withSubmitFeedback } from '../../shared/toast'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeLoading from '../shared/FeigeLoading.vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import type { MiniLocale } from '../../i18n'
 // R-15 第一刀：语言切换经 Pinia locale store（与 i18n 同源、无第二份 locale/storage）。
 import { useLocaleStore } from '../../stores/locale'
@@ -290,6 +301,7 @@ import { useLocaleStore } from '../../stores/locale'
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.page.settings')
 
 /**
  * 语言切换（R-12）：四语言即时生效并持久化。
@@ -434,7 +446,7 @@ async function toggleNotificationKind(kind: NotificationPreferenceKind): Promise
     }
   } catch (cause) {
     // 失败不回滚乐观态（它可能含在途期间的新切换）：toast 后拉服务端事实重同步 UI。
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.save-failed-settings-did-not-apply')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tpl.save-failed-settings-did-not-apply')))
     try {
       const preference = await getNotificationPreferences()
       mutedKinds.clear()
@@ -494,10 +506,10 @@ async function agreeConsent(doc: ConsentRequiredDocument): Promise<void> {
   consentBusyDoc.value = doc.docKey
   try {
     await recordConsent({ docKey: doc.docKey, version: doc.version })
-    void Taro.showToast({ title: t('mini.settings.consentSaved'), icon: 'success' })
+    feigeToast(t('mini.settings.consentSaved'), { icon: 'success' })
     await loadConsents()
   } catch (cause) {
-    void Taro.showToast({ title: errorTextOf(cause, t('mini.settings.consentError')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.settings.consentError')))
   } finally {
     consentBusyDoc.value = ''
   }
@@ -542,7 +554,7 @@ async function handleDeleteAccount(): Promise<void> {
   deletingAccount.value = true
   try {
     await deleteAccount('用户主动在设置页申请注销')
-    await Taro.showToast({ title: t('mini.settings.deleteAccountSuccess'), icon: 'success' }).catch(() => undefined)
+    feigeToast(t('mini.settings.deleteAccountSuccess'), { icon: 'success' })
   } catch (cause) {
     deletingAccount.value = false
     await Taro.showModal({
@@ -555,6 +567,8 @@ async function handleDeleteAccount(): Promise<void> {
   } finally {
     // 即使 API 失败也清登录态——服务端注销成功后 token 已失效；失败时清掉让用户重新登录是安全侧的选择
   }
+  // 注销即抑制无感重登：否则 auth 页 onMounted 的静默尝试会立刻给用户签回一个新账号
+  markLoggedOut()
   tokenStore.clear()
   sessionStore.reset()
   apiClient.clearCache()
@@ -581,7 +595,8 @@ async function save(): Promise<void> {
   state.value = 'submitting'
   saveError.value = ''
   try {
-    const saved = await updateProfilePrivacy({ ...form })
+    // 提交反馈统一通道：showLoading(mask) 防双击，finally hideLoading 兜底（toast 在 await 后弹）
+    const saved = await withSubmitFeedback(() => updateProfilePrivacy({ ...form }))
     savedAt.value = saved.updatedAt ?? new Date().toISOString()
     state.value = 'success'
   } catch (cause) {
@@ -610,6 +625,9 @@ async function handleLogout(): Promise<void> {
   try {
     await logout({ scope: 'CURRENT_SESSION' }, { skipRetry: true }).catch(() => undefined)
   } finally {
+    // 登出即抑制无感重登：reLaunch 到 auth 页后 onMounted 的静默尝试必须被拦下，
+    // 否则用户点"退出登录"会被服务端直接签回（S1 语义延伸到 settings 路径）。
+    markLoggedOut()
     tokenStore.clear()
     sessionStore.reset()
     apiClient.clearCache()
@@ -660,7 +678,7 @@ onMounted(() => {
   color: var(--feige-text);
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
 
-  &__phase { padding: 160rpx 0; text-align: center; color: var(--feige-text-secondary); &--error { color: var(--feige-danger); } }
+  &__phase { padding: 160rpx 0; text-align: center; color: var(--feige-text-secondary); &--error { color: var(--feige-danger-text); } }
   &__body { padding: 24rpx 28rpx 0; display: flex; flex-direction: column; gap: 32rpx; }
   &__card {
     background: transparent;
@@ -674,7 +692,7 @@ onMounted(() => {
   }
   &__card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16rpx; }
   &__card-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); margin-bottom: 8rpx; }
-  &__theme-state { flex-shrink: 0; color: var(--feige-text-secondary); font-size: calc(22rpx * var(--feige-font-scale, 1)); padding-top: 6rpx; }
+  &__theme-state { flex-shrink: 0; color: var(--feige-text-secondary); font-size: calc(24rpx * var(--feige-font-scale, 1)); padding-top: 6rpx; }
   &__option {
     display: flex;
     align-items: center;
@@ -688,7 +706,7 @@ onMounted(() => {
   }
   &__option-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
   &__option-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-  &__option-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__option-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__check { width: 32rpx; height: 32rpx; flex-shrink: 0; }
   /* V-20 再同意按钮：小胶囊；提交中降透明度并挡住连点（逻辑侧另有 consentBusyDoc 闸） */
   &__consent-action {
@@ -699,7 +717,7 @@ onMounted(() => {
     text { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-primary); }
     &--busy { opacity: 0.6; }
   }
-  &__consent-error { display: block; padding: 8rpx 0; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__consent-error { display: block; padding: 8rpx 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
   &__chevron { width: 32rpx; height: 32rpx; flex-shrink: 0; color: var(--feige-text-secondary); }
   &__theme-options { display: flex; gap: 16rpx; margin-top: 8rpx; }
   &__theme-option {
@@ -713,7 +731,7 @@ onMounted(() => {
   }
   &__theme-preview {
     height: 96rpx;
-    border-radius: 10rpx;
+    border-radius: var(--feige-radius-sm);
     padding: 14rpx;
     display: flex;
     flex-direction: column;
@@ -722,8 +740,8 @@ onMounted(() => {
     &--dark { background: rgba(0, 0, 0, 0.85); }
     &--system { background: linear-gradient(135deg, rgba(0, 0, 0, 0.05) 0 50%, rgba(0, 0, 0, 0.85) 50% 100%); }
   }
-  &__preview-bar { width: 42rpx; height: 10rpx; border-radius: 999rpx; background: rgba(128, 128, 128, 0.6); }
-  &__preview-line { width: 58%; height: 8rpx; border-radius: 999rpx; background: rgba(128, 128, 128, 0.5); opacity: .65; &--long { width: 82%; opacity: .9; } }
+  &__preview-bar { width: 42rpx; height: 10rpx; border-radius: var(--feige-radius-full); background: rgba(128, 128, 128, 0.6); }
+  &__preview-line { width: 58%; height: 8rpx; border-radius: var(--feige-radius-full); background: rgba(128, 128, 128, 0.5); opacity: .65; &--long { width: 82%; opacity: .9; } }
   &__theme-label-row { display: flex; align-items: flex-start; gap: 6rpx; margin-top: 10rpx; }
   &__theme-label { flex: 1; min-width: 0; color: var(--feige-text); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
   &__font-options { display: flex; gap: 12rpx; margin-top: 8rpx; }
@@ -742,14 +760,14 @@ onMounted(() => {
   }
   &__font-sample { color: var(--feige-text); font-weight: 600; line-height: 1.2; }
   &__pref-state { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); padding: 8rpx 0;
-    &--error { color: var(--feige-danger); }
+    &--error { color: var(--feige-danger-text); }
   }
   &__switch-row {
     display: flex;
     align-items: center;
     gap: 16rpx;
     padding: 18rpx 0;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: none; }
   }
   &__switch {
@@ -767,7 +785,7 @@ onMounted(() => {
     width: 42rpx;
     height: 42rpx;
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--feige-switch-knob);
     box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, 0.2);
     transition: transform 180ms var(--feige-ease, ease);
   }
@@ -776,7 +794,7 @@ onMounted(() => {
     height: 84rpx;
     line-height: 84rpx;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-on-cta);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
@@ -784,23 +802,23 @@ onMounted(() => {
     margin-top: 8rpx;
     &::after { border: 0; }
     &:active { transform: scale(0.98); background: var(--feige-cta-press); }
-    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   }
-  &__save-error { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__save-error { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
   &__saved { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-  &__logout-zone { margin-top: 24rpx; padding-top: 32rpx; border-top: 1rpx solid var(--feige-hairline); }
+  &__logout-zone { margin-top: 24rpx; padding-top: 32rpx; border-top: var(--feige-divider-width) solid var(--feige-divider-color); }
   &__logout {
     height: 84rpx;
     line-height: 84rpx;
     background: transparent;
-    color: var(--feige-danger);
+    color: var(--feige-danger-text);
     border: 2rpx solid var(--feige-danger);
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); background: rgba(239, 68, 68, 0.06); }
-    &[disabled] { opacity: 0.5; color: var(--feige-danger); border-color: var(--feige-danger); }
+    &:active { transform: scale(0.98); background: var(--feige-danger-bg); }
+    &[disabled] { opacity: 0.5; color: var(--feige-danger-text); border-color: var(--feige-danger-text); }
   }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
 }

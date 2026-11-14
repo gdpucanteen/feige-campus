@@ -67,6 +67,25 @@ class MicrometerV2MetricsExpositionTest {
     }
 
     @Test
+    @DisplayName("来源三指标按契约名暴露：渗透率的分子分母都在（NONE 与 SECONDHAND_ORDER）")
+    void exposesErrandSourceCounters() {
+        // 分母与分子：直发记 NONE、二手来源记来源类型本身。缺了 NONE，渗透率在真 Prometheus 上
+        // 永远只有分子——分子除以自己等于 1，看板会长期显示"100% 渗透"，这是最坏的读法。
+        metrics.errandSourceOrder("NONE");
+        metrics.errandSourceOrder("SECONDHAND_ORDER");
+        metrics.errandSourceDuplicateBlocked();
+        metrics.errandSourceCounterpartyRejected();
+
+        String scraped = registry.scrape();
+        assertThat(scraped)
+                .contains("feige_v2_errand_source_order_total{")
+                .contains("source_kind=\"NONE\"")
+                .contains("source_kind=\"SECONDHAND_ORDER\"")
+                .contains("feige_v2_errand_source_duplicate_blocked_total")
+                .contains("feige_v2_errand_source_counterparty_rejected_total");
+    }
+
+    @Test
     @DisplayName("熔断 Gauge 是 0/1 状态而非累加计数")
     void circuitGaugeReflectsOpenAndClosed() {
         metrics.externalCallCircuitOpen("wechat", true);

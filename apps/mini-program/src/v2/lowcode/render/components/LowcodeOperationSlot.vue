@@ -57,7 +57,7 @@ function onTap(): void { emit('tap') }
   color: var(--feige-text);
 }
 .lowcode-operation-slot__subtitle {
-  font-size: calc(23rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-secondary);
 }
 .lowcode-operation-slot__arrow {

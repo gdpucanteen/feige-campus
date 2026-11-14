@@ -54,7 +54,7 @@ public class V2AdminNavConfigController {
                                 item.path(), Boolean.TRUE.equals(item.raised()), item.badge()))
                         .toList(),
                 body.backgroundColor(), body.color(), body.selectedColor(), body.height(),
-                body.borderStyle());
+                body.borderStyle(), body.borderWidth(), body.borderColor(), body.borderLineStyle());
         // 更新返回的新版本号已含在 current() 的响应里，这里不需要单独持有。
         navConfig.update(config, body.expectedVersion(), body.reason(),
                 admin.actorId().value());
@@ -65,7 +65,8 @@ public class V2AdminNavConfigController {
     /** 契约 {@code AdminNavConfig}（GET/PUT 返回值；version 乐观锁依据）。 */
     public record AdminNavConfigView(List<NavItemView> items, String backgroundColor,
                                      String color, String selectedColor, int height,
-                                     String borderStyle,
+                                     String borderStyle, int borderWidth, String borderColor,
+                                     String borderLineStyle,
                                      long version, String reason, String updatedBy, Instant updatedAt) {
 
         static AdminNavConfigView from(NavConfigService.Resolved resolved, String reason, String updatedBy) {
@@ -76,6 +77,9 @@ public class V2AdminNavConfigController {
                     resolved.config().selectedColor(),
                     resolved.config().height(),
                     resolved.config().borderStyle(),
+                    resolved.config().borderWidth(),
+                    resolved.config().borderColor(),
+                    resolved.config().borderLineStyle(),
                     resolved.version(),
                     reason,
                     updatedBy,
@@ -102,7 +106,8 @@ public class V2AdminNavConfigController {
             @NotBlank @Size(min = 2, max = 200) String reason,
             @NotNull @Size(min = 1, max = NavConfigService.MAX_ITEMS) List<ItemUpdate> items,
             @NotNull String backgroundColor, @NotNull String color, @NotNull String selectedColor,
-            @NotNull Integer height, @NotNull String borderStyle) {
+            @NotNull Integer height, @NotNull String borderStyle,
+            Integer borderWidth, String borderColor, String borderLineStyle) {
 
         /** 契约 {@code NavItemConfig} 的写入形态。 */
         public record ItemUpdate(@NotNull String key, String label, @NotNull String icon,

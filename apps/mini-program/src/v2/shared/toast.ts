@@ -22,19 +22,51 @@ const MAX_TRACKED = 64
  * @param duration 展示时长，默认 2000ms
  */
 export function dedupeToast(message: string, duration = 2000): void {
-  const now = Date.now()
-  const last = RECENT.get(message)
-  if (last !== undefined && now - last < DEDUPE_WINDOW_MS) return
-  RECENT.set(message, now)
-  if (RECENT.size > MAX_TRACKED) {
-    for (const [key, at] of RECENT) {
-      if (now - at >= DEDUPE_WINDOW_MS) RECENT.delete(key)
-    }
-  }
-  void Taro.showToast({ title: message, icon: 'none', duration })
+  feigeToast(message, { duration })
 }
 
 /** 测试用：清空去重时间窗，避免跨用例泄漏。生产代码不要调用。 */
 export function resetToastDedupeForTest(): void {
   RECENT.clear()
+}
+
+export type FeigeToastOptions = {
+  /** weapp toast 图标口径；缺省 none（错误/业务提示） */
+  icon?: 'none' | 'success' | 'error' | 'loading'
+  duration?: number
+}
+
+/** 全站 toast 统一出口：3s 同文案去重（键含 icon 口径），其余参数透传 Taro.showToast。
+ *  成功类提示请紧跟动作完成后调用（勿在 showLoading 可见期间调用，weapp 单例视图会被 hideLoading 误伤）。 */
+export function feigeToast(message: string, options?: FeigeToastOptions): void {
+  const icon = options?.icon ?? 'none'
+  const now = Date.now()
+  const key = `${icon}|${message}`
+  const last = RECENT.get(key)
+  if (last !== undefined && now - last < DEDUPE_WINDOW_MS) return
+  RECENT.set(key, now)
+  if (RECENT.size > MAX_TRACKED) {
+    for (const [k, at] of RECENT) {
+      if (now - at >= DEDUPE_WINDOW_MS) RECENT.delete(k)
+    }
+  }
+  void Taro.showToast({
+    title: message,
+    icon,
+    ...(options?.duration !== undefined ? { duration: options.duration } : {}),
+  })
+}
+
+/**
+ * 提交中反馈统一通道（此前全站 0 处 showLoading，提交反馈各页自绘按钮态）：
+ * showLoading(mask) → fn → finally hideLoading 兜底；结果/异常原样传播。
+ * 成功/失败 toast 必须在 await 之后由调用方再弹（weapp showLoading/showToast 同一单例视图）。
+ */
+export async function withSubmitFeedback<T>(fn: () => Promise<T> | T, options?: { title?: string; mask?: boolean }): Promise<T> {
+  void Taro.showLoading?.({ title: options?.title ?? '', mask: options?.mask ?? true })
+  try {
+    return await fn()
+  } finally {
+    void Taro.hideLoading?.()
+  }
 }

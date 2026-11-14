@@ -25,6 +25,23 @@ public interface PageTemplateRepository {
 
     Optional<PageModel.Template> findBySlug(long tenantId, String slug);
 
+    /**
+     * 同一逻辑页当前应用的方案：{@code page_key} 相同、{@code state=PUBLISHED} 且已有线上修订。
+     *
+     * <p>一份方案发布成功时会把同 page_key 的其它方案归档，因此正常情况下最多命中一行；
+     * 查询按 {@code updated_at} 倒序取第一行，用"最近应用"兜住历史数据里可能残留的多行。
+     */
+    Optional<PageModel.Template> findAppliedByPageKey(long tenantId, String pageKey);
+
+    /**
+     * 把同逻辑页的其它已发布方案置为未应用：它们的 PUBLISHED release 标 ROLLED_BACK，
+     * 模板 state 转 ARCHIVED（published_revision 保留为历史事实，重新发布仍可回到 PUBLISHED）。
+     *
+     * @return 被归档的兄弟方案（含其线上 release），调用方据此投递回收事件
+     */
+    List<PageModel.ArchivedSibling> archivePublishedSiblings(long tenantId, String pageKey, PublicId exceptTemplateId,
+                                                             java.time.Instant at);
+
     boolean insertTemplate(PageModel.Template template);
 
     /** CAS 更新模板头（head_revision / published_revision / state）。 */

@@ -7,7 +7,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 // PM-UX: 全局 ErrorBoundary 组件
 import { ErrorBoundary } from '@feige/ui'
@@ -15,25 +15,47 @@ import { ErrorBoundary } from '@feige/ui'
 import { useAppStore } from '@/stores'
 // M6: 全局网络断连提示（原 setupNetworkMonitor 为零调用死代码，现接线到根组件）
 import { setupNetworkMonitor } from '@/utils/frontend-helpers'
-// Element Plus 各语言包
+// Element Plus 语言包：只静态引入默认 zh-CN，其余三份改为按需动态加载。
+// 此前四份语言包全部静态 import，构建链把 dayjs 的 es / 各语言 locale 一并拉进首屏
+// （dist 里 es-*.js 131.5KB 且被 index.html modulepreload）。用户基本只用一种语言，
+// 另三种只在切换时才需要——改成动态 import 后首屏少拉这一整块。
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import zhTw from 'element-plus/es/locale/lang/zh-tw'
-import enUs from 'element-plus/es/locale/lang/en'
-import jaJp from 'element-plus/es/locale/lang/ja'
+
+type ElementLocalePack = typeof zhCn
+
+const ELEMENT_LOCALE_LOADERS: Record<string, () => Promise<{ default: ElementLocalePack }>> = {
+  'zh-TW': () => import('element-plus/es/locale/lang/zh-tw'),
+  'en-US': () => import('element-plus/es/locale/lang/en'),
+  'ja-JP': () => import('element-plus/es/locale/lang/ja'),
+}
 
 const { locale } = useI18n()
 const appStore = useAppStore()
 
 // PM-UX: 根据当前语言切换 Element Plus 语言包
-const elementLocale = computed(() => {
-  const map: Record<string, typeof zhCn> = {
-    'zh-CN': zhCn,
-    'zh-TW': zhTw,
-    'en-US': enUs,
-    'ja-JP': jaJp,
-  }
-  return map[locale.value] || zhCn
-})
+const elementLocale = ref<ElementLocalePack>(zhCn)
+/** 代次守卫：连续切换语言时，只有最后一次的加载结果能落地（避免慢请求回写旧语言）。 */
+let localeLoadSeq = 0
+
+watch(
+  locale,
+  async (next) => {
+    const seq = ++localeLoadSeq
+    const loader = ELEMENT_LOCALE_LOADERS[next]
+    if (!loader) {
+      elementLocale.value = zhCn
+      return
+    }
+    try {
+      const pack = await loader()
+      if (seq === localeLoadSeq) elementLocale.value = pack.default
+    } catch {
+      // 语言包拉取失败不阻断界面：退回默认语言，EP 内部文案仍是可读的中文而非空白。
+      if (seq === localeLoadSeq) elementLocale.value = zhCn
+    }
+  },
+  { immediate: true },
+)
 
 // PM-UX: 暗色模式支持
 const namespace = ref('el')

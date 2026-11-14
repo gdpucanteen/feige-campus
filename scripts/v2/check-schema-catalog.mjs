@@ -442,6 +442,31 @@ function checkRollback(files, tables) {
 
 const files = migrationFiles(MIGRATION_DIR);
 const versions = checkVersionContinuity(files);
+/**
+ * 拆除表（2026-11-12）：V181 明确拆掉 V177 建的风险准备金设置表，head 上这张表不存在，
+ * 按"孤儿表"判红是假红；但也不能一律放行——只有"后一个 V 迁移里 DROP TABLE"才算拆除，
+ * 回滚脚本 U* 不算（那是回退路径，不代表 head 没有这张表）。
+ *
+ * <p>本判据只影响孤儿表分母，不放宽分类/回滚判据：被拆的表仍然要能对上它自己的 U* 回滚，
+ * 且拆除迁移必须同步 DELETE 掉 schema_catalog 的登记行（见下方 RETIRED_CATALOG_STALE）。
+ */
+function findRetiredTables(files, tables) {
+    const versionOf = (name) => Number((/^V(\d+)/.exec(name) ?? [])[1] ?? -1);
+    const retired = new Map();
+    for (const name of files) {
+        const sql = readFileSync(join(MIGRATION_DIR, name), 'utf8');
+        for (const match of sql.matchAll(/DROP TABLE(?: IF EXISTS)?\s+`?([a-z0-9_]+)`?/gi)) {
+            const table = match[1].toLowerCase();
+            const created = tables.get(table);
+            if (!created) continue;
+            if (versionOf(name) > versionOf(created.file)) {
+                retired.set(table, { createdBy: created.file, droppedBy: name });
+            }
+        }
+    }
+    return retired;
+}
+
 const tables = new Map();
 const catalog = [];
 for (const name of files) {
@@ -459,6 +484,7 @@ if (!tables.has(CATALOG_TABLE)) {
     fail('PARSE', CATALOG_TABLE, 'schema_catalog 自身未建立');
 }
 
+const retired = findRetiredTables(files, tables);
 const byTable = new Map();
 for (const entry of catalog) {
     if (!entry.table_name) {
@@ -483,7 +509,7 @@ for (const entry of catalog) {
 }
 
 for (const table of tables.keys()) {
-    if (table === CATALOG_TABLE) {
+    if (table === CATALOG_TABLE || retired.has(table)) {
         continue;
     }
     if (!byTable.has(table)) {
@@ -493,6 +519,14 @@ for (const table of tables.keys()) {
 for (const [table, entry] of byTable) {
     if (!tables.has(table)) {
         fail('CATALOG_ORPHAN', table, '登记了不存在的表');
+        continue;
+    }
+    if (retired.has(table)) {
+        const dropSql = readFileSync(join(MIGRATION_DIR, retired.get(table).droppedBy), 'utf8');
+        if (!dropSql.includes(`table_name = '${table}'`)) {
+            fail('RETIRED_CATALOG_STALE', table,
+                `${retired.get(table).droppedBy} 拆了这张表却没 DELETE schema_catalog 的登记行，head 会留一条指向不存在的表`);
+        }
         continue;
     }
     if (!CLASSIFICATIONS.has(entry.classification)) {
@@ -605,7 +639,8 @@ function findOrphanTables(tableNames, source) {
 
 const mainJavaChunks = collectMainJavaSource(MAIN_CODE_ROOT);
 const mainJavaSource = mainJavaChunks.join('\n');
-const orphanTables = findOrphanTables([...tables.keys()], mainJavaSource);
+const liveTables = [...tables.keys()].filter((name) => !retired.has(name));
+const orphanTables = findOrphanTables(liveTables, mainJavaSource);
 for (const name of orphanTables) {
     fail('ORPHAN_TABLE', name, '迁移建了表但主代码零引用：补实现（迁移+读写路径一起交付），或从迁移中删除该表——不存在登记豁免（上限已钉死为 0）');
 }
@@ -616,6 +651,8 @@ if (orphanTables.length > ORPHAN_MAXIMUM) {
 const summary = {
     migrations: versions.length,
     tables: tables.size,
+    liveTables: liveTables.length,
+    retiredTables: [...retired.keys()],
     catalogRows: byTable.size,
     orphanTables: orphanTables.length,
     orphanCeiling: ORPHAN_MAXIMUM,
@@ -632,7 +669,9 @@ const summary = {
 
 console.log('[check-schema-catalog] ' + JSON.stringify(summary));
 console.log(`[check-schema-catalog] 孤儿表 ${summary.orphanTables}/${summary.orphanCeiling}`
-    + `（分母：迁移建表 ${summary.tables} 张 × 主代码 ${summary.mainJavaFiles} 个 .java，扫描根 ${summary.scanRoot}，已排除 target 与 src/test）`
+    + `（分母：head 存活表 ${summary.liveTables} 张〔迁移建表 ${summary.tables} 张，已拆除 ${retired.size} 张`
+    + `${retired.size ? '：' + [...retired.entries()].map(([t, m]) => `${t}（${m.createdBy}→${m.droppedBy}）`).join('、') : ''}〕`
+    + ` × 主代码 ${summary.mainJavaFiles} 个 .java，扫描根 ${summary.scanRoot}，已排除 target 与 src/test）`
     + (summary.orphanTables ? `：${orphanTables.join(', ')}` : ''));
 if (process.argv.includes('--list-orphans')) {
     for (const name of orphanTables) {

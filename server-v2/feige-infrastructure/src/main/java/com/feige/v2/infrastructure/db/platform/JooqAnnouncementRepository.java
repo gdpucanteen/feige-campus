@@ -54,6 +54,7 @@ public final class JooqAnnouncementRepository implements AnnouncementRepository 
     private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<String> TITLE = field(name("title"), String.class);
     private static final Field<byte[]> BODY = field(name("body_ciphertext"), byte[].class);
+    private static final Field<String> AUDIENCE = field(name("audience"), String.class);
     private static final Field<String> STATE = field(name("state"), String.class);
     private static final Field<LocalDateTime> PUBLISH_AT = field(name("publish_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> EXPIRE_AT = field(name("expire_at"), LocalDateTime.class);
@@ -62,7 +63,7 @@ public final class JooqAnnouncementRepository implements AnnouncementRepository 
     private static final Field<Long> VERSION = field(name("version"), Long.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
 
-    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, TITLE, BODY, STATE, PUBLISH_AT, EXPIRE_AT,
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, TITLE, BODY, AUDIENCE, STATE, PUBLISH_AT, EXPIRE_AT,
             POLICY_VERSION, CREATED_BY, VERSION, CREATED_AT};
 
     private final DSLContext dsl;
@@ -131,11 +132,15 @@ public final class JooqAnnouncementRepository implements AnnouncementRepository 
     }
 
     @Override
-    public CursorPage<Announcement> listLive(long tenantId, Instant now, PublicId cursor, int limit) {
+    public CursorPage<Announcement> listLive(long tenantId, Instant now, boolean verifiedViewer, PublicId cursor,
+                                            int limit) {
         Objects.requireNonNull(now, "now");
         Condition condition = keyset(cursor)
                 .and(TENANT_ID.eq(tenantId))
                 .and(STATE.eq(Announcement.PUBLISHED))
+                .and(verifiedViewer
+                        ? AUDIENCE.in(Announcement.AUDIENCE_ALL, Announcement.AUDIENCE_VERIFIED_ONLY)
+                        : AUDIENCE.eq(Announcement.AUDIENCE_ALL))
                 .and(PUBLISH_AT.isNull().or(PUBLISH_AT.le(utc(now))))
                 .and(EXPIRE_AT.isNull().or(EXPIRE_AT.gt(utc(now))));
         return page(condition, limit);
@@ -181,6 +186,7 @@ public final class JooqAnnouncementRepository implements AnnouncementRepository 
                 requireColumn(row.get(TENANT_ID), "tenant_id", "Announcement", announcementId),
                 requireColumn(row.get(TITLE), "title", "Announcement", announcementId),
                 new String(cipher.decrypt(body, aad(announcementId)), StandardCharsets.UTF_8),
+                requireColumn(row.get(AUDIENCE), "audience", "Announcement", announcementId),
                 requireColumn(row.get(STATE), "state", "Announcement", announcementId),
                 instant(row.get(PUBLISH_AT)),
                 instant(row.get(EXPIRE_AT)),

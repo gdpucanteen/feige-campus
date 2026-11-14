@@ -231,19 +231,19 @@ afterEach(() => {
 })
 
 describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', () => {
-  it('goBack：navigateBack 成功直接返回，不回落 switchTab', async () => {
+  it('页头返回键：navigateBack 成功直接返回，不回落 switchTab', async () => {
     const wrapper = await mountPage()
-    ;(wrapper.vm as unknown as WalletVm).goBack()
+    await wrapper.find('.feige-topbar__back').trigger('tap')
     await flushPromises()
     expect(taro.navigateBack).toHaveBeenCalledTimes(1)
     expect(taro.switchTab).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('goBack：navigateBack 失败（无历史栈）回落到 profile tab', async () => {
+  it('页头返回键：navigateBack 失败（无历史栈）回落到 profile tab', async () => {
     vi.mocked(taro.navigateBack).mockRejectedValueOnce(new Error('navigateBack:fail'))
     const wrapper = await mountPage()
-    ;(wrapper.vm as unknown as WalletVm).goBack()
+    await wrapper.find('.feige-topbar__back').trigger('tap')
     await flushPromises()
     expect(taro.navigateBack).toHaveBeenCalledTimes(1)
     expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/profile/index' })
@@ -572,8 +572,8 @@ describe('v2 钱包页 · 提现入口与账单筛选（2026-10-28）', () => {
     vm.goWithdraw()
     expect(taro.navigateTo).not.toHaveBeenCalledWith({ url: '/v2/pages-trade/wallet-withdraw/index' })
     expect(wrapper.text()).toContain('自助提现暂不可用')
-    // 只剩"提现记录"一个入口；提现申请入口不渲染（D1 首发关闭）
-    expect(wrapper.findAll('.v2-wallet__action')).toHaveLength(1)
+    // 入口只剩"提现记录 + 支付记录"两个只读入口；提现申请入口不渲染（D1 首发关闭）
+    expect(wrapper.findAll('.v2-wallet__action')).toHaveLength(2)
     wrapper.unmount()
   })
 

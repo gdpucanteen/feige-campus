@@ -1,0 +1,5 @@
+finding_id,severity,category,file,line,description,evidence
+GAPq3-001,P3,security-hardening,apps/mini-program/src/v2/services/api/trade.ts,110-191,trade.ts 的 TRADE_PATHS 路径段插值未做 encodeURIComponent（与 content.ts 的 seg() 不一致）,content.ts:12-14 定义 seg()=encodeURIComponent 并在所有路径工厂中使用；trade.ts:110 listing(id)=`/listings/${id}` 等 60+ 处直接插值。ID 来自分享卡片/扫码路由时若含 / 或 ? 可漂到相邻端点。实际 ID 为服务端 UUID 风险低，但与 content.ts 安全不变量不一致。
+GAPq3-002,P4,dead-code,apps/mini-program/src/v2/services/api/trade.ts,150-155,pay 路径常量与 secondhandOrderPay 完全重复,TRADE_PATHS.pay(line155)='/secondhand/orders/${id}/pay' 与 secondhandOrderPay(line150) 同路径。pay 常量无任何调用方引用，属冗余登记。
+GAPq3-003,P4,doc-code-mismatch,apps/mini-program/src/v2/services/api/trade.ts,962-965,useAddress 注释声称"失败静默吞掉（void）"但函数返回 Promise<AddressBookEntry> 且无 catch,注释 line963 写"失败静默吞掉（void），不打断选择主流程"，但 line964-965 直接 return apiClient.post(...) 无 .catch()。调用方若未处理 rejection 会产生 unhandledrejection。
+GAPq3-004,P4,formatting,apps/mini-program/src/v2/services/api/content.ts,143,contentThreadPager 函数体与签名挤在同一行,line143 `export function contentThreadPager(...): CursorPager<Content> {  return apiClient.pager...` 开口花括号后两个空格紧接 return，无换行，可读性差。

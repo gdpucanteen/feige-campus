@@ -39,6 +39,47 @@ public record OrderTimeoutPolicy(
         return Objects.requireNonNull(createdAt, "createdAt").plus(paymentWindow);
     }
 
+    /**
+     * 只替换支付超时窗口（V184，管理端 {@code commerce.trade.paymentWindowMinutes}）；其余七项原样保留。
+     *
+     * <p>0 不在这里表达"不关单"：构造器统一要求正值，0 由扫描入口返回空页，见
+     * {@code SecondhandListingReadService#dueTimeouts}。
+     */
+    public OrderTimeoutPolicy withPaymentWindow(Duration window) {
+        return new OrderTimeoutPolicy(reservationWindow, window, shipmentWindow, riderAcceptanceWindow,
+                autoConfirmAfterShipment, evidenceWindow, riderPickupWindow, riderDeliveryWindow);
+    }
+
+    /**
+     * 只替换发货窗口，其余七项原样保留。
+     *
+     * <p>管理端 {@code commerce.trade.shipDeadlineHours} 是热设置：扫描任务每轮按当前值构造一份
+     * 临时策略，不把启动期快照写回 {@code CommercePolicy}。{@code Duration.ZERO} 不在这里表达
+     * “关闭”——构造器统一要求正值，0 必须由扫描入口返回空页，见
+     * {@code SecondhandListingReadService#dueTimeouts}。
+     */
+    public OrderTimeoutPolicy withShipmentWindow(Duration window) {
+        return new OrderTimeoutPolicy(reservationWindow, paymentWindow, window, riderAcceptanceWindow,
+                autoConfirmAfterShipment, evidenceWindow, riderPickupWindow, riderDeliveryWindow);
+    }
+
+    /** 只替换买家自动确认窗口；0 的处理同 {@link #withShipmentWindow(Duration)}。 */
+    public OrderTimeoutPolicy withAutoConfirmAfterShipment(Duration window) {
+        return new OrderTimeoutPolicy(reservationWindow, paymentWindow, shipmentWindow, riderAcceptanceWindow,
+                window, evidenceWindow, riderPickupWindow, riderDeliveryWindow);
+    }
+
+    /**
+     * 只替换仲裁举证窗（V183，租户可配）；其余七项原样保留。
+     *
+     * <p>只在立案那一刻用于算 {@code ArbitrationCase.evidenceDeadline}——案件一旦落库，截止时刻就定死，
+     * 后台后来改小时数不回改已开案件的举证期限。构造器要求正值，0 由配置层拦下（{@code 1~168}）。
+     */
+    public OrderTimeoutPolicy withEvidenceWindow(Duration window) {
+        return new OrderTimeoutPolicy(reservationWindow, paymentWindow, shipmentWindow, riderAcceptanceWindow,
+                autoConfirmAfterShipment, window, riderPickupWindow, riderDeliveryWindow);
+    }
+
     public boolean paymentExpired(Instant createdAt, TimeProvider time) {
         return !time.now().isBefore(paymentDeadline(createdAt));
     }

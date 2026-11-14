@@ -12,7 +12,27 @@
     <!-- ── ① 顶部壳（可配区）：Threads 式极简顶栏——左侧标志字，右侧搜索；H5 底栏已有发布键，发布胶囊仅 weapp（原生 tabbar 尚无发布槽）。
          当前硬编码默认布局；壳区提取为独立 template 区块，后续整区替换为低代码 PageHeader 配置渲染。 -->
     <view class="v2-feed__shell-top">
-      <view class="v2-feed__topbar">
+      <!-- 低代码接管：编辑侧为 feed-shell 发布了区块 → 用 PageHeader/BannerCarousel 等块渲染；否则走硬编码顶栏 -->
+      <view v-if="shellActive" class="v2-feed__shell-lowcode">
+        <view
+          v-for="region in shellRegions"
+          :key="region.id"
+          class="v2-feed__shell-region"
+          :style="regionStyle(region.layout)"
+        >
+          <lowcode-node
+            v-for="bound in region.nodes"
+            :key="bound.node.id"
+            :node="bound.node"
+            :theme="lowcodeTheme"
+            :resolve-asset="resolveShellAsset"
+            @action="onShellAction"
+            @render-issue="onShellRenderIssue"
+            @form-field="onShellFormField"
+          />
+        </view>
+      </view>
+      <view v-else class="v2-feed__topbar">
         <text class="v2-feed__logo">{{ t('mini.feed.logo') }}</text>
         <!-- 通栏搜索入口（项6）：圆角搜索框样式，非输入框——点按/聚焦即跳搜索页；
              真正的输入与三维 tab 在 /v2/pages-trade/search/index。 -->
@@ -35,11 +55,6 @@
 
     <!-- ── ② 业务芯（硬编码，不动）：tab 切换 + 话题行 + 帖子信息流（含骨架/空态/错态/翻页）── -->
     <view class="v2-feed__core">
-    <!-- 管理模式黄条（仅管理员本人开启后可见）：提醒当前长按帖子出管理菜单 -->
-    <view v-if="adminModeEnabled" class="v2-feed__admin-banner">
-      <view class="feige-i feige-i-shield-indigo v2-feed__admin-banner-icon" />
-      <text>{{ t('mini.common.adminModeOn') }}</text>
-    </view>
     <view class="v2-feed__tabs">
       <view v-for="tab in TABS" :key="tab.key" class="v2-feed__tab" :class="{ 'v2-feed__tab--active': activeTab === tab.key }" @tap="switchTab(tab.key)">
         <text>{{ tab.label }}</text>
@@ -69,45 +84,58 @@
       </view>
     </view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
-    <view v-else-if="state === 'empty'" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-feed__empty-glyph" /></view>
-      <template v-if="activeTab === 'FOLLOWING'">
-        <text class="feige-empty__title">{{ t('mini.feed.emptyFollowingTitle') }}</text>
-        <text class="feige-empty__copy">{{ t('mini.feed.emptyFollowingCopy') }}</text>
-        <button class="feige-button v2-feed__retry" @tap="switchTab('RECOMMEND')">{{ t('mini.feed.goDiscover') }}</button>
-      </template>
-      <template v-else>
-        <text class="feige-empty__title">{{ t('mini.feed.emptyRecommendTitle') }}</text>
-        <text class="feige-empty__copy">{{ t('mini.feed.emptyRecommendCopy') }}</text>
-        <button class="feige-button v2-feed__retry" @tap="openPublish">{{ t('mini.feed.goPublish') }}</button>
-      </template>
-    </view>
-    <view v-else class="v2-feed__list">
+    <FeigeEmpty
+      v-else-if="state === 'empty'"
+      icon="feige-i-comment-gray"
+      :title="activeTab === 'FOLLOWING' ? t('mini.feed.emptyFollowingTitle') : t('mini.feed.emptyRecommendTitle')"
+      :copy="activeTab === 'FOLLOWING' ? t('mini.feed.emptyFollowingCopy') : t('mini.feed.emptyRecommendCopy')"
+    >
+      <button
+        v-if="activeTab === 'FOLLOWING'"
+        class="feige-button v2-feed__retry"
+        @tap="switchTab('RECOMMEND')"
+      >{{ t('mini.feed.goDiscover') }}</button>
+      <button v-else class="feige-button v2-feed__retry" @tap="openPublish">{{ t('mini.feed.goPublish') }}</button>
+    </FeigeEmpty>
+    <view v-else id="feed-list" class="v2-feed__list">
+      <!-- 顶部等高占位：回收掉的卡片由这块空盒撑住，页面高度与下方卡片位置都不变 -->
+      <view v-if="spacerTop > 0" class="v2-feed__recycled" :style="{ height: `${spacerTop}px` }" />
       <!-- 局部 loading（F1-f）：切 Tab 拉取期间保留旧列表 + 顶部细刷新条，不闪全屏空白 -->
       <view v-if="refreshing" class="v2-feed__refreshing"><view class="v2-feed__refreshing-bar" /><text>{{ t('mini.misc.refreshRefreshing') }}</text></view>
       <view
-        v-for="(item, index) in items"
+        v-for="(item, index) in renderedItems"
         :key="item.id"
         class="v2-feed__post"
-        :class="{ 'v2-feed__post--first': index === 0 }"
-        @longpress="openCardMenu(item)"
-        @tap="openDetail(item.id)"
+        :class="{
+          'v2-feed__post--first': renderStart + index === 0,
+          'v2-feed__post--selected': selectMode && selectedIds.includes(item.id),
+        }"
+        @longpress="onPostLongPress(item)"
+        @tap="onCardTap(item)"
       >
+        <!-- 批量模式的选中点：只在多选态出现，平时不占位 -->
+        <view
+          v-if="selectMode"
+          class="v2-feed__select-dot"
+          :class="{ 'v2-feed__select-dot--on': selectedIds.includes(item.id) }"
+        >
+          <text v-if="selectedIds.includes(item.id)" class="v2-feed__select-tick">✓</text>
+        </view>
         <view class="v2-feed__post-avatar-col" @tap.stop="openAuthor(item)">
-          <view class="feige-avatar feige-avatar--md" :class="{ 'v2-feed__avatar--img': displayOf(item).avatarSrc }">
-            <image v-if="displayOf(item).avatarSrc" class="v2-feed__avatar-img" :src="displayOf(item).avatarSrc!" mode="aspectFill" />
-            <template v-else>{{ displayOf(item).initial }}</template>
+          <view class="feige-avatar feige-avatar--md" :class="{ 'v2-feed__avatar--img': cardOf(item).display.avatarSrc }">
+            <image v-if="cardOf(item).display.avatarSrc" class="v2-feed__avatar-img" :src="cardOf(item).display.avatarSrc!" mode="aspectFill" />
+            <template v-else>{{ cardOf(item).display.initial }}</template>
           </view>
         </view>
         <view class="v2-feed__post-main">
           <view class="v2-feed__post-head">
             <view class="v2-feed__post-id" @tap.stop="openAuthor(item)">
-              <text class="v2-feed__author">{{ displayOf(item).name }}</text>
+              <text class="v2-feed__author">{{ cardOf(item).display.name }}</text>
               <!-- 匿名 + 认证标（§3.6）：匿名时认证状态不展示（masked 行为保留） -->
-              <view v-if="item.author?.verification === 'VERIFIED' && !displayOf(item).isAnonymous" class="feige-i feige-i-verified-blue v2-feed__verified" />
+              <view v-if="item.author?.verification === 'VERIFIED' && !cardOf(item).display.isAnonymous" class="feige-i feige-i-verified-blue v2-feed__verified" />
               <!-- 匿名小角标（§3.4）：灰色 pill，仿 pin-tag；persona 名本身已是化名，角标给"这是匿名内容"的明示 -->
-              <text v-if="displayOf(item).isAnonymous" class="v2-feed__anon-tag">{{ t('mini.anon.badge') }}</text>
-              <text v-if="pinnedBadgeOf(item)" class="v2-feed__pin-tag">{{ pinnedBadgeOf(item) }}</text>
+              <text v-if="cardOf(item).display.isAnonymous" class="v2-feed__anon-tag">{{ t('mini.anon.badge') }}</text>
+              <text v-if="cardOf(item).badge" class="v2-feed__pin-tag">{{ cardOf(item).badge }}</text>
               <!-- 内容状态标签（F3 §5.1 第 8 条）：学校信息流按租户收窄、逐条策略判定，
                    作者本人能在此看到自己未过审/已下架的内容。不加这枚标签，它们和已发布
                    的帖子长得一模一样——作者会以为"已经发出去了"。与详情/个人主页同一枚工具。 -->
@@ -121,12 +149,12 @@
           <view v-if="item.kind === 'REPOST'" class="v2-feed__repost-quote" @tap.stop="openDetail(item.id)">
             <view class="v2-feed__repost-quote-bar" />
             <view class="v2-feed__repost-quote-body">
-              <text class="v2-feed__repost-quote-label">{{ repostQuoteAuthorLabel(item) }} {{ t('mini.tpl.reposted-a-post') }}</text>
+              <text class="v2-feed__repost-quote-label">{{ cardOf(item).repostLabel }} {{ t('mini.tpl.reposted-a-post') }}</text>
               <text class="v2-feed__repost-quote-hint">{{ t('mini.tpl.view-original-post') }}</text>
             </view>
           </view>
           <text v-if="item.title" class="v2-feed__post-title">{{ item.title }}</text>
-          <text class="v2-feed__post-body">{{ bodyOf(item) }}</text>
+          <text class="v2-feed__post-body">{{ cardOf(item).body }}</text>
           <!-- 投票帖骨架：列表摘要恒不带 poll 计数（契约：poll 仅详情/写回执出口出现），
                未投票态一律渲染均匀灰条；计票与交互接详情后补 -->
           <view v-if="item.kind === 'POLL' && (item.pollOptions?.length ?? 0) > 0" class="v2-feed__poll" @tap.stop>
@@ -139,30 +167,30 @@
           <view v-if="item.kind === 'PARTY' && item.party" class="v2-feed__party" @tap.stop>
             <view class="v2-feed__party-head">
               <text class="v2-feed__party-tag">{{ t('mini.tpl.party') }}</text>
-              <text v-if="partyFullOf(item)" class="v2-feed__party-state">{{ t('mini.tpl.full') }}</text>
+              <text v-if="cardOf(item).partyFull" class="v2-feed__party-state">{{ t('mini.tpl.full') }}</text>
               <text v-else class="v2-feed__party-count">{{ t('mini.tpl.signed-up') }} {{ item.party.signedUpCount }}/{{ item.party.capacity }}</text>
             </view>
-            <text class="v2-feed__party-when">🕒 {{ partyWhenOf(item) }}</text>
+            <text class="v2-feed__party-when">🕒 {{ cardOf(item).partyWhen }}</text>
             <text class="v2-feed__party-where">📍 {{ item.party.location }}</text>
           </view>
           <!-- 媒体（2026-10-09 实测 threads.com）：单图全宽按比例；多图为横向轮播（首图 88% 近全宽、
                下一张从右侧露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后跳详情，双击表态 + 心形爆裂。
                访问策略受限（accessGranted=false）：正文已替换为认证引导，媒体一并不渲染——否则图照发等于内容照看。 -->
-          <view v-if="item.accessGranted !== false && coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
-            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="widthFix" lazy-load @tap.stop="onMediaTap(item)" @error="onMediaError(item, 0)" />
+          <view v-if="item.accessGranted !== false && cardOf(item).covers.length === 1" class="v2-feed__post-cover-wrap">
+            <image class="v2-feed__post-cover" :src="cardOf(item).covers[0]" mode="aspectFill" lazy-load @tap.stop="onMediaTap(item)" @error="onMediaError(item, 0)" />
             <view v-if="burstIds.has(item.id)" class="v2-feed__burst"><view class="feige-i feige-i-heart-red v2-feed__burst-heart" /></view>
           </view>
-          <view v-else-if="item.accessGranted !== false && coverUrlsOf(item).length > 1" class="v2-feed__carousel">
+          <view v-else-if="item.accessGranted !== false && cardOf(item).covers.length > 1" class="v2-feed__carousel">
             <scroll-view class="v2-feed__carousel-scroll" scroll-x :show-scrollbar="false">
               <view
-                v-for="(url, i) in coverUrlsOf(item)"
+                v-for="(url, i) in cardOf(item).covers"
                 :key="i"
                 class="v2-feed__carousel-cell"
                 @tap.stop="onMediaTap(item)"
               >
                 <image class="v2-feed__carousel-img" :src="url" mode="aspectFill" lazy-load @error="onMediaError(item, i)" />
                 <view v-if="i === 0" class="v2-feed__carousel-counter">
-                  <text>1/{{ coverUrlsOf(item).length }}</text>
+                  <text>1/{{ cardOf(item).covers.length }}</text>
                 </view>
               </view>
             </scroll-view>
@@ -180,8 +208,8 @@
           <!-- 操作行：Threads 式图标 + 数字，点赞带弹跳动画 -->
           <view class="v2-feed__post-actions">
             <view class="v2-feed__act feige-press" @tap.stop="toggleLike(item)" @longpress.stop="openReactionPanel(item)">
-              <view class="feige-i v2-feed__act-icon" :class="[likedOf(item) ? 'feige-i-heart-red' : 'feige-i-heart-gray', { 'v2-feed__act-icon--pop': likedOf(item) }]" />
-              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-feed__act-count" :class="{ 'v2-feed__act-count--liked': likedOf(item) }">{{ formatCount(item.stats?.reactionCount) }}</text>
+              <view class="feige-i v2-feed__act-icon" :class="[cardOf(item).liked ? 'feige-i-heart-red' : 'feige-i-heart-gray', { 'v2-feed__act-icon--pop': cardOf(item).liked }]" />
+              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-feed__act-count" :class="{ 'v2-feed__act-count--liked': cardOf(item).liked }">{{ formatCount(item.stats?.reactionCount) }}</text>
             </view>
             <view class="v2-feed__act feige-press" @tap.stop="openDetail(item.id)">
               <view class="feige-i feige-i-comment-gray v2-feed__act-icon" />
@@ -189,8 +217,8 @@
             </view>
             <!-- 转发（Threads ↻ 同位）：点按弹「转发」菜单，选转发立即执行 -->
             <view class="v2-feed__act feige-press" @tap.stop="openRepostSheet(item)">
-              <view class="feige-i v2-feed__act-icon" :class="repostedOf(item) ? 'feige-i-repost-green' : 'feige-i-repost-gray'" />
-              <text v-if="repostCountOf(item) > 0" class="v2-feed__act-count">{{ formatCount(repostCountOf(item)) }}</text>
+              <view class="feige-i v2-feed__act-icon" :class="cardOf(item).reposted ? 'feige-i-repost-green' : 'feige-i-repost-gray'" />
+              <text v-if="cardOf(item).repostCount > 0" class="v2-feed__act-count">{{ formatCount(cardOf(item).repostCount) }}</text>
             </view>
             <!-- 分享：两端统一弹分享面板（微信好友/朋友圈/保存海报/复制链接）。
                  weapp 的t('mini.tpl.wechat-friends')行是面板内 open-type=share 按钮（原生转发卡片携带本帖路径）；
@@ -259,7 +287,42 @@
       @close="menuVisible = false"
     />
 
-    <!-- 管理模式·禁言时长子菜单：主菜单选「禁言用户」后弹出（FeigeActionSheet 只支持扁平动作，
+    <!-- 管理面板（长按帖子直出）：能力驱动、动作随条目状态取反、零级联（stagger=0）
+         让它第一帧就能点；普通菜单里不再掺管理动作，普通用户也永远看不到这组 key。 -->
+    <FeigeActionSheet
+      :visible="adminSheetVisible"
+      :actions="adminSheetActions"
+      :stagger="0"
+      @select="onAdminSheetPick"
+      @close="adminSheetVisible = false"
+    />
+
+    <!-- 批量处置（多选）：底部条只在多选态出现；动作走第二份 sheet，避免菜单过长 -->
+    <view v-if="selectMode" class="v2-feed__batch-bar">
+      <text class="v2-feed__batch-count">{{ t('mini.tpl.batch-selected', { p1: selectedCount }) }}</text>
+      <view class="v2-feed__batch-exit feige-press" @tap="exitBatchMode">{{ t('mini.tpl.batch-exit') }}</view>
+      <view
+        class="v2-feed__batch-go feige-press"
+        :class="{ 'v2-feed__batch-go--disabled': selectedCount === 0 || batchBusy }"
+        @tap="selectedCount > 0 && !batchBusy && (batchSheetVisible = true)"
+      >{{ batchBusy ? t('mini.common.submitting') : t('mini.tpl.batch-dispose') }}</view>
+    </view>
+
+    <FeigeActionSheet
+      :visible="batchSheetVisible"
+      :actions="batchActions"
+      :stagger="0"
+      @select="onBatchPick"
+      @close="batchSheetVisible = false"
+    />
+
+    <!-- 撤销条（处置后 6s 内可回滚）：比每次弹确认框少一次打断，且真的能救回误操作 -->
+    <view v-if="undoState" class="v2-feed__undo feige-press" @tap="runUndo">
+      <text class="v2-feed__undo-text">{{ undoState.text }}</text>
+      <text class="v2-feed__undo-action">{{ t('mini.common.undo') }}</text>
+    </view>
+
+    <!-- 禁言时长子菜单：主菜单选「禁言用户」后弹出（FeigeActionSheet 只支持扁平动作，
          子菜单用第二份 sheet 承接，选中时长后才真正调 adminMuteUser） -->
     <FeigeActionSheet
       :visible="muteSheetVisible"
@@ -372,6 +435,7 @@
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
 
 /**
@@ -381,8 +445,9 @@ import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
  * 用于本页会话内的取消赞（removeReaction）。重新进入页面后"已赞"状态以服务端为准（当前无法查询）。
  * 匿名/脱敏作者的 authorId 是稳定别名 ID，不代表真实用户，不提供用户主页跳转。
  */
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref, shallowRef } from 'vue'
 import Taro, { useDidShow, usePageScroll, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 // qrcode（~35KB min）仅在分享海报时按需动态 import，不进 feed 主包 chunk。
 import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getMediaDownloadUrls, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import { V2ApiError, type CursorPager } from '../../services/api/client'
@@ -393,11 +458,13 @@ import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, studentVeri
 import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import { recallFeedScroll, rememberFeedScroll } from '../shared/feed-scroll-memory'
+import { decideRecycle, RECYCLE_WINDOW_CHUNKS } from '../shared/list-window'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 // 匿名展示统一口径（§3.4/§4.6）：persona 名/卡通头像/可互动守卫全走共享 helper
 import { authorDisplay, canInteractWithAuthor, type AuthorDisplayLabels } from '../../shared/anonymous-display'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
@@ -407,10 +474,23 @@ import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
 import { hideContentId, loadHiddenContentIds } from '../shared/hidden-contents'
-import { adminModeEnabled, setAdminRole } from '../shared/admin-mode'
+import { setAdminRole } from '../shared/admin-mode'
+import { can } from '../shared/abilities'
+import { adminReason } from '../shared/admin-reasons'
+import { showReasonModal } from '../shared/editable-modal'
 import { alertAccountRestrictionOnEnter } from '../shared/account-restriction'
 import OnboardingGuide from '../shared/OnboardingGuide.vue'
 import { dismissPublishBubble, publishBubbleVisible } from '../../shared/onboarding'
+// ── 顶部壳低代码化（pageKey=feed-shell）：编辑侧下发区块后接管①顶部壳；
+// 未发布 / 拉取失败 / 校验未过 → regions 为空，完全沿用下面的硬编码顶栏，功能与样式零变化。
+// 低代码组件库（32 个块）只在编辑侧真发布了 feed-shell 时才需要：
+// 用异步组件 + 动态 import，避免把整库打进首页入口（实测静态引入会把入口从 731KB 顶到 1.15MiB）。
+// v-if 为 false 时组件不渲染 → 该 chunk 根本不下载。
+const LowcodeNode = defineAsyncComponent(() => import('../../lowcode/render/LowcodeNode.vue'))
+import { regionStyle } from '../../lowcode/render/region-style'
+import { taroActionPlatform, taroDataSourceTransport, taroRuntimeTransport } from '../../lowcode/render/transports'
+import { resolveLowcodeAsset } from '../../services/api/lowcode'
+import { useLowcodePage } from '../../lowcode/render/use-lowcode-page'
 // 海报共享绘制原语（方向 A · 2026-10-28）：本页帖子海报与二手商品海报共用同一组
 // 常量/换行/QR 矩阵/保存流程；坐标与尺寸已由 index.weapp.spec.ts 锁定，不得改。
 import {
@@ -429,11 +509,14 @@ import { resolvePosterQrSource } from '../../shared/poster/poster-qr'
 import { refreshWeappNotifDot } from '../../shared/tabbar-badge'
 import {
   adminBanUser,
+  adminBatchContentAction,
   adminDeleteContent,
   adminFeatureContent,
   adminHideContent,
   adminMuteUser,
   adminPinContent,
+  adminRestoreContent,
+  adminUnfoldContent,
   MUTE_DURATION_LABELS,
   type MuteDuration,
 } from '../../services/api/admin'
@@ -441,8 +524,34 @@ import {
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.tpl.square')
 const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+
+// ── ①顶部壳低代码（pageKey=feed-shell）──
+// 只有编辑侧真发布了该 pageKey 的区块才接管顶栏；任何异常都回落硬编码，首页不可能因此白屏。
+const lowcodeShell = useLowcodePage('feed-shell', {
+  transport: taroRuntimeTransport(),
+  dataTransport: taroDataSourceTransport(),
+  platform: taroActionPlatform(),
+})
+const shellRegions = lowcodeShell.regions
+const lowcodeTheme = lowcodeShell.theme
+const shellActive = computed(() => shellRegions.value.length > 0)
+function resolveShellAsset(assetId: string): string | Promise<string> {
+  return resolveLowcodeAsset(assetId)
+}
+function onShellAction(payload: { actionId: string; item?: Record<string, unknown> }): void {
+  if (payload.item === undefined) lowcodeShell.runAction(payload.actionId)
+  else lowcodeShell.runAction(payload.actionId, payload.item)
+}
+function onShellRenderIssue(issue: { kind: string; message: string }): void {
+  lowcodeShell.reportRenderIssue(issue)
+}
+function onShellFormField(payload: { key: string; value: string }): void {
+  lowcodeShell.setFormField(payload.key, payload.value)
+}
+
 const TABS = [{ key: 'RECOMMEND', label: t('mini.tpl.for-you') }, { key: 'HOT', label: t('mini.tpl.hot') }, { key: 'FOLLOWING', label: t('mini.common.followingLabel') }, { key: 'SCHOOL', label: t('mini.tpl.campus') }] as const
 type TabKey = (typeof TABS)[number]['key']
 const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND')
@@ -451,6 +560,48 @@ const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorK
  *  v-for diff 只重渲该卡片，setData 只下发变更卡片路径（不再整列表重渲）。 */
 type FeedItem = Content & { __liked?: boolean; __reposted?: boolean }
 const items = shallowRef<FeedItem[]>([])
+/**
+ * 分批渲染（P2-1 第三步，缓解而非虚拟化）：items 可以攒到几百条（翻十几页 + 切 Tab 回填），
+ * 但微信端每张卡片都是真实节点，一次渲染 300 张就是上千节点 + 一次上千个节点的 diff。
+ *
+ * 这里只把"模板上挂多少个"截到 RENDER_CHUNK，滚到已渲染区尾部再放行下一批：
+ * - 首帧只渲染 60 张，从详情页返回/切 Tab 回填时不再整列表重渲；
+ * - 未渲染的条目仍在 `items` 里（翻页、去重、撤销、乐观更新口径完全不变），只是不上屏；
+ * - 滚过渲染区尾部（由 schedulePrefetch 实测的列表高度判定）就 +60。
+ *
+ * **这不是虚拟列表**：已经渲染过的卡片不会回收，往下滚到第 300 条时 DOM 仍然是 300 张。
+ * 真正的回收要换 `scroll-view` + 绝对定位 + 测高，属另一处骨架改造（见文档 §5.3）。
+ */
+const RENDER_CHUNK = 60
+/**
+ * 每页条数（P2-1）：从 10 提到 20。
+ *
+ * 滚动体感的最大来源不是算得快不快，而是**每次翻页要等一次往返**：10 条一页时滑两屏就撞上
+ * 一次加载态，翻页条一闪、后面的卡跟着跳。20 条一页把往返次数砍半。它与渲染上限是两个
+ * 独立旋钮——`RENDER_CHUNK` 管"一次挂多少张上屏"，这里只管"一次要多少条数据"，所以首帧
+ * 并没有变重。代价是单次响应体变大（摘要在契约里已截断，增量在十几 KB 级）。
+ */
+const FEED_PAGE_SIZE = 20
+const renderLimit = ref(RENDER_CHUNK)
+/**
+ * 顶部回收（P2-1 的第三方案，亦即"不跳位置的回收"）：
+ *
+ * 分批渲染只管"往下放"，滚到第 300 条时 DOM 仍是 300 张——长列表往回翻找某帖再长按处置，
+ * 每帧都要背着 300 张卡做 diff，处置面板的响应就被拖钝了。
+ *
+ * 这里在**窗口起点之前**留一条等高占位：回收掉顶部 60 张时，把这 60 张的**实测高度**累加成
+ * 一条 spacer，页面总高度不变、下面每张卡的 y 坐标不变，所以**滚动位置不需要补偿**——
+ * 换成"回收后再 pageScrollTo 补偿"会出现一次可见跳动，而跳动正落在管理员找帖的那一下，
+ * 跳一下就可能点错行。
+ *
+ * 与真正的虚拟列表的区别：底部尚未放行的条目不做占位（仍按 `RENDER_CHUNK` 一批批放行），
+ * 所以并不追求"DOM 永远只有一屏"；它只保证**已经滑过去的部分不再占 DOM**。
+ */
+const renderStart = ref(0)
+const spacerTop = ref(0)
+/** 上次实测时间：回收需要全窗口矩形查询，节流到 500ms 一次。 */
+let lastRecycleAt = 0
+const renderedItems = computed(() => items.value.slice(renderStart.value, renderStart.value + renderLimit.value))
 const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false)
 let pager: CursorPager<Content> | null = null
 let loadGeneration = 0
@@ -469,12 +620,25 @@ let firstLoadSettled = false
  *    于是这次还原变成"静默无效"（看着有代码、实际永远不生效）。
  */
 let restorePending = true
+/** 预取水位（P2-1）：滚过这条线提前拉下一页；0 = 不预取（未测量/已到底/切换中）。 */
+let prefetchAt = 0
+/** 已渲染列表的实测高度与视口高度：分批渲染放行与预取水位共用同一份测量结果。 */
+let listHeight = 0
+let viewportHeight = 667
 
 /** 把当前 tab 记住的位置还回去；无论有没有位置可还都要结算 restorePending（否则记账被永久关掉）。 */
 function applyRememberedScroll(): void {
   restorePending = false
   const scrollTop = recallFeedScroll(activeTab.value)
   if (scrollTop <= 0) return
+  // 分批渲染与"还回原位"天然冲突：只挂了 60 张卡时页高不够，pageScrollTo 会被夹到渲染区底部，
+  // 看着"回到了某个位置"其实是还错了地方。要还到深处就先全部挂出来——这一渲染本来就是
+  // "从详情页返回"的那一次，代价与改动前相同（改动前也是全渲染），不是新增开销。
+  if (renderLimit.value < items.value.length) renderLimit.value = items.value.length
+  // 回收状态一并清掉：占位会顶住顶部，pageScrollTo 的坐标是按"整页原点"算的，
+  // 留着 spacer 就等于把目标位置整体下移了一段（还位置偏差正好等于占位高度）。
+  renderStart.value = 0
+  spacerTop.value = 0
   void Promise.resolve(Taro.pageScrollTo?.({ scrollTop, duration: 0 })).catch(() => undefined)
 }
 
@@ -502,7 +666,9 @@ const menuVisible = ref(false)
 const menuTarget = ref<Content | null>(null)
 const menuActions = computed<SheetAction[]>(() => {
   const own = menuTarget.value && isOwnPost(menuTarget.value)
-  const base: SheetAction[] = [
+  // 管理动作**不再**混进这张普通菜单（12 项级联到 550ms，且对普通用户是噪音）。
+  // 管理动作走长按独立的 {@link adminSheetActions}，见下方"管理面板"。
+  return [
     { key: 'copy', get label() { return t('mini.enums.data.copy-link') }, icon: 'feige-i-share-gray' },
     { key: 'favorite', label: t('mini.common.favorite'), icon: 'feige-i-star-gray' },
     { key: 'hide', label: t('mini.tpl.not-interested'), icon: 'feige-i-warn-gray' },
@@ -510,29 +676,309 @@ const menuActions = computed<SheetAction[]>(() => {
     { key: 'why', get label() { return t('mini.enums.data.why-you-see-this') }, icon: 'feige-i-search-gray' },
     ...(own ? [{ key: 'delete', label: t('mini.common.delete'), icon: 'feige-i-trash-red', danger: true }] : [{ key: 'report', label: t('mini.common.report'), icon: 'feige-i-flag-red', danger: true }]),
   ]
-  // 管理模式（仅管理员本人开启）：尾部追加管理动作区。匿名/脱敏作者的 authorId 是别名，
-  // 不承载真实用户——禁言/拉黑/查看主页对它无意义，整组不渲染。
-  const target = menuTarget.value
-  if (adminModeEnabled.value && target) {
-    const authorKnown = canOpenAuthor(target)
-    base.push(
-      { key: 'admin-hide', get label() { return t('mini.enums.data.hide-post') }, icon: 'feige-i-lock-gray' },
-      { key: 'admin-delete', get label() { return t('mini.enums.data.delete-post') }, icon: 'feige-i-trash-red', danger: true },
-      { key: 'admin-pin', get label() { return t('mini.enums.data.pin-post') }, icon: 'feige-i-trend-green' },
-      { key: 'admin-feature', get label() { return t('mini.enums.data.feature-post') }, icon: 'feige-i-star-gold' },
-    )
-    if (authorKnown) {
-      base.push(
-        { key: 'admin-mute', label: t('mini.common.muteUser'), icon: 'feige-i-clock-orange' },
-        { key: 'admin-ban', label: t('mini.common.blacklistUser'), icon: 'feige-i-warn-red', danger: true },
-        { key: 'admin-view-user', get label() { return t('mini.enums.data.view-profile') }, icon: 'feige-i-user-gray' },
-      )
-    }
-  }
-  return base
 })
 
-// ---------- 管理模式：禁言时长子菜单 ----------
+// ---------- 管理面板（长按直出，能力驱动） ----------
+// 与普通菜单彻底分离：普通用户永远看不到这组动作；有权限的人长按帖子即出，
+// 且按"条目当前状态"给出**反向**动作（置顶↔取消置顶、加精↔取消加精、折叠↔取消折叠、
+// 删除↔恢复），修掉审查 P0-2 的"只能单向操作、刷新后无从恢复"。
+const adminSheetVisible = ref(false)
+const adminSheetTarget = ref<Content | null>(null)
+
+/** 本会话内的处置乐观标记：列表契约不下发 isPinned/featured/folded，操作后靠它翻出反向动作。 */
+interface AdminPatch { pinned?: boolean; featured?: boolean; folded?: boolean; removed?: boolean }
+const adminPatches = reactive<Record<string, AdminPatch>>({})
+
+/** 处置理由（进 operation_audit，给人看；不再用统一的一句话把审计压平）。 */
+
+/** 防连点：同一帖子同一动作只允许一次在途请求（长按面板容易连点）。 */
+const adminInflight = new Set<string>()
+
+function adminPatchOf(item: Content): AdminPatch {
+  return adminPatches[item.id] ?? {}
+}
+
+/** 当前条目可用的管理动作（按权限 + 当前状态动态生成）。 */
+function adminActionsOf(item: Content): SheetAction[] {
+  const patch = adminPatchOf(item)
+  const actions: SheetAction[] = []
+  if (can('forum.contents')) {
+    if (patch.removed) {
+      actions.push({ key: 'admin-restore', label: t('mini.tpl.restore-post'), icon: 'feige-i-lock-gray' })
+    } else {
+      actions.push(patch.folded
+        ? { key: 'admin-unfold', label: t('mini.tpl.unfold-post'), icon: 'feige-i-lock-gray' }
+        : { key: 'admin-hide', label: t('mini.enums.data.hide-post'), icon: 'feige-i-lock-gray' })
+      actions.push({ key: 'admin-delete', label: t('mini.enums.data.delete-post'), icon: 'feige-i-trash-red', danger: true })
+      actions.push(patch.pinned
+        ? { key: 'admin-unpin', label: t('mini.tpl.unpin-post'), icon: 'feige-i-trend-green' }
+        : { key: 'admin-pin', label: t('mini.enums.data.pin-post'), icon: 'feige-i-trend-green' })
+      actions.push(patch.featured
+        ? { key: 'admin-unfeature', label: t('mini.tpl.unfeature-post'), icon: 'feige-i-star-gold' }
+        : { key: 'admin-feature', label: t('mini.enums.data.feature-post'), icon: 'feige-i-star-gold' })
+    }
+  }
+  // 匿名/脱敏作者的 authorId 是别名，不承载真实用户——禁言/拉黑/查看主页对它无意义。
+  if (can('users.act') && canOpenAuthor(item)) {
+    actions.push(
+      { key: 'admin-mute', label: t('mini.common.muteUser'), icon: 'feige-i-clock-orange' },
+      { key: 'admin-ban', label: t('mini.common.blacklistUser'), icon: 'feige-i-warn-red', danger: true },
+      { key: 'admin-view-user', label: t('mini.enums.data.view-profile'), icon: 'feige-i-user-gray' },
+    )
+  }
+  // 多选批量处置：仍从长按进来（不在信息流顶部放常驻管理按钮，避免昭示管理员身份）。
+  if (can('forum.contents')) {
+    actions.push({ key: 'admin-batch', label: t('mini.tpl.batch-select'), icon: 'feige-i-check-gray' })
+  }
+  return actions
+}
+
+const adminSheetActions = computed<SheetAction[]>(() => {
+  const target = adminSheetTarget.value
+  return target ? adminActionsOf(target) : []
+})
+
+// ---------- 批量处置（多选）----------
+//
+// 端点 POST /api/v2/admin/content/batch-action（契约 adminContentBatchAction）：1~100 条，
+// 逐条执行、失败收进 failedIds（**不整批回滚**），所以结果必须按 successCount/failedIds 如实播报。
+// 入口仍在长按菜单里（不在信息流顶部挂常驻按钮），避免把"这个号是管理员"写在列表上。
+const selectMode = ref(false)
+const selectedIds = ref<string[]>([])
+const batchSheetVisible = ref(false)
+const batchBusy = ref(false)
+const selectedCount = computed(() => selectedIds.value.length)
+
+const BATCH_ACTIONS = ['delete', 'restore', 'pin', 'unpin'] as const
+type BatchAction = typeof BATCH_ACTIONS[number]
+
+const batchActions = computed<SheetAction[]>(() => [
+  { key: 'delete', label: t('mini.tpl.batch-delete'), icon: 'feige-i-trash-red', danger: true },
+  { key: 'restore', label: t('mini.tpl.batch-restore'), icon: 'feige-i-lock-gray' },
+  { key: 'pin', label: t('mini.tpl.batch-pin'), icon: 'feige-i-trend-green' },
+  { key: 'unpin', label: t('mini.tpl.batch-unpin'), icon: 'feige-i-trend-green' },
+])
+
+/** 具体理由：批量动作按动作给不同审计句，不用一句"批量处置"把审计压平。 */
+const BATCH_REASON_KEY: Record<BatchAction, Parameters<typeof adminReason>[1]> = {
+  delete: 'delete', restore: 'restore', pin: 'pin', unpin: 'unpin',
+}
+
+function enterBatchMode(seedId?: string): void {
+  if (!can('forum.contents')) return
+  selectMode.value = true
+  selectedIds.value = seedId ? [seedId] : []
+  void Taro.vibrateShort?.()
+}
+
+function exitBatchMode(): void {
+  selectMode.value = false
+  selectedIds.value = []
+  batchSheetVisible.value = false
+}
+
+function toggleSelect(id: string): void {
+  selectedIds.value = selectedIds.value.includes(id)
+    ? selectedIds.value.filter((entry) => entry !== id)
+    : [...selectedIds.value, id]
+}
+
+/** 卡片点击在批量模式下改为"选中/取消选中"，不跳详情（避免误触把长按选择打散）。 */
+function onCardTap(item: Content): void {
+  if (selectMode.value) {
+    toggleSelect(item.id)
+    return
+  }
+  openDetail(item.id)
+}
+
+async function onBatchPick(action: string): Promise<void> {
+  batchSheetVisible.value = false
+  if (!selectMode.value || !BATCH_ACTIONS.includes(action as BatchAction) || batchBusy.value) return
+  const ids = [...selectedIds.value]
+  if (ids.length === 0) return
+  const confirmed = await showReasonModal(
+    t('mini.tpl.batch-confirm-title'),
+    t('mini.tpl.batch-confirm-body', { p1: ids.length }),
+    t('mini.tpl.admin-reason-editable-hint'),
+  )
+  if (!confirmed.confirm) return
+  const key = action as BatchAction
+  batchBusy.value = true
+  try {
+    const receipt = await adminBatchContentAction({
+      action: key,
+      ids,
+      reason: confirmed.text || adminReason(t, BATCH_REASON_KEY[key]),
+    })
+    const failed = receipt.failedIds?.length ?? 0
+    if (failed === 0) {
+      feigeToast(t('mini.tpl.batch-done', { p1: receipt.successCount }))
+    } else {
+      feigeToast(t('mini.tpl.batch-partial', { p1: receipt.successCount, p2: failed }))
+    }
+    if (key === 'delete') {
+      const failedIds = new Set(receipt.failedIds ?? [])
+      items.value = items.value.filter((entry) => !ids.includes(entry.id) || failedIds.has(entry.id))
+    }
+    exitBatchMode()
+    // 成功的那些已在服务端落库：静默回源刷新（按 id 合并，不清空已翻页的尾部）
+    void load({ silent: true })
+  } catch (cause) {
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+function onPostLongPress(item: Content): void {
+  // 批量模式下长按不再弹管理菜单：点按已经在选中/取消，长按再弹菜单会让多选状态失控
+  if (selectMode.value) {
+    toggleSelect(item.id)
+    return
+  }
+  if (adminActionsOf(item).length === 0) {
+    openCardMenu(item)
+    return
+  }
+  void Taro.vibrateShort?.()
+  adminSheetTarget.value = item
+  adminSheetVisible.value = true
+}
+
+// ---------- 撤销条（处置后 6s 内可一键回滚；比"确认弹窗"少了每次的打断） ----------
+const undoState = ref<{ text: string; run: () => Promise<void> } | null>(null)
+let undoTimer: ReturnType<typeof setTimeout> | null = null
+
+function showUndo(text: string, run: () => Promise<void>): void {
+  if (undoTimer) clearTimeout(undoTimer)
+  undoState.value = { text, run }
+  undoTimer = setTimeout(() => { undoState.value = null }, 6000)
+}
+
+async function runUndo(): Promise<void> {
+  const entry = undoState.value
+  undoState.value = null
+  if (!entry) return
+  try {
+    await entry.run()
+    feigeToast(t('mini.tpl.restored'))
+  } catch (cause) {
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
+  }
+}
+
+/** 写审计并收敛 UI：成功后落乐观标记 + 给撤销入口；失败把服务端原因原样上屏。 */
+async function commitAdminAction(
+  item: Content,
+  key: string,
+  call: () => Promise<unknown>,
+  patch: AdminPatch,
+  successText: string,
+  undoCall?: () => Promise<unknown>,
+): Promise<void> {
+  const lock = `${item.id}:${key}`
+  if (adminInflight.has(lock)) return
+  adminInflight.add(lock)
+  try {
+    await call()
+    Object.assign(adminPatches[item.id] ?? (adminPatches[item.id] = {}), patch)
+    if (patch.removed) items.value = items.value.filter((entry) => entry.id !== item.id)
+    feigeToast(successText)
+    if (undoCall) {
+      showUndo(successText, async () => {
+        await undoCall()
+        Object.assign(adminPatches[item.id] ?? (adminPatches[item.id] = {}), { removed: false, folded: false })
+      })
+    }
+  } catch (cause) {
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
+  } finally {
+    adminInflight.delete(lock)
+  }
+}
+
+async function onAdminSheetPick(key: string): Promise<void> {
+  const item = adminSheetTarget.value
+  adminSheetVisible.value = false
+  if (!item) return
+  const id = item.id
+  if (key === 'admin-batch') {
+    enterBatchMode(id)
+    return
+  }
+  if (key === 'admin-hide') {
+    await commitAdminAction(item, key, () => adminHideContent(id, adminReason(t, 'fold')), { folded: true },
+      t('mini.tpl.post-hidden'), () => adminUnfoldContent(id, adminReason(t, 'unfold')))
+    return
+  }
+  if (key === 'admin-unfold') {
+    await commitAdminAction(item, key, () => adminUnfoldContent(id, adminReason(t, 'unfold')), { folded: false },
+      t('mini.tpl.unfolded'))
+    return
+  }
+  if (key === 'admin-delete') {
+    // 确认与理由合一：可编辑确认框里写一句（留空则用默认理由），不额外多一层弹窗
+    const confirmed = await showReasonModal(
+      t('mini.tpl.deleted-by-admin'),
+      t('mini.tpl.this-cannot-be-undone-delete-this-post'),
+      t('mini.tpl.admin-reason-editable-hint'),
+    )
+    if (!confirmed.confirm) return
+    const reason = confirmed.text || adminReason(t, 'delete')
+    await commitAdminAction(item, key, () => adminDeleteContent(id, reason), { removed: true },
+      t('mini.common.deleted'), () => adminRestoreContent(id, adminReason(t, 'restore')))
+    return
+  }
+  if (key === 'admin-restore') {
+    await commitAdminAction(item, key, () => adminRestoreContent(id, adminReason(t, 'restore')), { removed: false },
+      t('mini.tpl.restored'))
+    return
+  }
+  if (key === 'admin-pin') {
+    await commitAdminAction(item, key, () => adminPinContent(id, true, adminReason(t, 'pin')), { pinned: true },
+      t('mini.common.pinned'), () => adminPinContent(id, false, adminReason(t, 'unpin')))
+    return
+  }
+  if (key === 'admin-unpin') {
+    await commitAdminAction(item, key, () => adminPinContent(id, false, adminReason(t, 'unpin')), { pinned: false },
+      t('mini.tpl.unpinned'))
+    return
+  }
+  if (key === 'admin-feature') {
+    await commitAdminAction(item, key, () => adminFeatureContent(id, true, adminReason(t, 'feature')), { featured: true },
+      t('mini.tpl.featured'), () => adminFeatureContent(id, false, adminReason(t, 'unfeature')))
+    return
+  }
+  if (key === 'admin-unfeature') {
+    await commitAdminAction(item, key, () => adminFeatureContent(id, false, adminReason(t, 'unfeature')), { featured: false },
+      t('mini.tpl.unfeatured'))
+    return
+  }
+  if (key === 'admin-mute') {
+    muteSheetTarget.value = item
+    muteSheetVisible.value = true
+    return
+  }
+  if (key === 'admin-ban') {
+    const authorId = item.author?.authorId
+    if (!authorId) return
+    const confirmed = await showReasonModal(
+      t('mini.common.blacklistUser'),
+      t('mini.tpl.block-user-confirm', { p1: item.author?.handle || t('mini.tpl.this-user') }),
+      t('mini.tpl.admin-reason-editable-hint'),
+    )
+    if (!confirmed.confirm) return
+    const reason = confirmed.text || adminReason(t, 'ban')
+    await commitAdminAction(item, key, () => adminBanUser(authorId, true, reason), {},
+      t('mini.tpl.user-blocked'), () => adminBanUser(authorId, false, adminReason(t, 'unban')))
+    return
+  }
+  if (key === 'admin-view-user') openAuthor(item)
+}
+
+
+// ---------- 禁言时长子菜单 ----------
 const muteSheetVisible = ref(false)
 const muteSheetTarget = ref<Content | null>(null)
 const muteSheetActions: SheetAction[] = (Object.keys(MUTE_DURATION_LABELS) as MuteDuration[]).map((duration) => ({
@@ -545,9 +991,9 @@ const muteSheetActions: SheetAction[] = (Object.keys(MUTE_DURATION_LABELS) as Mu
 async function runAdminAction(action: Promise<unknown>, successText: string): Promise<void> {
   try {
     await action
-    Taro.showToast({ title: successText, icon: 'none' })
+    feigeToast(successText)
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.operationFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
   }
 }
 
@@ -559,7 +1005,7 @@ function onMuteDurationPick(key: string): void {
   if (!target || !MUTE_DURATION_LABELS[duration]) return
   const authorId = target.author?.authorId
   if (!authorId) return
-  void runAdminAction(adminMuteUser(authorId, duration), t('mini.tpl.muted-p1', { p1: (MUTE_DURATION_LABELS[duration]) }))
+  void runAdminAction(adminMuteUser(authorId, duration, adminReason(t, 'mute')), t('mini.tpl.muted-p1', { p1: (MUTE_DURATION_LABELS[duration]) }))
 }
 
 /**
@@ -574,7 +1020,7 @@ function whyReasonOf(item: Content): string {
   if (isOwnPost(item)) return t('mini.tpl.this-is-your-post-it-appears-in-your-own-list')
   if (activeTab.value === 'FOLLOWING') {
     // 关注流解释里的作者名同样走统一口径：匿名帖出 persona（不泄漏真实 handle）
-    return t('mini.tpl.following-feed-reason', { p1: displayOf(item).name })
+    return t('mini.tpl.following-feed-reason', { p1: cardOf(item).display.name })
   }
   if (activeTab.value === 'HOT') {
     return t('mini.tpl.hot-feed-reason')
@@ -637,7 +1083,7 @@ async function onShareTap(item: Content): Promise<void> {
   // link 为 null（H5 端不会发生）时按空串处理，走进既有的失败降级分支。
   const link = buildShareLink(contentDetailPath(item.id)) ?? ''
   const { source, degraded } = await resolvePosterQrSource({ link, pagePath: contentDetailPath(item.id) })
-  if (degraded) Taro.showToast({ title: t('mini.feed.wxacodeFallback'), icon: 'none' })
+  if (degraded) feigeToast(t('mini.feed.wxacodeFallback'))
   if (source.kind === 'wxacode') {
     drawSharePoster(item, source.imageUrl)
     return
@@ -651,7 +1097,7 @@ async function onShareTap(item: Content): Promise<void> {
 
 function onMomentsTap(): void {
   if (isWeapp) {
-    Taro.showToast({ title: t('mini.tpl.tap-at-top-right-share-to-moments'), icon: 'none' })
+    feigeToast(t('mini.tpl.tap-at-top-right-share-to-moments'))
     return
   }
   savePosterImage()
@@ -734,7 +1180,7 @@ function drawWeappPoster(item: Content): void {
       const link = buildShareLink(contentDetailPath(item.id)) ?? ''
       // 双码策略（项3）：优先 wxacode 图片；未配置/未落定时降级链接码矩阵（现有行为）。
       const { source, degraded } = await resolvePosterQrSource({ link, pagePath: contentDetailPath(item.id) })
-      if (degraded) Taro.showToast({ title: t('mini.feed.wxacodeFallback'), icon: 'none' })
+      if (degraded) feigeToast(t('mini.feed.wxacodeFallback'))
       // qrcode 按需动态加载（~35KB），不进 feed 主包 chunk；加载失败走降级文案。
       // 取命名空间而非 .default：@types/qrcode 按命名导出建模（exports.create/toCanvas/toDataURL），
       // webpack 对 browser.js 的 exports.X 赋值同样认这些命名导出，运行时两种写法等价。
@@ -783,7 +1229,7 @@ function saveWeappPoster(): void {
     .exec((res) => {
       const canvas = (res?.[0] as { node?: unknown } | undefined)?.node
       if (!canvas) {
-        Taro.showToast({ title: t('mini.tpl.poster-not-generated-open-again'), icon: 'none' })
+        feigeToast(t('mini.tpl.poster-not-generated-open-again'))
         return
       }
       void saveWeappCanvasPoster(canvas, {
@@ -806,15 +1252,15 @@ async function copyShareLink(): Promise<void> {
   const link = buildShareLink(contentDetailPath(item.id))
   if (!link) {
     // weapp 未注入 TARO_APP_H5_ORIGIN：产不出有效链接就明说，不复制死链（X-16）。
-    Taro.showToast({ title: t('mini.feed.shareUnavailable'), icon: 'none' })
+    feigeToast(t('mini.feed.shareUnavailable'))
     return
   }
   const outcome = await copyText(link)
   if (outcome.copied) {
-    Taro.showToast({ title: t('mini.common.linkCopied'), icon: 'none' })
+    feigeToast(t('mini.common.linkCopied'))
     closeShareSheet()
   } else {
-    Taro.showToast({ title: copyFailureHint(outcome.reason), icon: 'none' })
+    feigeToast(copyFailureHint(outcome.reason))
   }
 }
 
@@ -827,14 +1273,11 @@ async function onMenuPick(key: string): Promise<void> {
     const path = contentDetailPath(item.id)
     const link = buildShareLink(path)
     if (!link) {
-      Taro.showToast({ title: t('mini.feed.shareUnavailable'), icon: 'none' })
+      feigeToast(t('mini.feed.shareUnavailable'))
       return
     }
     const outcome = await copyText(link)
-    Taro.showToast({
-      title: outcome.copied ? t('mini.common.linkCopied') : copyFailureHint(outcome.reason),
-      icon: 'none',
-    })
+    feigeToast(outcome.copied ? t('mini.common.linkCopied') : copyFailureHint(outcome.reason))
     return
   }
   if (key === 'favorite') {
@@ -846,7 +1289,7 @@ async function onMenuPick(key: string): Promise<void> {
   if (key === 'hide') {
     hiddenIds.value = hideContentId(item.id)
     items.value = items.value.filter((entry) => entry.id !== item.id)
-    Taro.showToast({ title: t('mini.tpl.less-content-like-this-will-be-shown'), icon: 'none' })
+    feigeToast(t('mini.tpl.less-content-like-this-will-be-shown'))
     return
   }
   if (key === 'why') {
@@ -859,7 +1302,7 @@ async function onMenuPick(key: string): Promise<void> {
     // Threads 对齐：菜单“举报”→ 打开原因分类向导（不再固定 OTHER 一键即报）
     // 防滥用前端限频：上次提交成功 60s 冷却窗内先提示，不重复开向导（服务端 429 由信封文案兜底）
     if (isReportInCooldown()) {
-      Taro.showToast({ title: t('mini.feed.reportCooldownHint'), icon: 'none' })
+      feigeToast(t('mini.feed.reportCooldownHint'))
       return
     }
     reportTargetId.value = item.id
@@ -875,53 +1318,11 @@ async function onMenuPick(key: string): Promise<void> {
       await deleteContent(item.id)
       void Taro.vibrateLong?.() // 删除为不可逆动作：中震动（长震）确认（测试/不支持环境静默跳过）
       items.value = items.value.filter((entry) => entry.id !== item.id)
-      Taro.showToast({ title: t('mini.feed.deleted'), icon: 'none' })
+      feigeToast(t('mini.feed.deleted'))
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.feed.deleteFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.feed.deleteFailed')))
     }
     return
-  }
-  // ---------- 管理模式动作（菜单仅在 adminModeEnabled 时渲染，此处仍按 key 守卫） ----------
-  if (key === 'admin-hide') {
-    await runAdminAction(adminHideContent(item.id), t('mini.tpl.post-hidden'))
-    return
-  }
-  if (key === 'admin-delete') {
-    const confirmed = await Taro.showModal({ title: t('mini.tpl.deleted-by-admin'), content: t('mini.tpl.this-cannot-be-undone-delete-this-post') })
-    if (!confirmed.confirm) return
-    try {
-      await adminDeleteContent(item.id)
-      void Taro.vibrateLong?.()
-      items.value = items.value.filter((entry) => entry.id !== item.id)
-      Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
-    } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
-    }
-    return
-  }
-  if (key === 'admin-pin') {
-    await runAdminAction(adminPinContent(item.id, true), t('mini.common.pinned'))
-    return
-  }
-  if (key === 'admin-feature') {
-    await runAdminAction(adminFeatureContent(item.id, true), t('mini.tpl.featured'))
-    return
-  }
-  if (key === 'admin-mute') {
-    muteSheetTarget.value = item
-    muteSheetVisible.value = true
-    return
-  }
-  if (key === 'admin-ban') {
-    const authorId = item.author?.authorId
-    if (!authorId) return
-    const confirmed = await Taro.showModal({ title: t('mini.common.blacklistUser'), content: t('mini.tpl.block-user-confirm', { p1: item.author?.handle || t('mini.tpl.this-user') }) })
-    if (!confirmed.confirm) return
-    await runAdminAction(adminBanUser(authorId, true), t('mini.tpl.user-blocked'))
-    return
-  }
-  if (key === 'admin-view-user') {
-    openAuthor(item)
   }
 }
 
@@ -936,9 +1337,9 @@ async function onFavoriteFolderSelected(folderId: string, folderName: string): P
   try {
     await addFavoriteItem(folderId, { targetType: 'CONTENT', targetId })
     void Taro.vibrateShort?.() // 收藏成功：轻震动反馈（测试/不支持环境静默跳过）
-    Taro.showToast({ title: t('mini.feed.favoriteAdded', { folder: folderName }), icon: 'none' })
+    feigeToast(t('mini.feed.favoriteAdded', { folder: folderName }))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.feed.favoriteFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.feed.favoriteFailed')))
   } finally {
     pendingFavoriteId.value = ''
   }
@@ -970,10 +1371,10 @@ async function submitFeedReport(): Promise<void> {
     const detail = reportDetail.value.trim()
     await reportContent(reportTargetId.value, { reason, ...(detail ? { detail } : {}) })
     markReportSubmitted()
-    Taro.showToast({ title: t('mini.feed.reportSubmitted'), icon: 'none' })
+    feigeToast(t('mini.feed.reportSubmitted'))
     closeReportSheet()
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.feed.reportFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.feed.reportFailed')))
   } finally {
     reportSubmitting.value = false
   }
@@ -1091,6 +1492,62 @@ function coverUrlsOf(item: Content): string[] {
     .map((mediaId) => coverUrls.value[mediaId] ?? '')
     .filter((url) => url !== '')
 }
+
+/**
+ * 卡片视图模型（P2-1 第二部分）：每张卡片的"展示层"算一次，而不是每次渲染都算。
+ *
+ * 模板里 `cardOf(item).display` 一个卡片要调 6 次、`cardOf(item).covers` 要调 5 次（其中多图那支
+ * 还带 `v-for`），而这两个函数每次调用都要新建对象/数组：`authorDisplay` 造一个对象，
+ * `coverUrlsOf` 过一遍 filter+map+filter 再造一个数组。列表几十张卡时，一次 setData 就是
+ * 几百次对象分配——这是"滑动时偶发掉帧"里属于 JS 侧的那一半。
+ *
+ * 落成 computed 之后，只有 `items` / 封面链接 / 失败媒体 / 匿名口径真的变了才重算；
+ * 其余渲染（点赞、面板开合、多选勾选）直接命中缓存，模板里只剩取字段。
+ * 键取 `item.id`：列表按 id 去重（见 loadMore），同一个 id 只有一张卡。
+ */
+/** 一张卡片在模板里用到的一切派生值（P2-1：每卡只算一次，模板只取字段）。 */
+interface CardView {
+  display: ReturnType<typeof displayOf>
+  covers: string[]
+  body: string
+  badge: string
+  partyWhen: string
+  partyFull: boolean
+  repostLabel: string
+  liked: boolean
+  reposted: boolean
+  repostCount: number
+}
+
+function buildCardView(item: Content): CardView {
+  return {
+    display: displayOf(item),
+    covers: coverUrlsOf(item),
+    body: bodyOf(item),
+    badge: pinnedBadgeOf(item),
+    partyWhen: partyWhenOf(item),
+    partyFull: partyFullOf(item),
+    repostLabel: repostQuoteAuthorLabel(item),
+    liked: likedOf(item),
+    reposted: repostedOf(item),
+    repostCount: repostCountOf(item),
+  }
+}
+
+const cardViews = computed(() => {
+  const map = new Map<string, CardView>()
+  for (const item of items.value) {
+    map.set(item.id, buildCardView(item))
+  }
+  return map
+})
+/**
+ * 取一张卡片的视图模型。缓存未命中（刚 append 进来、computed 还没重算）就当场算一次，
+ * 宁可多算这一次也不要给模板返回 undefined —— 模板里是 `cardOf(item).display.name` 这种链式取值。
+ */
+function cardOf(item: Content): CardView {
+  return cardViews.value.get(item.id) ?? buildCardView(item)
+}
 /** 首图取链的在飞上限：批量端点本身一次请求，这里保留下限是给**批量失败后退化**到逐条时的护栏
  *  （单屏最坏 10 卡片 × 9 图 = 90 个带鉴权请求，一次性扇出会在弱网上互相争抢）。 */
 const COVER_RESOLVE_CONCURRENCY = 6
@@ -1179,7 +1636,7 @@ async function toggleLike(item: Content): Promise<void> {
       stats: { ...(cur.stats ?? {}), reactionCount: previousCount },
     }))
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? t('mini.common.likeFailed') : t('mini.common.reactFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, kind === 'LIKE' ? t('mini.common.likeFailed') : t('mini.common.reactFailed')))
     }
   } finally {
     likeSubmittingIds.delete(id)
@@ -1225,7 +1682,7 @@ function openRepostSheet(item: Content): void {
   if (!item.id || repostSubmittingIds.has(item.id)) return
   if (repostedOf(item)) {
     // 引用帖已建：重复点按不重复转发（撤销需删除引用帖，走内容管理入口）
-    Taro.showToast({ title: t('mini.tpl.already-reposted-this-content'), icon: 'none' })
+    feigeToast(t('mini.tpl.already-reposted-this-content'))
     return
   }
   repostSheetTarget.value = item
@@ -1238,7 +1695,7 @@ async function confirmRepost(): Promise<void> {
   const comment = repostComment.value.trim()
   if (!item?.id || repostSubmittingIds.has(item.id)) return
   if (!comment) {
-    Taro.showToast({ title: t('mini.tpl.a-note-is-required-to-repost'), icon: 'none' })
+    feigeToast(t('mini.tpl.a-note-is-required-to-repost'))
     return
   }
   repostSubmittingIds.add(item.id)
@@ -1248,9 +1705,9 @@ async function confirmRepost(): Promise<void> {
     repostSheetOpen.value = false
     repostSheetTarget.value = null
     repostComment.value = ''
-    Taro.showToast({ title: t('mini.tpl.reposted-to-your-profile'), icon: 'none' })
+    feigeToast(t('mini.tpl.reposted-to-your-profile'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.repost-failed-try-again-later')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tpl.repost-failed-try-again-later')))
   } finally {
     repostSubmittingIds.delete(item.id)
   }
@@ -1300,7 +1757,7 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
       stats: { ...(cur.stats ?? {}), reactionCount: previousCount },
     }))
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.common.reactFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.common.reactFailed')))
     }
   } finally {
     likeSubmittingIds.delete(item.id)
@@ -1376,9 +1833,9 @@ async function load(options?: { silent?: boolean; fresh?: boolean; keepList?: bo
   if (!merging) {
     moreError.value = ''
     exhausted.value = false
-    pager = feedPager({ tab: activeTab.value, limit: 10 }, fresh ? { skipCache: true } : undefined)
+    pager = feedPager({ tab: activeTab.value, limit: FEED_PAGE_SIZE }, fresh ? { skipCache: true } : undefined)
   }
-  const requestPager = merging ? feedPager({ tab: activeTab.value, limit: 10 }, fresh ? { skipCache: true } : undefined) : pager!
+  const requestPager = merging ? feedPager({ tab: activeTab.value, limit: FEED_PAGE_SIZE }, fresh ? { skipCache: true } : undefined) : pager!
   try {
     const page = await requestPager.next()
     if (generation !== loadGeneration) return
@@ -1395,6 +1852,9 @@ async function load(options?: { silent?: boolean; fresh?: boolean; keepList?: bo
       void resolveCovers(items.value)
     } else {
       items.value = fetched
+      renderLimit.value = RENDER_CHUNK
+      renderStart.value = 0
+      spacerTop.value = 0
       exhausted.value = !page?.hasMore
       state.value = items.value.length ? 'success' : 'empty'
       void resolveCovers(items.value)
@@ -1402,6 +1862,8 @@ async function load(options?: { silent?: boolean; fresh?: boolean; keepList?: bo
     refreshing.value = false
     // 首屏落定：此刻列表已渲染、页高到位，挂起的待还位置能还到正确偏移（F1-6 跨实例）。
     settleScrollRestore()
+    // 预取水位要等首屏 DOM 落地后才量得准
+    schedulePrefetch()
   } catch (cause) {
     if (generation !== loadGeneration) return
     refreshing.value = false
@@ -1430,10 +1892,158 @@ async function loadMore(): Promise<void> {
     items.value = [...items.value, ...appended]
     exhausted.value = !page.hasMore
     void resolveCovers(page.items)
+    schedulePrefetch()
   } catch (cause) {
     if (generation === loadGeneration) moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
+  }
+}
+
+/**
+ * 预取水位（P2-1）：滚动到这条线就提前拉下一页，让请求藏进滚动里而不是在页底空等。
+ *
+ * 位置由"列表实际高度 − 视口高度 − 400px"算出来，而不是写死一个像素：卡片高度随有无图、
+ * 有无话题变化，写死的水位在"全是纯文字"时永远不触发、在"图很多"时又会拉得太早。
+ * 量不到（选择器未就绪 / H5 骨架期 / 无此节点）就把水位清零——宁可退回原来的触底加载，
+ * 也不要因为一个测量失败提前把下一页拉进内存。
+ */
+/**
+ * 分批渲染放行（配合 RENDER_CHUNK）：滚到已渲染区尾部就再挂一批上屏。
+ *
+ * 没量到高度（首帧还没渲染完 / 端上量不到 / 单测环境）时按"到底了"处理——宁可多挂一批，
+ * 也不能让用户滚到渲染区尾部却看不到内容（那是比掉帧更严重的问题）。
+ */
+function maybeInflate(scrollTop: number): void {
+  if (renderLimit.value >= items.value.length) return
+  if (listHeight <= 0 || scrollTop + viewportHeight >= listHeight - 600) {
+    renderLimit.value += RENDER_CHUNK
+    schedulePrefetch()
+  }
+}
+
+/**
+ * 逐卡实测高度（回收用）：一次 selectAll 拿回当前窗口所有卡片的矩形。
+ *
+ * 端上能力缺失（H5 骨架期 / 单测环境）返回空数组，调用方据此**放弃回收**——
+ * 回收需要精确高度，量不到就宁可多背几张 DOM，也不能拿估算高度去撑占位（那会让页面变短、
+ * 位置下移，等于自己制造跳动）。
+ */
+function measurePostHeights(): Promise<number[]> {
+  return new Promise((resolve) => {
+    try {
+      const createQuery = Taro.createSelectorQuery as unknown as (() => {
+        selectAll: (selector: string) => {
+          boundingClientRect: (callback: (rects: Array<{ height?: number } | null> | null) => void) => { exec: (cb?: () => void) => void }
+        }
+      }) | undefined
+      if (typeof createQuery !== 'function') {
+        resolve([])
+        return
+      }
+      let done = false
+      const finish = (value: number[]): void => {
+        if (done) return
+        done = true
+        resolve(value)
+      }
+      const selection = createQuery().selectAll('#feed-list .v2-feed__post')
+      void selection.boundingClientRect((rects) => {
+        const list = Array.isArray(rects) ? rects : []
+        finish(list.map((rect) => Number(rect?.height) || 0))
+      }).exec(() => finish([]))
+    } catch {
+      resolve([])
+    }
+  })
+}
+
+/**
+ * 顶部回收：把已经滑出视口的那一批换成一条等高占位。
+ *
+ * 三道闸：① 窗口至少两批（否则会把正在看的卡片换成空白）；② 顶部那批必须**完全**滑出视口
+ * （拿实测高度当门槛，不能凭 scrollTop 拍脑袋）；③ 量不到高度就放弃。
+ * 回收后**不补偿滚动**——spacer 高度等于被回收卡片的实测总和，位置天然不动。
+ */
+async function maybeRecycleTop(scrollTop: number): Promise<void> {
+  if (renderedItems.value.length < RENDER_CHUNK * RECYCLE_WINDOW_CHUNKS) return
+  // 节流：measurePostHeights 是一次全窗口矩形查询，每个 scroll 事件都查会自己变成卡顿源
+  if (Date.now() - lastRecycleAt < 500) return
+  lastRecycleAt = Date.now()
+  const heights = await measurePostHeights()
+  // 判定交给共享内核（pages/shared/list-window.ts）：门槛按"占位 + 本批实测高度"累计，
+  // 连续回收时不能用绝对 scrollTop 拍脑袋，否则第二批起会收掉仍在视口里的卡片。
+  const decision = decideRecycle({
+    windowLength: renderedItems.value.length,
+    chunkSize: RENDER_CHUNK,
+    heights,
+    spacerTop: spacerTop.value,
+    scrollTop,
+  })
+  if (!decision.drop) return
+  spacerTop.value += decision.droppedHeight
+  renderStart.value += RENDER_CHUNK
+  // 窗口整体下移，预取水位要按新的列表高度重算
+  prefetchAt = 0
+  schedulePrefetch()
+}
+
+/**
+ * 往回滚时把占位还原成真实卡片：否则用户向上翻会撞见一块空白。
+ *
+ * 用"离占位底部还有一屏半"作门槛提前还原，让真实卡片先渲染好再到眼前，避免还原瞬间被看见。
+ */
+function maybeRestoreRecycled(scrollTop: number): void {
+  if (renderStart.value === 0) return
+  if (scrollTop > spacerTop.value - viewportHeight * 1.5) return
+  renderStart.value = 0
+  spacerTop.value = 0
+}
+
+function schedulePrefetch(): void {
+  if (exhausted.value) {
+    prefetchAt = 0
+    return
+  }
+  try {
+    const nextTick = Taro.nextTick as unknown as ((callback: () => void) => void) | undefined
+    const createQuery = Taro.createSelectorQuery as unknown as (() => {
+      select: (selector: string) => { boundingClientRect: () => void }
+      exec: (callback: (res: Array<{ height?: number } | null>) => void) => void
+    }) | undefined
+    // 端上能力缺失（H5 骨架期 / 单测环境）就安静退回触底加载，不因为一次测量把翻页搅坏
+    if (typeof nextTick !== 'function' || typeof createQuery !== 'function') {
+      prefetchAt = 0
+      return
+    }
+    // 等这一次渲染落地再量：量早了拿到的是上一批卡片的高度，水位会算小、预取会变晚。
+    nextTick(() => {
+      try {
+        const query = createQuery()
+        query.select('#feed-list').boundingClientRect()
+        query.exec((res) => {
+          const height = res?.[0]?.height ?? 0
+          if (height <= 0) {
+            listHeight = 0
+            prefetchAt = 0
+            return
+          }
+          let viewport = 667
+          try {
+            viewport = Taro.getSystemInfoSync().windowHeight || 667
+          } catch {
+            // 取不到视口高度时用 667 兜底（常见 iPhone 逻辑高度），只影响提前多少，不影响正确性
+          }
+          listHeight = height
+          viewportHeight = viewport
+          prefetchAt = Math.max(0, height - viewport - 400)
+        })
+      } catch {
+        prefetchAt = 0
+      }
+    })
+  } catch {
+    prefetchAt = 0
   }
 }
 
@@ -1446,6 +2056,9 @@ function switchTab(tab: TabKey): void {
   if (snapshot) {
     // 2a. 回切已访问过的 tab：即时恢复，不发请求、不 loading，滚动位置还原（F1-f）
     items.value = snapshot.items
+      renderLimit.value = RENDER_CHUNK
+    renderStart.value = 0
+    spacerTop.value = 0
     pager = snapshot.pager
     exhausted.value = snapshot.exhausted
     moreError.value = ''
@@ -1461,7 +2074,16 @@ function switchTab(tab: TabKey): void {
   void load({ keepList: true })
 }
 
-useReachBottom(() => void loadMore())
+useReachBottom(() => {
+  // 到底了：先把还堵在渲染区外的卡片放上屏（那是用户已经翻到、只是没挂出来的内容），
+  // 再拉下一页。反过来会先发请求，用户面前还是一片"到底了"。
+  if (renderLimit.value < items.value.length) {
+    renderLimit.value += RENDER_CHUNK
+    schedulePrefetch()
+    return
+  }
+  void loadMore()
+})
 
 // F1-f：按 tab 记录滚动位置（回切已访问 tab 时还原；不参与渲染，故不做响应式）
 usePageScroll((event) => {
@@ -1469,6 +2091,19 @@ usePageScroll((event) => {
   // 于是"返回原位置"变成"静默无效"——这条守卫就是让下面那次还原真的能落地。
   if (restorePending) return
   rememberFeedScroll(activeTab.value, event.scrollTop)
+  // 往回翻：先把顶部占位还原成真实卡片，别让用户撞见一块空白
+  maybeRestoreRecycled(event.scrollTop)
+  // 分批渲染先放行：渲染区尾部还没挂出来的卡片堵在前面，预取也就没意义
+  maybeInflate(event.scrollTop)
+  // 顶部回收：把已经滑出视口的批次换成等高占位（位置不动，DOM 少背一批）
+  void maybeRecycleTop(event.scrollTop)
+  // 预取（P2-1 的一部分）：离底还有一屏时就开始拉下一页，而不是等"触底"再拉。触底触发会在
+  // 滑到页底的那一帧才发请求，用户必然看到一次白等；提前一屏把这次等待藏进滚动里。
+  // loadMore 自带 loadingMore/exhausted/state 三重闸，重复调用安全。
+  if (prefetchAt > 0 && event.scrollTop >= prefetchAt) {
+    prefetchAt = 0
+    void loadMore()
+  }
 })
 
 /**
@@ -1524,7 +2159,10 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, refreshing, tabSnapshots, whyVisible, whyText, whyReasonOf, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind, partyWhenOf, partyFullOf, openPublish, publishSheetOpen, publishSheetActions, onPublishPick })
+defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, refreshing, tabSnapshots, whyVisible, whyText, whyReasonOf, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind, partyWhenOf, partyFullOf, openPublish, publishSheetOpen, publishSheetActions, onPublishPick,
+  // 批量处置（多选）
+  selectMode, selectedIds, selectedCount, batchSheetVisible, batchBusy, batchActions,
+  enterBatchMode, exitBatchMode, toggleSelect, onCardTap, onBatchPick })
 
 onMounted(() => {
   void load()
@@ -1572,29 +2210,30 @@ onMounted(() => {
   flex: 1; min-width: 0;
   display: flex; align-items: center; gap: 12rpx;
   height: 64rpx; padding: 0 24rpx;
-  background: var(--feige-surface-muted);
+  background: var(--feige-field-bg);
   border-radius: var(--feige-radius-full);
 }
 .v2-feed__search-entry-icon { flex-shrink: 0; width: 30rpx; height: 30rpx; }
 .v2-feed__search-entry-ph {
   flex: 1; min-width: 0;
-  font-size: calc(25rpx * var(--feige-font-scale, 1));
-  color: var(--feige-text-tertiary);
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
+  /* 占位文字落在 #f2f2f2 输入面上：tertiary #767676 只有 4.06:1，用占位档 #6b6b6b = 4.60:1 */
+  color: var(--feige-text-placeholder);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .v2-feed__publish-pill {
-  padding: 14rpx 30rpx; border-radius: var(--feige-radius-full);
-  background: var(--feige-text); color: var(--feige-bg);
+  padding: 14rpx 30rpx; border-radius: var(--feige-btn-radius);
+  background: var(--feige-btn-bg); color: var(--feige-btn-text);
   font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
-  text { color: var(--feige-bg); }
+  text { color: var(--feige-btn-text); }
 }
 /* 发布按钮一次性气泡：相对 publish-wrap 定位，箭头朝上指向胶囊；展示一次后写存储 */
 .v2-feed__publish-wrap { position: relative; }
 .v2-feed__publish-bubble {
   position: absolute; top: 88rpx; right: 0; z-index: 30;
   width: 320rpx; padding: 16rpx 20rpx; border-radius: var(--feige-radius-md);
-  background: var(--feige-primary); color: #ffffff;
-  font-size: calc(23rpx * var(--feige-font-scale, 1)); line-height: 1.4;
+  background: var(--feige-primary); color: var(--feige-primary-contrast);
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1.4;
   box-shadow: var(--feige-shadow-primary);
   animation: v2-feed-bubble-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1604,18 +2243,24 @@ onMounted(() => {
   border-left: 12rpx solid transparent; border-right: 12rpx solid transparent;
   border-bottom: 12rpx solid var(--feige-primary);
 }
+/* 同 OnboardingGuide：气泡只做位移，不依赖 opacity 起跳（动画被冻结在起始帧时气泡会整块隐形） */
 @keyframes v2-feed-bubble-in {
-  from { opacity: 0; transform: translateY(-8rpx); }
-  to { opacity: 1; transform: translateY(0); }
+  from { transform: translateY(-8rpx); }
+  to { transform: translateY(0); }
 }
-/* 管理模式黄条：信息流顶部流内提示（与个人中心同色口径） */
-.v2-feed__admin-banner {
-  display: flex; align-items: center; justify-content: center; gap: 12rpx;
-  margin: 8rpx 28rpx 0; padding: 12rpx 0; border-radius: 14rpx;
-  background: var(--feige-warning-bg); color: var(--feige-warning);
-  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
+/* 撤销条：处置后悬浮在底部安全区上方，点一次即回滚（6s 自动消失） */
+.v2-feed__undo {
+  position: fixed; left: 28rpx; right: 28rpx;
+  bottom: calc(env(safe-area-inset-bottom) + 32rpx);
+  z-index: 900;
+  display: flex; align-items: center; justify-content: space-between; gap: 24rpx;
+  padding: 22rpx 28rpx; border-radius: var(--feige-radius-md);
+  background: var(--feige-text); color: var(--feige-bg);
+  box-shadow: 0 12rpx 32rpx rgba(0, 0, 0, 0.18);
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
 }
-.v2-feed__admin-banner-icon { width: 30rpx; height: 30rpx; }
+.v2-feed__undo-text { flex: 1; opacity: 0.86; }
+.v2-feed__undo-action { font-weight: 700; color: var(--feige-primary, #000000); }
 /* ── 极简文字 tab ── */
 .v2-feed__tabs { display: flex; gap: 36rpx; padding: 8rpx 32rpx 0; }
 /* Threads 式选中指示：主文字色下划线贴字宽（2026-10-07 实测 threads.com 顶部双 tab） */
@@ -1633,12 +2278,12 @@ onMounted(() => {
 /* ── 「为什么看到这条」（F1-h）：规则化解释面板 ── */
 .v2-feed__why { display: flex; flex-direction: column; gap: 14rpx; padding: 8rpx 4rpx 4rpx; }
 .v2-feed__why-text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.6; }
-.v2-feed__why-note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
+.v2-feed__why-note { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
 /* ── 局部刷新条（F1-f）：切 Tab 拉取期间保留旧列表，顶部一条细进度提示 ── */
 .v2-feed__refreshing {
   display: flex; align-items: center; gap: 12rpx;
   padding: 14rpx 32rpx 6rpx;
-  color: var(--feige-text-tertiary); font-size: calc(21rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 .v2-feed__refreshing-bar {
   width: 28rpx; height: 28rpx; border-radius: 50%; flex: none;
@@ -1651,33 +2296,76 @@ onMounted(() => {
 .v2-feed__topic-entry {
   display: flex; align-items: center; gap: 14rpx;
   margin: 4rpx 32rpx 8rpx; padding: 18rpx 22rpx;
-  background: var(--feige-surface-muted); border-radius: 18rpx;
+  background: var(--feige-surface-muted); border-radius: var(--feige-radius-md);
 }
 .v2-feed__topic-entry-icon { width: 32rpx; height: 32rpx; flex: none; }
-.v2-feed__topic-entry-label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.v2-feed__topic-entry-label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-feed__topic-entry-hint {
   flex: 1; min-width: 0; text-align: right;
-  color: var(--feige-text-tertiary); font-size: calc(21rpx * var(--feige-font-scale, 1));
+  /* 这行说明文字压在 #efefef 灰卡上：tertiary #767676 只有 3.95:1，改用 secondary #666 = 4.93:1 */
+  color: var(--feige-text-secondary); font-size: calc(24rpx * var(--feige-font-scale, 1));
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .v2-feed__topic-entry-arrow { width: 24rpx; height: 24rpx; flex: none; }
 /* ── Threads 式帖子流：无边框，帖与帖之间 border-top 发丝线（2026-10-09 实测 threads.com：
       每帖 border-top 0.667px，首帖无线；首帖无线靠相邻选择器天然成立，末帖也不再拖线） ── */
 .v2-feed__list { display: flex; flex-direction: column; }
+/* 顶部回收占位盒：容器是 flex 列，子项默认 flex-shrink:1 会把这个"高度"压掉——
+   一旦被压缩，页面总高变短、下方卡片整体上移，等于自己制造跳动。必须 flex:none 钉死。 */
+.v2-feed__recycled { flex: none; width: 100%; }
 .v2-feed__post {
   display: flex; gap: 20rpx;
   padding: 24rpx 28rpx;
+  position: relative;
 }
-.v2-feed__post + .v2-feed__post { border-top: 1rpx solid var(--feige-border); }
+/* 批量多选：选中卡整体压一层浅底，选中点在右侧固定位置（不影响卡片原有排版） */
+.v2-feed__post--selected { background: var(--feige-surface-muted); }
+.v2-feed__select-dot {
+  position: absolute; right: 12rpx; top: 50%; margin-top: -18rpx;
+  width: 36rpx; height: 36rpx; border-radius: 50%;
+  border: 2rpx solid var(--feige-border); background: var(--feige-bg);
+  display: flex; align-items: center; justify-content: center;
+}
+.v2-feed__select-dot--on { border-color: var(--feige-cta); background: var(--feige-cta); }
+.v2-feed__select-tick { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1; color: var(--feige-on-cta); }
+/* 批量底部条：吸附在安全区上方，只在多选态出现 */
+.v2-feed__batch-bar {
+  position: fixed; left: 0; right: 0;
+  bottom: calc(env(safe-area-inset-bottom) + 20rpx);
+  z-index: 950;
+  display: flex; align-items: center; gap: 20rpx;
+  padding: 20rpx 28rpx; margin: 0 24rpx;
+  border-radius: var(--feige-radius-md);
+  background: var(--feige-text); color: var(--feige-bg);
+  box-shadow: 0 12rpx 32rpx rgba(0, 0, 0, 0.18);
+}
+/* 宽屏：多选条原来按视口铺满（left:0/right:0），在 640 主栏里会横跨整屏压住左栏 */
+@media screen and (min-width: 900px) {
+  .v2-feed__batch-bar {
+    left: calc(var(--h5-col-left) + 12PX);
+    right: auto;
+    width: calc(640PX - 24PX);
+    box-sizing: border-box;
+    margin: 0;
+  }
+}
+.v2-feed__batch-count { flex: 1; font-size: calc(26rpx * var(--feige-font-scale, 1)); }
+.v2-feed__batch-exit { font-size: calc(26rpx * var(--feige-font-scale, 1)); opacity: 0.75; padding: 8rpx 12rpx; }
+.v2-feed__batch-go { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; padding: 8rpx 12rpx; }
+.v2-feed__batch-go--disabled { opacity: 0.45; }
+.v2-feed__post + .v2-feed__post { border-top: var(--feige-divider-width) solid var(--feige-divider-color); }
 /* 列表项淡入：新挂载帖子自下 8rpx 淡入 240ms（翻页/切 Tab 换列表时逐项入场）。
    骨架项自带 pulse 呼吸，用 :not(--skeleton) 排除避免叠加；
    点赞乐观更新只替换卡片对象引用、DOM key 复用，不会重播本动画 */
 .v2-feed__post:not(.v2-feed__post--skeleton) {
   animation: v2-feed-post-enter 0.24s ease-out;
 }
+/* 入场只做位移：卡片是每帖的正文，不能"靠动画结束才可见"。实测动画被节流/冻结时
+   from 的 opacity:0 会让整屏帖子保持透明（DOM 完好、截图空白）；去掉 opacity 后
+   最坏情况只是整体偏移 8rpx。 */
 @keyframes v2-feed-post-enter {
-  from { opacity: 0; transform: translateY(8rpx); }
-  to { opacity: 1; transform: translateY(0); }
+  from { transform: translateY(8rpx); }
+  to { transform: translateY(0); }
 }
 .v2-feed__post--first { padding-top: 20rpx; }
 .v2-feed__post-avatar-col { padding-top: 2rpx; }
@@ -1688,7 +2376,7 @@ onMounted(() => {
 .v2-feed__post-head { display: flex; align-items: center; justify-content: space-between; }
 .v2-feed__post-id { display: flex; align-items: center; gap: 8rpx; min-width: 0; }
 .v2-feed__author {
-  color: var(--feige-text); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  color: var(--feige-text); font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .v2-feed__verified { width: 26rpx; height: 26rpx; flex-shrink: 0; }
@@ -1696,22 +2384,26 @@ onMounted(() => {
 .v2-feed__anon-tag {
   padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
   background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   white-space: nowrap; flex-shrink: 0;
 }
 .v2-feed__post-time { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
 /* ⋯ 菜单钮：官方三点图标（threads.com path），点距与热区保持原口径 */
 .v2-feed__post-more { display: flex; align-items: center; padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; margin-left: auto; }
 .v2-feed__post-more-icon { width: 36rpx; height: 36rpx; }
-.v2-feed__post-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
+.v2-feed__post-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
 .v2-feed__post-body {
-  color: var(--feige-text); font-size: calc(30rpx * var(--feige-font-scale, 1)); line-height: 1.5;
+  color: var(--feige-text); font-size: calc(32rpx * var(--feige-font-scale, 1)); line-height: 1.5;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
 }
 .v2-feed__post-cover-wrap { position: relative; margin-top: 4rpx; }
+/* 单图封面固定 4:3（P2-1）：此前 `widthFix` 要等图片解码完才知道高度，滚动过程中每张图
+   落地都会重排一次，是信息流掉帧的主要来源。改成定高框 + aspectFill 后，卡片高度在渲染前
+   就是确定的——首屏骨架不再抖动，滚动也不必为图片重排。裁剪发生在框内，视觉上是"统一比例"。 */
+.v2-feed__post-cover-wrap { position: relative; width: 100%; padding-bottom: 75%; overflow: hidden; border-radius: var(--feige-radius-md); }
 .v2-feed__post-cover {
-  width: 100%; height: auto;
-  border-radius: 16rpx;
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  border-radius: var(--feige-radius-md);
   background: var(--feige-surface-muted);
   display: block;
 }
@@ -1748,13 +2440,13 @@ onMounted(() => {
   vertical-align: top;
 }
 .v2-feed__carousel-cell:first-child { width: 88%; }
-.v2-feed__carousel-img { width: 100%; height: 100%; border-radius: 16rpx; background: var(--feige-surface-muted); display: block; }
+.v2-feed__carousel-img { width: 100%; height: 100%; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted); display: block; }
 .v2-feed__carousel-counter {
   position: absolute; right: 12rpx; bottom: 12rpx;
   padding: 4rpx 16rpx;
   border-radius: var(--feige-radius-full);
   background: rgba(0, 0, 0, 0.55);
-  text { color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
+  text { color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
 }
 .v2-feed__repost-submit { margin-top: 20rpx; }
 /* ── 点赞弹跳动画（Threads 心形：点按按钮 scale 1→1.3→1，200ms，紧凑回弹）── */
@@ -1765,8 +2457,8 @@ onMounted(() => {
   50% { transform: scale(1.3); }
   100% { transform: scale(1); }
 }
-.v2-feed__act-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-.v2-feed__act-count--liked { color: var(--feige-danger); }
+.v2-feed__act-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-feed__act-count--liked { color: var(--feige-danger-text); }
 /* ── 双击点赞心形爆裂（Threads/IG 手势反馈）── */
 .v2-feed__burst {
   position: absolute; inset: 0;
@@ -1807,7 +2499,7 @@ onMounted(() => {
 .v2-feed__pin-tag {
   padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
   background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   white-space: nowrap;
 }
 /* 内容状态标签：与内容详情横幅、个人主页条目标签同一枚（shared/content-status），
@@ -1815,13 +2507,13 @@ onMounted(() => {
 .v2-feed__state-tag {
   padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
   background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   white-space: nowrap;
 }
 /* ── 转发引用块（Threads 引用式转发）：浅灰底 + 左侧竖线 ── */
 .v2-feed__repost-quote {
   display: flex; gap: 16rpx; margin-top: 4rpx;
-  padding: 16rpx 18rpx; border-radius: 16rpx;
+  padding: 16rpx 18rpx; border-radius: var(--feige-radius-md);
   background: var(--feige-surface-muted);
 }
 .v2-feed__repost-quote-bar {
@@ -1830,11 +2522,11 @@ onMounted(() => {
 }
 .v2-feed__repost-quote-body { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
 .v2-feed__repost-quote-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.4; }
-.v2-feed__repost-quote-hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-feed__repost-quote-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 /* ── 投票帖骨架：均匀灰条（列表无计票，未投票态）── */
 .v2-feed__poll { display: flex; flex-direction: column; gap: 14rpx; margin-top: 6rpx; }
 .v2-feed__poll-option {
-  padding: 20rpx 22rpx; border-radius: 16rpx;
+  padding: 20rpx 22rpx; border-radius: var(--feige-radius-md);
   background: var(--feige-surface-muted);
 }
 .v2-feed__poll-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.4; }
@@ -1842,73 +2534,100 @@ onMounted(() => {
 .v2-feed__party {
   display: flex; flex-direction: column; gap: 8rpx;
   margin-top: 6rpx; padding: 18rpx 22rpx;
-  border-radius: 16rpx;
+  border-radius: var(--feige-radius-md);
   background: var(--feige-surface-muted);
 }
 .v2-feed__party-head { display: flex; align-items: center; gap: 14rpx; }
 .v2-feed__party-tag {
   padding: 2rpx 16rpx; border-radius: var(--feige-radius-full);
   background: var(--feige-primary-soft); color: var(--feige-primary);
-  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
 }
-.v2-feed__party-count { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-.v2-feed__party-state { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); font-weight: 600; }
+.v2-feed__party-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-feed__party-state { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); font-weight: 600; }
 .v2-feed__party-when, .v2-feed__party-where { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
 /* 底部加载更多：更小更淡 */
-.v2-feed__list .feige-more { font-size: calc(20rpx * var(--feige-font-scale, 1)); padding: 20rpx 0; opacity: 0.75; }
+.v2-feed__list .feige-more { font-size: calc(24rpx * var(--feige-font-scale, 1)); padding: 20rpx 0; opacity: 0.75; }
 
 /* ── 首屏骨架屏：与真实帖子同布局，浅灰块 + 轻微呼吸（全部走 CSS 变量，深浅色自适应）── */
 .v2-feed__skeleton { display: flex; flex-direction: column; }
 .v2-feed__post--skeleton { cursor: default; }
 .v2-feed__sk {
   background: var(--feige-surface-muted);
-  border-radius: 8rpx;
+  border-radius: var(--feige-radius-xs);
   animation: v2-feed-sk-pulse 1.4s ease-in-out infinite;
 }
 .v2-feed__sk-avatar { width: 72rpx; height: 72rpx; border-radius: 50%; flex: none; }
-.v2-feed__sk-line { height: 28rpx; width: 100%; border-radius: 8rpx; }
+.v2-feed__sk-line { height: 28rpx; width: 100%; border-radius: var(--feige-radius-xs); }
 .v2-feed__sk-line--head { width: 180rpx; }
 .v2-feed__sk-line--short { width: 64%; }
-.v2-feed__sk-media { width: 100%; height: 320rpx; border-radius: 16rpx; margin-top: 8rpx; }
+.v2-feed__sk-media { width: 100%; height: 320rpx; border-radius: var(--feige-radius-md); margin-top: 8rpx; }
 @keyframes v2-feed-sk-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.5; }
 }
 
-/* ── 宽屏 Threads 式右侧面板（窄屏隐藏）── */
-.v2-feed__aside { display: none; }
+/* 宽屏左 rail 已经有"肥哥"品牌位，主栏顶栏再放一个就是同一屏两个一样的 logo。
+   之前这条规则只在 ≥1240px 生效，900–1239px（iPad 横屏 1024）会同时出现两枚 → 抬到 ≥900。 */
 @media screen and (min-width: 900px) {
+  .v2-feed__logo { display: none; }
+}
+
+/* ── 宽屏 Threads 式右侧面板（窄屏隐藏）── */
+/* 2026-11-07 修复：原来 position:fixed + right:32px + width:320px 是钉在【视口右边】，
+   而主栏是 640px 居中（见 app.scss 的 .taro_page { max-width:640PX; margin:0 auto }）。
+   1280 宽时主栏占 320..960，aside 落在 948..1268 —— 压住主栏 12px，视觉上像一块脱队浮层。
+   现在改成锚在主栏右缘（left: calc(50% + 336px) = 主栏半宽 320 + 16 间距），
+   宽度吃掉剩余空间并封顶 320px；只有视口真的放得下（≥1240px）才显示。 */
+.v2-feed__aside { display: none; }
+@media screen and (min-width: 1240px) {
   .v2-feed__aside {
     display: flex;
     flex-direction: column;
     gap: 24rpx;
     position: fixed;
-    top: 40px;
-    right: 32px;
-    width: 320px;
+    /* 1307px 实测：原来只 top:40px，侧栏卡片下方到视口底部是 body 的纯黑背景，
+       主栏却是通高白底 —— 右侧变成一块 433×820 的黑洞。改成通高白栏，与主栏同高。 */
+    top: 0;
+    bottom: 0;
+    padding-top: 40PX;
+    padding-bottom: 24PX;
+    box-sizing: border-box;
+    overflow-y: auto;
+    background: var(--feige-bg);
+    /* 与 app.scss 的宽屏"成组居中"对齐：主栏左 = 50% - 436PX、宽 640，
+       所以侧栏左 = 50% + 220PX（= 主栏右缘 + 16 间距），固定 320 宽。
+       这里必须用大写 PX：Taro 的 pxtransform 会把小写 px 换成 rem
+       （336px → 8.4rem，运行时 html 基准 37.5px 只剩 315px），差出来的几像素会压到主栏上。 */
+    left: calc(50% + 220PX);
+    right: auto;
+    width: 320PX;
+    max-width: 320PX;
   }
+  /* 主栏顶栏已有通栏搜索入口，侧栏的搜索卡片是重复入口，宽屏下收起 */
   .v2-feed__aside-search {
-    display: flex; align-items: center; gap: 14rpx;
-    height: 84rpx; padding: 0 32rpx;
-    background: var(--feige-surface-muted);
-    border-radius: var(--feige-radius-full);
-    text { color: var(--feige-text-tertiary); font-size: calc(27rpx * var(--feige-font-scale, 1)); }
+    display: none;
+  }
+  /* 宽屏左 rail 已经有"肥哥"品牌位，主栏顶栏再放一个就是 100px 内两个一样的 logo（1307px 截图取证）。
+     隐藏行内品牌，搜索框顺势撑满，顶栏变成"只做搜索"的桌面形态。 */
+  .v2-feed__logo {
+    display: none;
   }
   .v2-feed__aside-search-icon { width: 32rpx; height: 32rpx; }
   .v2-feed__aside-panel {
     background: var(--feige-surface-muted);
-    border-radius: 24rpx;
+    border-radius: var(--feige-radius-lg);
     padding: 28rpx;
     display: flex; flex-direction: column; gap: 8rpx;
   }
   .v2-feed__aside-title {
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text);
     padding: 8rpx 16rpx 16rpx;
   }
   .v2-feed__aside-item {
     display: flex; align-items: center; gap: 18rpx;
     padding: 18rpx 16rpx;
-    border-radius: 16rpx;
+    border-radius: var(--feige-radius-md);
     &:active { background: var(--feige-border); }
     text { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
   }
@@ -1937,7 +2656,7 @@ onMounted(() => {
 .v2-feed__report-detail-count {
   display: block;
   text-align: right;
-  font-size: calc(21rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-tertiary);
 }
 .v2-feed__report-confirm-text {
@@ -1947,6 +2666,7 @@ onMounted(() => {
   line-height: 1.6;
 }
 .v2-feed__report-submit {
+  text-align: center;
   margin-top: 20rpx;
   width: 100%;
   height: 80rpx;
@@ -1954,7 +2674,7 @@ onMounted(() => {
   border: 0;
   border-radius: var(--feige-radius-full);
   background: var(--feige-cta);
-  color: #ffffff;
+  color: var(--feige-on-cta);
   font-size: calc(28rpx * var(--feige-font-scale, 1));
   font-weight: 700;
 }
@@ -1963,16 +2683,16 @@ onMounted(() => {
 .v2-feed__share-wrap { display: flex; flex-direction: column; }
 .v2-feed__share-poster-img {
   width: 100%;
-  border-radius: 16rpx;
-  border: 1rpx solid var(--feige-border);
+  border-radius: var(--feige-radius-md);
+  border: 1PX solid var(--feige-border);
   margin-bottom: 16rpx;
 }
 .v2-feed__share-poster-loading {
   padding: 120rpx 0;
   text-align: center;
-  font-size: calc(25rpx * var(--feige-font-scale, 1));
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-tertiary);
   margin-bottom: 16rpx;
 }
-.v2-feed__share-sub { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-weight: 400; }
+.v2-feed__share-sub { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-weight: 400; }
 </style>

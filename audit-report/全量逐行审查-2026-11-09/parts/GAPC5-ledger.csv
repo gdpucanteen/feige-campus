@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqPaymentChannelConfigStore.java,103,完整读,102,无问题,,version CAS + 0 行区分插入/冲突，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqTenantAccountProvisioning.java,91,完整读,90,无问题,,确定性 UUID 派生 + PK 冲突幂等，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/LockContentions.java,68,完整读,67,无问题,,锁竞争分类纯函数，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/MoneyLockContentionGuard.java,157,完整读,156,无问题,,重试循环 + ThreadLocal depth 防重入，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqActivityRepository.java,217,完整读,216,无问题,,活动费 Long minor 投影，租户谓词齐全,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqActivitySignupRepository.java,268,完整读,267,无问题,,签到状态 CAS，幂等键唯一,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminExportJobRepository.java,213,完整读,212,无问题,,导出任务状态机 CAS，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminPushTargetGateway.java,115,完整读,114,无问题,,推送目标查询，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminPushTaskRepository.java,198,完整读,197,无问题,,推送任务状态机，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminReadGateway.java,964,完整读,963,有问题,GAPC5-P3-001,F_FEE 死字段:104；其余聚合 SQL 租户谓词/GPU/GMV 口径正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdSlotRepository.java,141,完整读,140,无问题,,广告位仓储，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAgreementDocumentRepository.java,110,完整读,109,无问题,,协议文档版本追加，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAiRecordStore.java,464,完整读,463,无问题,,AI 记录存储，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAnnouncementRepository.java,197,完整读,196,无问题,,公告仓储，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqApprovalRepository.java,269,完整读,268,无问题,,审批状态机 PENDING/APPROVED/EXPIRED 闭合，expireStale 同时收 APPROVED 是设计,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqBoardAccessAdapter.java,64,完整读,63,无问题,,板块访问适配器，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqBoardRepository.java,156,完整读,155,无问题,,板块仓储，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqCallbackInboxRepository.java,223,完整读,222,无问题,,回调收件箱幂等，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqClientErrorReportRepository.java,151,完整读,150,无问题,,客户端错误上报，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqContentAccessGateway.java,277,完整读,276,无问题,,内容可见性策略下推，SCHOOL_ONLY 同校校验后再走认证门,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqContentReportRepository.java,184,完整读,183,无问题,,内容举报仓储，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqCourseRatingRepository.java,261,完整读,260,无问题,,评分 BigDecimal(1-5) 非金额，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqCrossTenantReadGateway.java,82,完整读,81,无问题,,跨租户读网关，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqDurableJobRepository.java,281,完整读,280,无问题,,持久化任务状态机，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqEventBacklogProbe.java,233,完整读,232,无问题,,事件积压探测，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqFeedbackTicketRepository.java,259,完整读,258,无问题,,反馈工单状态机，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqForumSettingRepository.java,138,完整读,137,无问题,,论坛设置单行 CAS，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqInboxRepository.java,170,完整读,169,无问题,,收件箱仓储，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqMediaIdempotencyLog.java,36,完整读,35,无问题,,媒体幂等日志，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqMediaObjectRepository.java,348,完整读,347,无问题,,媒体对象仓储，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqModerationQueueRepository.java,245,完整读,244,无问题,,审核队列状态机，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNavConfigRepository.java,190,完整读,189,有问题,GAPC5-P3-002,version 用 Integer.class 回查:84；其余 CAS 正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationChannelConfigRepository.java,233,完整读,232,有问题,GAPC5-P3-003,upsert read-modify-write 并发首插撞键:92-114；inApp 恒开强制正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationFactGateway.java,366,完整读,365,无问题,,显式 1062 区分去重键/主键，FIND_IN_SET 追加回执幂等，AAD 密文列正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationMuteQueryAdapter.java,92,完整读,91,无问题,,总开关折叠映射与渠道侧同源，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationPreferenceGateway.java,245,完整读,244,无问题,,缺失行=全开启，CSV 字典序规范化，硬编码 Asia/Shanghai 已注释,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqOperationAuditGateway.java,282,完整读,281,无问题,,append-only 无 UPDATE/DELETE，UNKNOWN 折 IS NULL，括号语义正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqPageTemplateRepository.java,444,完整读,443,无问题,,revision append-only + SHA-256 校验和，release CAS-on-state，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqPlatformContactConfigRepository.java,112,完整读,111,有问题,GAPC5-P3-002,version 用 Integer.class 回查:89（与 NavConfig 同模式）；哨兵单行 CAS 正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqQuestionAccessGateway.java,117,完整读,116,无问题,,题目答案授权：行政放行/租户不匹配拒/同校认证放行，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqQuestionBankRepository.java,187,完整读,186,无问题,,题干/答案双投影，普通读不选 answer_ciphertext，AAD 分列正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqScheduleRepository.java,452,完整读,451,无问题,,batchKey 幂等重放，旧批次转历史不删，CAS 带 tenant 谓词,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqSearchBuildRunRepository.java,168,完整读,167,无问题,,构建游标 CAS，ES BLOCKED 已显式声明，正确,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqSearchMirrorStore.java,390,完整读,389,无问题,,可见性白名单下推，存在性探针泄漏已修（V75/V79），onDuplicateKey 带表名限定,GAP@wave1
+GAPC5,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqSettlementGateway.java,96,完整读,95,无问题,,桥接 money 上下文，可判定失败翻 REJECTED，PENDING/REVERSED 折 REJECTED，正确,GAP@wave1

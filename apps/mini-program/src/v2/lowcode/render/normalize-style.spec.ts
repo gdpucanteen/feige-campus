@@ -81,6 +81,38 @@ describe('normalizeLowcodeStyle', () => {
     expect(colorOnly.style['border-color']).toBe('#d48806')
   })
 
+  // ---------- 2026-11-09 逐边边框：只留一条发丝线 ----------
+  it('逐边边框：四边简写之外单边覆盖；width=0 拆边；只给边色只改该边颜色', () => {
+    const hairline = normalizeLowcodeStyle({
+      borderWidth: 1,
+      borderColor: '#000000',
+      borderBottomWidth: 1,
+      borderBottomColor: 'token:primary',
+      borderTopWidth: 0,
+    } as unknown as LowcodeStyle, THEME)
+    expect(hairline.issues).toEqual([])
+    expect(hairline.style.border).toBe('1rpx solid #000000')
+    expect(hairline.style['border-bottom']).toBe('1rpx solid #1677ff')
+    expect(hairline.style['border-top-width']).toBe('0')
+    expect(hairline.style['border-top-style']).toBe('none')
+
+    const dotted = normalizeLowcodeStyle({
+      borderWidth: 2,
+      borderColor: '#333333',
+      borderStyle: 'dotted',
+    } as unknown as LowcodeStyle, THEME)
+    expect(dotted.style.border).toBe('2rpx dotted #333333')
+
+    const colorOnly = normalizeLowcodeStyle({
+      borderRightColor: 'token:warning',
+      borderLeftWidth: 3,
+      borderColor: '#444444',
+    } as unknown as LowcodeStyle, THEME)
+    expect(colorOnly.issues).toEqual([])
+    expect(colorOnly.style['border-left']).toBe('3rpx solid #444444')
+    expect(colorOnly.style['border-right-color']).toBe('#d48806')
+  })
+
   it('boxShadow/opacity/overflow 直传', () => {
     const { style } = normalizeLowcodeStyle(
       { boxShadow: '0 4rpx 12rpx rgba(0,0,0,0.08)', opacity: 0.5, overflow: 'hidden' } as unknown as LowcodeStyle,

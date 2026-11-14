@@ -9,6 +9,8 @@ const { taro, lowcodeApi, clientApi } = vi.hoisted(() => ({
   taro: {
     getCurrentPages: vi.fn(),
     navigateTo: vi.fn(),
+    navigateBack: vi.fn(),
+    switchTab: vi.fn(),
     showToast: vi.fn(),
     getStorageSync: vi.fn(),
     showModal: vi.fn(),
@@ -24,9 +26,12 @@ vi.mock('../../../services/api/lowcode', () => lowcodeApi)
 vi.mock('../../../services/api/client', () => clientApi)
 
 import { taroActionPlatform, taroDataSourceTransport, taroRuntimeTransport } from '../transports'
+import { resetToastDedupeForTest } from '../../../shared/toast'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
+  resetToastDedupeForTest()
   taro.getCurrentPages.mockReturnValue([])
 })
 
@@ -77,6 +82,18 @@ describe('taroActionPlatform 的导航与当前路径', () => {
     await vi.waitFor(() => expect(taro.showToast).toHaveBeenCalledTimes(1))
 
     expect(taro.showToast).toHaveBeenCalledWith({ title: '页面打开失败', icon: 'none' })
+  })
+
+  it('navigateBack 有历史栈时直接返回；无历史栈时兜底 switchTab 回信息流', async () => {
+    taro.navigateBack.mockResolvedValue({})
+    platform.navigateBack()
+    await vi.waitFor(() => expect(taro.navigateBack).toHaveBeenCalledTimes(1))
+    expect(taro.switchTab).not.toHaveBeenCalled()
+
+    taro.navigateBack.mockRejectedValue(new Error('navigateBack:fail no page'))
+    taro.switchTab.mockResolvedValue({})
+    platform.navigateBack()
+    await vi.waitFor(() => expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' }))
   })
 
   it('currentPath 取栈顶页面路由；页面栈为空时返回空串而不是 undefined', () => {

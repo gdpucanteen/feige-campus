@@ -799,21 +799,16 @@ public final class CommentApplicationService {
         }
     }
 
-    private CommentView view(Comment comment, AccessDecision decision, AuthorSnapshot snapshot) {
-        return view(comment, decision, snapshot, null, null);
-    }
-
-    /** P1-3：已删楼层占位视图——回复数归零、回复者预览缺席（与 replies 空页/详情整楼隐藏同口径）。 */
+    /**
+     * P1-3：已删楼层占位视图——回复数归零、回复者预览缺席（与 replies 空页/详情整楼隐藏同口径）。
+     * 注：原来的三参/四参 {@code view(...)} 重载在全文件已无调用点（只有五参重载被用），
+     * spotbugs {@code UPM_UNCALLED_PRIVATE_METHOD} 判死，故删除——保留会让"改漏一处"看起来仍能编译。
+     */
     private static CommentView withZeroedReplies(CommentView v) {
         return new CommentView(v.commentId(), v.contentId(), v.parentId(), v.rootId(),
                 v.body(), v.exposedAuthorId(), v.authorHandle(), v.maskedAuthor(), v.status(),
                 v.denied(), v.denial(), 0, v.mediaIds(), null, v.createdAt(),
                 v.authorPersona(), v.ownedByViewer());
-    }
-
-    private CommentView view(Comment comment, AccessDecision decision, AuthorSnapshot snapshot,
-                             List<ReplyAuthor> replyAuthors) {
-        return view(comment, decision, snapshot, replyAuthors, null);
     }
 
     private CommentView view(Comment comment, AccessDecision decision, AuthorSnapshot snapshot,

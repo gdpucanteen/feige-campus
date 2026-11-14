@@ -49,4 +49,27 @@ class AnnouncementTest {
         assertThatThrownBy(() -> expired.edited("偷改", "正文"))
                 .isInstanceOf(V2Exception.class);
     }
+
+    @Test
+    @DisplayName("受众真设置：空白归一 ALL，非法值 400；VERIFIED_ONLY 只有已认证读者可见")
+    void audienceIsRealAndFiltersReaders() {
+        assertThat(draft().audience()).isEqualTo(Announcement.AUDIENCE_ALL);
+
+        var id = com.feige.v2.kernel.id.PublicId.random();
+        Announcement verifiedOnly = Announcement.draft(id, 101L, "仅认证可见", "正文",
+                Announcement.AUDIENCE_VERIFIED_ONLY, com.feige.v2.kernel.id.PublicId.random(), T0);
+        assertThat(verifiedOnly.visibleTo(false)).isFalse();
+        assertThat(verifiedOnly.visibleTo(true)).isTrue();
+        assertThat(verifiedOnly.published(T0, null, 1L).visibleTo(false)).isFalse();
+        assertThat(draft().published(T0, null, 1L).visibleTo(false)).isTrue();
+    }
+
+    @Test
+    @DisplayName("受众是封闭枚举：BOARD_ONLY 没有成员事实源，直接拒")
+    void rejectsUnknownAudience() {
+        assertThatThrownBy(() -> Announcement.draft(com.feige.v2.kernel.id.PublicId.random(), 101L,
+                "标题", "正文", "BOARD_ONLY", com.feige.v2.kernel.id.PublicId.random(), T0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ALL 或 VERIFIED_ONLY");
+    }
 }

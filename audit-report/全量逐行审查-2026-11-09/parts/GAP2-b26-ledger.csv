@@ -1,0 +1,2 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP,packages,packages/i18n/src/locales/zh-CN.json,9151,完整读,9151,有问题,"GAP2-b26-P1-001;GAP2-b26-P2-001;GAP2-b26-P2-002;GAP2-b26-P2-003;GAP2-b26-P2-004;GAP2-b26-P3-001;GAP2-b26-P3-002;GAP2-b26-P3-003;GAP2-b26-P3-004;GAP2-b26-P3-005","inventory 标注 8843 行，实际末行 9151（多 308 行，以实际末行为准）；1-9151 全文逐行读完；含 ratingAppealState.UPHeld 大小写疑似不匹配后端枚举、硬编码广东药科大学中山校区、appIdPlaceholder 残片、save-sort-body 夹字、30+ 处截断 kebab key、单字母 alias 重复翻译等","GAP2@wave1"

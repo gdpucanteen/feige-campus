@@ -6,6 +6,7 @@
           <span class="v2-forum-settings__title">{{ t('admin.v2.forumSettings.title') }}</span>
           <el-tag size="small">{{ t('admin.v2.forumSettings.version') }} {{ version }}</el-tag>
           <el-button :disabled="loading" @click="load">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button @click="openHistory">{{ t('admin.v2.forumSettings.historyButton') }}</el-button>
         </div>
       </template>
 
@@ -34,6 +35,22 @@
           <el-input-number v-else v-model="draft[meta.key]" :min="meta.min" :max="meta.max" />
           <span class="v2-forum-settings__hint">{{ meta.hint }}</span>
         </el-form-item>
+        <h4 class="v2-forum-settings__group">{{ t('admin.v2.forumSettings.groupReaction') }}</h4>
+        <el-form-item :label="t('admin.v2.forumSettings.reactionPublicKinds')">
+          <el-checkbox-group v-model="publicKindsDraft">
+            <el-checkbox v-for="kind in REACTION_KINDS" :key="kind" :value="kind">
+              {{ t(`admin.v2.forumSettings.kind${kind}`) }}
+            </el-checkbox>
+          </el-checkbox-group>
+          <span class="v2-forum-settings__hint">{{ t('admin.v2.forumSettings.reactionPublicKindsHint') }}</span>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.forumSettings.reactionPrimaryKind')">
+          <el-select v-model="primaryKindDraft" class="v2-forum-settings__select">
+            <el-option v-for="kind in publicKindsDraft" :key="kind" :value="kind"
+                       :label="t(`admin.v2.forumSettings.kind${kind}`)" />
+          </el-select>
+          <span class="v2-forum-settings__hint">{{ t('admin.v2.forumSettings.reactionPrimaryKindHint') }}</span>
+        </el-form-item>
         <el-form-item :label="t('admin.v2.forumSettings.labelReason')">
           <el-input v-model="reason" type="textarea" :rows="2" maxlength="200"
                     :placeholder="t('admin.v2.forumSettings.reasonPlaceholder')" />
@@ -47,6 +64,37 @@
         </el-button>
       </template>
     </el-card>
+
+    <el-drawer v-model="historyVisible" :title="t('admin.v2.forumSettings.historyTitle')" size="720px">
+      <div v-loading="historyLoading">
+        <el-empty v-if="!historyLoading && historyItems.length === 0"
+                  :description="t('admin.v2.forumSettings.historyEmpty')" />
+        <el-table v-else :data="historyItems" size="small">
+          <el-table-column :label="t('admin.v2.forumSettings.historyAt')" width="170">
+            <template #default="{ row }">{{ formatAt(row.occurredAt) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.forumSettings.historyActor')" width="150">
+            <template #default="{ row }">
+              <span class="v2-forum-settings__mono">{{ row.actorRole ?? '-' }}</span>
+              <div class="v2-forum-settings__hint">{{ row.actorId }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.forumSettings.historyReason')" prop="reason" />
+          <el-table-column :label="t('admin.v2.forumSettings.historyBefore')" min-width="180">
+            <template #default="{ row }">
+              <span class="v2-forum-settings__mono">{{ row.before || '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.forumSettings.historyAfter')" min-width="180">
+            <template #default="{ row }">
+              <span class="v2-forum-settings__mono">{{ row.after || '-' }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-button v-if="historyHasMore" class="v2-forum-settings__more" :loading="historyLoading"
+                   @click="loadHistory(true)">{{ t('admin.v2.forumSettings.historyLoadMore') }}</el-button>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -54,18 +102,21 @@
 /**
  * V2 论坛设置中心（论坛执行计划 B5）。
  *
- * 服务端事实：values 键集 = 服务端注册表（整数语义）；expectedVersion 乐观锁 +
- * 变更理由必填（落 forum_setting.reason 行内审计）；保存后重启生效（compose-once 如实提示）。
+ * 服务端事实：values 键集 = 服务端注册表（整数/档位字符串两种语义）；expectedVersion 乐观锁 +
+ * 变更理由必填（落 forum_setting.reason 行内审计）；各域装配层按 Supplier 每次请求读当前缓存，
+ * 保存后下一请求即生效（不需要重启，也不必等发布窗口）。
  * 键的分组/文案在前端维护一份展示元数据——键名与取值域的真源仍是服务端注册表，
- * 前端只负责把这些整数框/开关摆好看。
+ * 前端只负责把这些数字框/开关/档位摆好看。
+ * 表态档位（reaction.publicKinds 为 CSV、reaction.primaryKind 为枚举名）是唯二的字符串键，
+ * 写入口已放宽（override 值接受 string），前端按"可见档位 + 主档"两格提交。
  * 匿名发布开关（匿名功能 D11）：content.anonymousPostingEnabled 为 0/1 语义、注册表默认 1。
  * 保存走服务端 merge（P1-10）补丁语义：前端只发 dirty 键，未提交键不会被重置。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { getForumSettings, updateForumSettings } from '../../api/admin'
-import type { AdminForumSettings } from '../../api/admin'
+import { getForumSettingChanges, getForumSettings, updateForumSettings } from '../../api/admin'
+import type { AdminForumSettingChange, AdminForumSettings } from '../../api/admin'
 import { V2ApiError } from '../../api/client'
 import { describeActionFailure } from '../shared/errors'
 
@@ -113,6 +164,17 @@ const CONTENT_KEYS: KeyMeta[] = [
 
 const ALL_KEYS = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].map((meta) => meta.key)
 
+/**
+ * 表态档位（B7-2）是注册表里唯二的字符串键：整数框摆不下，改用复选框 + 下拉。
+ * 真源仍是服务端 REACTION_KIND_DOMAIN（新增档位必须两边同步，前端越界会被 400 拦下）。
+ */
+const REACTION_KINDS = ['LIKE', 'AGREE', 'INSIGHTFUL', 'FUNNY', 'SAD'] as const
+const REACTION_PUBLIC_KEY = 'reaction.publicKinds'
+const REACTION_PRIMARY_KEY = 'reaction.primaryKind'
+
+const publicKindsDraft = ref<string[]>([...REACTION_KINDS])
+const primaryKindDraft = ref<string>('LIKE')
+
 const loading = ref(false)
 const saving = ref(false)
 const version = ref(0)
@@ -128,35 +190,61 @@ function currentOf(key: string, source: AdminForumSettings['values'] | null): nu
   return Number(source?.[key] ?? meta?.defaultValue ?? 0)
 }
 
-const dirty = computed(() => ALL_KEYS.some((key) => {
+const dirty = computed(() => {
   if (!values.value) return false
-  const current = currentOf(key, values.value)
-  const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
-  const proposed = meta?.binary ? (binaryDraft.value[key] ? 1 : 0) : Number(draft.value[key])
-  return proposed !== current
-}))
+  for (const key of ALL_KEYS) {
+    const current = currentOf(key, values.value)
+    const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
+    const proposed = meta?.binary ? (binaryDraft.value[key] ? 1 : 0) : Number(draft.value[key])
+    if (proposed !== current) return true
+  }
+  const currentKinds = readPublicKinds(values.value)
+  const currentPrimary = readPrimaryKind(values.value, currentKinds)
+  return publicKindsDraft.value.join(',') !== currentKinds.join(',')
+    || primaryKindDraft.value !== currentPrimary
+})
+
+/** values 里的档位 CSV → 已过滤数组（未知档位丢弃，空集合回落全部默认档）。 */
+function readPublicKinds(source: AdminForumSettings['values'] | null): string[] {
+  const raw = String(source?.[REACTION_PUBLIC_KEY] ?? '')
+  const parsed = raw.split(',').map((kind) => kind.trim())
+    .filter((kind) => (REACTION_KINDS as readonly string[]).includes(kind))
+  return parsed.length > 0 ? parsed : [...REACTION_KINDS]
+}
+
+function readPrimaryKind(source: AdminForumSettings['values'] | null, visible: string[]): string {
+  const raw = String(source?.[REACTION_PRIMARY_KEY] ?? '').trim()
+  return visible.includes(raw) ? raw : visible[0]
+}
 
 async function load(): Promise<void> {
   loading.value = true
   try {
     const data = await getForumSettings()
-    values.value = data.values
-    version.value = data.version
-    const next: Record<string, number> = {}
-    const binaries: Record<string, boolean> = {}
-    for (const key of ALL_KEYS) {
-      const value = currentOf(key, data.values)
-      next[key] = value
-      const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
-      if (meta?.binary) binaries[key] = value === 1
-    }
-    draft.value = next
-    binaryDraft.value = binaries
+    applyResolved(data.values, data.version)
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
   } finally {
     loading.value = false
   }
+}
+
+/** 把服务端 values/version 同步到草稿：整数键、0/1 镜像、表态档位三块一起刷，避免半新半旧。 */
+function applyResolved(source: AdminForumSettings['values'], nextVersion: number): void {
+  version.value = nextVersion
+  values.value = source
+  const next: Record<string, number> = {}
+  const binaries: Record<string, boolean> = {}
+  for (const meta of [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS]) {
+    const value = currentOf(meta.key, source)
+    next[meta.key] = value
+    if (meta.binary) binaries[meta.key] = value === 1
+  }
+  draft.value = next
+  binaryDraft.value = binaries
+  const kinds = readPublicKinds(source)
+  publicKindsDraft.value = kinds
+  primaryKindDraft.value = readPrimaryKind(source, kinds)
 }
 
 async function save(): Promise<void> {
@@ -165,30 +253,34 @@ async function save(): Promise<void> {
     ElMessage.warning(t('admin.v2.forumSettings.reasonTooShort'))
     return
   }
+  if (publicKindsDraft.value.length === 0) {
+    ElMessage.warning(t('admin.v2.forumSettings.reactionKindsRequired'))
+    return
+  }
+  if (!publicKindsDraft.value.includes(primaryKindDraft.value)) {
+    ElMessage.warning(t('admin.v2.forumSettings.reactionPrimaryRequired'))
+    return
+  }
   if (!dirty.value) {
     ElMessage.warning(t('admin.v2.forumSettings.noChanges'))
     return
   }
-  const overrides: Record<string, number> = {}
+  const overrides: Record<string, number | string> = {}
   for (const meta of [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS]) {
     const current = currentOf(meta.key, values.value)
     const proposed = meta.binary ? (binaryDraft.value[meta.key] ? 1 : 0) : Number(draft.value[meta.key])
     if (proposed !== current) overrides[meta.key] = proposed
   }
+  if (publicKindsDraft.value.join(',') !== readPublicKinds(values.value).join(',')) {
+    overrides[REACTION_PUBLIC_KEY] = publicKindsDraft.value.join(',')
+  }
+  if (primaryKindDraft.value !== readPrimaryKind(values.value, readPublicKinds(values.value))) {
+    overrides[REACTION_PRIMARY_KEY] = primaryKindDraft.value
+  }
   saving.value = true
   try {
     const saved = await updateForumSettings({ expectedVersion: version.value, reason: text, overrides })
-    version.value = saved.version
-    values.value = saved.values
-    const next: Record<string, number> = {}
-    const binaries: Record<string, boolean> = {}
-    for (const meta of [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS]) {
-      const value = currentOf(meta.key, saved.values)
-      next[meta.key] = value
-      if (meta.binary) binaries[meta.key] = value === 1
-    }
-    draft.value = next
-    binaryDraft.value = binaries
+    applyResolved(saved.values, saved.version)
     reason.value = ''
     ElMessage.success(`${t('admin.v2.forumSettings.saved')}（${t('admin.v2.forumSettings.version')} ${version.value}）；${t('admin.v2.forumSettings.effectiveNote')}`)
   } catch (cause) {
@@ -213,7 +305,47 @@ async function save(): Promise<void> {
   }
 }
 
-defineExpose({ load, save, values, draft, binaryDraft, version, reason, dirty, FLOOD_KEYS, SOCIAL_KEYS, CONTENT_KEYS })
+/* ---------------------------------------------------------------- 变更记录（W2-T-P1-001）
+ * 行内 version/reason 只保留最新一份：第二次保存就把第一次的理由和旧值抹掉了。
+ * 历史来自 append-only 审计行（FORUM_SETTINGS_UPDATE），因此能看到**其他管理员**的修改。
+ */
+const historyVisible = ref(false)
+const historyLoading = ref(false)
+const historyItems = ref<AdminForumSettingChange[]>([])
+const historyCursor = ref<string | null>(null)
+const historyHasMore = ref(false)
+
+function formatAt(iso: string): string {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
+}
+
+async function openHistory(): Promise<void> {
+  historyVisible.value = true
+  historyItems.value = []
+  historyCursor.value = null
+  historyHasMore.value = false
+  await loadHistory(false)
+}
+
+/** append=true 是"加载更多"：沿用上一页游标，结果追加而不是覆盖。 */
+async function loadHistory(append: boolean): Promise<void> {
+  historyLoading.value = true
+  try {
+    const page = await getForumSettingChanges({ cursor: historyCursor.value ?? undefined, limit: 20 })
+    historyItems.value = append ? [...historyItems.value, ...page.items] : page.items
+    historyCursor.value = page.nextCursor ?? null
+    historyHasMore.value = page.hasMore
+  } catch (cause) {
+    ElMessage.error(`${t('admin.v2.forumSettings.historyFailed')}：${describeActionFailure(cause)}`)
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+defineExpose({ load, save, values, draft, binaryDraft, version, reason, dirty, FLOOD_KEYS, SOCIAL_KEYS, CONTENT_KEYS,
+  publicKindsDraft, primaryKindDraft, REACTION_KINDS, openHistory, loadHistory, historyVisible, historyItems,
+  historyHasMore, historyCursor })
 
 onMounted(() => {
   void load()
@@ -239,7 +371,18 @@ onMounted(() => {
 }
 .v2-forum-settings__hint {
   margin-left: 8px;
-  color: #909399;
+  color: var(--feige-text-secondary);
   font-size: 12px;
+}
+.v2-forum-settings__select {
+  width: 220px;
+}
+.v2-forum-settings__mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+.v2-forum-settings__more {
+  margin-top: 12px;
 }
 </style>

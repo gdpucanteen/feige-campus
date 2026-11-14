@@ -465,8 +465,13 @@ public final class ContentApplicationService {
      * P2-12 板块闸：boardId 非空时必须在本租户下存在且 active——幽灵板块/外校板块 ID
      * 不再能落库。端口缺席（测试台架/降级形态）按可选能力口径放行并登记在案；
      * 生产装配必接（V2ContentConfiguration）。
+     *
+     * <p>V-full 追加：管理端建板块时的"仅认证学生可发帖"（{@code requiresVerification}）此前只
+     * 落库 {@code board.verified_only} 并在用户侧列表中回显，发布链路从不读它——等于一个存了不
+     * 执行的复选框。这里在同一个闸里把认证要求也收口：未认证作者发/转到该板块直接 403，
+     * 管理端身份（板块预置内容/官方帖）不受限。
      */
-    private void requireActiveBoard(long tenantId, PublicId boardId) {
+    private void requireActiveBoard(CommandContext ctx, PublicId boardId) {
         if (boardId == null) {
             return;
         }
@@ -474,8 +479,12 @@ public final class ContentApplicationService {
         if (port == null) {
             return;
         }
-        if (!port.activeBoardExists(tenantId, boardId)) {
+        if (!port.activeBoardExists(ctx.tenantId(), boardId)) {
             throw ErrorCode.VALIDATION_FAILED.of("板块不存在或未开放: " + boardId.value());
+        }
+        if (!ctx.administrative() && !ctx.verification().verified()
+                && port.activeBoardRequiresVerification(ctx.tenantId(), boardId)) {
+            throw ErrorCode.ACCESS_DENIED.of("该板块仅限已认证学生发帖：请先完成学生认证后再发布");
         }
     }
 
@@ -644,7 +653,7 @@ public final class ContentApplicationService {
             }
             requireVerifiedVisibility(ctx, cmd.visibility());
             requireActiveTopics(ctx.tenantId(), cmd.topicIds());
-            requireActiveBoard(ctx.tenantId(), cmd.boardId());
+            requireActiveBoard(ctx, cmd.boardId());
             PublicId threadRoot = requireValidThreadTarget(ctx, cmd.type(), cmd.threadRootId());
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
@@ -830,7 +839,7 @@ public final class ContentApplicationService {
             activeAuthor(ctx);
             requireVerifiedVisibility(ctx, cmd.visibility());
             requireActiveTopics(ctx.tenantId(), cmd.topicIds());
-            requireActiveBoard(ctx.tenantId(), cmd.boardId());
+            requireActiveBoard(ctx, cmd.boardId());
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
             requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());

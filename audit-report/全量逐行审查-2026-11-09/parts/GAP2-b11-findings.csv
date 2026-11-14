@@ -1,0 +1,2 @@
+finding_id,severity,class,module,path,lines,title,evidence,note
+GAP2-b11-001,P3,C,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/OperationApplicationService.java,317-324,feedbackOf 自身未强制管理员角色仅靠调用方收口,"feedbackOf(tenant,id) 仅做 tenant.requireSameTenant 后返回 redacted()，未调用 requireAdmin；当前仅由 /admin 反馈详情调用且已被管理端闸门覆盖。若未来 C 端复用此方法按 id 读他人工单，构成弱水平越权（返回已脱敏内容、id 为 UUIDv7 不可枚举）。",纵深防御建议：方法内补 requireAdmin 或加 actor 归属判断；本批未发现 C 端调用方，故仅 P3 记录待确认。

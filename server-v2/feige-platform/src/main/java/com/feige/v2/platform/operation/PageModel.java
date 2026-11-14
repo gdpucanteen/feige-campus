@@ -17,11 +17,16 @@ public final class PageModel {
     private PageModel() {
     }
 
-    /** {@code page_template}：{@code head_revision} 是最新草稿修订号，{@code publishedRevision} 是线上修订号。 */
+    /**
+     * {@code page_template}：{@code pageKey} 是逻辑页（同一页面多方案的共同标识），
+     * {@code slug} 是该方案的存储标识；{@code head_revision} 是最新草稿修订号，
+     * {@code publishedRevision} 是线上修订号。
+     */
     public record Template(
             PublicId id,
             long tenantId,
             String slug,
+            String pageKey,
             String name,
             String state,
             int headRevision,
@@ -37,37 +42,44 @@ public final class PageModel {
         public Template {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(slug, "slug");
+            Objects.requireNonNull(pageKey, "pageKey");
             if (headRevision < 0) {
                 throw new IllegalArgumentException("head_revision 不能为负");
             }
         }
 
         public static Template create(PublicId id, long tenantId, String slug, String name, Instant now) {
-            return new Template(id, tenantId, slug, name, DRAFT, 0, null, 1L, now, now);
+            return create(id, tenantId, slug, slug, name, now);
+        }
+
+        public static Template create(PublicId id, long tenantId, String slug, String pageKey, String name,
+                                      Instant now) {
+            return new Template(id, tenantId, slug, pageKey, name, DRAFT, 0, null, 1L, now, now);
         }
 
         public Template withHeadRevision(int next, Instant updatedAt) {
             if (next != headRevision + 1) {
                 throw new IllegalArgumentException("修订号必须线性递增: 当前 " + headRevision + "，请求 " + next);
             }
-            return new Template(id, tenantId, slug, name, state, next, publishedRevision, version + 1,
+            return new Template(id, tenantId, slug, pageKey, name, state, next, publishedRevision, version + 1,
                     createdAt, updatedAt);
         }
 
         public Template withPublishedRevision(int revision, Instant updatedAt) {
-            return new Template(id, tenantId, slug, name, PUBLISHED, headRevision, revision, version + 1,
+            return new Template(id, tenantId, slug, pageKey, name, PUBLISHED, headRevision, revision, version + 1,
                     createdAt, updatedAt);
         }
 
         /**
-         * 下线：模板转 ARCHIVED。只能从 PUBLISHED（有线上版本）出发——DRAFT 模板没有"在线"可下，
-         * ARCHIVED 是终态，没有再发布的路径（重新上线 = 新模板新发布链）。
+         * 下线：模板转 ARCHIVED。只能从 PUBLISHED（有线上版本）出发——DRAFT 模板没有"在线"可下。
+         * ARCHIVED 表示“当前不对外提供”，不是不可逆终态：发布历史 revision 仍可把模板重新置回
+         * PUBLISHED（管理端发布按钮对归档行同样可用）；真正不可逆的是删除模板/修订，本模型不提供。
          */
         public Template archived(Instant updatedAt) {
             if (!PUBLISHED.equals(state)) {
                 throw new IllegalArgumentException("只有 PUBLISHED 模板可以下线，当前 " + state);
             }
-            return new Template(id, tenantId, slug, name, ARCHIVED, headRevision, publishedRevision,
+            return new Template(id, tenantId, slug, pageKey, name, ARCHIVED, headRevision, publishedRevision,
                     version + 1, createdAt, updatedAt);
         }
     }
@@ -100,6 +112,17 @@ public final class PageModel {
 
     /** 修订线元数据（不含 schema 大字段）：修订列表视图用，避免为列表解密全部密文。 */
     public record RevisionSummary(int revision, PublicId createdBy, Instant createdAt) {
+    }
+
+    /** 同页多方案归档结果：发布新方案时被收起的兄弟方案及其线上 release（供 outbox 回收）。 */
+    public record ArchivedSibling(PublicId templateId, PublicId releaseId, int revision) {
+        public ArchivedSibling {
+            Objects.requireNonNull(templateId, "templateId");
+            Objects.requireNonNull(releaseId, "releaseId");
+            if (revision < 1) {
+                throw new IllegalArgumentException("revision 从 1 开始");
+            }
+        }
     }
 
     /** {@code page_release}：一次发布或一次回滚的执行记录。 */

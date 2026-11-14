@@ -64,12 +64,16 @@
     </el-card>
 
     <!-- 新建区域：campusId + 名称 + 服务窗口 + 可服务（契约 ErrandZoneUpsertRequest，新建/更新同形状） -->
-    <el-dialog v-model="createVisible" :title="t('admin.v2.errandZones.createDialogTitle')" width="560px" :close-on-click-modal="false">
-      <el-form label-width="110px">
+    <el-dialog v-model="createVisible" :title="t('admin.v2.errandZones.createDialogTitle')" width="560px" :close-on-click-modal="false" @closed="createFocus.restore()">
+      <el-form label-width="128px">
         <el-form-item :label="t('admin.v2.errandZones.colCampusId')" required>
-          <el-input v-model="createCampusId" :placeholder="t('admin.v2.errandZones.campusIdPlaceholder')" />
-          <div v-if="schoolCampusName" class="v2-zones__minute">
-            {{ t('admin.v2.errandZones.schoolCampusHint', { name: schoolCampusName }) }}
+          <el-input v-if="createCampusLocked" :model-value="campusLockedText" data-test="create-campus-locked" disabled />
+          <el-input v-else v-model="createCampusId" data-test="create-campus-input" :placeholder="t('admin.v2.errandZones.campusIdPlaceholder')" />
+          <div class="v2-zones__minute">
+            <span v-if="createCampusLocked">{{ t('admin.v2.errandZones.campusLocked') }}</span>
+            <span v-else>{{ t('admin.v2.errandZones.campusManualHint') }}</span>
+            <el-button v-if="schoolCampusId && !campusManualCreate" link type="primary" size="small"
+                       data-test="create-campus-manual" @click="campusManualCreate = true">{{ t('admin.v2.errandZones.campusManualToggle') }}</el-button>
           </div>
         </el-form-item>
         <el-form-item :label="t('admin.v2.errandZones.colZoneName')" required>
@@ -94,13 +98,18 @@
     </el-dialog>
 
     <!-- 编辑区域：请求形状与新建一致；行 version 由服务端并发裁决（冲突 409 → 刷新后重试） -->
-    <el-dialog v-model="editVisible" :title="t('admin.v2.errandZones.editDialogTitle')" width="560px" :close-on-click-modal="false">
+    <el-dialog v-model="editVisible" :title="t('admin.v2.errandZones.editDialogTitle')" width="560px" :close-on-click-modal="false" @closed="editFocus.restore()">
       <p v-if="editRow" class="v2-zones__fact">
         {{ t('admin.v2.errandZones.editFact', { name: editRow.name, id: editRow.id, version: editRow.version }) }}
       </p>
-      <el-form label-width="110px">
+      <el-form label-width="128px">
         <el-form-item :label="t('admin.v2.errandZones.colCampusId')" required>
-          <el-input v-model="editCampusId" :placeholder="t('admin.v2.errandZones.campusIdPlaceholder')" />
+          <el-input v-if="editCampusLocked" :model-value="campusLockedText" data-test="edit-campus-locked" disabled />
+          <el-input v-else v-model="editCampusId" data-test="edit-campus-input" :placeholder="t('admin.v2.errandZones.campusIdPlaceholder')" />
+          <div class="v2-zones__minute">
+            <span v-if="editCampusLocked">{{ t('admin.v2.errandZones.campusLocked') }}</span>
+            <span v-else>{{ t('admin.v2.errandZones.campusManualHint') }}</span>
+          </div>
         </el-form-item>
         <el-form-item :label="t('admin.v2.errandZones.colZoneName')" required>
           <el-input v-model="editName" maxlength="64" show-word-limit :placeholder="t('admin.v2.errandZones.namePlaceholder')" />
@@ -138,7 +147,7 @@
  *    瞬时竞争，直接重试即有效；页面不该把行上的 version 当成"提交给服务端的依据"来讲（只是展示值）。
  *  - openMinute/closeMinute 是 0–1439 的当日分钟数；close < open 为跨零点窗口，不是校验错误。
  */
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
@@ -152,6 +161,7 @@ import { V2ApiError } from '../../api/client'
 import { formatRfc3339, isUuidV7 } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import { useDialogFocusReturn } from '../../shared/dialog-focus'
 
 type ZoneRow = ErrandZoneRow
 type ZoneUpsertBody = Parameters<typeof createErrandZone>[0]
@@ -231,6 +241,8 @@ function buildZoneBody(campusId: string, name: string, openMinute: number, close
 // ---------------------------------------------------------------- 新建
 
 const createVisible = ref(false)
+/** 关弹窗把焦点还给「新建」按钮：长表格里改完一行不该从页面顶上重新 Tab。 */
+const createFocus = useDialogFocusReturn()
 const createCampusId = ref('')
 const createName = ref('')
 const createOpen = ref(480)
@@ -245,6 +257,15 @@ const creating = ref(false)
 const schoolCampusId = ref('')
 const schoolCampusName = ref('')
 
+/** 系统知道本校校区就不该让人抄 UUID；只有拉取失败才退回手输，并说明原因。 */
+const campusManualCreate = ref(false)
+const campusManualEdit = ref(false)
+
+const createCampusLocked = computed(() => schoolCampusId.value !== '' && !campusManualCreate.value)
+const campusLockedText = computed(() => (schoolCampusName.value !== ''
+  ? `${schoolCampusName.value} · ${schoolCampusId.value}`
+  : schoolCampusId.value))
+
 async function loadSchoolCampus(): Promise<void> {
   try {
     const campus = await getErrandCampus()
@@ -257,6 +278,8 @@ async function loadSchoolCampus(): Promise<void> {
 }
 
 function openCreateDialog(): void {
+  createFocus.remember()
+  campusManualCreate.value = false
   createCampusId.value = schoolCampusId.value
   createName.value = ''
   createOpen.value = 480
@@ -289,8 +312,13 @@ async function submitCreate(): Promise<void> {
 // ---------------------------------------------------------------- 编辑（409 → 刷新提示）
 
 const editVisible = ref(false)
+const editFocus = useDialogFocusReturn()
 const editRow = ref<ZoneRow | null>(null)
 const editCampusId = ref('')
+
+/** 行本身属于本校校区时同样只读：改校区等于把区域搬到另一个学校。 */
+const editCampusLocked = computed(() => schoolCampusId.value !== ''
+  && !campusManualEdit.value && editCampusId.value === schoolCampusId.value)
 const editName = ref('')
 const editOpen = ref(480)
 const editClose = ref(1320)
@@ -298,6 +326,8 @@ const editServiceable = ref(true)
 const submitting = ref(false)
 
 function openEditDialog(row: ZoneRow): void {
+  editFocus.remember()
+  campusManualEdit.value = false
   editRow.value = row
   editCampusId.value = row.campusId || schoolCampusId.value
   editName.value = row.name
@@ -348,6 +378,12 @@ onMounted(() => {
 defineExpose({
   list,
   campusIdFilter,
+  schoolCampusId,
+  schoolCampusName,
+  createCampusLocked,
+  editCampusLocked,
+  campusManualCreate,
+  campusManualEdit,
   refresh,
   minuteText,
   windowText,
@@ -390,16 +426,16 @@ defineExpose({
 }
 .v2-zones__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-zones__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-zones__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-zones__more {
   display: flex;
@@ -408,12 +444,12 @@ defineExpose({
 }
 .v2-zones__fact {
   margin: 0 0 12px;
-  color: var(--feige-text-secondary, #909399);
+  color: var(--feige-text-secondary, var(--feige-text-secondary));
   font-size: 12px;
 }
 .v2-zones__minute {
   margin-left: 8px;
-  color: #909399;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 </style>

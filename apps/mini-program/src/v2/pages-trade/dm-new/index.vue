@@ -16,14 +16,15 @@
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.dmNew.searching') }}</text></view>
+    <feige-loading v-if="state === 'loading'" :text="t('mini.dmNew.searching')" />
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="search" />
 
-    <view v-else-if="state === 'empty'" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-user-gray v2-dm-new__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ keyword.trim() ? t('mini.tpl.no-matching-classmates') : t('mini.tpl.enter-a-name-to-start-chatting') }}</text>
-      <text class="feige-empty__copy">{{ keyword.trim() ? t('mini.tpl.try-another-name') : t('mini.tpl.search-campus-nicknames-and-select-to-start-a-dm') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="state === 'empty'"
+      icon="feige-i-user-gray"
+      :title="keyword.trim() ? t('mini.tpl.no-matching-classmates') : t('mini.tpl.enter-a-name-to-start-chatting')"
+      :copy="keyword.trim() ? t('mini.tpl.try-another-name') : t('mini.tpl.search-campus-nicknames-and-select-to-start-a-dm')"
+    />
 
     <view v-else class="v2-dm-new__list">
       <view
@@ -56,14 +57,18 @@
 import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 import { createDmConversation, searchUsers, type UserSummary } from '../../services/api/content'
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.dmList.newMessage')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('empty')
@@ -174,10 +179,10 @@ defineExpose({
     display: flex; align-items: center; gap: 16rpx;
     padding: 8rpx 0 24rpx;
   }
-  &__label { flex-shrink: 0; font-size: calc(29rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__label { flex-shrink: 0; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__input {
     flex: 1; height: 84rpx; padding: 0 28rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border-radius: var(--feige-radius-md);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
@@ -188,14 +193,14 @@ defineExpose({
   &__item {
     display: flex; align-items: center; gap: 20rpx;
     padding: 24rpx 4rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
   }
   &__main { flex: 1; min-width: 0; }
   &__handle {
     display: block;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     color: var(--feige-text);
   }
@@ -203,14 +208,14 @@ defineExpose({
   &__action { flex-shrink: 0; }
   &__action--cta.feige-pill {
     background: var(--feige-cta);
-    color: #ffffff;
-    text { color: #ffffff; }
+    color: var(--feige-on-cta);
+    text { color: var(--feige-on-cta); }
   }
   &__error {
     display: block;
     padding: 16rpx 8rpx;
     font-size: calc(24rpx * var(--feige-font-scale, 1));
-    color: var(--feige-danger);
+    color: var(--feige-danger-text);
   }
 }
 </style>

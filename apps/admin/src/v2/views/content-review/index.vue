@@ -4,13 +4,15 @@
       <template #header>
         <div class="v2-content-review__bar">
           <span class="v2-content-review__title">{{ t('admin.v2.contentReview.title') }}</span>
-          <el-select v-model="stateFilter" class="v2-content-review__select">
+          <el-select v-model="stateFilter" class="v2-content-review__select"
+                     :placeholder="t('admin.v2.common.allStates')">
             <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in CONTENT_STATE_DOMAIN" :key="value" :value="value"
                        :label="contentStateText(value)" />
           </el-select>
           <!-- 置顶筛选（2026-10-17 增强）：pinned 参数契约未登记，本地筛已加载行，localNote 已说明。 -->
-          <el-select v-model="pinnedFilter" class="v2-content-review__select">
+          <el-select v-model="pinnedFilter" class="v2-content-review__select"
+                     :placeholder="t('admin.v2.contentReview.allPinned')">
             <el-option :label="t('admin.v2.contentReview.allPinned')" value="" />
             <el-option :label="t('admin.v2.contentReview.pinnedOnly')" value="pinned" />
             <el-option :label="t('admin.v2.contentReview.unpinnedOnly')" value="unpinned" />
@@ -45,30 +47,27 @@
             @click="openBatchDialog(action.action)"
           >{{ action.label }}</el-button>
         </div>
-        <el-table :data="list.rows.value" class="v2-content-review__table" @selection-change="onSelectionChange">
+        <el-table :data="list.rows.value" :fit="true" class="v2-content-review__table" @selection-change="onSelectionChange">
+          <!-- 2026-11-13：15 列最小合计 1996 对 1082，1440 屏横滚近 900px，作者/机审/SLA/租户/时间全被推出视口。
+               按「一条内容要看的四组事实」合并成 8 列：内容、状态、作者/租户、机审/SLA、可见/举报、送审/创建。
+               合并只改排版不删事实：类型、短 ID、认证、举报数、创建时间仍在行内，完整值挂 title/tooltip。 -->
           <el-table-column type="selection" width="46" />
-          <el-table-column :label="t('admin.v2.contentReview.colId')" min-width="200">
-            <template #default="{ row }">{{ asRow(row).contentId }}</template>
+          <el-table-column :label="t('admin.v2.contentReview.colContent')" width="208">
+            <template #default="{ row }">
+              <div class="v2-content-review__title" :title="asRow(row).title ?? ''">{{ maskedOrDash(asRow(row).title) }}</div>
+              <div class="v2-content-review__sub">
+                {{ contentKindText(asRow(row).kind) }} · <code :title="asRow(row).contentId">{{ shortId(asRow(row).contentId) }}</code>
+              </div>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.contentReview.colKind')" width="90">
-            <template #default="{ row }">{{ contentKindText(asRow(row).kind) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colState')" width="150" class-name="v2-content-review__state-col">
+          <el-table-column :label="t('admin.v2.common.colState')" width="116" class-name="v2-content-review__state-col">
             <template #default="{ row }">
               <el-tag :type="contentStateTag(asRow(row).state)">{{ contentStateText(asRow(row).state) }}</el-tag>
-              <!-- 置顶/折叠是标志位不是状态：不显示出来的话，「折叠」与「取消折叠」两枚按钮摆在一起就是猜。
-                   标志串独占一行（block），不再与状态标签挤在同一行里互相推挤重叠。 -->
+              <!-- 置顶/折叠是标志位不是状态：不显示出来的话，「折叠」与「取消折叠」两枚按钮摆在一起就是猜。 -->
               <span class="v2-content-review__flags">{{ flagText(asRow(row)) }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colTitle')" min-width="150">
-            <template #default="{ row }">{{ maskedOrDash(asRow(row).title) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.contentReview.colAuthor')" min-width="150">
-            <!-- 作者快照来自身份侧：handle 拿不到时显示账号 ID 前缀，不猜昵称。
-                 authorId 在手时渲染成跳用户档案的链接（V69 用户档案页入口），缺了就退回纯文本。
-                 匿名 persona（匿名功能 D 组）：匿名行先给卡通头像 + persona 昵称 + 「匿名」小标，
-                 治理视角仍并排保留下面那行真实 ID 链接/文本；非匿名行一字不改。 -->
+          <el-table-column :label="t('admin.v2.contentReview.colAuthorTenant')" width="145">
             <template #default="{ row }">
               <span v-if="isAnonAuthor(asRow(row).author)" class="v2-content-review__anon" data-test="anon-persona">
                 <img v-if="anonAvatarOf(asRow(row).author)" :src="anonAvatarOf(asRow(row).author) ?? undefined"
@@ -76,17 +75,22 @@
                 <span class="v2-content-review__anon-name">{{ anonNameOr(asRow(row).author, t('admin.v2.contentReview.authorAnonymous')) }}</span>
                 <el-tag size="small" type="info">{{ t('admin.v2.contentReview.commentAnonymous') }}</el-tag>
               </span>
-              <el-link v-if="asRow(row).author" type="primary" :underline="false"
-                       @click="goAuthor(asRow(row))">{{ authorText(asRow(row)) }}</el-link>
-              <span v-else>{{ authorText(asRow(row)) }}</span>
+              <span v-else class="v2-content-review__author-line" :title="authorText(asRow(row))">
+                <el-link v-if="asRow(row).author" type="primary" :underline="false"
+                         class="v2-content-review__author-link"
+                         @click="goAuthor(asRow(row))">{{ authorName(asRow(row)) }}</el-link>
+                <span v-else>{{ authorName(asRow(row)) }}</span>
+              </span>
+              <!-- 匿名行第一行给 persona，第二行仍保留真实账号链接 + 租户/认证，治理追溯不丢。 -->
+              <div class="v2-content-review__sub" :title="`${authorText(asRow(row))} · ${authorMeta(asRow(row))}`">
+                <el-link v-if="isAnonAuthor(asRow(row).author) && asRow(row).author" type="primary" :underline="false"
+                         class="v2-content-review__author-link"
+                         @click="goAuthor(asRow(row))">{{ authorName(asRow(row)) }}</el-link>
+                <template v-if="isAnonAuthor(asRow(row).author) && asRow(row).author"> · </template>{{ authorMeta(asRow(row)) }}
+              </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.contentReview.colVerification')" width="90">
-            <template #default="{ row }">{{ verificationStatusText(asRow(row).author?.verification) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.contentReview.colMachine')" width="110">
-            <!-- V69 机审结论：PASS 已自动发布、RISKY 转人工（本页队列主力）、ERROR 显式降级。
-                 machineReason 是机审标签/降级原因，挂 tooltip——列宽放不下也不许把它藏没了。 -->
+          <el-table-column :label="t('admin.v2.contentReview.colMachineSla')" width="125">
             <template #default="{ row }">
               <el-tooltip :disabled="!asRow(row).machineReason" :content="asRow(row).machineReason ?? ''" placement="top">
                 <el-tag v-if="asRow(row).machineDecision" :type="machineTag(asRow(row).machineDecision)">
@@ -94,54 +98,67 @@
                 </el-tag>
                 <span v-else class="v2-content-review__noop">—</span>
               </el-tooltip>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.contentReview.colSla')" width="130">
-            <!-- V69 人工审核 SLA（进入 UNDER_REVIEW 起 4 小时）：只对待审行有意义，
-                 出审该行就回 '—'。倒计时按 now 重算，now 由 60s 定时器推进（不承诺逐秒走针）。 -->
-            <template #default="{ row }">
+              <br />
               <el-tag v-if="slaCell(asRow(row))" :type="slaCell(asRow(row))?.type ?? 'info'">
                 {{ slaCell(asRow(row))?.text ?? '—' }}
               </el-tag>
               <span v-else class="v2-content-review__noop">—</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="120">
-            <template #default="{ row }">{{ asRow(row).tenantName ?? asRow(row).tenantId }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.contentReview.colReported')" width="80">
-            <template #default="{ row }">{{ asRow(row).reportedCount ?? t('admin.v2.common.notIssued') }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.contentReview.colVisibility')" width="110">
-            <!-- V69 帖级可见性：审核处置前必须知道这条内容的可见范围（VERIFIED_ONLY=仅认证可见）。 -->
+          <el-table-column :label="t('admin.v2.contentReview.colRisk')" width="97">
             <template #default="{ row }">
               <el-tag v-if="asRow(row).visibility" :type="visibilityTag(asRow(row).visibility)">
                 {{ visibilityText(asRow(row).visibility) }}
               </el-tag>
               <span v-else class="v2-content-review__noop">—</span>
+              <div class="v2-content-review__sub">
+                {{ t('admin.v2.contentReview.colReported') }} {{ asRow(row).reportedCount ?? t('admin.v2.common.notIssued') }}
+              </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.contentReview.colSubmittedAt')" min-width="140">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) || t('admin.v2.common.notRecorded') }}</template>
+          <el-table-column :label="t('admin.v2.contentReview.colReviewTime')" width="155">
+            <template #default="{ row }">
+              <div class="v2-content-review__time">
+                <span :title="formatRfc3339(asRow(row).submittedAt)">{{ t('admin.v2.contentReview.timePrefixSubmit') }} {{ formatRfc3339(asRow(row).submittedAt) || t('admin.v2.common.notRecorded') }}</span>
+                <span class="v2-content-review__time-sub" :title="formatRfc3339(asRow(row).createdAt)">{{ t('admin.v2.contentReview.timePrefixCreate') }} {{ formatRfc3339(asRow(row).createdAt) || '—' }}</span>
+              </div>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
-            <!-- V69 下发的行创建时刻：submittedAt 是"最近一次送审"，通过后仍会变；createdAt 才是行的年龄。 -->
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) || '—' }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="420" fixed="right"
+          <el-table-column :label="t('admin.v2.common.colActions')" width="190" fixed="right"
                            class-name="v2-content-review__actions-col">
             <template #default="{ row }">
-              <el-button size="small" :disabled="list.busy.value"
-                         @click="openBody(asRow(row))">{{ t('admin.v2.contentReview.viewBody') }}</el-button>
+              <el-button link size="small" :disabled="list.busy.value"
+                         @click="openBody(asRow(row))">{{ t('admin.v2.contentReview.viewBodyShort') }}</el-button>
               <el-button
-                v-for="action in actionsFor(asRow(row))"
+                v-for="action in inlineActions(asRow(row))"
                 :key="action"
+                link
                 size="small"
                 :type="buttonType(action)"
                 :disabled="list.busy.value"
                 @click="openAction(asRow(row), action)"
               >{{ actionLabel(action) }}</el-button>
-              <span v-if="actionsFor(asRow(row)).length === 0" class="v2-content-review__noop">{{ t('admin.v2.contentReview.noAction') }}</span>
+              <!-- 破坏性动作（强制删除/恢复）与其余标志位动作收进下拉：
+                   面上只留「查看正文 + 通过/驳回」这类高频处置，避免固定列盖住中间事实列。 -->
+              <el-dropdown
+                v-if="overflowActions(asRow(row)).length > 0"
+                trigger="click"
+                :disabled="list.busy.value"
+                @command="rowCommand(asRow(row))"
+              >
+                <el-button link size="small">{{ t('admin.v2.common.moreActions') }}</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item
+                      v-for="action in overflowActions(asRow(row))"
+                      :key="action"
+                      :command="action"
+                      :class="{ 'v2-content-review__dropdown-danger': action === 'DELETE' }"
+                    >{{ actionLabel(action) }}</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <span v-if="actionsFor(asRow(row)).length === 0" class="v2-content-review__noop v2-content-review__noop--actions">—</span>
             </template>
           </el-table-column>
         </el-table>
@@ -152,7 +169,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
+    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :title="dialogTitle" width="560px">
       <p class="v2-content-review__dialog-fact">
         {{ t('admin.v2.contentReview.dialogContent') }} {{ activeRow?.contentId }} · {{ contentStateText(activeRow?.state) }} ·
         {{ t('admin.v2.contentReview.dialogSubmitted') }} {{ formatRfc3339(activeRow?.submittedAt) || t('admin.v2.common.notRecorded') }}
@@ -172,17 +189,24 @@
             @click="applyReasonTemplate(tpl.key)"
           >{{ tpl.label }}</el-tag>
         </div>
+        <el-form-item v-if="isReviewAction(activeAction)" :label="t('admin.v2.contentReview.labelNotifyAuthor')">
+          <el-switch v-model="notifyAuthor" />
+          <span class="v2-content-review__dialog-note">{{ t('admin.v2.contentReview.notifyAuthorHint') }}</span>
+        </el-form-item>
       </el-form>
       <!-- 驳回是唯一会把理由送达作者的处置：提交前把这句话明说，别让管理员以为 reason 只进审计 -->
-      <p v-if="activeAction === 'REJECT'" class="v2-content-review__dialog-note">
+      <p v-if="activeAction === 'REJECT' && notifyAuthor" class="v2-content-review__dialog-note">
         {{ t('admin.v2.contentReview.rejectNotify') }}
+      </p>
+      <p v-if="activeAction === 'REJECT' && !notifyAuthor" class="v2-content-review__dialog-note">
+        {{ t('admin.v2.contentReview.rejectNotifySuppressed') }}
       </p>
       <!-- 强制删除是敏感下架动作：提交前再提示一次，避免误删后还要走恢复流程 -->
       <p v-if="activeAction === 'DELETE'" class="v2-content-review__dialog-note">
         {{ t('admin.v2.contentReview.deleteIrreversible') }}
       </p>
       <p class="v2-content-review__dialog-note">
-        {{ NOTIFY_NOTICE || t('admin.v2.contentReview.notifyConsumed') }}；{{ t('admin.v2.contentReview.dialogNote') }}
+        {{ t('admin.v2.contentReview.dialogNote') }}
       </p>
 
       <template #footer>
@@ -320,7 +344,7 @@
     </el-drawer>
 
     <!-- 批量处置对话框：理由统一进审计；成功后刷新列表并展示成功/失败计数。 -->
-    <el-dialog v-model="batchDialogVisible" :title="t('admin.v2.contentReview.batchDialogTitle')" width="520px">
+    <el-dialog v-model="batchDialogVisible" :close-on-click-modal="false" :title="t('admin.v2.contentReview.batchDialogTitle')" width="560px">
       <p class="v2-content-review__dialog-fact">
         {{ t('admin.v2.contentReview.selectedCount', { n: selectedRows.length }) }}
       </p>
@@ -338,7 +362,7 @@
 
     <!-- 匿名揭示面板的一键处置（D7）：字段与校验同 users 页禁言/拉黑对话框（时长/理由 2~500/MFA otp 可选），
          提交走既有 muteUser/blacklistUser（POST /mute、/ban），不在本页新造端点。 -->
-    <el-dialog v-model="sanctionVisible" :title="sanctionDialogTitle" width="520px">
+    <el-dialog v-model="sanctionVisible" :close-on-click-modal="false" :title="sanctionDialogTitle" width="560px">
       <p class="v2-content-review__dialog-fact">
         {{ t('admin.v2.contentReview.sanctionTarget', { name: realIdentity?.displayName || t('admin.v2.contentReview.notProvided'), id: (realIdentity?.authorId ?? '').slice(0, 8) }) }}
       </p>
@@ -378,7 +402,8 @@
  *    所以本页不再有本地谓词，也不再有"本地筛选"那句口径说明。
  *  - `pinned` / `collapsed` 是 V1/V12 的两个标志位列：折叠与置顶**不改变 state**，
  *    所以它们既要在行上显示出来，也要决定这一行给 FOLD 还是 UNFOLD、给 TOP 还是 UNTOP。
- *  - `notifyAuthor` 已由服务端裁决（false 不发审核结果通知）；本页不暴露复选框，恒按契约缺省 true 发送。
+ *  - `notifyAuthor` 由管理员在通过/拒绝时决定：关闭后服务端只落审核流水、不发审核结果通知；
+ *    其余治理动作不涉及作者通知，请求体不带该字段。
  *  - 契约必填的 `reason` 与审计最小长度（2）在这里先把住。
  *  - 回执的 auditLogId 服务端现在会回填（W1 §27.3.3；真进程复现：APPROVE/TOP 都带审计行 ID），
  *    字段仍按可缺失处理 ⇒ 缺失时文案如实标注"未回填"。
@@ -390,7 +415,6 @@ import { ElMessage } from 'element-plus'
 import { getAdminContent, listAdminContents, listAdminContentComments, moderateContent, batchModerateContents,
   revealContentAuthorIdentity, muteUser, blacklistUser, adminDeleteComment } from '../../api/admin'
 import type { AdminContentDetail, AdminCommentRow, AdminContentAuthorIdentity } from '../../api/admin'
-import { capabilityNotice } from '../shared/capability'
 import { anonNameOr, anonymousAvatarSrc, isAnonAuthor } from '../shared/anonymous-display'
 import type { AnonAuthorLike } from '../shared/anonymous-display'
 import {
@@ -399,6 +423,7 @@ import {
   contentStateTag,
   contentStateText,
   formatRfc3339,
+  machineDecisionText,
   maskedOrDash,
   verificationStatusText,
 } from '../shared/format'
@@ -408,7 +433,7 @@ import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
-/** 列表行作者就用契约形状（真实身份不再随列表/详情下发，改由作者身份揭示端点按需读取）。 */
+/** 列表行作者用契约形状：匿名行下发 persona 三格 + 真实 authorId 供追溯；真实昵称/认证态走揭示端点。 */
 type AuthorWithRealIdentity = Schemas['AdminContentRecord']['author']
 type ContentRow = Omit<Schemas['AdminContentRecord'], 'author'> & { author?: AuthorWithRealIdentity }
 type ContentAction = Schemas['AdminContentModerationRequest']['action']
@@ -483,7 +508,11 @@ const stateFilter = ref(stateFromQuery())
  * 发出（服务端默认忽略未登记查询串），在接通前只能在已加载行上按行上的 pinned 标志本地筛，
  * localLabel 如实说明这一点。「加精/精选」标志契约里尚不存在，因此本页不提供该筛选选项。
  */
-const NOTIFY_NOTICE = capabilityNotice('POST /api/v2/admin/contents#notifyAuthor') ?? ''
+const REVIEW_ACTIONS: readonly ContentAction[] = ['APPROVE', 'REJECT']
+
+function isReviewAction(action: ContentAction | null): boolean {
+  return action !== null && REVIEW_ACTIONS.includes(action)
+}
 
 const reviewOnly = ref(false)
 
@@ -508,6 +537,18 @@ const list = useCursorList<ContentRow, ContentListFilter>({
 
 function asRow(row: unknown): ContentRow {
   return row as ContentRow
+}
+
+/** 36 位内容 UUID 缩到 13 字符，全值挂 title；识别靠短值，取证/复制进详情。 */
+function shortId(value?: string | null): string {
+  if (!value) return '—'
+  return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value
+}
+
+/** 作者列第二行：认证 + 租户。认证放前面，租户名长时先省略末尾，审核先看到「已认证/未认证」。 */
+function authorMeta(row: ContentRow): string {
+  const tenant = row.tenantName ?? row.tenantId ?? '—'
+  return `${verificationStatusText(row.author?.verification)} · ${tenant}`
 }
 
 /**
@@ -596,6 +637,28 @@ function actionsFor(row: ContentRow): readonly ContentAction[] {
   return [...stateful, row.collapsed ? 'UNFOLD' : 'FOLD', row.pinned ? 'UNTOP' : 'TOP']
 }
 
+/**
+ * 面上按钮只留非破坏性、最高频的两枚（待审=通过/驳回，已发布=折叠/置顶）；
+ * 强制删除/恢复与其余标志位动作进「更多操作」。固定列因此从 420px 收到 290px，
+ * 不再盖住作者、机审、SLA、租户这些列。
+ */
+function inlineActions(row: ContentRow): readonly ContentAction[] {
+  return actionsFor(row).filter(action => action !== 'DELETE' && action !== 'RESTORE').slice(0, 2)
+}
+
+function overflowActions(row: ContentRow): readonly ContentAction[] {
+  const inline = inlineActions(row)
+  return actionsFor(row).filter(action => !inline.includes(action))
+}
+
+/** 下拉命令只接受登记过的内容动作，未知 command 不误开处置弹窗。 */
+function rowCommand(row: ContentRow): (command: string) => void {
+  return (command: string) => {
+    if (!(command in ACTION_LABEL_KEY)) return
+    openAction(row, command as ContentAction)
+  }
+}
+
 /** 行上的标志位显示：不显示就等于让管理员从两枚按钮里猜当前是哪一枚。 */
 function flagText(row: ContentRow): string {
   const flags = [row.pinned ? t('admin.v2.contentReview.flagPinned') : '',
@@ -619,6 +682,13 @@ function authorText(row: ContentRow): string {
     : t('admin.v2.contentReview.authorNoNickname', { id: author.authorId.slice(0, 8) })
 }
 
+/** 第一行只放昵称：昵称＋ID 在 150px 列里必然截断，完整「昵称（ID…）」留给 title。 */
+function authorName(row: ContentRow): string {
+  const author = row.author
+  if (!author) return t('admin.v2.contentReview.authorAnonymous')
+  return author.handle || t('admin.v2.contentReview.authorNoNickname', { id: author.authorId.slice(0, 8) })
+}
+
 // ---------- 作者联动（V69）：审核台 ↔ 用户档案 双向可达 ----------
 
 const router = useRouter()
@@ -637,23 +707,16 @@ function goBodyAuthor(detail: AdminContentDetail): void {
   void router.push({ path: '/v2/users', query: { userId: authorId } })
 }
 
-// ---------- 机审结论（V69）：PASS 已自动发布 / RISKY 转人工 / ERROR 显式降级 ----------
+// ---------- 机审结论（V69）：PASS 自动结案 / REVIEW 转人工 / BLOCK 命中拦截 ----------
 
-const MACHINE_KEY: Record<string, string> = {
-  PASS: 'machinePass',
-  RISKY: 'machineRisky',
-  ERROR: 'machineError',
+function machineText(value: string | undefined): string {
+  return machineDecisionText(value)
 }
 
-function machineText(value: ContentRow['machineDecision']): string {
-  const key = value ? MACHINE_KEY[value] : undefined
-  return key ? t(`admin.v2.contentReview.${key}`) : (value ?? '—')
-}
-
-function machineTag(value: ContentRow['machineDecision']): TagType {
+function machineTag(value: string | undefined): TagType {
   if (value === 'PASS') return 'success'
-  if (value === 'RISKY') return 'warning'
-  if (value === 'ERROR') return 'info'
+  if (value === 'REVIEW') return 'warning'
+  if (value === 'BLOCK') return 'danger'
   return 'info'
 }
 
@@ -996,6 +1059,8 @@ const dialogVisible = ref(false)
 const activeRow = ref<ContentRow | null>(null)
 const activeAction = ref<ContentAction | null>(null)
 const reason = ref('')
+/** 审核结果是否通知作者：默认发（契约缺省 true），管理员可在通过/拒绝时显式关闭。 */
+const notifyAuthor = ref(true)
 
 /** 裁决原因模板（论坛 F5 §7.2 第 2 条）。key 走 i18n，四种语言同源。 */
 const reasonTemplates = [
@@ -1025,6 +1090,7 @@ function openAction(row: ContentRow, action: ContentAction): void {
   activeRow.value = row
   activeAction.value = action
   reason.value = ''
+  notifyAuthor.value = true
   dialogVisible.value = true
 }
 
@@ -1047,7 +1113,9 @@ async function confirm(): Promise<void> {
     contentId: row.contentId,
     action,
     reason: text,
-    notifyAuthor: true,
+    // 契约把 notifyAuthor 按 default:true 生成成了必填字段；非审核动作不消费它，
+    // 一并发送 true，避免把无关开关的语义带进治理动作。
+    notifyAuthor: isReviewAction(action) ? notifyAuthor.value : true,
   }
   const result = await list.runAction(() => moderateContent(body))
   if (!result.ok) {
@@ -1076,11 +1144,12 @@ defineExpose({
   stateFilter,
   reviewOnly,
   CONTENT_STATE_DOMAIN,
-  NOTIFY_NOTICE,
   dialogVisible,
   activeRow,
   activeAction,
   reason,
+  notifyAuthor,
+  isReviewAction,
   reasonTemplates,
   applyReasonTemplate,
   bodyVisible,
@@ -1114,6 +1183,9 @@ defineExpose({
   confirmSanction,
   refreshBodyDetail,
   actionsFor,
+  inlineActions,
+  overflowActions,
+  rowCommand,
   flagText,
   buttonType,
   authorText,
@@ -1158,41 +1230,117 @@ onMounted(() => {
 }
 .v2-content-review__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-content-review__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-content-review__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-content-review__noop {
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
-/* 状态列：标志串独占一行，不再与状态标签同行推挤（字体重叠来源之一）。 */
+.v2-content-review__noop--actions {
+  margin-left: 6px;
+}
+/* 8 列合并后的通用两行排版：第一行主事实，第二行补充事实；补充行超长省略，完整值在 title。 */
+.v2-content-review__title,
+.v2-content-review__sub,
+.v2-content-review__time > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 18px;
+}
+.v2-content-review__title {
+  color: var(--feige-text-primary);
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+.v2-content-review__sub,
+.v2-content-review__time-sub {
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+}
+.v2-content-review__time {
+  font-variant-numeric: tabular-nums;
+}
+/* 作者快照是「昵称（ID 前 8 位）」：昵称一长就折成两行，把整行撑到 61px。
+   第一行强制单行省略，完整值在 title；匿名 persona 行同理。 */
+.v2-content-review__author-line {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.v2-content-review__author-link {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.v2-content-review__anon {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.v2-content-review__anon-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-content-review__anon .el-tag,
+.v2-content-review__anon-avatar {
+  flex: 0 0 auto;
+}
+/* 行列里的标签压到 18px：状态 + 标志、机审 + SLA 各占两行仍能落在 52px 行高内。 */
+.v2-content-review__table :deep(.el-tag) {
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 16px;
+}
+/* 状态列：标志串紧跟状态标签一行，不再另起一段把行高撑到 62px。 */
 .v2-content-review__flags {
   display: block;
-  margin-top: 2px;
-  color: #909399;
+  margin-top: 0;
+  color: var(--feige-text-secondary);
   font-size: 12px;
-  white-space: normal;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-/* 操作列（420px + 可换行）：待审行最多 6 枚小按钮（查看全文+通过/拒绝/强制删除/折叠/置顶），
-   此前 320px 且不换行，按钮溢出单元格互相堆叠——重叠的另一半来源。 */
+/* 操作列（190px 单行）：链接式按钮只占文字宽度，面上留查看正文 + 两枚高频处置，其余进「更多操作」。 */
 .v2-content-review__table :deep(.v2-content-review__actions-col .cell) {
-  white-space: normal;
+  white-space: nowrap;
   word-break: keep-all;
   line-height: 1.4;
+  padding: 6px 8px;
 }
-.v2-content-review__table :deep(.v2-content-review__actions-col .el-button + .el-button) {
-  margin-left: 8px;
+.v2-content-review__table :deep(.v2-content-review__actions-col .cell .el-button) {
+  margin: 0 0 0 10px;
+  padding: 0;
+  font-size: 12px;
 }
-.v2-content-review__table :deep(.v2-content-review__actions-col .el-button) {
-  margin-bottom: 4px;
+.v2-content-review__table :deep(.v2-content-review__actions-col .cell .el-button:first-child) {
+  margin-left: 0;
+}
+.v2-content-review__dropdown-danger {
+  color: var(--feige-danger-text);
 }
 .v2-content-review__comments { margin-top: 16px; }
 .v2-content-review__comments-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
@@ -1201,7 +1349,7 @@ onMounted(() => {
 .v2-content-review__comment {
   padding: 8px 12px;
   border-radius: 6px;
-  background: #f7f8fa;
+  background: var(--feige-surface-2);
   margin-bottom: 8px;
 }
 .v2-content-review__comment--reply { margin-left: 24px; }
@@ -1210,11 +1358,11 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   flex-wrap: wrap;
 }
-.v2-content-review__comment-author { color: #303133; }
-.v2-content-review__comment-time { color: #a8abb2; margin-left: auto; }
+.v2-content-review__comment-author { color: var(--feige-text-primary); }
+.v2-content-review__comment-time { color: var(--feige-text-secondary); margin-left: auto; }
 .v2-content-review__comment-body {
   margin: 4px 0 0;
   white-space: pre-wrap;
@@ -1233,30 +1381,30 @@ onMounted(() => {
 .v2-content-review__media-item { width: 160px; height: 160px; border-radius: 8px; }
 .v2-content-review__dialog-fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-content-review__dialog-note {
   margin: 8px 0 0;
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-content-review__real-id {
   margin: 8px 0 12px;
   padding: 12px 16px;
-  background: #fdf6ec;
-  border: 1px solid #f5dab1;
+  background: var(--feige-warning-bg);
+  border: 1px solid var(--feige-border-color);
   border-radius: 6px;
 }
 .v2-content-review__real-id-row {
   margin: 0 0 6px;
   font-size: 13px;
-  color: #303133;
+  color: var(--feige-text-primary);
 }
 .v2-content-review__real-id-label {
   display: inline-block;
   width: 80px;
-  color: #909399;
+  color: var(--feige-text-secondary);
 }
 /* 匿名 persona（卡通头像 + 昵称 + 「匿名」小标）行内排布：列表作者格/详情作者行/评论行共用 */
 .v2-content-review__anon {
@@ -1279,7 +1427,7 @@ onMounted(() => {
 }
 .v2-content-review__anon-name {
   font-weight: 500;
-  color: #303133;
+  color: var(--feige-text-primary);
 }
 /* 揭示面板：persona 与真实身份并排两列 */
 .v2-content-review__identity-grid {
@@ -1290,7 +1438,7 @@ onMounted(() => {
 .v2-content-review__identity-head {
   margin: 0 0 6px;
   font-size: 12px;
-  color: #909399;
+  color: var(--feige-text-secondary);
 }
 .v2-content-review__sanction-bar {
   display: flex;
@@ -1304,7 +1452,7 @@ onMounted(() => {
   gap: 8px;
   margin-bottom: 8px;
   padding: 8px 12px;
-  background: #f5f7fa;
+  background: var(--feige-surface-2);
   border-radius: 6px;
 }
 .v2-content-review__batch-count {

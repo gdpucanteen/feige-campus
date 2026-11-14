@@ -501,7 +501,9 @@ public abstract class V2EndToEndFixture {
      * <p>并发/往返用例测的是行数与线程计数，不是限流策略；不关会把"被 429 拦下"误读成并发缺陷。
      */
     protected void disableCommentFloodGatesForTest() {
-        Session admin = registerAndLoginAdmin(SCHOOL_A);
+        // 必须用平台管理员：forum_setting 是 GLOBAL 单行（无 tenant_id 列），W3-F-P1-001 修复后
+        // SCHOOL_ADMIN 不再持有 forum.settings——校级管理员能写这一行就等于能让全校停提现/停登录。
+        Session admin = registerAndLoginPlatformAdmin(SCHOOL_A);
         Response current = admin.get("/api/v2/admin/forum/settings");
         if (!current.ok()) {
             throw new IllegalStateException("读取论坛设置失败: " + current.status() + " " + current.body());
@@ -537,6 +539,22 @@ public abstract class V2EndToEndFixture {
                 com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(accountId)), schoolId);
         if (rows != 1) {
             throw new IllegalStateException("升管理员未命中唯一成员关系行（rows=" + rows + "，账号=" + accountId + "）");
+        }
+        return login(phone, schoolId);
+    }
+
+    /**
+     * 注册一个**平台管理员**并登录——用于写 GLOBAL 单行的 {@code forum_setting}（无 tenant_id，
+     * 一行管全平台）。先改角色再登录，令牌回读时才能看到平台级权限。
+     */
+    protected Session registerAndLoginPlatformAdmin(long schoolId) {
+        String phone = newPhone();
+        String accountId = register(phone, schoolId).path("accountId").asText();
+        int rows = jdbc.update("UPDATE tenant_membership SET role='PLATFORM_ADMIN' "
+                        + "WHERE account_id = ? AND tenant_id = ? AND revoked_at IS NULL",
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(accountId)), schoolId);
+        if (rows != 1) {
+            throw new IllegalStateException("升平台管理员未命中唯一成员关系行（rows=" + rows + "，账号=" + accountId + "）");
         }
         return login(phone, schoolId);
     }

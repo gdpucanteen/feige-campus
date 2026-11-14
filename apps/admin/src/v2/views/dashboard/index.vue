@@ -40,13 +40,7 @@
         </div>
       </template>
 
-      <!-- topN 是服务端不消费的查询参数（能力登记表在册）：本页只传显式 from/to，不传、也不提供 topN 控件 -->
-      <el-alert
-        class="v2-dashboard__alert"
-        type="info"
-        :closable="false"
-        :title="TOPN_NOTICE"
-      />
+      <!-- §33：topN 已从契约与控制器删除（它从未参与查询）；本页只传显式 from/to，不再挂空提示 -->
 
       <!-- 首次加载无数据时才显示占位；已有数据时换窗/刷新用 v-loading 遮罩，避免整页内容消失造成布局跳动 -->
       <div v-if="phase === 'loading' && !overview" class="v2-dashboard__phase">{{ t('admin.v2.common.loading') }}</div>
@@ -294,14 +288,13 @@
  *    今天/昨天/近7天/近30天/自定义选择器全部落到这两个参数（含头不含尾的本地自然日边界），
  *    不再传 rangeDays，也不在浏览器里换算指标。
  *  - 该路由只回本校口径：`tenants` 恒一行、`truncated` 恒 false；有什么渲染什么，不补造服务端没给的数。
- *  - 查询参数 `topN`（跨校明细条数上限）服务端不参与查询：本页因此**不提供** topN 控件，
- *    登记表说明以原文展示在页首（口径未决，不许由页面替筛）。
+ *  - `topN` 已在 §33 从契约与控制器删除：它从未参与查询，页面也不再保留一条“传了也没用”的说明。
  *  - `queues` 是六个待办队列的存量计数（不看时间窗）；`series` 按天序列是 **UTC 日界**，
  *    该日没发生的事实的日期由前端补零（契约注明）。
  *  - 金额一律 `*Minor` 整数：图表数据保持 minor 整数，只有展示格式化（轴标签/悬浮框）
  *    走 shared/format 的整数运算换算成元，禁止把浮点结果再写回数据。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 // 按需引入 echarts：数据看板只用 line/bar + grid/tooltip/legend + SVG 渲染器。
@@ -328,8 +321,8 @@ echarts.use([
   SVGRenderer,
 ])
 import { statsOverview, type AdminStatsOverview } from '../../api/admin'
+import { useAppStore } from '@/stores'
 import type { components } from '@api-schema'
-import { capabilityNotice } from '../shared/capability'
 import { describeLoadFailure } from '../shared/errors'
 import { formatMoneyMinor, formatRfc3339 } from '../shared/format'
 
@@ -343,13 +336,11 @@ type Phase = 'loading' | 'error' | 'success'
 
 const { t } = useI18n()
 const router = useRouter()
+const appStore = useAppStore()
 
 /** 服务端 requireWindow：窗口上限 366 天，超出是 VALIDATION_FAILED——选择器在这里就拦住，不放行到 400。 */
 const MAX_RANGE_DAYS = 366
 const DAY_MS = 86_400_000
-
-/** 登记表在册口径：topN 不参与查询（页面消费 totals/queues/series/tenants，但这枚参数本身仍未被服务端消费）。 */
-const TOPN_NOTICE = capabilityNotice('GET /api/v2/admin/stats/overview#topN') ?? ''
 
 // ── 统计窗：预设 + 自定义，全部折算成本地自然日边界（含头不含尾）的 RFC3339 ──
 
@@ -516,10 +507,16 @@ const TOTAL_CARDS: ReadonlyArray<{ key: string; label: string; text: (metrics: S
     label: 'admin.v2.dashboard.cardRefund',
     text: (m) => (m?.refundAmountMinor === undefined ? notIssued() : formatMoneyMinor(m.refundAmountMinor, m.currency)),
   },
+  // 第 8 张卡：`totals.onlineRiderCount` 一直在响应里但页面没用，7 张卡在 4 列网格上会留一个整轨空位
+  // （1440 下右侧空约 275px，看着像漏了一块）。补上第 8 张正好 4×2 满铺。
+  { key: 'onlineRiders', label: 'admin.v2.dashboard.cardOnlineRiders', text: (m) => countText(m?.onlineRiderCount) },
 ]
 
-/** 分校表的指标列：与卡片同一组事实，换成列呈现（多校口径落地后本表自动长出多行）。 */
-const TENANT_COLUMNS = TOTAL_CARDS.filter((card) => card.key !== 'gmv' && card.key !== 'refund')
+/** 分校表的指标列：与卡片同一组事实，换成列呈现（多校口径落地后本表自动长出多行）。
+ *  金额两列与在线骑手数不进分校表：分校口径里这两项尚未按校拆分（进了就是每校一个「—」）。 */
+const TENANT_COLUMNS = TOTAL_CARDS.filter(
+  (card) => card.key !== 'gmv' && card.key !== 'refund' && card.key !== 'onlineRiders',
+)
 
 function notIssued(): string {
   return t('admin.v2.common.notIssued')
@@ -618,21 +615,87 @@ function ensureChart(el: HTMLElement, existing: echarts.ECharts | null): echarts
   return echarts.init(el, undefined, { renderer: 'svg' })
 }
 
+/**
+ * 图表主题：ECharts 不读 CSS 变量，自己带一套默认蓝绿，
+ * 和后台的纯黑白主色放同一屏就是两套配色。这里每次渲染从令牌取色，
+ * 暗色切换后由下列 watch 重渲染，保证坐标轴文字不会在黑底上消失。
+ */
+function tokenColor(name: string, fallback: string): string {
+  if (typeof window === 'undefined') return fallback
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return value === '' ? fallback : value
+}
+
+function chartChrome() {
+  return {
+    axis: tokenColor('--feige-text-secondary', '#5a6e8a'),
+    split: tokenColor('--feige-divider-color', '#e6eef9'),
+    surface: tokenColor('--feige-surface', '#ffffff'),
+    border: tokenColor('--feige-border-color', '#d9e4f2'),
+    text: tokenColor('--feige-text-regular', '#334761'),
+  }
+}
+
+function chartPalette(): string[] {
+  return [
+    tokenColor('--feige-chart-1', '#3b6fe0'),
+    tokenColor('--feige-chart-2', '#8db2f2'),
+    tokenColor('--feige-chart-3', '#1f8f68'),
+    tokenColor('--feige-chart-4', '#c2413b'),
+    tokenColor('--feige-chart-5', '#b7791f'),
+  ]
+}
+
+const CHART_FONT = "'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif"
+
 function renderTrendChart(): void {
   const el = trendChartEl.value
   if (!el) return
   trendChart = ensureChart(el, trendChart)
   const points = seriesPoints.value
+  const chrome = chartChrome()
   const option: EChartsCoreOption = {
-    tooltip: { trigger: 'axis' },
-    legend: { data: [t('admin.v2.dashboard.chartNewContent'), t('admin.v2.dashboard.chartNewVerification'), t('admin.v2.dashboard.chartNewSession')], bottom: 0 },
-    grid: { left: 48, right: 16, top: 16, bottom: 44 },
-    xAxis: { type: 'category', data: points.map((point) => point.date) },
-    yAxis: { type: 'value', minInterval: 1 },
+    color: chartPalette(),
+    textStyle: { fontFamily: CHART_FONT, color: chrome.text, fontSize: 12 },
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: chrome.surface,
+      borderColor: chrome.border,
+      borderWidth: 1,
+      padding: [8, 10],
+      textStyle: { color: chrome.text, fontSize: 12, fontFamily: CHART_FONT },
+      extraCssText: 'border-radius:8px;',
+      axisPointer: { type: 'line', lineStyle: { color: chrome.border, width: 1 } },
+    },
+    legend: {
+      data: [t('admin.v2.dashboard.chartNewContent'), t('admin.v2.dashboard.chartNewVerification'), t('admin.v2.dashboard.chartNewSession')],
+      bottom: 0,
+      itemWidth: 12,
+      itemHeight: 8,
+      itemGap: 18,
+      icon: 'roundRect',
+      textStyle: { color: chrome.axis, fontSize: 12, fontFamily: CHART_FONT },
+    },
+    grid: { left: 8, right: 16, top: 16, bottom: 44, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: points.map((point) => point.date),
+      axisTick: { show: false },
+      axisLine: { lineStyle: { color: chrome.border } },
+      axisLabel: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT, hideOverlap: true },
+    },
+    yAxis: {
+      type: 'value',
+      minInterval: 1,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT },
+      splitLine: { lineStyle: { color: chrome.split, type: 'dashed' } },
+    },
     series: [
-      { name: t('admin.v2.dashboard.chartNewContent'), type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newContentCount) },
-      { name: t('admin.v2.dashboard.chartNewVerification'), type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newVerificationCount) },
-      { name: t('admin.v2.dashboard.chartNewSession'), type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newSessionCount) },
+      { name: t('admin.v2.dashboard.chartNewContent'), type: 'line', smooth: true, symbol: 'circle', showSymbol: points.length <= 32, symbolSize: 5, itemStyle: { color: chartPalette()[0] }, lineStyle: { width: 2, type: 'solid', color: chartPalette()[0] }, data: points.map((point) => point.newContentCount) },
+      { name: t('admin.v2.dashboard.chartNewVerification'), type: 'line', smooth: true, symbol: 'rect', showSymbol: points.length <= 32, symbolSize: 5, itemStyle: { color: chartPalette()[0] }, lineStyle: { width: 2, type: 'dashed', color: chartPalette()[0] }, data: points.map((point) => point.newVerificationCount) },
+      { name: t('admin.v2.dashboard.chartNewSession'), type: 'line', smooth: true, symbol: 'triangle', showSymbol: points.length <= 32, symbolSize: 6, itemStyle: { color: chartPalette()[0] }, lineStyle: { width: 2, type: 'dotted', color: chartPalette()[0] }, data: points.map((point) => point.newSessionCount) },
     ],
   }
   trendChart.setOption(option, true)
@@ -643,29 +706,78 @@ function renderOrderChart(): void {
   if (!el) return
   orderChart = ensureChart(el, orderChart)
   const points = seriesPoints.value
+  const chrome = chartChrome()
   const option: EChartsCoreOption = {
-    tooltip: { trigger: 'axis' },
-    legend: { data: [t('admin.v2.dashboard.chartOrderCount'), t('admin.v2.dashboard.chartOrderGmv')], bottom: 0 },
-    grid: { left: 56, right: 56, top: 16, bottom: 44 },
-    xAxis: { type: 'category', data: points.map((point) => point.date) },
+    color: chartPalette(),
+    textStyle: { fontFamily: CHART_FONT, color: chrome.text, fontSize: 12 },
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: chrome.surface,
+      borderColor: chrome.border,
+      borderWidth: 1,
+      padding: [8, 10],
+      textStyle: { color: chrome.text, fontSize: 12, fontFamily: CHART_FONT },
+      extraCssText: 'border-radius:8px;',
+      axisPointer: { type: 'line', lineStyle: { color: chrome.border } },
+    },
+    legend: {
+      data: [t('admin.v2.dashboard.chartOrderCount'), t('admin.v2.dashboard.chartOrderGmv')],
+      bottom: 0,
+      itemWidth: 12,
+      itemHeight: 8,
+      itemGap: 18,
+      icon: 'roundRect',
+      textStyle: { color: chrome.axis, fontSize: 12, fontFamily: CHART_FONT },
+    },
+    grid: { left: 8, right: 8, top: 28, bottom: 44, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: points.map((point) => point.date),
+      axisTick: { show: false },
+      axisLine: { lineStyle: { color: chrome.border } },
+      axisLabel: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT, hideOverlap: true },
+    },
     yAxis: [
-      { type: 'value', name: t('admin.v2.dashboard.chartOrderCount'), minInterval: 1 },
+      {
+        type: 'value',
+        name: t('admin.v2.dashboard.chartOrderCount'),
+        minInterval: 1,
+        nameTextStyle: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT, padding: [0, 0, 6, 0] },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT },
+        splitLine: { lineStyle: { color: chrome.split, type: 'dashed' } },
+      },
       {
         type: 'value',
         name: t('admin.v2.dashboard.chartOrderGmvAxis'),
         splitLine: { show: false },
+        nameTextStyle: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT, padding: [0, 0, 6, 0] },
+        axisLine: { show: false },
+        axisTick: { show: false },
         // 数据保持 minor 整数，只有轴标签做一次展示换算（÷100）
-        axisLabel: { formatter: (value: number) => (value / 100).toFixed(0) },
+        axisLabel: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT, formatter: (value: number) => (value / 100).toFixed(0) },
       },
     ],
     series: [
-      { name: t('admin.v2.dashboard.chartOrderCount'), type: 'bar', yAxisIndex: 0, data: points.map((point) => point.orderCount) },
+      {
+        name: t('admin.v2.dashboard.chartOrderCount'),
+        type: 'bar',
+        yAxisIndex: 0,
+        barMaxWidth: 22,
+        itemStyle: { color: chartPalette()[0], borderColor: chartPalette()[0], borderWidth: 1, borderRadius: [4, 4, 0, 0] },
+        data: points.map((point) => point.orderCount),
+      },
       {
         name: t('admin.v2.dashboard.chartOrderGmv'),
         type: 'line',
         smooth: true,
+        symbol: 'diamond',
         yAxisIndex: 1,
         showSymbol: points.length <= 32,
+        symbolSize: 6,
+        itemStyle: { color: chartPalette()[0] },
+        lineStyle: { width: 2, type: 'dashed', color: chartPalette()[0] },
         data: points.map((point) => point.gmvAmountMinor),
         // 只有成交额这条线按金额格式化（minor → 元，整数运算）；订单数走默认计数展示
         tooltip: { valueFormatter: (value: unknown) => (typeof value === 'number' ? formatMoneyMinor(value, currency.value) : String(value ?? '—')) },
@@ -683,6 +795,7 @@ function renderQueueChart(): void {
   if (!queueChartEl.value) return
   const q = overview.value?.queues
   if (!q) return
+  const chrome = chartChrome()
   const data = [
     { name: t('admin.v2.dashboard.queuePendingContent'), value: q.pendingContentCount ?? 0 },
     { name: t('admin.v2.dashboard.queuePendingReport'), value: q.pendingReportCount ?? 0 },
@@ -694,12 +807,34 @@ function renderQueueChart(): void {
   if (data.length === 0) return
   queueChart ??= echarts.init(queueChartEl.value, undefined, { renderer: 'svg' })
   const option: EChartsCoreOption = {
-    tooltip: { trigger: 'item' },
-    legend: { bottom: 0 },
+    color: chartPalette(),
+    textStyle: { fontFamily: CHART_FONT, color: chrome.text, fontSize: 12 },
+    tooltip: {
+      trigger: 'item',
+      backgroundColor: chrome.surface,
+      borderColor: chrome.border,
+      borderWidth: 1,
+      padding: [8, 10],
+      textStyle: { color: chrome.text, fontSize: 12, fontFamily: CHART_FONT },
+      extraCssText: 'border-radius:8px;',
+    },
+    legend: {
+      bottom: 0,
+      left: 'center',
+      width: '96%',
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 10,
+      textStyle: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT },
+    },
     series: [{
       type: 'pie',
-      radius: ['42%', '68%'],
-      label: { formatter: '{b}：{c}' },
+      center: ['50%', '40%'],
+      radius: ['36%', '58%'],
+      itemStyle: { borderColor: chartPalette()[0], borderWidth: 1 },
+      label: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT, formatter: '{c}' },
+      labelLine: { lineStyle: { color: chrome.border } },
       data,
     }],
   }
@@ -719,14 +854,19 @@ function renderCharts(): void {
   }
 }
 
+// 图表是从令牌取色的，切主题后必须重画：否则坐标轴文字仍是上一套底色上的颜色。
+watch(() => appStore.isDark, () => {
+  if (phase.value === 'success' && !screenMode.value) renderCharts()
+})
+
 // ── 大屏深色图表（透明背景，落在 .v2-dashboard__screen 深蓝底上） ──
 
-const SCREEN_AXIS_COLOR = '#8aa4c8'
-const SCREEN_SPLIT_LINE = 'rgba(120,160,220,0.12)'
+const SCREEN_AXIS_COLOR = '#9fc2ff'
+const SCREEN_SPLIT_LINE = 'rgba(59, 88, 124, 0.45)'
 const SCREEN_TOOLTIP = {
-  backgroundColor: 'rgba(13,27,42,0.95)',
-  borderColor: 'rgba(34,211,238,0.3)',
-  textStyle: { color: '#e2e8f0' },
+  backgroundColor: '#0d213c',
+  borderColor: '#3b587c',
+  textStyle: { color: '#e8f1ff' },
 }
 
 function renderScreenOrderChart(): void {
@@ -744,7 +884,7 @@ function renderScreenOrderChart(): void {
     grid: { left: 48, right: 60, top: 24, bottom: 40 },
     xAxis: {
       type: 'category', data: points.map((point) => point.date),
-      axisLine: { lineStyle: { color: 'rgba(120,160,220,0.3)' } },
+      axisLine: { lineStyle: { color: '#3b587c' } },
       axisLabel: { color: SCREEN_AXIS_COLOR },
     },
     yAxis: [
@@ -756,11 +896,11 @@ function renderScreenOrderChart(): void {
       },
     ],
     series: [
-      { name: errandLabel, type: 'bar', stack: 'orders', itemStyle: { color: '#22d3ee' }, data: points.map((p) => p.errandOrderCount ?? 0) },
-      { name: secondhandLabel, type: 'bar', stack: 'orders', itemStyle: { color: '#f59e0b' }, data: points.map((p) => p.secondhandOrderCount ?? 0) },
+      { name: errandLabel, type: 'bar', stack: 'orders', itemStyle: { color: '#5b9dff' }, data: points.map((p) => p.errandOrderCount ?? 0) },
+      { name: secondhandLabel, type: 'bar', stack: 'orders', itemStyle: { color: '#a9c8ff', borderColor: '#0b2140', borderWidth: 1 }, data: points.map((p) => p.secondhandOrderCount ?? 0) },
       {
-        name: gmvLabel, type: 'line', yAxisIndex: 1, smooth: true, showSymbol: points.length <= 32,
-        itemStyle: { color: '#a78bfa' }, lineStyle: { width: 2 },
+        name: gmvLabel, type: 'line', yAxisIndex: 1, smooth: true, showSymbol: points.length <= 32, symbol: 'diamond',
+        itemStyle: { color: '#f2c66d' }, lineStyle: { width: 2, type: 'dashed', color: '#f2c66d' },
         data: points.map((p) => p.gmvAmountMinor),
         tooltip: { valueFormatter: (value: unknown) => (typeof value === 'number' ? formatMoneyMinor(value, currency.value) : String(value ?? '—')) },
       },
@@ -780,13 +920,13 @@ function renderScreenActiveChart(): void {
     grid: { left: 40, right: 16, top: 16, bottom: 24 },
     xAxis: {
       type: 'category', data: points.map((p) => p.date),
-      axisLine: { lineStyle: { color: 'rgba(120,160,220,0.3)' } },
+      axisLine: { lineStyle: { color: '#3b587c' } },
       axisLabel: { color: SCREEN_AXIS_COLOR },
     },
     yAxis: { type: 'value', axisLabel: { color: SCREEN_AXIS_COLOR }, splitLine: { lineStyle: { color: SCREEN_SPLIT_LINE } } },
     series: [{
       name: t('admin.v2.dashboard.chartNewSession'), type: 'line', smooth: true, showSymbol: points.length <= 32,
-      itemStyle: { color: '#34d399' }, areaStyle: { color: 'rgba(52,211,153,0.18)' },
+      itemStyle: { color: '#5fd3a6' },
       data: points.map((p) => p.newSessionCount),
     }],
   }
@@ -808,14 +948,16 @@ function renderScreenQueueChart(): void {
   ].filter((d) => d.value > 0)
   if (data.length === 0) return
   screenQueueChart = ensureChart(el, screenQueueChart)
-  const palette = ['#22d3ee', '#f59e0b', '#a78bfa', '#34d399', '#f87171', '#60a5fa']
+  const palette = ['#5b9dff', '#a9c8ff', '#5fd3a6', '#f2c66d', '#ff928a', '#7ea8ff']
   const option: EChartsCoreOption = {
     backgroundColor: 'transparent',
     tooltip: { trigger: 'item', ...SCREEN_TOOLTIP },
-    legend: { bottom: 0, textStyle: { color: SCREEN_AXIS_COLOR } },
+    legend: { orient: 'vertical', right: 6, top: 'middle', itemWidth: 8, itemHeight: 8, itemGap: 6, textStyle: { color: SCREEN_AXIS_COLOR, fontSize: 10 } },
     color: palette,
     series: [{
-      type: 'pie', radius: ['40%', '66%'], label: { color: SCREEN_AXIS_COLOR, formatter: '{b} {c}' },
+      type: 'pie', center: ['36%', '50%'], radius: ['30%', '48%'], label: { color: SCREEN_AXIS_COLOR, formatter: '{c}' },
+      labelLayout: { hideOverlap: true },
+      itemStyle: { borderColor: '#0b2140', borderWidth: 1 },
       data,
     }],
   }
@@ -882,7 +1024,16 @@ function stopPolling(): void {
 }
 
 function onVisibilityChange(): void {
-  if (document.visibilityState === 'visible' && screenMode.value) void silentReload()
+  if (!screenMode.value) return
+  if (document.visibilityState === 'visible') {
+    startPolling()
+    startClock()
+    void silentReload()
+  } else {
+    // 标签页在后台时停表停轮询：1s 时钟会让整个看板每秒重渲染一次，后台没必要付这笔账。
+    stopPolling()
+    stopClock()
+  }
 }
 
 function enterScreen(): void {
@@ -1105,7 +1256,7 @@ function coverageStateText(state: CoverageState): string {
 defineExpose({
   phase, errorText, overview, rangeKey, customRange, activeWindow, seriesPoints,
   reload, onPresetChange, onCustomRangeChange, disabledDate,
-  RANGE_PRESETS, QUEUE_CARDS, COVERAGE_MATRIX, TOPN_NOTICE, MAX_RANGE_DAYS,
+  RANGE_PRESETS, QUEUE_CARDS, COVERAGE_MATRIX, MAX_RANGE_DAYS,
   coverageStateText,
   screenMode, enterScreen, exitScreen, clockText, freshnessText, refreshFailed,
   windowSecondhandTotal, windowErrandTotal, POLL_INTERVAL_MS,
@@ -1114,6 +1265,23 @@ defineExpose({
 onMounted(() => {
   window.addEventListener('resize', handleResize)
   void reload()
+})
+
+/* keep-alive 下离开看板：组件不卸载，*Screen 模式的 1s 时钟和 45s 轮询会继续跑
+   （document.visibilityState 仍是 visible），最多 15 个缓存页各带一套定时器就是纯耗电。
+   离开时收掉，回来时按原模式恢复。 */
+onDeactivated(() => {
+  if (!screenMode.value) return
+  stopPolling()
+  stopClock()
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
+
+onActivated(() => {
+  if (!screenMode.value) return
+  startPolling()
+  startClock()
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onBeforeUnmount(() => {
@@ -1160,38 +1328,77 @@ onBeforeUnmount(() => {
 .v2-dashboard__meta {
   margin-bottom: 16px;
 }
+/* 6 项元信息按 3 列排时，「统计口径/统计窗口」这类 4 字标签在窄列里会被折成两行，
+   同一行还夹着「本校口径」标签，读起来像坏掉的表格。标签不换行 + 固定 92px，
+   单元格补内边距，长窗口文案允许在值里自然换行。 */
+.v2-dashboard__meta :deep(.el-descriptions__label) {
+  width: 92px;
+  min-width: 92px;
+  padding: 10px 14px;
+  white-space: nowrap;
+  vertical-align: middle;
+  font-weight: 500;
+  color: var(--feige-text-secondary);
+}
+.v2-dashboard__meta :deep(.el-descriptions__content) {
+  padding: 10px 14px;
+  line-height: 1.6;
+  vertical-align: middle;
+  color: var(--feige-text-primary);
+  word-break: break-word;
+}
 .v2-dashboard__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-regular);
 }
 .v2-dashboard__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-dashboard__cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
   gap: 12px;
 }
 .v2-dashboard__card {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transition:
+    transform 0.24s var(--feige-ease-spring),
+    box-shadow 0.24s var(--feige-ease-default),
+    border-color 0.24s var(--feige-ease-default);
+}
+.v2-dashboard__card:hover {
+  transform: translateY(-2px);
+  border-color: var(--feige-primary);
+  box-shadow: var(--feige-shadow-hover);
+}
+/* el-card 的 padding 在 .el-card__body 上，flex 必须落到这一层，否则标签和数字挤成一行。 */
+.v2-dashboard__card :deep(.el-card__body) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
 }
 .v2-dashboard__card-label {
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
+  letter-spacing: 0.02em;
 }
 .v2-dashboard__card-value {
-  font-size: 24px;
-  font-weight: 600;
-  color: #1f2329;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+  color: var(--feige-text-primary);
   word-break: break-all;
 }
 .v2-dashboard__section {
   margin: 20px 0 12px;
   font-size: 15px;
-  color: #1f2329;
+  color: var(--feige-text-primary);
 }
 .v2-dashboard__charts {
   display: grid;
@@ -1203,32 +1410,43 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border: 1px solid var(--feige-glass-border-subtle, rgba(15, 23, 42, 0.08));
+  border: 1px solid var(--feige-glass-border-subtle, rgba(185, 205, 230, 0.45));
   border-radius: 8px;
 }
 .v2-dashboard__chart-title {
   font-size: 13px;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--feige-text-primary);
 }
 .v2-dashboard__chart {
   width: 100%;
   height: 280px;
 }
+/* 派生卡与上方 KPI 同为实值，只靠「经营效率」分区标题区分层级；不用虚线，避免看成缺数占位。 */
 .v2-dashboard__card--derived {
   padding: 12px;
-  border: 1px dashed var(--feige-glass-border-subtle, rgba(15, 23, 42, 0.18));
+  border: 1px solid var(--el-border-color);
   border-radius: 8px;
-  background: var(--feige-fill-color-light, rgba(15, 23, 42, 0.03));
+  background: var(--el-fill-color-light);
+}
+/* 派生指标只有三项，若沿用 auto-fill 会被 4 列轨道约束、右侧空出一整轨（1440 下约 275px），
+   看起来像区块被截断。这里改成 3 等分，右缘与上面 8 张 KPI 卡对齐。 */
+.v2-dashboard__cards--derived {
+  grid-template-columns: repeat(3, 1fr);
+}
+@media (max-width: 1100px) {
+  .v2-dashboard__cards--derived {
+    grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  }
 }
 .v2-dashboard__card-hint {
-  color: #9aa0a8;
+  color: var(--feige-text-secondary);
   font-size: 11px;
 }
 .v2-dashboard__backlog {
   margin-top: 12px;
   padding: 12px;
-  border: 1px solid var(--feige-glass-border-subtle, rgba(15, 23, 42, 0.08));
+  border: 1px solid var(--feige-glass-border-subtle, rgba(185, 205, 230, 0.45));
   border-radius: 8px;
 }
 .v2-dashboard__chart--backlog {
@@ -1245,7 +1463,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 6px;
   padding: 14px;
-  border: 1px solid var(--feige-glass-border-subtle, rgba(15, 23, 42, 0.08));
+  border: 1px solid var(--feige-glass-border-subtle, rgba(185, 205, 230, 0.45));
   border-radius: 8px;
   background: var(--feige-glass-bg, #fff);
   cursor: pointer;
@@ -1255,31 +1473,31 @@ onBeforeUnmount(() => {
 }
 .v2-dashboard__queue:hover {
   transform: translateY(-2px);
-  border-color: var(--feige-primary, #4f46e5);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  border-color: var(--feige-primary, #3b6fe0);
+  box-shadow: var(--feige-shadow-hover);
 }
 .v2-dashboard__queue-value {
   font-size: 24px;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--feige-text-primary);
   font-variant-numeric: tabular-nums;
 }
 .v2-dashboard__queue-label {
   font-size: 13px;
-  color: #646a73;
+  color: var(--feige-text-regular);
 }
 .v2-dashboard__queue-note {
   font-size: 11px;
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
 }
 .v2-dashboard__queue-path {
   font-size: 11px;
-  color: var(--feige-primary, #4f46e5);
+  color: var(--feige-primary, #3b6fe0);
 }
 .v2-dashboard__footnote {
   margin: 10px 0 0;
   font-size: 12px;
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   line-height: 1.6;
 }
 .v2-dashboard__matrix-card :deep(.el-card__body) {
@@ -1289,7 +1507,7 @@ onBeforeUnmount(() => {
   width: 100%;
 }
 .v2-dashboard__absent {
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 
@@ -1297,24 +1515,27 @@ html.dark .v2-dashboard__chart-title,
 html.dark .v2-dashboard__section,
 html.dark .v2-dashboard__card-value,
 html.dark .v2-dashboard__queue-value {
-  color: #f0f1f3;
+  color: var(--feige-text-primary);
 }
 html.dark .v2-dashboard__queue {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: rgba(255, 255, 255, 0.06);
+  background: var(--feige-surface-2);
+  border-color: var(--feige-border-color);
 }
 
-/* ── 大屏模式：深色 DataV 风，不依赖 html.dark ── */
+/* ── 大屏模式：深海蓝 DataV 风，不依赖 html.dark ── */
 .v2-dashboard__screen {
   display: flex;
   flex-direction: column;
   gap: 16px;
   padding: 16px;
   min-height: calc(100vh - 120px);
-  background: radial-gradient(ellipse at top, #0d1b2a 0%, #0a1628 100%);
-  border: 1px solid rgba(34, 211, 238, 0.2);
-  border-radius: 8px;
-  color: #e2e8f0;
+  background:
+    radial-gradient(1000px 520px at 15% -10%, rgba(91, 157, 255, 0.2), transparent 62%),
+    linear-gradient(160deg, #071426 0%, #0b2140 55%, #07182e 100%);
+  border: 1px solid #1e446d;
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 24px 60px rgba(7, 20, 38, 0.24);
+  color: #e8f1ff;
 }
 .v2-dashboard__screen-header {
   display: flex;
@@ -1325,26 +1546,26 @@ html.dark .v2-dashboard__queue {
 .v2-dashboard__screen-title {
   font-size: 20px;
   font-weight: 700;
-  color: #22d3ee;
+  color: #f2f7ff;
   letter-spacing: 1px;
 }
 .v2-dashboard__screen-window {
   font-size: 12px;
-  color: #8aa4c8;
+  color: #9fc2ff;
 }
 .v2-dashboard__screen-clock {
   margin-left: auto;
   font-size: 18px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: #e2e8f0;
+  color: #f2f7ff;
 }
 .v2-dashboard__screen-freshness {
   font-size: 12px;
-  color: #34d399;
+  color: #9fc2ff;
 }
 .v2-dashboard__screen-freshness.is-failed {
-  color: #f87171;
+  color: #ff928a;
 }
 .v2-dashboard__screen-kpis {
   display: grid;
@@ -1356,20 +1577,22 @@ html.dark .v2-dashboard__queue {
   flex-direction: column;
   gap: 8px;
   padding: 16px;
-  background: rgba(13, 27, 42, 0.6);
-  border: 1px solid rgba(34, 211, 238, 0.15);
-  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(22, 48, 82, 0.9), rgba(13, 33, 60, 0.86));
+  border: 1px solid #24456f;
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .v2-dashboard__screen-kpi-label {
   font-size: 12px;
-  color: #8aa4c8;
+  color: #93a8c4;
 }
 .v2-dashboard__screen-kpi-value {
-  font-size: 36px;
+  font-size: 32px;
   font-weight: 700;
-  color: #22d3ee;
+  color: #f2f7ff;
   font-variant-numeric: tabular-nums;
-  word-break: break-all;
+  white-space: nowrap;
+  letter-spacing: -0.5px;
 }
 .v2-dashboard__screen-main {
   display: grid;
@@ -1388,15 +1611,16 @@ html.dark .v2-dashboard__queue {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  background: rgba(13, 27, 42, 0.6);
-  border: 1px solid rgba(34, 211, 238, 0.15);
-  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(16, 38, 67, 0.92), rgba(11, 30, 55, 0.88));
+  border: 1px solid #24456f;
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   flex: 1;
 }
 .v2-dashboard__screen-panel-title {
   font-size: 13px;
   font-weight: 600;
-  color: #8aa4c8;
+  color: #cfe0ff;
 }
 .v2-dashboard__screen-chart {
   flex: 1;
@@ -1416,29 +1640,46 @@ html.dark .v2-dashboard__queue {
   flex-direction: column;
   gap: 6px;
   padding: 12px 16px;
-  background: rgba(13, 27, 42, 0.6);
-  border: 1px solid rgba(34, 211, 238, 0.15);
-  border-radius: 8px;
+  background: #0f2440;
+  border: 1px solid #24456f;
+  border-radius: 10px;
 }
 .v2-dashboard__screen-alert--danger {
-  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(194, 65, 59, 0.16);
+  border-color: #ff928a;
+  border-width: 2px;
+}
+.v2-dashboard__screen-alert--danger .v2-dashboard__screen-alert-label {
+  color: #ffb8b2;
+}
+.v2-dashboard__screen-alert--danger .v2-dashboard__screen-alert-value {
+  color: #ffd3d0;
 }
 .v2-dashboard__screen-alert--gap {
   border-style: dashed;
-  opacity: 0.7;
+  border-color: #3b587c;
+  background: rgba(13, 33, 60, 0.6);
+}
+.v2-dashboard__screen-alert--gap .v2-dashboard__screen-alert-label {
+  color: #93a8c4;
 }
 .v2-dashboard__screen-alert-label {
   font-size: 12px;
-  color: #8aa4c8;
+  color: #93a8c4;
 }
 .v2-dashboard__screen-alert-value {
   font-size: 22px;
   font-weight: 700;
-  color: #e2e8f0;
+  color: #f2f7ff;
   font-variant-numeric: tabular-nums;
 }
-.v2-dashboard__screen-alert--danger .v2-dashboard__screen-alert-value {
-  color: #f87171;
+.v2-dashboard__screen .el-button {
+  --el-button-bg-color: rgba(22, 48, 82, 0.9);
+  --el-button-border-color: #3b587c;
+  --el-button-text-color: #cfe0ff;
+  --el-button-hover-bg-color: #1c3557;
+  --el-button-hover-border-color: #5b9dff;
+  --el-button-hover-text-color: #f2f7ff;
 }
 @media (max-width: 1200px) {
   .v2-dashboard__screen-kpis { grid-template-columns: repeat(2, 1fr); }

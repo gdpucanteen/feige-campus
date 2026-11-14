@@ -60,6 +60,10 @@ public final class AdminStateVocabulary {
     public static final List<String> ANNOUNCEMENT = List.of(Announcement.DRAFT, Announcement.PUBLISHED,
             Announcement.EXPIRED, Announcement.WITHDRAWN);
 
+    /** 出处：{@link Announcement} 的受众常量（ALL / VERIFIED_ONLY，BOARD_ONLY 没有成员事实源）。 */
+    public static final List<String> ANNOUNCEMENT_AUDIENCE = List.of(Announcement.AUDIENCE_ALL,
+            Announcement.AUDIENCE_VERIFIED_ONLY);
+
     /** 出处：{@link PageModel.Template} 的公开状态常量。 */
     public static final List<String> PAGE = List.of(PageModel.Template.DRAFT, PageModel.Template.PUBLISHED,
             PageModel.Template.ARCHIVED);
@@ -117,6 +121,10 @@ public final class AdminStateVocabulary {
     /** 出处：{@link FeedbackTicket} 的公开状态常量。 */
     public static final List<String> FEEDBACK = List.of(FeedbackTicket.OPEN, FeedbackTicket.HANDLING,
             FeedbackTicket.CLOSED);
+
+    /** 出处：{@link FeedbackTicket} 的结单结论常量（仅 CLOSED 行有值）。 */
+    public static final List<String> FEEDBACK_OUTCOME = List.of(FeedbackTicket.OUTCOME_RESOLVED,
+            FeedbackTicket.OUTCOME_REJECTED);
 
     /** 出处：{@link CourseRating} 的公开状态常量。 */
     public static final List<String> RATING = List.of(CourseRating.PUBLISHED, CourseRating.HIDDEN,
@@ -217,8 +225,12 @@ public final class AdminStateVocabulary {
     public static final List<String> SECONDHAND_LISTING_TRADE_MODE =
             names(com.feige.v2.commerce.domain.trade.SecondhandListing.TradeMode.values());
 
-    /** 出处：联合派生表里那两枚常量（{@code JooqAdminReadGateway} 的 {@code order} 登记项）。 */
-    public static final List<String> ORDER_BIZ_TYPE = List.of("SECONDHAND", "ERRAND");
+    /**
+     * 出处：{@code JooqAdminReadGateway} 的 {@code order} 登记项里的三枚来源常量——
+     * 二手订单表、跑腿订单表，以及 {@code payment_order} 中 {@code business_type='VIP'} 的会员支付单
+     * （该分支的支付态已逐值映射进订单态域，见网关注释；不映射就会往 AdminOrderState 里写域外值）。
+     */
+    public static final List<String> ORDER_BIZ_TYPE = List.of("SECONDHAND", "ERRAND", "VIP");
 
     /**
      * 出处：{@link VerificationStatus}——认证域的唯一词汇。
@@ -300,6 +312,24 @@ public final class AdminStateVocabulary {
         String value = raw.trim();
         if (!VERIFICATION.contains(value)) {
             throw ErrorCode.VALIDATION_FAILED.of("verification 取值只能是 " + VERIFICATION + "，收到 " + value);
+        }
+        return value;
+    }
+
+    /**
+     * 跑腿来源类型按 {@link #ERRAND_SOURCE_KIND} 校验（V154 后台来源筛选）。
+     *
+     * <p>与 state 同待遇：来源是词表里的闭集（当前只有二手订单），域外的取值进 SQL 只会造出一个空页，
+     * 管理员无法分辨"这学校真没有二手来的跑腿单"和"我把条件写错了"。所以进 SQL 之前判 400。
+     */
+    public static String requireSourceKind(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String value = raw.trim();
+        if (!ERRAND_SOURCE_KIND.contains(value)) {
+            throw ErrorCode.VALIDATION_FAILED.of("sourceKind 取值只能是 " + ERRAND_SOURCE_KIND
+                    + "，收到 " + value);
         }
         return value;
     }
@@ -443,12 +473,15 @@ public final class AdminStateVocabulary {
     public static final List<String> ERRAND_DISPUTE = List.of("NONE", "OPEN", "RESOLVED", "REJECTED");
 
     /** 出处：契约 {@code AdminErrandOrderRow.closeKind} 行内五格（原 EXPIRED 折叠事实）。 */
-    public static final List<String> ERRAND_CLOSE_KIND = List.of("USER_CANCEL", "ADMIN_CANCEL",
-            "EXPIRED_NO_PAYMENT", "EXPIRED_NO_RIDER", "RIDER_DEFAULT");
+    public static final List<String> ERRAND_CLOSE_KIND = List.of("NONE", "USER_CANCEL", "ADMIN_CANCEL",
+            "EXPIRED_NO_PAYMENT", "EXPIRED_NO_RIDER", "RIDER_DEFAULT", "SOURCE_INVALIDATED");
 
     /** 出处：契约 {@code ErrandOrderCreateRequest.itemType} / {@code AdminErrandOrderRow.itemType} 九格（V74 物品类型，逐字同序）。 */
     public static final List<String> ERRAND_ITEM_TYPE = List.of("CATERING", "DOCUMENT", "FRESH", "CAKE",
             "FLOWER", "DIGITAL", "CLOTHING", "EXPRESS", "OTHER");
+
+    /** 出处：契约 {@code AdminErrandOrderSourceKind} 两格（V154）：NONE = 直接发单，恒下发。 */
+    public static final List<String> ERRAND_SOURCE_KIND = List.of("NONE", "SECONDHAND_ORDER");
 
     /** 出处：{@link com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind} 六格（6.2 任务类型）。 */
     public static final List<String> ERRAND_SLA_KIND =
@@ -520,6 +553,17 @@ public final class AdminStateVocabulary {
     /** 出处：契约 {@code AdminPushTaskView.targetType} 三格（V126 目标范围类型）。 */
     public static final List<String> PUSH_TARGET_TYPE = List.of("ALL", "SCHOOLS", "TIER");
 
+    /** 出处：契约 {@code AdminErrandRiderInviteRow.state} 两格（V175 定向邀约；过期不落库，见 EMITTED 注释）。 */
+    public static final List<String> INVITE_STATE = List.of("PENDING", "DECLINED");
+
+    /**
+     * 出处：{@link com.feige.v2.kernel.anon.AnonymousPersonaCatalog#AVATARS} 16 个匿名头像 key。
+     * 与 OpenAPI 的 {@code AuthorSnapshotPublic.anonymousAvatar} 枚举、两端素材一一对应；
+     * 直接引用词池常量，避免在闸门里再手抄一份会漂移的清单。
+     */
+    public static final List<String> ANONYMOUS_AVATAR =
+            com.feige.v2.kernel.anon.AnonymousPersonaCatalog.AVATARS;
+
     /** 出处：契约 {@code AgreementDocKey} 四格（V109 协议/政策文档键；新增键必须同步迁移与 AgreementService.KNOWN_KEYS）。 */
     public static final List<String> AGREEMENT_DOC_KEY = List.of(
             com.feige.v2.platform.operation.AgreementDocument.KEY_USER_AGREEMENT,
@@ -553,6 +597,7 @@ public final class AdminStateVocabulary {
             Map.entry("AdminCommentDetail.state", COMMENT_STATE),
             // AdminContentRecord.author 这一枚子对象里的枚举格：契约把它列进 required，值出自身份侧枚举
             Map.entry("AuthorSnapshotPublic.verification", VERIFICATION),
+            Map.entry("AuthorSnapshotPublic.anonymousAvatar", ANONYMOUS_AVATAR),
             Map.entry("AdminUserRecord.role", ROLE),
             Map.entry("AdminUserRecord.status", ACCOUNT_STATUS),
             Map.entry("AdminUserRecord.verification", VERIFICATION),
@@ -570,6 +615,7 @@ public final class AdminStateVocabulary {
             Map.entry("AdminRiderRow.state", RIDER_STATE),
             Map.entry("AdminRiderRow.qualificationLevel", RIDER_QUALIFICATION),
             Map.entry("Announcement.state", ANNOUNCEMENT),
+            Map.entry("Announcement.audience", ANNOUNCEMENT_AUDIENCE),
             Map.entry("PageTemplate.state", PAGE),
             Map.entry("Activity.state", ACTIVITY),
             Map.entry("ActivitySignupItem.state", ACTIVITY_SIGNUP),
@@ -586,9 +632,12 @@ public final class AdminStateVocabulary {
             Map.entry("AdminReport.targetType", REPORT_TARGET_TYPE),
             Map.entry("AdminReport.reason", REPORT_REASON),
             Map.entry("Feedback.state", FEEDBACK),
+            Map.entry("Feedback.outcome", FEEDBACK_OUTCOME),
             Map.entry("Feedback.category", FEEDBACK_CATEGORY),
             Map.entry("Board.state", BOARD_STATE),
             Map.entry("AuditLog.actorRole", ROLE),
+            // W2-T-P1-001 论坛设置变更历史：actorRole 是可选格，出参走 emitOrOmit（值域同审计页）
+            Map.entry("AdminForumSettingChange.actorRole", ROLE),
             Map.entry("AuditLog.state", AUDIT_STATE),
             Map.entry("AdminStatsOverview.scope", STATS_SCOPE),
             Map.entry("AdminRetentionReport.scope", STATS_SCOPE),
@@ -626,6 +675,7 @@ public final class AdminStateVocabulary {
             Map.entry("AdminErrandOrderRow.closeKind", ERRAND_CLOSE_KIND),
             // V74 物品类型（跑腿行视图可选格：历史单省略）
             Map.entry("AdminErrandOrderRow.itemType", ERRAND_ITEM_TYPE),
+        Map.entry("AdminErrandOrderRow.sourceKind", ERRAND_SOURCE_KIND),
             // 配置中心（E08）：行视图 status 与 payload 两个策略枚举格
             Map.entry("ErrandFulfillmentConfigView.status", CONFIG_STATUS),
             Map.entry("ErrandFulfillmentConfigPayload.pickupEvidenceReq", EVIDENCE_REQUIREMENT),
@@ -679,7 +729,10 @@ public final class AdminStateVocabulary {
             // V126 运营推送：行视图状态机 + 目标范围类型两枚必发格
             // 状态格契约侧命名 pushState：与二手商品行 {id,title,state,createdAt} 形状消歧
             Map.entry("AdminPushTaskView.pushState", PUSH_TASK_STATE),
-            Map.entry("AdminPushTaskView.targetType", PUSH_TARGET_TYPE));
+            Map.entry("AdminPushTaskView.targetType", PUSH_TARGET_TYPE),
+            // V175 定向邀约：邀约行状态（PENDING/DECLINED）。过期不落库，故 EXPIRED 不在值域里——
+            // 它由读时的 expiresAt 比较推导成 expired 布尔，不是这枚格的值。
+            Map.entry("AdminErrandRiderInviteRow.state", INVITE_STATE));
 
     /**
      * 必发格（契约 {@code required} 里的那几枚）的下发闸：域外的值当场 500 并点名是哪一行。

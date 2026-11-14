@@ -89,6 +89,45 @@ class SecondhandOfferApplicationServiceTest {
     }
 
     @Test
+    @DisplayName("V182：议价时限按租户配置算死——还价 48h、接受后 6h；未配置仍走领域默认 24/2")
+    void offerTtlFollowsConfiguredTiming() {
+        java.util.Map<Long, com.feige.v2.commerce.domain.policy.SecondhandTradeTiming> rows =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        rows.put(TENANT, com.feige.v2.commerce.domain.policy.SecondhandTradeTiming.of(48, 6));
+        com.feige.v2.commerce.port.SecondhandTradeTimingRepository settingsRepo =
+                new com.feige.v2.commerce.port.SecondhandTradeTimingRepository() {
+                    @Override
+                    public java.util.Optional<com.feige.v2.commerce.domain.policy.SecondhandTradeTiming> find(
+                            long tenantId) {
+                        return java.util.Optional.ofNullable(rows.get(tenantId));
+                    }
+
+                    @Override
+                    public void save(long tenantId,
+                                     com.feige.v2.commerce.domain.policy.SecondhandTradeTiming timing,
+                                     PublicId updatedBy, java.time.Instant at) {
+                        rows.put(tenantId, timing);
+                    }
+                };
+        SecondhandOfferApplicationService tuned = new SecondhandOfferApplicationService(offerRepo, listings,
+                listingService, verifications, idempotency,
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough(), time,
+                new SecondhandTradeTimingService(settingsRepo));
+
+        SecondhandOfferApplicationService.OfferView made = tuned.makeOffer(tenant(buyer), listingId, 5_000L,
+                null, null, IdempotencyKey.of("offer-key-ttl-0001"));
+        assertThat(made.offer().expiresAt()).as("还价有效期按配置 48 小时").isEqualTo(T0.plusSeconds(48 * 3600));
+
+        SecondhandOfferApplicationService.OfferView accepted = tuned.accept(tenant(seller), made.offer().id(),
+                IdempotencyKey.of("offer-key-ttl-0002"));
+        assertThat(accepted.offer().expiresAt()).as("接受后下单窗口按配置 6 小时")
+                .isEqualTo(T0.plusSeconds(6 * 3600));
+
+        assertThat(com.feige.v2.commerce.domain.policy.SecondhandTradeTiming.DEFAULTS.offerTtlHours())
+                .as("未配置时的种子值仍是 24 小时").isEqualTo(24);
+    }
+
+    @Test
     @DisplayName("闸一（复现旧缺陷）：对 LOCKED 商品还价必须 CONFLICT，不得生成误导性报价")
     void rejectsOfferOnNonSaleListing() {
         SecondhandListing target = locked();
@@ -162,5 +201,24 @@ class SecondhandOfferApplicationServiceTest {
         assertThat(made.offer().state()).isEqualTo(SecondhandOffer.State.PENDING);
         assertThat(made.offer().amount()).isEqualTo(Money.ofCnyMinor(5_000L));
         assertThat(idempotency.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("联动缺口（2026-11-07）：还价后商品被锁/下架，卖家再 accept 必须 CONFLICT，不得生成悬空 ACCEPTED")
+    void rejectsAcceptWhenListingNoLongerOnSale() {
+        SecondhandOfferApplicationService.OfferView made = offerService.makeOffer(tenant(buyer), listingId,
+                5_000L, null, null, KEY);
+
+        // 商品被其他订单锁单（或卖家下架）：商品不再在售——对原商品做 lock 状态迁移，不新建 ID
+        SecondhandListing current = listings.findById(listingId).orElseThrow();
+        listings.put(current.lock(SecondhandListing.State.ON_SALE, current.version()));
+
+        assertThatThrownBy(() -> offerService.accept(tenant(seller), made.offer().id(),
+                IdempotencyKey.of("accept-after-locked")))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.CONFLICT));
+        assertThat(offerRepo.findById(TENANT, made.offer().id()).orElseThrow().state())
+                .as("商品死了之后，报价应仍停在 PENDING（等待过期/拒绝），不得变 ACCEPTED")
+                .isEqualTo(SecondhandOffer.State.PENDING);
     }
 }

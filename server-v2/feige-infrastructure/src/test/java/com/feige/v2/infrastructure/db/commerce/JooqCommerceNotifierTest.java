@@ -46,7 +46,7 @@ class JooqCommerceNotifierTest {
         assertThat(sql).startsWith("insert into `notification`");
         Object[] bindings = db.lastBindings();
         assertThat(bindings).hasSize(11);
-        assertThat(bindings[3]).isEqualTo("secondhand.order.paid:" + orderId.value());
+        assertThat(bindings[3]).isEqualTo("secondhand.order.paid:order:" + orderId.value());
         assertThat(bindings[4]).isEqualTo("secondhand.order.paid");
         String noticeId = UuidBytes.toString((byte[]) bindings[0]);
         byte[] title = (byte[]) bindings[5];
@@ -114,6 +114,26 @@ class JooqCommerceNotifierTest {
     void oversizedTemplateKeyIsRejected() {
         assertRejected(ErrorCode.VALIDATION_FAILED, "列宽", () -> notifier.notify(new NotificationPort.Notice(
                 1001L, PublicId.random(), "x".repeat(33), PublicId.random(), Map.of(), T0)));
+    }
+
+    @Test
+    @DisplayName("商品维度通知（降价给想要者）：target_type=listing、dedupe 带 listing 维度、文案用 title/priceLabel")
+    void listingScopedNoticeWritesListingTarget() {
+        PublicId listingId = PublicId.random();
+        notifier.notify(NotificationPort.Notice.listing(1001L, PublicId.random(),
+                "secondhand.want.price_dropped", listingId,
+                Map.of("title", "考研真题", "priceLabel", "¥99.0"), T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        // dedupe key 带维度：订单通知与商品通知即便 relatedId 同值也互不抑制
+        assertThat(bindings[3]).isEqualTo("secondhand.want.price_dropped:listing:" + listingId.value());
+        assertThat(bindings[8]).isEqualTo("listing");
+        assertThat((byte[]) bindings[9]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("你想要的商品降价了");
+        assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("《考研真题》现在售价 ¥99.0，快来看看");
     }
 
     private NotificationPort.Notice notice() {

@@ -171,6 +171,41 @@ class V2AdminModerationControllerTest {
     }
 
     @Test
+    @DisplayName("GET /admin/contents/{id}：匿名内容把 domain 已算出的 persona 两格原样下发，不与真实身份混用")
+    void anonymousContentDetailCarriesPersona() throws Exception {
+        PublicId aliasId = PublicId.random();
+        var persona = new com.feige.v2.kernel.anon.AnonymousPersona("秋天的木", "fox");
+        var presentation = com.feige.v2.content.application.AuthorPresentation.ofPersona(aliasId, persona,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED);
+        var noMedia = java.util.Collections.<com.feige.v2.content.port.MediaAccessPort.SignedMedia>emptyList();
+        var noTopics = java.util.Collections.<com.feige.v2.content.application.TopicRef>emptyList();
+        var noComments = java.util.Collections.<com.feige.v2.content.application.ContentDetailView.CommentView>emptyList();
+        when(contents.reviewDetail(any(), eq(CONTENT_ID))).thenReturn(
+                new com.feige.v2.content.application.ContentDetailView(CONTENT_ID, 101L,
+                        com.feige.v2.content.domain.ContentType.POST,
+                        com.feige.v2.content.domain.ContentStatus.PUBLISHED, 1L, 7L,
+                        new com.feige.v2.content.application.OutletProjection(
+                                com.feige.v2.content.domain.ContentOutlet.DETAIL, true, null,
+                                "匿名正文", aliasId, "秋天的木", 7L),
+                        null, "匿名帖", null, presentation, noMedia,
+                        noTopics, null, false, false,
+                        java.time.Instant.parse("2026-03-01T00:00:00Z"),
+                        java.time.Instant.parse("2026-03-01T00:30:00Z"), null, noComments,
+                        null, "cache-key", false,
+                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC, null, null, null,
+                        null, false, false));
+
+        mvc.perform(get("/api/v2/admin/contents/{id}", CONTENT_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.author.authorId").value(aliasId.value()))
+                .andExpect(jsonPath("$.author.handle").value("秋天的木"))
+                .andExpect(jsonPath("$.author.masked").value(true))
+                .andExpect(jsonPath("$.author.anonymousName").value("秋天的木"))
+                .andExpect(jsonPath("$.author.anonymousAvatar").value("fox"));
+    }
+
+    @Test
     @DisplayName("GET /admin/contents/{id}/author-identity：返回真实昵称+掩码学号，并落 CONTENT_AUTHOR_REVEAL 审计")
     void revealsContentAuthorIdentityWithAudit() throws Exception {
         var governance = new com.feige.v2.content.application.ContentApplicationService.GovernanceContent(
@@ -178,7 +213,7 @@ class V2AdminModerationControllerTest {
         when(contents.governanceContent(any(), eq(CONTENT_ID))).thenReturn(governance);
         when(identity.adminAccountDetail(any(), eq(EXPOSED_AUTHOR)))
                 .thenReturn(new IdentityApplicationService.AccountDetail(EXPOSED_AUTHOR, 101L, "王小明",
-                        false, null, null, null,
+                        false, null, null, null, null,
                         Instant.parse("2026-03-01T00:00:00Z"), Instant.parse("2026-03-02T00:00:00Z"), false,
                         null)); // 并行批次 AccountDetail +muteReason/+role 收口（2026-11-07）
         var verification = mock(com.feige.v2.identity.domain.StudentVerification.class);
@@ -315,7 +350,7 @@ class V2AdminModerationControllerTest {
     }
 
     @Test
-    @DisplayName("POST /contents（APPROVE）：审核通过走内容域 review 入口")
+    @DisplayName("POST /contents（APPROVE）：缺省 notifyAuthor 视为 true（作者收到审核结果）")
     void approvesContent() throws Exception {
         when(contents.review(any(), any(), any())).thenReturn(result());
 
@@ -327,6 +362,32 @@ class V2AdminModerationControllerTest {
                                 + "\",\"action\":\"APPROVE\",\"reason\":\"内容合规\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.action").value("APPROVE"));
+
+        ArgumentCaptor<com.feige.v2.content.application.ContentCommands.Review> review =
+                ArgumentCaptor.forClass(com.feige.v2.content.application.ContentCommands.Review.class);
+        verify(contents).review(any(), eq(CONTENT_ID), review.capture());
+        assertThat(review.getValue().notifyAuthor()).isTrue();
+    }
+
+    @Test
+    @DisplayName("POST /contents（REJECT）：显式 notifyAuthor=false 真实传入内容域（只落流水不通知）")
+    void rejectsContentWithoutNotifyingAuthor() throws Exception {
+        when(contents.review(any(), any(), any())).thenReturn(result());
+
+        mvc.perform(post("/api/v2/admin/contents")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "reject-20260301-a1b2c3d4")
+                        .contentType("application/json")
+                        .content("{\"contentId\":\"" + CONTENT_ID.value()
+                                + "\",\"action\":\"REJECT\",\"reason\":\"含未经证实的个人信息\","
+                                + "\"notifyAuthor\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value("REJECT"));
+
+        ArgumentCaptor<com.feige.v2.content.application.ContentCommands.Review> review =
+                ArgumentCaptor.forClass(com.feige.v2.content.application.ContentCommands.Review.class);
+        verify(contents).review(any(), eq(CONTENT_ID), review.capture());
+        assertThat(review.getValue().notifyAuthor()).isFalse();
     }
 
     @Test
@@ -351,13 +412,19 @@ class V2AdminModerationControllerTest {
                         .header("Idempotency-Key", "ban-20260301-a1b2c3d4")
                         .contentType("application/json")
                         .content("{\"userId\":\"" + USER_ID.value()
-                                + "\",\"action\":\"DISABLE\",\"reason\":\"多次发布违规内容\"}"))
+                                + "\",\"action\":\"DISABLE\",\"durationMinutes\":120,\"reason\":\"多次发布违规内容\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.receiptId").value(USER_ID.value()))
                 .andExpect(jsonPath("$.action").value("DISABLE"))
                 .andExpect(jsonPath("$.state").value("APPLIED"))
                 .andExpect(jsonPath("$.occurredAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.tenantId").value("101"));
+
+        var ban = ArgumentCaptor.forClass(IdentityApplicationService.BanCommand.class);
+        verify(identity).banAccount(any(), any(), ban.capture());
+        assertThat(ban.getValue().durationMinutes())
+                .as("管理端填的时长必须在 Web 边界就进命令，不能被丢掉")
+                .isEqualTo(120);
 
         var entry = onlyAuditRow();
         assertThat(entry.action()).isEqualTo("ACCOUNT_BAN");
@@ -723,7 +790,7 @@ class V2AdminModerationControllerTest {
     private static Account account(AccountStatus status) {
         return new Account(USER_ID, PublicId.random(), V2AdminEndpointHarness.TENANT_A, "小明", status,
                 null, null, V2AdminEndpointHarness.T0, V2AdminEndpointHarness.T0, null,
-                V2AdminEndpointHarness.ADMIN, "测试", null, null, null, 2L);
+                V2AdminEndpointHarness.ADMIN, "测试", null, null, null, null, 2L);
     }
 
     private static CourseRating rating(String state) {

@@ -84,6 +84,21 @@ class ForumSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("历史行里残留已下线的键：读时忽略并回落默认，不让一次删键把整张设置表读挂")
+    void staleRemovedKeyInStoredRowIsIgnored() {
+        var resolved = service(new FakeStore(Map.of(
+                "money.payoutCycleDays", 7,
+                "commerce.trade.sellerAutoConfirmHours", 999,
+                ForumSettingRegistry.CONTENT_CACHE_TTL_MINUTES, 15), 9)).current();
+        assertThat(resolved.version()).as("版本号照旧来自存储行").isEqualTo(9);
+        assertThat(resolved.values())
+                .as("已下线键不进生效值")
+                .doesNotContainKeys("money.payoutCycleDays", "commerce.trade.sellerAutoConfirmHours")
+                .as("同时在行里的活键仍按存储值生效")
+                .containsEntry(ForumSettingRegistry.CONTENT_CACHE_TTL_MINUTES, 15);
+    }
+
+    @Test
     @DisplayName("update：理由缺失 400、未知键 400、越界 400；成功后缓存失效立即可见新值")
     void updateValidatesAndRefreshes() {
         FakeStore store = new FakeStore();
@@ -142,6 +157,31 @@ class ForumSettingsServiceTest {
                 .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
                 .extracting(ex -> ((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
                 .isEqualTo(com.feige.v2.kernel.error.ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("整数键类型闸门：数字字符串按整数收下并归一成 Integer；非数字字符串响亮 400 而不是 500")
+    void integerKeysRejectNonNumericStrings() {
+        ForumSettingsService service = service(new FakeStore());
+
+        // 数字字符串（JSON 线格式里常见）：解析后落库仍是 Integer，客户端读数口径不变
+        service.update(Map.of(ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE, "30"), 0, "调整页大小", "admin");
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE, 30);
+
+        // 非数字：以前 ((Number) value) 强转会抛 ClassCastException → 500；现在必须是 400
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE, "abc"), 0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .extracting(ex -> ((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
+                .isEqualTo(com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED);
+
+        // 越界仍是 400（与类型闸门分开判定）
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE, 101), 0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .extracting(ex -> ((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
+                .isEqualTo(com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED);
     }
 
     @Test
@@ -250,6 +290,73 @@ class ForumSettingsServiceTest {
                 .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
         assertThatThrownBy(() -> service.update(
                 Map.of(ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES, 10081), 2, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("退款自动审核窗口（V187）必须在注册表里：登记进 ENTRIES 才能保存，0/2880 合法、-1/2881 越界 400")
+    void refundApproveWindowIsRegisteredAndSaveable() {
+        ForumSettingsService service = service(new FakeStore());
+
+        // 关键回归：只加常量 + 策略方法、忘了登记 ENTRIES 时，admin 保存会以"未知设置键"400 拒绝——
+        // 运营看到输入框却永远存不进去（V187 首版就是这个状态，本用例把它钉住）。
+        ForumSettingRegistry.Entry meta = ForumSettingRegistry.ENTRIES.stream()
+                .filter(entry -> entry.key().equals(ForumSettingRegistry.COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES))
+                .findFirst().orElseThrow();
+        assertThat(meta.defaultValue()).isEqualTo(120);
+        assertThat(meta.min().intValue()).as("0 = 不自动通过，必须允许").isEqualTo(0);
+        assertThat(meta.max().intValue()).as("上限 48 小时").isEqualTo(2880);
+
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES, 120);
+
+        service.update(Map.of(ForumSettingRegistry.COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES, 0), 0,
+                "先关掉自动通过，改人工逐单审", "admin");
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES, 0);
+
+        service.update(Map.of(ForumSettingRegistry.COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES, 2880), 1,
+                "卖家反馈来不及处理，放宽到 48 小时", "admin");
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES, 2880);
+
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES, -1), 2, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES, 2881), 2, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("二手评价窗口必须登记进 ENTRIES 且可保存：15 天默认、0（不设限）与 90 天都能存，-1/91 报错")
+    void ratingWindowIsRegisteredAndSaveable() {
+        ForumSettingsService service = service(new FakeStore());
+
+        ForumSettingRegistry.Entry meta = ForumSettingRegistry.ENTRIES.stream()
+                .filter(entry -> entry.key().equals(ForumSettingRegistry.COMMERCE_TRADE_RATING_WINDOW_DAYS))
+                .findFirst().orElseThrow(() -> new AssertionError("评价窗口键未登记进 ENTRIES，admin 保存会 400"));
+        assertThat(meta.defaultValue()).isEqualTo(15);
+        assertThat(meta.min().intValue()).as("0 = 不设限，必须允许").isEqualTo(0);
+        assertThat(meta.max().intValue()).as("上限 90 天").isEqualTo(90);
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.COMMERCE_TRADE_RATING_WINDOW_DAYS, 15);
+
+        service.update(Map.of(ForumSettingRegistry.COMMERCE_TRADE_RATING_WINDOW_DAYS, 0), 0,
+                "评价不再设截止", "admin");
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.COMMERCE_TRADE_RATING_WINDOW_DAYS, 0);
+
+        service.update(Map.of(ForumSettingRegistry.COMMERCE_TRADE_RATING_WINDOW_DAYS, 90), 1,
+                "学期末放宽到 90 天", "admin");
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.COMMERCE_TRADE_RATING_WINDOW_DAYS, 90);
+
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.COMMERCE_TRADE_RATING_WINDOW_DAYS, -1), 2, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.COMMERCE_TRADE_RATING_WINDOW_DAYS, 91), 2, "理由", "admin"))
                 .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
     }
 

@@ -62,7 +62,7 @@
           <el-table-column :label="t('admin.v2.common.colState')" min-width="100">
             <template #default="{ row }">{{ rewardStateText(asReward(row).state) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" min-width="200">
+          <el-table-column fixed="right" :label="t('admin.v2.common.colActions')" min-width="200">
             <template #default="{ row }">
               <el-button link type="primary" @click="openEdit(asReward(row))">
                 {{ t('admin.v2.common.edit') }}
@@ -143,7 +143,7 @@
               <template #default="{ row }">{{ asRedemption(row).fulfilledAt ?
                 formatRfc3339(asRedemption(row).fulfilledAt!) : t('admin.v2.common.notSet') }}</template>
             </el-table-column>
-            <el-table-column :label="t('admin.v2.common.colActions')" min-width="110">
+            <el-table-column fixed="right" :label="t('admin.v2.common.colActions')" min-width="110">
               <template #default="{ row }">
                 <!-- 只有待核销可撤：已核销意味着东西已经给出去，服务端也会拒绝，页面不许摆一个必然失败的按钮 -->
                 <el-button v-if="asRedemption(row).state === 'REDEEMED'" link type="warning"
@@ -163,7 +163,7 @@
     </el-card>
 
     <!-- 新建 / 改写目录 -->
-    <el-dialog v-model="formVisible" :title="formMode === 'create' ? t('admin.v2.rewards.createTitle')
+    <el-dialog v-model="formVisible" :close-on-click-modal="false" :title="formMode === 'create' ? t('admin.v2.rewards.createTitle')
                                                              : t('admin.v2.rewards.editTitle')"
                width="560px" data-testid="reward-form">
       <el-form label-position="top">
@@ -248,7 +248,9 @@ async function loadCatalog() {
   catalogError.value = ''
   try {
     const response = await listRewards(catalogState.value || undefined)
-    catalogRows.value = response.rewards
+    // 解包字段缺失时兜底成空目录：直接把 undefined 塞进 catalogRows 会让模板里的
+    // catalogRows.length 抛 TypeError，整页变成"页面出错了 + 重试"，而重试必然同样失败。
+    catalogRows.value = Array.isArray(response?.rewards) ? response.rewards : []
   } catch (error) {
     // 目录读失败就如实报错并把行清空：留着上一批行会让管理员以为改错了对象
     catalogRows.value = []
@@ -562,7 +564,7 @@ defineExpose({
   color: var(--el-color-danger);
 }
 .v2-rewards__sold-out {
-  color: var(--el-color-warning);
+  color: var(--feige-warning-text);
 }
 .v2-rewards__claim {
   font-family: var(--feige-font-mono, monospace);

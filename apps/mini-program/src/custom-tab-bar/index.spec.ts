@@ -101,11 +101,22 @@ describe('custom-tab-bar（V107 原生底栏）', () => {
 
     storage.set('feige_nav_config_v1', { ...CONFIG, borderStyle: 'none' })
     inst.initConfig()
-    expect(inst.data.borderTop).toBe('transparent')
+    expect(inst.data.borderTop).toBe('none')
 
     storage.set('feige_nav_config_v1', { ...CONFIG, borderStyle: 'red' })
     inst.initConfig()
     expect(inst.data.borderTop).toBe('1px solid rgba(0, 0, 0, 0.08)')
+  })
+
+  it('上边框粗细/线型/颜色：自定义值生效，0 与 none 等价', () => {
+    storage.set('feige_nav_config_v1', { ...CONFIG, borderWidth: 4, borderLineStyle: 'dashed', borderColor: '#ABCDEF' })
+    const inst = makeInstance()
+    inst.initConfig()
+    expect(inst.data.borderTop).toBe('2px dashed #ABCDEF')
+
+    storage.set('feige_nav_config_v1', { ...CONFIG, borderWidth: 0, borderLineStyle: 'dotted', borderColor: '#ABCDEF' })
+    inst.initConfig()
+    expect(inst.data.borderTop).toBe('none')
   })
 
   it('解析：字符串包装格式（H5 Taro storage 的 {"data":…} JSON）同样可读', () => {
@@ -158,21 +169,21 @@ describe('custom-tab-bar（V107 原生底栏）', () => {
     expect(dm.customIcon).toBe(false)
   })
 
-  it('渲染：全局色留空时浅色主题落到 #999999/#101010，深色主题落到 #777777/#f5f5f7', () => {
+  it('渲染：全局色留空时浅色主题落到 #767676/#101010，深色主题落到 #878787/#f5f5f7', () => {
     storage.set('feige_nav_config_v1', CONFIG.items)
     const inst = makeInstance()
     inst.initConfig()
     inst.setData({ active: 'home' })
     inst.renderIcons()
     expect(inst.data.items[0].iconStyle).toContain('%23101010') // 选中兜底浅色 fg
-    expect(inst.data.items[1].iconStyle).toContain('%23999999') // 未选中兜底浅色 mut
+    expect(inst.data.items[1].iconStyle).toContain('%23767676') // 未选中兜底浅色 mut（4.58:1）
     expect(inst.data.barBackground).toBe('') // 配置原始值仍留空
     expect(inst.data.barBg).toBe('#ffffff') // 未配置背景 → 浅色主题兜底
 
     inst.applyTheme('dark')
     expect(inst.data.theme).toBe('dark')
     expect(inst.data.items[0].iconStyle).toContain('%23f5f5f7')
-    expect(inst.data.items[1].iconStyle).toContain('%23777777')
+    expect(inst.data.items[1].iconStyle).toContain('%23878787') // 未选中兜底深色 mut（5.26:1）
     expect(inst.data.barBackground).toBe('')
     expect(inst.data.barBg).toBe('#141414') // 深色主题兜底（与 H5 令牌同视觉口径）
   })

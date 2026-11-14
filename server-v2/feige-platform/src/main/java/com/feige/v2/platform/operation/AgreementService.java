@@ -35,7 +35,13 @@ public final class AgreementService {
             AgreementDocument.KEY_USER_AGREEMENT,
             AgreementDocument.KEY_PRIVACY_POLICY,
             AgreementDocument.KEY_RIDER_AGREEMENT,
-            AgreementDocument.KEY_MEMBERSHIP_AGREEMENT);
+            AgreementDocument.KEY_MEMBERSHIP_AGREEMENT,
+            AgreementDocument.KEY_COMMUNITY_CONVENTION,
+            AgreementDocument.KEY_TRADING_RULES,
+            AgreementDocument.KEY_ERRAND_RULES,
+            AgreementDocument.KEY_DISPUTE_RULES,
+            AgreementDocument.KEY_MINOR_PROTECTION,
+            AgreementDocument.KEY_PLATFORM_INFO);
 
     private static final int MAX_TITLE = 128;
     private static final int MAX_VERSION = 32;
@@ -141,7 +147,9 @@ public final class AgreementService {
     private static void requireKnownKey(String docKey) {
         if (docKey == null || !KNOWN_KEYS.contains(docKey)) {
             throw ErrorCode.VALIDATION_FAILED.of(
-                    "docKey 非法（仅支持 USER_AGREEMENT / PRIVACY_POLICY / RIDER_AGREEMENT / MEMBERSHIP_AGREEMENT）");
+                    "docKey 非法（仅支持 USER_AGREEMENT / PRIVACY_POLICY / RIDER_AGREEMENT / "
+                            + "MEMBERSHIP_AGREEMENT / COMMUNITY_CONVENTION / TRADING_RULES / "
+                            + "ERRAND_RULES / DISPUTE_RULES / MINOR_PROTECTION / PLATFORM_INFO）");
         }
     }
 

@@ -107,3 +107,64 @@
 
 本轮已完成：上述全部工程实现 + 单元/集成测试 + 本地门禁与构建证据（`audit-evidence/errand-v4/`）。
 本轮**未验证**（需工程师/运维在真实环境执行）：Docker Compose staging 全拓扑、真实通知/媒体/定位 provider 成败路径、数据库/对象存储/outbox 恢复演练、灰度与事故演练、RTO/RPO 实测、人工签字。
+
+## 12. 来源联动口径（V154，二手订单 → 跑腿，2026-11-07）
+
+**来源是事实投影，不是状态轴，也不是资金轴。**
+
+- 存储：`errand_order.source_kind` / `source_order_id` / `source_counterparty_id`（三列同为 NULL = 直接发单，与历史单同形，不回填、不编造来源）。
+- 服务端裁决顺序：kind 与 id 同时给出 → kind ∈ `{SECONDHAND_ORDER}` → 来源单必须存在于本公司租户 → 状态**只认 `PAID`**（未付款/已发货/已完结一律拒绝）→ 发起人必须是该笔交易的 buyer 或 seller → 对手方 = 另一侧（`source_counterparty_id` 由服务端写入，客户端不得自报）。
+- 三条不变量：
+  1. 跑腿送达**不驱动**二手订单确认收货/放款（两笔钱互不驱动）；
+  2. 来源交易的**对手方不得承接**本单（`ERRAND_RIDER_NOT_ELIGIBLE`）；
+  3. 同一来源单**在途只允许一张**跑腿单（409）。"在途"的判据是**货到手没**（`ErrandOrderState#occupiesSource()`），不是状态机走到哪：未支付、已支付待接单、已接单、已取货、已送达待确认、履约中异议都算在途；三种完成态、`CANCELLED`、以及**售后期争议**（`POST_COMPLETION_DISPUTE`）**都不算**——售后期争议必然发生在"完成事实已写入"之后，那时交易已双方确认，退货上门取件是正当的第二趟腿，不该被自己的历史单挡住。（2026-11-09 owner 拍板）
+- 幂等：同一 Idempotency-Key 改来源重放 = `IDEMPOTENT_KEY_REUSED`。
+- 回滚：`U154` 先删 `idx_errand_source` 再删三列；历史单不受影响（三列为 NULL 时行为与改造前等价）。
+- 验收新增（staging 用）：
+  11. 二手 `PAID` → 卖家叫跑腿 → 跑腿单 `source.kind=SECONDHAND_ORDER` 且 `sourceOrderId` 对齐 → 买家（对手方）点接单被拒 403 → 无关骑手可接；
+  12. 同笔二手单再发一单 → 409（文案带挡住它的单号与状态）；原跑腿单取消后可再发；**货已确认到手（三种完成态）后可再发**；跑腿单处于售后期争议（`POST_COMPLETION_DISPUTE`）时也可再发（退货上门取件），不得被判成 409；
+  13. 跑腿完成/取消后，二手订单状态**不发生任何变化**（确认收货只由买家或自动确认驱动）。
+- 后台对账（第六批，同属本口径）：
+  - `GET /api/v2/admin/errand/orders?sourceKind=SECONDHAND_ORDER` 只返回二手来源单；`sourceKind=NONE` 只返回直接发单；不带该参数两类都在（来源不是准入条件）；
+  - `GET /api/v2/admin/errand/orders?sourceOrderId=<二手订单ID>` 返回这笔交易叫过的全部跑腿单（含已终态，供对账/赔付）；
+  - 行与详情**恒下发** `sourceKind`（无来源 = `NONE`），`sourceOrderId` 随事实省略；域外取值 400，不是空页；
+  - 管理端「订单工作台」二手详情抽屉的「关联跑腿单」区块与上述反查结果一致；反查失败显示失败，不显示"没有"。
+  14. 后台按 `sourceOrderId` 反查一笔已叫过跑腿的二手订单 → 命中 1 张、状态与工作台一致；换一张没叫过的 → 0 行且 UI 显示"还没叫过跑腿"；
+  15. 后台跑腿工作台按 `sourceKind=NONE` 筛选 → 结果里不含任何 `sourceKind=SECONDHAND_ORDER` 的行（`source_kind IS NULL` 谓词在真库生效）。
+- 用户侧来源可见（第七批）：
+  - `GET /api/v2/secondhand/orders/{id}` 在"这笔交易叫过跑腿"时带 `errand{orderNo,state,createdAt}`；没叫过/历史单整格缺席（不是空对象）；非当事人仍 403、跨校仍 404（可见性不因新增字段放宽）。
+  - 只下发单号/状态原词/发起时刻：**骑手、手机号、收货码、赏金一律不出现在 `errand` 里**。
+  16. 卖家叫跑腿后，买家打开二手订单详情 → 看到「跑腿送货：单号 · 进行中」；跑腿完成后同一行变「已完成」；跑腿取消后变「已取消」（单号不变）。
+- 来源失效补偿（第八批）：
+  - 触发条件**只有**"来源二手交易全额退款"（`REFUNDED_FULL`）；部分退款、退款申请中、退款被拒都不触发。
+  - 只关**还没开始跑**的单：未支付（无退款）、已付未接单（按既有退款咽喉原路退回跑腿费）；关单原因记 `SOURCE_INVALIDATED`，后台详情显示"来源交易已退款"。
+  - **已接单及之后不关单**：只发提醒（`errand.source-refunded-pending`），由人工按补偿口径处置——这条是刻意的，不是遗漏。
+  17. 二手订单 `PAID` → 卖家叫跑腿（未支付/已支付未接单两档各试一次）→ 买家申请全额退款并走完退款回执 → 跑腿单变 `CANCELLED` 且 `closeKind=SOURCE_INVALIDATED`；已支付的跑腿费回到付款方；二手订单详情那一行显示「已取消」。
+  18. 同上，但让骑手先接单再退款 → 跑腿单**仍为 `ACCEPTED`**（不自动关），客服/运营收到待处置提醒；不得出现"系统悄悄关掉骑手在跑的这单"。
+19. 后台关单方式可筛：`GET /api/v2/admin/errand/orders?closeKind=SOURCE_INVALIDATED` 只返回用例 17 那种系统自动关的单；`closeKind=NONE` 只返回没被关过的单（取消单不出现）；不传 `closeKind` 时取消单与未取消单同时在列。任意行都必须带 `closeKind`（非取消态为 `NONE`），且 `closeKind=SOURCE_INVALID` 这类拼错值返回 400 而不是空页。
+
+## 13. 观测面与去重文案（V155 三指标 / 看板第 11 块 / 第十至十一批）
+
+**三条读数的口径**（文档契约见 `docs/architecture-v2/OBSERVABILITY.md` §3.9）：
+
+| 指标 | label | 什么时候加一 | 不该加的时候 |
+|---|---|---|---|
+| `feige_v2_errand_source_order_total` | `source_kind`（`NONE` / `SECONDHAND_ORDER`） | 跑腿单**成功创建**之后 | 下单失败（校验/去重/幂等冲突）——那时还没有单 |
+| `feige_v2_errand_source_duplicate_blocked_total` | 无 | 同源去重闸拦下一次请求（409 之前）| 正常下单成功 |
+| `feige_v2_errand_source_counterparty_rejected_total` | 无 | 来源交易的买卖双方之一尝试承接本单被拒 | **合法骑手接单**（否则这条会退化成"接单量"） |
+
+验收用例（staging 用，Prometheus 侧按容器内 `wget` 实查，见 runbook §2.10）：
+
+20. **分母必须在**：同一租户内先手填发一张直发单、再走「叫跑腿送」发一张二手来源单 → `sum(feige_v2_errand_source_order_total{source_kind="NONE"})` 与 `{source_kind="SECONDHAND_ORDER"}` 各 ≥1；用渗透率 PromQL 算出来接近 0.5。**若 `NONE` 那条查不到**（分子还在），说明分母没发——此时分子除以自己恒等于 1，看板会显示"100% 渗透"，属阻断项，不得上线。
+21. **去重命中**：同笔二手 `PAID` 单再发一单 → 409，且 `feige_v2_errand_source_duplicate_blocked_total` 在拦截后 ≥1；409 文案必须**带挡住它的单号与当前状态**（例如「…（单号 `ER…`，当前状态 `UNPAID`），请先完成或取消后再发起」）。取消后重发、新单在途时再发，点名的应是**新单**而不是历史那张。
+22. **对手方拦截**：买家去接卖家发起的本单 → 403 `ERRAND_RIDER_NOT_ELIGIBLE`，且 `feige_v2_errand_source_counterparty_rejected_total` ≥1；随后让合格骑手正常接单 → 该读数**不增加**。
+23. **看板第 11 块**：`v2-overview`（uid `feige-v2-cutover`）第 11 块「跑腿来源」能出三条线（渗透率 / 去重命中 / 对手方拦截 + 按 `source_kind` 的发单速率）；整块 No data 时先比对现役镜像构建时间与改动日期（三条 Counter 是懒注册，无事件时无序列属正常）。
+24. **门禁面板的「0（无序列）」不等于 0**：健康态下 `outbox_pending_count`、`ledger_imbalance_total` 本来就没有序列，显示「0（无序列）」是对的；但若同时 `feige_v2_outbox_oldest_pending_seconds` 与 `feige_v2_write_frozen` 也没有序列，判为**采集/暴露面断裂**，按 runbook §4 升级，**不得**按"看板一切正常"签字放行。
+
+**软回滚（推荐路径，优先于 U154）**：来源联动上线后若要停用，**不要**跑 `U154` 删列。按顺序做三步即可，且不丢数据、不影响历史单：
+
+1. 前端摘掉二手详情「叫跑腿送」按钮（`apps/mini-program/src/v2/pages-trade/secondhand-order/index.vue`）——入口消失；
+2. 后端忽略请求里的 `source`（三列留 `NULL` 亦合法，历史单行为与改造前等价）——不再产生新来源单；
+3. 三指标与看板第 11 块可保留：没有事件就没有序列，不需要下线面板。
+   已产生的来源单一律**保留**（它们是事实：那笔交易确实叫过跑腿），后台仍可对账；只有确需物理删列时才走 `U154`，并先导出 `errand_order` 三列快照。
+

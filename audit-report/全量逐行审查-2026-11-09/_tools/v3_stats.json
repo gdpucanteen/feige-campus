@@ -1,0 +1,78 @@
+{
+  "A": {
+    "files": 2958,
+    "lines": 635122,
+    "read_files": 2958,
+    "read_lines": 635005,
+    "pct": 99.98
+  },
+  "B": {
+    "files": 41,
+    "lines": 10577,
+    "read_files": 14,
+    "read_lines": 3655,
+    "pct": 34.56
+  },
+  "AB_pct": 98.91,
+  "gapA_files": 2,
+  "gapA_lines": 117,
+  "gapA_unregistered": 0,
+  "gapA_unregistered_lines": 0,
+  "gapA_registered_unread": 2,
+  "gapA_registered_unread_lines": 117,
+  "gapB_files": 28,
+  "gapB_lines": 6922,
+  "batches": [
+    [
+      2,
+      117
+    ]
+  ],
+  "fake_full_count": 0,
+  "fake_full_total_claimed": 2969,
+  "fake_full_rate": 0.0,
+  "C": {
+    "audit-evidence": [
+      2441,
+      2552066
+    ],
+    "audit-findings": [
+      95,
+      35529
+    ],
+    "docs-non-B-history": [
+      192,
+      93023
+    ],
+    "mimosa": [
+      58,
+      37346
+    ],
+    "schema.d.ts": [
+      1,
+      35357
+    ],
+    "HANDOFF-md": [
+      1,
+      11909
+    ]
+  },
+  "gapA_top20": [
+    {
+      "path": "server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java",
+      "actual": 1345,
+      "read_to": 1274,
+      "gap": 71,
+      "mod": "server-v2/java",
+      "unreg": false
+    },
+    {
+      "path": "server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java",
+      "actual": 1030,
+      "read_to": 984,
+      "gap": 46,
+      "mod": "server-v2/java",
+      "unreg": false
+    }
+  ]
+}

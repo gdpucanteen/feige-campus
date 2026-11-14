@@ -124,6 +124,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import {
   createAddress,
   deleteAddress,
@@ -373,7 +374,7 @@ function saveErrorTextOf(cause: unknown): string {
 }
 
 function uniShowToast(title: string): void {
-  void Taro.showToast({ title, icon: 'none' })
+  feigeToast(title)
 }
 
 // ---------- 展示 ----------
@@ -401,29 +402,29 @@ function subOf(entry: AddressBookEntry): string {
     gap: 12rpx;
     height: 76rpx;
     padding: 0 26rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border-radius: var(--feige-radius-full);
   }
   &__search-icon { width: 30rpx; height: 30rpx; flex-shrink: 0; }
   &__search-input {
     flex: 1;
-    font-size: calc(27rpx * var(--feige-font-scale, 1));
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
   }
-  &__ph { color: var(--feige-text-tertiary); }
+  &__ph { color: var(--feige-text-placeholder); }
 
   &__scroll { max-height: 56vh; }
 
   &__tip {
     display: block;
     padding: 8rpx 6rpx 0;
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
   }
 
   &__item {
     position: relative;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     overflow: hidden;
   }
   &__actions {
@@ -439,11 +440,11 @@ function subOf(entry: AddressBookEntry): string {
     align-items: center;
     justify-content: center;
     width: 118rpx;
-    font-size: calc(25rpx * var(--feige-font-scale, 1));
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     /* 软色底口径与论坛动作钮一致（feige-button--danger / chip 同族），不用饱和填充 */
     &--pin { background: var(--feige-primary-soft); color: var(--feige-primary); }
-    &--del { background: var(--feige-danger-bg); color: var(--feige-danger); }
+    &--del { background: var(--feige-danger-bg); color: var(--feige-danger-text); }
   }
   &__row {
     position: relative;
@@ -466,7 +467,7 @@ function subOf(entry: AddressBookEntry): string {
     /* 论坛头像同款单色口径：中性灰底 + 次要文字色，无渐变无着色 */
     background: var(--feige-surface-muted);
     color: var(--feige-text-secondary);
-    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-size: calc(32rpx * var(--feige-font-scale, 1));
     font-weight: 700;
   }
   &__body {
@@ -491,7 +492,7 @@ function subOf(entry: AddressBookEntry): string {
     background: var(--feige-primary-soft);
     color: var(--feige-primary);
     border-radius: var(--feige-radius-full);
-    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     font-weight: 600;
   }
   &__sub {
@@ -504,7 +505,7 @@ function subOf(entry: AddressBookEntry): string {
   &__edit {
     flex-shrink: 0;
     padding: 8rpx 12rpx;
-    font-size: calc(25rpx * var(--feige-font-scale, 1));
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
   }
 
@@ -554,7 +555,7 @@ function subOf(entry: AddressBookEntry): string {
     background: transparent;
     color: var(--feige-text-secondary);
     border: 0;
-    font-size: calc(25rpx * var(--feige-font-scale, 1));
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
     &::after { border: 0; }
     &:active { opacity: 0.6; }
   }
@@ -574,13 +575,13 @@ function subOf(entry: AddressBookEntry): string {
   }
   &__req {
     font-style: normal;
-    color: var(--feige-danger);
+    color: var(--feige-danger-text);
     margin-left: 6rpx;
   }
   &__input {
     height: 84rpx;
     padding: 0 26rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border: 2rpx solid transparent;
     border-radius: var(--feige-radius-md);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
@@ -613,7 +614,7 @@ function subOf(entry: AddressBookEntry): string {
   }
   &__error {
     font-size: calc(24rpx * var(--feige-font-scale, 1));
-    color: var(--feige-danger);
+    color: var(--feige-danger-text);
     line-height: 1.5;
   }
   &__save {
@@ -624,11 +625,11 @@ function subOf(entry: AddressBookEntry): string {
     color: var(--feige-accent-contrast);
     border: 0;
     border-radius: var(--feige-radius-full);
-    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
-    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); transform: none; }
   }
   &__back {
     height: 80rpx;

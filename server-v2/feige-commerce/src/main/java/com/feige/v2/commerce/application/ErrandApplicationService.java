@@ -42,6 +42,7 @@ import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
@@ -67,12 +68,17 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  *
  * <p>接单是并发最密集的动作：先复核骑手资质凭证与定位同意+首点，再由条件更新决定唯一胜出者。
  */
-public class ErrandApplicationService extends ErrandServiceSupport {
+public class ErrandApplicationService extends ErrandServiceSupport
+        implements com.feige.v2.commerce.port.ErrandAdvancePort {
 
 
     static final String ACTION_PLACE = "errand.place";
 
     static final String ACTION_PAYMENT = "errand.payment-consumed";
+    /** V171 合票代收：钱不是本单收的，但"这笔钱已在本平台担保户里"必须留一条审计事实。 */
+    static final String ACTION_COVERED_PAYMENT = "errand.payment-covered-by-source";
+    /** V172 平台垫付：钱不是任何人付的，但"平台已经替卖家付了这一趟"必须留审计事实。 */
+    static final String ACTION_ADVANCED_PAYMENT = "errand.payment-advanced-by-platform";
     static final String ACTION_PAYMENT_ORPHAN = "errand.payment-consumed-orphan";
 
     static final String ACTION_ACCEPT = "errand.accept";
@@ -113,6 +119,9 @@ public class ErrandApplicationService extends ErrandServiceSupport {
     static final String ACTION_REFUND_RECEIPT = "errand.refund-receipt";
 
     static final String ACTION_ESCROW_RELEASE = "errand.escrow-release";
+
+    /** 已取货后终止给骑手的补偿入账（owner 2026-11-14）：与正常结算同账本、不同幂等键。 */
+    static final String ACTION_RIDER_COMPENSATION = "errand.rider-compensation";
 
     static final String ACTION_DISPUTE_OPEN = "errand.dispute-open";
 
@@ -193,7 +202,9 @@ public class ErrandApplicationService extends ErrandServiceSupport {
             String traceId,
             Long minFeeMinor,
             Long maxFeeMinor,
-            Long itemValueCeilingMinor) {
+            Long itemValueCeilingMinor,
+            String sourceKind,
+            PublicId sourceOrderId) {
 
         public PlaceErrandOrder {
             fulfillmentPolicy = Objects.requireNonNull(fulfillmentPolicy,
@@ -211,7 +222,7 @@ public class ErrandApplicationService extends ErrandServiceSupport {
                                 String traceId) {
             this(tenantId, campusId, requiredRiderTier, distanceMeters, serviceWindowStart, serviceWindowEnd,
                     pickUpPoint, deliverToPoint, itemType, itemDescription, itemValueMinor, fee,
-                    fulfillmentPolicy, traceId, null, null, null);
+                    fulfillmentPolicy, traceId, null, null, null, null, null);
         }
 
         /** 旧 16 参形态（V98）：价值声明校级上限缺省为 null = 只受平台上限约束。 */
@@ -222,7 +233,18 @@ public class ErrandApplicationService extends ErrandServiceSupport {
                                 String traceId, Long minFeeMinor, Long maxFeeMinor) {
             this(tenantId, campusId, requiredRiderTier, distanceMeters, serviceWindowStart, serviceWindowEnd,
                     pickUpPoint, deliverToPoint, itemType, itemDescription, itemValueMinor, fee,
-                    fulfillmentPolicy, traceId, minFeeMinor, maxFeeMinor, null);
+                    fulfillmentPolicy, traceId, minFeeMinor, maxFeeMinor, null, null, null);
+        }
+
+        /** 旧 17 参形态（V147）：来源事实缺省为 null = 直接发单。 */
+        public PlaceErrandOrder(long tenantId, PublicId campusId, int requiredRiderTier, int distanceMeters,
+                                Instant serviceWindowStart, Instant serviceWindowEnd, String pickUpPoint,
+                                String deliverToPoint, String itemType, String itemDescription,
+                                Long itemValueMinor, Money fee, ErrandFulfillmentPolicy fulfillmentPolicy,
+                                String traceId, Long minFeeMinor, Long maxFeeMinor, Long itemValueCeilingMinor) {
+            this(tenantId, campusId, requiredRiderTier, distanceMeters, serviceWindowStart, serviceWindowEnd,
+                    pickUpPoint, deliverToPoint, itemType, itemDescription, itemValueMinor, fee,
+                    fulfillmentPolicy, traceId, minFeeMinor, maxFeeMinor, itemValueCeilingMinor, null, null);
         }
     }
 
@@ -450,13 +472,22 @@ public class ErrandApplicationService extends ErrandServiceSupport {
     }
 
 
-    /** 后台筛选条件（词表 {@code name()}，{@code null} 即不参与谓词）。 */
+    /**
+     * 后台筛选条件（词表 {@code name()}，{@code null} 即不参与谓词）。
+     *
+     * <p>{@code sourceKind}（V154）把"这一单服务的是哪一笔别的业务"变成可筛条件：客服按二手订单
+     * 对账、财务按来源归集赔付都靠它，缺省不过滤（含直接发单的历史单）。
+     * {@code sourceOrderId} 是它的反查面：给一张二手订单 ID，就能找出这笔交易叫过的跑腿单。
+     * {@code closeKind}（V155）把"这单是谁关的、为什么关"变成可筛条件——只看
+     * {@code SOURCE_INVALIDATED} 就能核对自动退款有没有误关。
+     */
     public record AdminListFilter(String state, String blockReason, String riskLevel,
-                                  Boolean disputeOpen, Boolean pendingConfirmation, Instant now) {
+                                  Boolean disputeOpen, Boolean pendingConfirmation, Instant now,
+                                  String sourceKind, PublicId sourceOrderId, String closeKind) {
 
         ErrandOrderRepository.AdminFilter toPort() {
             return new ErrandOrderRepository.AdminFilter(state, blockReason, riskLevel,
-                    disputeOpen, pendingConfirmation, now);
+                    disputeOpen, pendingConfirmation, now, sourceKind, sourceOrderId, closeKind);
         }
     }
 
@@ -517,13 +548,63 @@ public class ErrandApplicationService extends ErrandServiceSupport {
             ErrandReceiptCodeService receiptCodes,
             ErrandDisputeRepository disputes,
             ErrandPhoneWindowRepository phoneWindows,
-            RiderProfileRepository riderProfiles) {
-        super(orders, settlements, payments, riderEligibility, notifications, idempotency, events, audit, identifiers, time, policy, unitOfWork, evidenceService, locationService, receiptCodes, disputes, phoneWindows, riderProfiles);
+            RiderProfileRepository riderProfiles,
+            SecondhandOrderRepository secondhandOrders) {
+        super(orders, settlements, payments, riderEligibility, notifications, idempotency, events, audit, identifiers, time, policy, unitOfWork, evidenceService, locationService, receiptCodes, disputes, phoneWindows, riderProfiles, secondhandOrders);
         this.lifecycle = new ErrandLifecycleService(this);
         this.completion = new ErrandCompletionService(this);
         this.dispute = new ErrandDisputeService(this);
         this.settlement = new ErrandSettlementService(this);
         this.readModel = new ErrandReadModelService(this);
+    }
+
+    /** V171：合票代收的读侧依赖（构造器签名不动，生产装配后置注入；{@code null} = 不代收）。 */
+    public void setSecondhandFeeSnapshots(
+            com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository snapshots) {
+        this.secondhandFeeSnapshots = snapshots;
+    }
+
+    /** V172：卖家包邮时的取价策略（{@code null} = 不垫付，卖家照旧自己付）。 */
+    public void setSellerAdvancePolicy(SecondhandSellerAdvancePolicy policy) {
+        this.sellerAdvancePolicy = policy;
+    }
+
+    /**
+     * V186：交易时限热供值（支付超时窗口）。{@code null} = 未接线，跑腿扫描回落启动期
+     * {@code CommercePolicy}；接线后与二手扫描共用同一个后台键，改数字立即对两边的单生效。
+     */
+    public void setTradeDeadlines(com.feige.v2.commerce.domain.support.TradeDeadlineSource deadlines) {
+        this.tradeDeadlines = deadlines;
+    }
+
+    /**
+     * 发布者付款截止时刻（V186）：与 {@code dueTimeouts(PAYMENT_TIMEOUT)} 同一口径。
+     *
+     * <p>只在 {@code UNPAID} 给值；未接线走静态 {@code CommercePolicy}，热值为空（后台设成"不自动关单"）
+     * 返回 {@link java.util.Optional#empty()}——不能让发布者看到一个"到点也不会发生任何事"的截止。
+     */
+    public java.util.Optional<java.time.Instant> paymentDeadline(ErrandOrder order) {
+        java.util.Objects.requireNonNull(order, "order");
+        if (order.orderState() != ErrandOrderState.UNPAID || order.createdAt() == null) {
+            return java.util.Optional.empty();
+        }
+        com.feige.v2.commerce.domain.support.TradeDeadlineSource source = this.tradeDeadlines;
+        java.util.Optional<Duration> window = source == null
+                ? java.util.Optional.of(policy.timeouts().paymentWindow())
+                : source.paymentWindow();
+        return window.map(value -> order.createdAt().plus(value));
+    }
+
+    /**
+     * 结算侧读侧能力（V172）：卖家包邮这一趟平台垫了多少。
+     * 只认事实列 {@code seller_payout_advance=1} 且资金已到账的单——二次呼叫已作废，一张来源单最多一笔。
+     */
+    @Override
+    public Money advanceForSource(long tenantId, com.feige.v2.kernel.id.PublicId sourceOrderId) {
+        return orders.findLatestBySource(tenantId, ErrandOrder.ErrandSource.SECONDHAND_ORDER, sourceOrderId)
+                .filter(order -> order.sellerAdvance() && order.paymentState().capturesFunds())
+                .map(order -> order.funds().fee())
+                .orElse(Money.ZERO_CNY);
     }
 
     public ErrandOrder placeOrder(PlaceErrandOrder command, ActiveTenant actor, IdempotencyKey idempotencyKey) {
@@ -600,6 +681,15 @@ public class ErrandApplicationService extends ErrandServiceSupport {
 
     public ErrandOrder declareRiderDefault(DeclareRiderDefault command, ActiveTenant actor) {
         return settlement.declareRiderDefault(command, actor);
+    }
+
+    /**
+     * 来源失效联动（V155）：供 {@code ErrandSourceInvalidationPort} 注入用。
+     * 语义与边界见 {@link ErrandSettlementService#invalidateSource}——这里只做门面委托，
+     * 不新增第二套判据。
+     */
+    public int invalidateSource(long tenantId, PublicId sourceOrderId, String traceId) {
+        return settlement.invalidateSource(tenantId, sourceOrderId, traceId);
     }
 
     public SettlementSubmission approveRefund(ApproveRefund command, ActiveTenant actor) {
@@ -681,5 +771,34 @@ public class ErrandApplicationService extends ErrandServiceSupport {
 
     public Optional<ErrandOrder> applyTimeout(TimeoutTask task, String traceId) {
         return completion.applyTimeout(task, traceId);
+    }
+
+    /**
+     * 用户侧来源反查（V155）：某笔二手交易"最新一张"跑腿单的只读投影。
+     *
+     * <p>调用方必须自己先做完身份判定（二手订单详情入口的 {@code findForActor} 已经挡住非当事人，
+     * 管理端另有自己的读用例），本方法只负责租户隔离——不在这里造第二套权限，
+     * 否则同一件事会有两份判据、迟早分叉。
+     *
+     * <p>不判状态：取消过的单同样是事实（"这笔交易叫过跑腿"），展示分组交给视图层。
+     */
+    public Optional<ErrandSourceLink> sourceLink(long tenantId, String sourceKind, PublicId sourceOrderId) {
+        return orders.findLatestBySource(tenantId, sourceKind, sourceOrderId)
+                .map(order -> new ErrandSourceLink(order.orderNo(), order.orderState().name(),
+                        order.createdAt(), order.paymentState().capturesFunds()));
+    }
+
+    /**
+     * 来源单上的跑腿投影（契约 {@code SecondhandOrderErrandLink}）。
+     *
+     * <p>只搬三个事实：单号、状态词、发起时刻。状态词原样下发 {@code ErrandOrderState}，
+     * 展示分组（进行中/已完成/已取消）由前端按同一份终态判据派生——服务端不再自造第二套词表。
+     */
+    public record ErrandSourceLink(String orderNo, String state, java.time.Instant createdAt, boolean paid) {
+
+        /** 老签名（3 参）：未声明支付事实，按"未付"处理——宁可挡，不可放。 */
+        public ErrandSourceLink(String orderNo, String state, java.time.Instant createdAt) {
+            this(orderNo, state, createdAt, false);
+        }
     }
 }

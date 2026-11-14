@@ -142,6 +142,31 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
                 .and(filteredBy(filter)), limit);
     }
 
+    /**
+     * 全局单行配置历史：按动作码取行，不按租户/操作者收窄（可见性由调用层权限键负责，见端口 javadoc）。
+     *
+     * <p>这里**必须倒序**（{@code ID.desc()}）：id 是 UUIDv7，按 id 升序就是"从最早一条开始"，
+     * 而查看配置历史的第一个问题是"最近一次是谁改的"。游标随之改为 {@code ID.lt(cursor)}，
+     * 所以不能复用升序的 {@link #page(Condition, int)}——它的 keyset 是 {@code gt}。
+     */
+    @Override
+    public CursorPage<OperationAuditEntry> listByActionAcrossTenants(String action, String targetType,
+                                                                   PublicId cursor, int limit) {
+        Condition condition = (cursor == null
+                ? org.jooq.impl.DSL.trueCondition()
+                : ID.lessThan(bytes(cursor))).and(ACTION.eq(action));
+        if (targetType != null && !targetType.isBlank()) {
+            condition = condition.and(TARGET_TYPE.eq(targetType));
+        }
+        List<OperationAuditEntry> fetched = dsl.select(COLUMNS)
+                .from(AUDIT)
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, entry -> entry.id().value());
+    }
+
     /** 契约声明的四个筛选项全部进 WHERE；不带条件时是恒真，不是"忘了拼"。 */
     private static Condition filteredBy(AuditFilter filter) {
         AuditFilter effective = filter == null ? AuditFilter.NONE : filter;

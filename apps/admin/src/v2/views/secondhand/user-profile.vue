@@ -75,7 +75,9 @@
           <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="120">
             <template #default="{ row }">{{ mapText(LISTING_STATE_TEXT, row.state) }}</template>
           </el-table-column>
-          <el-table-column prop="createdAt" :label="t('admin.v2.secondhandProfile.colPublishedAt')" min-width="180" />
+          <el-table-column :label="t('admin.v2.secondhandProfile.colPublishedAt')" min-width="180">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
         </el-table>
         <el-empty v-if="profile.listings.length === 0" :description="t('admin.v2.secondhandProfile.emptyListings')" />
 
@@ -85,7 +87,9 @@
           <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="120">
             <template #default="{ row }">{{ mapText(LISTING_STATE_TEXT, row.state) }}</template>
           </el-table-column>
-          <el-table-column prop="createdAt" :label="t('admin.v2.secondhandProfile.colPublishedAt')" min-width="180" />
+          <el-table-column :label="t('admin.v2.secondhandProfile.colPublishedAt')" min-width="180">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
         </el-table>
 
         <h4>{{ t('admin.v2.secondhandProfile.ordersTitle') }}</h4>
@@ -97,7 +101,7 @@
           <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="140">
             <template #default="{ row }">{{ orderStateText(row.state) }}</template>
           </el-table-column>
-          <el-table-column prop="amountMinor" :label="t('admin.v2.secondhandProfile.colAmountMinor')" width="120" />
+          <el-table-column align="right" prop="amountMinor" :label="t('admin.v2.secondhandProfile.colAmountMinor')" width="120" />
           <el-table-column prop="pickupAddress" :label="t('admin.v2.secondhandProfile.colPickupAddress')" min-width="180" />
           <el-table-column prop="carrierCode" :label="t('admin.v2.secondhandProfile.colCarrierCode')" width="110" />
           <el-table-column prop="trackingNo" :label="t('admin.v2.secondhandProfile.colTrackingNo')" width="140" />
@@ -106,7 +110,9 @@
           <el-table-column prop="arbitrationCaseId" :label="t('admin.v2.secondhandProfile.colArbitrationCaseId')" min-width="230" show-overflow-tooltip>
             <template #default="{ row }">{{ row.arbitrationCaseId || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="createdAt" :label="t('admin.v2.common.colCreatedAt')" min-width="180" />
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="180">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
         </el-table>
 
         <h4>{{ t('admin.v2.secondhandProfile.errandOrdersTitle') }}</h4>
@@ -123,8 +129,10 @@
           </el-table-column>
           <el-table-column prop="pickupPoint" :label="t('admin.v2.secondhandProfile.colPickupPoint')" min-width="160" />
           <el-table-column prop="deliverToPoint" :label="t('admin.v2.secondhandProfile.colDeliverToPoint')" min-width="160" />
-          <el-table-column prop="itemValueMinor" :label="t('admin.v2.secondhandProfile.colItemValueMinor')" width="130" />
-          <el-table-column prop="createdAt" :label="t('admin.v2.common.colCreatedAt')" min-width="180" />
+          <el-table-column align="right" prop="itemValueMinor" :label="t('admin.v2.secondhandProfile.colItemValueMinor')" width="130" />
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="180">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
         </el-table>
 
         <h4>{{ t('admin.v2.secondhandProfile.imTitle') }}</h4>
@@ -132,11 +140,15 @@
         <div v-for="conversation in profile.conversations" :key="conversation.conversationId" class="v2-sh-profile__conversation">
           <strong>{{ t('admin.v2.secondhandProfile.listingRef', { id: conversation.listingId }) }}</strong>
           <el-table :data="conversation.messages" size="small">
-            <el-table-column prop="sentAt" :label="t('admin.v2.secondhandProfile.colSentAt')" width="190" />
+            <el-table-column :label="t('admin.v2.secondhandProfile.colSentAt')" width="190">
+              <template #default="{ row }">{{ formatRfc3339(row.sentAt) }}</template>
+            </el-table-column>
             <el-table-column prop="readStatus" :label="t('admin.v2.secondhandProfile.colReadStatus')" width="100">
               <template #default="{ row }">{{ mapText(READ_STATUS_TEXT, row.readStatus) }}</template>
             </el-table-column>
-            <el-table-column prop="readAt" :label="t('admin.v2.secondhandProfile.colReadAt')" width="190" />
+            <el-table-column :label="t('admin.v2.secondhandProfile.colReadAt')" width="190">
+              <template #default="{ row }">{{ formatRfc3339(row.readAt) }}</template>
+            </el-table-column>
             <el-table-column prop="contentState" :label="t('admin.v2.secondhandProfile.colContentState')" width="110">
               <template #default="{ row }">{{ contentStateText(row.contentState) }}</template>
             </el-table-column>
@@ -149,19 +161,23 @@
           <el-table-column prop="delta" :label="t('admin.v2.secondhandProfile.colDelta')" width="80" />
           <el-table-column prop="reasonCode" :label="t('admin.v2.secondhandProfile.colReasonCode')" width="180" />
           <el-table-column prop="sourceRef" :label="t('admin.v2.secondhandProfile.colSourceRef')" min-width="180" />
-          <el-table-column prop="occurredAt" :label="t('admin.v2.secondhandProfile.colOccurredAt')" width="180" />
+          <el-table-column :label="t('admin.v2.secondhandProfile.colOccurredAt')" width="180">
+            <template #default="{ row }">{{ formatRfc3339(row.occurredAt) }}</template>
+          </el-table-column>
         </el-table>
         <el-empty v-if="profile.creditEvents.length === 0" :description="t('admin.v2.secondhandProfile.emptyCreditEvents')" />
 
         <h4>{{ t('admin.v2.secondhandProfile.ratingsTitle') }}</h4>
         <el-empty v-if="!profile.ratings.available" :description="t('admin.v2.secondhandProfile.emptyRatings')" />
         <el-table v-else :data="profile.ratings.items" size="small">
-          <el-table-column prop="score" :label="t('admin.v2.secondhandProfile.colScore')" width="80" />
+          <el-table-column align="right" prop="score" :label="t('admin.v2.secondhandProfile.colScore')" width="80" />
           <el-table-column prop="role" :label="t('admin.v2.common.colRole')" width="100">
             <template #default="{ row }">{{ mapText(ORDER_ROLE_TEXT, row.role) }}</template>
           </el-table-column>
           <el-table-column prop="comment" :label="t('admin.v2.secondhandProfile.colComment')" min-width="240" />
-          <el-table-column prop="createdAt" :label="t('admin.v2.secondhandProfile.colRatingAt')" width="180" />
+          <el-table-column :label="t('admin.v2.secondhandProfile.colRatingAt')" width="180">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
         </el-table>
       </template>
       <el-empty v-else-if="phase === 'ready'" :description="t('admin.v2.secondhandProfile.promptFill')" />
@@ -181,6 +197,7 @@ import {
   orderStateText,
   errandItemTypeText,
   contentStateText,
+  formatRfc3339,
 } from '@/v2/views/shared/format'
 
 const { t } = useI18n()
@@ -302,7 +319,7 @@ defineExpose({ phase, errorText, phone, userId, reason, profile, load, lookupByP
   text-align: center;
 }
 .v2-sh-profile__phase--error {
-  color: #c0392b;
+  color: var(--feige-danger-text);
 }
 .v2-sh-profile__conversation {
   margin-top: 16px;

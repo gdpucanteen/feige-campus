@@ -15,7 +15,12 @@ import { describe, expect, it } from 'vitest'
 const V2_ROOT = join(process.cwd(), 'src', 'v2')
 
 /** 持有针的字面量定义点：它们本来就该包含这段文本。 */
-const DEFINITION_FILES = new Set(['pages/shared/content-status.ts', 'pages/shared/page-utils.ts'])
+const DEFINITION_FILES = new Set([
+  'pages/shared/content-status.ts',
+  'pages/shared/page-utils.ts',
+  // UI 收口批次：toast 唯一出口（feigeToast 内部透传 Taro.showToast 的定义点）
+  'shared/toast.ts',
+])
 
 /** 递归收集 src/v2 下的 .ts/.vue 源码，跳过用例自身与定义点。 */
 function collectSources(dir: string, acc: string[] = []): string[] {
@@ -68,5 +73,50 @@ describe('v2 全端一致性棘轮', () => {
     // 详情页受限按钮也改用 studentVerifyActionText()——两条清单都该是零命中。
     expect(filesContaining('去完成学生认证')).toEqual([])
     expect(filesContaining('完成学生认证后可查看')).toEqual([])
+  })
+
+  it('裸调 Taro.showToast 只允许统一出口 toast.ts 与 3 个 taro-lazy 低代码组件', () => {
+    // UI 收口批次：全站 246 处裸调迁到 shared/toast 的 feigeToast（3s 同文案去重）。
+    // 三个 LowcodeSettings* 组件刻意走 taro-lazy（静态 import @tarojs/taro 会在 jsdom
+    // 触发 Taro DOM 扩展缺失，见组件注释）——是登记过的合法保留点，不是漏网。
+    expect(filesContaining('Taro.showToast')).toEqual([
+      'lowcode/render/components/LowcodeSettingsAccount.vue',
+      'lowcode/render/components/LowcodeSettingsConsent.vue',
+      'lowcode/render/components/LowcodeSettingsNotification.vue',
+    ])
+  })
+
+  it('手写 spinner 加载相位只剩组件定义点：页面一律用 FeigeLoading / FeigeSkeleton', () => {
+    // UI 收口批次：42 文件的手写 `<view class="feige-phase"><view class="feige-spinner">`
+    // 三行模板收口为 FeigeLoading（列表首屏再升 FeigeSkeleton）。回归即红。
+    expect(filesContaining('<view class="feige-phase"><view class="feige-spinner"')).toEqual([
+      'pages/shared/FeigeLoading.vue',
+    ])
+  })
+
+  it('手写 feige-empty 模板只剩组件定义点与两处登记保留', () => {
+    // UI 收口批次：36 处手写空态收口为 FeigeEmpty（icon/title/copy/compact/CTA 插槽）。
+    // 保留两处已登记：feed 的 Threads 极简页级覆盖（后代选择器穿透组件）、
+    // rider-earnings 的 copy-only compact（组件 title 必填，塞空串会多出空 text 节点）。
+    expect(filesContaining('feige-empty__icon')).toEqual([
+      'pages/feed/index.vue',
+      'pages/shared/FeigeEmpty.vue',
+      'pages-trade/rider-earnings/index.vue',
+    ])
+  })
+
+  it('旧品牌蓝 #1d6ce0 已全站清零，不得回潮', () => {
+    // UI 精修批次：全站旧品牌蓝（feed/errand-order/app.scss 等）迁令牌，实测零残留。
+    // 新代码再引入 #1d6ce0 直接红（editor-preview-v3 画布常量此前用色为 #f5f6fa 系，不含此值）。
+    expect(filesContaining('#1d6ce0')).toEqual([])
+  })
+
+  it('统一状态/图片组件的使用面不得缩水（防"组件建了没人用"回退）', () => {
+    // UI 收口批次铺开时的实测量，作为下限棘轮：后续迁移只会增加引用文件数，
+    // 把这里改成更小的数字或删组件引用都会红。
+    expect(filesContaining("from '../shared/FeigeLoading.vue'").length + filesContaining("from '../../pages/shared/FeigeLoading.vue'").length).toBeGreaterThanOrEqual(25)
+    expect(filesContaining("from '../shared/FeigeEmpty.vue'").length + filesContaining("from '../../pages/shared/FeigeEmpty.vue'").length).toBeGreaterThanOrEqual(25)
+    expect(filesContaining("from '../shared/FeigeSkeleton.vue'").length + filesContaining("from '../../pages/shared/FeigeSkeleton.vue'").length).toBeGreaterThanOrEqual(10)
+    expect(filesContaining("from '../shared/FeigeImage.vue'").length + filesContaining("from '../../pages/shared/FeigeImage.vue'").length).toBeGreaterThanOrEqual(10)
   })
 })

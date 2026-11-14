@@ -2,6 +2,7 @@ package com.feige.v2.platform.operation;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -429,6 +430,12 @@ public class ActivitySignupApplicationService {
             if (ActivitySignup.CHECKED_IN.equals(row.state())) {
                 return row;
             }
+            Activity activity = activities.findById(row.activityId())
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("活动不存在: " + row.activityId()));
+            if (Activity.STATE_SETTLED.equals(activity.state())) {
+                // 结算即封账：签到事实已进入封账快照，再核销会让"到场人数"与回执对不上
+                throw ErrorCode.CONFLICT.of("活动已结算，不能再签到");
+            }
             if (ActivitySignup.WAITLISTED.equals(row.state())) {
                 throw ErrorCode.CONFLICT.of("该用户处于候补队列、未占座，不能签到");
             }
@@ -448,6 +455,70 @@ public class ActivitySignupApplicationService {
                     "signup=" + signupId.value() + " account=" + checkedIn.accountId().value());
             return checkedIn;
         });
+    }
+
+    /**
+     * 管理端取消活动后的名单收口（V159）：把该活动所有有效报名落 CANCELLED、释放座位，
+     * 并把已支付报名的退款指令交给交付层在同一外层事务里执行。
+     *
+     * <p>为什么必须单独做而不是只改活动状态：报名行就是票。活动 CANCELLED 后如果报名行还是
+     * SIGNED_UP/PENDING_PAYMENT，用户看到的是“报名成功”，核销口也还能扫出有效票；钱更不会自动退。
+     *
+     * <p>调用前提是活动已经是 CANCELLED（由 {@link ActivityApplicationService#cancel} 在同一事务先落）；
+     * 本方法只负责名单，不负责活动状态与开场时间判定。
+     */
+    public ActivityCancelReceipt cancelAllForActivity(ActiveTenant tenant, PublicId activityId) {
+        requireAdmin(tenant, "取消活动报名");
+        Instant now = time.now();
+        return unitOfWork.inTransaction(() -> {
+            Activity activity = activities.findById(activityId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("活动不存在: " + activityId));
+            tenant.requireSameTenant(activity.tenantId());
+            require(Activity.STATE_CANCELLED.equals(activity.state()), ErrorCode.CONFLICT,
+                    "活动尚未取消，不能先作废报名（当前 state=" + activity.state() + "）");
+            List<ActivitySignup> cancelled = new ArrayList<>();
+            List<RefundInstruction> refunds = new ArrayList<>();
+            String cursor = null;
+            boolean hasMore;
+            do {
+                CursorPage<ActivitySignup> page = signups.listOfActivity(tenant.tenantId(), activityId,
+                        cursor == null ? null : PublicId.parse(cursor), MAX_PAGE_SIZE);                for (ActivitySignup row : page.items()) {
+                    if (ActivitySignup.CANCELLED.equals(row.state())
+                            || ActivitySignup.EXPIRED.equals(row.state())) {
+                        continue;
+                    }
+                    if (ActivitySignup.CHECKED_IN.equals(row.state())) {
+                        throw ErrorCode.CONFLICT.of("已有签到记录，不能取消整场活动（报名 " + row.id().value() + "）");
+                    }
+                    if (row.occupiesSeat()) {
+                        require(signups.releaseSeat(activityId, tenant.tenantId()), ErrorCode.CONFLICT,
+                                "报名占座计数与状态不一致，取消已回滚，请刷新后重试");
+                    }
+                    if (row.paidAt() != null && row.paymentOrderId() != null) {
+                        refunds.add(new RefundInstruction(row.paymentOrderId(), row.accountId()));
+                    }
+                    ActivitySignup next = row.cancelled(now);
+                    require(signups.updateState(next, row.version()), ErrorCode.CONFLICT,
+                            "报名状态已被并发修改，取消已回滚，请重试");
+                    cancelled.add(next);
+                }
+                cursor = page.nextCursor();
+                hasMore = page.hasMore();
+            } while (hasMore);
+            audit(AdminAuditService.SensitiveAction.ACTIVITY_CANCEL, tenant, activityId,
+                    "cancelledSignups=" + cancelled.size() + " refundInstructions=" + refunds.size());
+            return new ActivityCancelReceipt(cancelled, refunds);
+        });
+    }
+
+    /** 整场取消的名单收口结果：{@code refundInstructions} 由交付层逐笔发起原路退款。 */
+    public record ActivityCancelReceipt(List<ActivitySignup> cancelled, List<RefundInstruction> refundInstructions) {
+        public ActivityCancelReceipt {
+            // 交付层拿到的必须是这一批的定稿名单：调用方事后往自己的集合里加删，不能改到已返回的回执
+            // （SpotBugs EI_EXPOSE_REP / EI_EXPOSE_REP2）。
+            cancelled = List.copyOf(cancelled);
+            refundInstructions = List.copyOf(refundInstructions);
+        }
     }
 
     // ------------------------------------------------------------------ 状态清扫

@@ -18,7 +18,7 @@ import {
 describe('服务端能力登记表', () => {
   it('每条都有 key/文案/出处，且 key 不重复', () => {
     const gaps = allCapabilityGaps()
-    expect(gaps.length).toBeGreaterThanOrEqual(15)
+    expect(gaps.length).toBeGreaterThanOrEqual(5)
     const seen = new Set<string>()
     for (const gap of gaps) {
       expect(gap.key, 'key 不能为空').toMatch(/^(GET|POST|PUT|PATCH|DELETE) \/api\/v2\/[a-z/-]+/)
@@ -55,12 +55,29 @@ describe('服务端能力登记表', () => {
     expect(isBlockedAction(orderActionKey('FORCE_RELEASE_ESCROW', 'SECONDHAND'))).toBe(false)
   })
 
-  it('板块/活动新建已装配（Agent D 整改）：action 登记摘除，无列字段（description/location/cover）改为 field 登记', () => {
+  it('板块/活动新建已装配（Agent D 整改）：action 登记摘除；V161 封面补列后无列字段清零', () => {
     expect(isBlockedAction('POST /api/v2/admin/boards')).toBe(false)
     expect(isBlockedAction('POST /api/v2/admin/activities')).toBe(false)
-    expect(capabilityGap('POST /api/v2/admin/boards#description')?.kind).toBe('field')
-    expect(capabilityGap('POST /api/v2/admin/activities#location')?.kind).toBe('field')
-    expect(capabilityGap('POST /api/v2/admin/activities#coverMediaId')?.kind).toBe('field')
+    // V156：board.description 已是真实列，登记退役；留册会让页面继续提示"描述无落点"反向误导
+    expect(capabilityGap('POST /api/v2/admin/boards#description')).toBeUndefined()
+    // V155：activity.location 已是真实列，同样退役
+    expect(capabilityGap('POST /api/v2/admin/activities#location')).toBeUndefined()
+    // V161：activity.cover_media_id 已是真实列（媒体门禁 + 管理端上传/换图/清空 + 用户端现签），最后一条无列登记退役
+    expect(capabilityGap('POST /api/v2/admin/activities#coverMediaId')).toBeUndefined()
+  })
+
+  it('内容治理列表已下发匿名 persona 三格：contents#anonymousAvatar 登记摘除', () => {
+    // 匿名行的 author 快照现在带 anonymous=true + anonymousName/anonymousAvatar，
+    // 真实 authorId 保留给治理追溯；页面只差这三格就能按 persona 渲染。
+    expect(capabilityGap('GET /api/v2/admin/contents#anonymousAvatar')).toBeUndefined()
+  })
+
+  it('二手治理行已下发匿名 persona 三格：三条 secondhand#anonymousAvatar 登记摘除', () => {
+    // 队列/详情/审核与下架回执共用 SellerView：anonymous=true 时带 anonymousName/anonymousAvatar，
+    // persona 由公开侧同一枚 (卖家, 学校) pseudonymId 派生；真实 sellerId 仍保留供追溯。
+    expect(capabilityGap('GET /api/v2/admin/secondhand/listings#anonymousAvatar')).toBeUndefined()
+    expect(capabilityGap('POST /api/v2/admin/secondhand/listings/{id}/review#anonymousAvatar')).toBeUndefined()
+    expect(capabilityGap('POST /api/v2/admin/secondhand/listings/{id}/takedown#anonymousAvatar')).toBeUndefined()
   })
 
   it('导出四主体与页面下线/课程 CSV 已装配（Agent D 整改）：action 登记整条摘除，取件路由缺口保留在册', () => {
@@ -84,7 +101,9 @@ describe('服务端能力登记表', () => {
       expect(capabilityGap(`POST /api/v2/admin/exports#${open}`), open).toBeUndefined()
     }
     expect(capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? '').toContain('自己的账号')
-    expect(capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? '').toContain('两条公告')
+    // 公告写操作幂等：第二十六节后服务端真读 Idempotency-Key 并同事务完成标记，
+    // 同键同体重放返回首次公告、同键不同体 409，这条缺口登记已摘除。
+    expect(capabilityGap('POST /api/v2/admin/announcements#Idempotency-Key')).toBeUndefined()
     // actorId 形状：W1 复查轮（ffe943b8）补了 parseActorId → 400 VALIDATION_FAILED，
     // "500 而不是 400"这条登记随之失效；页面的客户端守卫留着，但不再是一张缺口登记。
     expect(capabilityGap('GET /api/v2/admin/audit-logs#actorId')).toBeUndefined()
@@ -100,34 +119,24 @@ describe('服务端能力登记表', () => {
     expect(capabilityGap('POST /api/v2/admin/ratings#EDITED')).toBeUndefined()
   })
 
-  it('列表筛选缺口齐全：每个做本地筛选的页面都要有自己那条 filter 登记', () => {
-    // 这些键是页面 LOCAL_FILTER 开关的坐标（见 shared/local-filter-gating.spec.ts）：
-    // 少一条，页面就会在没有服务端事实支撑的情况下挂着本地谓词。
-    // users 只剩 keyword 一条，而且它是**决定留下**的那种：账号表上手机号只有 HMAC 索引，
-    // 按掩码列 LIKE 等于把"猜完整手机号"变成一次可查询的枚举（切片四给 verification 补了事实源）。
-    for (const key of [
-      'GET /api/v2/admin/users#keyword',
-      // §72：门禁 G 段扫出来的第一条真缺口。它没有页面挂开关，但语义同样是"这枚参数不参与查询"，
-      // 所以照样是 filter 类（认领关系见 local-filter-gating.spec 的 UNCLAIMED_FILTER_GAPS）。
-      'GET /api/v2/admin/stats/overview#topN',
-    ]) {
-      expect(capabilityGap(key)?.kind, key).toBe('filter')
-    }
+  it('列表筛选缺口已清零：没有参数再靠"登记一条 filter 缺口"兜着', () => {
+    // §33：stats/overview#topN 已从契约与控制器删除，它从未参与查询；今天 filter 类不应再有登记。
+    expect(allCapabilityGaps().filter((gap) => gap.kind === 'filter')).toEqual([])
     // 另一半：切片一接了五条 state，切片三又接了 contents(state+reviewOnly)、orders(bizType+state)、
-    // courses(keyword)，切片四接了 users(verification)——条目留着就等于页面还在本地筛。
+    // courses(keyword)，切片四接了 users(verification)，§32 接了 users(keyword)——条目留着就等于页面还在本地筛。
     for (const key of [
       'GET /api/v2/admin/announcements#state', 'GET /api/v2/admin/pages#state',
       'GET /api/v2/admin/activities#state', 'GET /api/v2/admin/ratings#state',
       'GET /api/v2/admin/feedback#state', 'GET /api/v2/admin/contents#state',
       'GET /api/v2/admin/orders#bizType', 'GET /api/v2/admin/courses#keyword',
-      'GET /api/v2/admin/users#verification',
+      'GET /api/v2/admin/users#verification', 'GET /api/v2/admin/users#keyword',
     ]) {
       expect(capabilityGap(key), `${key} 服务端已参与查询，条目必须整条删除`).toBeUndefined()
     }
   })
 
-  it('筛选类缺口标成 filter，页面据此把控件说明成本地筛选', () => {
-    expect(capabilityGap('GET /api/v2/admin/users#keyword')?.kind).toBe('filter')
+  it('不再用 filter 类登记替服务端兜底：有参数不参与查询时，先删参数而不是留一条说明', () => {
+    expect(allCapabilityGaps().filter((gap) => gap.kind === 'filter')).toEqual([])
     // V36 给 feedback_ticket 补了 reply 三格，回复**有落点**：这条登记整条摘除，
     // 留着就是宣称"回复不落库"，与页面自己渲染的 repliedAt 列自相矛盾。
     expect(capabilityGap('POST /api/v2/admin/feedback#reply'), '回复已入库，登记不得复活').toBeUndefined()

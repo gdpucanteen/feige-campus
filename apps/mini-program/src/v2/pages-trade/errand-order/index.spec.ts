@@ -195,7 +195,9 @@ type ErrandVm = {
   startLocationHeartbeat: (order: Record<string, unknown>) => void
   stopAllHeartbeats: () => void
   loadExisting: () => Promise<void>
-  STATE_LABELS: Record<string, string>
+  // 2026-11-12：状态字典从模块内常量 STATE_LABELS 改成 i18n 派生函数（ERRAND_ORDER_STATE_KEYS + t()），
+  //   setup 暴露的是 errandStateLabel 本身。
+  errandStateLabel: (code: string) => string
   switchTab: (tab: string) => Promise<void>
   goRiderOnboarding: () => void
   handleAccept: (order: Record<string, unknown>) => Promise<void>
@@ -437,7 +439,9 @@ describe('v2 跑腿订单页 · V4 状态标签', () => {
     expect(vm.visibleOrders).toHaveLength(11)
     const text = wrapper.text()
     for (const [state, label] of stateCases) {
-      expect(vm.STATE_LABELS[state]).toBe(label)
+      // 通过 setup 暴露的 i18n 派生函数逐值断言（原来断言的是模块内 STATE_LABELS 对象，
+      // 页面改成 `errandStateLabel` 之后该对象已不存在；断言意图不变：每个状态值都要有中文词）。
+      expect(vm.errandStateLabel(state)).toBe(label)
       expect(text).toContain(label)
     }
     // 三种完成态标签必须区分，不得都写成"已完成/骑手确认"
@@ -481,6 +485,51 @@ describe('v2 跑腿订单页 · 自动完结倒计时（服务端时间基准）
     expect(vm.autoCompletionCountdown(first ?? {})).toBe('距离自动完结 20 分钟')
     expect(vm.autoCompletionCountdown(second ?? {})).toBe('')
     expect(vm.autoCompletionCountdown(third ?? {})).toBe('')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · 节点时限外显（V185）', () => {
+  it('接单/取货/送达/售后期四个截止各自只在对应状态播，服务端不给就整行不显示', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([
+      errandOrder({ id: 'eo-ac', state: 'PAID', acceptanceDeadlineAt: '2026-09-19T12:00:00Z' }),
+      errandOrder({ id: 'eo-pk', state: 'ACCEPTED', pickupDeadlineAt: '2026-09-19T13:00:00Z' }),
+      errandOrder({ id: 'eo-dl', state: 'PICKED_UP', deliveryDeadlineAt: '2026-09-19T14:00:00Z' }),
+      errandOrder({ id: 'eo-as', state: 'COMPLETED_AUTO', postSaleDeadlineAt: '2026-09-26T14:00:00Z' }),
+      errandOrder({ id: 'eo-none', state: 'PAID' }),
+    ]))
+    const wrapper = await mountPage()
+    const text = wrapper.text()
+    expect(text.split('无人接单').length - 1, '只有待接单那张播接单截止').toBe(1)
+    expect(text.split('前取货').length - 1).toBe(1)
+    expect(text.split('前送达').length - 1).toBe(1)
+    expect(text.split('售后期至').length - 1).toBe(1)
+    expect(text).not.toContain('Invalid Date')
+    wrapper.unmount()
+  })
+
+  it('坏时间不播报（不出现 Invalid Date），且不自己兜默认倒计时', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([
+      errandOrder({
+        id: 'eo-bad', state: 'ACCEPTED', pickupDeadlineAt: 'not-a-date',
+      }),
+    ]))
+    const wrapper = await mountPage()
+    const text = wrapper.text()
+    expect(text).not.toContain('前取货')
+    expect(text).not.toContain('Invalid Date')
+    wrapper.unmount()
+  })
+
+  it('待付款单播付款截止（V186）；服务端不给（后台设成不自动关单）就不播', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([
+      errandOrder({ id: 'eo-pay', state: 'UNPAID', paymentDeadlineAt: '2026-09-19T10:30:00Z' }),
+      errandOrder({ id: 'eo-pay-none', state: 'UNPAID' }),
+    ]))
+    const wrapper = await mountPage()
+    const text = wrapper.text()
+    expect(text.split('前完成支付').length - 1, '只有带截止的那张播').toBe(1)
+    expect(text).not.toContain('Invalid Date')
     wrapper.unmount()
   })
 })
@@ -1272,7 +1321,8 @@ describe('v2 跑腿订单页 · 履约证据墙（V4 二批 /evidence）', () =>
     expect(text).toContain('凭证 md-d1')
     const thumbs = wrapper.findAll('.v2-errand__evidence-thumb')
     expect(thumbs).toHaveLength(1)
-    expect(thumbs[0]!.attributes('src')).toBe('https://evidence.example/ev-p1.jpg')
+    // FeigeImage 迁移后 src 落在组件内部 image 元素上
+    expect(thumbs[0]!.find('.feige-img__img').attributes('src')).toBe('https://evidence.example/ev-p1.jpg')
     wrapper.unmount()
   })
 
@@ -1567,11 +1617,11 @@ describe('v2 跑腿订单页 · 发布者去支付（UNPAID 支付意图）', ()
 })
 
 describe('v2 跑腿订单页 · 模板事件面与导航补测', () => {
-  it('顶栏返回箭头走 goBack（行 970 句柄）：navigateBack 失败兜底 switchTab', async () => {
+  it('顶栏返回箭头走公共页头 FeigeTopbar：navigateBack 正常调用', async () => {
     taro.navigateBack.mockResolvedValue({})
     const wrapper = await mountPage()
     await flushPromises()
-    const back = wrapper.find('.v2-errand__back')
+    const back = wrapper.find('.feige-topbar__back')
     expect(back.exists()).toBe(true)
     await back.trigger('tap')
     expect(taro.navigateBack).toHaveBeenCalled()

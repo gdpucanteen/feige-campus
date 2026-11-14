@@ -1,0 +1,3 @@
+reviewer,batch,module,path,lines_declared,lines_actual,start,end,status,notes
+GAP2@wave1,GAP2-b29,packages,packages/i18n/src/locales/zh-CN/admin.json,5561,5654,1,5654,read,源文件；key 5154 个；占位符零错位
+GAP2@wave1,GAP2-b29,packages,packages/i18n/src/locales/zh-TW/admin.json,5561,5654,1,5654,read,繁体译文；key 与 CN 对齐；存在错字/简体残留/术语混用

@@ -1,0 +1,12 @@
+finding_id,severity,file_line,evidence,description
+F1,高,errand-publish/index.vue + errand-order/index.vue,grep pages-trade 全目录 discount 仅命中 secondhand-order/index.vue(二手页);errand-publish 调 getErrandQuote 只返回 suggestedFeeMinor/etaMinutes/itemValueCeilingMinor,无折扣字段;发布价 feeAmountMinor 由用户自填,无任何会员折扣展示/入口,跑腿计价页无"优惠/折扣"分项,用户已确认"会员折扣作用于跑腿计价"是跨线能力,前端缺该作用点,功能缺口
+F2,中,rider-earnings/index.vue:117-121,"function withdrawStatusLabel(status){ if(REQUESTED)return..; if(PAID)return..; return t(FAILED) }","未知提现状态一律回退 FAILED 文案+failed 样式,与 withdrawals/index.vue:74-85(P2 已修复:未知状态原样显示服务端原文+中性样式)不一致,服务端新增中间态会被骑手页误标为已失败,状态机展示不一致
+F3,中,errand-publish/index.vue(计价区) + errand-order/index.vue(价格区),"价格只展示用户自填 feeAmountMinor 悬赏总额;getErrandQuote 仅给建议价 suggestedFeeMinor;无配送费/加价/小费/优惠分项","跑腿自营计价口径下,前端价格明细无后端分项(配送费/加价/小费/优惠)展示,只呈现悬赏总额,无法与后端逐项计价口径对齐核对;小费字段在发布页为可选输入
+F4,低,wallet-withdraw/index.vue:105-112,149-155,"canSubmit 仅校验 minor<minAmountMinor 与 minor<=availableAmountMinor;validate 同样无单笔上限 max 校验","无单笔提现上限前端校验,仅靠服务端裁决;用户填超过单笔限额的金额时前端不拦截,提交后才由服务端拒绝,体验略差(非安全问题,服务端为权威)
+F5,低(疑似),errand-order/index.vue handleAccept 区段,"pendingOrderId 在 await Taro.getLocation 后置空再由 runAction 重新赋值","接单流程中定位等待期间动作锁被短暂释放,理论存在双击竞态窗口;因 getLocation 为用户级 await 且 runAction 内部重新取锁,实际概率极低,记疑似
+F6,低(观察),wallet-withdraw/index.vue:86-87,"watch(yuan,()=>{ withdrawIdemKey=generateIdempotencyKey() })","金额每次变更都轮换幂等键;若用户改金额后又改回原值,旧幂等键被丢弃,重试不再复用同一键,极端情况下重复提交防重依赖 submitting 锁而非键复用(locked,可接受,记录观察)
+F7,正向,wallet-withdraw/index.vue:192-198,"status===503||code==='CAPABILITY_NOT_CONFIGURED' → channelNotOpen","出款渠道未接通 fail-closed,不伪装成功,与禁止真实扣款口径一致
+F8,正向,membership/index.vue:184-247,"purchasing 在确认弹窗前占用;取消/失败后 await load() 回滚;不假装已开通","会员购买防重正确,支付取消/失败状态回滚,文案如实(已建意图以服务端为准)
+F9,正向,withdrawals/index.vue:74-85 + 28-31,"REQUESTED/PAID/FAILED 三态;FAILED 且 reviewNote 时展示驳回原因","提现状态(处理中/到账/失败)齐全,失败原因可读;未知状态 P2 已修原样展示
+F10,正向,address-book/index.vue:263-297,35-36,"save 校验 pointName 必填+电话 5-20 位;删除二次 showModal;pin/remove 有 working 锁","地址簿表单校验与防重完整
+F11,正向,security/index.vue:296-331,"改密成功后立即清空两份明文;AUTH_INVALID_CREDENTIALS 时提示锁定风险;currentSessionKept=false 送回登录页","安全页改密/设备吊销逻辑闭环,敏感内存清理到位

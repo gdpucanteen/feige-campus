@@ -65,6 +65,13 @@ class V2SecondhandInteractionControllerTest {
     void setUp() {
         mvc = V2TradeEndpointHarness.mvc(new V2SecondhandInteractionController(wants, comments, sellerSummaries,
                 listings, authors));
+        // 批量身份查询与逐条 findAuthor 同语义（与端口 default 方法一致）：列表/橱窗改批量后，
+        // 本类所有 stub findAuthor 的用例自动在 findAuthors 路径上生效，不逐处重复打桩。
+        when(authors.findAuthors(org.mockito.ArgumentMatchers.anyList())).thenAnswer(inv -> {
+            @SuppressWarnings("unchecked")
+            List<PublicId> ids = inv.getArgument(0);
+            return ids.stream().map(id -> authors.findAuthor(id)).flatMap(Optional::stream).toList();
+        });
     }
 
     /** 指定方法已被调用的次数：400 类失败用例用它断言"交互次数不增长"（Mockito 无按方法计数的现成 API）。 */

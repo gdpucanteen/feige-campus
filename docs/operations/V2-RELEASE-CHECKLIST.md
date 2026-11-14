@@ -193,6 +193,18 @@ mysqldump 失败的根因也记在这里，避免回退：`--defaults-extra-file
   切换前留证：`SELECT @@character_set_server, @@collation_server;` 与
   `SELECT TABLE_NAME, TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA='feige_campus_v2';`
   环境间不一致会让唯一键判等/排序行为漂移。
+- **发版前必须实跑、且目前尚未实跑的迁移（2026-11-09 登记，属证据缺口不是已知缺陷）**：
+  `V169__secondhand_listing_weight.sql`（`secondhand_listing.weight_grams INT NOT NULL DEFAULT 0`）与
+  `V170__secondhand_errand_fee_merged_payment.sql`（`secondhand_fee_snapshot.errand_fee_minor`）
+  只做过代码层判读，**没有在空库跑过**。切换前在空库与生产快照库各跑一次 `flyway migrate` 并留证：
+  `SELECT COUNT(*) FROM secondhand_listing WHERE weight_grams IS NULL;`（应为 0）、
+  `SHOW COLUMNS FROM secondhand_fee_snapshot LIKE 'errand_fee_minor';`（应有一行），
+  再确认 `U169`/`U170` 在快照库可回滚（回滚演练不碰生产库）。
+  另：`V115` 之前必须按 §3.1 先做 `mysqldump user_credit`（`V115:28` 的 `DROP TABLE user_credit` 不可逆）。
+  窗口内执行 `pwsh scripts/v2/dump-user-credit.ps1`（2026-11-10 新增）：表已不存在则显式 SKIP 并落证，
+  存在则校验 dump 内 `CREATE TABLE` 恰好 1 条 + 落 sha256 与行数锚点；脚本自带
+  `--set-gtid-purged=OFF`（不带这一条，把 dump 灌回同一实例会报 GTID overlap，已实测）。
+  演练证据与两条路径的实跑记录见 `audit-evidence/pre-v115/README.md`。
 
 ### 3.3 恢复能力（没有演练证据 = RTO 只是承诺）
 
@@ -216,6 +228,12 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 
 ## 5. 密钥与配置（拒绝式默认，不给兜底值）
 
+- **部署前必设的三项（漏一项就是"能启动、但跑在错的形态上"，且多数不报错）**：
+  - `SPRING_PROFILE`：必须显式 `staging` 或 `prod`。缺省是 `dev`（`application.yml:11`），而 dev 段烘焙了一套
+    dev-only 密钥（`application.yml:468-474`，含 JWT/AES 与 trust-all）——漏配的表现不是启动失败，而是
+    **拿公开可查的 dev 密钥签名**。验收：启动日志的 active profile 不是 `dev`；用另一套密钥调任一受签接口应当验签失败。
+  - `EVENTS_TRANSPORT`：多副本与生产必须 `rabbit`。缺省 `memory` = 投递即成功、没有下家、重启即丢（同一形状见 §4 与 §6）。
+  - `FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED`（`feige.v2.admin.require-configured`）：生产必须 `true`，且**先播种白名单行再打开**，否则启动即拒（见 §5.1 ①）。
 - 所有密钥只来自环境变量，`application.yml` 里除 dev profile 外不写明文默认值。
 - dev profile 自带一套 dev-only 密钥（且必须能通过 `V2Secrets` 自身校验：AES 解码 32 字节、HMAC ≥32 字节）。
   **测试与 dev 的密钥要和 dev 默认值不同**，否则"配错密钥也能跑绿"。W8 的 E2E 台架就是这么做的。

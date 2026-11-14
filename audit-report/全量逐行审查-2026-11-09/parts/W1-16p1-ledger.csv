@@ -1,0 +1,32 @@
+file,lines,read_to_line,read_status,notes
+apps/mini-program/src/v2/pages/agreement/index.config.ts,5,5,逐行读完,页面导航配置 5 行
+apps/mini-program/src/v2/pages/agreement/index.spec.ts,96,96,逐行读完,加载/404空态/错误重试用例
+apps/mini-program/src/v2/pages/agreement/index.vue,113,113,逐行读完,协议文档只读页；rich-text 渲染；loading/error/empty 三态
+apps/mini-program/src/v2/pages/appeal/index.config.ts,4,4,逐行读完,页面导航配置 4 行
+apps/mini-program/src/v2/pages/appeal/index.spec.ts,134,134,逐行读完,学校目录/提交门控/回执用例
+apps/mini-program/src/v2/pages/appeal/index.vue,234,234,逐行读完,封禁申诉页；picker/输入/提交/回执
+apps/mini-program/src/v2/pages/auth/index.config.ts,5,5,逐行读完,页面导航配置 5 行
+apps/mini-program/src/v2/pages/auth/index.spec.ts,1102,1102,逐行读完,登录/注册/找回/微信登录全路径用例
+apps/mini-program/src/v2/pages/auth/index.vue,1384,1384,逐行读完,登录/注册/找回密码/材料上传/微信一键登录
+apps/mini-program/src/v2/pages/auth/weapp-entry.spec.ts,142,142,逐行读完,weapp 入口分流用例
+apps/mini-program/src/v2/pages/auth/wechat.spec.ts,153,153,逐行读完,微信登录链路用例
+apps/mini-program/src/v2/pages/chat/index.config.ts,6,6,逐行读完,页面导航配置 6 行
+apps/mini-program/src/v2/pages/chat/index.deep.spec.ts,252,252,逐行读完,会话深度用例
+apps/mini-program/src/v2/pages/chat/index.spec.ts,778,778,逐行读完,发送/重发/撤回/拉黑/pending 用例
+apps/mini-program/src/v2/pages/chat/index.vue,1758,1763,逐行读完,IM 会话页；发送失败重发/撤回/pending 3 条配额
+apps/mini-program/src/v2/pages/content-detail/index-perf.spec.ts,44,44,逐行读完,性能用例
+apps/mini-program/src/v2/pages/content-detail/index.config.ts,4,4,逐行读完,页面导航配置 4 行
+apps/mini-program/src/v2/pages/content-detail/index.spec.ts,3579,3579,逐行读完,详情/评论楼中楼/举报/管理/收藏全用例
+apps/mini-program/src/v2/pages/content-detail/index.vue,3698,3698,逐行读完,论坛社区核心页；主帖/评论/投票/组局/转发/举报/管理
+apps/mini-program/src/v2/pages/dm-list/index.config.ts,5,5,逐行读完,页面导航配置 5 行（tabBar）
+apps/mini-program/src/v2/pages/dm-list/index.spec.ts,368,368,逐行读完,会话列表/请求收件箱/未读角标用例
+apps/mini-program/src/v2/pages/dm-list/index.vue,702,702,逐行读完,会话列表 tab 页；请求接受/隐藏/置顶/静音
+apps/mini-program/src/v2/pages/editor-preview-v3/index.config.ts,5,5,逐行读完,页面导航配置 5 行
+apps/mini-program/src/v2/pages/editor-preview-v3/index.spec.ts,396,396,逐行读完,预览守卫用例
+apps/mini-program/src/v2/pages/editor-preview-v3/index.vue,338,338,逐行读完,低代码编辑器 H5 iframe 预览壳
+apps/mini-program/src/v2/pages/editor-preview-v3/preview-message-guard.spec.ts,35,35,逐行读完,postMessage 来源守卫用例
+apps/mini-program/src/v2/pages/editor-preview-v3/preview-message-guard.ts,28,28,逐行读完,postMessage 来源校验 28 行
+apps/mini-program/src/v2/pages/feed/index-admin.spec.ts,311,311,逐行读完,信息流管理态用例
+apps/mini-program/src/v2/pages/feed/index-perf.spec.ts,113,113,逐行读完,信息流性能用例
+apps/mini-program/src/v2/pages/feed/index.config.ts,5,5,逐行读完,页面导航配置 5 行（tabBar）
+apps/mini-program/src/v2/pages/feed/index.deep.spec.ts,159,159,逐行读完,信息流深度用例

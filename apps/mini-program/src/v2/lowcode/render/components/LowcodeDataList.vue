@@ -16,7 +16,7 @@
       <text v-if="statusOf(item)" class="lowcode-data-list__status" :style="statusStyle">{{ statusOf(item) }}</text>
     </view>
   </view>
-  <view v-else class="lowcode-data-list__empty" :style="emptyStyle"><text>{{ t('mini.lowcode.emptyData') }}</text></view>
+  <view v-else class="lowcode-data-list__empty" :style="emptyStyle"><text>{{ props.emptyText || t('mini.lowcode.emptyData') }}</text></view>
 </template>
 
 <script setup lang="ts">
@@ -45,6 +45,8 @@ const props = withDefaults(
     cardRadius?: number
     cardPadding?: number
     cardBackground?: string
+    /** 无数据空态文案；未设置走 i18n 默认文案（搜索页可配成“输入关键词开始搜索”）。 */
+    emptyText?: string
     /** 节点配置了 tap 动作时为 true：整行可点击，点击上抛该行原始数据（供 item 参数解析）。 */
     clickable?: boolean
   }>(),
@@ -84,10 +86,22 @@ function textOf(item: Item, key: string): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 function titleOf(item: Item): string {
-  return textOf(item, 'title') || textOf(item, 'name') || t('mini.lowcode.projectFallback', { index: 1 })
+  return textOf(item, 'title')
+    || textOf(item, 'name')
+    || textOf(item, 'pointName')
+    || textOf(item, 'peerHandle')
+    || textOf(item, 'handle')
+    || textOf(item, 'body')
+    || t('mini.lowcode.projectFallback', { index: 1 })
 }
 function descriptionOf(item: Item): string {
-  return textOf(item, 'description') || textOf(item, 'content')
+  return textOf(item, 'description')
+    || textOf(item, 'content')
+    || textOf(item, 'lastMessagePreview')
+    || textOf(item, 'excerpt')
+    || textOf(item, 'snippet')
+    || textOf(item, 'doorDetail')
+    || textOf(item, 'phoneMasked')
 }
 /** 价格渲染（逐条）：契约分字段 / 元字段 / 编辑器示例数字字段，统一 ¥x.xx；无有效值返回空串。 */
 function priceOf(item: Item): string {
@@ -139,12 +153,12 @@ const emptyStyle = computed<CSSProperties>(() => ({
 <style>
 .lowcode-data-list { display: flex; flex-direction: column; gap: 16rpx; }
 .lowcode-data-list__item { display: flex; flex-direction: column; gap: 6rpx; padding: 12rpx 0; }
-.lowcode-data-list__item--card { padding: 24rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface); box-shadow: var(--feige-shadow-soft); }
-.lowcode-data-list__item--divider { border-bottom: 1rpx solid var(--feige-border); }
+.lowcode-data-list__item--card { padding: var(--feige-card-pad); border-radius: var(--feige-radius-md); background: var(--feige-surface); box-shadow: var(--feige-shadow-soft); }
+.lowcode-data-list__item--divider { border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
 .lowcode-data-list__item--tappable { cursor: pointer; }
-.lowcode-data-list__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.lowcode-data-list__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .lowcode-data-list__description { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-.lowcode-data-list__price { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger); }
-.lowcode-data-list__status { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-cta); }
+.lowcode-data-list__price { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger-text); }
+.lowcode-data-list__status { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-cta); }
 .lowcode-data-list__empty { padding: 32rpx; text-align: center; color: var(--feige-text-tertiary); }
 </style>

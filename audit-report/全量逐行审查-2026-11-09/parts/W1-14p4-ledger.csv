@@ -1,0 +1,8 @@
+file,lines_read,expected_lines,status,notes
+packages/i18n/src/locales/zh-TW.json,8902,8843,read,actual 8902; CRLF count diff
+packages/i18n/src/locales/en-US/admin.json,5587,5561,read,actual 5587; CRLF count diff
+packages/i18n/src/locales/en-US/ai.json,10,10,read,
+packages/i18n/src/locales/en-US/common.json,56,56,read,
+packages/i18n/src/locales/en-US/content.json,66,66,read,
+packages/i18n/src/locales/en-US/course.json,11,11,read,
+packages/i18n/src/locales/en-US/errand.json,34,34,read,sparse vs zh-TW errand module

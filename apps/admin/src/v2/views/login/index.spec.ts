@@ -202,7 +202,7 @@ describe('V2 会话入口页', () => {
     wrapper.vm.captchaCode = 'AB7D'
     await wrapper.vm.signIn()
     expect(mockAuthApi.login).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith('手机号/账号、口令都不能为空')
+    expect(mockElMessage.warning).toHaveBeenCalledWith('手机号/账号和密码都不能为空')
     expect(wrapper.vm.phase).toBe('anonymous')
     wrapper.unmount()
   })

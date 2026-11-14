@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b23,server-v2,server-v2/feige-platform/src/test/java/com/feige/v2/platform/search/SearchVisibilityTest.java,325,完整读,325,无问题,,已读 1-325，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/config/FlywayEndpointMigrationStatusSourceTest.java,254,完整读,254,无问题,,已读 1-254，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/config/V2ReleasePropertiesBindingTest.java,122,完整读,122,无问题,,已读 1-122，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/config/V2WebConfigurationWiringTest.java,138,完整读,138,无问题,,已读 1-138，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/error/RestErrorHandlerTest.java,214,完整读,214,无问题,,已读 1-214，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandCampusZoneServiceTest.java,265,完整读,265,无问题,,已读 1-265，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/observability/V2MetricExpositionTest.java,135,完整读,135,无问题,,已读 1-135，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ContactSupportClientControllerTest.java,91,完整读,91,无问题,,已读 1-91，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ForumSettingsClientControllerTest.java,106,完整读,106,无问题,,已读 1-106，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2HealthProbeReachabilityTest.java,130,完整读,130,无问题,,已读 1-130，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2NavConfigClientControllerTest.java,98,完整读,98,无问题,,已读 1-98，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ReadinessControllerTest.java,158,完整读,158,无问题,,已读 1-158，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminApprovalActionCoverageTest.java,63,完整读,63,无问题,,已读 1-63，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateContractVocabularyTest.java,415,完整读,415,无问题,,已读 1-415，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateVocabularyTest.java,295,完整读,295,无问题,,已读 1-295，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java,266,完整读,266,无问题,,已读 1-266，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandEvidenceReconciliationTest.java,398,完整读,398,无问题,,已读 1-398，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandEvidenceRetentionTest.java,426,完整读,426,无问题,,已读 1-426，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandHandoffServiceTest.java,540,完整读,540,无问题,,已读 1-540，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-platform/pom.xml,38,完整读,38,无问题,,已读 1-38，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/support/MinuteOfDayWindowTest.java,110,完整读,110,无问题,,已读 1-110，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/policy/PublishDecisionTest.java,133,完整读,133,无问题,,已读 1-133，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandWriteTransactionBoundaryTest.java,154,完整读,154,无问题,,已读 1-154，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandTransactionRatingApplicationServiceTest.java,161,完整读,161,无问题,,已读 1-161，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandQuotaGuardApplicationServiceTest.java,396,完整读,396,无问题,,已读 1-396，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandOfferApplicationServiceTest.java,185,完整读,185,无问题,,已读 1-185，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandMembershipApplicationServiceTest.java,262,完整读,262,无问题,,已读 1-262，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingWantApplicationServiceTest.java,188,完整读,188,无问题,,已读 1-188，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RiderSelfServiceGuardTest.java,322,完整读,322,无问题,,已读 1-322，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RiderDenialGuardTest.java,175,完整读,175,无问题,,已读 1-175，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RiderApprovalGuardTest.java,527,完整读,527,无问题,,已读 1-527，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RatingPositiveThresholdTest.java,52,完整读,52,无问题,,已读 1-52，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqSettlementGatewayTest.java,127,完整读,127,无问题,,已读 1-127，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandV4FulfillmentFlowTest.java,1161,完整读,1161,无问题,,已读 1-1161，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandSlaTaskServiceTest.java,334,完整读,334,无问题,,已读 1-334，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandSettlementIdempotencyTest.java,827,完整读,827,无问题,,已读 1-827，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandRiderQuotaServerSideTest.java,299,完整读,299,无问题,,已读 1-299，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandMinimumFeeGateTest.java,224,完整读,224,无问题,,已读 1-224，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/InMemoryErrandAppealStore.java,69,完整读,69,无问题,,已读 1-69，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionControllerTest.java,323,完整读,323,无问题,,已读 1-323，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandListingReportControllerTest.java,164,完整读,164,无问题,,已读 1-164，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandPolicyControllerTest.java,236,完整读,236,有问题,GAP2-P3-001,毕业季标题写成 \\uXXXX ASCII 转义字面量（76-77、90-91），从未真正验证中文 JSON 往返,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqContentReportRepositoryTest.java,163,完整读,163,有问题,GAP2-P3-002,open().open() 三元永真，: open() 死分支绕弯（106-107）,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqCourseRatingRepositoryTest.java,198,完整读,198,无问题,,已读 1-198，无问题,GAP2@wave1
+GAP2-b23,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqCrossTenantReadGatewayTest.java,74,完整读,74,无问题,,已读 1-74，无问题,GAP2@wave1

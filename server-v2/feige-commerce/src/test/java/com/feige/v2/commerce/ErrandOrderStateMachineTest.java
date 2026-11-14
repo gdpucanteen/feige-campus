@@ -139,6 +139,32 @@ class ErrandOrderStateMachineTest {
                 });
     }
 
+    // ------------------------------------------------------------------ 占不占来源单（同源去重闸口径）
+
+    @Test
+    void sourceIsOccupiedUntilGoodsReachBuyer() {
+        // 判据是"货到手没"，不是状态机走到哪：11 个值逐一钉死，改口径必须改这张表。
+        assertTrue(ErrandOrderState.UNPAID.occupiesSource());
+        assertTrue(ErrandOrderState.PAID.occupiesSource());
+        assertTrue(ErrandOrderState.ACCEPTED.occupiesSource());
+        assertTrue(ErrandOrderState.PICKED_UP.occupiesSource());
+        assertTrue(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.occupiesSource());
+        assertTrue(ErrandOrderState.DISPUTED.occupiesSource());
+
+        assertFalse(ErrandOrderState.COMPLETED_MANUAL.occupiesSource());
+        assertFalse(ErrandOrderState.COMPLETED_AUTO.occupiesSource());
+        assertFalse(ErrandOrderState.COMPLETED_ADMIN.occupiesSource());
+        assertFalse(ErrandOrderState.CANCELLED.occupiesSource());
+        // 售后期争议必然发生在"完成事实已写入"之后，不再占着来源单——否则退货上门取件会被自己的历史单挡住。
+        assertFalse(ErrandOrderState.POST_COMPLETION_DISPUTE.occupiesSource());
+    }
+
+    @Test
+    void postCompletionDisputeIsNotTerminalButReleasesSource() {
+        assertFalse(ErrandOrderState.POST_COMPLETION_DISPUTE.terminal(), "争议要能还原到原完成态，不是终态");
+        assertFalse(ErrandOrderState.POST_COMPLETION_DISPUTE.occupiesSource(), "但来源单已经自由了");
+    }
+
     // ------------------------------------------------------------------ 终态与完成方式不可变
 
     @Test

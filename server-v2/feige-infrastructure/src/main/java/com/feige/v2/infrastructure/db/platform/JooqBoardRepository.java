@@ -29,8 +29,8 @@ import org.jooq.Table;
 /**
  * {@code board} 的 jOOQ 仓储（V7）。
  *
- * <p>表上没有 description / updated_at 列（这正是管理端建单入口对非空 description 响亮拒绝的
- * 原因），写入列集与 {@link Board} 的列对应一一对应；{@code uk_board_code (tenant_id, code)}
+ * <p>表上仍没有 updated_at 列；{@code description} 自 V156 起是真实列（可空、≤200 字）。
+ * 写入列集与 {@link Board} 的列对应一一对应；{@code uk_board_code (tenant_id, code)}
  * 的冲突在端口层翻译成 {@code insert=false}，由应用层决定给客户端的措辞。
  */
 public final class JooqBoardRepository implements BoardRepository {
@@ -43,14 +43,15 @@ public final class JooqBoardRepository implements BoardRepository {
     private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<String> CODE = field(name("code"), String.class);
     private static final Field<String> NAME = field(name("name"), String.class);
+    private static final Field<String> DESCRIPTION = field(name("description"), String.class);
     private static final Field<String> KIND = field(name("kind"), String.class);
     private static final Field<Boolean> VERIFIED_ONLY = field(name("verified_only"), Boolean.class);
     private static final Field<Integer> SORT_ORDER = field(name("sort_order"), Integer.class);
     private static final Field<Boolean> ACTIVE = field(name("active"), Boolean.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
 
-    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, CODE, NAME, KIND, VERIFIED_ONLY, SORT_ORDER,
-            ACTIVE, VERSION};
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, CODE, NAME, DESCRIPTION, KIND, VERIFIED_ONLY,
+            SORT_ORDER, ACTIVE, VERSION};
 
     private final DSLContext dsl;
 
@@ -67,6 +68,7 @@ public final class JooqBoardRepository implements BoardRepository {
                     .set(TENANT_ID, board.tenantId())
                     .set(CODE, board.code())
                     .set(NAME, board.name())
+                    .set(DESCRIPTION, board.description())
                     .set(KIND, board.kind())
                     .set(VERIFIED_ONLY, board.verifiedOnly())
                     .set(SORT_ORDER, board.sortOrder())
@@ -84,6 +86,21 @@ public final class JooqBoardRepository implements BoardRepository {
             throw ErrorCode.CONFLICT.of("板块 id 冲突: " + conflictKey(ex));
         }
         return true;
+    }
+
+    @Override
+    public boolean update(Board board, long expectedVersion) {
+        Objects.requireNonNull(board, "board");
+        int updated = dsl.update(BOARD)
+                .set(NAME, board.name())
+                .set(DESCRIPTION, board.description())
+                .set(VERIFIED_ONLY, board.verifiedOnly())
+                .set(SORT_ORDER, board.sortOrder())
+                .set(ACTIVE, board.active())
+                .set(VERSION, expectedVersion + 1)
+                .where(ID.eq(bytes(board.id())).and(VERSION.eq(expectedVersion)))
+                .execute();
+        return updated == 1;
     }
 
     @Override
@@ -130,7 +147,7 @@ public final class JooqBoardRepository implements BoardRepository {
                 requireColumn(row.get(NAME), "name", "Board", boardId),
                 requireColumn(row.get(KIND), "kind", "Board", boardId),
                 Boolean.TRUE.equals(row.get(VERIFIED_ONLY)),
-                null,
+                row.get(DESCRIPTION),
                 requireColumn(row.get(SORT_ORDER), "sort_order", "Board", boardId),
                 Boolean.TRUE.equals(row.get(ACTIVE)),
                 requireColumn(row.get(VERSION), "version", "Board", boardId));

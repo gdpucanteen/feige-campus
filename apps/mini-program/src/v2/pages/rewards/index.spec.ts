@@ -124,6 +124,18 @@ describe('v2 积分兑换商城', () => {
     wrapper.unmount()
   })
 
+  it('空态走统一空态块：目录/我的兑换为空时渲染 feige-empty--compact，不再手写一行灰字', async () => {
+    growthApi.getRewardCatalog.mockResolvedValue(catalog([]))
+    growthApi.getMyRewardRedemptions.mockResolvedValue(mine([]))
+    const wrapper = await mountPage()
+    const blocks = wrapper.findAll('.feige-empty--compact')
+    expect(blocks.length).toBe(2)
+    expect(blocks.every(b => b.find('.feige-empty__title').exists())).toBe(true)
+    expect(blocks.every(b => b.find('.feige-empty__icon').exists())).toBe(true)
+    expect(wrapper.find('.v2-rewards__empty').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('不限量=字段缺席：显示"不限库存"，绝不显示"剩 0 件"', async () => {
     const wrapper = await mountPage()
     const vm = vmOf(wrapper)
@@ -270,7 +282,7 @@ describe('v2 积分兑换商城', () => {
     const vm = vmOf(wrapper)
     expect(vm.hasMore).toBe(true)
 
-    const more = wrapper.findAll('button').find((b) => b.text().includes('加载更多'))
+    const more = wrapper.findAll('.feige-more').find((b) => b.text().includes('加载更多'))
     expect(more).toBeTruthy()
     await more!.trigger('tap')
     await flushPromises()
@@ -321,7 +333,7 @@ describe('v2 积分兑换商城', () => {
       .mockRejectedValueOnce(apiError(500, '网关抖动'))
     const wrapper = await mountPage()
     const vm = vmOf(wrapper)
-    const more = wrapper.findAll('button').find((b) => b.text().includes('加载更多'))
+    const more = wrapper.findAll('.feige-more').find((b) => b.text().includes('加载更多'))
     expect(more).toBeTruthy()
 
     await more!.trigger('tap')

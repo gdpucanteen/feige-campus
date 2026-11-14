@@ -21,7 +21,6 @@
         "takeDown": "非表示",
         "putUp": "表示",
         "stateChangeConfirm": "商品を{action}しますか",
-        "actionConfirm": "確認",
-        "@review": "needs-native-review"
+        "actionConfirm": "確認"
     }
 }

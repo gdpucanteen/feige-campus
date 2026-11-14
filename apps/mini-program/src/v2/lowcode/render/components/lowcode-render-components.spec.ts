@@ -153,6 +153,29 @@ describe('低代码渲染组件 · 业务展示族', () => {
     const empty = mount(LowcodeDataList, { global, props: { items: [] } })
     expect(empty.text()).toContain('暂无数据')
     empty.unmount()
+
+    // 空态文案可配：搜索页不能对用户说“暂无数据”，要说“输入关键词开始搜索”。
+    const custom = mount(LowcodeDataList, { global, props: { items: [], emptyText: '输入关键词开始搜索' } })
+    expect(custom.text()).toContain('输入关键词开始搜索')
+    expect(custom.text()).not.toContain('暂无数据')
+    custom.unmount()
+  })
+
+  it('LowcodeDataList：通知/地址字段走真实契约键（snippet / pointName / doorDetail）', () => {
+    const wrapper = mount(LowcodeDataList, {
+      global,
+      props: {
+        items: [
+          { id: 'n1', title: '有人回复了你', snippet: '这条评论说得很在理', createdAt: '2026-11-09T00:00:00Z' },
+          { id: 'a1', pointName: '第三教学楼', doorDetail: 'A 座 302', phoneMasked: '138****5678', isDefault: true },
+        ],
+      },
+    })
+    expect(wrapper.text()).toContain('有人回复了你')
+    expect(wrapper.text()).toContain('这条评论说得很在理')
+    expect(wrapper.text()).toContain('第三教学楼')
+    expect(wrapper.text()).toContain('A 座 302')
+    wrapper.unmount()
   })
 
   it('LowcodeDataList：点击行上抛该行原始数据（只有 clickable 时整行可点）', async () => {

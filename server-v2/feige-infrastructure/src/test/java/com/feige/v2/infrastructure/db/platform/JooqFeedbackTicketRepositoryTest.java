@@ -43,15 +43,16 @@ class JooqFeedbackTicketRepositoryTest {
     private static final Field<byte[]> REPLY = field(name("reply_ciphertext"), byte[].class);
     private static final Field<LocalDateTime> REPLIED_AT = field(name("replied_at"), LocalDateTime.class);
     private static final Field<String> STATE = field(name("state"), String.class);
+    private static final Field<String> OUTCOME = field(name("outcome"), String.class);
     private static final Field<byte[]> HANDLER_ID = field(name("handler_id"), byte[].class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CLOSED_AT = field(name("closed_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
 
     private static final Field<?>[] FULL_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT, REPLY,
-            REPLIED_AT, STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
     private static final Field<?>[] LIST_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, REPLY,
-            REPLIED_AT, STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
 
     private static final Function<String, byte[]> BYTES =
             text -> text == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(text);
@@ -98,17 +99,17 @@ class JooqFeedbackTicketRepositoryTest {
                 ticket.contact() == null ? null : cipher.encrypt(ticket.contact(), contactAad()),
                 ticket.reply() == null ? null : cipher.encrypt(ticket.reply(), replyAad()),
                 ticket.repliedAt() == null ? null : LocalDateTime.ofInstant(ticket.repliedAt(), ZoneOffset.UTC),
-                ticket.state(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
+                ticket.state(), ticket.outcome(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
     }
 
-    /** 列表投影没有 contact 列，行值必须按 LIST_COLUMNS 的 12 列序提供。 */
+    /** 列表投影没有 contact 列，行值必须按 LIST_COLUMNS 的 13 列序提供。 */
     private Object[] listRow(FeedbackTicket ticket) {
         return new Object[] {BYTES.apply(ticket.id().value()), ticket.tenantId(),
                 BYTES.apply(ticket.accountId().value()), ticket.kind(),
                 cipher.encrypt(ticket.detail(), detailAad()),
                 ticket.reply() == null ? null : cipher.encrypt(ticket.reply(), replyAad()),
                 ticket.repliedAt() == null ? null : LocalDateTime.ofInstant(ticket.repliedAt(), ZoneOffset.UTC),
-                ticket.state(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
+                ticket.state(), ticket.outcome(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
     }
 
     private String replyAad() {
@@ -233,5 +234,27 @@ class JooqFeedbackTicketRepositoryTest {
 
         // 无幂等键退化为普通写入
         assertThat(repository.insertIdempotent(open(), null)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("V166 结单结论：outcome 列写入/读回，CLOSED 行区分 RESOLVED 与 REJECTED")
+    void outcomeRoundTripsAndDistinguishesRejection() {
+        FeedbackTicket rejected = open()
+                .startHandling(handlerId, T0.plusSeconds(60), "已受理")
+                .close(handlerId, T0.plusSeconds(120), "证据不足，不予处理", FeedbackTicket.OUTCOME_REJECTED);
+        assertThat(rejected.outcome()).isEqualTo(FeedbackTicket.OUTCOME_REJECTED);
+
+        db.enqueueRows(FULL_ROW, fullRow(rejected));
+        FeedbackTicket loaded = repository.findById(ticketId).orElseThrow();
+        assertThat(loaded.outcome()).isEqualTo(FeedbackTicket.OUTCOME_REJECTED);
+        assertThat(loaded.state()).isEqualTo(FeedbackTicket.CLOSED);
+
+        db.enqueueRows(LIST_ROW, listRow(rejected));
+        assertThat(repository.listByState(100L, "CLOSED", null, 5).items().get(0).outcome())
+                .as("列表投影也选 outcome，管理端/用户端才能分开显示已解决与已驳回")
+                .isEqualTo(FeedbackTicket.OUTCOME_REJECTED);
+
+        assertThat(repository.update(rejected, 2L)).isTrue();
+        assertThat(db.setPart()).contains("`outcome` = ?");
     }
 }

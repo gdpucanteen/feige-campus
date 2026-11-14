@@ -109,11 +109,13 @@ type TradeVm = {
   mineListings: Record<string, unknown>[]
   viewingListing: Record<string, unknown> | null
   sellerSummary: Record<string, unknown> | null
-  STATE_LABELS: Record<string, string>
   CONDITION_LABELS: Record<string, string>
   PAY_STATUS_LABELS: Record<string, string>
   PAY_CHANNEL_LABELS: Record<string, string>
-  LISTING_STATE_LABELS: Record<string, string>
+  // 2026-11-12：状态字典从"模块内常量"改成 i18n 派生函数（`SECONDHAND_*_KEYS` + `t()`），
+  //   由 setup 暴露的是 label 函数本身，不再是 STATE_LABELS / LISTING_STATE_LABELS 两个对象。
+  orderStateLabel: (code: string) => string
+  listingStateLabel: (code: string, unknownFallback?: string) => string
   openListing: (item: Record<string, unknown>) => void
   toggleWant: () => Promise<void>
   favoriteListing: () => Promise<void>
@@ -134,13 +136,28 @@ beforeEach(() => {
 })
 
 describe('v2 二手深层 · 标签字典全枚举', () => {
-  it('状态/成色/支付状态/渠道/在售态字典每个枚举键都有非空文案', async () => {
+  it('状态/成色/支付状态/渠道/在售态每个枚举键都有非空文案', async () => {
     const wrapper = await mountTrade()
     const vm = wrapper.vm as unknown as TradeVm
-    for (const dict of [vm.STATE_LABELS, vm.CONDITION_LABELS, vm.PAY_STATUS_LABELS, vm.PAY_CHANNEL_LABELS, vm.LISTING_STATE_LABELS]) {
+    for (const dict of [vm.CONDITION_LABELS, vm.PAY_STATUS_LABELS, vm.PAY_CHANNEL_LABELS]) {
       const keys = Object.keys(dict)
       expect(keys.length).toBeGreaterThanOrEqual(1)
       for (const k of keys) expect(dict[k]).toBeTruthy()
+    }
+    // 状态/在售态走 i18n 派生函数：逐枚举键取文案，必须是中文标签而不是把 code 原样透出。
+    const orderStates = ['CREATED', 'AWAITING_PAYMENT', 'PAID', 'SHIPPED', 'CONFIRMED', 'REFUND_REQUESTED', 'REFUNDED', 'COMPLETED']
+    for (const code of orderStates) {
+      const label = vm.orderStateLabel(code)
+      expect(label, `订单状态 ${code} 缺文案`).toBeTruthy()
+      expect(label).not.toBe(code)
+      expect(label).toMatch(/[\u4e00-\u9fa5]/)
+    }
+    const listingStates = ['DRAFT', 'REVIEWING', 'ON_SALE', 'LOCKED', 'SOLD', 'REMOVED', 'REJECTED']
+    for (const code of listingStates) {
+      const label = vm.listingStateLabel(code)
+      expect(label, `在售态 ${code} 缺文案`).toBeTruthy()
+      expect(label).not.toBe(code)
+      expect(label).toMatch(/[\u4e00-\u9fa5]/)
     }
     wrapper.unmount()
   })

@@ -1,0 +1,21 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+F5-admin-sys-4,admin-shell,apps/admin/src/layout/index.vue,853,完整读,852,有问题,F5-P2-001;F5-P3-005,已读 1-852；ICON_MAP 缺 9 个图标键致 10 个菜单入口回退 Odometer(281-290)；校区列表失败即永久隐藏切校器(360-362),F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-shell,apps/admin/src/layout/layout-interactions.spec.ts,199,完整读,198,无问题,,已读 1-198，logout/profile/me()/主题不销毁回归断言均真断言，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-shell,apps/admin/src/layout/layout-views.spec.ts,92,完整读,91,无问题,,已读 1-91，挂载+me({skipCache:true})断言成立，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-shell,apps/admin/src/layout/menu.spec.ts,57,完整读,56,无问题,,已读 1-56，菜单-路由-无孤儿三条一致性门禁，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-shell,apps/admin/src/layout/menu.ts,236,完整读,237,有问题,F5-P2-001;F5-P3-004,已读 1-237；9 个图标名不在 ICON_MAP；ad-slots 菜单注释隐藏为故意半成品，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-router,apps/admin/src/router/index.spec.ts,272,完整读,271,无问题,,已读 1-271，守卫会话门/RBAC 复判/防自指向死循环测试完整，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-router,apps/admin/src/router/index.ts,471,完整读,477,有问题,F5-P3-004;F5-P3-006,已读 1-477；ad-slots 路由注释残留；每次导航 await reloadPermissions 是否有缓存未能确认(446),F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-router,apps/admin/src/router/router-table.spec.ts,33,完整读,32,无问题,,已读 1-32，导入即覆盖+name 唯一性+主干路由断言，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-router,apps/admin/src/router/routes-smoke.spec.ts,189,完整读,188,无问题,,已读 1-188，静态解析路由表+逐视图真实挂载冒烟，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-stores,apps/admin/src/stores/app.spec.ts,167,完整读,166,无问题,,已读 1-166，主题 auto/dark/light 与监听不叠加断言完整，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-stores,apps/admin/src/stores/app.ts,118,完整读,118,有问题,F5-P3-001;F5-P3-003,已读 1-118；unreadCount/setUnreadCount 无生产调用方(16,101)；destroyTheme 导出悬空(69-75),F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-stores,apps/admin/src/stores/index.ts,2,完整读,2,无问题,,已读 1-2，单行 re-export，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-styles,apps/admin/src/styles/index.css,907,完整读,907,无问题,,已读 1-907，design token/EP 覆盖/暗色/焦点环/窄屏兜底均注释自洽，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-utils,apps/admin/src/utils/frontend-helpers.spec.ts,312,完整读,311,无问题,,已读 1-311，各工具函数正反例断言完整，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-utils,apps/admin/src/utils/frontend-helpers.ts,225,完整读,224,有问题,F5-P3-002;F5-P3-007,已读 1-224；10 个防御函数零生产调用方；校验/提示文案硬编码简体中文(83,97,116,119,130,133,180,185),F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-test,apps/admin/src/test/i18n-probe.spec.ts,20,完整读,19,无问题,,已读 1-19，真实 i18n 实例断言钉在最终译文，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-test,apps/admin/src/test/mount-helper.spec.ts,40,完整读,39,无问题,,已读 1-39，stub size 属性转发回归断言，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-test,apps/admin/src/test/mount-helper.ts,182,完整读,181,无问题,,已读 1-181，全图标 mock+EP stub 集，注释自洽，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-test,apps/admin/src/test/test-i18n.ts,58,完整读,57,无问题,,已读 1-57，双 vue-i18n 实例坑与 unmount 还原注释属实，F5-admin-sys-4@wave1
+F5-admin-sys-4,admin-test,apps/admin/src/test/time-fixture.ts,23,完整读,22,无问题,,已读 1-22，时区无关时刻断言唯一出口，F5-admin-sys-4@wave1

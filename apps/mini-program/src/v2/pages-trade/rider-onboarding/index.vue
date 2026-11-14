@@ -2,9 +2,12 @@
   <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <!-- ══════ 顶部壳 end ══════ -->
+  <!-- 整页低代码宿主：rider-onboarding-lowcode 已发布 → 渲染整页；未发布/失败 → 原生兜底 -->
+  <LowcodeShell page-key="rider-onboarding-lowcode">
   <view class="v2-rider">
+    <LowcodeShell page-key="rider-onboarding-shell" />
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="phase === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+    <feige-loading v-if="phase === 'loading'" />
 
     <feige-error-phase v-else-if="phase === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -45,9 +48,9 @@
 
         <view class="v2-rider__card">
           <text class="v2-rider__section">{{ t('mini.tpl.my-rider-profile') }}</text>
-          <text class="v2-rider__state">{{ RIDER_STATE_LABELS[profile.state] ?? profile.state }}</text>
+          <text class="v2-rider__state">{{ riderStateLabel(profile.state) }}</text>
           <text class="v2-rider__meta">{{ t('mini.tpl.service-areas') }}{{ profile.serviceAreas.join('、') || t('mini.common.notSet') }}</text>
-          <text class="v2-rider__meta">{{ t('mini.tpl.vehicle') }}{{ VEHICLE_LABELS[profile.vehicleType ?? ''] ?? t('mini.common.notSet') }}</text>
+          <text class="v2-rider__meta">{{ t('mini.tpl.vehicle') }}{{ riderVehicleLabel(profile.vehicleType ?? '') || t('mini.common.notSet') }}</text>
           <text class="v2-rider__meta">{{ t('mini.tpl.online-status') }}{{ profile.online ? t('mini.tpl.online') : t('mini.tpl.offline') }}</text>
           <text class="v2-rider__meta">{{ t('mini.tpl.completed') }}{{ profile.completedCount ?? 0 }} {{ t('mini.tpl.orders') }}</text>
           <text v-if="profile.positiveRateBps !== undefined" class="v2-rider__meta">{{ t('mini.tpl.positive-rate') }}{{ bpsText(profile.positiveRateBps) }}</text>
@@ -95,7 +98,7 @@
             @tap="pickDoc(doc.value)"
           >{{ uploadingDocType === doc.value ? t('mini.common.uploading') : docMediaIds[doc.value] ? t('mini.tpl.re-upload') : t('mini.tpl.upload-photo') }}</button>
           <!-- 上传成功即渲染本地临时路径缩略图：docPreviews 只在上传成功后写入，失败不展示 -->
-          <image
+          <FeigeImage
             v-if="docPreviews[doc.value]"
             class="v2-rider__doc-preview"
             :src="docPreviews[doc.value]"
@@ -214,11 +217,13 @@
     </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
+  </LowcodeShell>
 </template>
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 
 /**
  * V2 平行实现：骑手入驻/档案（/api/v2/errand/riders/me[/eligibility]）。
@@ -235,6 +240,7 @@ import { useMiniI18n } from '../../i18n'
  *    所以服务端记账成功后才置通过标记——记不上就如实报错，绝不静默标绿。
  */
 import { computed, onMounted, ref } from 'vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
@@ -243,45 +249,38 @@ import { getPublicAgreement } from '../../services/api/campus'
 import type { RiderEligibility, RiderProfile, ErrandRiderEarningsView } from '../../services/api/trade'
 import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime, describePageError, formatYuanMinor, type PageErrorKind } from '../../pages/shared/page-utils'
+import { RIDER_STATE_KEYS, RIDER_VEHICLE_KEYS, RIDER_DOCUMENT_KEYS, riderLabelOf } from '../../shared/rider-onboarding'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeImage from '../../pages/shared/FeigeImage.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.lcTxt.rider-onboarding-page-title')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type RiderEligibilitySubmitInput = components['schemas']['RiderEligibilitySubmitRequest']
 type RiderProfileUpdateInput = components['schemas']['RiderProfileUpdateRequest']
 type DocType = RiderEligibilitySubmitInput['documents'][number]['type']
 
+const riderStateLabel = (code: string): string => riderLabelOf(RIDER_STATE_KEYS, code, t) || code
+const riderVehicleLabel = (code: string): string => riderLabelOf(RIDER_VEHICLE_KEYS, code, t)
+const riderDocumentLabel = (code: string): string => riderLabelOf(RIDER_DOCUMENT_KEYS, code, t)
+
 const DOC_TYPES = [
-  { value: 'STUDENT_CARD', get label() { return t('mini.enums.data.student-id-card') } },
-  { value: 'ID_CARD', label: t('mini.tpl.id-card') },
-  { value: 'HEALTH_CODE', label: t('mini.tpl.health-code') },
-  { value: 'VEHICLE_LICENSE', label: t('mini.tpl.vehicle-license') },
+  { value: 'STUDENT_CARD', get label() { return riderDocumentLabel('STUDENT_CARD') } },
+  { value: 'ID_CARD', get label() { return riderDocumentLabel('ID_CARD') } },
+  { value: 'HEALTH_CODE', get label() { return riderDocumentLabel('HEALTH_CODE') } },
+  { value: 'VEHICLE_LICENSE', get label() { return riderDocumentLabel('VEHICLE_LICENSE') } },
 ] as const
 
 const VEHICLE_OPTIONS = [
-  { value: 'ON_FOOT', get label() { return t('mini.enums.data.walking') } },
-  { value: 'BICYCLE', get label() { return t('mini.enums.data.bicycle') } },
-  { value: 'ELECTRIC', get label() { return t('mini.enums.data.e-bike') } },
-  { value: 'CAR', get label() { return t('mini.enums.data.car') } },
+  { value: 'ON_FOOT', get label() { return riderVehicleLabel('ON_FOOT') } },
+  { value: 'BICYCLE', get label() { return riderVehicleLabel('BICYCLE') } },
+  { value: 'ELECTRIC', get label() { return riderVehicleLabel('ELECTRIC') } },
+  { value: 'CAR', get label() { return riderVehicleLabel('CAR') } },
 ] as const
-
-const RIDER_STATE_LABELS: Record<string, string> = {
-  get NONE() { return t('mini.enums.data.documents-not-submitted') },
-  PENDING: t('mini.common.pendingReview'),
-  get ACTIVE() { return t('mini.enums.data.accepting-orders') },
-  get SUSPENDED() { return t('mini.enums.data.disabled') },
-  DENIED: t('mini.common.rejected'),
-}
-
-const VEHICLE_LABELS: Record<string, string> = {
-  get ON_FOOT() { return t('mini.enums.data.walking') },
-  get BICYCLE() { return t('mini.enums.data.bicycle') },
-  get ELECTRIC() { return t('mini.enums.data.e-bike') },
-  get CAR() { return t('mini.enums.data.car') },
-}
 
 /**
  * 骑手服务协议正文：纯前端静态文案，仅用于入驻前展示与勾选确认。
@@ -806,21 +805,21 @@ function goRiderEarnings(): void {
     padding: 12rpx 0;
     display: flex; flex-direction: column; gap: 16rpx;
   }
-  &__section { font-size: calc(31rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__state { font-size: calc(33rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
-  &__state--denied { color: var(--feige-danger); }
-  &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
-  &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.55; }
+  &__section { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__state { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
+  &__state--denied { color: var(--feige-danger-text); }
+  &__meta { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
+  &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.55; }
   &__input {
     height: 84rpx; padding: 0 28rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__row { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); display: flex; flex-wrap: wrap; gap: 14rpx; }
   &__option {
     padding: 12rpx 30rpx; border-radius: var(--feige-radius-full);
-    border: 1rpx solid var(--feige-border); font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border); font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); background: var(--feige-surface);
     transition: color 120ms ease, background-color 120ms ease;
     &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
   }
@@ -836,14 +835,14 @@ function goRiderEarnings(): void {
     background: var(--feige-surface-muted); align-self: flex-start;
   }
   &__primary {
-    height: 88rpx; line-height: 88rpx; background: var(--feige-cta); color: var(--feige-accent-contrast);
-    border: 0; border-radius: var(--feige-radius-full); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    height: 88rpx; line-height: 88rpx; text-align: center; background: var(--feige-cta); color: var(--feige-accent-contrast);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }
   }
-  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
-  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  &__error { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
+  &__ok { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__link { color: var(--feige-primary); }
   &__training { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; flex-wrap: wrap; }
@@ -861,15 +860,15 @@ function goRiderEarnings(): void {
   &__sheet-head { display: flex; flex-direction: column; gap: 6rpx; }
   &__sheet-body { height: 58vh; flex-shrink: 0; }
   &__terms-block { display: flex; flex-direction: column; gap: 10rpx; padding: 14rpx 0; }
-  &__terms-title { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__terms-p { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.7; }
-  &__terms-rich { display: block; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.75; word-break: break-word; }
-  &__q { display: flex; flex-direction: column; gap: 12rpx; padding: 18rpx 0; border-bottom: 1rpx solid var(--feige-border); }
+  &__terms-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__terms-p { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.7; }
+  &__terms-rich { display: block; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.75; word-break: break-word; }
+  &__q { display: flex; flex-direction: column; gap: 12rpx; padding: 18rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
   &__q-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.5; }
   &__opt {
     padding: 16rpx 20rpx; border-radius: var(--feige-radius-md);
     border: 1rpx solid var(--feige-border); background: var(--feige-surface);
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5;
     &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
   }
   &__result { display: flex; flex-direction: column; gap: 10rpx; padding: 20rpx 0; }

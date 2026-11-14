@@ -1,15 +1,27 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- 整页低代码宿主：help-lowcode 已发布 → 渲染整页；未发布/失败 → 原生兜底 -->
+  <LowcodeShell page-key="help-lowcode">
   <view class="v2-help feige-page">
+    <LowcodeShell page-key="help-shell" />
+    <!-- 公共页头（FeigeTopbar）：全站二级页统一 88rpx 高 / 32rpx 居中标题 -->
+    <FeigeTopbar :title="t('mini.help.pageTitle')" />
     <view class="v2-help__head">
-      <text class="v2-help__title">{{ t('mini.help.pageTitle') }}</text>
       <text class="v2-help__subtitle">{{ t('mini.help.subtitle') }}</text>
-      <input
-        v-model="keyword"
-        class="v2-help__search"
-        :placeholder="t('mini.help.searchPlaceholder')"
-        confirm-type="search"
-      />
+      <view class="v2-help__search-wrap">
+        <input
+          v-model="keyword"
+          class="v2-help__search"
+          :placeholder="t('mini.help.searchPlaceholder')"
+          confirm-type="search"
+        />
+        <!-- H5 兜底占位（同发布页）：Taro H5 的 input 未聚焦时原生 placeholder 不渲染，
+             搜索框会是一块没有提示语的灰底胶囊。 -->
+        <text
+          v-if="keyword.length === 0"
+          class="v2-help__search-hint"
+        >{{ t('mini.help.searchPlaceholder') }}</text>
+      </view>
     </view>
 
     <scroll-view class="v2-help__chips" scroll-x :show-scrollbar="false">
@@ -26,10 +38,12 @@
       </view>
     </scroll-view>
 
-    <view v-if="filtered.length === 0" class="v2-help__empty">
-      <text class="v2-help__empty-title">{{ t('mini.help.empty') }}</text>
-      <text class="v2-help__empty-body">{{ t('mini.help.contactBody') }}</text>
-    </view>
+    <FeigeEmpty
+      v-if="filtered.length === 0"
+      icon="feige-i-search-gray"
+      :title="t('mini.help.empty')"
+      :copy="t('mini.help.contactBody')"
+    />
 
     <view v-else class="v2-help__list">
       <view v-for="item in filtered" :key="item.key" class="v2-help__card">
@@ -79,6 +93,7 @@
       </view>
     </FeigeBottomSheet>
   </view>
+  </LowcodeShell>
 </template>
 
 <script setup lang="ts">
@@ -99,11 +114,21 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
+import FeigeTopbar from '../shared/FeigeTopbar.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import { getContactSupport } from '../../services/api/support'
 import { getMediaDownloadUrls } from '../../services/api/content'
+import {
+  feedbackCategoryOf as sharedFeedbackCategoryOf,
+  HELP_CATEGORY_CHIPS,
+  HELP_FAQ_ENTRIES,
+  type HelpFaqCategory,
+} from '../../shared/help-faq'
 
-type HelpCategory = 'ACCOUNT' | 'PAYMENT' | 'TRADE' | 'ERRAND' | 'CONTENT'
+type HelpCategory = HelpFaqCategory
 type ChipValue = '' | HelpCategory
 
 interface HelpItem {
@@ -114,6 +139,7 @@ interface HelpItem {
 }
 
 const { t } = useMiniI18n()
+usePageTitle('mini.help.pageTitle')
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
@@ -121,89 +147,16 @@ const keyword = ref('')
 const category = ref<ChipValue>('')
 const expanded = reactive<Record<string, boolean>>({})
 
-const CATEGORY_CHIPS = computed<Array<{ value: ChipValue; label: string }>>(() => [
-  { value: '', label: t('mini.help.all') },
-  { value: 'ACCOUNT', label: t('mini.help.catAccount') },
-  { value: 'PAYMENT', label: t('mini.help.catPayment') },
-  { value: 'TRADE', label: t('mini.help.catTrade') },
-  { value: 'ERRAND', label: t('mini.help.catErrand') },
-  { value: 'CONTENT', label: t('mini.help.catContent') },
-])
+const CATEGORY_CHIPS = computed<Array<{ value: ChipValue; label: string }>>(() =>
+  HELP_CATEGORY_CHIPS.map((chip) => ({ value: chip.value, label: t(chip.labelKey) })),
+)
 
-const FAQ_ITEMS: HelpItem[] = [
-  {
-    key: 'account-ban',
-    category: 'ACCOUNT',
-    get question() { return t('mini.help.q1') },
-    get answer() { return t('mini.help.a1') },
-  },
-  {
-    key: 'account-password',
-    category: 'ACCOUNT',
-    get question() { return t('mini.help.q2') },
-    get answer() { return t('mini.help.a2') },
-  },
-  {
-    key: 'payment-pending',
-    category: 'PAYMENT',
-    get question() { return t('mini.help.q3') },
-    get answer() { return t('mini.help.a3') },
-  },
-  {
-    key: 'payment-refund-time',
-    category: 'PAYMENT',
-    get question() { return t('mini.help.q4') },
-    get answer() { return t('mini.help.a4') },
-  },
-  {
-    key: 'trade-refund-rejected',
-    category: 'TRADE',
-    get question() { return t('mini.help.q5') },
-    get answer() { return t('mini.help.a5') },
-  },
-  {
-    key: 'payment-withdraw-failed',
-    category: 'PAYMENT',
-    get question() { return t('mini.help.q6') },
-    get answer() { return t('mini.help.a6') },
-  },
-  {
-    key: 'trade-locked',
-    category: 'TRADE',
-    get question() { return t('mini.help.q7') },
-    get answer() { return t('mini.help.a7') },
-  },
-  {
-    key: 'errand-receipt-code',
-    category: 'ERRAND',
-    get question() { return t('mini.help.q8') },
-    get answer() { return t('mini.help.a8') },
-  },
-  {
-    key: 'errand-rider-late',
-    category: 'ERRAND',
-    get question() { return t('mini.help.q9') },
-    get answer() { return t('mini.help.a9') },
-  },
-  {
-    key: 'content-review',
-    category: 'CONTENT',
-    get question() { return t('mini.help.q10') },
-    get answer() { return t('mini.help.a10') },
-  },
-  {
-    key: 'content-report',
-    category: 'CONTENT',
-    get question() { return t('mini.help.q11') },
-    get answer() { return t('mini.help.a11') },
-  },
-  {
-    key: 'account-delete',
-    category: 'ACCOUNT',
-    get question() { return t('mini.help.q12') },
-    get answer() { return t('mini.help.a12') },
-  },
-]
+const FAQ_ITEMS: HelpItem[] = HELP_FAQ_ENTRIES.map((entry) => ({
+  key: entry.id,
+  category: entry.category,
+  get question() { return t(entry.questionKey) },
+  get answer() { return t(entry.answerKey) },
+}))
 
 const filtered = computed<HelpItem[]>(() => {
   const needle = keyword.value.trim().toLowerCase()
@@ -218,9 +171,9 @@ function toggle(key: string): void {
   expanded[key] = !expanded[key]
 }
 
-/** 反馈分类映射：帮助中心类目 → 契约 FeedbackCreateRequest.category。 */
+/** 反馈分类映射：帮助中心类目 → 契约 FeedbackCreateRequest.category（与低代码帮助组件同源）。 */
 function feedbackCategoryOf(item: HelpItem): string {
-  return item.category === 'CONTENT' ? 'ABUSE' : item.category === 'PAYMENT' ? 'PAYMENT' : 'OTHER'
+  return sharedFeedbackCategoryOf(item.category)
 }
 
 /** 带着问题进入工单：body 预填问题标题，用户在反馈页补充细节 / 订单号。 */
@@ -309,20 +262,33 @@ defineExpose({
   min-height: 100vh;
   background: var(--feige-bg);
   color: var(--feige-text);
-  padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
+  padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
   &__head { display: flex; flex-direction: column; gap: 10rpx; padding: 8rpx 0 18rpx; }
-  &__title { font-size: calc(38rpx * var(--feige-font-scale, 1)); font-weight: 700; }
   &__subtitle { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  &__search-wrap { position: relative; }
   &__search {
-    margin-top: 10rpx; height: 84rpx; padding: 0 26rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-surface-muted); font-size: calc(26rpx * var(--feige-font-scale, 1));
+    margin-top: 10rpx; height: 84rpx; padding: 0 28rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-field-bg); font-size: calc(28rpx * var(--feige-font-scale, 1));
+    /* 可见占位只由 __search-hint 这一层画：聚焦后原生 placeholder 会再画一遍，两层叠字 */
+    &::placeholder { color: transparent; }
   }
-  &__chips { width: 100%; white-space: nowrap; margin-bottom: 14rpx; }
+  &__search-hint {
+    position: absolute; left: 28rpx; top: calc(10rpx + 20rpx);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-placeholder);
+    line-height: 44rpx;
+    pointer-events: none;
+  }
+  /* Taro H5 把 `scroll-view` 渲染成 `taro-scroll-view-core`，默认 `display:inline`；
+     inline 盒子上 `width:100%` 不生效、`overflow-x` 也不裁切，横排分类条就按内容宽度撑到 812px，
+     把整页拉出横向滚动（1307 实测：页面 625 里滚出 187px，末尾分类被挤出可视区）。
+     显式 block 化之后，滚动才真正发生在这个 100% 宽的容器里。 */
+  &__chips { display: block; width: 100%; overflow-x: auto; overflow-y: hidden; white-space: nowrap; margin-bottom: 14rpx; }
   &__chip-row { display: inline-flex; gap: 14rpx; padding: 4rpx 2rpx 8rpx; }
   &__chip {
-    display: flex; align-items: center; height: 60rpx; padding: 0 26rpx; border-radius: 34rpx;
+    display: flex; align-items: center; height: 60rpx; padding: 0 26rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted);
     text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
     &--on { background: var(--feige-text); text { color: var(--feige-bg); font-weight: 600; } }
@@ -336,30 +302,35 @@ defineExpose({
   &__q { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; line-height: 1.5; }
   &__chevron { flex-shrink: 0; font-size: 36rpx; color: var(--feige-text-tertiary); } /* a11y:fixed: 折叠箭头图标固定 */
   &__answer { padding: 0 0 22rpx; display: flex; flex-direction: column; gap: 16rpx; }
-  &__a { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.7; }
+  &__a { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.7; }
   &__answer-actions { display: flex; justify-content: flex-end; }
   &__ask { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
-  &__empty { padding: 60rpx 8rpx; display: flex; flex-direction: column; gap: 12rpx; }
-  &__empty-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; }
-  &__empty-body { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  /* 空态改走全局 .feige-empty：图标 + 标题 + 说明，与其它页同一套间距与字号 */
   &__contact {
     margin-top: 36rpx; padding: 28rpx 24rpx; border-radius: var(--feige-radius-lg);
     background: var(--feige-surface-muted); display: flex; flex-direction: column; gap: 14rpx;
   }
-  &__contact-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; }
-  &__contact-body { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  &__contact-title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+  &__contact-body { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
   &__primary {
     margin-top: 8rpx; height: 88rpx; line-height: 88rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-primary); color: var(--feige-accent-contrast);
+    background: var(--feige-primary); color: var(--feige-primary-contrast);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
   }
   &__ghost {
     height: 80rpx; line-height: 80rpx; border-radius: var(--feige-radius-full);
     background: transparent; color: var(--feige-text-secondary);
-    font-size: calc(25rpx * var(--feige-font-scale, 1));
-    &::after { border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-full); }
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    &::after { border: 1PX solid var(--feige-border); border-radius: var(--feige-radius-full); }
   }
+}
+
+/* 宽屏（≥900px）：分类条不再横向滚动——列宽 640 足够把 6 类排成两行，
+   横向滚动在桌面上既看不见滚动条、又会让末尾分类「内容与举报」被裁掉一半。 */
+@media screen and (min-width: 900px) {
+  .v2-help__chips { overflow-x: visible; white-space: normal; }
+  .v2-help__chip-row { display: flex; flex-wrap: wrap; row-gap: 12PX; }
 }
 
 /* V137 微信客服弹层（FeigeBottomSheet 壳内的内容区） */
@@ -376,16 +347,19 @@ defineExpose({
   color: var(--feige-text); text-align: center; line-height: 1.6;
 }
 .v2-help__sheet-hint {
-  font-size: calc(23rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-secondary); text-align: center; line-height: 1.6;
 }
 .v2-help__sheet-action {
   width: 100%; height: 84rpx; line-height: 84rpx; border-radius: var(--feige-radius-full);
-  background: var(--feige-primary); color: var(--feige-accent-contrast);
-  font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  background: var(--feige-primary); color: var(--feige-primary-contrast);
+  font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
   &::after { border: 0; }
 }
 .v2-help__sheet-close {
   width: 100%; margin-bottom: 4rpx;
 }
+/* H5 下 Taro 的 button 不是原生 button，text-align 缺省 start：整行胶囊里的标签会顶到左边缘 */
+.v2-help__ghost { text-align: center; }
+.v2-help__sheet-action { text-align: center; }
 </style>

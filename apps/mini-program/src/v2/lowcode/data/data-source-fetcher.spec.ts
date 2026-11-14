@@ -55,6 +55,39 @@ describe('createDataSourceFetcher', () => {
     expect(page.hasMore).toBe(false)
   })
 
+  it('搜索源：q 作为 query 下发并参与缓存键，换关键词不能命中上一页', async () => {
+    const transport = fakeTransport({ items: [{ id: 'c1', title: '迎新晚会', seller: { nickname: 'x' } }], nextCursor: null, hasMore: false })
+    const fetcher = createDataSourceFetcher(transport)
+    await fetcher.fetch('ds-search-contents', { context: { q: '迎新' }, limit: 10 })
+    await fetcher.fetch('ds-search-contents', { context: { q: '晚会' }, limit: 10 })
+    expect(transport.get).toHaveBeenNthCalledWith(1, '/api/v2/search/contents', { cursor: undefined, limit: 10, q: '迎新' })
+    expect(transport.get).toHaveBeenNthCalledWith(2, '/api/v2/search/contents', { cursor: undefined, limit: 10, q: '晚会' })
+    const page = await fetcher.fetch('ds-search-contents', { context: { q: '迎新' }, limit: 10 })
+    expect(transport.get).toHaveBeenCalledTimes(2)
+    expect(page.items[0]).toEqual({ id: 'c1', title: '迎新晚会' })
+  })
+
+  it('搜索源：空关键词直接返回空页不发请求，超长关键词按契约拒绝', async () => {
+    const transport = fakeTransport({ items: [{ id: 'c1' }] })
+    const fetcher = createDataSourceFetcher(transport)
+    const empty = await fetcher.fetch('ds-search-contents', { context: { q: '   ' } })
+    expect(empty).toEqual({ items: [], nextCursor: null, hasMore: false })
+    expect(transport.get).not.toHaveBeenCalled()
+    await expect(
+      fetcher.fetch('ds-search-contents', { context: { q: 'x'.repeat(65) } }),
+    ).rejects.toMatchObject({ code: 'CONTEXT_PARAM_INVALID' })
+  })
+
+  it('聚合搜索：同一表单 q 按数据源映射成 query / keyword，缓存键按实际参数名区分', async () => {
+    const transport = fakeTransport({ items: [{ userId: 'u1', handle: '同学' }], nextCursor: null, hasMore: false })
+    const fetcher = createDataSourceFetcher(transport)
+    await fetcher.fetch('ds-search-users', { context: { q: '同学' }, limit: 10 })
+    await fetcher.fetch('ds-search-goods', { context: { q: '同学' }, limit: 10 })
+    expect(transport.get).toHaveBeenNthCalledWith(1, '/api/v2/users', { cursor: undefined, limit: 10, query: '同学' })
+    expect(transport.get).toHaveBeenNthCalledWith(2, '/api/v2/secondhand/listings', { cursor: undefined, limit: 10, keyword: '同学' })
+    expect(transport.get).toHaveBeenCalledTimes(2)
+  })
+
   it('cacheSeconds 内复用缓存，之后重新取数', async () => {
     let clock = 1_000_000
     const transport = fakeTransport({ items: [{ id: 'a1', title: 'x' }], nextCursor: null, hasMore: false })

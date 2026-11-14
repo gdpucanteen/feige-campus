@@ -18,6 +18,7 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.config.MerchantRouting;
 import com.feige.v2.money.config.MoneyPolicy;
+import com.feige.v2.money.config.TradeFundsPolicy;
 import com.feige.v2.money.domain.ledger.AccountNature;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerAccountType;
@@ -73,6 +74,19 @@ public class PaymentApplicationService {
     private final UnitOfWork unitOfWork;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
+
+    /**
+     * 交易资金模式（{@link TradeFundsPolicy}）：{@code MATCH_ONLY} 下平台不代收交易款。
+     *
+     * <p>缺省保留 {@code PLATFORM_COLLECT} 是为了让"直接 new 出来"的单测维持既有语义；
+     * Spring 装配时由 {@code V2MoneyConfiguration} 按配置注入，配置缺省即撮合模式。
+     */
+    private volatile String tradeFundsMode = TradeFundsPolicy.MODE_PLATFORM_COLLECT;
+
+    /** 由装配层设置；不在业务调用链里改。 */
+    public void setTradeFundsMode(String mode) {
+        this.tradeFundsMode = TradeFundsPolicy.normalize(mode);
+    }
 
     public PaymentApplicationService(PaymentOrderRepository orders, CallbackInboxRepository inbox,
                                      CompensationCaseRepository cases, IdempotentCommandRepository idempotency,
@@ -210,8 +224,23 @@ public class PaymentApplicationService {
                 || PaymentBizType.ACTIVITY.name().equals(bizType);
     }
 
+    /**
+     * 撮合模式下的收款闸：平台不代收交易款。
+     *
+     * <p>拦在"创建支付单"这一处，而不是拦在回调或结算处——钱一旦进平台商户号就已经形成
+     * "代收"事实，事后拒绝只会让退款与对账更乱。历史在途订单不受影响：它们的支付单已经存在，
+     * 退款/结算仍走原路径，否则切模式会把已收的钱卡死。
+     */
+    private void requireCollectionAllowed(String bizType) {
+        if (TradeFundsPolicy.blocksCollection(tradeFundsMode, bizType)) {
+            throw ErrorCode.TRADE_FUNDS_MATCH_ONLY.of(
+                    "平台仅提供信息撮合，不代收交易款（bizType=" + bizType + "）：请与对方自行结算后确认订单");
+        }
+    }
+
     public CreatePaymentResult createPayment(CreatePaymentCommand command) {
         Objects.requireNonNull(command, "command");
+        requireCollectionAllowed(command.bizType());
         // 一个工作单元：订单 + 两张任务 + 幂等占有与完成 + 审计要么全在要么全无。
         // 崩溃在中间留下的"有订单没任务"或"幂等键被占住但订单不存在"都没有任何自愈路径
         // （前者永远不会调渠道，后者会让同一把键一直 IDEMPOTENT_REPLAY）。

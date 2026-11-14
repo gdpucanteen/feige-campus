@@ -90,8 +90,15 @@ public record ArbitrationCase(
         REFUND_PARTIAL(true),
         /** 直接放款给卖家（买家申诉不成立但资金已到期）。 */
         RELEASE_ESCROW(false),
-        /** 驳回申请。 */
-        DISMISS_CLAIM(false);
+        /** 驳回申请（买家诉求不成立）。 */
+        DISMISS_CLAIM(false),
+        /**
+         * 调解结案：平台促成双方自行和解，<b>不强制退款、不改变资金</b>，也不判任何一方担责。
+         *
+         * <p>与 {@link #DISMISS_CLAIM} 的区别是"结论不同"而不是"谁赢"：DISMISS 是"买家诉求不成立"，
+         * MEDIATED 是"双方已谈成、平台不再裁"。执行时只封存案件，不动货款、不落信用扣分。
+         */
+        MEDIATED(false);
 
         private final boolean refund;
 

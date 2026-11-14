@@ -89,7 +89,7 @@ class V2AdminVerificationControllerTest {
         mvc.perform(post("/api/v2/admin/verifications/" + VERIFICATION.value() + "/approve")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
-                        .content("{\"note\":\"材料齐全\",\"expectedVersion\":4}"))
+                        .content("{\"note\":\"材料齐全\",\"expectedVersion\":4,\"expiresAt\":\"2027-06-30\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(VERIFICATION.value()))
                 .andExpect(jsonPath("$.status").value("VERIFIED"))
@@ -99,6 +99,9 @@ class V2AdminVerificationControllerTest {
         ArgumentCaptor<ReviewCommand> command = ArgumentCaptor.forClass(ReviewCommand.class);
         org.mockito.Mockito.verify(profiles).review(any(), any(), command.capture());
         assertThat(command.getValue().expectedVersion()).isEqualTo(4L);
+        assertThat(command.getValue().expiresAt())
+                .as("DateOnly 按 UTC 日末换算后进入 ReviewCommand，不在 Web 边界被丢弃")
+                .isEqualTo(java.time.Instant.parse("2027-06-30T23:59:59.999999999Z"));
         assertThat(command.getValue().decision())
                 .isEqualTo(StudentVerificationApplicationService.ReviewDecision.APPROVE);
 

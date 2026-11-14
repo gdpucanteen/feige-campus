@@ -376,8 +376,8 @@ onUnmounted(() => { mounted = false; activeController?.abort() })
 .ai-workspace__header { border-bottom: 1px solid var(--el-border-color); padding: 6px 0 18px; }
 .ai-workspace__header h1 { margin: 0; font-size: 20px; font-weight: 600; }
 .ai-workspace__thread { flex: 1; overflow-y: auto; padding: 24px 0; min-height: 280px; }
-.ai-workspace__message { padding: 14px 16px; border-left: 3px solid #087e80; margin-bottom: 12px; background: var(--el-fill-color-light); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ai-workspace__message--user { border-left-color: #c36b31; }
+.ai-workspace__message { padding: 14px 16px; border-left: 3px solid var(--feige-primary); margin-bottom: 12px; background: var(--el-fill-color-light); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-workspace__message--user { border-left-color: var(--feige-primary); }
 .ai-workspace__speaker { font-size: 12px; font-weight: 600; color: var(--el-text-color-secondary); }
 .ai-workspace__message p { margin: 6px 0 0; line-height: 1.6; }
 .ai-workspace__error { padding: 12px 0; color: var(--el-color-danger); }

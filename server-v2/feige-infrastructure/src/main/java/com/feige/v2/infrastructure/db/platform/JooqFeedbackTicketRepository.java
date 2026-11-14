@@ -66,19 +66,20 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
     private static final Field<byte[]> REPLY = field(name("reply_ciphertext"), byte[].class);
     private static final Field<LocalDateTime> REPLIED_AT = field(name("replied_at"), LocalDateTime.class);
     private static final Field<String> STATE = field(name("state"), String.class);
+    private static final Field<String> OUTCOME = field(name("outcome"), String.class);
     private static final Field<byte[]> HANDLER_ID = field(name("handler_id"), byte[].class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CLOSED_AT = field(name("closed_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
 
     private static final Field<?>[] FULL_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT, REPLY,
-            REPLIED_AT, STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
     /**
      * 列表投影：不含 contact_ciphertext（端口契约：列表不回传联系方式）；
      * reply 是回显事实，与 detail 同样进投影。
      */
     private static final Field<?>[] LIST_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, REPLY,
-            REPLIED_AT, STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -104,6 +105,7 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                             : cipher.encrypt(ticket.reply(), aad(ticket.id(), "reply")))
                     .set(REPLIED_AT, utc(ticket.repliedAt()))
                     .set(STATE, ticket.state())
+                    .set(OUTCOME, ticket.outcome())
                     .set(HANDLER_ID, bytes(ticket.handlerId()))
                     .set(CREATED_AT, utc(ticket.createdAt()))
                     .set(CLOSED_AT, utc(ticket.closedAt()))
@@ -140,6 +142,7 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                             : cipher.encrypt(ticket.reply(), aad(ticket.id(), "reply")))
                     .set(REPLIED_AT, utc(ticket.repliedAt()))
                     .set(STATE, ticket.state())
+                    .set(OUTCOME, ticket.outcome())
                     .set(HANDLER_ID, bytes(ticket.handlerId()))
                     .set(CREATED_AT, utc(ticket.createdAt()))
                     .set(CLOSED_AT, utc(ticket.closedAt()))
@@ -191,6 +194,7 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
         requireNextVersion(ticket.version(), expectedVersion + 1, "FeedbackTicket", ticket.id());
         return dsl.update(TICKET)
                 .set(STATE, ticket.state())
+                .set(OUTCOME, ticket.outcome())
                 .set(HANDLER_ID, bytes(ticket.handlerId()))
                 .set(CLOSED_AT, utc(ticket.closedAt()))
                 .set(REPLY, ticket.reply() == null ? null
@@ -246,6 +250,7 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                                 StandardCharsets.UTF_8),
                 instant(row.get(REPLIED_AT)),
                 requireColumn(row.get(STATE), "state", "FeedbackTicket", ticketId),
+                row.get(OUTCOME),
                 id(row.get(HANDLER_ID)),
                 requireInstant(row.get(CREATED_AT), "created_at", "FeedbackTicket", ticketId),
                 instant(row.get(CLOSED_AT)),

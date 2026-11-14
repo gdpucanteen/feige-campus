@@ -32,8 +32,10 @@ describe('componentPanelGroups', () => {
     const counts = Object.fromEntries(groups.map((g) => [g.category, g.items.length]))
     // 2026-10-24 实跑基数：注册表扩到 46 个组件（basic 19 / layout 9 / data 10 / business 8），
     // 其中 basic 新增 address-picker（地址选择器）。
-    // 分层本身不变（basic/layout/data/business 四类 + business 全受控），改数即说明有人动了注册表。
-    expect(counts).toEqual({ basic: 19, layout: 9, data: 10, business: 8 })
+    // 2026-11-10 设置写回组件入册：switch-row + radio-group（basic 19 → 21，总数 48）。
+    // 同日并线再入册 4 个设置组件（basic 21 → 25，总数 48 → 52）；分层本身不变。
+    // 2026-11-12 并线再入册 7 个数据类组件（data 10 → 17，总数 52 → 59）；basic/layout/business 不变。
+    expect(counts).toEqual({ basic: 25, layout: 9, data: 17, business: 8 })
     const business = groups.find((g) => g.category === 'business')!
     expect(business.items.every((i) => i.orchestration === 'controlled')).toBe(true)
   })

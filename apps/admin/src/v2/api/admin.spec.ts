@@ -227,6 +227,12 @@ describe('admin.ts GET 出口', () => {
     expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/users/u-1/verification/grant', body, WRITE_OPTS)
   })
 
+  it('adminDeleteListingComment 也是写出口：幂等 + 不重试（弱网重放不能二次删除）', async () => {
+    await admin.adminDeleteListingComment('c-1', '泄露联系方式')
+    expect(mocks.post).toHaveBeenCalledWith(
+      '/api/v2/admin/secondhand/comments/c-1/delete', { reason: '泄露联系方式' }, WRITE_OPTS)
+  })
+
   it('listErrandRiskAppeals 透传查询（非游标有界集合）', async () => {
     const query = { status: 'PENDING' } as never
     await admin.listErrandRiskAppeals(query)
@@ -239,6 +245,16 @@ describe('admin.ts POST 出口', () => {
   it('createAdminTopic 幂等且跳过重试', async () => {
     await admin.createAdminTopic('考研')
     expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/topics', { name: '考研' }, WRITE_OPTS)
+  })
+
+  it('公告创建/编辑/撤回都带 Idempotency-Key 且跳过自动重试', async () => {
+    const body = {} as never
+    await admin.createAnnouncement(body)
+    await admin.updateAnnouncement('a-1', body)
+    await admin.withdrawAnnouncement('a-1')
+    expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/announcements', body, WRITE_OPTS)
+    expect(mocks.put).toHaveBeenCalledWith('/api/v2/admin/announcements/a-1', body, WRITE_OPTS)
+    expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/announcements/a-1/withdraw', undefined, WRITE_OPTS)
   })
 
   it('decideReport 幂等且跳过重试', async () => {
@@ -275,7 +291,6 @@ describe('admin.ts POST 出口', () => {
     ['moderateContent', () => admin.moderateContent({} as never), '/api/v2/admin/contents'],
     ['actOnUser', () => admin.actOnUser({} as never), '/api/v2/admin/users'],
     ['createBoard', () => admin.createBoard({} as never), '/api/v2/admin/boards'],
-    ['createAnnouncement', () => admin.createAnnouncement({} as never), '/api/v2/admin/announcements'],
     ['releasePage', () => admin.releasePage({} as never), '/api/v2/admin/pages'],
     ['createActivity', () => admin.createActivity({} as never), '/api/v2/admin/activities'],
     ['importCourses', () => admin.importCourses({} as never), '/api/v2/admin/courses'],
@@ -292,6 +307,50 @@ describe('admin.ts POST 出口', () => {
   it('actOnOrder 强制跳过重试（资金动作不自动重放）', async () => {
     await admin.actOnOrder({} as never)
     expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/orders', expect.anything(), { skipRetry: true })
+  })
+
+  it('settleActivity 落在 /activities/{id}/settle 且跳过自动重试（封账不重放）', async () => {
+    await admin.settleActivity('a-1')
+    expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/activities/a-1/settle', undefined, { skipRetry: true })
+  })
+
+  it.each<[string, () => unknown]>([
+    ['getAdminCompensationCase', () => admin.getAdminCompensationCase('c-1')],
+    ['resolveAdminCompensationCase', () => admin.resolveAdminCompensationCase('c-1', {} as never)],
+    ['reverseAdminCompensationCase', () => admin.reverseAdminCompensationCase('c-1', {} as never)],
+    ['listAdminCompensationOriginalEvents', () => admin.listAdminCompensationOriginalEvents('c-1')],
+    ['retryAdminRefund', () => admin.retryAdminRefund('r-1')],
+    ['releaseAdminRefundReservation', () => admin.releaseAdminRefundReservation('r-1', {} as never)],
+    ['completeAdminWithdrawal', () => admin.completeAdminWithdrawal('w-1', '核对到账')],
+    ['rejectAdminWithdrawal', () => admin.rejectAdminWithdrawal('w-1', '资料不全')],
+    ['confirmAdminWithdrawalPayoutSucceeded', () => admin.confirmAdminWithdrawalPayoutSucceeded('w-1', '渠道已出款')],
+    ['confirmAdminWithdrawalPayoutFailed', () => admin.confirmAdminWithdrawalPayoutFailed('w-1', '渠道退票')],
+    ['listSensitiveWords', () => admin.listSensitiveWords()],
+    ['addSensitiveWords', () => admin.addSensitiveWords(['赌博'], '合规词库')],
+    ['setSensitiveWordState', () => admin.setSensitiveWordState('s-1', true, 1, '复核')],
+    ['removeSensitiveWord', () => admin.removeSensitiveWord('s-1', '误加')],
+    ['getPaymentChannelRuntime', () => admin.getPaymentChannelRuntime()],
+    ['savePaymentChannelConfig', () => admin.savePaymentChannelConfig('WECHAT', {} as never)],
+    ['enablePaymentChannel', () => admin.enablePaymentChannel('WECHAT', '恢复收款')],
+    ['disablePaymentChannel', () => admin.disablePaymentChannel('TIANQUE', '渠道维护')],
+    ['getVerificationEvidenceUrl', () => admin.getVerificationEvidenceUrl('v-1')],
+    ['closeErrandSlaTask', () => admin.closeErrandSlaTask('t-1', {} as never)],
+    ['fileErrandRiskAppeal', () => admin.fileErrandRiskAppeal('o-1', {} as never)],
+    ['resolveErrandRiskAppeal', () => admin.resolveErrandRiskAppeal('a-1', {} as never)],
+    ['getErrandCampus', () => admin.getErrandCampus()],
+    ['createErrandZone', () => admin.createErrandZone({} as never)],
+    ['getSecurityPolicy', () => admin.getSecurityPolicy()],
+    ['updateSecurityPolicy', () => admin.updateSecurityPolicy({} as never)],
+    ['listSecurityIpWhitelist', () => admin.listSecurityIpWhitelist()],
+    ['createSecurityIpWhitelistEntry', () => admin.createSecurityIpWhitelistEntry({} as never)],
+    ['deleteSecurityIpWhitelistEntry', () => admin.deleteSecurityIpWhitelistEntry('ip-1')],
+    ['createAdSlot', () => admin.createAdSlot({} as never)],
+    ['activateAdSlot', () => admin.activateAdSlot('slot-1')],
+    ['pauseAdSlot', () => admin.pauseAdSlot('slot-1')],
+  ])('%s 真实发起请求', async (_name, call) => {
+    await call()
+    expect(mocks.get.mock.calls.length + mocks.post.mock.calls.length + mocks.put.mock.calls.length
+      + mocks.del.mock.calls.length).toBeGreaterThan(0)
   })
 
   it('completeMediaUpload 以无 body 的 POST 收口', async () => {

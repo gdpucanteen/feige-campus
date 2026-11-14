@@ -1,0 +1,49 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP5-FINAL,server-v2/java,server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/ActivitySettlementTest.java,176,完整读,176,无问题,,首次登记；已读 1-176，无问题,GAP5@wave1
+GAP5-FINAL,scripts/v2,scripts/v2/check-ui-tokens.mjs,171,完整读,171,有问题,GAP5-P3-001,首次登记；门禁已接 ci-v2.yml:124/126 且 --selftest 真断言；但 lowcode 文本色硬编码被 isText 豁免，与头注释禁色清单不一致,GAP5@wave1
+GAP5-FINAL,scripts/v2,scripts/v2/repair/locked-refunded-listings.sql,158,完整读,158,有问题,GAP5-P2-001,首次登记；默认 ROLLBACK+两段只读核对收窄到位；残余误伤向量=因审核/投诉被 LOCKED 且历史有终态单的商品会被回放 ON_SALE,GAP5@wave1
+GAP5-FINAL,admin,apps/admin/src/v2/views/errand/settings.vue,807,完整读,807,无问题,,此前已读 1-656，本批补读 657-807；已读 1-807，无问题,GAP5@wave1
+GAP5-FINAL,mini-program,apps/mini-program/src/v2/shared/page-skin.ts,131,完整读,131,无问题,,首次登记；已读 1-131，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/pom,server-v2/feige-web/pom.xml,128,完整读,128,无问题,,首次登记；已读 1-128，无问题,GAP5@wave1
+GAP5-FINAL,admin,apps/admin/src/v2/views/page-skin/token-groups.ts,127,完整读,127,无问题,,首次登记；已读 1-127，无问题,GAP5@wave1
+GAP5-FINAL,admin,apps/admin/src/v2/views/activities/index.spec.ts,567,完整读,567,无问题,,此前已读 1-443，本批补读 444-567；已读 1-567，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-identity/src/test/java/com/feige/v2/identity/TimedBanApplicationTest.java,121,完整读,121,无问题,,首次登记；已读 1-121，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandErrandPricingService.java,113,完整读,113,有问题,GAP5-P3-002,首次登记；类 javadoc 称没填重量返回空，实现 resolveFee 在 weight<=0 时按 3000g 默认档返回 defaultedWeight=true 估价,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminPageSkinControllerTest.java,112,完整读,112,无问题,,首次登记；已读 1-112，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-identity/src/test/java/com/feige/v2/identity/domain/AccountBanExpiryTest.java,110,完整读,110,无问题,,首次登记；已读 1-110，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ActivitySettlementApplicationService.java,108,完整读,108,无问题,,首次登记；已读 1-108，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/errand/SecondhandErrandPricingTest.java,102,完整读,102,无问题,,首次登记；已读 1-102，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/pom,server-v2/feige-infrastructure/pom.xml,102,完整读,102,无问题,,首次登记；已读 1-102，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2PageSkinClientControllerTest.java,99,完整读,99,无问题,,首次登记；已读 1-99，无问题,GAP5@wave1
+GAP5-FINAL,mini-program,apps/mini-program/src/v2/shared/page-skin.spec.ts,94,完整读,94,有问题,GAP5-P3-003,首次登记；头注释写 60s 缓存，实际 CACHE_TTL_MILLIS=10s,GAP5@wave1
+GAP5-FINAL,admin,apps/admin/src/v2/views/page-skin/page-catalog.ts,82,完整读,82,无问题,,首次登记；已读 1-82，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPageSkinController.java,68,完整读,68,无问题,,首次登记；已读 1-68，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-identity/src/test/java/com/feige/v2/identity/StudentVerificationLifecycleTest.java,684,完整读,684,无问题,,此前已读 1-622，本批补读 623-684；已读 1-684，无问题,GAP5@wave1
+GAP5-FINAL,mini-program,apps/mini-program/src/v2/pages-trade/security/index.vue,781,完整读,781,无问题,,此前已读 1-719，本批补读 720-781；已读 1-781，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/OperationAuditTrailTest.java,207,完整读,207,无问题,,此前已读 1-177，本批补读 178-207；已读 1-207，无问题,GAP5@wave1
+GAP5-FINAL,admin,apps/admin/src/v2/views/content-review/index.spec.ts,804,完整读,804,无问题,,此前已读 1-775，本批补读 776-804；已读 1-804，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminModerationControllerTest.java,770,完整读,770,无问题,,此前已读 1-744，本批补读 745-770；已读 1-770，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminReadControllerTest.java,966,完整读,966,无问题,,此前已读 1-950，本批补读 951-966；已读 1-966，无问题,GAP5@wave1
+GAP5-FINAL,admin,apps/admin/src/v2/views/content-review/index.vue,1335,完整读,1335,有问题,GAP5-P3-004,此前已读 1-1319，本批补读 1320-1335；1324 行批处理条背景硬编码 #f5f7fa（admin 侧不在 mini token 门禁扫描范围）,GAP5@wave1
+GAP5-FINAL,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U164__errand_secondhand_weight_pricing.sql,8,完整读,8,无问题,,已读 1-8；已读 1-8，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/InviteApplicationServiceTest.java,793,完整读,793,无问题,,此前已读 1-785，本批补读 786-793；已读 1-793，无问题,GAP5@wave1
+GAP5-FINAL,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U162__account_ban_until.sql,6,完整读,6,无问题,,已读 1-6；已读 1-6，无问题,GAP5@wave1
+GAP5-FINAL,admin,apps/admin/src/v2/views/feedback/index.spec.ts,207,完整读,207,无问题,,此前已读 1-201，本批补读 202-207；已读 1-207，无问题,GAP5@wave1
+GAP5-FINAL,i18n,packages/i18n/src/locales/ja-JP.json,9168,完整读,9168,无问题,,此前已读 1-9163，本批补读 9164-9168；已读 1-9168，无问题,GAP5@wave1
+GAP5-FINAL,i18n,packages/i18n/src/locales/zh-CN.json,9156,完整读,9156,无问题,,此前已读 1-9151，本批补读 9152-9156；已读 1-9156，无问题,GAP5@wave1
+GAP5-FINAL,i18n,packages/i18n/src/locales/zh-TW.json,9156,完整读,9156,无问题,,此前已读 1-9151，本批补读 9152-9156；已读 1-9156，无问题,GAP5@wave1
+GAP5-FINAL,i18n,packages/i18n/src/locales/en-US/admin.json,5660,完整读,5660,无问题,,此前已读 1-5655，本批补读 5656-5660；已读 1-5660，无问题,GAP5@wave1
+GAP5-FINAL,i18n,packages/i18n/src/locales/ja-JP/admin.json,5661,完整读,5661,无问题,,此前已读 1-5656，本批补读 5657-5661；已读 1-5661，无问题,GAP5@wave1
+GAP5-FINAL,i18n,packages/i18n/src/locales/zh-CN/admin.json,5660,完整读,5660,无问题,,此前已读 1-5655，本批补读 5656-5660；已读 1-5660，无问题,GAP5@wave1
+GAP5-FINAL,i18n,packages/i18n/src/locales/zh-TW/admin.json,5660,完整读,5660,无问题,,此前已读 1-5655，本批补读 5656-5660；已读 1-5660，无问题,GAP5@wave1
+GAP5-FINAL,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U163__announcement_audience.sql,4,完整读,4,无问题,,已读 1-4；已读 1-4，无问题,GAP5@wave1
+GAP5-FINAL,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U160__page_skin_config.sql,3,完整读,3,无问题,,已读 1-3；已读 1-3，无问题,GAP5@wave1
+GAP5-FINAL,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U161__activity_settlement.sql,3,完整读,3,无问题,,已读 1-3；已读 1-3，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminVerificationControllerTest.java,276,完整读,276,无问题,,此前已读 1-273，本批补读 274-276；已读 1-276，无问题,GAP5@wave1
+GAP5-FINAL,mini-program,apps/mini-program/src/v2/i18n/packs.ts,27,完整读,27,无问题,,此前已读 1-24，本批补读 25-27；已读 1-27，无问题,GAP5@wave1
+GAP5-FINAL,mini-program,apps/mini-program/src/v2/pages/agreement/index.vue,116,完整读,116,无问题,,此前已读 1-113，本批补读 114-116；已读 1-116，无问题,GAP5@wave1
+GAP5-FINAL,mini-program,apps/mini-program/src/v2/pages-trade/admin-listings/index.vue,311,完整读,311,无问题,,此前已读 1-308，本批补读 309-311；已读 1-311，无问题,GAP5@wave1
+GAP5-FINAL,admin,apps/admin/src/v2/views/announcements/index.vue,368,完整读,368,无问题,,此前已读 1-365，本批补读 366-368；已读 1-368，无问题,GAP5@wave1
+GAP5-FINAL,api-contract,packages/api-contract/src/lowcode/native-actions.ts,34,完整读,34,无问题,,此前已读 1-31，本批补读 32-34；已读 1-34，无问题,GAP5@wave1
+GAP5-FINAL,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U166__feedback_close_outcome.sql,2,完整读,2,无问题,,已读 1-2；已读 1-2，无问题,GAP5@wave1
+GAP5-FINAL,server-v2/java,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReadController.java,803,完整读,803,无问题,,此前已读 1-801，本批补读 802-803；已读 1-803，无问题,GAP5@wave1

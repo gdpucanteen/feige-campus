@@ -12,6 +12,14 @@ import { resolveTokenValue, type LowcodeThemeTokens } from './tokens'
 
 type LowcodeStyle = components['schemas']['LowcodeStyle']
 
+/** 逐边边框键位表：widthKey/colorKey 与 CSS 边名一一对应。 */
+const BORDER_SIDES = [
+  { widthKey: 'borderTopWidth', colorKey: 'borderTopColor', css: 'top' },
+  { widthKey: 'borderRightWidth', colorKey: 'borderRightColor', css: 'right' },
+  { widthKey: 'borderBottomWidth', colorKey: 'borderBottomColor', css: 'bottom' },
+  { widthKey: 'borderLeftWidth', colorKey: 'borderLeftColor', css: 'left' },
+] as const
+
 export interface StyleNormalization {
   style: Record<string, string>
   issues: string[]
@@ -94,16 +102,35 @@ export function normalizeLowcodeStyle(style: LowcodeStyle | undefined, theme: Lo
   if (style.borderTopRightRadius !== undefined) result['border-top-right-radius'] = `${style.borderTopRightRadius}rpx`
   if (style.borderBottomLeftRadius !== undefined) result['border-bottom-left-radius'] = `${style.borderBottomLeftRadius}rpx`
   if (style.borderBottomRightRadius !== undefined) result['border-bottom-right-radius'] = `${style.borderBottomRightRadius}rpx`
+  const borderStyle = style.borderStyle ?? 'solid'
   if (style.borderWidth !== undefined && style.borderWidth > 0) {
     const borderColor = colorToCss(style.borderColor, theme, issues, 'style.borderColor')
     if (borderColor !== undefined) {
-      result.border = `${style.borderWidth}rpx solid ${borderColor}`
+      result.border = `${style.borderWidth}rpx ${borderStyle} ${borderColor}`
     } else {
       issues.push('style.borderColor: borderWidth 需要配套 borderColor')
     }
   } else if (style.borderColor !== undefined) {
     const borderColor = colorToCss(style.borderColor, theme, issues, 'style.borderColor')
     if (borderColor !== undefined) result['border-color'] = borderColor
+  }
+  // 逐边边框在简写之后写入，逐向覆盖（只留一条发丝线 = 四边简写 0 + 单边 >0）。
+  // 单边 width=0 显式拆掉该边；只给颜色时只改该边颜色。
+  for (const side of BORDER_SIDES) {
+    const width = style[side.widthKey]
+    if (width !== undefined) {
+      if (width === 0) {
+        result[`border-${side.css}-width`] = '0'
+        result[`border-${side.css}-style`] = 'none'
+      } else {
+        const sideColor = colorToCss(style[side.colorKey] ?? style.borderColor, theme, issues, `style.${side.colorKey}`)
+        if (sideColor !== undefined) result[`border-${side.css}`] = `${width}rpx ${borderStyle} ${sideColor}`
+        else issues.push(`style.${side.widthKey}: 需要配套 ${side.colorKey} 或 borderColor`)
+      }
+    } else if (style[side.colorKey] !== undefined) {
+      const sideColor = colorToCss(style[side.colorKey], theme, issues, `style.${side.colorKey}`)
+      if (sideColor !== undefined) result[`border-${side.css}-color`] = sideColor
+    }
   }
   if (style.boxShadow !== undefined) result['box-shadow'] = style.boxShadow
   if (style.opacity !== undefined) result.opacity = String(style.opacity)

@@ -55,7 +55,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column
+        <el-table-column align="right"
           prop="memberCount"
           :label="t('admin.v2.campuses.colMemberCount')"
           width="110"
@@ -117,7 +117,7 @@
       width="560px"
       :close-on-click-modal="false"
     >
-      <el-form label-width="120px">
+      <el-form label-width="128px">
         <el-form-item
           :label="t('admin.v2.common.colName')"
           required
@@ -171,7 +171,7 @@
       <p class="v2-campuses__fact">
         {{ t('admin.v2.campuses.editVersionFact', { version: editVersion }) }}
       </p>
-      <el-form label-width="120px">
+      <el-form label-width="128px">
         <el-form-item :label="t('admin.v2.common.colName')">
           <el-input
             v-model="editName"
@@ -495,13 +495,13 @@ onMounted(() => {
 
 .v2-campuses__hint {
   margin: 0 0 8px 12px;
-  color: #909399;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 
 .v2-campuses__fact {
   margin: 0 0 12px;
-  color: var(--feige-text-secondary, #909399);
+  color: var(--feige-text-secondary, #5a6e8a);
   font-size: 12px;
 }
 </style>

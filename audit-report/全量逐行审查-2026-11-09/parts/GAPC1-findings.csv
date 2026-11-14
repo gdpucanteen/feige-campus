@@ -1,0 +1,5 @@
+id,slice,module,severity,disposition,file,line_range,title,problem,impact,recommendation,evidence
+GAPC1-P3-001,GAPC1,packages,P3,A,packages/api-contract/tests/contract.spec.ts,1683-1684,重复注释行（审批侧栏角标）,"第 1683 行与第 1684 行内容完全相同：均为「// 2026-10-31 审批侧栏角标 +1（GET /admin/approvals/summary），185 → 186。」，明显是复制粘贴错误。","不影响测试执行，但误导后续维护者对操作计数的理解，增加历史注释的维护噪音。",删除其中一行重复注释。"// 2026-10-31 审批侧栏角标 +1（GET /admin/approvals/summary），185 → 186。
+// 2026-10-31 审批侧栏角标 +1（GET /admin/approvals/summary），185 → 186。"
+GAPC1-P3-002,GAPC1,packages,P3,A,packages/api-contract/tests/contract.spec.ts,976-977,同一端点连续注释两次（素材预览签名地址）,"第 976 行注释「素材预览签名地址：+1 GET /admin/media/{mediaId}/download-url，204 → 205」与第 977 行「素材预览签名地址：+1 GET /admin/media/{mediaId}/download-url，205 → 206」描述的是同一个端点，计数却跳了两次。结合 ROUTE_TABLE 实际有 download-url(423行) 与 audit-url(425行) 两个端点，第 977 行应为 audit-url 的注释，文案复制粘贴错误。","不影响测试断言，但注释历史与实际端点对应关系错位，后续排查路由计数时会误导。",将第 977 行注释改为对应 audit-url 端点的描述。"// 2026-10-07 素材预览签名地址：+1 GET /admin/media/{mediaId}/download-url，204 → 205
+// 2026-10-07 素材预览签名地址：+1 GET /admin/media/{mediaId}/download-url，205 → 206"

@@ -17,6 +17,12 @@ public interface BoardRepository {
     /** @return false 表示同租户下 code 已存在（唯一键竞争失败）。 */
     boolean insert(Board board);
 
+    /**
+     * 编辑板块（V157）：按 {@code version} 做乐观锁，列集只写 name/description/verified_only/
+     * sort_order/active 与 {@code version+1}；返回 false 表示版本已过期（0 行受影响）。
+     */
+    boolean update(Board board, long expectedVersion);
+
     Optional<Board> findById(PublicId id);
 
     Optional<Board> findByCode(long tenantId, String code);

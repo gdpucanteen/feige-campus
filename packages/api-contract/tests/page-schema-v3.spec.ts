@@ -539,11 +539,13 @@ describe('openapi.yaml Lowcode* 与校验器同步', () => {
     expect(LOWCODE_SCHEMA_VERSIONS).toContain(LOWCODE_SCHEMA_VERSION)
   })
 
-  it('LowcodeStyle 与校验器样式白名单同步（含 3.2 left/top、2026-10-28 四向间距/四角圆角/字体三键）', () => {
+  it('LowcodeStyle 与校验器样式白名单同步（含 3.2 left/top、2026-10-28 四向间距/四角圆角/字体三键、2026-11-09 逐边边框）', () => {
     const style = schemas.LowcodeStyle as Json
     expect(Object.keys(style.properties as Json).sort()).toEqual([
       'backgroundColor', 'borderColor', 'borderRadius', 'borderBottomLeftRadius',
       'borderBottomRightRadius', 'borderTopLeftRadius', 'borderTopRightRadius', 'borderWidth',
+      'borderBottomColor', 'borderBottomWidth', 'borderLeftColor', 'borderLeftWidth',
+      'borderRightColor', 'borderRightWidth', 'borderStyle', 'borderTopColor', 'borderTopWidth',
       'boxShadow', 'color', 'fontFamily', 'fontSize', 'fontWeight', 'height', 'left',
       'letterSpacing', 'lineHeight', 'margin', 'marginBottom', 'marginLeft', 'marginRight',
       'marginTop', 'opacity', 'overflow', 'padding', 'paddingBottom', 'paddingLeft',
@@ -577,8 +579,8 @@ describe('openapi.yaml Lowcode* 与校验器同步', () => {
     const action = schemas.LowcodeAction as Json
     const enumValues = (((action.properties as Json).actionType as Json).enum as string[]).sort()
     expect(enumValues).toEqual([
-      'call-phone', 'copy-text', 'form-submit', 'login-gate', 'native-business-action',
-      'navigate', 'open-modal', 'share', 'track-event',
+      'back', 'call-phone', 'copy-text', 'form-submit', 'login-gate', 'native-business-action',
+      'navigate', 'open-modal', 'settings-save', 'share', 'track-event',
     ])
   })
 
@@ -598,16 +600,33 @@ describe('openapi.yaml Lowcode* 与校验器同步', () => {
   it('pageMeta 页面级外观：openapi 声明与校验器白名单一致', () => {
     const meta = (schemas.LowcodePageMeta as Json).properties as Json
     expect(Object.keys(meta).sort()).toEqual(
-      ['navigation', 'pageBackground', 'route', 'share', 'templateKey', 'title'],
+      ['navigation', 'pageBackground', 'route', 'share', 'templateKey', 'title', 'titleI18nKey'],
     )
     const navigation = schemas.LowcodePageNavigation as Json
     expect(navigation.additionalProperties).toBe(false)
     expect(navigation.required as string[]).toEqual(['style'])
+    expect(((navigation.properties as Json).titleI18nKey as Json).pattern).toBe('^(?=.{1,96}$)[a-zA-Z0-9_][a-zA-Z0-9_-]*(?:\\.[a-zA-Z0-9_-]+)*$')
     // 小程序 setNavigationBarColor 只接受纯黑/纯白：enum 收窄是硬约束，不能放宽成任意色值
     expect(((navigation.properties as Json).textColor as Json).enum).toEqual(['#000000', '#ffffff'])
     const share = schemas.LowcodePageShare as Json
     expect(share.additionalProperties).toBe(false)
     expect(share.required as string[]).toEqual(['title'])
+  })
+
+  it('visibleWhen onMissing：缺省 fail-open，hide 合法，非法枚举拒绝', () => {
+    const schema = baseSchema()
+    const node = (((schema.regions as Json[])[0].nodes as Json[])[0] as Json)
+    node.visibleWhen = { fieldPath: 'disabled', operator: 'eq', value: false }
+    expect(validateLowcodePageSchema(schema).ok).toBe(true)
+    node.visibleWhen = { fieldPath: 'disabled', operator: 'eq', value: false, onMissing: 'hide' }
+    expect(validateLowcodePageSchema(schema).ok).toBe(true)
+    node.visibleWhen = { fieldPath: 'disabled', operator: 'eq', value: false, onMissing: 'bogus' }
+    const bad = validateLowcodePageSchema(schema)
+    expect(bad.ok).toBe(false)
+    // expect() 不会给判别联合收窄类型（TS 只认 if/throw/return 这种控制流），
+    // 少了这一行 bad.issues 会报 TS2339/TS7006 —— 这不是断言，是类型守卫。
+    if (bad.ok) throw new Error('expected invalid schema')
+    expect(bad.issues.some((i: { path: string }) => i.path.endsWith('.onMissing'))).toBe(true)
   })
 })
 
@@ -686,7 +705,8 @@ describe('style-spec 表驱动校验（每类控件都有双向牙）', () => {
 
   it('color 类：#RGB/#RRGGBB/#RRGGBBAA 与 token: 引用放行，颜色名与空串判红', () => {
     const colors = LOWCODE_STYLE_FIELDS.filter((s) => s.kind === 'color')
-    expect(colors.length).toBe(3)
+    // backgroundColor / color / borderColor + 2026-11-09 新增四边独立边框色。
+    expect(colors.length).toBe(7)
     for (const spec of colors) {
       valid({ [spec.key]: '#fff' })
       valid({ [spec.key]: '#ff0000' })
@@ -767,6 +787,27 @@ describe('页面级外观：背景 / 导航栏 / 分享卡片', () => {
       share: { title: '来肥哥校园看看', description: '校内闲置与活动', imageAssetId: '018f2c1e-9a3b-7c4d-8e5f-0123456789ab' },
     }))
     expect(result.ok).toBe(true)
+  })
+
+  it('页面外壳语言键：三处可配、非法拒绝、空串视作未配置', () => {
+    const ok = validateLowcodePageSchema(withMeta({
+      titleI18nKey: 'mini.tpl.home.title',
+      navigation: { style: 'custom', title: '校园首页', titleI18nKey: 'mini.tpl.home.nav' },
+      share: { title: '来肥哥校园看看', titleI18nKey: 'mini.tpl.home.share' },
+    }))
+    expect(ok.ok).toBe(true)
+    // 编辑器 clearable 清空写空串：等同于未配置，不阻断保存/发布
+    expect(badPaths({ titleI18nKey: '' })).toEqual([])
+    for (const bad of ['not a key!', 'mini..tpl', '.leading', 'a'.repeat(97), 'home#title']) {
+      expect(badPaths({ titleI18nKey: bad }), bad).toContain('pageMeta.titleI18nKey')
+    }
+    expect(badPaths({ navigation: { style: 'custom', titleI18nKey: 'bad key' } }))
+      .toContain('pageMeta.navigation.titleI18nKey')
+    expect(badPaths({ share: { title: 'ok', titleI18nKey: 'bad key' } }))
+      .toContain('pageMeta.share.titleI18nKey')
+    // 分享描述没有端上消费者（onShareAppMessage 只有 title/path/imageUrl），不开放语言键
+    expect(badPaths({ share: { title: 'ok', descriptionI18nKey: 'mini.tpl.home.shareDesc' } }))
+      .toContain('pageMeta.share.descriptionI18nKey')
   })
 
   it('页面背景色只收 #RRGGBB（3/8 位与 token 引用都拒绝）', () => {

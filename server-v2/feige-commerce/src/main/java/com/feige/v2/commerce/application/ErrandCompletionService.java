@@ -24,11 +24,11 @@ import com.feige.v2.commerce.domain.errand.RiderQualification;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderServiceDay;
 import com.feige.v2.commerce.domain.support.Invariant;
-import com.feige.v2.commerce.domain.support.OrderTimeoutPolicy;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.support.Supervision;
+import com.feige.v2.commerce.domain.support.TradeDeadlineSource;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.port.DomainEventPublisher;
 import com.feige.v2.commerce.port.ErrandDisputeRepository;
@@ -319,14 +319,35 @@ final class ErrandCompletionService extends ErrandServiceSupport {
 
     // ------------------------------------------------------------------ 超时扫描
 
+    /**
+     * 待支付关闭窗口（V186）：每次扫描都问热供值，{@link Optional#empty()} = 后台设成"不自动关单"。
+     *
+     * <p>未接线（{@code tradeDeadlines == null}）才回落静态 {@code CommercePolicy} 的 30 分钟——
+     * 这与二手侧 {@code SecondhandListingReadService#paymentDeadline} 是同一套口径，两个扫描共用一个键，
+     * 不能一个读热值、一个读启动快照（那样运营改数字只对二手生效，跑腿的单永远挂到启动值）。
+     */
+    private Optional<Duration> paymentWindow() {
+        // 必须读 owner 字段：本簇在构造时由超类"拷贝"了一份字段快照，后置注入只更新 owner，
+        // 读 this.tradeDeadlines 会永远拿到装配那一刻的 null（V172 的 secondhandFeeSnapshots 同一个坑）。
+        TradeDeadlineSource source = owner.tradeDeadlines;
+        return source == null
+                ? Optional.of(policy.timeouts().paymentWindow())
+                : source.paymentWindow();
+    }
+
     public CursorPage<TimeoutTask> dueTimeouts(TimeoutKind kind, ScanQuery query) {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(query, "query");
-        OrderTimeoutPolicy timeouts = policy.timeouts();
         Instant now = time.now();
         return switch (kind) {
-            case PAYMENT_TIMEOUT -> toTasks(orders.findAwaitingPaymentBefore(now.minus(timeouts.paymentWindow()),
-                    query.cursor(), query.limit()), kind, order -> timeouts.paymentDeadline(order.createdAt()));
+            case PAYMENT_TIMEOUT -> {
+                // 窗口关闭（设置 0）时这一轮不产生任何任务：不是"用默认窗口兜底"，而是明确不自动关单
+                Optional<Duration> window = paymentWindow();
+                yield window.isEmpty() ? new CursorPage<>(List.of(), null, false)
+                        : toTasks(orders.findAwaitingPaymentBefore(now.minus(window.get()),
+                        query.cursor(), query.limit()), kind,
+                        order -> order.createdAt().plus(window.get()));
+            }
             // 接单/取货/送达三个窗口取订单快照（V147），谓词按行算：改配置只影响新单。
             case ACCEPTANCE_TIMEOUT -> toTasks(orders.findAcceptanceOverdue(now, query.cursor(), query.limit()),
                     kind, ErrandOrder::acceptanceDeadline);
@@ -359,9 +380,10 @@ final class ErrandCompletionService extends ErrandServiceSupport {
         return switch (task.kind()) {
             case PAYMENT_TIMEOUT -> unitOfWork.inTransaction(() -> {
                 ErrandOrder order = load(task.tenantId(), task.orderId());
-                OrderTimeoutPolicy timeouts = policy.timeouts();
-                if (order.orderState() != ErrandOrderState.UNPAID
-                        || !timeouts.paymentExpired(order.createdAt(), time)) {
+                // 第二道闸与扫描同源（V186）：热值与扫描不一致时这里会静默放过，正是"改了不生效"的成因
+                Optional<Duration> window = paymentWindow();
+                if (window.isEmpty() || order.orderState() != ErrandOrderState.UNPAID
+                        || !deadlineReached(order.createdAt().plus(window.get()))) {
                     return Optional.empty();
                 }
                 Supervision system = systemSupervision(task);

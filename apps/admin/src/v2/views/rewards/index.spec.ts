@@ -120,6 +120,19 @@ describe('积分商城管理页（V135）', () => {
     wrapper.unmount()
   })
 
+  it('目录响应缺 rewards 字段：按空目录处理，不把整页渲染打崩', async () => {
+    const wrapper = await mountPage(reward())
+    // 解包少一个键（网关截断、灰度期字段未上线）时，旧实现把 undefined 塞进 catalogRows，
+    // 模板里的 catalogRows.length 直接 TypeError → 整页"页面出错了"。这里必须退化成空态。
+    mockAdminApi.listRewards.mockResolvedValueOnce({} as never)
+    await wrapper.vm.loadCatalog()
+    await flushPromises()
+    expect(wrapper.vm.catalogRows).toEqual([])
+    expect(wrapper.vm.catalogError).toBe('')
+    expect(wrapper.text()).not.toContain('页面出错了')
+    wrapper.unmount()
+  })
+
   it('目录读失败：行清空 + 错误原话透出（留着上一批行会让管理员改错对象）', async () => {
     const wrapper = await mountPage(reward())
     mockAdminApi.listRewards.mockRejectedValueOnce(apiError('无权访问该学校目录', 'ACCESS_DENIED'))

@@ -1,0 +1,4 @@
+finding_id,severity,file,line,evidence,description
+GAPq2-001,P3-info,apps/mini-program/src/v2/services/api/client.ts,627,"if (set.size > 400) { for (const stale of set) cache.delete(stale); set.clear() }",单 scope 缓存键数超 400 时一次性清空该 scope 全部键而非 LRU 淘汰最旧项；可能引发短时回源风暴。已有注释说明是粗粒度兜底，非缺陷但值得记录。
+GAPq2-002,P3-info,apps/mini-program/src/v2/payments/payment-flow.ts,48,"const intents = new Map<string, string>()",模块级 bizKey→paymentId 缓存无上限；终态单会删除键，但运行期若 bizKey 不回收会缓慢增长。生产 bizKey 每单一次，实际压力极小。
+GAPq2-003,P3-info,apps/mini-program/src/v2/services/api/admin.ts,218,"type Schemas = components['schemas']",type Schemas 在第 218 行声明，却被第 169/172/221/264 行引用；靠 TS 类型提升编译通过，但阅读顺序倒置。无运行时影响。

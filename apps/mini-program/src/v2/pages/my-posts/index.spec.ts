@@ -119,3 +119,69 @@ describe('v2 我的帖子（作者中心）', () => {
     wrapper.unmount()
   })
 })
+
+describe('v2 我的帖子 · 分支补齐', () => {
+  it('未知 kind/status 原样直出，不吞成空白', async () => {
+    contentApi.myContentsPager.mockImplementation(() => pager([
+      item({ id: 'c-x', kind: 'MYSTERY', status: 'WEIRD' }),
+    ]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('MYSTERY')
+    expect(wrapper.text()).toContain('WEIRD')
+    wrapper.unmount()
+  })
+
+  it('没有标题的帖子显示「无标题」，不留空行', async () => {
+    contentApi.myContentsPager.mockImplementation(() => pager([
+      item({ id: 'c-noTitle', title: '' }),
+    ]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('无标题')
+    wrapper.unmount()
+  })
+
+  it('还有下一页：footer 给「加载更多」，点击后追加并收敛到「没有更多了」', async () => {
+    let call = 0
+    contentApi.myContentsPager.mockImplementation(() => ({
+      next: vi.fn(() => Promise.resolve(call++ === 0
+        ? { items: [item({ id: 'c-p1' })], hasMore: true }
+        : { items: [item({ id: 'c-p2', title: '第二条' })], hasMore: false })),
+    }))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('加载更多')
+    await wrapper.find('.feige-more').trigger('tap')
+    await flushPromises()
+    expect(wrapper.text()).toContain('第二条')
+    expect(wrapper.text()).toContain('没有更多了')
+    wrapper.unmount()
+  })
+
+  it('加载更多失败：显示「重试」，再点成功后追加', async () => {
+    let call = 0
+    contentApi.myContentsPager.mockImplementation(() => ({
+      next: vi.fn(() => {
+        call += 1
+        if (call === 1) return Promise.resolve({ items: [item({ id: 'c-q1' })], hasMore: true })
+        if (call === 2) return Promise.reject(new Error('flaky'))
+        return Promise.resolve({ items: [item({ id: 'c-q2', title: '补上了' })], hasMore: false })
+      }),
+    }))
+    const wrapper = await mountPage()
+    await wrapper.find('.feige-more').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.feige-more--error').exists()).toBe(true)
+    await wrapper.find('.feige-more--error').trigger('tap')
+    await flushPromises()
+    expect(wrapper.text()).toContain('补上了')
+    wrapper.unmount()
+  })
+
+  it('重新提交失败：toast 如实说失败，不把失败当成功', async () => {
+    contentApi.submitMyContent.mockRejectedValueOnce(new Error('审核服务不可用'))
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-my-posts__btn--primary').trigger('tap')
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '重新提交失败', icon: 'none' }))
+    wrapper.unmount()
+  })
+})

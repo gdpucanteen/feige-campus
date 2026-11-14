@@ -8,7 +8,7 @@
  *      页面必须如实显示"只作用于已加载行"的说明（`localNote`），不能把未过滤显示成已过滤；
  *   3. 新建走发请求前的本地校验（name 必填 ≤32、slug 只允许 `[a-z0-9-]{1,32}`），
  *      校验不过**不发请求**（省一次必然 400 的往返）；
- *   4. 服务端行视图只有 id/tenantId/name/state/sortIndex，slug/description/
+ *   4. 服务端行视图补了 slug/description（V156 起 description 是真实列），
  *      requiresVerification 没有事实源，页面如实显示「未下发」而不是伪造空值。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +19,7 @@ const { adminApi, elMessage } = vi.hoisted(() => ({
   adminApi: {
     listBoards: vi.fn(),
     createBoard: vi.fn(),
+    updateBoard: vi.fn(),
   },
   elMessage: { success: vi.fn(), error: vi.fn() },
 }))
@@ -37,6 +38,9 @@ interface BoardRowVm {
   name: string
   state: string
   sortIndex: number
+  slug?: string
+  description?: string
+  requiresVerification?: boolean
 }
 
 interface PageVm {
@@ -52,7 +56,14 @@ interface PageVm {
   submitCreate: () => Promise<void>
   createVisible: boolean
   createError: string
-  createForm: { name: string; slug: string; requiresVerification: boolean; sortIndex: number }
+  createForm: { name: string; slug: string; description: string; requiresVerification: boolean; sortIndex: number }
+  openEdit: (row: BoardRowVm) => void
+  submitEdit: () => Promise<void>
+  editVisible: boolean
+  editError: string
+  editTargetId: string
+  editTargetSlug: string
+  editForm: { name: string; description: string; requiresVerification: boolean; sortIndex: number; state: string }
 }
 
 function boardRow(overrides: Partial<BoardRowVm> = {}): BoardRowVm {
@@ -145,6 +156,17 @@ describe('v2 管理端板块管理页', () => {
     wrapper.unmount()
   })
 
+  it('认证开关旁常驻说明：勾选后未认证账号发布/转发会被 403 拒绝', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    vm.openCreate()
+    await flushPromises()
+    const hint = wrapper.find('[data-test="boards-verification-hint"]')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toContain('403')
+    wrapper.unmount()
+  })
+
   it('新建成功：提交完整请求体、提示已创建并刷新列表', async () => {
     adminApi.createBoard.mockResolvedValue(boardRow({ id: 'b-9', name: '校内兼职' }))
     const wrapper = await mountPage()
@@ -152,14 +174,16 @@ describe('v2 管理端板块管理页', () => {
     vm.openCreate()
     vm.createForm.name = ' 校内兼职 '
     vm.createForm.slug = ' campus-jobs '
+    vm.createForm.description = ' 校内兼职信息发布区 '
     vm.createForm.requiresVerification = true
     vm.createForm.sortIndex = 5
     await vm.submitCreate()
     await flushPromises()
-    // 名称与 slug 提交前 trim；body 不含 description（board 表没有这一列）
+    // 名称/slug/描述提交前 trim；描述自 V156 起是真实列
     expect(adminApi.createBoard).toHaveBeenCalledWith({
       name: '校内兼职',
       slug: 'campus-jobs',
+      description: '校内兼职信息发布区',
       requiresVerification: true,
       sortIndex: 5,
     })
@@ -167,6 +191,22 @@ describe('v2 管理端板块管理页', () => {
     expect(vm.createVisible).toBe(false)
     // 创建后刷新列表（第二次调用），首屏那次不算
     expect(adminApi.listBoards.mock.calls.length).toBeGreaterThanOrEqual(2)
+    wrapper.unmount()
+  })
+
+  it('新建留空描述：请求体不带 description，避免空串在用户端渲染成空副标题', async () => {
+    adminApi.createBoard.mockResolvedValue(boardRow({ id: 'b-10', name: '社团活动' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    vm.openCreate()
+    vm.createForm.name = '社团活动'
+    vm.createForm.slug = 'clubs'
+    vm.createForm.description = '   '
+    await vm.submitCreate()
+    await flushPromises()
+
+    expect(adminApi.createBoard).toHaveBeenCalledTimes(1)
+    expect(adminApi.createBoard.mock.calls[0][0]).not.toHaveProperty('description')
     wrapper.unmount()
   })
 
@@ -193,6 +233,57 @@ describe('v2 管理端板块管理页', () => {
     expect(vm.optional('')).toBe('未下发')
     expect(vm.optional(false)).toBe('false')
     expect(vm.optional('flea-market')).toBe('flea-market')
+    wrapper.unmount()
+  })
+
+  it('编辑板块（V157）：回填五格，slug 只读；提交 PUT 全量请求体', async () => {
+    adminApi.updateBoard.mockResolvedValue(boardRow({ id: 'b-1', name: '闲置交易区' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    vm.openEdit(boardRow({
+      id: 'b-1',
+      name: '跳蚤市场',
+      slug: 'flea-market',
+      description: '旧副标题',
+      requiresVerification: true,
+      sortIndex: 3,
+      state: 'ACTIVE',
+    }))
+    expect(vm.editVisible).toBe(true)
+    expect(vm.editTargetSlug).toBe('flea-market')
+    expect(vm.editForm.description).toBe('旧副标题')
+    expect(vm.editForm.requiresVerification).toBe(true)
+
+    vm.editForm.name = ' 闲置交易区 '
+    vm.editForm.description = ' 新副标题 '
+    vm.editForm.requiresVerification = false
+    vm.editForm.sortIndex = 7
+    vm.editForm.state = 'INACTIVE'
+    await vm.submitEdit()
+    await flushPromises()
+
+    expect(adminApi.updateBoard).toHaveBeenCalledWith('b-1', {
+      name: '闲置交易区',
+      description: '新副标题',
+      requiresVerification: false,
+      sortIndex: 7,
+      state: 'INACTIVE',
+    })
+    expect(vm.editVisible).toBe(false)
+    expect(elMessage.success).toHaveBeenCalledWith('板块「闲置交易区」已更新')
+    wrapper.unmount()
+  })
+
+  it('编辑清空描述：请求体 description 显式 null（PUT 全量覆盖，省略等于没清）', async () => {
+    adminApi.updateBoard.mockResolvedValue(boardRow({ id: 'b-1', name: '跳蚤市场' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    vm.openEdit(boardRow({ id: 'b-1', name: '跳蚤市场', description: '旧副标题' }))
+    vm.editForm.description = '   '
+    await vm.submitEdit()
+    await flushPromises()
+
+    expect(adminApi.updateBoard.mock.calls[0][1]).toMatchObject({ description: null })
     wrapper.unmount()
   })
 })

@@ -56,7 +56,7 @@ function retry() {
 }
 .error-retry {
   padding: 8px 24px;
-  background: #4f46e5;
+  background: var(--feige-primary, #2563eb);
   color: #fff;
   border: none;
   border-radius: 6px;

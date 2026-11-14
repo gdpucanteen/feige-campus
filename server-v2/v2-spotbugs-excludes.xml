@@ -172,4 +172,70 @@
         <Class name="com.feige.v2.infrastructure.db.content.JooqAggregateSearchPort"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <Match>
+        <!-- 2026-11-10：ErrandApplicationService#setSecondhandFeeSnapshots 是"装配根在 compose 之后注入一次"
+             的 setter 注入位（同 setCampusZoneService / setSlaTaskService / setMetrics），入参是 Spring 单例
+             仓储接口，"防御性拷贝"对接口没有定义，拷贝只会得到一个不落库的新对象。
+             与 JooqRiderEligibility / MoneyJobDispatcher 的 EI_EXPOSE_REP2 豁免同型：被标记的是<b>引用本身</b>，
+             不是任何金额或租户判定值——资金口径的告警仍按本文件开头原则不得排除。逐类点名，不扩到 application.*。 -->
+        <Class name="com.feige.v2.commerce.application.ErrandApplicationService"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-10：MoneyDurableJobWorker 是"持久任务的执行薄壳"，构造入参全是 Spring 单例
+             （DurableJobPort / PaymentApplicationService / RefundApplicationService /
+             StatementApplicationService / ReconciliationApplicationService / MoneyPolicy / TimeProvider），
+             wallets 为"测试装配可缺席"的显式可空出口（缺席时 RECONCILE_PAYOUT 按"无领域出口"拒绝，见 drain）。
+             "防御性拷贝"对无状态服务与容器单例没有定义，拷贝只会断开真实协作方。
+             与上方 MoneyJobDispatcher（同型调度薄壳）同一口径逐类点名，不扩到 money.application.*；
+             金额/口径计算本身的告警不在此列，仍按文件开头原则不得排除。 -->
+        <Class name="com.feige.v2.money.application.MoneyDurableJobWorker"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-10：V2ListingController 构造器里的 ObjectProvider#getIfAvailable() 在建 bean 失败时
+             会抛 BeansException，SpotBugs 因此按"构造器抛出 → 半初始化实例可被二次利用"报 CT_CONSTRUCTOR_THROW。
+             本类只由 Spring 容器构造：失败即不被注册、也不会被任何 finalizer 或反射路径拿到，
+             与上方 AdminReviewNotificationHub / AdminExportJobWorker 的同类豁免同一口径。
+             逐类点名，不扩到 web.rest.*。 -->
+        <Class name="com.feige.v2.web.rest.trade.V2ListingController"/>
+        <Bug pattern="CT_CONSTRUCTOR_THROW"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-10：两个事件处理器（审核结论 → 站内通知）构造注入 ContentRepository 与
+             NotificationApplicationService，都是 Spring 单例端口，"防御性拷贝"对无状态仓储无定义。
+             与上方 MoneyJobDispatcher / JooqRiderEligibility 的 EI_EXPOSE_REP2 豁免同型，逐类点名，
+             不扩到 bootstrap.event.*（同包其余 handler 若被标记应各自核对）。 -->
+        <Or>
+            <Class name="com.feige.v2.bootstrap.event.ContentModerationNotificationHandler"/>
+            <Class name="com.feige.v2.bootstrap.event.ContentReviewNotificationHandler"/>
+        </Or>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-12：V177 卖家售后欠款台账的接线位——交付层在 compose 之后调
+             setSellerDebts(...) 注入 Spring 单例 SecondhandSellerDebtService，让"发布新商品"与
+             "订单写路径"共用同一个欠款服务实例（有状态的是它内部的服务，不是这个引用）。
+             与上面 ContentModeration/ContentReview 两条 EI_EXPOSE_REP2 同型：对无状态 Spring 单例
+             做"防御性拷贝"没有定义，逐类点名，不扩到 commerce.application.*。 -->
+        <Class name="com.feige.v2.commerce.application.SecondhandListingApplicationService"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-12：议价时限配置的接线位——SecondhandOfferApplicationService 的 8 参构造器
+             收一个可空的 Spring 单例 SecondhandTradeTimingService（timings == null 时退回
+             SecondhandTradeTiming.DEFAULTS），租户生效值由该单例读配置表得出。
+             与上一条同型：对无状态 Spring 单例做防御性拷贝没有定义；这里也不能改成每次 new
+             一个（会丢掉配置缓存与租户级设置）。逐类点名，不扩到 commerce.application.*。 -->
+        <Class name="com.feige.v2.commerce.application.SecondhandOfferApplicationService"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-13：V183 节点时限的接线位——SecondhandListingReadService#setTradeNodeSettings
+             收一个可空的 Spring 单例 SecondhandTradeNodeSettingsService（null = 沿用固定 7 天），
+             租户生效值由该单例读配置表得出。与前两条同型：对无状态 Spring 单例做防御性拷贝没有定义，
+             也不能每次 new（会丢配置缓存与租户级设置）。逐类点名，不扩到 commerce.application.*。 -->
+        <Class name="com.feige.v2.commerce.application.SecondhandListingReadService"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>

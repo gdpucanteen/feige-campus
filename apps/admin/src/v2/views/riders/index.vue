@@ -88,7 +88,7 @@
                这里必须让运维看得见当前配置——“骑手接不了单”在管理端要能核对现状。 -->
           <el-table-column
             :label="t('admin.v2.riders.colServiceWindow')"
-            min-width="150"
+            min-width="170"
           >
             <template #default="{ row }">
               <span :class="(row as RiderRow).serviceWindowFromMinute === undefined ? 'v2-riders__absent' : ''">
@@ -98,7 +98,7 @@
           </el-table-column>
           <el-table-column
             :label="t('admin.v2.riders.colAllowedZone')"
-            min-width="120"
+            min-width="110"
           >
             <template #default="{ row }">
               <span :class="(row as RiderRow).allowedZone ? '' : 'v2-riders__absent'">
@@ -108,8 +108,8 @@
           </el-table-column>
           <el-table-column
             :label="t('admin.v2.riders.colBalance')"
-            min-width="140"
-          >
+            min-width="130"
+           align="right">
             <template #default="{ row }">
               <span
                 v-if="(row as RiderRow).walletAvailableMinor !== undefined"
@@ -123,78 +123,75 @@
               >{{ t('admin.v2.riders.noWallet') }}</span>
             </template>
           </el-table-column>
-          <el-table-column
+          <!-- 2026-11-13：操作列 280→220。8 颗平铺会把「账户余额」压到固定列底下；面上只留
+               「档案 + 当前状态动作（待审 通过/驳回，已审 停用/解除）+ 更多操作」，
+               证件、资质、时段、区域进下拉；命令走 rowCommand 白名单，未知命令不误开弹窗。 -->
+          <el-table-column fixed="right"
             :label="t('admin.v2.common.colActions')"
-            min-width="280"
+            width="220"
+            class-name="v2-riders__actions-col"
           >
             <template #default="{ row }">
               <div class="v2-riders__actions">
                 <el-button
+                  link
+                  type="primary"
                   size="small"
                   @click="openProfile((row as RiderRow).userId)"
                 >
                   {{ t('admin.v2.riders.viewProfile') }}
                 </el-button>
-                <!-- S1 证件查看：审批前看原件（短时效签名 URL），服务端每次查看写审计 -->
+                <template v-if="(row as RiderRow).state === 'PENDING'">
+                  <el-button
+                    link
+                    type="primary"
+                    size="small"
+                    :disabled="busy"
+                    @click="openApprove(row as RiderRow)"
+                  >
+                    {{ t('admin.v2.riders.approve') }}
+                  </el-button>
+                  <el-button
+                    link
+                    type="danger"
+                    size="small"
+                    :disabled="busy"
+                    @click="openDeny(row as RiderRow)"
+                  >
+                    {{ t('admin.v2.riders.deny') }}
+                  </el-button>
+                </template>
                 <el-button
-                  size="small"
-                  @click="openDocuments(row as RiderRow)"
-                >
-                  {{ t('admin.v2.riders.documents') }}
-                </el-button>
-                <!-- P0-1：审批只在待审态可用（已审批由服务端 409 兜底，这里先挡住必然失败的请求） -->
-                <el-button
-                  size="small"
-                  type="primary"
-                  :disabled="busy || (row as RiderRow).state !== 'PENDING'"
-                  @click="openApprove(row as RiderRow)"
-                >
-                  {{ t('admin.v2.riders.approve') }}
-                </el-button>
-                <el-button
-                  size="small"
+                  v-else-if="qualifiable((row as RiderRow).state)"
+                  link
                   :type="(row as RiderRow).state === 'SUSPENDED' ? 'success' : 'warning'"
-                  :disabled="busy || (row as RiderRow).state === 'PENDING'"
+                  size="small"
+                  :disabled="busy"
                   @click="openSuspend(row as RiderRow)"
                 >
                   {{ (row as RiderRow).state === 'SUSPENDED' ? t('admin.v2.riders.suspendLiftAction') : t('admin.v2.riders.suspendAction') }}
                 </el-button>
-                <!-- P0-1：驳回只在待审态可用（已审批请改用停用，已驳回由骑手补件后重新进入审核；
-                     服务端 setDenial 谓词 approved_at IS NULL AND denied_at IS NULL 兜底 409） -->
-                <el-button
-                  size="small"
-                  type="danger"
-                  :disabled="busy || (row as RiderRow).state !== 'PENDING'"
-                  @click="openDeny(row as RiderRow)"
-                >
-                  {{ t('admin.v2.riders.deny') }}
-                </el-button>
-                <!-- P1-13：资质等级调整（此前 qualification_level 只有建档一个写入点且恒 BASIC，
-                     requiredRiderTier>=2 的订单永久无人可接）。只作用于已审批档案（ACTIVE/SUSPENDED）——
-                     待审/已驳回档案服务端 409 提示先审批，本页先挡住这种必然失败的请求。 -->
-                <el-button
-                  size="small"
-                  :disabled="busy || !qualifiable((row as RiderRow).state)"
-                  @click="openQualify(row as RiderRow)"
-                >
-                  {{ t('admin.v2.riders.qualify') }}
-                </el-button>
-                <!-- P3-29 可服务时段 / 可服务区域：同样只作用于已审批档案
-                     （待审/已驳回档案服务端 409 提示先审批，本页先挡）。 -->
-                <el-button
-                  size="small"
-                  :disabled="busy || !qualifiable((row as RiderRow).state)"
-                  @click="openServiceWindow(row as RiderRow)"
-                >
-                  {{ t('admin.v2.riders.serviceWindow') }}
-                </el-button>
-                <el-button
-                  size="small"
-                  :disabled="busy || !qualifiable((row as RiderRow).state)"
-                  @click="openServiceZone(row as RiderRow)"
-                >
-                  {{ t('admin.v2.riders.serviceZone') }}
-                </el-button>
+                <el-dropdown trigger="click" popper-class="v2-riders__more-menu" @command="(cmd: string) => rowCommand(row as RiderRow, cmd)">
+                  <el-button link type="primary" size="small" class="v2-riders__more-btn">
+                    {{ t('admin.v2.common.moreActions') }}
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="DOCUMENTS">
+                        {{ t('admin.v2.riders.documents') }}
+                      </el-dropdown-item>
+                      <el-dropdown-item command="QUALIFY" :disabled="busy || !qualifiable((row as RiderRow).state)">
+                        {{ t('admin.v2.riders.qualify') }}
+                      </el-dropdown-item>
+                      <el-dropdown-item command="SERVICE_WINDOW" :disabled="busy || !qualifiable((row as RiderRow).state)">
+                        {{ t('admin.v2.riders.serviceWindow') }}
+                      </el-dropdown-item>
+                      <el-dropdown-item command="SERVICE_ZONE" :disabled="busy || !qualifiable((row as RiderRow).state)">
+                        {{ t('admin.v2.riders.serviceZone') }}
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
               </div>
             </template>
           </el-table-column>
@@ -212,8 +209,8 @@
     </el-card>
 
     <!-- 查看即审计：跑腿档案弹窗（理由必填，进审计） -->
-    <el-dialog
-      v-model="profileOpen"
+    <el-dialog v-model="profileOpen"
+      :close-on-click-modal="false"
       :title="t('admin.v2.riders.profileTitle')"
       width="560px"
     >
@@ -283,7 +280,7 @@
     <el-dialog
       v-model="approveOpen"
       :title="t('admin.v2.riders.approveTitle')"
-      width="520px"
+      width="560px"
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
@@ -317,7 +314,7 @@
     <el-dialog
       v-model="suspendOpen"
       :title="suspendLifting ? t('admin.v2.riders.liftSuspendTitle') : t('admin.v2.riders.suspendTitle')"
-      width="520px"
+      width="560px"
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
@@ -357,7 +354,7 @@
     <el-dialog
       v-model="denyOpen"
       :title="t('admin.v2.riders.denyTitle')"
-      width="520px"
+      width="560px"
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
@@ -391,7 +388,7 @@
     <el-dialog
       v-model="qualifyOpen"
       :title="t('admin.v2.riders.qualifyTitle')"
-      width="520px"
+      width="560px"
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
@@ -435,7 +432,7 @@
     <el-dialog
       v-model="serviceWindowOpen"
       :title="t('admin.v2.riders.serviceWindowTitle')"
-      width="520px"
+      width="560px"
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
@@ -489,7 +486,7 @@
     <el-dialog
       v-model="serviceZoneOpen"
       :title="t('admin.v2.riders.serviceZoneTitle')"
-      width="520px"
+      width="560px"
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
@@ -962,6 +959,34 @@ function openServiceZone(row: RiderRow): void {
   serviceZoneOpen.value = true
 }
 
+/**
+ * 「更多操作」命令分发（2026-11-13）：只认四个白名单命令，未知命令直接 return——
+ * 下拉是 teleport 到 body 的，误传命令不能让它落到「停用/驳回」这类写操作上。
+ * 资质/时段/区域仍按 qualifiable 闸门，和菜单项 :disabled 用的是同一个谓词，不存在“菜单灰着但命令能进”的缝。
+ */
+function rowCommand(row: RiderRow, command: string): void {
+  if (busy.value) return
+  switch (command) {
+    case 'DOCUMENTS':
+      openDocuments(row)
+      return
+    case 'QUALIFY':
+      if (!qualifiable(row.state)) return
+      openQualify(row)
+      return
+    case 'SERVICE_WINDOW':
+      if (!qualifiable(row.state)) return
+      openServiceWindow(row)
+      return
+    case 'SERVICE_ZONE':
+      if (!qualifiable(row.state)) return
+      openServiceZone(row)
+      return
+    default:
+      return
+  }
+}
+
 function prepareServiceZone(): { ok: true; body: Schemas['ErrandRiderServiceZoneRequest'] } | { ok: false; warning: string } {
   if (!qualifiable(serviceZoneTarget.value.state)) {
     return { ok: false as const, warning: t('admin.v2.riders.zoneOnlyApproved') }
@@ -1055,6 +1080,7 @@ function docModerationText(state: string): string {
 }
 
 defineExpose({
+  rowCommand,
   list, stateFilter, profileOpen, profilePhase, profileReason, loadProfile, openProfile, profileLoading, RIDER_STATE_TEXT,
   busy,
   approveOpen, approveTarget, approveApprovalId, approveReason, openApprove, prepareApprove, confirmApprove,
@@ -1082,17 +1108,29 @@ onMounted(() => {
 }
 .v2-riders__actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
+}
+.v2-riders__table :deep(.v2-riders__actions-col .cell) {
+  white-space: nowrap;
+  padding: 6px 8px;
+}
+.v2-riders__more-btn {
+  font-weight: 500;
+}
+/* 下拉 teleport 到 body，scoped 选择器够不到；EP 默认面板 100px 会把「可服务时段」截成「时段」。 */
+:global(.v2-riders__more-menu) {
+  min-width: 132px;
 }
 .v2-riders__fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-riders__hint {
   margin: 8px 0 0;
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -1108,10 +1146,10 @@ onMounted(() => {
 .v2-riders__phase {
   padding: 40px 0;
   text-align: center;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
 }
 .v2-riders__phase--error {
-  color: var(--el-color-danger, #d03050);
+  color: var(--el-color-danger, #c2413b);
 }
 .v2-riders__table {
   width: 100%;
@@ -1124,11 +1162,11 @@ onMounted(() => {
 .v2-riders__handle {
   font-size: 13px;
   font-weight: 600;
-  color: var(--feige-text-primary, #1f2329);
+  color: var(--feige-text-primary, #182842);
 }
 .v2-riders__uid {
   font-size: 11px;
-  color: var(--feige-text-secondary, #a8abb2);
+  color: var(--feige-text-secondary, #5a6e8a);
   word-break: break-all;
 }
 .v2-riders__balance {
@@ -1136,7 +1174,7 @@ onMounted(() => {
   font-weight: 600;
 }
 .v2-riders__absent {
-  color: var(--feige-text-secondary, #a8abb2);
+  color: var(--feige-text-secondary, #5a6e8a);
   font-size: 12px;
 }
 .v2-riders__more {
@@ -1147,7 +1185,7 @@ onMounted(() => {
 .v2-riders__profile-recent-hint {
   margin: 0 0 12px;
   font-size: 12px;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
   line-height: 1.7;
 }
 .v2-riders__profile-actions {

@@ -21,8 +21,8 @@ export const POSTER_W = 600
 export const POSTER_H = 840
 /** 左右安全边距。 */
 export const POSTER_MARGIN = 44
-/** 品牌色条主色（与 feed 海报既有版式一致）。 */
-export const POSTER_BRAND_COLOR = '#4f46e5'
+/** 品牌色条主色（Threads 黑白口径：海报也走纯黑，不再用旧靛蓝）。 */
+export const POSTER_BRAND_COLOR = '#000000'
 /** 二维码绘制边长（逻辑 px）。 */
 export const POSTER_QR_SIZE = 216
 /** 二维码左上角 x。 */

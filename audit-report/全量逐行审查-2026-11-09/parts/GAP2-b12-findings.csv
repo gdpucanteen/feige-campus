@@ -1,0 +1,2 @@
+id,slice,module,severity,disposition,file,line_range,title,problem,impact,recommendation,evidence
+GAP2-P3-001,GAP2-b12,server-v2,P3,A,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/events/EventDeliveryIT.java,280-285,DLX 用例残留 [DIAG] 调试 stdout 输出,malformedMessageGoesToDlx 在探测死信队列的循环里用 System.out.println 打印队列深度与命中时刻，测试通过时也向 CI 日志输出调试噪声,无功能影响，仅整洁度；失败时队列深度已由末尾 fail() 消息承担,删除三处 println（280-281、285 行），诊断需要时改用 JUnit Logged 规则或保留在 fail 消息里,"System.out.println(\"[DIAG] t=\" + i + \" work=\" + workState.getMessageCount() + \" dlq=\" + dlqState.getMessageCount());"

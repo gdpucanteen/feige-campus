@@ -1,0 +1,95 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/AesGcmReceiptDisplayCipher.java,47,read,47,clean,,已读 1-47 无问题,AesGcmReceiptDisplayCipher 封装收据展示加密；纯值类无 DB 访问,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/ArbitrationDocCodec.java,167,read,167,clean,,已读 1-167 无问题,仲裁文档 JSON 编解码；decode 遇坏数据抛 IllegalStateException 不伪装空,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/BcryptReceiptCodeCodec.java,65,read,65,clean,,已读 1-65 无问题,收据码 bcrypt hash 编解码；纯函数无 IO,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/CommerceValues.java,152,read,152,clean,,已读 1-152 无问题,commerce 包共享值转换工具；与 identity/money 包各维护一份 utc()/pageOf()，包隔离合理,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqAddressBookRepository.java,225,read,225,clean,,已读 1-225 无问题,地址簿仓储；所有查询都带 tenant_id 谓词,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqBrowseHistoryRepository.java,92,read,92,clean,,已读 1-92 无问题,浏览历史仓储；按租户+账号查询,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqCommerceAnomalyProbe.java,113,read,113,clean,,已读 1-113 无问题,异常探针 Gauge；V2CommerceConfiguration:930 已装配,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqCommerceNotifier.java,215,read,215,clean,,已读 1-215 无问题,通知适配器；V2CommerceConfiguration:330 已装配,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqContactDirectory.java,92,read,92,clean,,已读 1-92 无问题,联系人目录查询；按租户过滤,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqDisputeQueueReadPort.java,74,read,74,clean,,已读 1-74 无问题,争议队列只读端口；分页查询带租户谓词,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandCampusZoneRepository.java,203,read,203,clean,,已读 1-203 无问题,跑腿校区区域仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandDisputeRepository.java,179,read,179,clean,,已读 1-179 无问题,跑腿争议仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandEvidenceMedia.java,134,read,134,clean,,已读 1-134 无问题,跑腿证据媒体适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandEvidenceRepository.java,283,read,283,clean,,已读 1-283 无问题,跑腿证据仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandFulfillmentConfigRepository.java,328,read,328,clean,,已读 1-328 无问题,跑腿履约配置仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandHandoffRepository.java,248,read,248,clean,,已读 1-248 无问题,跑腿交接仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandLocationRepository.java,307,read,307,clean,,已读 1-307 无问题,跑腿位置仓储；经纬度 BigDecimal 与 DB DECIMAL 同刻度,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandPhoneWindowRepository.java,103,read,103,clean,,已读 1-103 无问题,跑腿隐私号窗口仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandRatingRepository.java,178,read,178,clean,,已读 1-178 无问题,跑腿评价仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandReceiptCodeRepository.java,206,read,206,clean,,已读 1-206 无问题,跑腿取件码仓储；bcrypt 码通过 BcryptReceiptCodeCodec,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandRiskAppealRepository.java,166,read,166,clean,,已读 1-166 无问题,跑腿风控申诉仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqErrandSlaTaskRepository.java,219,read,219,clean,,已读 1-219 无问题,跑腿 SLA 任务仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqListingViewAdapter.java,77,read,77,clean,,已读 1-77 无问题,浏览列表视图适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqOrderNumberAllocator.java,73,read,73,clean,,已读 1-73 无问题,订单号分配器；基于 DB 序列,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqPaymentQuery.java,270,read,270,clean,,已读 1-270 无问题,支付查询适配器；金额通过 Money.ofMinor 无裸 BigDecimal,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqRiderDocumentRepository.java,162,read,162,clean,,已读 1-162 无问题,骑手证件仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqRiderEligibility.java,333,read,333,clean,,已读 1-333 无问题,骑手资格判定适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqRiderProfileRepository.java,446,read,446,clean,,已读 1-446 无问题,骑手资料仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandAdminProfileReadPort.java,117,read,117,clean,,已读 1-117 无问题,二手管理员资料只读端口,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandCatalogRepository.java,171,read,171,clean,,已读 1-171 无问题,二手目录仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandCreditRepository.java,184,read,184,clean,,已读 1-184 无问题,二手信用仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandFeeSnapshotRepository.java,139,read,139,clean,,已读 1-139 无问题,二手费用快照仓储；金额 minor 单位直通,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandGlobalSettingRepository.java,292,read,292,clean,,已读 1-292 无问题,二手全局设置仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandListingReviewRepository.java,59,read,59,clean,,已读 1-59 无问题,二手帖子审核仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandListingWantRepository.java,109,read,109,clean,,已读 1-109 无问题,二手求购仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandOfferRepository.java,206,read,206,clean,,已读 1-206 无问题,二手报价仓储；金额 minor 直通,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandProfileAccessAuditRepository.java,55,read,55,clean,,已读 1-55 无问题,二手资料访问审计仓储；V2CommerceConfiguration:433/504 已装配,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandSellerDirectory.java,48,read,48,clean,,已读 1-48 无问题,二手卖家目录查询适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandSellerSummaryRepository.java,83,read,83,clean,,已读 1-83 无问题,二手卖家摘要仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandTransactionRatingRepository.java,281,read,281,clean,,已读 1-281 无问题,二手交易评价仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSecondhandUserDirectory.java,83,read,83,clean,,已读 1-83 无问题,二手用户目录适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqSellerFollowRepository.java,134,read,134,clean,,已读 1-134 无问题,卖家关注仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqStateMoveAudit.java,151,read,151,clean,,已读 1-151 无问题,状态迁移审计；V2CommerceConfiguration:340 已装配,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqTimeoutFailureLedger.java,214,read,214,clean,,已读 1-214 无问题,超时失败台账；V2InfrastructureConfiguration:298 已装配,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/commerce,db/commerce/JooqUserReputationQuery.java,79,read,79,clean,,已读 1-79 无问题,用户信誉查询；V2CommerceConfiguration:558 已装配,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/ContentReviewSlaSql.java,49,read,49,clean,,已读 1-49 无问题,内容审核 SLA 谓词 SQL 构造器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/ContentValues.java,393,read,393,clean,,已读 1-393 无问题,content 包共享值工具,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqAggregateSearchPort.java,146,read,146,clean,,已读 1-146 无问题,聚合搜索只读端口,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqAnonymousPersonaAdapter.java,142,read,142,clean,,已读 1-142 无问题,匿名 persona 适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqAuthorQueryAdapter.java,259,read,259,clean,,已读 1-259 无问题,作者查询适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqCommentThreadQueryAdapter.java,262,read,262,clean,,已读 1-262 无问题,评论串查询适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqContentAccessPolicyRepository.java,73,read,73,clean,,已读 1-73 无问题,内容访问策略仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqContentEngagementQuery.java,46,read,46,clean,,已读 1-46 无问题,内容互动数查询；计数 NULL 安全默认 0,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqContentFactRepository.java,130,read,130,clean,,已读 1-130 无问题,内容事实仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqContentIdempotentCommandRepository.java,170,read,170,clean,,已读 1-170 无问题,内容幂等命令仓储；唯一键冲突正确分类,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqContentNotificationMirrorAdapter.java,104,read,104,clean,,已读 1-104 无问题,内容通知镜像适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqContentReviewSlaProbe.java,43,read,43,clean,,已读 1-43 无问题,内容审核 SLA 计数器探针；空结果默认 0L 属正确空集非失败伪装,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqContentStatsQuery.java,72,read,72,clean,,已读 1-72 无问题,内容统计查询,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqContentViewAdapter.java,91,read,91,clean,,已读 1-91 无问题,内容浏览适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqPartyRepository.java,267,read,267,clean,,已读 1-267 无问题,参与方仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqPollVoteRepository.java,117,read,117,clean,,已读 1-117 无问题,投票仓储；幂等键冲突正确处理,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqSensitiveWordRepository.java,201,read,201,clean,,已读 1-201 无问题,敏感词仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/JooqTopicQueryAdapter.java,194,read,194,clean,,已读 1-194 无问题,话题查询适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/content,db/content/LostFoundJson.java,69,read,69,clean,,已读 1-69 无问题,失物招领 JSON 编解码；坏 JSON 抛异常不吞,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/IdentityValues.java,142,read,142,clean,,已读 1-142 无问题,identity 包共享值工具；requireColumn NULL 撑非空不变量时抛 INTERNAL_ERROR,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqAccountAnonymizationAdapter.java,291,read,291,clean,,已读 1-291 无问题,账号匿名化适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqAdminIpWhitelistRepository.java,93,read,93,clean,,已读 1-93 无问题,管理员 IP 白名单仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqAdminRoleRepository.java,270,read,270,clean,,已读 1-270 无问题,管理员角色仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqCaptchaStore.java,96,read,96,clean,,已读 1-96 无问题,验证码存储适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqConsentRepository.java,108,read,108,clean,,已读 1-108 无问题,同意管理仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqCredentialRepository.java,296,read,296,clean,,已读 1-296 无问题,凭据仓储；bcrypt hash 存储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqDeviceSessionRepository.java,304,read,304,clean,,已读 1-304 无问题,设备会话仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqGrowthRepository.java,289,read,289,clean,,已读 1-289 无问题,成长体系仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqGrowthTaskRepository.java,101,read,101,clean,,已读 1-101 无问题,成长任务仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqInviteRepository.java,389,read,389,clean,,已读 1-389 无问题,邀请仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqLoginAuditRepository.java,182,read,182,clean,,已读 1-182 无问题,登录审计仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqLoginStateRepository.java,177,read,177,clean,,已读 1-177 无问题,登录状态仓储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqPasswordResetChallengeStore.java,118,read,118,clean,,已读 1-118 无问题,密码重置挑战存储,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqPublishedAgreementAdapter.java,79,read,79,clean,,已读 1-79 无问题,已发布协议适配器,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqRewardRepository.java,399,read,399,clean,,已读 1-399 无问题,奖励兑换仓储；FOR UPDATE 锁 + 条件 UPDATE 库存 + 唯一键幂等三重防线,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqSchoolAccessPolicyRepository.java,154,read,154,clean,,已读 1-154 无问题,学校访问策略仓储；CAS 用 policy_version 本身不 SELECT-then-UPDATE,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqSchoolRepository.java,248,read,248,clean,,已读 1-248 无问题,学校仓储；域名后缀 AES-GCM 加密密文损坏抛 INTERNAL_ERROR 不伪装未配置,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqSecurityPolicyRepository.java,94,read,94,clean,,已读 1-94 无问题,安全策略仓储；ON DUPLICATE KEY UPDATE 非 INSERT IGNORE,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqSecurityQuestionRepository.java,89,read,89,F1,"findByAccount 按账号 UUID 查询无租户谓词（应用层鉴权兜底）",B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqStudentVerificationRepository.java,393,read,393,F1,"findById 按 UUID 查询无 tenant_id 谓词",B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqTenantMembershipRepository.java,200,read,200,clean,,已读 1-200 无问题,租户关系仓储；同校多角色由应用层 MembershipSelection 确定性选择,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/identity,db/identity/JooqWechatBindingRepository.java,100,read,100,F2,"insert 用 LocalDateTime.now() 墙钟而非 TimeProvider 注入",B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/money,db/money/CheckoutParamsCodec.java,60,read,60,clean,,已读 1-60 无问题,收银台参数 JSON 编解码；坏 JSON 抛 IllegalStateException 不吞,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/money,db/money/JooqCallbackInboxRepository.java,255,read,255,F1,"findById 按 UUID 查询无 tenant 谓词；其余幂等/DECIDE CAS 正确",B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/money,db/money/JooqChannelStatementRepository.java,155,read,155,clean,,已读 1-155 无问题,渠道账单只读端口；金额 Money.ofMinor 直通,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/money,db/money/JooqChannelStatementStore.java,125,read,125,clean,,已读 1-125 无问题,渠道账单导入写半区；撞唯一键后逐字段比对不一致即 CONFLICT 禁止覆盖,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/money,db/money/JooqCompensationCaseRepository.java,267,read,267,F1,"findById 按 UUID 查询无 tenant 谓词；openIfAbsent 幂等/详情加密正确",B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/money,db/money/JooqMoneyAuditTrail.java,103,read,103,clean,,已读 1-103 无问题,资金审计落 security_event 表（非 operation_audit 因 actor 可空）；与业务同事务,B8-residual@wave1
+B8-infra-residual-1,infrastructure/db/money,db/money/MoneyValues.java,134,read,134,F3,"Instant 截断到 MICROS 匹配 DATETIME(6)；属正确有意的时间单位换算点",B8-residual@wave1

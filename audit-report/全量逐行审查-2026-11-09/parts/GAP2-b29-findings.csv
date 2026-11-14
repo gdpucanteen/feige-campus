@@ -1,0 +1,15 @@
+id,severity,path,line,key,category,title,evidence,suggestion
+GAP2-b29-F1,P2,packages/i18n/src/locales/zh-TW/admin.json,4950,admin.v2.riders.approveHint,typo,错字「務務端」应为「服務端」,approveHint 含「重複審批務務端回傳 409」;全文 count(務務端)=9 行 4950/4952/4960/4962/4964/4965/4977/4980,统一替换為「服務端」
+GAP2-b29-F2,P3,packages/i18n/src/locales/zh-TW/admin.json,746,admin.v2.campuses.coordsHint,zh-leak,简体「小程序」未转繁,「座標用於小程序註冊頁」应作「小程式」,小程序→小程式
+GAP2-b29-F3,P3,packages/i18n/src/locales/zh-TW/admin.json,1471,admin.v2.mediaReview.noteTitle,zh-leak,简体「隊列」未转繁,「進入待審隊列」应作「佇列」;共 14 行,隊列→佇列
+GAP2-b29-F4,P3,packages/i18n/src/locales/zh-TW/admin.json,893,admin.v2.domain.exportState.EXPIRED,zh-leak,简体「鏈接」未转繁,「鏈接已過期」应作「連結」;共 9 行,鏈接→連結
+GAP2-b29-F5,P3,packages/i18n/src/locales/zh-TW/admin.json,882,admin.v2.domain.errandLocationStatus.NETWORK_UNAVAILABLE,zh-leak,港式「網絡」应作台湾「網路」,「網絡不可用」;行 1460 同,網絡→網路
+GAP2-b29-F6,P3,packages/i18n/src/locales/zh-TW/admin.json,1464,admin.v2.errandConfig.actionConflict,zh-leak,简体「數據」未转繁,「不要用同一份數據重試」应作「資料」;行 4243 同,數據→資料
+GAP2-b29-F7,P3,packages/i18n/src/locales/zh-TW/admin.json,1894,admin.v2.sidebar.domain,zh-leak,港式「賬號」应作台湾「帳號」,全文 15 处賬號,賬號→帳號
+GAP2-b29-F8,P3,packages/i18n/src/locales/zh-TW/admin.json,4879,admin.v2.roles.alert,zh-leak,大陆用词「後臺/自定義/擴充套件」,应作「後台/自訂/擴充」,统一为台湾常用词
+GAP2-b29-F9,P3,packages/i18n/src/locales/zh-TW/admin.json,1450,admin.v2.zones.kindCapability,terminology,server 术语混用「服務端/伺服器」,服務端 80 次 vs 伺服器 39 次,全站统一
+GAP2-b29-F10,P3,packages/i18n/src/locales/zh-TW/admin.json,768,admin.v2.campuses.dialogClosed,terminology,保存/儲存混用,儲存 127 次 vs 保存 22 次,统一为「儲存」
+GAP2-b29-F11,P3,packages/i18n/src/locales/zh-TW/admin.json,1176,admin.v2.errand.resetReasonTooShort,terminology,重設/重置混用,重設 11 次 vs 重置 18 次,统一为「重設」
+GAP2-b29-F12,P3,packages/i18n/src/locales/zh-TW/admin.json,5179,admin.v2.withdrawals.promptComplete,terminology,使用者/用戶混用,使用者 68 次 vs 用戶 42 次,统一为「使用者」
+GAP2-b29-F13,P4,packages/i18n/src/locales/zh-CN/admin.json,1,admin.menu,cosmetic,key 顺序与 zh-TW 不同,CN 以 session 开头,TW 以 pageSkin 开头;JSON 解析无影响,可选对齐
+GAP2-b29-F14,P4,packages/i18n/src/locales/zh-TW/admin.json,1,file,meta,清单声明 5561 行实际 5654 行,差 93 行;已按实际末行读完,更新 inventory

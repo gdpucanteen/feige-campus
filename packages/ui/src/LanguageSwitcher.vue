@@ -2,8 +2,12 @@
   <div class="lang-switcher" :class="`lang-switcher--${variant}`">
     <!-- 下拉菜单模式 -->
     <div v-if="variant === 'dropdown'" class="lang-dropdown" @click.stop="toggleDropdown">
+      <svg class="lang-globe" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6" />
+        <path d="M3.5 12h17M12 3.5c2.6 2.3 4 5.3 4 8.5s-1.4 6.2-4 8.5c-2.6-2.3-4-5.3-4-8.5s1.4-6.2 4-8.5z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+      </svg>
       <span class="lang-current">{{ currentLabel }}</span>
-      <svg class="lang-arrow" :class="{ 'is-open': dropdownOpen }" width="12" height="12" viewBox="0 0 24 24" fill="none">
+      <svg class="lang-arrow" :class="{ 'is-open': dropdownOpen }" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <transition name="lang-fade">
@@ -15,8 +19,7 @@
             :class="{ 'is-active': loc.value === current }"
             @click="selectLocale(loc.value)"
           >
-            <span class="lang-menu__flag">{{ flagMap[loc.value] }}</span>
-            <span>{{ loc.label }}</span>
+            <span class="lang-menu__label">{{ loc.label }}</span>
             <svg v-if="loc.value === current" class="lang-check" width="14" height="14" viewBox="0 0 24 24" fill="none">
               <path d="M5 13l4 4L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
@@ -34,7 +37,6 @@
         :class="{ 'is-active': loc.value === current }"
         @click="selectLocale(loc.value)"
       >
-        <span class="lang-btn__flag">{{ flagMap[loc.value] }}</span>
         <span class="lang-btn__label">{{ shortLabel(loc) }}</span>
       </button>
     </div>
@@ -68,13 +70,6 @@ const locales: LocaleOption[] = [
   { value: 'zh-TW', label: '繁體中文' },
   { value: 'ja-JP', label: '日本語' },
 ]
-
-const flagMap: Record<string, string> = {
-  'zh-CN': '🇨🇳',
-  'en-US': '🇺🇸',
-  'zh-TW': '🇹🇼',
-  'ja-JP': '🇯🇵',
-}
 
 const current = ref<LocaleValue>('zh-CN')
 const dropdownOpen = ref(false)
@@ -141,114 +136,184 @@ onUnmounted(() => {
 <style scoped>
 .lang-switcher {
   display: inline-flex;
-  font-size: 14px;
+  font-size: 13px;
   user-select: none;
 }
 
-/* ===== Dropdown 模式 ===== */
+/* ===== Dropdown 模式 =====
+   去掉国旗 emoji：彩色 emoji 在深色顶栏里像贴纸，而且不同系统渲染差异很大。
+   改成图标 + 文字 + 令牌化配色，暗色自动跟随。 */
 .lang-dropdown {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 9px;
   border-radius: 8px;
+  border: 1px solid transparent;
   cursor: pointer;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  transition: background 0.2s;
+  color: var(--feige-text-regular, #3f4c48);
+  background: transparent;
+  transition:
+    background-color 0.16s var(--feige-ease-default, ease),
+    border-color 0.16s var(--feige-ease-default, ease),
+    color 0.16s var(--feige-ease-default, ease);
 }
+
 .lang-dropdown:hover {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--feige-surface-2, #f7f9f8);
+  border-color: var(--feige-border-color, rgba(15, 32, 29, 0.09));
+  color: var(--feige-primary-text, #1d4ed8);
 }
+
+.lang-globe {
+  flex: none;
+  color: var(--feige-text-secondary, #5c6b66);
+}
+
 .lang-current {
   font-weight: 500;
   white-space: nowrap;
 }
+
 .lang-arrow {
-  transition: transform 0.2s;
-  opacity: 0.6;
+  opacity: 0.7;
+  color: inherit;
+  transition: transform 0.18s var(--feige-ease-default, ease);
 }
+
 .lang-arrow.is-open {
   transform: rotate(180deg);
 }
 
 .lang-menu {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 8px);
   left: 0;
-  min-width: 160px;
+  min-width: 168px;
   margin: 0;
-  padding: 4px 0;
+  padding: 6px;
   list-style: none;
-  background: #fff;
+  background: var(--feige-surface, #fff);
+  border: 1px solid var(--feige-border-color, rgba(15, 32, 29, 0.09));
   border-radius: 10px;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
+  box-shadow:
+    0 12px 28px -10px rgba(15, 32, 29, 0.24),
+    0 2px 6px rgba(15, 32, 29, 0.06);
   z-index: 9999;
 }
+
 .lang-menu__item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 14px;
+  padding: 8px 10px;
+  border-radius: 6px;
   cursor: pointer;
-  transition: background 0.15s;
+  font-size: 13px;
+  color: var(--feige-text-regular, #3f4c48);
+  transition:
+    background-color 0.16s var(--feige-ease-default, ease),
+    color 0.16s var(--feige-ease-default, ease);
 }
+
 .lang-menu__item:hover {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--feige-surface-hover, #f5f9f7);
+  color: var(--feige-primary-text, #1d4ed8);
 }
+
 .lang-menu__item.is-active {
-  color: #4f46e5;
+  color: var(--feige-primary-text, #1d4ed8);
   font-weight: 600;
+  background: rgba(20, 82, 76, 0.07);
 }
-.lang-menu__flag {
-  font-size: 18px;
-  line-height: 1;
+
+.lang-menu__label {
+  flex: 1;
 }
+
 .lang-check {
   margin-left: auto;
-  color: #4f46e5;
+  color: var(--feige-primary-text, #1d4ed8);
 }
 
 /* ===== Buttons 模式 ===== */
 .lang-buttons {
   display: inline-flex;
-  gap: 4px;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid rgba(0, 0, 0, 0.08);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--feige-surface-sunken, #e9eeec);
 }
+
 .lang-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   border: none;
+  border-radius: 6px;
   background: transparent;
   cursor: pointer;
-  font-size: 13px;
-  color: inherit;
-  transition: background 0.15s;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--feige-text-secondary, #5c6b66);
+  transition:
+    background-color 0.16s var(--feige-ease-default, ease),
+    color 0.16s var(--feige-ease-default, ease);
 }
+
 .lang-btn:hover {
-  background: rgba(0, 0, 0, 0.04);
+  color: var(--feige-primary-text, #1d4ed8);
 }
+
 .lang-btn.is-active {
-  background: #4f46e5;
-  color: #fff;
-}
-.lang-btn__flag {
-  font-size: 16px;
+  background: var(--feige-surface, #fff);
+  color: var(--feige-text-primary, #16211e);
+  box-shadow: 0 1px 2px rgba(15, 32, 29, 0.08);
 }
 
 /* ===== 过渡动画 ===== */
 .lang-fade-enter-active,
 .lang-fade-leave-active {
-  transition: opacity 0.15s, transform 0.15s;
+  transition:
+    opacity 0.16s var(--feige-ease-default, ease),
+    transform 0.16s var(--feige-ease-default, ease);
 }
+
 .lang-fade-enter-from,
 .lang-fade-leave-to {
   opacity: 0;
   transform: translateY(-4px);
+}
+
+/* ===== 暗色 ===== */
+:global(html.dark) .lang-dropdown:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:global(html.dark) .lang-menu {
+  background: #17211f;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 20px 40px -16px rgba(0, 0, 0, 0.7),
+    0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+:global(html.dark) .lang-menu__item.is-active {
+  background: rgba(127, 214, 196, 0.12);
+}
+
+:global(html.dark) .lang-buttons {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+:global(html.dark) .lang-btn.is-active {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--feige-text-primary, #e9efec);
+  box-shadow: none;
 }
 </style>

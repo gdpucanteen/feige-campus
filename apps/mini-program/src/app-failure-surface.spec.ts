@@ -20,7 +20,12 @@ const { taro, theme, crash, clientApi, vueHarness } = vi.hoisted(() => ({
   },
   theme: { initTheme: vi.fn(), initFontScale: vi.fn() },
   crash: { recordCrash: vi.fn() },
-  clientApi: { apiClient: { onUnauthorized: vi.fn() }, onTokensLifecycle: vi.fn(() => () => undefined) },
+  clientApi: {
+    apiClient: { onUnauthorized: vi.fn() },
+    onTokensLifecycle: vi.fn(() => () => undefined),
+    // 登录优化批次：app.ts → silent-login → identity.ts 在模块求值期调 createTaroTokenStore
+    createTaroTokenStore: vi.fn(() => ({ getAccessToken: vi.fn(() => null), saveTokens: vi.fn(), clear: vi.fn() })),
+  },
   vueHarness: {
     rootOptions: null as unknown,
     appConfig: {} as Record<string, unknown>,

@@ -4,7 +4,7 @@
       <template #header>
         <div class="v2-nav-config__bar">
           <span class="v2-nav-config__title">{{ t('admin.v2.navConfig.title') }}</span>
-          <el-tag size="small">{{ t('admin.v2.navConfig.version') }} {{ version }}</el-tag>
+          <el-tag v-if="form" size="small">{{ t('admin.v2.navConfig.version') }} {{ version }}</el-tag>
           <span v-if="dirty" class="v2-nav-config__dirty">{{ t('admin.v2.navConfig.dirty') }}</span>
           <span v-if="loaded?.updatedAt" class="v2-nav-config__meta">
             {{ t('admin.v2.navConfig.lastSaved') }}: {{ loaded.updatedBy || '-' }} · {{ formatRfc3339(loaded.updatedAt) }}
@@ -16,6 +16,17 @@
       <el-alert type="info" :closable="false" class="v2-nav-config__note"
                 :title="t('admin.v2.navConfig.note')" />
 
+      <!-- 加载失败：给出可见的错误块与重试，不留一个只有页头的空壳（运营会以为"没地方选"） -->
+      <div v-if="!form && loadError" class="v2-nav-config__loadfail" data-test="nav-config-loadfail">
+        <div class="v2-nav-config__loadfail-text">
+          <strong>{{ t('admin.v2.navConfig.loadFailTitle') }}</strong>
+          <p class="v2-nav-config__hint">{{ t('admin.v2.navConfig.loadFailHint') }}</p>
+          <p class="v2-nav-config__hint">{{ loadError }}</p>
+        </div>
+        <el-button type="primary" plain :loading="loading" @click="load">
+          {{ t('admin.v2.navConfig.retry') }}
+        </el-button>
+      </div>
       <div v-if="form" class="v2-nav-config__layout">
         <div class="v2-nav-config__editor">
           <h4 class="v2-nav-config__group">{{ t('admin.v2.navConfig.global') }}</h4>
@@ -42,6 +53,29 @@
                 <el-radio value="none">{{ t('admin.v2.navConfig.borderStyleNone') }}</el-radio>
               </el-radio-group>
             </el-form-item>
+            <el-form-item :label="t('admin.v2.navConfig.labelBorderWidth')">
+              <div class="v2-nav-config__row">
+                <el-slider v-model="form.borderWidth" :min="0" :max="16" :step="1" show-input
+                           class="v2-nav-config__slider" :disabled="form.borderStyle === 'none'" />
+                <span class="v2-nav-config__hint">{{ t('admin.v2.navConfig.borderWidthUnit') }}</span>
+              </div>
+            </el-form-item>
+            <el-form-item :label="t('admin.v2.navConfig.labelBorderLineStyle')">
+              <el-radio-group v-model="form.borderLineStyle" :disabled="form.borderStyle === 'none'">
+                <el-radio value="solid">{{ t('admin.v2.navConfig.borderLineSolid') }}</el-radio>
+                <el-radio value="dashed">{{ t('admin.v2.navConfig.borderLineDashed') }}</el-radio>
+                <el-radio value="dotted">{{ t('admin.v2.navConfig.borderLineDotted') }}</el-radio>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item :label="t('admin.v2.navConfig.labelBorderColor')">
+              <div class="v2-nav-config__row">
+                <el-input v-model="form.borderColor" maxlength="7" clearable style="width: 180px"
+                          :placeholder="t('admin.v2.navConfig.borderColorPlaceholder')"
+                          :disabled="form.borderStyle === 'none'" />
+                <span v-if="form.borderColor && !colorError(form.borderColor)" class="v2-nav-config__swatch"
+                      :style="{ background: form.borderColor }" />
+              </div>
+            </el-form-item>
           </el-form>
 
           <h4 class="v2-nav-config__group">
@@ -52,19 +86,30 @@
                      :class="{ 'v2-nav-config__slot--error': slotError(index) }">
               <div class="v2-nav-config__slot-head">
                 <span class="v2-nav-config__slot-index">{{ index + 1 }}</span>
-                <span class="v2-nav-config__slot-title">{{ item.label || t('admin.v2.navConfig.itemLabel') }}</span>
+                <span class="v2-nav-config__slot-title">{{ item.label || item.key }}</span>
                 <el-button-group>
                   <el-button size="small" :disabled="index === 0" @click="moveSlot(index, -1)">↑</el-button>
                   <el-button size="small" :disabled="index === form.items.length - 1" @click="moveSlot(index, 1)">↓</el-button>
                   <el-button size="small" type="danger" plain @click="removeSlot(index)">{{ t('admin.v2.navConfig.removeSlot') }}</el-button>
                 </el-button-group>
               </div>
-              <el-form label-width="130px" label-position="left" class="v2-nav-config__slot-form">
+              <el-form label-width="128px" label-position="left" class="v2-nav-config__slot-form">
                 <el-form-item :label="t('admin.v2.navConfig.itemLabel')">
                   <el-input v-model="item.label" maxlength="8" show-word-limit />
                 </el-form-item>
                 <el-form-item :label="t('admin.v2.navConfig.itemKey')">
-                  <el-input v-model="item.key" />
+                  <div class="v2-nav-config__keyrow">
+                    <el-select v-model="item.key" filterable allow-create default-first-option
+                               class="v2-nav-config__key"
+                               :placeholder="t('admin.v2.navConfig.presetHint')"
+                               @change="applyPresetByKey(index, $event)">
+                      <el-option v-for="p in NAV_ITEM_PRESETS" :key="p.key"
+                                 :label="`${p.label || t('admin.v2.navConfig.presetNoLabel')}（${p.key}）`"
+                                 :value="p.key" />
+                    </el-select>
+
+                  </div>
+                  <div class="v2-nav-config__hint v2-nav-config__keyhint" :title="t('admin.v2.navConfig.presetKeyHint')">{{ t('admin.v2.navConfig.presetKeyHint') }}</div>
                   <span v-if="keyError(item)" class="v2-nav-config__err">{{ keyError(item) }}</span>
                 </el-form-item>
                 <el-form-item :label="t('admin.v2.navConfig.itemIcon')">
@@ -118,23 +163,29 @@
               </el-form>
             </el-card>
           </div>
-          <el-button :disabled="form.items.length >= 5" @click="addSlot">
-            <el-icon><Plus /></el-icon>{{ t('admin.v2.navConfig.addSlot') }}
-          </el-button>
+          <div class="v2-nav-config__addrow">
+            <el-button type="primary" :disabled="form.items.length >= 5" @click="openPresetPicker">
+              <el-icon><Plus /></el-icon>{{ t('admin.v2.navConfig.addSlot') }}
+            </el-button>
+            <el-button :disabled="form.items.length >= 5" @click="addSlot">
+              {{ t('admin.v2.navConfig.presetCustom') }}
+            </el-button>
+            <span class="v2-nav-config__hint">{{ t('admin.v2.navConfig.addSlotHint') }}</span>
+          </div>
           <div v-if="summaryError" class="v2-nav-config__err v2-nav-config__err--summary">{{ summaryError }}</div>
         </div>
 
         <div class="v2-nav-config__preview">
           <div class="v2-nav-config__preview-head">
             <h4 class="v2-nav-config__group">{{ t('admin.v2.navConfig.preview') }}</h4>
-            <el-switch v-model="previewDark" inline-prompt
-                       :active-text="t('admin.v2.navConfig.previewDark')" :inactive-text="t('admin.v2.navConfig.previewLight')"
-                       class="v2-nav-config__preview-switch" />
+            <span class="v2-nav-config__preview-mode">{{ previewDark ? t('admin.v2.navConfig.previewDark') : t('admin.v2.navConfig.previewLight') }}</span>
+            <el-switch v-model="previewDark" class="v2-nav-config__preview-switch"
+                       :aria-label="previewDark ? t('admin.v2.navConfig.previewDark') : t('admin.v2.navConfig.previewLight')" />
           </div>
           <p class="v2-nav-config__hint">{{ t('admin.v2.navConfig.previewHint') }}</p>
           <div class="v2-nav-config__phone" :class="{ 'v2-nav-config__phone--dark': previewDark }">
             <div class="v2-nav-config__screen">
-              <div class="v2-nav-config__screen-text">{{ previewActive ? previewActive : '…' }}</div>
+              <div class="v2-nav-config__screen-text">{{ previewTitle }}</div>
             </div>
             <div class="v2-nav-config__bar" :style="barStyle()">
               <div v-for="item in form.items" :key="item.key" class="v2-nav-config__bar-item"
@@ -151,14 +202,15 @@
         </div>
       </div>
 
-      <el-form v-if="form" label-width="150px" class="v2-nav-config__foot">
+      <el-form v-if="form" label-width="128px" class="v2-nav-config__foot">
         <el-form-item :label="t('admin.v2.navConfig.reasonLabel')">
           <el-input v-model="reason" type="textarea" :rows="2" maxlength="200"
                     :placeholder="t('admin.v2.navConfig.reasonPlaceholder')" />
         </el-form-item>
       </el-form>
 
-      <template #footer>
+      <!-- 失败态没有可保存的内容：footer 整体不渲染，避免「点了没反应」的误导 -->
+      <template v-if="form" #footer>
         <el-button :disabled="loading || saving" @click="resetDefaults">{{ t('admin.v2.navConfig.reset') }}</el-button>
         <el-button :disabled="saving" @click="load">{{ t('admin.v2.navConfig.cancel') }}</el-button>
         <el-button type="primary" :disabled="loading || saving" @click="save">
@@ -167,7 +219,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="iconPicker.open" :title="t('admin.v2.navConfig.iconPickerTitle')" width="560px">
+    <el-dialog v-model="iconPicker.open" :title="t('admin.v2.navConfig.iconPickerTitle')" width="560px" @closed="iconFocus.restore()">
       <el-tabs v-model="iconPicker.tab">
         <el-tab-pane :label="t('admin.v2.navConfig.iconTabBuiltin')" name="builtin">
           <div class="v2-nav-config__icon-grid">
@@ -203,6 +255,35 @@
         </el-tab-pane>
       </el-tabs>
     </el-dialog>
+
+    <el-dialog v-model="presetPicker.open" :title="t('admin.v2.navConfig.presetPickerTitle')" width="720px" @closed="presetFocus.restore()">
+      <p class="v2-nav-config__hint">{{ t('admin.v2.navConfig.presetPickerHint') }}</p>
+      <div class="v2-nav-config__preset-grid">
+        <div v-for="p in NAV_ITEM_PRESETS" :key="p.key"
+             class="v2-nav-config__preset"
+             :class="{ 'v2-nav-config__preset--taken': presetTakenKeys.includes(p.key) }"
+             :data-preset="p.key"
+             role="button"
+             :tabindex="presetTakenKeys.includes(p.key) ? -1 : 0"
+             :aria-disabled="presetTakenKeys.includes(p.key)"
+             @click="addPresetSlot(p.key)"
+             @keydown.enter.prevent="addPresetSlot(p.key)"
+             @keydown.space.prevent="addPresetSlot(p.key)">
+          <div class="v2-nav-config__preset-icon" :style="{ backgroundImage: builtinIconDataUri(p.icon, '#000000') }" />
+          <div class="v2-nav-config__preset-text">
+            <strong>{{ p.label || t('admin.v2.navConfig.presetNoLabel') }}</strong>
+            <span class="v2-nav-config__hint">{{ p.key }} · {{ p.note }}</span>
+          </div>
+          <el-tag v-if="presetTakenKeys.includes(p.key)" size="small" type="info">
+            {{ t('admin.v2.navConfig.presetTaken') }}
+          </el-tag>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="presetPicker.open = false">{{ t('admin.v2.navConfig.cancel') }}</el-button>
+        <el-button type="primary" plain @click="addCustomFromPicker">{{ t('admin.v2.navConfig.presetCustom') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -233,8 +314,10 @@ import {
   type AdminNavConfigUpdateRequest,
 } from '../../api/admin'
 import { formatRfc3339 } from '../shared/format'
+import { useDialogFocusReturn } from '../../shared/dialog-focus'
 import { BUILTIN_NAV_ICONS, builtinIconDataUri } from './nav-icons'
 import { NAV_PAGE_REGISTRY } from './page-registry'
+import { NAV_ITEM_PRESETS, findNavItemPreset } from './nav-presets'
 import { Plus } from '@element-plus/icons-vue'
 
 const { t } = useI18n()
@@ -270,6 +353,11 @@ interface DraftForm {
   selectedColor: string
   height: number
   borderStyle: 'black' | 'white' | 'none'
+  /** 上边框粗细（rpx）：0=无边框 */
+  borderWidth: number
+  /** 上边框颜色 #RRGGBB；''=按 borderStyle 预设 */
+  borderColor: string
+  borderLineStyle: 'solid' | 'dashed' | 'dotted'
 }
 
 function toDraftItem(item: AdminNavConfig['items'][number], cfg: AdminNavConfig): DraftItem {
@@ -295,7 +383,7 @@ function effectiveColor(item: DraftItem, selected: boolean): string {
   const explicit = selected ? item.selectedColorExplicit : item.colorExplicit
   const value = selected ? item.selectedColor : item.color
   if (explicit && value) return value
-  const global = selected ? (form.value?.selectedColor ?? '#141414') : (form.value?.color ?? '#999999')
+  const global = selected ? (form.value?.selectedColor ?? '#000000') : (form.value?.color ?? '#000000')
   return global
 }
 
@@ -303,12 +391,20 @@ const loading = ref(false)
 const saving = ref(false)
 const version = ref(0)
 const loaded = ref<AdminNavConfig | null>(null)
+/** 加载失败原因（可见错误块用；空串 = 无错误）。失败时 form 保持 null，绝不塞默认值——
+ *  那样会让运营在「一份并不存在的配置」上编辑并保存，直接覆盖线上底栏。 */
+const loadError = ref('')
 const form = ref<DraftForm | null>(null)
 const reason = ref('')
 const snapshotJson = ref('')
 const previewActive = ref('')
 // 深色预览：模拟「页面环境」深色（只影响 screen 区；底栏如实显示运营配置色——与线上语义一致）
 const previewDark = ref(false)
+const previewTitle = computed(() => {
+  const item = form.value?.items.find((it) => it.key === previewActive.value)
+  if (!item) return '…'
+  return item.label || NAV_PAGE_REGISTRY.find((p) => p.path === item.path)?.label || item.key
+})
 
 const dirty = computed(() => form.value !== null && form.value !== undefined && snapshotJson.value !== '' && JSON.stringify(pruneDraft(form.value)) !== snapshotJson.value)
 
@@ -351,6 +447,7 @@ const summaryError = computed(() => {
     if (pathError(item)) return pathError(item)
     if (colorError(item.color) || colorError(item.selectedColor)) return t('admin.v2.navConfig.invalidColor')
   }
+  if (form.value.borderColor && !HEX_RE.test(form.value.borderColor)) return t('admin.v2.navConfig.invalidBorderColor')
   return ''
 })
 
@@ -358,10 +455,15 @@ const _canSave = computed(() => form.value !== null && form.value !== undefined 
 
 async function load(): Promise<void> {
   loading.value = true
+  loadError.value = ''
   try {
     const cfg = await getNavConfig()
     applyConfig(cfg)
-  } catch {
+  } catch (error) {
+    const rec = error as { httpStatus?: number; code?: string; message?: string }
+    loadError.value = rec.httpStatus
+      ? `HTTP ${rec.httpStatus}${rec.code ? ' · ' + rec.code : ''}`
+      : (rec.code || rec.message || 'network error')
     ElMessage.error(t('admin.v2.navConfig.loadFailed'))
   } finally {
     loading.value = false
@@ -378,6 +480,9 @@ function applyConfig(cfg: AdminNavConfig): void {
     selectedColor: cfg.selectedColor,
     height: cfg.height,
     borderStyle: cfg.borderStyle === 'white' || cfg.borderStyle === 'none' ? cfg.borderStyle : 'black',
+    borderWidth: typeof cfg.borderWidth === 'number' ? Math.min(16, Math.max(0, cfg.borderWidth)) : 1,
+    borderColor: typeof cfg.borderColor === 'string' && HEX_RE.test(cfg.borderColor) ? cfg.borderColor : '',
+    borderLineStyle: cfg.borderLineStyle === 'dashed' || cfg.borderLineStyle === 'dotted' ? cfg.borderLineStyle : 'solid',
   }
   snapshotJson.value = JSON.stringify(pruneDraft(form.value))
   reason.value = ''
@@ -389,7 +494,7 @@ function applyConfig(cfg: AdminNavConfig): void {
 function defaultDraftForm(): DraftForm {
   const item = (key: string, label: string, icon: string, path: string, raised = false, badge: '' | 'unread' = ''): DraftItem => ({
     key, label, icon, selectedIcon: null, useSameSelectedIcon: true, iconSize: 52,
-    color: '#999999', selectedColor: '#141414',
+    color: '#000000', selectedColor: '#000000',
     colorExplicit: false, selectedColorExplicit: false,
     path, raised, badge,
   })
@@ -402,10 +507,13 @@ function defaultDraftForm(): DraftForm {
       item('profile', '我的', 'profile', '/v2/pages/profile/index'), // bug4-ignore: 导航项数据默认值（小程序内容，不是后台 UI 文案）
     ],
     backgroundColor: '#ffffff',
-    color: '#999999',
-    selectedColor: '#141414',
+    color: '#000000',
+    selectedColor: '#000000',
     height: 120,
     borderStyle: 'black',
+    borderWidth: 1,
+    borderColor: '',
+    borderLineStyle: 'solid',
   }
 }
 
@@ -443,14 +551,84 @@ function addSlot(): void {
     useSameSelectedIcon: true,
     iconSize: 52,
     // 新槽位默认继承全局色（非显式）：改全局色会跟着变；用户点选颜色后固化为显式
-    color: form.value?.color ?? '#999999',
-    selectedColor: form.value?.selectedColor ?? '#141414',
+    color: form.value?.color ?? '#000000',
+    selectedColor: form.value?.selectedColor ?? '#000000',
     colorExplicit: false,
     selectedColorExplicit: false,
     path: '/v2/pages/feed/index',
     raised: false,
     badge: '',
   })
+}
+
+/** 预设对话框状态 */
+const presetPicker = reactive({ open: false })
+
+/** 当前草稿里已占用的预设键（用于在对话框里标「已添加」并禁止重复加）。 */
+const presetTakenKeys = computed(() => (form.value?.items ?? []).map((it) => it.key))
+
+const presetFocus = useDialogFocusReturn()
+const iconFocus = useDialogFocusReturn()
+
+function openPresetPicker(): void {
+  presetFocus.remember()
+  if (!form.value || form.value.items.length >= 5) return
+  presetPicker.open = true
+}
+
+/** 按预设加一个槽位：key/名称/图标/路径/凸起/角标一次到位，不需要运营自己编 key。 */
+function addPresetSlot(presetKey: string): void {
+  const items = form.value?.items
+  const preset = findNavItemPreset(presetKey)
+  if (!items || !preset) return
+  if (items.some((it) => it.key === preset.key)) {
+    ElMessage.warning(t('admin.v2.navConfig.presetTaken'))
+    return
+  }
+  if (items.length >= 5) return
+  items.push({
+    key: preset.key,
+    label: preset.label,
+    icon: preset.icon,
+    selectedIcon: null,
+    useSameSelectedIcon: true,
+    iconSize: 52,
+    color: form.value?.color ?? '#000000',
+    selectedColor: form.value?.selectedColor ?? '#000000',
+    colorExplicit: false,
+    selectedColorExplicit: false,
+    path: preset.path,
+    raised: preset.raised === true,
+    badge: preset.badge === 'unread' ? 'unread' : '',
+  })
+  presetPicker.open = false
+  previewActive.value = preset.key
+}
+
+function addCustomFromPicker(): void {
+  presetPicker.open = false
+  addSlot()
+}
+
+/** 槽位内切换「唯一键」：选中预设键时把名称/图标/路径/凸起/角标一起补齐（自定义键则只改 key）。 */
+function applyPresetByKey(index: number, value: string | number | boolean): void {
+  const item = form.value?.items[index]
+  if (!item) return
+  const key = String(value ?? '')
+  const preset = findNavItemPreset(key)
+  // 自定义键：只落 key（el-select 的 v-model 通常已写入，这里保证 handler 直调也不丢）
+  if (!preset) {
+    item.key = key
+    return
+  }
+  item.key = preset.key
+  item.label = preset.label
+  item.icon = preset.icon
+  item.selectedIcon = null
+  item.useSameSelectedIcon = true
+  item.path = preset.path
+  item.raised = preset.raised === true
+  item.badge = preset.badge === 'unread' ? 'unread' : ''
 }
 
 function markColorExplicit(index: number, which: 'color' | 'selectedColor'): void {
@@ -490,6 +668,7 @@ const mediaUrls = ref<Record<string, string>>({})
 const mediaPromises = new Map<string, Promise<void>>()
 
 function openPicker(index: number, which: 'icon' | 'selectedIcon'): void {
+  iconFocus.remember()
   iconPicker.slotIndex = index
   iconPicker.which = which
   iconPicker.tab = 'builtin'
@@ -500,7 +679,7 @@ function openPicker(index: number, which: 'icon' | 'selectedIcon'): void {
 
 function pickerTint(): string {
   const item = form.value?.items[iconPicker.slotIndex]
-  if (!item) return '#141414'
+  if (!item) return '#000000'
   return effectiveColor(item, iconPicker.which === 'selectedIcon')
 }
 
@@ -589,17 +768,24 @@ function iconBg(item: DraftItem, selected: boolean): string {
   }
   if (MEDIA_RE.test(ref)) {
     const url = mediaUrls.value[mediaIdOf(ref)]
-    return url ? `background-image:url(${url});background-size:contain;` : 'background-color:#f5f5f7;'
+    return url ? `background-image:url(${url});background-size:contain;` : 'background-color:#000000;'
   }
   if (/^https?:\/\//.test(ref)) return `background-image:url(${ref});background-size:contain;`
-  return 'background-color:#f5f5f7;'
+  return 'background-color:#000000;'
 }
 
 // ---------- 实时预览（手机壳）----------
 function barStyle(): string {
-  const h = form.value?.height ?? 120
-  const bg = form.value?.backgroundColor ?? '#ffffff'
-  return `height:${Math.round(h * 0.5)}px;background:${bg};`
+  const f = form.value
+  const h = f?.height ?? 120
+  const bg = f?.backgroundColor ?? '#ffffff'
+  const width = f?.borderWidth ?? 1
+  const line = f?.borderLineStyle ?? 'solid'
+  const color = f?.borderColor || (f?.borderStyle === 'white' ? '#ffffff' : '#000000')
+  const borderTop = !f || f.borderStyle === 'none' || width <= 0
+    ? '0px solid transparent'
+    : `${Math.max(1, width / 2)}px ${line} ${color}`
+  return `height:${Math.round(h * 0.5)}px;background:${bg};border-top:${borderTop};`
 }
 
 function barIconStyle(item: DraftItem): string {
@@ -640,6 +826,9 @@ function buildPayload(): AdminNavConfigUpdateRequest {
     selectedColor: f.selectedColor,
     height: f.height,
     borderStyle: f.borderStyle,
+    borderWidth: f.borderWidth,
+    ...(f.borderColor ? { borderColor: f.borderColor } : {}),
+    borderLineStyle: f.borderLineStyle,
   }
 }
 
@@ -736,11 +925,11 @@ onMounted(() => {
   font-size: 15px;
 }
 .v2-nav-config__dirty {
-  color: #e6a23c;
+  color: var(--feige-warning-text);
   font-size: 12px;
 }
 .v2-nav-config__meta {
-  color: #909399;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-nav-config__note {
@@ -779,6 +968,14 @@ onMounted(() => {
   color: var(--feige-text-secondary);
   font-size: 12px;
 }
+.v2-nav-config__swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-left: 8px;
+  border: 1px solid var(--feige-border-color);
+  border-radius: 4px;
+}
 .v2-nav-config__err {
   color: var(--feige-danger);
   font-size: 12px;
@@ -810,7 +1007,7 @@ onMounted(() => {
   height: 22px;
   border-radius: 50%;
   background: var(--feige-primary);
-  color: #fff;
+  color: var(--feige-text-inverse);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -850,38 +1047,46 @@ onMounted(() => {
   justify-content: space-between;
   gap: 8px;
 }
+.v2-nav-config__preview-mode {
+  font-size: 12px;
+  color: var(--feige-text-secondary);
+}
 .v2-nav-config__preview-switch {
   flex: none;
+  --el-switch-on-color: var(--feige-primary);
+  --el-switch-off-color: var(--feige-primary-lighter);
 }
 .v2-nav-config__phone {
   width: 260px;
   margin: 0 auto;
   border-radius: 24px;
-  border: 6px solid #1f2329;
-  background: #f5f7fa;
+  border: 6px solid var(--feige-border-color);
+  background: var(--feige-surface);
   overflow: hidden;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  box-shadow: none;
 }
 /* 深色预览：只模拟「页面环境」深色（screen 区），底栏如实呈现运营配置色/边框——与线上深浅主题语义一致 */
 .v2-nav-config__phone--dark {
-  background: #141414;
+  background: var(--feige-surface);
 }
 .v2-nav-config__phone--dark .v2-nav-config__screen {
-  background: #1f2329;
-  color: #f5f5f7;
+  background:
+    radial-gradient(120% 82% at 50% 0%, #1d3a63 0%, rgba(13, 27, 48, 0) 62%),
+    linear-gradient(180deg, #10203a 0%, #0b1424 55%, #091320 100%);
+  color: #e8f1ff;
 }
 .v2-nav-config__screen {
   height: 320px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #c0c4cc;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-nav-config__bar {
   display: flex;
   align-items: stretch;
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  border-top: 1px solid #000000;
   padding: 4px 8px;
 }
 .v2-nav-config__bar-item {
@@ -899,7 +1104,7 @@ onMounted(() => {
   background: #ffffff;
   border-radius: 14px;
   margin-top: -4px;
-  box-shadow: 0 2px 8px rgba(16, 24, 40, 0.14);
+  box-shadow: none;
 }
 .v2-nav-config__bar-icon {
   background-repeat: no-repeat;
@@ -920,7 +1125,7 @@ onMounted(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #e5484d;
+  background: var(--feige-danger);
 }
 .v2-nav-config__hidden {
   display: none;
@@ -955,8 +1160,8 @@ onMounted(() => {
   background: var(--el-fill-color-light);
 }
 .v2-nav-config__icon-cell--selected {
-  border-color: var(--feige-primary);
-  background: var(--feige-primary-5);
+  border-color: var(--feige-primary-text);
+  background: var(--feige-primary-10);
 }
 .v2-nav-config__icon-cell-icon {
   width: 40px;
@@ -964,6 +1169,107 @@ onMounted(() => {
   background-repeat: no-repeat;
   background-position: center;
   background-size: contain;
+}
+.v2-nav-config__loadfail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 18px;
+  border: 1px dashed var(--feige-danger);
+  border-radius: 10px;
+  background: var(--feige-danger-bg, #fdecea);
+  margin-bottom: 14px;
+}
+.v2-nav-config__loadfail-text strong {
+  font-size: 14px;
+  color: var(--feige-danger-text);
+}
+.v2-nav-config__loadfail-text p {
+  margin: 6px 0 0;
+}
+.v2-nav-config__keyrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.v2-nav-config__key {
+  width: 220px;
+}
+.v2-nav-config__keyhint {
+  display: block;
+  margin-top: 4px;
+  /* 槽位列只有 ~220px：折行会变成「…/跳转页」半截第二行，单行省略 + title 看全文更整齐 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2-nav-config__slot-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-nav-config__addrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.v2-nav-config__preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  max-height: 420px;
+  overflow: auto;
+  margin-top: 10px;
+}
+.v2-nav-config__preset {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--feige-border-color-strong);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: none;
+}
+.v2-nav-config__preset:hover {
+  border-color: var(--feige-primary-text);
+  background: var(--feige-primary-5);
+}
+/* 卡片是 div 充当按钮：键盘走到这里必须有可见焦点环，否则 Tab 一次就找不到自己在哪 */
+.v2-nav-config__preset:focus-visible {
+  border-color: var(--feige-primary-text);
+  background: var(--feige-primary-5);
+  outline: 2px solid var(--feige-primary-text);
+  outline-offset: 2px;
+}
+.v2-nav-config__preset--taken:focus-visible {
+  outline: none;
+}
+.v2-nav-config__preset--taken {
+  border-style: dashed;
+  cursor: not-allowed;
+}
+.v2-nav-config__preset-icon {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+}
+.v2-nav-config__preset-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.v2-nav-config__preset-text strong {
+  font-size: 13px;
+  color: var(--feige-text-primary);
 }
 .v2-nav-config__lib-more {
   text-align: center;

@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b2,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2InfrastructureConfiguration.java,351,完整读,351,无问题,,已读 1-351，装配层 fail-closed；events.transport 缺省 memory 由 ProductionCapabilityGuard 在 prod 强制 rabbit,GAP2@wave1
+GAP2-b2,admin,apps/admin/src/v2/views/notification-channels/index.vue,322,完整读,322,无问题,,已读 1-322，渠道配置页占位符闸与 fail-closed 语义正确,GAP2@wave1
+GAP2-b2,admin,apps/admin/src/v2/views/media-review/index.vue,297,完整读,297,只能静态判断,GAP2-P3-001,已读 1-297；busy 标志在签名 URL 时禁用整表按钮（含通过/拒绝）,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2AdapterConfiguration.java,286,完整读,286,无问题,,已读 1-286；enabled=true 必填校验齐全，微信订阅模板缺省 fail-closed 设计正确,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/services/api/identity.ts,284,完整读,284,无问题,,已读 1-284；DELETE 带 body 为合规 reason 设计，切校落盘+清缓存正确,GAP2@wave1
+GAP2-b2,admin,apps/admin/src/v2/views/operation/ad-slots.vue,280,完整读,280,有问题,GAP2-P2-001,已读 1-280；管理端可建广告位但小程序无投放读取端点（页面自带 warning 155-158）,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/services/realtime-notify.ts,249,完整读,249,无问题,,已读 1-249；generation 令牌+退避重连+seen 去重正确,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2EventConsumerConfiguration.java,243,完整读,243,只能静态判断,GAP2-P3-004,已读 1-243；MANUAL ack 钉死，畸形事件转 DLX；decode 未归类 IllegalArgumentException 不 ack 不 nack,GAP2@wave1
+GAP2-b2,admin,apps/admin/src/v2/views/notifications/index.vue,237,完整读,237,无问题,,已读 1-237；服务端筛选+二次确认+未读数信封保留上一次,GAP2@wave1
+GAP2-b2,admin,apps/admin/src/v2/views/monitoring/errors/index.vue,225,完整读,225,无问题,,已读 1-225；处置需理由≥2 字符，OPEN 态才可用按钮,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/services/api/media.ts,209,完整读,209,无问题,,已读 1-209；纯 TS SHA-256 长度位高 32/低 32 位计算正确，H5 走同源代写,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminMediaModerationController.java,201,完整读,201,无问题,,已读 1-201；队列 SQL 过滤+乐观锁裁决+policyVersion 快照正确,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2EventBusinessHandlerConfiguration.java,196,完整读,196,有问题,GAP2-P2-002,已读 1-196；登记表唯一来源；announcement.published 无消费者（需 PM 决策扇出语义）,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/services/api/refresh-lease.ts,167,完整读,167,无问题,,已读 1-167；Web Locks 原子抢租+心跳续期+三类结局正确,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2Secrets.java,157,完整读,157,无问题,,已读 1-157；密钥启动期强校验，access/refresh 域分离，toString 不泄密钥,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/services/api/growth.ts,153,完整读,153,无问题,,已读 1-153；路径常量表，邀请/任务/兑换端点齐全,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/services/api/device.ts,148,完整读,148,无问题,,已读 1-148；设备身份进程单例，FNV-1a 两遍指纹，Web Crypto 不可用降级 PRNG（非密钥用途）,GAP2@wave1
+GAP2-b2,admin,apps/admin/src/v2/views/login/PasswordStrengthMeter.vue,139,完整读,139,无问题,,已读 1-139；纯展示组件不回写 v-model,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/CachingAdminIpWhitelistMatcher.java,125,完整读,125,无问题,,已读 1-125；require-configured 模式空表/读库失败 fail-closed，有旧快照继续按旧快照执行,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2ProductionCapabilityGuard.java,123,完整读,123,无问题,,已读 1-123；afterSingletonsInstantiated 校验，prod/staging enforce 不可关,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2MfaController.java,119,完整读,119,无问题,,已读 1-119；secretRef 按 actorId 重组防 IDOR，仅支持 TOTP,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java,119,完整读,119,无问题,,已读 1-119；原始报文透传，天阙独立验签端口未装配 503 fail-closed,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/pages-trade/errand-order/index.vue,114,完整读,2273,无问题,,已读 2093-2273（SCSS 段，无逻辑）,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2AuthenticationFilter.java,112,完整读,112,无问题,,已读 1-112；带坏令牌的公开请求仍被拒，公开路径逐条列明,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/AdminStateVocabulary.java,103,完整读,823,无问题,,已读 721-823；出参枚举闸 requireEmitted/requirePresent/emitOrOmit,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/services/api/money.ts,93,完整读,93,无问题,,已读 1-93；金额全 minor 整数，退款/提现 skipRetry,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/observability/V2MetricsFilter.java,92,完整读,92,无问题,,已读 1-92；请求分母计数，未映射路由记 UNMAPPED,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/campus/V2AccountAppealController.java,92,完整读,92,有问题,GAP2-P3-002,已读 1-92；公开申诉端点每次加载全量公开目录做 anyMatch,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/services/api/client.ts,89,完整读,1097,无问题,,已读 1010-1097；游标分页 normalizePage 契约校验,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java,88,完整读,983,无问题,,已读 896-983；幂等键指纹比对+导出状态机闭合,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandRatingController.java,79,完整读,79,无问题,,已读 1-79；评分 0-100 校验，actor 取签名态,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/OutboxDispatcher.java,75,完整读,75,无问题,,已读 1-75；fixedDelay 不自我堆积，异常返回空 Outcome 由租约到期接手,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2EventOperationsConfiguration.java,74,完整读,74,无问题,,已读 1-74；DLQ 重驱+积压 Gauge 装配,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2NotificationPreferenceController.java,73,完整读,73,无问题,,已读 1-73；PUT 全量替换，不可退订 kind 由领域服务判定,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/IdempotentCommandRepository.java,71,完整读,71,无问题,,已读 1-71；幂等 Claim 带请求指纹，兼容构造器标注仅供测试,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/security/AdminIpWhitelistStartupCheck.java,71,完整读,71,无问题,,已读 1-71；prod 空表 fail-closed 拒绝启动，含 SQL 修复示例,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/WriteGate.java,70,完整读,70,无问题,,已读 1-70；闸门文件缺失/异常值一律停写，不对称失败设计正确,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/pages-trade/errand-publish/index.vue,67,完整读,675,无问题,,已读 609-675（SCSS 段，无逻辑）,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2GrowthTaskController.java,66,完整读,66,无问题,,已读 1-66；任务领取按自然日幂等,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/ChannelPaymentSupport.java,64,完整读,64,无问题,,已读 1-64；渠道 kill switch 拦截新意图，openid 未绑定 503,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/services/api/lowcode.ts,62,完整读,62,无问题,,已读 1-62；资产 URL 缓存并发去重，失败回空字符串,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2RealtimeJson.java,59,完整读,59,有问题,GAP2-P3-003,已读 1-59；chat.message 包装与通知帧共用 type 字符串,GAP2@wave1
+GAP2-b2,mini-program,apps/mini-program/src/v2/pages-trade/rider-onboarding/index.vue,59,完整读,877,无问题,,已读 820-877（SCSS 段，无逻辑）,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandQuoteController.java,57,完整读,57,无问题,,已读 1-57；距离 0-50km 校验，未发布策略 503,GAP2@wave1
+GAP2-b2,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandRatingController.java,56,完整读,56,无问题,,已读 1-56；管理端读双方评价全集，append-only 无写动作,GAP2@wave1

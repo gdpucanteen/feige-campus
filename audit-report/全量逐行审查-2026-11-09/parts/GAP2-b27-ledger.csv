@@ -1,0 +1,2 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b27,packages,packages/i18n/src/locales/zh-TW.json,9151,完整读,9151,有问题,GAP2-P2-001;GAP2-P2-002;GAP2-P2-003;GAP2-P2-004;GAP2-P2-005;GAP2-P3-001;GAP2-P3-002;GAP2-P3-003,已读 1-9151（清单登记 8843，实际末行 9151，差 308 行按实际为准）；术语三写法混用/8404 硬编码校名/8610 残缺文案/重复死键,GAP2@wave1

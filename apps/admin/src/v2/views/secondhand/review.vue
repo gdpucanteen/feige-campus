@@ -29,7 +29,7 @@
         <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <template v-else>
-        <el-table v-loading="busy" :data="rows">
+        <el-table v-loading="busy" :data="rows" class="v2-sh-review__table">
           <el-table-column :label="t('admin.v2.secondhandReview.colMedia')" width="90">
             <template #default="{ row }">
               <el-image
@@ -52,7 +52,11 @@
                   {{ formatMoneyMinor(row.priceAmountMinor) }} · {{ CONDITION_LABELS[row.conditionLevel] ? t(CONDITION_LABELS[row.conditionLevel]) : row.conditionLevel }}
                   <el-tag v-if="row.anonymous" size="small" type="info">{{ t('admin.v2.secondhandReview.tagAnonymous') }}</el-tag>
                 </span>
-                <span class="v2-sh-review__item-meta">{{ t('admin.v2.secondhandReview.sellerPrefix', { seller: row.seller?.handle || row.seller?.authorId }) }}</span>
+                <span class="v2-sh-review__item-meta">
+                  <img v-if="sellerAvatar(row.seller)" :src="sellerAvatar(row.seller) ?? undefined"
+                       class="v2-sh-review__anon-avatar" alt="" />
+                  {{ t('admin.v2.secondhandReview.sellerPrefix', { seller: sellerLabel(row.seller) }) }}
+                </span>
               </div>
             </template>
           </el-table-column>
@@ -62,8 +66,12 @@
           <el-table-column :label="t('admin.v2.secondhandReview.colPublishedAt')" min-width="160">
             <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="260">
+          <el-table-column fixed="right" :label="t('admin.v2.common.colActions')" width="210"
+                           class-name="v2-sh-review__actions-col">
             <template #default="{ row }">
+              <el-button size="small" :disabled="busy" @click="openDetail(row as ListingRow)">
+                {{ t('admin.v2.secondhandReview.actionDetail') }}
+              </el-button>
               <template v-if="row.state === 'REVIEWING'">
                 <el-button size="small" type="primary" :disabled="busy" @click="openDecision(row as ListingRow, 'APPROVE')">
                   {{ t('admin.v2.secondhandReview.approveBtn') }}
@@ -89,6 +97,129 @@
         <el-empty v-if="rows.length === 0 && phase === 'ready'" :description="t('admin.v2.secondhandReview.emptyListings')" />
       </template>
     </el-card>
+
+    <el-drawer
+      v-model="detailVisible"
+      :title="t('admin.v2.secondhandReview.detailTitle')"
+      size="720px"
+      destroy-on-close
+    >
+      <div v-if="detailLoading" class="v2-sh-review__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="detailError" class="v2-sh-review__phase v2-sh-review__phase--error">
+        <p>{{ detailError }}</p>
+        <el-button @click="reloadDetail">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
+      <template v-else-if="detail">
+        <!-- 商品主体：全字段直读契约行，不在页面上再复刻一份形状 -->
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item :label="t('admin.v2.common.colTitle')" :span="2">
+            {{ detail.listing.title }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailSeller')">
+            <img v-if="sellerAvatar(detail.listing.seller)" :src="sellerAvatar(detail.listing.seller) ?? undefined"
+                 class="v2-sh-review__anon-avatar" alt="" />
+            {{ sellerLabel(detail.listing.seller) }}
+            <el-tag v-if="detail.listing.anonymous" size="small" type="info">
+              {{ t('admin.v2.secondhandReview.tagAnonymous') }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colVerification')">
+            {{ detail.listing.seller.verification || t('admin.v2.common.notSet') }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailPrice')">
+            {{ formatMoneyMinor(detail.listing.priceAmountMinor) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailOriginalPrice')">
+            {{ detail.listing.originalPriceMinor != null ? formatMoneyMinor(detail.listing.originalPriceMinor) : t('admin.v2.secondhandReview.detailNoValue') }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailCondition')">
+            {{ CONDITION_LABELS[detail.listing.conditionLevel ?? ''] ? t(CONDITION_LABELS[detail.listing.conditionLevel ?? '']) : detail.listing.conditionLevel }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailCategory')">
+            {{ detail.listing.category || t('admin.v2.secondhandReview.detailNoValue') }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colState')">
+            {{ STATE_LABELS[detail.listing.state] ? t(STATE_LABELS[detail.listing.state]) : detail.listing.state }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailViewCount')">
+            {{ detail.listing.viewCount ?? 0 }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailTradeMode')">
+            {{ tradeModeLabel(detail.listing.tradeMode) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailTradeLocation')">
+            {{ detail.listing.tradeLocation || t('admin.v2.secondhandReview.detailNoValue') }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailContactPolicy')">
+            {{ contactPolicyLabel(detail.listing.contactPolicy) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailEscrow')">
+            {{ detail.listing.escrowSupported ? t('admin.v2.secondhandReview.escrowYes') : t('admin.v2.secondhandReview.detailNoValue') }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailCreatedAt')">
+            {{ formatRfc3339(detail.listing.createdAt) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandReview.detailUpdatedAt')">
+            {{ detail.listing.updatedAt ? formatRfc3339(detail.listing.updatedAt) : t('admin.v2.secondhandReview.detailNoValue') }}
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <h4 class="v2-sh-review__section">{{ t('admin.v2.secondhandReview.detailDescription') }}</h4>
+        <p class="v2-sh-review__desc">{{ detail.listing.description || t('admin.v2.secondhandReview.detailNoValue') }}</p>
+
+        <h4 class="v2-sh-review__section">{{ t('admin.v2.secondhandReview.detailMedia') }}</h4>
+        <div v-if="detailMediaUrls.length" class="v2-sh-review__gallery">
+          <el-image
+            v-for="(url, index) in detailMediaUrls"
+            :key="url || index"
+            class="v2-sh-review__gallery-img"
+            :src="url"
+            :preview-src-list="detailMediaUrls.filter(Boolean)"
+            :initial-index="index"
+            fit="cover"
+            hide-on-click-modal
+            preview-teleported
+          />
+        </div>
+        <p v-else class="v2-sh-review__desc">{{ t('admin.v2.secondhandReview.detailNoValue') }}</p>
+
+        <h4 class="v2-sh-review__section">
+          {{ t('admin.v2.secondhandReview.detailComments', { count: detail.comments.length }) }}
+        </h4>
+        <el-table v-if="detail.comments.length" :data="detail.comments" size="small">
+          <el-table-column :label="t('admin.v2.secondhandReview.commentAuthor')" min-width="150">
+            <template #default="{ row }">
+              <span class="v2-sh-review__comment-author">{{ row.authorId }}</span>
+              <el-tag v-if="row.anonymous" size="small" type="info">
+                {{ t('admin.v2.secondhandReview.commentAnonymous') }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colBody')" min-width="240">
+            <template #default="{ row }"><span class="v2-sh-review__comment-body">{{ row.body }}</span></template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colVerification')" width="120">
+            <template #default="{ row }">{{ row.verification || t('admin.v2.common.notSet') }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" width="160">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column fixed="right" :label="t('admin.v2.common.colActions')" width="90">
+            <template #default="{ row }">
+              <el-button size="small" type="danger" :disabled="commentBusy" @click="openDeleteComment(row)">
+                {{ t('admin.v2.secondhandReview.commentDeleteBtn') }}
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <p v-else class="v2-sh-review__desc">{{ t('admin.v2.secondhandReview.detailCommentsEmpty') }}</p>
+        <div v-if="detail.commentsHasMore" class="v2-sh-review__more">
+          <el-button :disabled="commentBusy" @click="loadMoreComments">
+            {{ t('admin.v2.secondhandReview.commentsMore') }}
+          </el-button>
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -99,9 +230,18 @@
  */
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessageBox } from 'element-plus'
-import { listSecondhandReviewQueue, reviewSecondhandListing, takedownSecondhandListing, getAdminMediaDownloadUrl } from '@/v2/api/admin'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  adminDeleteListingComment,
+  getAdminSecondhandListingDetail,
+  getAdminMediaDownloadUrl,
+  listSecondhandReviewQueue,
+  reviewSecondhandListing,
+  takedownSecondhandListing,
+} from '@/v2/api/admin'
+import type { AdminSecondhandListingDetail } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
+import { anonymousAvatarSrc, anonNameOr, isAnonAuthor } from '@/v2/views/shared/anonymous-display'
 import { SECONDHAND_LISTING_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '@/v2/views/shared/format'
 import type { components } from '@api-schema'
 
@@ -117,6 +257,17 @@ type Schemas = components['schemas']
 type ListingRow = Schemas['SecondhandListing'] & {
   /** 已签发的媒体直链（缩略图 + 图集预览用）；解析失败或缺图时为空数组。 */
   mediaUrls?: string[]
+}
+
+/** 匿名卖家：persona 昵称在前、真实昵称/ID 在后；非匿名卖家一字不改。 */
+function sellerLabel(seller: ListingRow['seller'] | null | undefined): string {
+  const real = seller?.handle || seller?.authorId || ''
+  if (!isAnonAuthor(seller)) return real
+  return `${anonNameOr(seller, t('admin.v2.secondhandReview.tagAnonymous'))} · ${real}`
+}
+
+function sellerAvatar(seller: ListingRow['seller'] | null | undefined): string | null {
+  return isAnonAuthor(seller) ? anonymousAvatarSrc(seller?.anonymousAvatar) : null
 }
 
 function errorTextOf(cause: unknown, fallback: string): string {
@@ -136,6 +287,19 @@ const CONDITION_LABELS: Record<string, string> = {
 }
 const rows = ref<ListingRow[]>([])
 const nextCursor = ref<string | null>(null)
+
+// ---------------------------------------------------------------- 详情抽屉（2026-11-07）
+// 队列只能看行；时间线/档案里点开一件商品时此前无端点可走。抽屉直读单条详情 + 留言首屏，
+// 留言删除的入口也在这里（服务端 adminDeleteComment 早已存在，此前没有页面可达）。
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detailError = ref('')
+const detailId = ref('')
+const detail = ref<AdminSecondhandListingDetail | null>(null)
+const detailMediaUrls = ref<string[]>([])
+const commentBusy = ref(false)
+/** 详情请求代次：换商品/重试时旧响应迟到不得覆盖新抽屉。 */
+let detailGeneration = 0
 
 /**
  * 为每行签发媒体直链：审核队列原先只显示标题价格，运营看不到商品图。
@@ -236,6 +400,119 @@ async function openDecision(row: ListingRow, decision: 'APPROVE' | 'REJECT'): Pr
 
 onMounted(() => { void reload() })
 
+// ---------------------------------------------------------------- 详情 / 留言治理
+
+function tradeModeLabel(value: string | null | undefined): string {
+  const map: Record<string, string> = {
+    F2F: 'admin.v2.secondhandReview.tradeModeF2F',
+    EXPRESS: 'admin.v2.secondhandReview.tradeModeExpress',
+    EXPRESS_PAID: 'admin.v2.secondhandReview.tradeModeExpressPaid',
+  }
+  if (!value) return t('admin.v2.secondhandReview.detailNoValue')
+  return map[value] ? t(map[value]) : value
+}
+
+function contactPolicyLabel(value: string | null | undefined): string {
+  const map: Record<string, string> = {
+    DM_ONLY: 'admin.v2.secondhandReview.contactPolicyDmOnly',
+    DM_OR_VERIFY: 'admin.v2.secondhandReview.contactPolicyDmOrVerify',
+  }
+  if (!value) return t('admin.v2.secondhandReview.detailNoValue')
+  return map[value] ? t(map[value]) : value
+}
+
+/** 逐张签发媒体直链（与队列缩略图同一口径：单张失败落空串，不阻断详情）。 */
+async function signDetailMedia(mediaIds: string[] | undefined): Promise<string[]> {
+  if (!mediaIds?.length) return []
+  return Promise.all(mediaIds.map(async (mediaId) => {
+    try {
+      return (await getAdminMediaDownloadUrl(mediaId, { skipCache: true })).url
+    } catch {
+      return ''
+    }
+  }))
+}
+
+async function openDetail(row: ListingRow): Promise<void> {
+  detailId.value = row.id
+  detail.value = null
+  detailError.value = ''
+  detailMediaUrls.value = []
+  detailVisible.value = true
+  await reloadDetail()
+}
+
+async function reloadDetail(): Promise<void> {
+  if (!detailId.value) return
+  const generation = ++detailGeneration
+  detailLoading.value = true
+  detailError.value = ''
+  try {
+    const response = await getAdminSecondhandListingDetail(detailId.value, { limit: 20 })
+    if (generation !== detailGeneration) return
+    detail.value = response
+    detailMediaUrls.value = await signDetailMedia(response.listing.mediaIds)
+  } catch (cause) {
+    if (generation !== detailGeneration) return
+    // 失败就把 detail 置空：不拿列表行冒充详情（列表行没有描述/留言/交易口径）
+    detail.value = null
+    detailError.value = errorTextOf(cause, t('admin.v2.secondhandReview.detailLoadFailed'))
+  } finally {
+    if (generation === detailGeneration) detailLoading.value = false
+  }
+}
+
+async function loadMoreComments(): Promise<void> {
+  const cursor = detail.value?.commentsNextCursor
+  if (!cursor || commentBusy.value) return
+  const generation = detailGeneration
+  commentBusy.value = true
+  try {
+    const response = await getAdminSecondhandListingDetail(detailId.value, { limit: 20, cursor })
+    if (generation !== detailGeneration || !detail.value) return
+    detail.value = {
+      ...response,
+      comments: [...detail.value.comments, ...response.comments],
+    }
+  } catch (cause) {
+    if (generation !== detailGeneration) return
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.secondhandReview.detailLoadFailed')),
+      t('admin.v2.secondhandReview.noticeTitle'))
+  } finally {
+    if (generation === detailGeneration) commentBusy.value = false
+  }
+}
+
+/** 删除违规留言：理由必填（4~200 字），软删由服务端幂等裁决；成功后重读详情让列表即刻收敛。 */
+async function openDeleteComment(comment: AdminSecondhandListingDetail['comments'][number]): Promise<void> {
+  let reason: string
+  try {
+    const result = await ElMessageBox.prompt(
+      t('admin.v2.secondhandReview.commentDeleteMessage'),
+      t('admin.v2.secondhandReview.commentDeleteTitle'),
+      {
+        inputPlaceholder: t('admin.v2.secondhandReview.commentDeleteReasonPlaceholder'),
+        inputPattern: /^.{4,200}$/,
+        inputErrorMessage: t('admin.v2.secondhandReview.commentDeleteInvalid'),
+      },
+    )
+    reason = String(result.value ?? '').trim()
+  } catch {
+    return
+  }
+  commentBusy.value = true
+  try {
+    await adminDeleteListingComment(comment.id, reason)
+    ElMessage.success(t('admin.v2.secondhandReview.commentDeletedToast'))
+    await reloadDetail()
+  } catch (cause) {
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.secondhandReview.commentDeleteFailed')),
+      t('admin.v2.secondhandReview.noticeTitle'))
+  } finally {
+    commentBusy.value = false
+  }
+}
+
 /** 管理员违规下架（V2 PM 审查 C 新增）：ON_SALE/LOCKED → REMOVED，必带理由。 */
 async function openTakedown(row: ListingRow): Promise<void> {
   let reason: string
@@ -261,7 +538,11 @@ async function openTakedown(row: ListingRow): Promise<void> {
   }
 }
 
-defineExpose({ phase, errorText, rows, nextCursor, stateFilter, reload, loadMore, openDecision, openTakedown })
+defineExpose({
+  phase, errorText, rows, nextCursor, stateFilter, reload, loadMore, openDecision, openTakedown,
+  detailVisible, detailLoading, detailError, detailId, detail, detailMediaUrls, commentBusy,
+  openDetail, reloadDetail, loadMoreComments, openDeleteComment,
+})
 </script>
 
 <style scoped>
@@ -282,7 +563,7 @@ defineExpose({ phase, errorText, rows, nextCursor, stateFilter, reload, loadMore
   text-align: center;
 }
 .v2-sh-review__phase--error {
-  color: #c0392b;
+  color: var(--feige-danger-text);
 }
 .v2-sh-review__item {
   display: flex;
@@ -293,25 +574,78 @@ defineExpose({ phase, errorText, rows, nextCursor, stateFilter, reload, loadMore
   width: 64px;
   height: 64px;
   border-radius: 6px;
-  border: 1px solid #ebeef5;
+  border: 1px solid var(--feige-border-color);
 }
 .v2-sh-review__thumb--none {
-  color: #bbb;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-sh-review__item-title {
   font-weight: 600;
 }
 .v2-sh-review__item-meta {
-  color: #888;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
+.v2-sh-review__anon-avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  vertical-align: -3px;
+  margin-right: 4px;
+}
 .v2-sh-review__done {
-  color: #999;
+  color: var(--feige-text-secondary);
   font-size: 12px;
+}
+/* 210px 单行：详情 + 通过/驳回（或下架）刚好一排，不再用 330px 盖住发布时间。 */
+.v2-sh-review__table :deep(.v2-sh-review__actions-col .cell) {
+  white-space: nowrap;
+  padding: 6px 8px;
+}
+.v2-sh-review__table :deep(.v2-sh-review__actions-col .cell .el-button) {
+  margin: 0 0 0 6px;
+  padding: 5px 9px;
+}
+.v2-sh-review__table :deep(.v2-sh-review__actions-col .cell .el-button:first-child) {
+  margin-left: 0;
 }
 .v2-sh-review__more {
   margin-top: 12px;
   text-align: center;
+}
+.v2-sh-review__section {
+  margin: 20px 0 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.v2-sh-review__desc {
+  margin: 0;
+  white-space: pre-wrap;
+  color: var(--feige-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.v2-sh-review__gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.v2-sh-review__gallery-img {
+  width: 96px;
+  height: 96px;
+  border-radius: 6px;
+  border: 1px solid var(--feige-border-color);
+}
+.v2-sh-review__comment-author {
+  margin-right: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--feige-text-secondary);
+  word-break: break-all;
+}
+.v2-sh-review__comment-body {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

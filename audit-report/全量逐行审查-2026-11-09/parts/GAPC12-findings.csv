@@ -1,0 +1,2 @@
+id,slice,module,severity,disposition,file,line_range,title,problem,impact,recommendation,evidence
+GAPC12-P3-001,GAPC12,server-v2,P3,A,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/OperationApplicationService.java,348-350,canReadSchool Javadoc 与实现口径不一致,Javadoc 声称支持"显式授权的跨校视图"但实现仅判断 activeTenantId==schoolId,若调用方依赖此方法裁决跨校读取则授权缺失;但跨校可能走 TenantScoped 另一条路径,确认跨校读取是否统一走 TenantScoped;若是修正Javadoc;若否补跨校授权判断,return viewer.activeTenantId() == schoolId;

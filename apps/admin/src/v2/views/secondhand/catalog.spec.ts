@@ -41,6 +41,11 @@ beforeEach(() => {
 })
 
 describe('二手类目/成色维护（P2-5）', () => {
+  it('停用口径提示常驻（不误导管理员以为停用能拦发布）', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-test="catalog-enabled-scope"]').exists()).toBe(true)
+  })
+
   it('首屏加载类目列表', async () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.phase).toBe('ready')

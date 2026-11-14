@@ -1,0 +1,38 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/admin-listings/index.config.ts,4,完整读,4,无问题,,页面导航栏配置，无逻辑,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/admin-listings/index.spec.ts,158,完整读,158,无问题,,真实断言：长按/拖拽/保存/部分落位/取消排序,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/admin-listings/index.vue,308,完整读,308,有问题,F1-P3-001,priceOf 用浮点除法 /100 与全站整数口径不一致；其余排序/权限/兜底齐全,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/admin-orders/index-perf.spec.ts,29,完整读,29,无问题,,源码读断言渲染窗口 ORDER_CHUNK=30，非空跑,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/admin-orders/index.config.ts,4,完整读,4,无问题,,导航栏配置,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/admin-orders/index.spec.ts,448,完整读,448,无问题,,真实断言：权限拒绝/金额整数分拦截/日常动作按详情状态挂载,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/admin-orders/index.vue,882,完整读,882,无问题,,ability 门控；dailyActions 由详情 state 驱动；FORCE_* 服务端拒绝原样上屏,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/browse-history/index.config.ts,4,完整读,4,无问题,,导航栏配置,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/browse-history/index.spec.ts,116,完整读,116,无问题,,真实断言：空/错/占位/清空二次确认/行点击,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/browse-history/index.vue,243,完整读,243,有问题,F1-P3-004,删除商品行 priceYuan 为空时模板仍渲染“¥”符号,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/dm-new/index.config.ts,4,完整读,4,无问题,,导航栏配置,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/dm-new/index.spec.ts,148,完整读,148,无问题,,真实断言：防抖/429 文案/创建会话 403 不跳转,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/dm-new/index.vue,217,完整读,217,无问题,,300ms 防抖；openWith 有 opening 互斥；准入拒绝就地展示,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/favorites/index.config.ts,4,完整读,4,无问题,,导航栏配置,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/favorites/index.spec.ts,370,完整读,370,无问题,,真实断言：建夹/改名/可见性/删除二次确认/取消收藏计数回扣,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/favorites/index.vue,467,完整读,467,有问题,F1-P3-006,COURSE 收藏项点击无跳转出口（代码注释已承认）,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/followed-sellers/index.config.ts,4,完整读,4,无问题,,导航栏配置,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/followed-sellers/index.spec.ts,109,完整读,109,无问题,,真实断言：空/错/取关成功失败/进主页,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/followed-sellers/index.vue,197,完整读,197,有问题,F1-P2-002,逐卖家 listUserListings 补 handle 是 N+1 串行请求,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/follows/index.config.ts,4,完整读,4,无问题,,导航栏配置,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/follows/index.spec.ts,409,完整读,409,无问题,,真实断言：代际守卫/401 去登录/互斥/相对时间,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/follows/index.vue,295,完整读,295,有问题,F1-P3-005,canFollowBack 假设所有粉丝都未回关；互相关注时仍显示“回关”,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/listing-publish/index.config.ts,4,完整读,4,无问题,,导航栏配置,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/listing-publish/index.spec.ts,502,完整读,502,无问题,,真实断言：元→minor 整数化/直传/400 逐条/编辑回显/资格闸门,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/listing-publish/index.utils.spec.ts,50,完整读,50,无问题,,草稿恢复/图片排序成对移动,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/listing-publish/index.utils.ts,89,完整读,89,无问题,,草稿 schema 校验，损坏草稿返回 null,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/listing-publish/index.vue,1006,完整读,1006,有问题,F1-P3-007,原价输入框 v-model 未走 onPriceInput 清洗，与售价口径不一致,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/offers/index.config.ts,5,完整读,5,有问题,F1-P2-001,enablePullDownRefresh:true 但无 onPullDownRefresh 处理函数,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/offers/index.spec.ts,97,完整读,97,无问题,,真实断言：tab 切换/接受拒绝撤销回写行状态/错误态,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/offers/index.vue,193,完整读,193,有问题,F1-P2-003;F1-P3-008;F1-P3-009,ACCELPTED 后“去下单”跳商品页而非订单页；硬编码¥；catch 吞服务端文案,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/search/index.config.ts,6,完整读,6,无问题,,导航栏配置,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/search/index.spec.ts,593,完整读,593,无问题,,真实断言：四维 scope/代际守卫/防抖/去重/跑腿域,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/search/index.vue,1008,完整读,1008,有问题,F1-P3-010,goodsPriceOf/errandPriceOf 未防 undefined price → 渲染¥NaN,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/secondhand-order/index.config.ts,5,完整读,5,无问题,,导航栏配置,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/secondhand-order/index.deep.spec.ts,225,完整读,225,无问题,,标签字典全枚举/toggleWant/收藏自动建夹/下架二次确认,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/secondhand-order/index.spec.ts,3509,完整读,3509,无问题,,真实断言：三 tab/状态机动作/支付意图 503/仲裁证据守卫/议价下单,frontend-wave1@W1-15a
+F1-mini-secondhand,mini-trade,apps/mini-program/src/v2/pages-trade/secondhand-order/index.vue,4693,完整读,4693,无问题,,pendingOrderId 全局互斥；按钮按角色+状态机 v-if；金额整数运算；仲裁/退款二次确认,frontend-wave1@W1-15a

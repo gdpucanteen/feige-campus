@@ -1,0 +1,6 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP3-backend-b,money-test-support,server-v2/feige-money/src/test/java/com/feige/v2/money/support/InMemoryPorts.java,1124,完整读,1124,有问题,GAP3-P3-003;GAP3-P3-004,已读 1-1124；openAccount 回读谓词与真库略异（P3-003）；类注释过时（P3-004）,GAP3@wave1
+GAP3-backend-b,commerce-test,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandStateMachineTest.java,1025,完整读,1025,有问题,GAP3-P3-005,已读 1-1025；28 个测试穷举主迁移对；line 249 格式异常（P3-005）,GAP3@wave1
+GAP3-backend-b,mini-api,apps/mini-program/src/v2/services/api/trade.ts,948,完整读,948,有问题,GAP3-P2-001;GAP3-P3-001,已读 1-948；UserRating.rate 契约与实现矛盾（P2-001）；TRADE_PATHS.pay 死代码（P3-001）,GAP3@wave1
+GAP3-backend-b,money-config,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2MoneyConfiguration.java,930,完整读,930,有问题,GAP3-P3-002,已读 1-930；fail-closed 纪律严格；assemble* 静态方法仅测试用（P3-002）,GAP3@wave1
+GAP3-backend-b,identity-config,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2IdentityConfiguration.java,653,完整读,653,有问题,GAP3-P2-002,已读 1-653；GrowthEventPort 吞异常无日志（P2-002）；admin require-configured prod profile 已显式 true 非问题,GAP3@wave1

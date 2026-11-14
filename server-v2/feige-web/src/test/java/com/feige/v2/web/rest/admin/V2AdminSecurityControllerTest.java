@@ -127,6 +127,32 @@ class V2AdminSecurityControllerTest {
     }
 
     @Test
+    @DisplayName("密码最小长度低于代码底线：显式 400，不落库也不留审计（不做静默收窄）")
+    void passwordMinLengthBelowFloorIsRejected() throws Exception {
+        mvc.perform(put("/api/v2/admin/security/policy")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"values\":{\"password_min_length\":\"8\"}}"))
+                .andExpect(status().isBadRequest());
+
+        verify(securityPolicy, never()).saveAll(any());
+        assertThat(gateway.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("策略回显与实际执行同口径：库里遗留的 8 位下限读出来就是生效值 10")
+    void passwordMinLengthIsEchoedAsEffectiveFloor() throws Exception {
+        when(securityPolicy.findAll()).thenReturn(List.of(
+                new SecurityPolicyPort.PolicyEntry("password_min_length", "8", "最小长度", T0)));
+
+        mvc.perform(get("/api/v2/admin/security/policy")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.items[0].value").value("10"));
+    }
+
+    @Test
     @DisplayName("IP 白名单新增/删除：各落一行 GLOBAL 访问控制审计（删除记录被删 CIDR）")
     void ipWhitelistWritesAreAudited() throws Exception {
         AdminIpWhitelistPort.Entry entry = new AdminIpWhitelistPort.Entry(

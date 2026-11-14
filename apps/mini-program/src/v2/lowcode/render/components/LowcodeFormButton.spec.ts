@@ -1,5 +1,5 @@
 /**
- * 低代码表单按钮用例：文案直出、缺省走 --feige-cta/纯白/全圆角/30 字号，
+ * 低代码表单按钮用例：文案直出、缺省走 --feige-cta/--feige-on-cta/全圆角/30 字号，
  * radius/height/fontSize/fontWeight/bgColor/textColor 覆盖口径。
  *
  * 注：jsdom 会把 hex 颜色归一化为 rgb()，据此断言。
@@ -9,12 +9,12 @@ import { mount } from '@vue/test-utils'
 import LowcodeFormButton from './LowcodeFormButton.vue'
 
 describe('LowcodeFormButton', () => {
-  it('缺省口径：CTA 令牌 + 纯白字 + 全圆角 + 30 字号', () => {
+  it('缺省口径：CTA 令牌 + --feige-on-cta 字色 + 全圆角 + 30 字号', () => {
     const wrapper = mount(LowcodeFormButton, { props: { label: '提交' } })
     expect(wrapper.text()).toBe('提交')
     const style = wrapper.attributes('style')
     expect(style).toContain('background: var(--feige-cta)')
-    expect(style).toContain('color: rgb(255, 255, 255)')
+    expect(style).toContain('color: var(--feige-on-cta)')
     expect(style).toContain('border-radius: var(--feige-radius-full)')
     expect(style).toContain('font-size: calc(30rpx * var(--feige-font-scale, 1))')
     // 未指定 height/fontWeight 时不写入对应内联样式

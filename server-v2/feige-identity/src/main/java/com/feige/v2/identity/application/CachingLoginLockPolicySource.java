@@ -7,6 +7,7 @@ import java.util.Objects;
 
 import com.feige.v2.identity.domain.LoginLockPolicy;
 import com.feige.v2.identity.domain.LoginLockPolicySource;
+import com.feige.v2.identity.domain.PasswordComposition;
 import com.feige.v2.identity.domain.SecurityPolicyDefaults;
 import com.feige.v2.identity.port.SecurityPolicyPort;
 
@@ -92,13 +93,31 @@ public final class CachingLoginLockPolicySource implements LoginLockPolicySource
     /**
      * 动态密码最小长度（V88）：取最新缓存快照里的 {@code password_min_length}；
      * 无快照/解析失败时返回 {@code -1}，调用方回落装配期 {@code IdentityPolicy.minPasswordLength()}。
+     *
+     * <p>先调 {@link #current()} 是为了确保快照存在：改密请求可能早于任何登录发生，
+     * 旧实现只读快照、冷启动实例会拿到 -1，管理员调高的下限在第一次登录前不生效。
      */
     public int passwordMinLength() {
+        current();
         Map<String, String> snapshot = this.cachedSnapshot;
         if (snapshot == null || snapshot.isEmpty()) {
             return -1;
         }
         return com.feige.v2.identity.domain.SecurityPolicyDefaults.passwordMinLength(snapshot);
+    }
+
+    /**
+     * 动态口令组成策略（V88 四个 {@code password_require_*} 开关）。
+     * 同样先确保快照存在；读库失败时 {@link #current()} 会回落装配期策略且不写快照，
+     * 这里于是拿到 {@link PasswordComposition#DEFAULTS}——与 security_policy 种子一致。
+     */
+    public PasswordComposition passwordComposition() {
+        current();
+        Map<String, String> snapshot = this.cachedSnapshot;
+        if (snapshot == null || snapshot.isEmpty()) {
+            return PasswordComposition.DEFAULTS;
+        }
+        return SecurityPolicyDefaults.passwordComposition(snapshot);
     }
 
     Duration ttl() {

@@ -257,6 +257,48 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
     }
 
     @Test
+    @DisplayName("论坛设置保存留下变更历史：PUT 后 history 能看到改之前/改之后、理由与操作者（W2-T-P1-001）")
+    void forumSettingsUpdateLeavesRealHistory() {
+        Session admin = registerAndLoginPlatformAdmin(SCHOOL_A);
+        Response current = admin.get("/api/v2/admin/forum/settings");
+        assertThat(current.status()).isEqualTo(200);
+        long version = current.body().path("version").asLong();
+        int beforeValue = current.body().path("values").path("social.commentIntervalSeconds").asInt(0);
+        int afterValue = beforeValue == 3 ? 4 : 3;
+        String reason = "E2E 变更历史判据：评论间隔 " + beforeValue + "→" + afterValue;
+
+        Response saved = admin.put("/api/v2/admin/forum/settings", body()
+                .put("expectedVersion", version)
+                .put("reason", reason)
+                .set("overrides", body().put("social.commentIntervalSeconds", afterValue)));
+        assertThat(saved.status()).as("保存本身成功").isEqualTo(200);
+
+        Response history = admin.get("/api/v2/admin/forum/settings/history?limit=200");
+        assertThat(history.status()).as("平台管理员可读变更历史").isEqualTo(200);
+        boolean found = false;
+        for (tools.jackson.databind.JsonNode item : history.body().path("items")) {
+            if (!reason.equals(item.path("reason").asText())) {
+                continue;
+            }
+            found = true;
+            assertThat(item.path("before").asText())
+                    .as("before 必须是改之前真的值，不是 update 之后重新读到的同一份")
+                    .isEqualTo("social.commentIntervalSeconds=" + beforeValue);
+            assertThat(item.path("after").asText())
+                    .as("after 带本次改动键与新版本号")
+                    .startsWith("social.commentIntervalSeconds=" + afterValue)
+                    .contains("version=" + saved.body().path("version").asLong());
+            assertThat(item.path("actorRole").asText()).isEqualTo("PLATFORM_ADMIN");
+            assertThat(item.path("actorId").asText()).isNotBlank();
+        }
+        assertThat(found).as("刚写下的那次保存必须能在历史里查到（append-only 审计行）").isTrue();
+
+        Session student = registerAndLogin(SCHOOL_A);
+        Response denied = student.get("/api/v2/admin/forum/settings/history");
+        assertThat(denied.status()).as("变更历史与写入共用 forum.settings 权限键").isEqualTo(403);
+    }
+
+    @Test
     @DisplayName("私信准入在真进程上生效：默认放行开会话，对方收紧后同一入口立刻 403")
     void directMessageGateIsEnforcedAtOpen() {
         Session sender = registerAndLogin(SCHOOL_A);

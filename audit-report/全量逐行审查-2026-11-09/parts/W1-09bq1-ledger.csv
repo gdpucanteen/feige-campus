@@ -1,0 +1,65 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+W1-09bq1,bootstrap,bootstrap/admin/AdminReadModelIT.java,1256,完整读,1256,无问题,,已读 1-1256，真 Testcontainers MySQL + Redis，断言具体状态行与 JSON 形状,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/admin/ApprovalCenterIT.java,325,完整读,325,无问题,,已读 1-325，真库 IT，审批拒绝→回退与通知断言完整,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/commerce/AddressBookPersistenceIT.java,220,完整读,220,无问题,,已读 1-220，真库持久化 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/commerce/CommercePartyPagingCursorIT.java,406,完整读,406,无问题,,已读 1-406，真库游标分页 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/commerce/CommerceReadPathsIT.java,243,完整读,243,无问题,,已读 1-243，真库读路径 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/commerce/CommerceV18AdaptersIT.java,518,完整读,518,无问题,,已读 1-518，真库适配器 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/commerce/ErrandRefundTicketIT.java,219,完整读,219,无问题,,已读 1-219，真库跑腿退款工单 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/commerce/ErrandRiderIncomeNullContractIT.java,187,完整读,187,无问题,,已读 1-187，骑手收入空契约回归 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/commerce/SecondhandArbitrationSettlementIT.java,561,完整读,561,无问题,,已读 1-561，真库二手仲裁结算 IT，状态机与金额断言充分,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/commerce/V4CommercePortBundles.java,86,完整读,86,有问题,W1-09bq1-P3-002,第80-81行 StudentVerificationSnapshotPort lambda 恒返 VERIFIED，测试后门但仅在 src/test 不泄漏生产,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/config/CommerceContextWiringTest.java,205,完整读,205,无问题,,已读 1-205，ApplicationContextRunner 装配测试，断言 bean 类型与 fail-closed,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/config/ContentContextWiringTest.java,228,完整读,228,无问题,,已读 1-228，同上,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/config/V2ComposeRabbitPropertyBindingTest.java,125,完整读,125,无问题,,已读 1-125，真读 docker-compose.yml 绑定,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/config/V2DeadLetterTopologyTest.java,237,完整读,237,无问题,,已读 1-237，真读 definitions.json 且含变异自校验,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/config/V2EventConsumerConfigurationTest.java,104,完整读,104,无问题,,已读 1-104，装配测试,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/config/V2SecretsTest.java,87,完整读,87,无问题,,已读 1-87，密钥绑定 fail-closed 测试,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/config/WechatIdentityChannelBindingTest.java,208,完整读,208,无问题,,已读 1-208，真读 application.yml 绑定,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/content/ContentScheduledPublishIT.java,186,完整读,186,无问题,,已读 1-186，真库定时发布 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/content/ContentTitleIT.java,189,完整读,189,无问题,,已读 1-189，真库标题校验 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/content/TopicGovernancePersistenceIT.java,253,完整读,253,无问题,,已读 1-253，真库话题治理 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2AdminAccountActionsE2EIT.java,301,完整读,301,无问题,,已读 1-301，真 SpringBootTest 管理端账号操作端到端,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2AdminAuthorSnapshotE2EIT.java,100,完整读,100,无问题,,已读 1-100,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2AdminExportE2EIT.java,167,完整读,167,无问题,,已读 1-167,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2AdminRbacE2EIT.java,133,完整读,133,无问题,,已读 1-133，RBAC 矩阵端到端,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2AdminRequiredCellPresenceE2EIT.java,303,完整读,303,无问题,,已读 1-303，CSV 导出必含列存在性测试,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2ChatRealtimeE2EIT.java,119,完整读,119,无问题,,已读 1-119,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2IdentityE2EIT.java,177,完整读,177,无问题,,已读 1-177，身份注册登录端到端,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2RecoveryCaptchaE2EIT.java,155,完整读,155,无问题,,已读 1-155,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2VerifiedAuthorE2EIT.java,237,完整读,237,无问题,,已读 1-237,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/V2WechatClaimE2EIT.java,189,完整读,189,无问题,,已读 1-189，WechatGatewayDouble 为嵌套 @TestConfiguration @Primary，显式注册不自动扫描,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/e2e/XffTrustChainConfigTest.java,80,完整读,80,无问题,,已读 1-80,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/AccessPolicyChangeHandlerTest.java,116,完整读,116,无问题,,已读 1-116，Mockito 单测，验证分页循环与越权拒绝,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/AccountAnonymizationGaugesTest.java,76,完整读,76,无问题,,已读 1-76，指标名断言,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/AccountAnonymizationWorkerTest.java,190,完整读,190,无问题,,已读 1-190，分页循环与 PII 掩码断言,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/AdminSecurityAlertNotifierTest.java,82,完整读,82,无问题,,已读 1-82，失败隔离断言（doesNotThrow 配 verify never）,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/AiRecoveryDispatcherTest.java,77,完整读,77,无问题,,已读 1-77，doesNotThrow 配 verify(service).recoverStable,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/ApprovalReminderNotificationIT.java,265,完整读,265,无问题,,已读 1-265，真库 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/ApprovalReviewNotifierTest.java,269,完整读,269,无问题,,已读 1-269，通知内容逐字段断言,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/CommerceAnomalyGaugesTest.java,198,完整读,198,无问题,,已读 1-198，异常指标阈值断言,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/CommerceSettlementWorkerTest.java,395,完整读,395,无问题,,已读 1-395，结算工作者路由单测,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/CommerceTimeoutDispatcherTest.java,494,完整读,494,无问题,,已读 1-494，超时派发幂等测试,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/ContentModerationNotificationHandlerTest.java,125,完整读,125,无问题,,已读 1-125,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/ContentReviewNotificationHandlerTest.java,147,完整读,147,无问题,,已读 1-147,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/ContentReviewSlaGaugesTest.java,69,完整读,69,无问题,,已读 1-69，doesNotThrow 配 snapshot 值断言,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/ContentReviewSlaProbeIT.java,126,完整读,126,无问题,,已读 1-126，真库 SLA 探测 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/ErrandLocationSweepWorkerTest.java,203,完整读,203,无问题,,已读 1-203，位置清扫批处理单测,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/EventBacklogGaugesTest.java,216,完整读,216,无问题,,已读 1-216,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/EventBacklogProbeIT.java,393,完整读,393,无问题,,已读 1-393，真 broker + 真库 IT,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/EventConsumerTestSupport.java,472,完整读,472,无问题,,已读 1-472，测试支撑类（FakeMirror/InMemoryInbox 等），非测试本身但提供内存替身，仅 test 源码树,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/ImRetentionDestroyWorkerTest.java,133,完整读,133,无问题,,已读 1-133,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/LoginAuditRetentionWorkerTest.java,125,完整读,125,无问题,,已读 1-125,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/MediaReclaimWorkerTest.java,169,完整读,169,无问题,,已读 1-169，doesNotThrow 配 verify 交互,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/MoneyConvergenceSweeperTest.java,52,完整读,52,无问题,,已读 1-52,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/NotificationEventHandlersTest.java,615,完整读,615,无问题,,已读 1-615，通知处理器路由全矩阵,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/OutboxPurgeWorkerTest.java,79,完整读,79,无问题,,已读 1-79,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/SearchIndexMirrorHandlerTest.java,350,完整读,350,无问题,,已读 1-350，ES 不可用可重试/坏负载死信/幂等,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/SecondhandCommentEncryptionBackfillWorkerTest.java,132,完整读,132,无问题,,已读 1-132，单行失败不拖批/跳过表落库,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/SecondhandCommentPlaintextGaugesTest.java,73,完整读,73,无问题,,已读 1-73,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/StatsCounterEventHandlerTest.java,109,完整读,109,无问题,,已读 1-109,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/StatsCounterProjectionIT.java,132,完整读,132,无问题,,已读 1-132，真 MySQL IT，覆盖 ODKU 歧义列回归,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/event/TradePaymentEventHandlerTest.java,321,完整读,321,有问题,W1-09bq1-P2-001,VIP payment.succeeded→权益发放路径未测（第4个 lambda 恒返 null 未断言），仅测了 VIP refund.succeeded→权益作废,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/events/DeadLetterReplayIT.java,380,完整读,380,有问题,W1-09bq1-P3-001,第204-207行残留 System.out.println([DIAG]) 调试输出,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/events/EventDeliveryIT.java,382,完整读,382,有问题,W1-09bq1-P3-001,第277-291行残留 System.out.println([DIAG]) 轮询调试,T3-residual@wave1
+W1-09bq1,bootstrap,bootstrap/events/RabbitPublisherConfirmIT.java,161,完整读,161,无问题,,已读 1-161，真 broker confirm/退回 IT,T3-residual@wave1

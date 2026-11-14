@@ -41,53 +41,76 @@
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-withdrawals__table">
-          <el-table-column :label="t('admin.v2.withdrawals.colWithdrawal')" min-width="290">
-            <template #default="{ row }">{{ asRow(row).withdrawalId }}</template>
+          <!-- 2026-11-13：两个 290px 裸 UUID 占掉一半屏，9 列合计 1720 对 1082，操作列把
+               「渠道受理 / 失败原因」压在底下。ID 缩短（悬停看全）、渠道与失败原因合并为「结单信息」，
+               结果 8 列 1070，全部事实保留。 -->
+          <el-table-column :label="t('admin.v2.withdrawals.colWithdrawal')" width="120">
+            <template #default="{ row }">
+              <span class="v2-withdrawals__id" :title="asRow(row).withdrawalId">{{ shortId(asRow(row).withdrawalId) }}</span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.withdrawals.colWallet')" min-width="290">
-            <template #default="{ row }">{{ asRow(row).walletAccountId ?? '—' }}</template>
+          <el-table-column :label="t('admin.v2.withdrawals.colWallet')" width="120">
+            <template #default="{ row }">
+              <span class="v2-withdrawals__id" :title="asRow(row).walletAccountId ?? '—'">{{ shortId(asRow(row).walletAccountId) }}</span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.withdrawals.colAmount')" width="130" align="right">
+          <el-table-column :label="t('admin.v2.withdrawals.colAmount')" width="100" align="right">
             <template #default="{ row }">{{ formatMoneyMinor(asRow(row).amountMinor, asRow(row).currency) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colState')" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="150">
             <template #default="{ row }">
               <el-tag :type="stateTag(asRow(row).state)">{{ withdrawalStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.withdrawals.colRequestedAt')" min-width="150">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).requestedAt) || '—' }}</template>
+          <el-table-column :label="t('admin.v2.withdrawals.colRequestedAt')" min-width="120">
+            <template #default="{ row }">
+              <span v-if="timeParts(asRow(row).requestedAt)" class="v2-withdrawals__time">
+                <span>{{ timeParts(asRow(row).requestedAt)!.date }}</span>
+                <span class="v2-withdrawals__time-sub">{{ timeParts(asRow(row).requestedAt)!.time }}</span>
+              </span>
+              <span v-else>—</span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.withdrawals.colSettledAt')" min-width="150">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).settledAt) || '—' }}</template>
+          <el-table-column :label="t('admin.v2.withdrawals.colSettledAt')" min-width="120">
+            <template #default="{ row }">
+              <span v-if="timeParts(asRow(row).settledAt)" class="v2-withdrawals__time">
+                <span>{{ timeParts(asRow(row).settledAt)!.date }}</span>
+                <span class="v2-withdrawals__time-sub">{{ timeParts(asRow(row).settledAt)!.time }}</span>
+              </span>
+              <span v-else>—</span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.withdrawals.colFailureReason')" min-width="180">
-            <template #default="{ row }">{{ asRow(row).failureReason ?? '—' }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.withdrawals.colChannel')" min-width="200">
+          <el-table-column :label="t('admin.v2.withdrawals.colSettlement')" min-width="170">
             <template #default="{ row }">
               <template v-if="asRow(row).channelRef || asRow(row).channelAcceptedAt">
-                <code>{{ asRow(row).channelRef ?? '—' }}</code>
+                <code class="v2-withdrawals__channel-ref" :title="asRow(row).channelRef ?? ''">{{ shortId(asRow(row).channelRef) }}</code>
                 <div class="v2-withdrawals__channel-at">
                   {{ t('admin.v2.withdrawals.acceptedAt', { at: formatRfc3339(asRow(row).channelAcceptedAt) || '—' }) }}
                 </div>
               </template>
+              <span
+                v-else-if="asRow(row).failureReason"
+                class="v2-withdrawals__failure"
+                :title="asRow(row).failureReason"
+              >{{ asRow(row).failureReason }}</span>
               <span v-else>—</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="230" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="180" fixed="right"
+                           class-name="v2-withdrawals__actions-col">
             <template #default="{ row }">
               <template v-if="canAct(asRow(row))">
-                <el-button size="small" type="primary" :disabled="submitting"
+                <el-button link type="primary" size="small" :disabled="submitting"
                            @click="settleWithdrawal(asRow(row), 'complete')">{{ t('admin.v2.withdrawals.actionSettle') }}</el-button>
-                <el-button size="small" type="warning" :disabled="submitting"
+                <el-button link type="warning" size="small" :disabled="submitting"
                            @click="settleWithdrawal(asRow(row), 'reject')">{{ t('admin.v2.withdrawals.actionReject') }}</el-button>
               </template>
               <template v-else-if="canConfirmChannel(asRow(row))">
-                <el-button size="small" type="success" :disabled="submitting"
+                <el-button link type="success" size="small" :disabled="submitting"
                            @click="confirmChannel(asRow(row), 'succeeded')">{{ t('admin.v2.withdrawals.actionConfirmSucceeded') }}</el-button>
-                <el-button size="small" type="danger" :disabled="submitting"
-                           @click="confirmChannel(asRow(row), 'failed')">{{ t('admin.v2.withdrawals.actionConfirmFailed') }}</el-button>
+                <el-button link type="danger" size="small" :disabled="submitting"
+                           :title="t('admin.v2.withdrawals.actionConfirmFailed')"
+                           @click="confirmChannel(asRow(row), 'failed')">{{ t('admin.v2.withdrawals.actionConfirmFailedShort') }}</el-button>
               </template>
               <span v-else class="v2-withdrawals__settled">—</span>
             </template>
@@ -148,6 +171,20 @@ type AdminWithdrawalState = Schemas['AdminWithdrawalState']
 type WithdrawalRow = Schemas['AdminWithdrawalRecord']
 
 const { t } = useI18n()
+
+/** 列表里只放前后各一截（36 位 UUID 缩到 14 字符），全值挂在 title 上，复制请用悬停提示或详情审计。 */
+function shortId(value?: string | null): string {
+  if (!value) return '—'
+  return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value
+}
+
+/** 日期单行、时刻降到第二行的小字；125px 列宽放不下完整「YYYY-MM-DD HH:mm」而不折行。 */
+function timeParts(value?: string): { date: string; time: string } | null {
+  const text = formatRfc3339(value)
+  if (!text) return null
+  const [date, time = ''] = text.split(' ')
+  return { date, time }
+}
 
 /** 终态行不可再动：只有待处理（PENDING，未受理）可以放款/驳回。 */
 function canAct(row: WithdrawalRow): boolean {
@@ -225,7 +262,8 @@ async function settleWithdrawal(row: WithdrawalRow, action: WithdrawalAction): P
       action === 'complete'
         ? t('admin.v2.withdrawals.promptComplete')
         : t('admin.v2.withdrawals.promptReject'),
-      t('admin.v2.withdrawals.promptTitle', { action: label, id: row.withdrawalId }),
+      t('admin.v2.withdrawals.promptTitle', { action: label, id: row.withdrawalId,
+        amount: formatMoneyMinor(row.amountMinor, row.currency) }),
       {
         type: 'warning',
         confirmButtonText: t('admin.v2.withdrawals.confirmAction', { action: label }),
@@ -292,7 +330,8 @@ async function confirmChannel(row: WithdrawalRow, outcome: ChannelOutcome): Prom
       outcome === 'succeeded'
         ? t('admin.v2.withdrawals.promptConfirmSucceeded')
         : t('admin.v2.withdrawals.promptConfirmFailed'),
-      t('admin.v2.withdrawals.promptTitle', { action: label, id: row.withdrawalId }),
+      t('admin.v2.withdrawals.promptTitle', { action: label, id: row.withdrawalId,
+        amount: formatMoneyMinor(row.amountMinor, row.currency) }),
       {
         type: 'warning',
         confirmButtonText: t('admin.v2.withdrawals.confirmAction', { action: label }),
@@ -363,7 +402,7 @@ defineExpose({
 }
 .v2-withdrawals__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-withdrawals__filters {
@@ -377,16 +416,16 @@ defineExpose({
   width: 160px;
 }
 .v2-withdrawals__mfa {
-  width: 240px;
+  width: 300px;
   margin-left: auto;
 }
 .v2-withdrawals__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-withdrawals__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-withdrawals__more {
   display: flex;
@@ -394,10 +433,37 @@ defineExpose({
   padding-top: 12px;
 }
 .v2-withdrawals__settled {
-  color: #c0c4cc;
+  color: var(--feige-text-secondary);
 }
 .v2-withdrawals__channel-at {
-  color: #909399;
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+}
+.v2-withdrawals__id,
+.v2-withdrawals__channel-ref {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.v2-withdrawals__failure {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.v2-withdrawals__table :deep(.v2-withdrawals__actions-col .cell) {
+  white-space: nowrap;
+  padding: 6px 8px;
+}
+.v2-withdrawals__time {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.v2-withdrawals__time-sub {
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 </style>

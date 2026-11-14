@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/poster/poster-media.spec.ts,97,完整读,97,无问题,,已读 1-97，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/error-reporter.spec.ts,97,完整读,97,无问题,,已读 1-97，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandListingSaleStateTest.java,97,完整读,97,无问题,,已读 1-97，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ListingViewUserTest.java,95,完整读,95,无问题,,已读 1-95，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/stores/locale.spec.ts,94,完整读,94,无问题,,已读 1-94，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandOperationSettingsTest.java,93,完整读,93,无问题,,已读 1-93，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/theme.ts,93,完整读,100,无问题,,已读 1-100（清单记 93 行，实际 100 行），无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/infra/ClamAvVirusScanIT.java,90,完整读,89,无问题,,已读 1-89，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/infra/RedisWsNotifyIT.java,89,完整读,88,无问题,,已读 1-88，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/InMemoryErrandConfigStore.java,89,完整读,88,无问题,,已读 1-88，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/icons.scss,89,完整读,88,无问题,,已读 1-88，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/config/V2SecretsTest.java,87,完整读,86,无问题,,已读 1-86，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/V4CommercePortBundles.java,86,完整读,85,无问题,,已读 1-85，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/identity/SchoolDomainSuffixIT.java,86,完整读,85,无问题,,已读 1-85，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandFeeSnapshotPayoutTest.java,86,完整读,85,无问题,,已读 1-85，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/pages-trade/membership/index.spec.ts,86,完整读,442,无问题,,本段读 357-442 末行（前段 1-356 由前批覆盖），无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandSellerSummaryApplicationServiceTest.java,85,完整读,84,无问题,,已读 1-84，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/subscribe.spec.ts,85,完整读,84,无问题,,已读 1-84，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandHandoffInboxEndpointTest.java,85,完整读,84,无问题,,已读 1-84，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/FeatureSwitchErrandTest.java,84,完整读,83,无问题,,已读 1-83，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandOrderListStateContractTest.java,83,完整读,82,无问题,,已读 1-82，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AdminSecurityAlertNotifierTest.java,82,完整读,81,无问题,,已读 1-81，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/services/api/tokens-lifecycle.spec.ts,82,完整读,81,无问题,,已读 1-81，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/privacy-authorize.spec.ts,82,完整读,81,无问题,,已读 1-81，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/XffTrustChainConfigTest.java,80,完整读,79,无问题,,已读 1-79，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/OutboxPurgeWorkerTest.java,79,完整读,78,无问题,,已读 1-78，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/concurrency.spec.ts,79,完整读,78,无问题,,已读 1-78，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminAccountActionNotifyTest.java,78,完整读,77,无问题,,已读 1-77，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-money/src/test/java/com/feige/v2/money/application/WithdrawalAdminQueueTest.java,78,完整读,157,无问题,,本段读 81-157 末行（清单记 78 行，实际 157 行；前段 1-80 由前批覆盖），无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AiRecoveryDispatcherTest.java,77,完整读,76,无问题,,已读 1-76，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AccountAnonymizationGaugesTest.java,76,完整读,75,无问题,,已读 1-75，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/poster/poster-qr.ts,76,完整读,75,有问题,GAP2-P2-001;GAP2-P3-002,scene 截断整段 path（67-69）+ H5 Blob URL 不 revoke（50-51）,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/campus/ActivityTicketPaymentSupportTest.java,75,完整读,74,无问题,,已读 1-74，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/emoji-recent.spec.ts,74,完整读,73,无问题,,已读 1-73，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/tabbar-badge.spec.ts,74,完整读,73,无问题,,已读 1-73，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/SecondhandCommentPlaintextGaugesTest.java,73,完整读,72,无问题,,已读 1-72，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/stores/session.ts,71,完整读,70,无问题,,已读 1-70，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/offline-banner.ts,71,完整读,70,无问题,,已读 1-70，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/ContentReviewSlaGaugesTest.java,69,完整读,68,无问题,,已读 1-68，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/config/AdminIpWhitelistPropertiesTest.java,69,完整读,68,无问题,,已读 1-68，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandCampusControllerTest.java,68,完整读,67,无问题,,已读 1-67，无问题,GAP2@wave1
+GAP2-b17,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/policy/SecondhandNotificationTemplatesTest.java,67,完整读,66,无问题,,已读 1-66，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/share-link.spec.ts,67,完整读,66,无问题,,已读 1-66，无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/pages-trade/invite/index.spec.ts,66,完整读,480,无问题,,本段读 416-480 末行（前段 1-415 由前批覆盖），无问题,GAP2@wave1
+GAP2-b17,mini-program,apps/mini-program/src/v2/shared/privacy-authorize.ts,65,完整读,64,无问题,,已读 1-64，无问题,GAP2@wave1

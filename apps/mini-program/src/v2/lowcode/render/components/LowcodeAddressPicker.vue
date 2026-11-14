@@ -26,7 +26,7 @@
  * 端侧用 Taro <picker mode="selector">，weapp 原生选择器 / H5 下拉，零后端依赖。
  * 选中值保存在本地；业务提交由所在页面的表单/动作链路负责（本组件只负责外观与选择态）。
  */
-import { computed, type CSSProperties } from 'vue'
+import { computed, ref, watch, type CSSProperties } from 'vue'
 
 export type AddressOption = { value: string; label: string }
 
@@ -52,8 +52,9 @@ const props = withDefaults(
   {
     placeholder: '',
     options: () => [],
-    bgColor: '#ffffff',
-    borderColor: 'token:border',
+    // 输入面默认必须跟随页面皮肤/暗色令牌：白底会在深色页上变成一块刺眼灰块。
+    bgColor: 'var(--feige-field-bg)',
+    borderColor: 'var(--feige-field-border)',
     borderWidth: 1,
     radius: 12,
     height: 88,
@@ -61,9 +62,24 @@ const props = withDefaults(
   },
 )
 
-const selectedIndex = computed(() => Math.max(0, props.options.findIndex((o) => o.value === props.value)))
+/**
+ * 本地选中态：组件只上抛 change(value,label)，父层不一定回写 value。
+ * 若直接读 props.value，用户选完父层一重渲染就会退回占位态。
+ */
+const innerValue = ref(props.value ?? '')
+watch(
+  () => props.value,
+  (next) => {
+    if (next !== innerValue.value) innerValue.value = next ?? ''
+  },
+)
+
+const selectedIndex = computed(() => {
+  const index = props.options.findIndex((o) => o.value === innerValue.value)
+  return index >= 0 ? index : 0
+})
 const labelList = computed(() => props.options.map((o) => o.label))
-const selectedLabel = computed(() => (selectedIndex.value >= 0 ? props.options[selectedIndex.value].label : ''))
+const selectedLabel = computed(() => props.options[selectedIndex.value]?.label ?? '')
 
 /** token 引用（token:xxx）在运行时由主题层解析，这里原样透出。 */
 function resolveColor(value: string | undefined): string | undefined {
@@ -126,7 +142,10 @@ const emit = defineEmits<{
 function onPick(event: { detail: { value: string | number } }): void {
   const index = Number(event.detail.value)
   const option = props.options[index]
-  if (option) emit('change', option.value, option.label)
+  if (option) {
+    innerValue.value = option.value
+    emit('change', option.value, option.label)
+  }
 }
 </script>
 

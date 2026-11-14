@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/RecordingDatabase.java,203,完整读,203,有问题,GAPC8-P3-003,Mock 假连接夹具；无 at()/reset()，与另两份克隆漂移，GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/V2Rejections.java,32,完整读,32,无问题,,错误码断言助手，已读 1-32 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/ContentRejections.java,30,完整读,30,无问题,,错误码断言助手，已读 1-30 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/ContentRows.java,208,完整读,208,无问题,,内容行夹具 42 列与仓储投影同序，密文现场生成，已读 1-208 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqAnonymousPersonaAdapterTest.java,159,完整读,159,无问题,,assign 幂等谓词落 WHERE、legacy 派生兜底、批量 IN，断言真绑定值，已读 1-159 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqAuthorQueryAdapterTest.java,186,完整读,186,无问题,,HMAC 稳定别名、互关双向、R-56 批量 2 语句，已读 1-186 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqCommentThreadQueryAdapterTest.java,176,完整读,176,无问题,,楼中楼谓词/HIDDEN 映射/匿名隐藏真实昵称/伪造游标拒绝，已读 1-176 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentAccessPolicyRepositoryTest.java,85,完整读,85,无问题,,缺策略回退 OFF、未知 mode 报 INTERNAL_ERROR，已读 1-85 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentFactRepositoryTest.java,121,完整读,121,无问题,,唯一键裁决幂等、列宽守卫、tally 只数 counted=1，已读 1-121 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentIdempotentCommandRepositoryTest.java,170,完整读,170,无问题,,start/complete/abandon 状态机 CAS、AAD 绑 scoped_key，已读 1-170 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentNotificationMirrorAdapterTest.java,78,完整读,78,无问题,,upsert 镜像、512 截断、evict 精确版本，已读 1-78 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentRepositoryPollOptionRewriteTest.java,174,完整读,174,无问题,,投票选项 ID 保全契约：未变 label 保留原 ID，已读 1-174 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentRepositoryTest.java,435,完整读,435,无问题,,CAS 谓词/密文 AAD/跨流游标拒绝/热门流 keyset，断言真绑定，已读 1-435 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentReviewSlaProbeTest.java,94,完整读,94,无问题,,SLA 三条件谓词、不加租户谓词、列名钉住，已读 1-94 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentStatsQueryTest.java,129,完整读,129,无问题,,七格一条 SQL、谓词逐字对齐口径锚点，已读 1-129 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/RecordingDatabase.java,235,完整读,235,有问题,GAPC8-P3-003,Mock 假连接；比另两份多 at()/reset()，漂移，已读 1-235,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/DuplicateKeyFault.java,62,完整读,62,无问题,,按生产 MySQL8 消息形状造唯一键异常夹具，已读 1-62 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/DuplicateKeysTest.java,125,完整读,125,无问题,,长前缀截断/cause 链/自引用/裸名精确匹配/文案兜底，覆盖完整，已读 1-125 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/IdentityValuesDuplicateKeyTest.java,44,完整读,44,无问题,,1062 两层包装识别、列宽溢出不伪装冲突，已读 1-44 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqAccountAnonymizationAdapterTest.java,243,完整读,243,无问题,,注销匿名化入口闸条件更新/四表同事务/tombstone 确定性，已读 1-243 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqAccountRepositoryTest.java,321,完整读,321,无问题,,credentialId 靠 JOIN/MFA AAD/墓碑/CAS 冲突，已读 1-321 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqConsentRepositoryTest.java,115,完整读,115,无问题,,user_consent 唯一键裁决/账号级不按租户收窄，已读 1-115 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqCredentialRepositoryTest.java,304,完整读,304,无问题,,HMAC 索引查找/行 AAD/失败计数从 login_state 读回，已读 1-304 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqDeviceSessionRepositoryTest.java,344,完整读,344,无问题,,族撤销单语句原子/按哈希查不滤状态/SKIP 重放，已读 1-344 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqGrowthRepositoryTest.java,130,完整读,130,有问题,GAPC8-P3-002,business_event 键检测用子串启发式而非绑定位断言，已读 1-130,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqGrowthTaskRepositoryTest.java,85,完整读,85,无问题,,每日任务领取唯一键裁决/谓词固定，已读 1-85 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqInviteRepositoryTest.java,281,完整读,281,无问题,,claimUse 条件 UPDATE/for update 锁读/排行榜派生表，已读 1-281 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqLoginStateRepositoryTest.java,203,完整读,203,无问题,,首败探测插入/CAS 落空重读重试/锁定期不写，已读 1-203 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqPublishedAgreementAdapterTest.java,62,完整读,62,无问题,,只回 PUBLISHED/IN 批量/空键集不打库，已读 1-62 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqRewardRepositoryTest.java,234,完整读,234,无问题,,库存 claimStock 谓词齐全/releaseStock 下限/不限量 NULL 映射，已读 1-234 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqSchoolAccessPolicyRepositoryTest.java,220,完整读,220,无问题,,policy_version 自身 CAS/缺策略与 OFF 可区分，已读 1-220 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqSchoolRepositoryTest.java,271,完整读,271,无问题,,数字 ID 与 aggregate_id 分离/域名后缀密文 AAD/坐标 DECIMAL(9,6)，已读 1-271 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqStudentVerificationRepositoryTest.java,555,完整读,555,无问题,,占坑双支谓词/指纹容器 AAD/CAS/唯一键分类，覆盖完整，已读 1-555 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqTenantMembershipRepositoryTest.java,265,完整读,265,无问题,,行 version 与 tenant_version 分离/哨兵关系/同校多角色全量返回，已读 1-265 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqWechatBindingRepositoryTest.java,124,完整读,124,无问题,,同三元组重放幂等/对端身份不进错误文案，已读 1-124 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/RecordingDatabase.java,200,完整读,200,有问题,GAPC8-P3-003,Mock 假连接夹具；无 at()/reset()，与另两份克隆漂移，已读 1-200,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/V2Rejections.java,32,完整读,32,无问题,,错误码断言助手，已读 1-32 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqDeadLetterRepositoryTest.java,96,完整读,96,有问题,GAPC8-P3-004,自建极简 mock 无失败注入通道，append 冲突/失败传播零用例，已读 1-96,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqRateLimitStoreTest.java,292,完整读,292,有问题,GAPC8-P3-001,enqueueDuplicateKey 手写短形状异常未走 DuplicateKeyFault，已读 1-292,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqUnitOfWorkTest.java,118,完整读,118,无问题,,事务边界透传/afterCommit 隔离/回滚丢弃回调；真库回滚归 IT，已登记，已读 1-118 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqCallbackInboxRepositoryTest.java,135,完整读,135,无问题,,三元组唯一键判重/decide 只对 RECEIVED 写一次，已读 1-135 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqChannelStatementRepositoryTest.java,93,完整读,93,无问题,,渠道/商户/账单日三谓词/keyset 无 offset，已读 1-93 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqCompensationCaseRepositoryTest.java,131,完整读,131,无问题,,dedupe_key 幂等开单/差异快照 AAD/版本 CAS，已读 1-131 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqIdempotentCommandRepositoryTest.java,157,完整读,157,无问题,,同键不同请求体 IDEMPOTENT_KEY_REUSED/过期接管，已读 1-157 无问题,GAP@wave1
+GAPC8,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepositoryTest.java,255,完整读,255,无问题,,SKIP LOCKED 抢租约/撞键复活 FAILED/放租约，已读 1-255 无问题,GAP@wave1

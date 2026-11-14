@@ -60,7 +60,6 @@
         "category": "カテゴリ",
         "editPlate": "掲示板を編集",
         "enterPlateName": "掲示板名を入力",
-        "deletePlateConfirm": "掲示板を削除",
-        "@review": "needs-native-review"
+        "deletePlateConfirm": "掲示板を削除"
     }
 }

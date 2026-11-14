@@ -3,12 +3,15 @@
   <view class="v2-publish feige-page">
     <view class="v2-publish__panel">
       <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
+      <!-- 编辑侧发布 publish-shell 后顶栏由低代码渲染；未发布时渲染下面这段默认实现，零变化 -->
+      <LowcodeShell page-key="publish-shell">
       <!-- Threads 顶栏（2026-10-07 实测 composer 三段式）：取消 | 标题 | 占位；发布键在底部栏 -->
       <view class="v2-publish__topbar">
         <text class="v2-publish__cancel" @tap="cancelCompose">{{ t('mini.common.cancel') }}</text>
         <text class="v2-publish__title">{{ t('mini.publish.composeTitle') }}</text>
         <view class="v2-publish__topbar-spacer" />
       </view>
+      </LowcodeShell>
       <!-- ══════ 顶部壳 end ══════ -->
 
       <!-- ══════ 业务芯（硬编码） start ══════ -->
@@ -64,7 +67,7 @@
       </view>
       <view v-if="canAttachMedia" class="v2-publish__media">
         <view v-for="item in mediaItems" :key="item.key" class="v2-publish__media-item">
-          <image
+          <FeigeImage
             v-if="item.filePath || item.remoteUrl"
             class="v2-publish__media-thumb"
             :src="item.filePath || item.remoteUrl"
@@ -92,7 +95,25 @@
         class="v2-publish__input"
         :placeholder="t('mini.publish.titlePlaceholder')"
       />
+      <view v-if="h5Runtime" class="v2-publish__editor">
+        <textarea
+          v-model="form.body"
+          class="v2-publish__textarea"
+          :placeholder="t('mini.publish.bodyPlaceholder')"
+          :maxlength="5000"
+          :focus="false"
+        />
+        <!-- H5 兜底占位：Taro 的 H5 textarea 在未聚焦时不实例化内层 <textarea>，
+             原生 placeholder 因此完全不渲染（实测 taro-textarea-core 只有 class/modelvalue，
+             屏幕上是一整块空白，"点加号发帖看到的白块"就是这个）。这里用文本兜底，
+             命中正文后立刻消失；pointer-events:none 让点击穿透到输入框。 -->
+        <text
+          v-if="form.body.length === 0"
+          class="v2-publish__editor-hint"
+        >{{ t('mini.publish.bodyPlaceholder') }}</text>
+      </view>
       <textarea
+        v-else
         v-model="form.body"
         class="v2-publish__textarea"
         :placeholder="t('mini.publish.bodyPlaceholder')"
@@ -359,7 +380,9 @@
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import PrivacyAuthorizationSheet from '../shared/PrivacyAuthorizationSheet.vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import { requestSubscribe } from '../../shared/subscribe'
 
 /**
@@ -375,6 +398,7 @@ import { requestSubscribe } from '../../shared/subscribe'
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Taro, { getCurrentPages, useUnload } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { createContent, getMediaDownloadUrl, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
 import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
@@ -388,11 +412,13 @@ import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import { useDraftStore, PUBLISH_DRAFT_KEY } from '../../stores/draft'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
+import FeigeImage from '../shared/FeigeImage.vue'
 import { me } from '../../services/api/identity'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.tpl.publish')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const nickname = ref('')
@@ -410,7 +436,7 @@ function toggleTopic(id: string): void {
     return
   }
   if (current.length >= MAX_TOPIC_COUNT) {
-    void Taro.showToast({ title: t('mini.tpl.select-up-to-p1-topics', { p1: (MAX_TOPIC_COUNT) }), icon: 'none' })
+    feigeToast(t('mini.tpl.select-up-to-p1-topics', { p1: (MAX_TOPIC_COUNT) }))
     return
   }
   selectedTopicIds.value = [...current, id]
@@ -525,6 +551,11 @@ onMounted(() => {
     form.value.kind = 'PARTY'
   }
   restoreDraft()
+  // 显式「发帖」入口（底栏加号选“发帖”）带 kind=POST：草稿里的类型不应把这次意图改回组局，
+  // 否则用户点“发帖”却看到组局的活动时间/地点字段（2026-11 实测反馈）。草稿正文仍照常恢复。
+  if (params?.kind === 'POST') {
+    form.value.kind = 'POST'
+  }
   // 五态映射：草稿为空 → empty（待填写）；有草稿 → loading（就绪待发布）
   state.value = form.value.body.trim().length > 0 ? 'loading' : 'empty'
   // 挂载恢复草稿触发的首轮防抖落盘不闪提示，稳定后再允许后续真实编辑触发的落盘闪提示
@@ -695,7 +726,7 @@ watch(() => form.value.kind, (kind) => {
 
 function toggleAnonymous(): void {
   if (!anonymousAllowed.value) {
-    void Taro.showToast({ title: t('mini.anon.party-poll-unavailable'), icon: 'none' })
+    feigeToast(t('mini.anon.party-poll-unavailable'))
     return
   }
   form.value.anonymous = !form.value.anonymous
@@ -1279,11 +1310,11 @@ async function handlePublish(): Promise<void> {
     // 2026-10-31：待审内容不能报"发布成功"——按服务端返回的真实状态说"已提交审核"，
     // 否则用户以为已公开、在广场找不到又不知道去哪看（作者中心「我的帖子」可见审核中）。
     if (scheduledAt.value) {
-      void Taro.showToast({ title: t('mini.tpl.scheduled-for-p1-auto-publishes-after-approval', { p1: (scheduledAtText.value) }), icon: 'none', duration: 2000 })
+      feigeToast(t('mini.tpl.scheduled-for-p1-auto-publishes-after-approval', { p1: (scheduledAtText.value) }), { duration: 2000 })
     } else if (published.value?.state === 'PENDING_REVIEW') {
-      void Taro.showToast({ title: t('mini.common.submittedForReview'), icon: 'none', duration: 2000 })
+      feigeToast(t('mini.common.submittedForReview'), { duration: 2000 })
     } else {
-      void Taro.showToast({ title: t('mini.common.published'), icon: 'success', duration: 1500 })
+      feigeToast(t('mini.common.published'), { icon: 'success', duration: 1500 })
       // 发布成功后静默请求"评论回复提醒"订阅授权（一次性，拒绝/失败不阻塞）
       void requestSubscribe(['SOCIAL_COMMENT'])
     }
@@ -1493,8 +1524,10 @@ defineExpose({
   background: var(--feige-bg);
   padding: 28rpx;
   /* 底部留白 ≥ 固定创作栏实际高度（工具行 + 可见范围选择行 + 刘海安全区），
-     滚动到底时最后的内容行不被底栏遮挡 */
-  padding-bottom: calc(320rpx + env(safe-area-inset-bottom));
+     滚动到底时最后的内容行不被底栏遮挡。
+     原来写死 320rpx（≈166px）是按"应用底栏常驻"估的；底栏现在只在 tab 页出现，
+     这里改成 nav 实际高度（非 tab 页为 0）+ 创作栏自身高度 ≈120rpx，不再在页尾留一条大空白。 */
+  padding-bottom: calc(var(--h5-bottomnav-h, 0PX) + 120rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
   &__ok-glyph { width: 52rpx; height: 52rpx; }
@@ -1503,11 +1536,13 @@ defineExpose({
   /* composer 入场（Threads 弹层口径）：内容上滑淡现，底部创作栏从屏幕外升入 */
   &__panel {
     display: flex; flex-direction: column; gap: 24rpx;
-    animation: feige-composer-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    /* 不做入场动画：panel 内含 position:fixed 的底部创作栏，任何 transform 都会把它
+       改成 relative to panel；而 opacity 动画在动画被冻结的环境里会让整块编辑区变淡。
+       页面级转场已负责"进场"，这里保持常显。 */
   }
   /* ── Threads 顶栏三段式（2026-10-07 实测）：取消(17px 常规) | 标题(16px/700) | 占位 ── */
   &__topbar { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-bottom: 20rpx; }
-  &__cancel { flex-shrink: 0; font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
+  &__cancel { flex-shrink: 0; font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
   &__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   /* 顶部右侧占位（发布键已按 Threads 口径移至底部栏）：与取消键等宽保持标题居中 */
   &__topbar-spacer { flex-shrink: 0; width: 68rpx; height: 1rpx; }
@@ -1518,14 +1553,14 @@ defineExpose({
   &__post-btn {
     width: auto; flex-shrink: 0;
     margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
     white-space: nowrap;
     transition: transform 120ms ease;
     &:active { transform: scale(0.97); }
     &::after { border: 0; }
-    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); transform: none; }
   }
   /* 字数进度环（Threads composer 口径）：conic-gradient 随余量消耗，近上限换色并显示数字 */
   &__ring {
@@ -1540,27 +1575,42 @@ defineExpose({
   }
   &__ring-num {
     position: relative;
-    font-size: calc(18rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
     font-variant-numeric: tabular-nums;
   }
   &__ring--warn .v2-publish__ring-num { color: var(--feige-gold); }
-  &__ring--danger .v2-publish__ring-num { color: var(--feige-danger); font-weight: 700; }
+  &__ring--danger .v2-publish__ring-num { color: var(--feige-danger-text); font-weight: 700; }
   &__who { display: flex; align-items: center; gap: 16rpx; margin-bottom: 8rpx; }
-  &__who-name { flex: 1; min-width: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__who-name { flex: 1; min-width: 0; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* 作者行"话题"入口（Threads"添加话题"同位）：主文字色文字钮，无底色胶囊 */
-  &__who-topic { flex-shrink: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; padding: 4rpx 8rpx; }
+  &__who-topic { flex-shrink: 0; font-size: calc(32rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; padding: 4rpx 8rpx; }
+  &__editor {
+    position: relative;
+  }
+  /* H5 兜底占位（原生 placeholder 在未聚焦的 Taro textarea 上不渲染） */
+  &__editor-hint {
+    position: absolute;
+    top: 8rpx;
+    left: 0;
+    right: 0;
+    color: var(--feige-text-placeholder);
+    font-size: calc(32rpx * var(--feige-font-scale, 1));
+    line-height: 1.55;
+    pointer-events: none;
+  }
   &__textarea {
     width: 100%; min-height: 420rpx; padding: 8rpx 0;
     background: transparent; border: 0;
-    font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55; box-sizing: border-box;
+    font-size: calc(32rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55; box-sizing: border-box;
     /* H5：Taro 会把 textarea 标签选择器改写为外层 taro-textarea-core，
        内层真正的 <textarea class="taro-textarea"> 需要用类选择器穿透（UA 白底根因） */
     .taro-textarea {
       background: transparent; border: 0; outline: none; resize: none;
       width: 100%; min-height: inherit;
       font: inherit; color: var(--feige-text); line-height: inherit;
-      &::placeholder { color: var(--feige-text-tertiary); }
+      /* 可见占位只由 __editor-hint 这一层画，原生 placeholder 透明，免得聚焦后叠字 */
+      &::placeholder { color: transparent; }
     }
   }
   /* ── # 内联话题联想（Threads 对齐） ── */
@@ -1576,13 +1626,13 @@ defineExpose({
     &:active { background: var(--feige-surface); }
   }
   &__topic-suggest-icon { width: 32rpx; height: 32rpx; }
-  &__topic-suggest-name { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-  &__topic-suggest-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__topic-suggest-name { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+  &__topic-suggest-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
   /* 标题（选填，仅非 POST 类型）：Threads 无框输入口径——透明底、无边框，与正文同排版 */
   &__input {
     width: 100%; padding: 8rpx 0;
     background: transparent; border: 0;
-    font-size: calc(30rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    font-size: calc(32rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
     font-weight: 600;
     /* H5：穿透原生 input 的 UA 样式（同 textarea） */
     input {
@@ -1599,18 +1649,26 @@ defineExpose({
     z-index: 20;
     display: flex; flex-direction: column; gap: 8rpx;
     background: var(--feige-bg);
-    border-top: 1rpx solid var(--feige-border);
+    border-top: var(--feige-divider-width) solid var(--feige-divider-color);
     padding: 12rpx 28rpx calc(12rpx + env(safe-area-inset-bottom));
     animation: feige-composer-bar-in 0.3s cubic-bezier(0.22, 1, 0.36, 1);
     /* H5 全局底栏（61PX）避让：整条抬到其上方；weapp 不启用 */
-    &--h5nav { bottom: 61PX; }
+    &--h5nav { bottom: var(--h5-bottomnav-h, 61PX); }
   }
-  @keyframes feige-composer-in {
-    from { transform: translateY(14rpx); opacity: 0; }
-    to { transform: translateY(0); opacity: 1; }
+  /* 宽屏：创作栏原来铺满整个视口（1307 实测 0–1307，发布键跑到 1281），
+     越出 640 主栏两侧各一大截，还压住左导航栏。收口到主栏 + 底栏高度。 */
+  @media screen and (min-width: 900px) {
+    &__bottombar {
+      left: var(--h5-col-left);
+      right: auto;
+      width: 640PX;
+      box-sizing: border-box;
+    }
   }
+  /* 底部创作栏：从下方 20% 处升入 + 由 0.75 淡到 1。位移幅度刻意做小，
+     这样动画被冻结/被 reduced-motion 跳过时，栏体仍在视口内可点。 */
   @keyframes feige-composer-bar-in {
-    from { transform: translateY(100%); opacity: 0; }
+    from { transform: translateY(20%); opacity: 0.75; }
     to { transform: translateY(0); opacity: 1; }
   }
   /* emoji 面板通栏：抵消 bottombar 左右 padding，与系统键盘同宽 */
@@ -1630,13 +1688,13 @@ defineExpose({
     padding: 16rpx 24rpx;
     background: var(--feige-primary-soft);
     border-radius: var(--feige-radius-lg);
-    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-primary);
   }
   &__topic-chip {
     padding: 10rpx 24rpx;
     background: var(--feige-surface-muted);
-    border: 1rpx solid var(--feige-border);
+    border: 1PX solid var(--feige-border);
     border-radius: var(--feige-radius-full);
     font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
@@ -1657,7 +1715,7 @@ defineExpose({
   &__visibility-chip {
     padding: 10rpx 24rpx;
     background: var(--feige-surface-muted);
-    border: 1rpx solid var(--feige-border);
+    border: 1PX solid var(--feige-border);
     border-radius: var(--feige-radius-full);
     font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
@@ -1670,7 +1728,7 @@ defineExpose({
   }
   &__visibility-hint {
     width: 100%;
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
   }
   &__poll {
@@ -1680,13 +1738,13 @@ defineExpose({
   &__poll-row { display: flex; align-items: center; gap: 16rpx; }
   &__poll-input {
     flex: 1; height: 76rpx; padding: 0 24rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border-radius: var(--feige-radius-lg);
-    font-size: calc(27rpx * var(--feige-font-scale, 1));
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
   }
   &__poll-remove { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__poll-add { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__poll-add { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
   /* ── 组局专属字段（组局 v1 发布闭环）：与投票块同口径的浅底行 ── */
   &__party {
     display: flex; flex-direction: column; gap: 20rpx;
@@ -1700,20 +1758,23 @@ defineExpose({
   &__party-pickers { display: flex; gap: 16rpx; flex: 1; }
   &__party-field {
     height: 76rpx; line-height: 76rpx; padding: 0 24rpx;
-    background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg);
+    background: var(--feige-field-bg); border-radius: var(--feige-radius-lg);
     font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
   }
   &__party-input {
     flex: 1; height: 76rpx; padding: 0 24rpx;
-    background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg);
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+    background: var(--feige-field-bg); border-radius: var(--feige-radius-lg);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
   }
   &__party-input--num { max-width: 200rpx; }
-  &__tool { display: inline-flex; align-items: center; gap: 12rpx; }
+  /* 底栏三个工具都是图标型控件：视觉尺寸 40rpx，但热区撑到 84rpx（≈43.7px）。
+     390 实测原来只有 21×21（emoji）与 45×20（高级），是整页最难点的三个点。
+     底栏因此高约 7px，换来可点性（最小可点 44pt 口径）。 */
+  &__tool { display: inline-flex; align-items: center; justify-content: center; gap: 12rpx; min-height: 84rpx; min-width: 84rpx; }
   &__tool--disabled { opacity: 0.45; }
   &__tool-icon { width: 40rpx; height: 40rpx; }
   &__tool-icon--on { filter: none; }
-  &__tool-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  &__tool-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
   &__tool-label--on { color: var(--feige-gold); font-weight: 700; }
   &__emoji-toggle { width: 40rpx; height: 40rpx; }
 
@@ -1733,12 +1794,12 @@ defineExpose({
   /* textarea 下方可见字数计数：默认弱灰，近上限转金/红（与字数环同口径） */
   &__count {
     align-self: flex-end;
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
     font-variant-numeric: tabular-nums;
   }
   &__count--warn { color: var(--feige-gold); }
-  &__count--danger { color: var(--feige-danger); font-weight: 700; }
+  &__count--danger { color: var(--feige-danger-text); font-weight: 700; }
   /* ── 多图整体上传进度（二轮）：2rpx 细条 + "上传中 x/y"，全完成即消失 ── */
   &__upload-progress {
     display: flex; align-items: center; gap: 16rpx;
@@ -1755,7 +1816,7 @@ defineExpose({
   }
   &__upload-progress-text {
     flex-shrink: 0;
-    font-size: calc(21rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
     font-variant-numeric: tabular-nums;
   }
@@ -1768,18 +1829,18 @@ defineExpose({
   }
   &__draft-banner-text {
     flex: 1; min-width: 0;
-    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-primary); font-weight: 600;
   }
   &__draft-banner-clear {
     flex-shrink: 0;
-    font-size: calc(23rpx * var(--feige-font-scale, 1));
-    color: var(--feige-danger); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-danger-text); font-weight: 600;
   }
   &__draft-banner-close {
     flex-shrink: 0;
     width: 40rpx; height: 40rpx; line-height: 40rpx; text-align: center;
-    font-size: 30rpx; color: var(--feige-text-tertiary); /* a11y:fixed: 清除按钮图标固定 */
+    font-size: 32rpx; color: var(--feige-text-tertiary); /* a11y:fixed: 清除按钮图标固定 */
   }
   /* 发布失败错误条（底栏上方）：保留编辑器，红条 + 就地重试 */
   &__error-bar {
@@ -1788,17 +1849,17 @@ defineExpose({
     background: var(--feige-danger);
     border-radius: var(--feige-radius-md);
   }
-  &__error-msg { flex: 1; min-width: 0; color: #ffffff; font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1.4; }
+  &__error-msg { flex: 1; min-width: 0; color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1.4; }
   /* 失败条两个动作同型：都是白字下划线，靠文案区分（继续编辑 vs 重试发布） */
   &__error-retry,
   &__error-action {
-    flex-shrink: 0; color: #ffffff; font-size: calc(25rpx * var(--feige-font-scale, 1));
+    flex-shrink: 0; color: var(--feige-on-cta); font-size: calc(26rpx * var(--feige-font-scale, 1));
     font-weight: 700; text-decoration: underline;
   }
   /* 草稿已保存淡提示：底栏左侧极淡小字，2s 自隐 */
   &__draft-saved {
     flex-shrink: 0;
-    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
     opacity: 0.55;
   }
@@ -1809,7 +1870,7 @@ defineExpose({
   &__adv-row {
     display: flex; align-items: center; gap: 20rpx;
     padding: 24rpx 8rpx;
-    border-bottom: 1rpx solid var(--feige-border);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:active { background: var(--feige-surface-muted); }
     /* 只读行（如串文续写状态）：不响应按压，避免看着像能点却没反应 */
     &--static { &:active { background: transparent; } }
@@ -1819,36 +1880,36 @@ defineExpose({
   }
   &__adv-main { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
   &__adv-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-  &__adv-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__adv-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__adv-value {
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     &--on { color: var(--feige-primary); font-weight: 600; }
   }
 
   /* ── 定时发布抽屉（壳与动画走 FeigeBottomSheet，此处只留内容件） ── */
-  &__schedule-note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); margin-bottom: 18rpx; }
+  &__schedule-note { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); margin-bottom: 18rpx; }
   &__schedule-pickers { display: flex; gap: 16rpx; margin-bottom: 18rpx; }
   &__schedule-field {
     flex: 1; height: 84rpx;
     display: flex; align-items: center; justify-content: center;
-    background: var(--feige-surface-muted); border-radius: var(--feige-radius-md);
-    text { font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-variant-numeric: tabular-nums; }
+    background: var(--feige-field-bg); border-radius: var(--feige-radius-md);
+    text { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-variant-numeric: tabular-nums; }
   }
   &__schedule-quick { display: flex; flex-wrap: wrap; gap: 14rpx; }
   &__schedule-chip {
     padding: 12rpx 26rpx;
     background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-weight: 600;
   }
-  &__schedule-chip--clear { color: var(--feige-danger); }
+  &__schedule-chip--clear { color: var(--feige-danger-text); }
   &__schedule-save {
     align-self: flex-end;
     margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
-    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   }
 
   &__kinds {
@@ -1859,7 +1920,7 @@ defineExpose({
   &__kind {
     flex: 1; text-align: center; padding: 14rpx 22rpx; border-radius: var(--feige-radius-full);
     box-sizing: border-box; white-space: nowrap;
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
     transition: color 120ms ease, background-color 120ms ease;
     &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
   }
@@ -1876,27 +1937,27 @@ defineExpose({
   /* 草稿还原项的占位：本地路径已失效、缩略图未取回时的兜底，不能让格子空成裂图 */
   &__media-thumb--placeholder {
     display: flex; align-items: center; justify-content: center;
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     background: var(--feige-surface-muted);
   }
   &__media-mask {
     position: absolute; inset: 0;
     background: rgba(0, 0, 0, 0.45);
     display: flex; align-items: center; justify-content: center;
-    text { color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); }
+    text { color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   }
   &__media-spinner {
     width: 40rpx; height: 40rpx;
     border-width: 4rpx;
     border-color: rgba(255, 255, 255, 0.35);
-    border-top-color: #ffffff;
+    border-top-color: var(--feige-on-cta);
   }
   &__media-remove {
     position: absolute; top: 4rpx; right: 4rpx;
     width: 40rpx; height: 40rpx; border-radius: 50%;
     background: rgba(0, 0, 0, 0.55);
     display: flex; align-items: center; justify-content: center;
-    text { color: #ffffff; font-size: 30rpx; line-height: 1; margin-top: -4rpx; } /* a11y:fixed: 删除按钮图标固定 */
+    text { color: var(--feige-on-cta); font-size: 32rpx; line-height: 1; margin-top: -4rpx; } /* a11y:fixed: 删除按钮图标固定 */
   }
   &__option-btn {
     height: 80rpx; line-height: 80rpx; background: var(--feige-primary-soft); color: var(--feige-primary);
@@ -1909,7 +1970,7 @@ defineExpose({
     font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
   }
   &__checkbox {
-    width: 40rpx; height: 40rpx; border-radius: 12rpx;
+    width: 40rpx; height: 40rpx; border-radius: var(--feige-radius-sm);
     border: 2rpx solid var(--feige-border-strong); background: var(--feige-surface);
     display: flex; align-items: center; justify-content: center;
     &--on { background: var(--feige-text); border-color: transparent; }
@@ -1922,10 +1983,10 @@ defineExpose({
     margin-top: -4rpx;
   }
   &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__error { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
   &__primary {
     height: 92rpx; line-height: 92rpx; background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: var(--feige-radius-lg); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    border: 0; border-radius: var(--feige-radius-lg); font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }

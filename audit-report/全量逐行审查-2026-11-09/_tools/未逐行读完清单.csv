@@ -1,0 +1,1122 @@
+file,module,inventory_lines,read_to_line,gap_lines,status,wave23_tag
+apps/admin/src/layout/index.vue,admin-sys+shell,853,852,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/layout/layout-interactions.spec.ts,admin-sys+shell,199,198,1,部分读,wave1 部分读
+apps/admin/src/layout/layout-views.spec.ts,admin-sys+shell,92,91,1,部分读,wave1 部分读
+apps/admin/src/layout/menu.spec.ts,admin-sys+shell,57,56,1,部分读,wave1 部分读
+apps/admin/src/router/index.spec.ts,admin-sys+shell,272,271,1,部分读,wave1 部分读
+apps/admin/src/router/router-table.spec.ts,admin-sys+shell,33,32,1,部分读,wave1 部分读
+apps/admin/src/router/routes-smoke.spec.ts,admin-sys+shell,189,188,1,部分读,wave1 部分读
+apps/admin/src/stores/app.spec.ts,admin-sys+shell,167,166,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/test/i18n-probe.spec.ts,admin-sys+shell,20,19,1,部分读,wave1 部分读
+apps/admin/src/test/mount-helper.spec.ts,admin-sys+shell,40,39,1,部分读,wave1 部分读
+apps/admin/src/test/mount-helper.ts,admin-sys+shell,182,181,1,部分读,wave1 部分读
+apps/admin/src/test/test-i18n.ts,admin-sys+shell,58,57,1,部分读,wave1 部分读
+apps/admin/src/test/time-fixture.ts,admin-sys+shell,23,22,1,部分读,wave1 部分读
+apps/admin/src/utils/frontend-helpers.spec.ts,admin-sys+shell,312,311,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/utils/frontend-helpers.ts,admin-sys+shell,225,224,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/v2/views/approvals/index.vue,admin,576,575,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/v2/views/dashboard/index.vue,admin,1475,1474,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/v2/views/errand/index.vue,admin,1217,1207,10,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/v2/views/errand/sla-tasks.vue,admin,443,442,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/v2/views/errand/zones.vue,admin,420,419,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/v2/views/login/PasswordStrengthMeter.vue,admin,139,0,139,未读(无ledger行),真缺
+apps/admin/src/v2/views/login/index.vue,admin,763,0,763,未读(无ledger行),wave2/3 提及
+apps/admin/src/v2/views/media-review/index.spec.ts,admin,181,0,181,未读(无ledger行),真缺
+apps/admin/src/v2/views/media-review/index.vue,admin,297,0,297,未读(无ledger行),wave2/3 提及
+apps/admin/src/v2/views/monitoring/errors/index.spec.ts,admin,144,0,144,未读(无ledger行),真缺
+apps/admin/src/v2/views/monitoring/errors/index.vue,admin,225,0,225,未读(无ledger行),wave2/3 提及
+apps/admin/src/v2/views/nav-config/index.spec.ts,admin,327,0,327,未读(无ledger行),真缺
+apps/admin/src/v2/views/nav-config/index.vue,admin,973,0,973,未读(无ledger行),wave2/3 提及
+apps/admin/src/v2/views/nav-config/nav-icons.ts,admin,34,0,34,未读(无ledger行),真缺
+apps/admin/src/v2/views/nav-config/page-registry.spec.ts,admin,39,0,39,未读(无ledger行),真缺
+apps/admin/src/v2/views/nav-config/page-registry.ts,admin,50,0,50,未读(无ledger行),真缺
+apps/admin/src/v2/views/notification-channels/index.spec.ts,admin,152,0,152,未读(无ledger行),真缺
+apps/admin/src/v2/views/notification-channels/index.vue,admin,322,0,322,未读(无ledger行),wave2/3 提及
+apps/admin/src/v2/views/notifications/index.spec.ts,admin,357,0,357,未读(无ledger行),真缺
+apps/admin/src/v2/views/notifications/index.vue,admin,237,0,237,未读(无ledger行),wave2/3 提及
+apps/admin/src/v2/views/operation/ad-slots.spec.ts,admin,186,0,186,未读(无ledger行),wave2/3 提及
+apps/admin/src/v2/views/operation/ad-slots.vue,admin,280,0,280,未读(无ledger行),wave2/3 提及
+apps/admin/src/v2/views/operational-reports/index.vue,admin,463,462,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/v2/views/overview/index.vue,admin,2055,2054,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/v2/views/page-editor-v3/ColorPicker.vue,admin,211,0,211,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/FallbackCanvas.vue,admin,83,0,83,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/FallbackNode.vue,admin,146,0,146,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/FontControls.vue,admin,115,0,115,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/SizeInput.vue,admin,295,0,295,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/composables/selection.spec.ts,admin,253,0,253,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/context-menu.spec.ts,admin,137,0,137,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/context-menu.ts,admin,165,0,165,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/diff.spec.ts,admin,103,0,103,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/diff.ts,admin,136,0,136,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/fallback-canvas.spec.ts,admin,221,0,221,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/fallback-canvas.ts,admin,171,0,171,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/index.deep.spec.ts,admin,157,0,157,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/index.spec.ts,admin,2036,0,2036,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/index.vue,admin,4435,0,4435,未读(无ledger行),wave2/3 提及
+apps/admin/src/v2/views/page-editor-v3/panel.spec.ts,admin,275,0,275,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/panel.ts,admin,346,0,346,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/preview-message-guard.spec.ts,admin,45,0,45,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/preview-message-guard.ts,admin,38,0,38,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/preview-sync.spec.ts,admin,72,0,72,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/preview-sync.ts,admin,74,0,74,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/registry-descs.spec.ts,admin,109,0,109,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/registry-labels.spec.ts,admin,65,0,65,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/user-templates.spec.ts,admin,87,0,87,未读(无ledger行),真缺
+apps/admin/src/v2/views/page-editor-v3/user-templates.ts,admin,98,0,98,未读(无ledger行),真缺
+apps/admin/src/v2/views/rewards/index.spec.ts,admin,411,382,29,部分读,wave1 部分读
+apps/admin/src/v2/views/rewards/index.vue,admin,575,574,1,部分读,wave1 部分读+wave2/3 提及
+apps/admin/src/v2/views/settings/campuses.vue,admin,508,507,1,部分读,wave1 部分读
+apps/admin/src/v2/views/settings/feed.vue,admin,153,152,1,部分读,wave1 部分读
+apps/admin/src/v2/views/settings/payment.vue,admin,568,567,1,部分读,wave1 部分读
+apps/admin/src/v2/views/settings/switches.vue,admin,272,271,1,部分读,wave1 部分读
+apps/admin/src/v2/views/settings/withdrawals.vue,admin,404,403,1,部分读,wave1 部分读
+apps/admin/src/v2/views/trade/compensation-cases.vue,admin,450,443,7,部分读,wave1 部分读
+apps/mini-program/src/app-failure-surface.spec.ts,mini-infra,162,0,162,未读(无ledger行),真缺
+apps/mini-program/src/app.config.ts,mini-infra,164,0,164,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/app.h5.spec.ts,mini-infra,651,0,651,未读(无ledger行),真缺
+apps/mini-program/src/app.scss,mini-infra,567,0,567,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/app.spec.ts,mini-infra,154,0,154,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/app.ts,mini-infra,576,0,576,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/build/client-version.spec.ts,mini-infra,51,0,51,未读(无ledger行),真缺
+apps/mini-program/src/build/h5-routes.spec.ts,mini-infra,33,0,33,未读(无ledger行),真缺
+apps/mini-program/src/build/manifest.spec.ts,mini-infra,72,0,72,未读(无ledger行),真缺
+apps/mini-program/src/config-build-manifest.spec.ts,mini-infra,121,0,121,未读(无ledger行),真缺
+apps/mini-program/src/custom-tab-bar/index.js,mini-infra,282,0,282,未读(无ledger行),真缺
+apps/mini-program/src/custom-tab-bar/index.json,mini-infra,4,0,4,未读(无ledger行),真缺
+apps/mini-program/src/custom-tab-bar/index.spec.ts,mini-infra,244,0,244,未读(无ledger行),真缺
+apps/mini-program/src/env.d.ts,mini-infra,16,0,16,未读(无ledger行),真缺
+apps/mini-program/src/project.config.json,mini-infra,25,0,25,未读(无ledger行),真缺
+apps/mini-program/src/theme.json,mini-infra,23,0,23,未读(无ledger行),真缺
+apps/mini-program/src/v2/a11y-font-scale.spec.ts,mini-program,60,0,60,未读(无ledger行),真缺
+apps/mini-program/src/v2/config-merge.spec.ts,mini-program,63,0,63,未读(无ledger行),真缺
+apps/mini-program/src/v2/i18n/i18n.spec.ts,mini-program,636,0,636,未读(无ledger行),真缺
+apps/mini-program/src/v2/i18n/index.ts,mini-program,193,0,193,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/v2/i18n/packs.h5.spec.ts,mini-program,33,0,33,未读(无ledger行),真缺
+apps/mini-program/src/v2/i18n/packs.h5.ts,mini-program,32,0,32,未读(无ledger行),真缺
+apps/mini-program/src/v2/i18n/packs.ts,mini-program,28,0,28,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/action/action-executor.spec.ts,mini-program,342,0,342,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/action/action-executor.ts,mini-program,310,0,310,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/action/action-token-matrix.spec.ts,mini-program,74,0,74,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/data/data-source-fetcher.spec.ts,mini-program,122,0,122,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/data/data-source-fetcher.ts,mini-program,124,0,124,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/LowcodeNode.vue,mini-program,1071,0,1071,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/__tests__/LowcodeNode.spec.ts,mini-program,1425,0,1425,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/__tests__/render-consumption.spec.ts,mini-program,109,0,109,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/__tests__/render-engine.spec.ts,mini-program,178,0,178,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/__tests__/transports.spec.ts,mini-program,234,0,234,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/__tests__/use-lowcode-page.spec.ts,mini-program,495,0,495,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/apply-overlays.spec.ts,mini-program,188,0,188,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/apply-overlays.ts,mini-program,113,0,113,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeActivityCountdown.spec.ts,mini-program,60,0,60,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeActivityCountdown.vue,mini-program,20,0,20,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeAddressPicker.vue,mini-program,138,0,138,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeBadge.spec.ts,mini-program,15,0,15,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeBadge.vue,mini-program,52,0,52,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeBannerCarousel.spec.ts,mini-program,86,0,86,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeBannerCarousel.vue,mini-program,112,0,112,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeButton.spec.ts,mini-program,41,0,41,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeButton.vue,mini-program,108,0,108,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeContainer.vue,mini-program,50,0,50,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeControlledEntry.vue,mini-program,52,0,52,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeDataCard.spec.ts,mini-program,49,0,49,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeDataCard.vue,mini-program,27,0,27,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeDataList.vue,mini-program,151,0,151,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeDivider.vue,mini-program,59,0,59,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeFormButton.spec.ts,mini-program,56,0,56,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeFormButton.vue,mini-program,66,0,66,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeFormInput.spec.ts,mini-program,77,0,77,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeFormInput.vue,mini-program,110,0,110,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeIcon.vue,mini-program,26,0,26,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeImage.vue,mini-program,99,0,99,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeNoticeBar.vue,mini-program,78,0,78,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeOperationSlot.vue,mini-program,69,0,69,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeOrderCard.vue,mini-program,104,0,104,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodePageFooter.vue,mini-program,101,0,101,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodePageHeader.spec.ts,mini-program,76,0,76,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodePageHeader.vue,mini-program,115,0,115,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodePostCard.spec.ts,mini-program,92,0,92,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodePostCard.vue,mini-program,155,0,155,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodePriceTag.vue,mini-program,76,0,76,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeProductGallery.vue,mini-program,24,0,24,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeProductInfo.vue,mini-program,44,0,44,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeQuickEntryGrid.vue,mini-program,80,0,80,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeRichText.vue,mini-program,65,0,65,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeSpacer.vue,mini-program,8,0,8,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeStatsRow.spec.ts,mini-program,74,0,74,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeStatsRow.vue,mini-program,85,0,85,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeStatusPill.vue,mini-program,67,0,67,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeSwiperBanner.vue,mini-program,38,0,38,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeText.spec.ts,mini-program,29,0,29,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeText.vue,mini-program,29,0,29,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeTopicChip.vue,mini-program,64,0,64,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeUserCard.spec.ts,mini-program,80,0,80,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/LowcodeUserCard.vue,mini-program,151,0,151,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/lowcode-core-components.spec.ts,mini-program,193,0,193,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/components/lowcode-render-components.spec.ts,mini-program,325,0,325,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/node-view.ts,mini-program,90,0,90,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/normalize-style.spec.ts,mini-program,160,0,160,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/normalize-style.ts,mini-program,114,0,114,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/region-style.ts,mini-program,23,0,23,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/theme.ts,mini-program,20,0,20,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/tokens.ts,mini-program,27,0,27,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/transports.spec.ts,mini-program,222,0,222,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/transports.ts,mini-program,109,0,109,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/render/use-lowcode-page.ts,mini-program,267,0,267,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/route-entry-matrix.spec.ts,mini-program,99,0,99,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/runtime/runtime-page-store.spec.ts,mini-program,103,0,103,未读(无ledger行),真缺
+apps/mini-program/src/v2/lowcode/runtime/runtime-page-store.ts,mini-program,107,0,107,未读(无ledger行),真缺
+apps/mini-program/src/v2/pages-trade/address-book/index.config.ts,mini-program,4,3,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/address-book/index.spec.ts,mini-program,117,116,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/address-book/index.vue,mini-program,531,530,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/campus/index.config.ts,mini-program,4,3,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/campus/index.spec.ts,mini-program,561,560,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/campus/index.vue,mini-program,675,674,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/course/index.config.ts,mini-program,4,3,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/course/index.spec.ts,mini-program,170,169,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/course/index.vue,mini-program,225,224,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/errand-order/index.config.ts,mini-program,6,5,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/errand-order/index.deep.spec.ts,mini-program,299,298,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/errand-order/index.spec.ts,mini-program,1606,1605,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/errand-order/index.vue,mini-program,2206,2205,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/errand-publish/index.config.ts,mini-program,4,3,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/errand-publish/index.spec.ts,mini-program,507,506,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/errand-publish/index.vue,mini-program,675,674,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/invite/index.config.ts,mini-program,4,3,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/invite/index.spec.ts,mini-program,481,480,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/invite/index.vue,mini-program,660,659,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/membership/index.config.ts,mini-program,4,3,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/membership/index.spec.ts,mini-program,442,441,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/membership/index.vue,mini-program,359,358,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/notifications/index.config.ts,mini-program,5,4,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/notifications/index.spec.ts,mini-program,445,444,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/notifications/index.vue,mini-program,101,100,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/rider-earnings/index.config.ts,mini-program,4,3,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/rider-earnings/index.spec.ts,mini-program,111,110,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/rider-earnings/index.vue,mini-program,222,221,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/rider-onboarding/index.config.ts,mini-program,4,3,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/rider-onboarding/index.spec.ts,mini-program,402,401,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/rider-onboarding/index.vue,mini-program,878,877,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/security/index.config.ts,mini-program,5,4,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/security/index.spec.ts,mini-program,386,385,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/security/index.vue,mini-program,537,536,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/wallet-withdraw/index.config.ts,mini-program,5,4,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/wallet-withdraw/index.spec.ts,mini-program,201,200,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/wallet-withdraw/index.vue,mini-program,292,291,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/wallet/index.config.ts,mini-program,5,4,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/wallet/index.spec.ts,mini-program,616,615,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/wallet/index.vue,mini-program,456,455,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/withdrawals/index.config.ts,mini-program,5,4,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages-trade/withdrawals/index.spec.ts,mini-program,108,107,1,部分读,wave1 部分读
+apps/mini-program/src/v2/pages-trade/withdrawals/index.vue,mini-program,151,150,1,部分读,wave1 部分读+wave2/3 提及
+apps/mini-program/src/v2/pages/feedback/index.spec.ts,mini-program,201,0,201,未读(无ledger行),真缺
+apps/mini-program/src/v2/pages/feedback/index.vue,mini-program,325,0,325,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/v2/pages/rewards/index.spec.ts,mini-program,350,0,350,未读(无ledger行),真缺
+apps/mini-program/src/v2/pages/rewards/index.vue,mini-program,293,0,293,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/v2/password-input-shape.spec.ts,mini-program,47,0,47,未读(无ledger行),真缺
+apps/mini-program/src/v2/payments/payment-flow.spec.ts,mini-program,139,0,139,未读(无ledger行),真缺
+apps/mini-program/src/v2/payments/payment-flow.ts,mini-program,194,0,194,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/admin.spec.ts,mini-program,154,0,154,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/admin.ts,mini-program,279,0,279,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/v2/services/api/campus.spec.ts,mini-program,63,0,63,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/campus.ts,mini-program,220,0,220,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/client.spec.ts,mini-program,663,0,663,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/client.ts,mini-program,1098,0,1098,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/v2/services/api/content.media.spec.ts,mini-program,28,0,28,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/content.spec.ts,mini-program,226,0,226,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/content.ts,mini-program,628,0,628,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/device.spec.ts,mini-program,53,0,53,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/device.ts,mini-program,148,0,148,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/growth.spec.ts,mini-program,148,0,148,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/growth.ts,mini-program,153,0,153,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/identity-trade.spec.ts,mini-program,198,0,198,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/identity.spec.ts,mini-program,141,0,141,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/identity.ts,mini-program,284,0,284,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/lowcode-api-contract.spec.ts,mini-program,57,0,57,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/lowcode.spec.ts,mini-program,42,0,42,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/lowcode.ts,mini-program,62,0,62,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/media.ts,mini-program,209,0,209,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/media.upload.spec.ts,mini-program,235,0,235,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/money.spec.ts,mini-program,150,0,150,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/money.ts,mini-program,93,0,93,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/nav.ts,mini-program,13,0,13,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/refresh-lease.spec.ts,mini-program,138,0,138,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/refresh-lease.ts,mini-program,167,0,167,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/support.ts,mini-program,19,0,19,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/tokens-lifecycle.spec.ts,mini-program,82,0,82,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/trade.spec.ts,mini-program,500,0,500,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/api/trade.ts,mini-program,949,0,949,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/realtime-notify.spec.ts,mini-program,307,0,307,未读(无ledger行),真缺
+apps/mini-program/src/v2/services/realtime-notify.ts,mini-program,249,0,249,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/anonymous-avatars.ts,mini-program,51,0,51,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/anonymous-display.spec.ts,mini-program,131,0,131,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/anonymous-display.ts,mini-program,123,0,123,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/clipboard.spec.ts,mini-program,64,0,64,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/clipboard.ts,mini-program,56,0,56,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/concurrency.spec.ts,mini-program,79,0,79,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/concurrency.ts,mini-program,49,0,49,未读(无ledger行),wave2/3 提及
+apps/mini-program/src/v2/shared/crash-buffer.spec.ts,mini-program,25,0,25,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/crash-buffer.ts,mini-program,23,0,23,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/design-tokens.scss,mini-program,555,0,555,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/emoji-recent.spec.ts,mini-program,74,0,74,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/emoji-recent.ts,mini-program,62,0,62,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/error-reporter.spec.ts,mini-program,97,0,97,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/error-reporter.ts,mini-program,213,0,213,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/icons.scss,mini-program,89,0,89,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/nav-config.spec.ts,mini-program,185,0,185,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/nav-config.ts,mini-program,293,0,293,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/offline-banner.spec.ts,mini-program,198,0,198,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/offline-banner.ts,mini-program,71,0,71,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/onboarding.spec.ts,mini-program,112,0,112,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/onboarding.ts,mini-program,64,0,64,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/poster/poster-images.ts,mini-program,24,0,24,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/poster/poster-media.spec.ts,mini-program,97,0,97,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/poster/poster-qr.ts,mini-program,76,0,76,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/poster/poster-save.ts,mini-program,45,0,45,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/poster/poster-shared.spec.ts,mini-program,115,0,115,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/poster/poster-shared.ts,mini-program,132,0,132,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/privacy-authorize.spec.ts,mini-program,82,0,82,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/privacy-authorize.ts,mini-program,65,0,65,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/pull-refresh-gesture.spec.ts,mini-program,197,0,197,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/pull-refresh-gesture.ts,mini-program,205,0,205,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/search-highlight.spec.ts,mini-program,47,0,47,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/search-highlight.ts,mini-program,34,0,34,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/share-link.spec.ts,mini-program,67,0,67,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/share-link.ts,mini-program,38,0,38,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/shell-events.spec.ts,mini-program,100,0,100,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/shell-events.ts,mini-program,98,0,98,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/subscribe.spec.ts,mini-program,85,0,85,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/subscribe.ts,mini-program,129,0,129,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/tabbar-badge.spec.ts,mini-program,74,0,74,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/tabbar-badge.ts,mini-program,36,0,36,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/theme.spec.ts,mini-program,48,0,48,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/theme.ts,mini-program,93,0,93,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/toast.spec.ts,mini-program,53,0,53,未读(无ledger行),真缺
+apps/mini-program/src/v2/shared/toast.ts,mini-program,41,0,41,未读(无ledger行),真缺
+apps/mini-program/src/v2/stores/draft.spec.ts,mini-program,117,0,117,未读(无ledger行),真缺
+apps/mini-program/src/v2/stores/draft.ts,mini-program,147,0,147,未读(无ledger行),真缺
+apps/mini-program/src/v2/stores/locale.spec.ts,mini-program,94,0,94,未读(无ledger行),真缺
+apps/mini-program/src/v2/stores/locale.ts,mini-program,33,0,33,未读(无ledger行),真缺
+apps/mini-program/src/v2/stores/pinia.ts,mini-program,16,0,16,未读(无ledger行),真缺
+apps/mini-program/src/v2/stores/session.spec.ts,mini-program,105,0,105,未读(无ledger行),真缺
+apps/mini-program/src/v2/stores/session.ts,mini-program,71,0,71,未读(无ledger行),真缺
+docker-v2/.mimosa/finding-ledger/v1/events/batch-stop-20261022T185420660Z-33648-3c57de58e885.json,repo,39,0,39,未读(无ledger行),真缺
+docker-v2/.mimosa/finding-ledger/v1/events/batch-stop-20261022T233728394Z-10212-985721426f79.json,repo,39,0,39,未读(无ledger行),真缺
+docker-v2/.mimosa/history/run-20261022T185420660Z-33648-3c57de58e885.json,repo,40,0,40,未读(无ledger行),真缺
+docker-v2/.mimosa/history/run-20261022T233728394Z-10212-985721426f79.json,repo,40,0,40,未读(无ledger行),真缺
+docker-v2/.mimosa/hook-state/sess_0e835814-97b6-4f89-bd5e-b48c4a1059f2.json,repo,1,0,1,未读(无ledger行),真缺
+docker-v2/.mimosa/hook-state/sess_2ba06e14-ca2c-45df-a29e-efcdf86ab030.json,repo,1,0,1,未读(无ledger行),真缺
+docker-v2/.mimosa/hook-state/session_5802ac55265ba869379779f4f5d22c72.continue.json,repo,1,0,1,未读(无ledger行),真缺
+docker-v2/.mimosa/hook-state/session_5802ac55265ba869379779f4f5d22c72.json,repo,1,0,1,未读(无ledger行),真缺
+docker-v2/.mimosa/hook-status/session_5802ac55265ba869379779f4f5d22c72-83a826a918.json,repo,15,0,15,未读(无ledger行),真缺
+docker-v2/.mimosa/reports/task-review-session_5802ac55265ba869379779f4f5d22c72-20261022T185420660Z-33648-3c57de58e885.json,repo,138,0,138,未读(无ledger行),真缺
+docker-v2/.mimosa/reports/task-review-session_5802ac55265ba869379779f4f5d22c72-20261022T233728394Z-10212-985721426f79.json,repo,138,0,138,未读(无ledger行),真缺
+docker-v2/.mimosa/reports/task-review-session_5802ac55265ba869379779f4f5d22c72.json,repo,138,0,138,未读(无ledger行),真缺
+docker-v2/alertbridge/app.mjs,repo,183,0,183,未读(无ledger行),真缺
+docker-v2/alertbridge/server.mjs,repo,7,0,7,未读(无ledger行),真缺
+docker-v2/alertbridge/server.test.mjs,repo,121,0,121,未读(无ledger行),真缺
+packages/api-contract/.mimosa/finding-ledger/v1/events/batch-stop-20261024T210006379Z-46468-ea2ecb546c38.json,packages,53,0,53,未读(无ledger行),真缺
+packages/api-contract/.mimosa/history/run-20261024T210006379Z-46468-ea2ecb546c38.json,packages,42,0,42,未读(无ledger行),真缺
+packages/api-contract/.mimosa/hook-state/sess_39059404-c6de-4822-8bfa-815ff57121b2.json,packages,1,0,1,未读(无ledger行),真缺
+packages/api-contract/.mimosa/hook-state/session_37ee77d4ccda7b65de3a7216d6863808.json,packages,1,0,1,未读(无ledger行),真缺
+packages/api-contract/.mimosa/hook-state/session_9d6ff73dd9c29f5ad2c68bcd92ca9cae.continue.json,packages,1,0,1,未读(无ledger行),真缺
+packages/api-contract/.mimosa/hook-state/session_9d6ff73dd9c29f5ad2c68bcd92ca9cae.json,packages,1,0,1,未读(无ledger行),真缺
+packages/api-contract/.mimosa/reports/task-review-session_9d6ff73dd9c29f5ad2c68bcd92ca9cae-20261024T210006379Z-46468-ea2ecb546c38.json,packages,158,0,158,未读(无ledger行),真缺
+packages/api-contract/.mimosa/reports/task-review-session_9d6ff73dd9c29f5ad2c68bcd92ca9cae.json,packages,158,0,158,未读(无ledger行),真缺
+packages/api-contract/events/content-access.yaml,packages,197,150,47,部分读,wave1 部分读
+packages/api-contract/events/money.yaml,packages,318,180,138,部分读,wave1 部分读
+packages/api-contract/events/trade.yaml,packages,336,260,76,部分读,wave1 部分读
+packages/api-contract/package.json,packages,30,24,6,部分读,wave1 部分读+wave2/3 提及
+packages/api-contract/src/index.ts,packages,44,12,32,部分读,wave1 部分读+wave2/3 提及
+packages/api-contract/tests/action-registry.spec.ts,packages,58,0,58,未读(无ledger行),真缺
+packages/api-contract/tests/component-registry.spec.ts,packages,298,0,298,未读(无ledger行),真缺
+packages/api-contract/tests/content-state-sync.spec.ts,packages,73,0,73,未读(无ledger行),真缺
+packages/api-contract/tests/contract.spec.ts,packages,1840,200,1640,部分读,wave1 部分读
+packages/api-contract/tests/data-source-registry.spec.ts,packages,86,0,86,未读(无ledger行),真缺
+packages/api-contract/tests/generated-sync.spec.ts,packages,140,139,1,部分读,wave1 部分读
+packages/api-contract/tests/native-actions-sync.spec.ts,packages,57,0,57,未读(无ledger行),真缺
+packages/api-contract/tests/page-schema-v3.spec.ts,packages,796,0,796,未读(无ledger行),真缺
+packages/api-contract/tests/preview-channel-v3.spec.ts,packages,154,0,154,未读(无ledger行),真缺
+packages/api-contract/tests/route-registry.spec.ts,packages,229,0,229,未读(无ledger行),真缺
+packages/api-contract/tests/templates-valid.spec.ts,packages,51,0,51,未读(无ledger行),真缺
+packages/api-contract/tests/templates.spec.ts,packages,223,0,223,未读(无ledger行),真缺
+packages/api-contract/tests/theme-registry.spec.ts,packages,100,0,100,未读(无ledger行),真缺
+packages/api-contract/tests/visible-when.spec.ts,packages,46,0,46,未读(无ledger行),真缺
+packages/api-contract/tsconfig.json,packages,19,18,1,部分读,wave1 部分读
+packages/api-contract/vitest.config.ts,packages,27,20,7,部分读,wave1 部分读
+packages/api-core/coverage/block-navigation.js,packages,88,0,88,未读(无ledger行),真缺
+packages/api-core/coverage/coverage-final.json,packages,3,0,3,未读(无ledger行),真缺
+packages/api-core/coverage/lcov-report/block-navigation.js,packages,88,0,88,未读(无ledger行),真缺
+packages/api-core/coverage/lcov-report/prettify.js,packages,3,0,3,未读(无ledger行),真缺
+packages/api-core/coverage/lcov-report/sorter.js,packages,211,0,211,未读(无ledger行),真缺
+packages/api-core/coverage/prettify.js,packages,3,0,3,未读(无ledger行),真缺
+packages/api-core/coverage/sorter.js,packages,211,0,211,未读(无ledger行),真缺
+packages/api-core/package.json,packages,18,17,1,部分读,wave1 部分读+wave2/3 提及
+packages/api-core/src/index.spec.ts,packages,266,228,38,部分读,wave1 部分读
+packages/api-core/src/index.ts,packages,190,156,34,部分读,wave1 部分读+wave2/3 提及
+packages/api-core/tsconfig.json,packages,16,15,1,部分读,wave1 部分读
+packages/api-core/vitest.config.ts,packages,25,23,2,部分读,wave1 部分读
+packages/i18n/.mimosa/hook-state/sess_027040b6-f118-441c-960b-e37b7b71f16e.json,packages,1,0,1,未读(无ledger行),真缺
+packages/i18n/.mimosa/hook-state/sess_39059404-c6de-4822-8bfa-815ff57121b2.json,packages,1,0,1,未读(无ledger行),真缺
+packages/i18n/.mimosa/hook-state/session_9d6ff73dd9c29f5ad2c68bcd92ca9cae.json,packages,1,0,1,未读(无ledger行),真缺
+packages/i18n/.mimosa/hook-state/session_b06d5475e4b5a3dedd0fab66ba4edb05.json,packages,1,0,1,未读(无ledger行),真缺
+packages/i18n/.mimosa/hook-status/sess_027040b6-f118-441c-960b-e37b7b71f16e-ba16adae44.json,packages,15,0,15,未读(无ledger行),真缺
+packages/i18n/.mimosa/hook-status/session_9d6ff73dd9c29f5ad2c68bcd92ca9cae-e4dbdd65e2.json,packages,15,0,15,未读(无ledger行),真缺
+packages/i18n/src/locales/.mimosa/hook-state/session_b06d5475e4b5a3dedd0fab66ba4edb05.json,packages,1,0,1,未读(无ledger行),真缺
+packages/i18n/src/locales/.mimosa/hook-status/session_b06d5475e4b5a3dedd0fab66ba4edb05-d60684c5f2.json,packages,15,0,15,未读(无ledger行),真缺
+packages/i18n/src/locales/en-US/payment.json,packages,90,89,1,部分读,wave1 部分读
+packages/i18n/src/locales/en-US/social.json,packages,115,114,1,部分读,wave1 部分读
+packages/i18n/src/locales/en-US/trade.json,packages,27,26,1,部分读,wave1 部分读
+packages/i18n/src/locales/en-US/user.json,packages,57,56,1,部分读,wave1 部分读
+packages/i18n/src/locales/en-US/validation.json,packages,11,10,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/ai.json,packages,11,10,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/common.json,packages,57,56,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/content.json,packages,67,66,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/course.json,packages,12,11,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/errand.json,packages,35,34,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/mini.json,packages,2879,2878,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/payment.json,packages,91,90,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/social.json,packages,116,115,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/trade.json,packages,28,27,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/user.json,packages,58,57,1,部分读,wave1 部分读
+packages/i18n/src/locales/ja-JP/validation.json,packages,12,11,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/ai.json,packages,10,9,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/common.json,packages,56,55,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/content.json,packages,66,65,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/course.json,packages,11,10,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/errand.json,packages,34,33,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/payment.json,packages,90,89,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/social.json,packages,115,114,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/trade.json,packages,27,26,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/user.json,packages,57,56,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-CN/validation.json,packages,11,10,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/ai.json,packages,10,9,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/common.json,packages,56,55,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/content.json,packages,66,65,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/course.json,packages,11,10,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/errand.json,packages,34,33,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/mini.json,packages,2879,2878,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/payment.json,packages,90,89,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/social.json,packages,115,114,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/trade.json,packages,27,26,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/user.json,packages,57,56,1,部分读,wave1 部分读
+packages/i18n/src/locales/zh-TW/validation.json,packages,11,10,1,部分读,wave1 部分读
+packages/ui/package.json,packages,31,30,1,部分读,wave1 部分读+wave2/3 提及
+packages/ui/src/EmptyState.vue,packages,59,54,5,部分读,wave1 部分读+wave2/3 提及
+packages/ui/src/ErrorBoundary.vue,packages,70,64,6,部分读,wave1 部分读
+packages/ui/src/LanguageSwitcher.vue,packages,255,232,23,部分读,wave1 部分读
+packages/ui/src/LoadingButton.vue,packages,79,71,8,部分读,wave1 部分读+wave2/3 提及
+packages/ui/src/Skeleton.vue,packages,63,59,4,部分读,wave1 部分读+wave2/3 提及
+packages/ui/src/components.spec.ts,packages,378,337,41,部分读,wave1 部分读
+packages/ui/src/index.spec.ts,packages,73,61,12,部分读,wave1 部分读
+packages/ui/src/index.ts,packages,23,20,3,部分读,wave1 部分读+wave2/3 提及
+packages/ui/src/types.ts,packages,37,33,4,部分读,wave1 部分读
+packages/ui/tsconfig.json,packages,19,18,1,部分读,wave1 部分读
+packages/ui/vitest.config.ts,packages,32,30,2,部分读,wave1 部分读
+scripts/v2/fixtures/import-parity-bad-sample.json,repo,40,0,40,未读(无ledger行),真缺
+scripts/v2/fixtures/import-parity-sample.json,repo,43,0,43,未读(无ledger行),真缺
+server-v2/feige-bootstrap/pom.xml,server-v2,103,25,78,部分读,wave1 部分读
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccessPolicyChangeHandler.java,server-v2,84,0,84,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccountAnonymizationGauges.java,server-v2,61,0,61,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorker.java,server-v2,173,0,173,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AdminExportJobDispatcher.java,server-v2,68,0,68,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AdminPushTaskDispatcher.java,server-v2,57,0,57,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AdminSecurityAlertNotifier.java,server-v2,117,0,117,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AiRecoveryDispatcher.java,server-v2,54,0,54,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ApprovalReviewNotifier.java,server-v2,191,0,191,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/CommerceAnomalyGauges.java,server-v2,121,0,121,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/CommerceSettlementWorker.java,server-v2,268,0,268,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/CommerceTimeoutDispatcher.java,server-v2,275,0,275,未读(无ledger行),wave2/3 提及
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentIdempotencyPurgeWorker.java,server-v2,47,0,47,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentModerationNotificationHandler.java,server-v2,123,0,123,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentReviewNotificationHandler.java,server-v2,105,0,105,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentReviewSlaGauges.java,server-v2,55,0,55,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentScheduledPublishDispatcher.java,server-v2,98,0,98,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandConfigScheduledPublishWorker.java,server-v2,41,0,41,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandEvidenceReconciliationWorker.java,server-v2,54,0,54,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandEvidenceRetentionWorker.java,server-v2,55,0,55,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandLocationSweepWorker.java,server-v2,48,0,48,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventBacklogGauges.java,server-v2,198,0,198,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventPayloads.java,server-v2,74,0,74,未读(无ledger行),wave2/3 提及
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/GaugeSnapshot.java,server-v2,45,0,45,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ImRetentionDestroyWorker.java,server-v2,80,0,80,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/LoginAuditRetentionWorker.java,server-v2,102,0,102,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/MediaReclaimWorker.java,server-v2,98,0,98,未读(无ledger行),wave2/3 提及
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/MicrometerEventBusMetrics.java,server-v2,73,0,73,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/MoneyConvergenceSweeper.java,server-v2,77,0,77,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/MoneyJobDispatcher.java,server-v2,220,0,220,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/OutboxPurgeWorker.java,server-v2,68,0,68,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/PlatformJobDispatcher.java,server-v2,87,0,87,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SearchIndexMirrorHandler.java,server-v2,205,0,205,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SecondhandCommentEncryptionBackfillWorker.java,server-v2,134,0,134,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SecondhandCommentPlaintextGauges.java,server-v2,61,0,61,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SecondhandCreditEventHandler.java,server-v2,38,0,38,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SecondhandQuotaGuardWorker.java,server-v2,64,0,64,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SocialNotificationEventHandler.java,server-v2,181,0,181,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/StatsCounterEventHandler.java,server-v2,55,0,55,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/TradeOrderNotificationHandler.java,server-v2,197,0,197,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/TradePaymentEventHandler.java,server-v2,194,0,194,未读(无ledger行),wave2/3 提及
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/observability/MicrometerV2Metrics.java,server-v2,278,0,278,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/realtime/WsChatSessionBridge.java,server-v2,72,0,72,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/AdminDailySeriesColumnGuardTest.java,server-v2,461,0,461,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/AiMessageUsageUniquenessMigrationTest.java,server-v2,49,0,49,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/FlywayBaselineTest.java,server-v2,166,0,166,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/RateLimitBucketSchemaTest.java,server-v2,80,0,80,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2CutoverRehearsalIT.java,server-v2,154,0,154,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2MigrationRehearsalIT.java,server-v2,204,0,204,未读(无ledger行),真缺
+server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2SchemaInstallIT.java,server-v2,136,0,136,未读(无ledger行),真缺
+server-v2/feige-commerce/pom.xml,server-v2,25,0,25,未读(无ledger行),真缺
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/CommerceFakesErrandAdminQueryTest.java,server-v2,282,175,107,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandCampusZoneServiceTest.java,server-v2,266,210,56,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandEvidenceReconciliationTest.java,server-v2,399,320,79,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandEvidenceRetentionTest.java,server-v2,427,190,237,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandHandoffServiceTest.java,server-v2,541,340,201,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandMinimumFeeGateTest.java,server-v2,225,160,65,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandRiderQuotaServerSideTest.java,server-v2,300,220,80,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandSettlementIdempotencyTest.java,server-v2,828,260,568,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandSlaTaskServiceTest.java,server-v2,335,200,135,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandSourceLinkTest.java,server-v2,514,180,334,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandV4FulfillmentFlowTest.java,server-v2,1162,1161,1,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RatingPositiveThresholdTest.java,server-v2,53,52,1,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RiderApprovalGuardTest.java,server-v2,528,527,1,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RiderDenialGuardTest.java,server-v2,176,175,1,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RiderSelfServiceGuardTest.java,server-v2,323,322,1,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingWantApplicationServiceTest.java,server-v2,189,160,29,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandMembershipApplicationServiceTest.java,server-v2,263,260,3,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandOfferApplicationServiceTest.java,server-v2,186,180,6,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandQuotaGuardApplicationServiceTest.java,server-v2,397,190,207,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandTransactionRatingApplicationServiceTest.java,server-v2,162,150,12,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandWriteTransactionBoundaryTest.java,server-v2,155,120,35,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/policy/PublishDecisionTest.java,server-v2,134,110,24,部分读,wave1 部分读
+server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/support/MinuteOfDayWindowTest.java,server-v2,111,70,41,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepository.java,server-v2,285,0,285,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqPaymentChannelConfigStore.java,server-v2,103,0,103,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqTenantAccountProvisioning.java,server-v2,91,0,91,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/LockContentions.java,server-v2,68,0,68,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/MoneyLockContentionGuard.java,server-v2,157,0,157,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqActivityRepository.java,server-v2,217,0,217,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqActivitySignupRepository.java,server-v2,268,0,268,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdSlotRepository.java,server-v2,141,0,141,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminExportJobRepository.java,server-v2,213,0,213,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminPushTargetGateway.java,server-v2,115,0,115,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminPushTaskRepository.java,server-v2,198,0,198,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminReadGateway.java,server-v2,964,0,964,未读(无ledger行),wave2/3 提及
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAgreementDocumentRepository.java,server-v2,110,0,110,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAiRecordStore.java,server-v2,464,0,464,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAnnouncementRepository.java,server-v2,197,0,197,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqApprovalRepository.java,server-v2,269,0,269,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqBoardAccessAdapter.java,server-v2,64,0,64,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqBoardRepository.java,server-v2,156,0,156,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqCallbackInboxRepository.java,server-v2,223,0,223,未读(无ledger行),wave2/3 提及
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqClientErrorReportRepository.java,server-v2,151,0,151,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqContentAccessGateway.java,server-v2,277,0,277,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqContentReportRepository.java,server-v2,184,0,184,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqCourseRatingRepository.java,server-v2,261,0,261,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqCrossTenantReadGateway.java,server-v2,82,0,82,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqDurableJobRepository.java,server-v2,281,0,281,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqEventBacklogProbe.java,server-v2,233,0,233,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqFeedbackTicketRepository.java,server-v2,259,0,259,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqForumSettingRepository.java,server-v2,138,0,138,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqInboxRepository.java,server-v2,170,0,170,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqMediaIdempotencyLog.java,server-v2,36,0,36,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqMediaObjectRepository.java,server-v2,348,0,348,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqModerationQueueRepository.java,server-v2,245,0,245,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNavConfigRepository.java,server-v2,190,0,190,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationChannelConfigRepository.java,server-v2,233,0,233,未读(无ledger行),wave2/3 提及
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationFactGateway.java,server-v2,366,0,366,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationMuteQueryAdapter.java,server-v2,92,0,92,未读(无ledger行),wave2/3 提及
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationPreferenceGateway.java,server-v2,245,0,245,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqOperationAuditGateway.java,server-v2,282,0,282,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqPageTemplateRepository.java,server-v2,444,0,444,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqPlatformContactConfigRepository.java,server-v2,112,0,112,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqQuestionAccessGateway.java,server-v2,117,0,117,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqQuestionBankRepository.java,server-v2,187,0,187,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqScheduleRepository.java,server-v2,452,0,452,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqSearchBuildRunRepository.java,server-v2,168,0,168,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqSearchMirrorStore.java,server-v2,390,0,390,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqSettlementGateway.java,server-v2,96,0,96,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqStatsCounterGateway.java,server-v2,165,0,165,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/PlatformValues.java,server-v2,134,0,134,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqBlockVisibilityAdapter.java,server-v2,65,0,65,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqCommentMediaAdapter.java,server-v2,35,0,35,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqContentModerationAdapter.java,server-v2,135,0,135,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqContentSummaryQuery.java,server-v2,111,0,111,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqConversationListingLinkPort.java,server-v2,160,0,160,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqConversationParticipantPrefRepository.java,server-v2,149,0,149,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqDirectMessageAdminReadPort.java,server-v2,93,0,93,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqFavoriteFolderRepository.java,server-v2,170,0,170,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqFollowRepository.java,server-v2,281,0,281,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqImRetentionPort.java,server-v2,144,0,144,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqProfilePrivacySettingsAdapter.java,server-v2,173,0,173,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqReportRepository.java,server-v2,303,0,303,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqSecondhandListingVisibility.java,server-v2,49,0,49,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqSocialActorQuery.java,server-v2,208,0,208,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqSocialContentAccessQuery.java,server-v2,227,0,227,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqSocialIdempotentCommandRepository.java,server-v2,184,0,184,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqUserBlockRepository.java,server-v2,120,0,120,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqUserProfilePrivacyAdapter.java,server-v2,188,0,188,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqUserRestrictRepository.java,server-v2,130,0,130,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/event/JacksonEventCodec.java,server-v2,139,0,139,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/http/HttpTransport.java,server-v2,51,0,51,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/http/JdkHttpTransport.java,server-v2,89,0,89,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/http/ResilientHttp.java,server-v2,191,0,191,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/identity/WxOfficialWechatGateway.java,server-v2,183,0,183,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/mediascan/ClamAvVirusScanAdapter.java,server-v2,146,0,146,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/HttpNotificationChannelAdapter.java,server-v2,176,0,176,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/RedisWsNotificationChannelAdapter.java,server-v2,72,0,72,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/RedisWsNotifySubscriber.java,server-v2,70,0,70,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/WechatOfficialTemplateChannelAdapter.java,server-v2,219,0,219,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/WechatSubscribeMessageChannelAdapter.java,server-v2,275,0,275,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/observability/AdapterMetrics.java,server-v2,18,0,18,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/observability/TraceContext.java,server-v2,116,0,116,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/rabbit/RabbitAckProtocol.java,server-v2,77,0,77,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/rabbit/RabbitDeadLetterRedrive.java,server-v2,133,0,133,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/ratelimit/HmacPrincipalHasher.java,server-v2,55,0,55,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/ratelimit/RedisRateLimitStore.java,server-v2,148,0,148,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/InMemoryRealtimeDelivery.java,server-v2,381,380,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatConnectionLimiter.java,server-v2,76,75,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatFanoutPublisher.java,server-v2,138,137,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatFanoutSubscriber.java,server-v2,94,93,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/search/ElasticsearchSearchAdapter.java,server-v2,473,472,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/search/MySqlMirrorSearchIndexAdapter.java,server-v2,93,92,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/BcryptPasswordAdapter.java,server-v2,108,107,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/HmacIndexer.java,server-v2,74,73,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/JwtTokenAdapter.java,server-v2,170,169,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/MfaTicketStore.java,server-v2,151,150,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/StudentIdentifierIndex.java,server-v2,78,77,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/TokenRevocationStore.java,server-v2,56,55,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/Totp.java,server-v2,138,137,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/TotpOtpAdapter.java,server-v2,181,180,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/JooqMediaAccessAdapter.java,server-v2,228,227,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/S3VerificationEvidenceAdapter.java,server-v2,155,154,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/UnconfiguredMediaAccessAdapter.java,server-v2,80,79,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/UnconfiguredVerificationEvidenceAdapter.java,server-v2,65,64,1,部分读,wave1 部分读
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/IdentitySecurityAdaptersTest.java,server-v2,266,0,266,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/ai/HttpAiGatewayAdapterTest.java,server-v2,187,0,187,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/cache/RedisContentCacheAdapterTest.java,server-v2,144,0,144,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/cache/UnconfiguredContentCacheAdapterTest.java,server-v2,50,0,50,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/TianqueCallbackVerifierTest.java,server-v2,163,0,163,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/TianqueCodecTest.java,server-v2,127,0,127,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/TianquePaaSGatewayTest.java,server-v2,245,0,245,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/TianquePaaSProtocolTest.java,server-v2,187,0,187,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayV3CallbackVerifierTest.java,server-v2,222,0,222,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayoutGatewayTest.java,server-v2,152,0,152,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/content/WxMediaContentSecurityScannerTest.java,server-v2,174,0,174,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/DuplicateKeyFault.java,server-v2,62,0,62,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/DuplicateKeysTest.java,server-v2,125,0,125,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqDeadLetterRepositoryTest.java,server-v2,96,0,96,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqRateLimitStoreTest.java,server-v2,292,0,292,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqUnitOfWorkTest.java,server-v2,118,0,118,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceAnomalyProbeTest.java,server-v2,151,0,151,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifierKeysTest.java,server-v2,33,0,33,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifierTest.java,server-v2,144,0,144,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqErrandHandoffRepositoryTest.java,server-v2,123,0,123,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqErrandOrderRepositoryTest.java,server-v2,599,0,599,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqIdempotentCommandRepositoryTest.java,server-v2,138,0,138,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqOrderNumberAllocatorTest.java,server-v2,80,0,80,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqPaymentQueryTest.java,server-v2,204,0,204,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqReservationRepositoryTest.java,server-v2,226,0,226,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqRiderEligibilityTest.java,server-v2,514,0,514,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandAdminProfileReadPortBuyerConversationTest.java,server-v2,85,0,85,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandAdminProfileReadPortTest.java,server-v2,128,0,128,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandCreditRepositoryTest.java,server-v2,65,0,65,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandGlobalSettingRepositoryTest.java,server-v2,107,0,107,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingCommentRepositoryTest.java,server-v2,64,0,64,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingRepositoryTest.java,server-v2,263,0,263,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingWantRepositoryTest.java,server-v2,100,0,100,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandOfferRepositoryTest.java,server-v2,165,0,165,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandOrderRepositoryTest.java,server-v2,432,0,432,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandTransactionRatingRepositoryTest.java,server-v2,201,0,201,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandUserDirectoryTest.java,server-v2,106,0,106,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqSettlementCommandQueueTest.java,server-v2,230,0,230,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqStateMoveAuditTest.java,server-v2,206,0,206,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqTimeoutFailureLedgerTest.java,server-v2,173,0,173,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/RecordingDatabase.java,server-v2,203,0,203,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/V2Rejections.java,server-v2,32,0,32,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/ContentRejections.java,server-v2,30,0,30,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/ContentRows.java,server-v2,208,0,208,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqAnonymousPersonaAdapterTest.java,server-v2,159,0,159,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqAuthorQueryAdapterTest.java,server-v2,186,0,186,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqCommentThreadQueryAdapterTest.java,server-v2,176,0,176,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentAccessPolicyRepositoryTest.java,server-v2,85,0,85,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentFactRepositoryTest.java,server-v2,121,0,121,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentIdempotentCommandRepositoryTest.java,server-v2,170,0,170,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentNotificationMirrorAdapterTest.java,server-v2,78,0,78,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentRepositoryPollOptionRewriteTest.java,server-v2,174,0,174,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentRepositoryTest.java,server-v2,435,0,435,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentReviewSlaProbeTest.java,server-v2,94,0,94,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/JooqContentStatsQueryTest.java,server-v2,129,0,129,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/content/RecordingDatabase.java,server-v2,235,0,235,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/IdentityValuesDuplicateKeyTest.java,server-v2,44,0,44,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqAccountAnonymizationAdapterTest.java,server-v2,243,0,243,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqAccountRepositoryTest.java,server-v2,321,0,321,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqConsentRepositoryTest.java,server-v2,115,0,115,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqCredentialRepositoryTest.java,server-v2,304,0,304,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqDeviceSessionRepositoryTest.java,server-v2,344,0,344,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqGrowthRepositoryTest.java,server-v2,130,0,130,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqGrowthTaskRepositoryTest.java,server-v2,85,0,85,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqInviteRepositoryTest.java,server-v2,281,0,281,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqLoginStateRepositoryTest.java,server-v2,203,0,203,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqPublishedAgreementAdapterTest.java,server-v2,62,0,62,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqRewardRepositoryTest.java,server-v2,234,0,234,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqSchoolAccessPolicyRepositoryTest.java,server-v2,220,0,220,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqSchoolRepositoryTest.java,server-v2,271,0,271,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqStudentVerificationRepositoryTest.java,server-v2,555,0,555,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqTenantMembershipRepositoryTest.java,server-v2,265,0,265,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/JooqWechatBindingRepositoryTest.java,server-v2,124,0,124,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/RecordingDatabase.java,server-v2,200,0,200,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/identity/V2Rejections.java,server-v2,32,0,32,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqCallbackInboxRepositoryTest.java,server-v2,135,0,135,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqChannelStatementRepositoryTest.java,server-v2,93,0,93,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqCompensationCaseRepositoryTest.java,server-v2,131,0,131,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqIdempotentCommandRepositoryTest.java,server-v2,157,0,157,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepositoryTest.java,server-v2,255,0,255,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqPaymentOrderRepositoryTest.java,server-v2,170,0,170,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqRefundOrderRepositoryTest.java,server-v2,105,0,105,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqSettlementRepositoryTest.java,server-v2,220,0,220,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqTenantAccountProvisioningTest.java,server-v2,97,0,97,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqWalletRepositoryTest.java,server-v2,122,0,122,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/AuditTrailVocabularyTest.java,server-v2,103,0,103,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqActivityBoardListTest.java,server-v2,63,0,63,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqActivityRepositoryTest.java,server-v2,130,0,130,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqActivitySignupRepositoryTest.java,server-v2,197,0,197,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqAdSlotRepositoryTest.java,server-v2,75,0,75,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqAdminExportJobRepositoryTest.java,server-v2,177,0,177,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqAdminReadGatewayTest.java,server-v2,348,0,348,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqAiRecordStoreTest.java,server-v2,280,0,280,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqAnnouncementRepositoryTest.java,server-v2,156,0,156,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqApprovalRepositoryTest.java,server-v2,201,0,201,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqBoardRepositoryTest.java,server-v2,121,0,121,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqCallbackInboxRepositoryTest.java,server-v2,174,0,174,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqContentAccessGatewayTest.java,server-v2,214,0,214,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqContentReportRepositoryTest.java,server-v2,164,0,164,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqCourseRatingRepositoryTest.java,server-v2,199,0,199,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqCrossTenantReadGatewayTest.java,server-v2,75,0,75,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqDurableJobRepositoryTest.java,server-v2,215,0,215,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqEventBacklogProbeTest.java,server-v2,182,0,182,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqFeedbackTicketRepositoryTest.java,server-v2,238,0,238,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqInboxRepositoryTest.java,server-v2,165,0,165,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqMediaObjectRepositoryTest.java,server-v2,249,0,249,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqModerationQueueRepositoryTest.java,server-v2,238,0,238,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqNotificationChannelConfigRepositoryTest.java,server-v2,57,0,57,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqNotificationFactGatewayTest.java,server-v2,184,0,184,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqNotificationMuteQueryAdapterTest.java,server-v2,70,0,70,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqNotificationPreferenceGatewayTest.java,server-v2,192,0,192,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqOperationAuditGatewayTest.java,server-v2,279,0,279,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqPageTemplateRepositoryTest.java,server-v2,192,0,192,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqQuestionAccessGatewayTest.java,server-v2,124,0,124,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqQuestionBankRepositoryTest.java,server-v2,153,0,153,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqScheduleRepositoryTest.java,server-v2,170,0,170,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqSearchBuildRunRepositoryTest.java,server-v2,151,0,151,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqSearchMirrorStoreTest.java,server-v2,301,0,301,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqSettlementGatewayTest.java,server-v2,128,0,128,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqStatsCounterGatewayTest.java,server-v2,123,0,123,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/OutboxRepositoryJooqPurgeTest.java,server-v2,48,0,48,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/RecordingDatabase.java,server-v2,169,0,169,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/UnconfiguredNotificationChannelAdapterTest.java,server-v2,78,0,78,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqCommentRepositoryTest.java,server-v2,365,0,365,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqContentModerationAdapterTest.java,server-v2,114,0,114,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqContentSummaryQueryTest.java,server-v2,205,0,205,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqConversationRepositoryTest.java,server-v2,204,0,204,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqDirectMessageRepositoryTest.java,server-v2,287,0,287,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqFavoriteFolderRepositoryTest.java,server-v2,143,0,143,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqFollowRepositoryTest.java,server-v2,157,0,157,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqImRetentionPortTest.java,server-v2,53,0,53,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqNotificationRepositoryTest.java,server-v2,195,0,195,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqReactionRepositoryTest.java,server-v2,286,0,286,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqReportRepositoryTest.java,server-v2,218,0,218,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqSocialActorQueryTest.java,server-v2,106,0,106,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqSocialContentAccessQueryTest.java,server-v2,179,0,179,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqSocialIdempotentCommandRepositoryTest.java,server-v2,146,0,146,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/JooqUserProfilePrivacyAdapterTest.java,server-v2,172,0,172,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/RecordingDatabase.java,server-v2,201,0,201,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/social/V2Rejections.java,server-v2,33,0,33,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/event/InMemoryEventTransportTest.java,server-v2,137,0,137,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/http/ResilientHttpTest.java,server-v2,156,0,156,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/mediascan/ClamAvVirusScanAdapterTest.java,server-v2,126,0,126,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/mediascan/UnconfiguredVirusScanAdapterTest.java,server-v2,49,0,49,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/notify/NotificationChannelAdapterTest.java,server-v2,161,0,161,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/notify/RedisWsNotifySubscriberTest.java,server-v2,131,0,131,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/notify/WechatSubscribeMessageRoutePageTest.java,server-v2,65,0,65,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/rabbit/RabbitAckProtocolTest.java,server-v2,82,0,82,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/rabbit/RabbitDeadLetterRedriveTest.java,server-v2,119,0,119,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/rabbit/RabbitEventPublisherConsumerRoundTripTest.java,server-v2,142,0,142,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/ratelimit/HmacPrincipalHasherTest.java,server-v2,54,0,54,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/ratelimit/RedisRateLimitStoreTest.java,server-v2,109,0,109,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/realtime/InMemoryRealtimeDeliveryTest.java,server-v2,325,0,325,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/realtime/RedisChatFanoutTest.java,server-v2,256,0,256,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/search/ElasticsearchSearchAdapterTest.java,server-v2,202,0,202,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/search/MySqlMirrorSearchIndexAdapterTest.java,server-v2,165,0,165,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/search/UnconfiguredSearchIndexAdapterTest.java,server-v2,56,0,56,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/storage/S3BlobStorageAdapterTest.java,server-v2,142,0,142,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/storage/S3VerificationEvidenceAdapterTest.java,server-v2,120,0,120,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/storage/UnconfiguredBlobStorageAdapterTest.java,server-v2,70,0,70,未读(无ledger行),真缺
+server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/storage/UnconfiguredMediaAccessAdapterTest.java,server-v2,51,0,51,未读(无ledger行),真缺
+server-v2/feige-platform/pom.xml,server-v2,39,0,39,未读(无ledger行),真缺
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiApplicationService.java,server-v2,946,874,72,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiChargePolicy.java,server-v2,76,66,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiCitation.java,server-v2,36,31,5,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiConversation.java,server-v2,62,53,9,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiGatewayPort.java,server-v2,152,119,33,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiMessage.java,server-v2,35,29,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiTurnSession.java,server-v2,168,138,30,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiUsageRecord.java,server-v2,220,190,30,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/CallbackInboxRecord.java,server-v2,173,142,31,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/DeadLetterEntry.java,server-v2,179,152,27,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/DeadLetterReplayService.java,server-v2,150,133,17,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/EventBusMetrics.java,server-v2,40,33,7,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/EventReplayService.java,server-v2,117,100,17,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/InboxConsumerTemplate.java,server-v2,181,167,14,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/InboxEvent.java,server-v2,130,107,23,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/InboxEventDispatcher.java,server-v2,115,98,17,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/OutboxEvent.java,server-v2,222,194,28,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/OutboxPublisher.java,server-v2,127,114,13,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/OutboxState.java,server-v2,23,18,5,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/RetryPolicy.java,server-v2,39,33,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/jobs/DurableJob.java,server-v2,205,175,30,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/jobs/DurableJobRunner.java,server-v2,122,105,17,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/lowcode/LowcodeSchemaPrecheck.java,server-v2,742,693,49,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/ImageMetadataStripper.java,server-v2,180,165,15,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/JpegMetadataStripper.java,server-v2,126,119,7,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaApplicationService.java,server-v2,1199,1115,84,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaImageInspector.java,server-v2,235,214,21,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaModerationApplicationService.java,server-v2,97,85,12,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaObject.java,server-v2,124,105,19,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaPolicy.java,server-v2,90,82,8,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaType.java,server-v2,95,80,15,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaTypeSniffer.java,server-v2,85,75,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/moderation/ModerationApplicationService.java,server-v2,257,230,27,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/moderation/ModerationItem.java,server-v2,130,111,19,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/moderation/ModerationOutcome.java,server-v2,52,44,8,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/notification/NotificationApplicationService.java,server-v2,795,721,74,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/notification/NotificationDelivery.java,server-v2,63,56,7,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/notification/NotificationFact.java,server-v2,77,68,9,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/notification/PlatformNotificationInboxService.java,server-v2,119,103,16,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/Activity.java,server-v2,240,219,21,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ActivityApplicationService.java,server-v2,215,198,17,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ActivityCancellationNotifier.java,server-v2,91,81,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ActivitySignup.java,server-v2,220,201,19,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ActivitySignupApplicationService.java,server-v2,562,524,38,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AdSlot.java,server-v2,84,73,11,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AdminAuditService.java,server-v2,466,445,21,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AdminExportJobWorker.java,server-v2,367,338,29,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AdminQueryService.java,server-v2,328,301,27,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AgreementDocument.java,server-v2,82,72,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AgreementService.java,server-v2,162,144,18,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AgreementStore.java,server-v2,38,31,7,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/Announcement.java,server-v2,85,73,12,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ApprovalApplicationService.java,server-v2,248,225,23,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ApprovalDecision.java,server-v2,44,38,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ApprovalReminderPort.java,server-v2,50,46,4,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ApprovalRequest.java,server-v2,226,206,20,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/Board.java,server-v2,86,74,12,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/BoardApplicationService.java,server-v2,153,136,17,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ClientErrorReportService.java,server-v2,161,145,16,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/FeedbackTicket.java,server-v2,101,88,13,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ForumSettingRegistry.java,server-v2,356,338,18,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ForumSettingStore.java,server-v2,24,18,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ForumSettingsService.java,server-v2,99,88,11,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/NavConfigService.java,server-v2,293,261,32,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/NavConfigStore.java,server-v2,28,22,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/OperationApplicationService.java,server-v2,380,340,40,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PageModel.java,server-v2,166,141,25,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PagePublisher.java,server-v2,463,423,40,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PlatformContactConfigService.java,server-v2,155,136,19,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PlatformContactConfigStore.java,server-v2,30,24,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/XlsxArtifactWriter.java,server-v2,170,154,16,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ActivityRepository.java,server-v2,51,40,11,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ActivitySignupRepository.java,server-v2,65,51,14,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdSlotRepository.java,server-v2,24,17,7,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminExportJobRepository.java,server-v2,186,163,23,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminPushTargetGateway.java,server-v2,56,47,9,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminPushTaskRepository.java,server-v2,51,39,12,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminReadGateway.java,server-v2,239,202,37,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AiRecordStore.java,server-v2,86,67,19,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AnnouncementRepository.java,server-v2,33,23,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ApprovalRepository.java,server-v2,60,47,13,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/BlobStorageGateway.java,server-v2,70,55,15,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/BoardRepository.java,server-v2,36,27,9,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/CallbackInboxRepository.java,server-v2,21,12,9,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ClientErrorReportRepository.java,server-v2,75,64,11,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ContentAccessGateway.java,server-v2,50,39,11,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ContentReportRepository.java,server-v2,55,43,12,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/CourseRatingRepository.java,server-v2,68,53,15,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/CrossTenantReadGateway.java,server-v2,25,19,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DeadLetterRedrive.java,server-v2,29,25,4,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DeadLetterRepository.java,server-v2,19,11,8,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DomainEventPublisher.java,server-v2,18,14,4,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DurableJobRepository.java,server-v2,23,14,9,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/EventBacklogProbe.java,server-v2,52,41,11,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/EventTransport.java,server-v2,30,21,9,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/FeedbackTicketRepository.java,server-v2,37,27,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/InboxRepository.java,server-v2,35,27,8,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaIdempotencyLog.java,server-v2,38,30,8,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaMachineScanPort.java,server-v2,70,58,12,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaObjectRepository.java,server-v2,93,75,18,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ModerationQueueRepository.java,server-v2,52,40,12,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationChannelConfigPort.java,server-v2,73,60,13,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationChannelGateway.java,server-v2,71,56,15,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationFactGateway.java,server-v2,77,62,15,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationPreferenceGateway.java,server-v2,156,136,20,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/OperationAuditGateway.java,server-v2,158,137,21,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/OutboxRepository.java,server-v2,41,30,11,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/PageTemplateRepository.java,server-v2,71,53,18,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/PolicyFilter.java,server-v2,95,85,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/QuestionAccessGateway.java,server-v2,25,19,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/QuestionBankRepository.java,server-v2,34,25,9,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/RateLimitDecision.java,server-v2,23,19,4,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/RateLimitStore.java,server-v2,36,32,4,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ScheduleRepository.java,server-v2,97,74,23,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SearchBuildRunRepository.java,server-v2,29,20,9,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SearchMirrorStore.java,server-v2,105,83,22,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SettlementGateway.java,server-v2,40,32,8,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/StatsCounterGateway.java,server-v2,39,29,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/VirusScanGateway.java,server-v2,29,23,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushApplicationService.java,server-v2,220,202,18,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushTask.java,server-v2,83,74,9,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushTaskWorker.java,server-v2,266,247,19,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/CourseRating.java,server-v2,102,88,14,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/QuestionBankItem.java,server-v2,49,42,7,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/RatingAggregate.java,server-v2,139,126,13,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/RatingApplicationService.java,server-v2,516,476,40,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/Course.java,server-v2,62,54,8,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/CourseMaterial.java,server-v2,35,30,5,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/CourseSession.java,server-v2,74,64,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/ScheduleApplicationService.java,server-v2,358,325,33,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/Teacher.java,server-v2,38,32,6,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/TermWeek.java,server-v2,82,71,11,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/IndexBuildRun.java,server-v2,171,140,31,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchApplicationService.java,server-v2,305,280,25,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchDocument.java,server-v2,97,87,10,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchHit.java,server-v2,62,50,12,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchPort.java,server-v2,77,58,19,部分读,wave1 部分读
+server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchQuery.java,server-v2,43,35,8,部分读,wave1 部分读
+server-v2/feige-platform/src/test/java/com/feige/v2/platform/rating/RatingAndQuestionBankTest.java,server-v2,769,654,115,部分读,wave1 部分读
+server-v2/feige-platform/src/test/java/com/feige/v2/platform/schedule/ScheduleTest.java,server-v2,616,521,95,部分读,wave1 部分读
+server-v2/feige-platform/src/test/java/com/feige/v2/platform/search/IndexBuildRunTest.java,server-v2,91,74,17,部分读,wave1 部分读
+server-v2/feige-platform/src/test/java/com/feige/v2/platform/search/SearchVisibilityTest.java,server-v2,326,273,53,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/config/AdminIpWhitelistProperties.java,server-v2,153,50,103,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/config/FlywayEndpointMigrationStatusSource.java,server-v2,96,70,26,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2GatewayProperties.java,server-v2,86,80,6,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2RateLimitProperties.java,server-v2,62,60,2,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2ValueJsonModule.java,server-v2,61,55,6,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2WebConfiguration.java,server-v2,242,104,138,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/error/RestErrorHandler.java,server-v2,182,180,2,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/error/TraceIdFilter.java,server-v2,109,70,39,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java,server-v2,468,250,218,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/MigrationStatusSource.java,server-v2,33,30,3,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2AccountRecoveryController.java,server-v2,174,120,54,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2AgreementPublicController.java,server-v2,82,60,22,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2NavConfigClientController.java,server-v2,61,50,11,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2ReadinessController.java,server-v2,92,50,42,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2Wire.java,server-v2,71,40,31,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/AdminStateVocabulary.java,server-v2,823,822,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminActivitySignupController.java,server-v2,105,102,3,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminAdSlotController.java,server-v2,148,147,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminAgreementController.java,server-v2,171,169,2,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminApprovalController.java,server-v2,224,223,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminCampusController.java,server-v2,142,141,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminClientErrorReportController.java,server-v2,130,129,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminContactConfigController.java,server-v2,99,98,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminDirectMessageController.java,server-v2,134,133,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandConfigController.java,server-v2,281,280,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandOrderController.java,server-v2,422,421,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandProfileController.java,server-v2,145,144,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandRiderController.java,server-v2,534,533,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandRiskController.java,server-v2,463,462,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandZoneController.java,server-v2,167,166,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminForumSettingsController.java,server-v2,76,75,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminFundsController.java,server-v2,293,292,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminModerationController.java,server-v2,1076,300,776,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminNavConfigController.java,server-v2,115,92,23,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminNotificationChannelsController.java,server-v2,108,107,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java,server-v2,950,949,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOrderController.java,server-v2,603,350,253,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPaymentChannelConfigController.java,server-v2,192,187,5,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPaymentSettingsController.java,server-v2,207,206,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPushTasksController.java,server-v2,145,144,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReadController.java,server-v2,801,200,601,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReportController.java,server-v2,209,208,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRequests.java,server-v2,92,91,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReviewNotificationController.java,server-v2,44,43,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRewardController.java,server-v2,251,250,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRoleController.java,server-v2,193,192,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandCatalogController.java,server-v2,117,116,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandCommentController.java,server-v2,62,61,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandDisputeController.java,server-v2,177,176,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandProfileController.java,server-v2,233,229,4,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandReviewController.java,server-v2,364,363,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandSettingsController.java,server-v2,220,210,10,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecurityController.java,server-v2,323,322,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSensitiveWordController.java,server-v2,164,163,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminTopicController.java,server-v2,142,141,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminUserGrowthController.java,server-v2,62,61,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminVerificationController.java,server-v2,289,250,39,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminWithdrawalController.java,server-v2,218,217,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/ai/V2AiController.java,server-v2,625,624,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/campus/ActivityTicketPaymentSupport.java,server-v2,131,60,71,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/campus/V2CampusController.java,server-v2,485,80,405,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/campus/V2CourseController.java,server-v2,254,80,174,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/client/V2ClientErrorReportController.java,server-v2,80,60,20,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2AddressBookController.java,server-v2,165,150,15,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandFulfillmentController.java,server-v2,340,200,140,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandOrderController.java,server-v2,658,350,308,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandRatingController.java,server-v2,115,80,35,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderController.java,server-v2,988,250,738,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandPolicyController.java,server-v2,249,50,199,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2ContentController.java,server-v2,723,400,323,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2ContentFeedController.java,server-v2,281,100,181,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2ContentReportController.java,server-v2,138,120,18,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2MyReportController.java,server-v2,90,80,10,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2PartyController.java,server-v2,118,80,38,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2TopicController.java,server-v2,105,60,45,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2GrowthController.java,server-v2,114,60,54,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2InviteController.java,server-v2,158,100,58,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2RewardController.java,server-v2,113,80,33,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2VerificationController.java,server-v2,192,120,72,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/media/V2MediaController.java,server-v2,238,180,58,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2DirectMessageController.java,server-v2,498,200,298,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2NotificationController.java,server-v2,390,150,240,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2ProfilePrivacyController.java,server-v2,89,60,29,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2UserNotificationSettingsController.java,server-v2,89,60,29,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java,server-v2,300,220,80,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2WalletController.java,server-v2,329,200,129,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2WithdrawalController.java,server-v2,207,180,27,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2CommentController.java,server-v2,289,200,89,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2CommentReportController.java,server-v2,125,100,25,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2FavoriteController.java,server-v2,276,120,156,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2FollowController.java,server-v2,172,120,52,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2ReactionController.java,server-v2,181,100,81,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserBlockController.java,server-v2,128,80,48,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserDirectoryController.java,server-v2,151,80,71,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserRatingController.java,server-v2,61,60,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserRestrictController.java,server-v2,128,60,68,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2ListingController.java,server-v2,564,563,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2RiderProfileController.java,server-v2,269,268,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionController.java,server-v2,293,292,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandListingReportController.java,server-v2,127,126,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandOfferController.java,server-v2,152,151,1,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandSocialController.java,server-v2,244,243,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/security/AdminIpWhitelistFilter.java,server-v2,127,110,17,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/security/AdminPermissionInterceptor.java,server-v2,463,180,283,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/security/CallbackIpAllowlistFilter.java,server-v2,223,100,123,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2GatewayGateFilter.java,server-v2,127,100,27,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2Principal.java,server-v2,94,60,34,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2RateLimitFilter.java,server-v2,216,150,66,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/sse/AdminReviewNotificationHub.java,server-v2,261,260,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatHandshakeInterceptor.java,server-v2,114,113,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatSessionGateway.java,server-v2,41,40,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatWebSocketHandler.java,server-v2,412,411,1,部分读,wave1 部分读
+server-v2/feige-web/src/main/java/com/feige/v2/web/ws/V2WebSocketConfiguration.java,server-v2,40,39,1,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/config/FlywayEndpointMigrationStatusSourceTest.java,server-v2,255,120,135,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/config/V2ReleasePropertiesBindingTest.java,server-v2,123,90,33,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/config/V2WebConfigurationWiringTest.java,server-v2,139,100,39,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/error/RestErrorHandlerTest.java,server-v2,215,200,15,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/observability/V2MetricExpositionTest.java,server-v2,136,80,56,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/AuthEndpointTest.java,server-v2,361,200,161,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/AuthSessionEndpointTest.java,server-v2,175,150,25,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/MyPermissionsEndpointTest.java,server-v2,139,80,59,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java,server-v2,267,180,87,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ContactSupportClientControllerTest.java,server-v2,92,60,32,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ForumSettingsClientControllerTest.java,server-v2,107,60,47,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2HealthProbeReachabilityTest.java,server-v2,131,50,81,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2NavConfigClientControllerTest.java,server-v2,99,60,39,部分读,wave1 部分读+wave2/3 提及
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ReadinessControllerTest.java,server-v2,159,50,109,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminApprovalActionCoverageTest.java,server-v2,64,0,64,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateContractVocabularyTest.java,server-v2,416,0,416,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateVocabularyTest.java,server-v2,296,0,296,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/InMemoryErrandAppealStore.java,server-v2,70,0,70,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/InMemoryErrandConfigStore.java,server-v2,89,0,89,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/InMemoryErrandSlaStore.java,server-v2,122,0,122,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/InMemoryErrandZoneStore.java,server-v2,109,0,109,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminAccountActionNotifyTest.java,server-v2,78,0,78,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminActivitySignupControllerTest.java,server-v2,112,0,112,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminAgreementControllerTest.java,server-v2,176,0,176,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminApprovalControllerTest.java,server-v2,200,0,200,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminContactConfigControllerTest.java,server-v2,154,0,154,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminDirectMessageControllerTest.java,server-v2,159,0,159,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminEndpointHarness.java,server-v2,189,0,189,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminErrandControllerTest.java,server-v2,1329,0,1329,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminErrandProfileControllerTest.java,server-v2,202,0,202,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminErrandZoneControllerTest.java,server-v2,166,0,166,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminForumSettingsControllerTest.java,server-v2,147,0,147,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminFundsControllerTest.java,server-v2,156,0,156,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminModerationControllerTest.java,server-v2,739,0,739,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminNavConfigControllerTest.java,server-v2,139,0,139,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java,server-v2,1197,0,1197,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOrderControllerTest.java,server-v2,597,0,597,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminPaymentChannelConfigControllerTest.java,server-v2,148,0,148,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminReadControllerTest.java,server-v2,950,0,950,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminReportControllerTest.java,server-v2,178,0,178,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminRewardControllerTest.java,server-v2,279,0,279,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java,server-v2,570,0,570,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecurityControllerTest.java,server-v2,230,0,230,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSensitiveWordControllerTest.java,server-v2,170,0,170,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminTopicControllerTest.java,server-v2,173,0,173,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminVerificationControllerTest.java,server-v2,274,0,274,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminWithdrawalControllerMfaTest.java,server-v2,105,0,105,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/ai/V2AiControllerTest.java,server-v2,242,200,42,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/ai/V2AiMessageStreamTest.java,server-v2,485,150,335,部分读,wave1 部分读
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/campus/ActivityTicketPaymentSupportTest.java,server-v2,75,0,75,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/campus/V2CampusControllerTest.java,server-v2,513,0,513,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2AddressBookControllerTest.java,server-v2,199,0,199,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2CommerceEndpointHarness.java,server-v2,270,0,270,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandCampusControllerTest.java,server-v2,68,0,68,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandFulfillmentControllerTest.java,server-v2,314,0,314,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandHandoffEndpointTest.java,server-v2,197,0,197,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandHandoffInboxEndpointTest.java,server-v2,85,0,85,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandOrderControllerTest.java,server-v2,920,0,920,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandQuoteControllerTest.java,server-v2,79,0,79,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2SecondhandOfferControllerTest.java,server-v2,121,0,121,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderControllerTest.java,server-v2,1297,0,1297,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2AccountAppealControllerTest.java,server-v2,113,0,113,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2ContentControllerTest.java,server-v2,782,0,782,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2ContentEndpointHarness.java,server-v2,196,0,196,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2ContentFeedControllerTest.java,server-v2,307,0,307,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2ContentReportControllerTest.java,server-v2,167,0,167,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2MyReportControllerTest.java,server-v2,106,0,106,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2TopicControllerTest.java,server-v2,113,0,113,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/identity/V2GrowthTaskControllerTest.java,server-v2,111,0,111,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/identity/V2IdentityEndpointTest.java,server-v2,396,0,396,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/identity/V2InviteControllerTest.java,server-v2,277,0,277,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/identity/V2RewardControllerTest.java,server-v2,227,0,227,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/lowcode/V2LowcodeRuntimeControllerTest.java,server-v2,114,0,114,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/media/V2MediaControllerTest.java,server-v2,429,0,429,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/media/V2MediaEndpointHarness.java,server-v2,154,0,154,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2DirectMessageControllerTest.java,server-v2,404,0,404,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2MessagingEndpointHarness.java,server-v2,123,0,123,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2NotificationControllerTest.java,server-v2,427,0,427,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2NotificationPreferenceControllerTest.java,server-v2,85,0,85,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2NotificationSubscriptionControllerTest.java,server-v2,68,0,68,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2ProfilePrivacyControllerTest.java,server-v2,187,0,187,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2ChannelPaymentTestSupport.java,server-v2,64,0,64,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2MoneyEndpointHarness.java,server-v2,182,0,182,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2PaymentControllerTest.java,server-v2,369,0,369,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2WalletControllerTest.java,server-v2,381,0,381,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2WithdrawalControllerTest.java,server-v2,241,0,241,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2CommentControllerTest.java,server-v2,460,0,460,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2CommentReportControllerTest.java,server-v2,165,0,165,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2FavoriteControllerTest.java,server-v2,436,0,436,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2FollowControllerTest.java,server-v2,249,0,249,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2ReactionControllerTest.java,server-v2,301,0,301,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2SocialEndpointHarness.java,server-v2,108,0,108,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2UserBlockControllerTest.java,server-v2,128,0,128,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2UserDirectoryControllerTest.java,server-v2,190,0,190,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2UserRestrictControllerTest.java,server-v2,128,0,128,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2ListingControllerTest.java,server-v2,657,0,657,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2RiderProfileControllerTest.java,server-v2,320,0,320,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionControllerTest.java,server-v2,324,0,324,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandListingReportControllerTest.java,server-v2,165,0,165,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandPolicyControllerTest.java,server-v2,237,0,237,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2TradeEndpointHarness.java,server-v2,110,0,110,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/security/AdminIpWhitelistFilterTest.java,server-v2,112,0,112,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/security/AdminPermissionCoverageTest.java,server-v2,150,0,150,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/security/AdminPermissionEnforcementTest.java,server-v2,370,0,370,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/security/AdminPermissionRegistryTest.java,server-v2,208,0,208,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/security/CachingAdminIpWhitelistMatcherTest.java,server-v2,143,0,143,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/security/CallbackIpAllowlistFilterTest.java,server-v2,126,0,126,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/security/GatewayGateAndTraceFilterTest.java,server-v2,206,0,206,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/security/RateLimitFilterTest.java,server-v2,292,0,292,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/security/WriteGateTest.java,server-v2,112,0,112,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/sse/AdminReviewNotificationHubLimitTest.java,server-v2,101,0,101,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/sse/AdminReviewNotificationHubTest.java,server-v2,145,0,145,未读(无ledger行),真缺
+server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java,server-v2,513,250,263,部分读,wave1 部分读

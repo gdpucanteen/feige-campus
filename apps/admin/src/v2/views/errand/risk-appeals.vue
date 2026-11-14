@@ -59,7 +59,7 @@
       <p v-if="resolvingRow" class="v2-risk-appeals__fact">
         {{ t('admin.v2.errandRiskAppeals.resolveFact', { orderId: resolvingRow.orderId, appealedBy: resolvingRow.appealedBy }) }}
       </p>
-      <el-form label-width="100px">
+      <el-form label-width="96px">
         <el-form-item :label="t('admin.v2.errandRiskAppeals.labelVerdict')" required>
           <el-radio-group v-model="resolveVerdict">
             <el-radio value="UPHELD">{{ t('admin.v2.errandRiskAppeals.verdictUpheld') }}</el-radio>
@@ -282,7 +282,7 @@ defineExpose({
 }
 .v2-risk-appeals__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-risk-appeals__table {
@@ -290,7 +290,7 @@ defineExpose({
 }
 .v2-risk-appeals__fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 </style>

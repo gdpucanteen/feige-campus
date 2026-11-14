@@ -16,6 +16,17 @@ public interface ActivityRepository {
     Optional<Activity> findById(PublicId id);
 
     /**
+     * 编辑活动文案三格（V158）：按 {@code version} 乐观锁只写 title/body_ciphertext/location 与
+     * {@code version+1}；返回 false 表示版本已过期（0 行受影响）。
+     */
+    boolean updateCopy(Activity activity, long expectedVersion);
+
+    /**
+     * 只写 {@code state} 与 {@code version}（取消活动用，V159）；按版本乐观锁，返回 false = 已被并发改过。
+     */
+    boolean updateState(Activity activity, long expectedVersion);
+
+    /**
      * 用户侧活动列表：租户内、排除 DRAFT/CANCELLED 的可见状态集合
      * （OPEN/FULL/CLOSED/SETTLED——报名中、已满员、已结束、已结算都对校内可见）。
      * 按 ID 升序游标翻页（UUIDv7 即创建序），与全域游标分页同口径。

@@ -172,12 +172,18 @@ public final class JooqContentRepository implements ContentRepository {
 
     /**
      * 热门流热度分表达式：与 {@code JooqContentEngagementQuery} 同公式
-     * （浏览 + 3×生效表态 + 5×在楼回复），只是在这里按候选行相关子查询整算——
+     * （浏览 UV + 3×生效表态 + 5×在楼回复），只是在这里按候选行相关子查询整算——
      * 搜索镜像的 {@code engagement_score} 是索引时点快照（编辑/策略重索引才刷新），
      * 热门流用它会退化成时间序；三个子查询全部落在索引列（content_id/target_id）上。
+     *
+     * <p>浏览取 {@code count(distinct actor_id)} 且只算 {@code counted = 1}：
+     * 同一个读者反复刷新只能算一个人（同人多次 VIEW 各有幂等键、会留下多条事实行，
+     * 按行数计就让"自己刷自己"直接推高热度）；被策略拒绝的读取在事实表里留痕 {@code counted = 0}，
+     * 它不参与任何计数，漏掉这个条件等于把"无权看"也算成"看过"。
      */
     private static final Field<Long> HOT_SCORE = field(
-            "((select count(*) from content_fact f where f.content_id = content.id and f.kind = 'VIEW')"
+            "((select count(distinct f.actor_id) from content_fact f where f.content_id = content.id"
+                    + " and f.kind = 'VIEW' and f.counted = 1)"
                     + " + 3 * (select count(*) from content_reaction r where r.target_id = content.id"
                     + " and r.target_type = 'CONTENT' and r.revoked_at is null)"
                     + " + 5 * (select count(*) from content_comment c where c.content_id = content.id"

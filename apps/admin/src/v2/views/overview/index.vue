@@ -98,9 +98,15 @@
             >{{ alert.note }}</span>
           </div>
           <el-badge
+            v-if="!alert.empty"
             :value="alert.badgeText"
             :type="alert.danger ? 'danger' : 'primary'"
           />
+          <span
+            v-else
+            class="v2-overview__alert-empty"
+            :title="alert.emptyHint"
+          >—</span>
         </button>
       </div>
     </section>
@@ -176,22 +182,22 @@
             :label="t('admin.v2.overview.colDateUtc')"
             min-width="110"
           />
-          <el-table-column
+          <el-table-column align="right"
             prop="newContentCount"
             :label="t('admin.v2.overview.colNewContent')"
             min-width="80"
           />
-          <el-table-column
+          <el-table-column align="right"
             prop="newVerificationCount"
             :label="t('admin.v2.overview.colNewVerification')"
             min-width="80"
           />
-          <el-table-column
+          <el-table-column align="right"
             prop="newSessionCount"
             :label="t('admin.v2.overview.colNewSession')"
             min-width="80"
           />
-          <el-table-column
+          <el-table-column align="right"
             prop="newUserCount"
             :label="t('admin.v2.overview.colNewUser')"
             min-width="80"
@@ -200,12 +206,12 @@
               {{ row.newUserCount === undefined ? t('admin.v2.common.notIssued') : row.newUserCount }}
             </template>
           </el-table-column>
-          <el-table-column
+          <el-table-column align="right"
             prop="orderCount"
             :label="t('admin.v2.overview.colOrders')"
             min-width="70"
           />
-          <el-table-column
+          <el-table-column align="right"
             prop="gmvText"
             :label="t('admin.v2.overview.colGmv')"
             min-width="100"
@@ -1091,6 +1097,9 @@ interface AlertRow {
   path: string
   query?: Record<string, string>
   note?: string
+  /** 服务端未下发该计数：不画 Badge（原来画成"深色胶囊 + —"，看起来像可点按钮） */
+  empty?: boolean
+  emptyHint?: string
 }
 
 const alertRows = computed<AlertRow[]>(() => {
@@ -1107,6 +1116,7 @@ const alertRows = computed<AlertRow[]>(() => {
       danger: (pendingContent ?? 0) > 0,
       path: '/v2/contents',
       query: { state: 'UNDER_REVIEW' },
+      empty: pendingContent === undefined,
     },
     {
       key: 'dispute',
@@ -1114,6 +1124,7 @@ const alertRows = computed<AlertRow[]>(() => {
       badgeText: pendingDispute === undefined ? '—' : String(pendingDispute),
       danger: (pendingDispute ?? 0) > 0,
       path: '/v2/reports',
+      empty: pendingDispute === undefined,
     },
     {
       key: 'abnormal',
@@ -1122,6 +1133,7 @@ const alertRows = computed<AlertRow[]>(() => {
       danger: (rescueCount ?? 0) > 0,
       path: '/v2/errand',
       note: t('admin.v2.overview.alertAbnormalNote'),
+      empty: rescueCount === undefined,
     },
   ]
 })
@@ -1483,6 +1495,10 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--feige-space-2);
+  /* 701px 实测：时间范围 + 按钮组右缘跑到 771px，被裁在视口外。窄屏允许换行。 */
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 8px;
 }
 
 .v2-overview__presets {
@@ -1527,13 +1543,16 @@ onBeforeUnmount(() => {
 }
 
 .v2-overview__phase--error {
-  color: var(--el-color-danger, #d03050);
+  color: var(--el-color-danger, #c2413b);
 }
 
 /* ── KPI ── */
 .v2-overview__kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  /* 170px 在 1440 视口下排成 6 列，7–8 张卡就出现"第二行只剩 1 张、右侧整片留白"。
+     265px 是算过 gap 的取值：1124 内容宽只放得下 4 列（8 卡 4×2、7 卡 4+3），
+     1920 到 5 列、不会再多到 6 列；280px 反而因 gap 溢出成 3 列、第三行仍孤 1 张。 */
+  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
   gap: var(--feige-space-3);
 }
 
@@ -1551,7 +1570,7 @@ onBeforeUnmount(() => {
 
 .v2-overview__kpi:hover {
   transform: translateY(-2px);
-  box-shadow: var(--feige-shadow-lg, 0 8px 24px rgba(15, 23, 42, 0.08));
+  box-shadow: var(--feige-shadow-lg, none);
 }
 
 .v2-overview__kpi-label {
@@ -1607,8 +1626,8 @@ onBeforeUnmount(() => {
 
 .v2-overview__queue-count:hover {
   transform: translateY(-2px);
-  border-color: var(--feige-primary);
-  box-shadow: 0 8px 24px rgba(var(--feige-primary-rgb), 0.12);
+  border-color: var(--feige-primary-text);
+  box-shadow: none;
 }
 
 .v2-overview__queue-count-label {
@@ -1669,27 +1688,27 @@ onBeforeUnmount(() => {
 
 /* 内容待审核：首页第一眼要看到待审核是多少 */
 .v2-overview__queue-count--prominent {
-  border-color: var(--feige-primary);
+  border-color: var(--feige-primary-text);
   box-shadow: 0 0 0 1px var(--feige-primary) inset;
 }
 
 .v2-overview__queue-count--prominent .v2-overview__queue-count-label {
-  color: var(--feige-primary);
+  color: var(--feige-primary-text);
   font-weight: 600;
 }
 
 .v2-overview__queue-count--prominent .v2-overview__queue-count-value {
-  color: var(--feige-primary);
+  color: var(--feige-primary-text);
 }
 
 /* 已超SLA：计数 > 0 标红 */
 .v2-overview__queue-count--danger {
-  border-color: var(--el-color-danger, #d03050);
+  border-color: var(--el-color-danger, #c2413b);
 }
 
 .v2-overview__queue-count--danger .v2-overview__queue-count-label,
 .v2-overview__queue-count--danger .v2-overview__queue-count-value {
-  color: var(--el-color-danger, #d03050);
+  color: var(--el-color-danger, #c2413b);
 }
 
 /* ── 按天明细 ── */
@@ -1738,7 +1757,7 @@ onBeforeUnmount(() => {
 }
 
 .v2-overview__queue-phase--error {
-  color: var(--el-color-danger, #d03050);
+  color: var(--el-color-danger, #c2413b);
 }
 
 .v2-overview__queue-phase--clear {
@@ -1763,7 +1782,8 @@ onBeforeUnmount(() => {
 }
 
 .v2-overview__queue-item:hover {
-  background: var(--feige-primary-5);
+  outline: 1px solid var(--feige-primary);
+  outline-offset: -1px;
 }
 
 .v2-overview__queue-item-main {
@@ -1831,12 +1851,12 @@ onBeforeUnmount(() => {
 
 .v2-overview__shortcut:hover {
   transform: translateY(-2px);
-  border-color: var(--feige-primary);
-  box-shadow: 0 8px 24px rgba(var(--feige-primary-rgb), 0.12);
+  border-color: var(--feige-primary-text);
+  box-shadow: none;
 }
 
 .v2-overview__shortcut-icon {
-  color: var(--feige-primary);
+  color: var(--feige-primary-text);
 }
 
 .v2-overview__shortcut-title {
@@ -1859,6 +1879,16 @@ onBeforeUnmount(() => {
 }
 
 .v2-overview__today-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* el-card 的 display:flex 只作用在卡片根节点，内容其实在 .el-card__body 里——
+   body 默认是 block，三个 span 又都是 inline，于是"标题 + 大数字 + 环比"被排进
+   同一行内流：数字会被 break-all 从中间断行，"环比昨日 —" 贴在数字底部。
+   701px 实测就是这个形态（卡片 191×116，value 与 dod 上下重叠 19px）。 */
+.v2-overview__today-card :deep(.el-card__body) {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1888,11 +1918,11 @@ onBeforeUnmount(() => {
 }
 
 .v2-overview__today-dod--up {
-  color: var(--el-color-success, #2ea043);
+  color: var(--el-color-success, #1f8f68);
 }
 
 .v2-overview__today-dod--down {
-  color: var(--el-color-danger, #d03050);
+  color: var(--el-color-danger, #c2413b);
 }
 
 .v2-overview__today-dod--flat {
@@ -1925,12 +1955,20 @@ onBeforeUnmount(() => {
 
 .v2-overview__alert:hover {
   transform: translateY(-2px);
-  border-color: var(--feige-primary);
-  box-shadow: 0 8px 24px rgba(var(--feige-primary-rgb), 0.12);
+  border-color: var(--feige-primary-text);
+  box-shadow: none;
 }
 
 .v2-overview__alert--danger {
-  border-color: var(--el-color-danger, #d03050);
+  border-color: var(--el-color-danger, #c2413b);
+}
+
+/* 计数未知时的占位：中性灰文字，不伪装成可点的计数胶囊 */
+.v2-overview__alert-empty {
+  min-width: 24px;
+  text-align: right;
+  font-size: 14px;
+  color: var(--feige-text-secondary);
 }
 
 .v2-overview__alert-main {
@@ -1981,17 +2019,16 @@ onBeforeUnmount(() => {
 }
 
 .v2-overview__trend-line {
-  stroke: var(--feige-primary, #4f46e5);
+  stroke: var(--feige-primary, #3b6fe0);
   stroke-width: 2;
 }
 
 .v2-overview__trend-dot {
-  fill: var(--feige-primary, #4f46e5);
+  fill: var(--feige-primary, #3b6fe0);
 }
 
 .v2-overview__trend-bar {
-  fill: var(--feige-primary, #4f46e5);
-  opacity: 0.8;
+  fill: var(--feige-primary, #3b6fe0);
 }
 
 .v2-overview__trend-axis {
@@ -2003,8 +2040,8 @@ onBeforeUnmount(() => {
 html.dark .v2-overview__kpi,
 html.dark .v2-overview__queue-count,
 html.dark .v2-overview__shortcut {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: rgba(255, 255, 255, 0.06);
+  background: var(--feige-surface-2);
+  border-color: var(--feige-border-color);
 }
 
 html.dark .v2-overview__kpi-value,
@@ -2015,6 +2052,6 @@ html.dark .v2-overview__queue-item-text,
 html.dark .v2-overview__series-title,
 html.dark .v2-overview__queue-count-value,
 html.dark .v2-overview__shortcut-title {
-  color: #f0f1f3;
+  color: var(--feige-text-primary);
 }
 </style>

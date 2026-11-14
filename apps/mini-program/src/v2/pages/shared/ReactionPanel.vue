@@ -44,7 +44,9 @@ const emit = defineEmits<{ pick: [kind: ReactionKind]; close: [] }>()
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.25);
-  z-index: 1200;
+  /* 必须高于 H5 底栏（--feige-z-nav, 1200）：此前同为 1200，底栏在 DOM 里更晚插入
+     就会盖住遮罩，点底栏直接跳页而不是先关面板。 */
+  z-index: var(--feige-z-floating);
   opacity: 0;
   animation: v2-reaction-mask-in 200ms ease-out forwards;
 }
@@ -68,8 +70,9 @@ const emit = defineEmits<{ pick: [kind: ReactionKind]; close: [] }>()
   animation: v2-reaction-rise 240ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 @keyframes v2-reaction-rise {
-  from { transform: translateX(-50%) translateY(24rpx); opacity: 0; }
-  to { transform: translateX(-50%) translateY(0); opacity: 1; }
+  /* 只做位移不做透明度：动画被冻结时 from 的 opacity:0 会让整块表情面板隐形 */
+  from { transform: translateX(-50%) translateY(24rpx); }
+  to { transform: translateX(-50%) translateY(0); }
 }
 .v2-reaction-panel__item {
   position: relative;
@@ -78,8 +81,9 @@ const emit = defineEmits<{ pick: [kind: ReactionKind]; close: [] }>()
   align-items: center;
   justify-content: center;
   gap: 4rpx;
-  width: 76rpx;
-  height: 76rpx;
+  /* 76rpx=38px，低于 44px 触控基线；弹层本身是横条，加宽不会挤到内容（6 颗 88rpx + 间距 ≈ 323px < 375px 视口） */
+  width: 88rpx;
+  height: 88rpx;
   padding: 0;
   background: transparent;
   border-radius: 50%;

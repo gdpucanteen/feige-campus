@@ -1,5 +1,8 @@
 /* eslint-disable */
 /* 微信原生自定义底栏组件：wx/Component 为小程序运行时全局，ESLint 不适用。 */
+// 主题兜底色与 H5 app.ts 同值。本文件被 Taro 按 script 解析，import 会报
+// "'import' and 'export' may appear only with sourceType: module"、require 解析不到 .ts，
+// 所以只能写死字面量；值由 nav-theme.spec.ts 对读守护（和 nav-theme.ts 漂移即红）。
 // 飞鸽校园 weapp 自定义 tabBar（Threads 式、服务端配置驱动 V107）
 // 槽位读 feige_nav_config_v1 —— 与 H5 底栏同一配置契约（shared/nav-config.ts 解析后写入）：
 //   { items:[{key,label,icon,selectedIcon?,iconSize?,color?,selectedColor?,path,raised?,badge?}],
@@ -49,6 +52,10 @@ const DEFAULT_CONFIG = {
   height: 120,
   // 上边框/分隔线：black=深色、white=浅色、none=无（对标微信 tabBar borderStyle，缺省 black 保持默认视觉）
   borderStyle: 'black',
+  // 2026-11-09：粗细/线型/颜色可配，与后台「底部导航」和 H5 shared/nav-config 同口径
+  borderWidth: 1,
+  borderColor: '',
+  borderLineStyle: 'solid',
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/
@@ -94,6 +101,11 @@ function parseNavConfig(raw) {
     selectedColor: typeof source.selectedColor === 'string' && HEX.test(source.selectedColor) ? source.selectedColor : '',
     height,
     borderStyle: source.borderStyle === 'white' || source.borderStyle === 'none' ? source.borderStyle : 'black',
+    borderWidth: typeof source.borderWidth === 'number' && Number.isFinite(source.borderWidth)
+      ? Math.min(16, Math.max(0, Math.round(source.borderWidth))) : 1,
+    borderColor: typeof source.borderColor === 'string' && HEX.test(source.borderColor) ? source.borderColor : '',
+    borderLineStyle: source.borderLineStyle === 'dashed' || source.borderLineStyle === 'dotted'
+      ? source.borderLineStyle : 'solid',
   }
 }
 
@@ -213,9 +225,9 @@ Component({
         barHeight: cfg.height,
         color: cfg.color,
         selectedColor: cfg.selectedColor,
-        borderTop: cfg.borderStyle === 'none' ? 'transparent'
-          : cfg.borderStyle === 'white' ? '1px solid rgba(255, 255, 255, 0.2)'
-            : '1px solid rgba(0, 0, 0, 0.08)',
+        borderTop: cfg.borderStyle === 'none' || cfg.borderWidth <= 0 ? 'none'
+          : (Math.max(1, cfg.borderWidth / 2) + 'px ' + (cfg.borderLineStyle || 'solid') + ' '
+            + (cfg.borderColor || (cfg.borderStyle === 'white' ? 'rgba(255, 255, 255, 0.2)' : 'rgba(0, 0, 0, 0.08)'))),
       })
       // 重新应用主题：把 '' 背景按当前主题兜底（barBg），并重绘图标文案
       this.applyTheme(this.data.theme)
@@ -226,9 +238,12 @@ Component({
     // 凸起胶囊对自定义图不做反色（WXSS 用 customIcon 类豁免）。
     renderIcons() {
       const dark = this.data.theme === 'dark'
-      // 主题兜底与 H5 端 applyNavTheme 同值（浅色 #101010/#999999，深色 #f5f5f7/#777777）
+      // 主题兜底与 H5 端 applyNavTheme 同值（浅色 #101010/#767676，深色 #f5f5f7/#878787）
+      // 未选中色原为浅 #999999 / 深 #777777：12PX 标签对白底 2.86:1、对 #101010 4.21:1，
+      // 均低于正文 4.5:1；抬到灰阶 tertiary（浅 #767676=4.58、深 #878787=5.26），
+      // 与选中态（19.00 / 17.44）仍保持明显层级。
       const themeFg = dark ? '#f5f5f7' : '#101010'
-      const themeMut = dark ? '#777777' : '#999999'
+      const themeMut = dark ? '#878787' : '#767676'
       const active = this.data.active
       const items = this.data.items.map((item) => {
         const on = item.key === active

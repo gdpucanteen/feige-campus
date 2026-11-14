@@ -245,6 +245,13 @@ export interface V2ClientOptions {
   onClientUpgrade?: (error: ClientUpgradeRequiredError) => void
   onWriteFrozen?: (error: V2ApiError) => void
   /**
+   * 死会话原地恢复钩子（登录优化批次）：refresh 判死或服务端吊销（REVOKED/REPLAY）
+   * 时、清会话踢回登录页**之前**回调一次；返回 true 表示已在服务端重建会话并落了新
+   * 令牌（weapp 由 app.ts 注册无感重登），client 随即原地重放原请求（幂等键不变）。
+   * 返回 false/抛错 → 落回既有 clear + unauthorizedHandler 行为。H5 不注册即维持原状。
+   */
+  onDeadSessionRecovery?: () => Promise<boolean>
+  /**
    * API 失败统一上报钩子（V120 客户端错误监控）：一个请求最终失败（网络中断或 5xx）时回调一次。
    * 只报"不是客户端裁决"的失败（NetworkError 或 httpStatus>=500），4xx 业务错误不报；
    * 刷新路径与上报端点自身不回调（避免报错的报错）。由 error-reporter 订阅。
@@ -294,9 +301,9 @@ export interface V2Client {
   onWriteFrozen(handler: (error: V2ApiError) => void): void
   /** 应用入口注册 API 失败统一上报（V120）。 */
   onRequestError(handler: (error: V2ApiError | NetworkError, context: { method: V2Method; requestPath: string }) => void): void
+  /** 死会话原地恢复注册（登录优化批次）：成功重建会话返回 true，client 原地重放原请求。 */
+  onDeadSessionRecovery(handler: () => Promise<boolean>): void
 }
-
-// ==================== 工具 ====================
 
 export function fingerprint(token: string | null): string {
   if (!token) return 'anon'
@@ -616,6 +623,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
   let clientUpgradeHandler = options.onClientUpgrade
   let writeFrozenHandler = options.onWriteFrozen
   let requestErrorHandler = options.onRequestError
+  let deadSessionRecoveryHandler = options.onDeadSessionRecovery ?? null
 
   function remember(scope: string, key: string): void {
     let set = scopeKeys.get(scope)
@@ -826,6 +834,20 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     await refreshOnce().catch(() => undefined)
   }
 
+  /** 死会话原地恢复（登录优化批次）：回调 app 注册的无感重登；返回 true 表示
+   *  已重建会话并落了新 access 令牌，调用方据此原地重放原请求。handler 抛错按 false 处理。 */
+  async function recoverDeadSession(): Promise<boolean> {
+    if (!deadSessionRecoveryHandler) return false
+    try {
+      const recovered = await deadSessionRecoveryHandler()
+      // 两次 getAccessToken() 是两次独立调用，TS 不会把第一次的窄化带到第二次；先取一次再判。
+      const access = tokens.getAccessToken()
+      return recovered === true && typeof access === 'string' && access.length > 0
+    } catch {
+      return false
+    }
+  }
+
   function backoff(attempt: number): number {
     const capped = Math.min(resolved.baseBackoffMs * 2 ** attempt, MAX_BACKOFF_MS)
     return Math.round(capped / 2 + Math.random() * (capped / 2))
@@ -871,6 +893,8 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
 
     const run = async (): Promise<T> => {
       let refreshedOnce = false
+      // 登录优化批次：本 run 是否已尝试过死会话原地恢复（只试一次，防止循环）
+      let recoveredOnce = false
       let access = initialAccess
       const maxAttempts = resolved.maxRetries + 1
       let lastError: V2ApiError | NetworkError | undefined
@@ -907,15 +931,36 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
           const action = classifyUnauthorized(error)
           if (action === 'surface') throw error
           if (action === 'clear' || spec.path === REFRESH_PATH || spec.options?.anonymous || refreshedOnce) {
+            // 登录优化批次：死会话先试一次无感重登（weapp 由 app.ts 注册；H5 未注册恒 false）。
+            // 成功（已落新令牌）→ 原地重放（幂等键不变），用户停留原地不丢上下文；
+            // 失败 → 落回既有 clear + unauthorizedHandler（踢回登录页）。
+            if (!recoveredOnce && spec.path !== REFRESH_PATH && !spec.options?.anonymous) {
+              recoveredOnce = true
+              const recovered = await recoverDeadSession()
+              if (recovered) {
+                access = tokens.getAccessToken()
+                attempt -= 1
+                continue
+              }
+            }
             tokens.clear()
             unauthorizedHandler?.(error)
             throw error
           }
           const outcome = await refreshOnce()
-          // 拿不到新令牌时**先分清**是"会话已死"还是"这一轮没刷成"：
+          // 拿不到新令牌时**先分清**是"会话已死"与"这一轮没刷成"：
           // 后者（跨标签等不到租约、持有者不产出）绝不能把用户踢回登录页——原实现
           // 一律走 unauthorizedHandler，导致"另一个标签卡住 → 这个标签被登出"（P2-2）。
           if (outcome.kind === 'dead') {
+            if (!recoveredOnce && !spec.options?.anonymous) {
+              recoveredOnce = true
+              const recovered = await recoverDeadSession()
+              if (recovered) {
+                access = tokens.getAccessToken()
+                attempt -= 1
+                continue
+              }
+            }
             tokens.clear()
             unauthorizedHandler?.(error)
             throw error
@@ -1040,6 +1085,10 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     },
     onRequestError(handler: (error: V2ApiError | NetworkError, context: { method: V2Method; requestPath: string }) => void) {
       requestErrorHandler = handler
+    },
+    /** 死会话原地恢复：weapp 由 app.ts 注册无感重登；H5 不注册即维持既有踢回登录页行为。 */
+    onDeadSessionRecovery(handler: () => Promise<boolean>) {
+      deadSessionRecoveryHandler = handler
     },
     clearCache(target?: string) {
       if (target) invalidateScope(target)

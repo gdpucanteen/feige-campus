@@ -20,8 +20,8 @@ const meta = computed(() => text('status') || text('date'))
 </script>
 
 <style>
-.lowcode-data-card { display: flex; flex-direction: column; gap: 16rpx; padding: 24rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface); }
-.lowcode-data-card__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.lowcode-data-card { display: flex; flex-direction: column; gap: 16rpx; padding: var(--feige-card-pad); border-radius: var(--feige-radius-md); background: var(--feige-surface); }
+.lowcode-data-card__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .lowcode-data-card__subtitle { color: var(--feige-text-secondary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
 .lowcode-data-card__meta { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
 </style>

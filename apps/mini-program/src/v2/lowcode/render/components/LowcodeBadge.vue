@@ -25,7 +25,7 @@ const overrideStyle = computed<CSSProperties>(() =>
   align-items: center;
   padding: 2rpx 12rpx;
   border-radius: var(--feige-radius-full);
-  font-size: calc(22rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   line-height: 1.5;
 }
 .lowcode-badge--neutral {
@@ -38,7 +38,7 @@ const overrideStyle = computed<CSSProperties>(() =>
 }
 .lowcode-badge--success {
   background: var(--feige-success-bg);
-  color: var(--feige-success);
+  color: var(--feige-success-text);
 }
 .lowcode-badge--warning {
   background: var(--feige-warning-bg);
@@ -46,6 +46,6 @@ const overrideStyle = computed<CSSProperties>(() =>
 }
 .lowcode-badge--danger {
   background: var(--feige-danger-bg);
-  color: var(--feige-danger);
+  color: var(--feige-danger-text);
 }
 </style>

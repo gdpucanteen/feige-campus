@@ -1,6 +1,8 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-appeal feige-page">
+    <!-- 公共页头（FeigeTopbar）：全站二级页统一 88rpx 高 / 32rpx 居中标题 -->
+    <FeigeTopbar :title="t('mini.appeal.title')" />
     <view v-if="receipt" class="v2-appeal__card">
       <text class="v2-appeal__title">{{ t('mini.appeal.submittedTitle') }}</text>
       <view class="v2-appeal__row">
@@ -12,7 +14,6 @@
     </view>
 
     <view v-else class="v2-appeal__card">
-      <text class="v2-appeal__title">{{ t('mini.appeal.title') }}</text>
       <text class="v2-appeal__intro">{{ t('mini.appeal.intro') }}</text>
 
       <text class="v2-appeal__label">{{ t('mini.appeal.schoolLabel') }}</text>
@@ -44,12 +45,14 @@
       />
 
       <text class="v2-appeal__label">{{ t('mini.appeal.detailLabel') }}</text>
-      <textarea
-        v-model="detail"
-        class="v2-appeal__textarea"
-        :placeholder="t('mini.appeal.detailPlaceholder')"
-        :maxlength="DETAIL_MAX"
-      />
+      <view class="v2-appeal__textarea-wrap">
+        <textarea
+          v-model="detail"
+          class="v2-appeal__textarea"
+          :placeholder="t('mini.appeal.detailPlaceholder')"
+          :maxlength="DETAIL_MAX"
+        />
+      </view>
       <text class="v2-appeal__counter">{{ detail.length }}/{{ DETAIL_MAX }}</text>
 
       <text v-if="submitError" class="v2-appeal__error">{{ submitError }}</text>
@@ -79,6 +82,7 @@ import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import {
   listPublicCampuses,
   submitAccountAppeal,
@@ -86,8 +90,10 @@ import {
   type CampusPublicItem,
 } from '../../services/api/campus'
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
+import FeigeTopbar from '../shared/FeigeTopbar.vue'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.appeal.title')
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
@@ -194,7 +200,7 @@ defineExpose({
   min-height: 100vh;
   background: var(--feige-bg);
   color: var(--feige-text);
-  padding: 28rpx;
+  padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
   &__card {
@@ -203,23 +209,36 @@ defineExpose({
   }
   &__title { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; }
   &__intro { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.65; }
-  &__label { margin-top: 8rpx; font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; }
-  &__picker, &__input, &__textarea {
-    width: 100%; box-sizing: border-box; padding: 0 22rpx;
-    border-radius: var(--feige-radius-md); background: var(--feige-surface-muted);
-    font-size: calc(26rpx * var(--feige-font-scale, 1));
+  &__label { margin-top: 8rpx; font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; }
+  &__picker, &__input {
+    width: 100%; box-sizing: border-box; padding: 0 28rpx;
+    border-radius: var(--feige-radius-md); background: var(--feige-field-bg);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
   }
   &__picker { height: 84rpx; line-height: 84rpx; }
   &__input { height: 84rpx; }
-  &__textarea { min-height: 200rpx; padding: 18rpx 22rpx; }
-  &__counter { align-self: flex-end; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  /* Taro H5/weapp 的 textarea 本体被全局规则强制透明（app.scss 里 taro-textarea-core 那段），
+     所以输入框外观必须画在包一层 view 上，本体只负责排版与文字色。 */
+  &__textarea-wrap {
+    width: 100%; box-sizing: border-box; padding: 18rpx 28rpx;
+    border-radius: var(--feige-radius-md); background: var(--feige-field-bg);
+    position: relative;
+  }
+  /* 兜底占位与 wrap 的 18rpx 上内边距对齐 */
+  &__textarea {
+    width: 100%; min-height: 200rpx; line-height: 1.6;
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+  }
+  &__counter { align-self: flex-end; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__row { display: flex; flex-direction: column; gap: 8rpx; }
-  &__error { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
-  &__retry { align-self: flex-start; color: var(--feige-primary); font-weight: 600; }
-  &__note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
+  /* 文字链重试：视觉仍是 24rpx 主色文字，热区补到 84rpx×84rpx（原 25×20 几乎点不中） */
+  &__retry { align-self: flex-start; display: inline-flex; align-items: center; min-height: 84rpx; min-width: 84rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__note { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
   &__primary {
-    margin-top: 12rpx; height: 88rpx; line-height: 88rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-primary); color: var(--feige-accent-contrast);
+    margin-top: 12rpx; height: 88rpx; line-height: 88rpx; text-align: center;
+    border-radius: var(--feige-radius-full); padding: 0 40rpx; box-sizing: border-box;
+    background: var(--feige-primary); color: var(--feige-primary-contrast);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
   }
@@ -227,7 +246,9 @@ defineExpose({
     height: 76rpx; line-height: 76rpx; border-radius: var(--feige-radius-full);
     background: transparent; color: var(--feige-text-secondary);
     font-size: calc(24rpx * var(--feige-font-scale, 1));
-    &::after { border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-full); }
+    &::after { border: 1PX solid var(--feige-border); border-radius: var(--feige-radius-full); }
   }
 }
+/* H5 下 Taro 的 button 不是原生 button，text-align 缺省 start：整行幽灵键的标签会顶到左边缘 */
+.v2-appeal__ghost { text-align: center; }
 </style>

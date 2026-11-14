@@ -1,25 +1,19 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-my-posts feige-page">
-    <view class="v2-my-posts__topbar">
-      <view class="v2-my-posts__back feige-press" @tap="goBack">
-        <view class="feige-i feige-i-chevron-gray v2-my-posts__back-icon" />
-      </view>
-      <text class="v2-my-posts__title">{{ t('mini.myPosts.title') }}</text>
-      <view class="v2-my-posts__topbar-spacer" />
-    </view>
+    <!-- 公共页头（FeigeTopbar）：与其它页面同一套 88rpx 高 / 32rpx 标题 / 64rpx 返回热区口径，
+         返回走外壳 routeStack（H5 hash 直跳进入也能回上一页，不再点了没反应）。 -->
+    <FeigeTopbar :title="t('mini.myPosts.title')" />
 
-    <view v-if="state === 'loading'" class="feige-phase">
-      <view class="feige-spinner" />
-      <text>{{ t('mini.common.loading') }}</text>
-    </view>
+    <feige-loading v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="reload" />
 
-    <view v-else-if="items.length === 0" class="feige-phase">
-      <text class="feige-empty__title">{{ t('mini.myPosts.emptyTitle') }}</text>
-      <text class="feige-empty__copy">{{ t('mini.myPosts.emptyCopy') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="items.length === 0"
+      :title="t('mini.myPosts.emptyTitle')"
+      :copy="t('mini.myPosts.emptyCopy')"
+    />
 
     <view v-else class="v2-my-posts__list">
       <view v-for="item in items" :key="item.id" class="v2-my-posts__card">
@@ -57,10 +51,10 @@
         </view>
       </view>
 
-      <view v-if="moreError" class="v2-my-posts__more" @tap="loadMore">{{ moreError }} {{ t('mini.myPosts.retry') }}</view>
-      <view v-else-if="loadingMore" class="v2-my-posts__more">{{ t('mini.common.loading') }}</view>
-      <view v-else-if="hasMore" class="v2-my-posts__more" @tap="loadMore">{{ t('mini.myPosts.loadMore') }}</view>
-      <view v-else class="v2-my-posts__more">{{ t('mini.myPosts.noMore') }}</view>
+      <view v-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.myPosts.retry') }}</view>
+      <view v-else-if="loadingMore" class="feige-more">{{ t('mini.common.loading') }}</view>
+      <view v-else-if="hasMore" class="feige-more feige-press" @tap="loadMore">{{ t('mini.myPosts.loadMore') }}</view>
+      <view v-else class="feige-more feige-more--end">{{ t('mini.myPosts.noMore') }}</view>
     </view>
   </view>
 </template>
@@ -68,12 +62,17 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 import { myContentsPager, submitMyContent, type MyContent } from '../../services/api/content'
 import { describePageError, formatDateTime, type PageErrorKind } from '../shared/page-utils'
 import { contentDetailPath } from '../shared/content-status'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import FeigeLoading from '../shared/FeigeLoading.vue'
+import FeigeTopbar from '../shared/FeigeTopbar.vue'
 
 /**
  * 作者中心「我的帖子」（GET /api/v2/contents/mine）：
@@ -82,6 +81,7 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
  */
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.myPosts.title')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type Phase = 'loading' | 'success' | 'error'
@@ -168,10 +168,10 @@ async function resubmit(item: MyContent): Promise<void> {
   submittingId.value = item.id
   try {
     await submitMyContent(item.id)
-    void Taro.showToast({ title: t('mini.myPosts.resubmitted'), icon: 'success' })
+    feigeToast(t('mini.myPosts.resubmitted'), { icon: 'success' })
     await reload()
   } catch (cause) {
-    void Taro.showToast({ title: describePageError(cause, t('mini.myPosts.resubmitFailed')).text, icon: 'none' })
+    feigeToast(describePageError(cause, t('mini.myPosts.resubmitFailed')).text)
   } finally {
     submittingId.value = ''
   }
@@ -179,10 +179,6 @@ async function resubmit(item: MyContent): Promise<void> {
 
 function openDetail(item: MyContent): void {
   void Taro.navigateTo({ url: contentDetailPath(item.id) })
-}
-
-function goBack(): void {
-  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/profile/index' }))
 }
 
 useReachBottom(() => { void loadMore() })
@@ -196,40 +192,33 @@ onMounted(() => { void reload() })
   padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  &__topbar {
-    display: flex; align-items: center; height: 88rpx;
-  }
-  &__back { width: 64rpx; height: 64rpx; display: flex; align-items: center; justify-content: center; }
-  &__back-icon { width: 36rpx; height: 36rpx; }
-  &__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__topbar-spacer { width: 64rpx; }
   &__list { display: flex; flex-direction: column; gap: 16rpx; padding-top: 12rpx; }
   &__card {
-    padding: 24rpx 0; border-bottom: 1rpx solid var(--feige-hairline);
+    padding: 24rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     display: flex; flex-direction: column; gap: 10rpx;
   }
   &__head { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
   &__head-main { display: flex; align-items: center; gap: 12rpx; min-width: 0; }
-  &__kind { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__kind { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   /* 匿名角标变体（§3.4「复用 __kind 标签样式新增 --anon 变体」）：灰 pill，同字号 */
   &__kind--anon {
     padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted); color: var(--feige-text-secondary); font-weight: 600;
     white-space: nowrap;
   }
-  &__status { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__status { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__status--draft { color: var(--feige-warning); }
   &__status--under_review { color: var(--feige-cta); }
-  &__status--published { color: var(--feige-success); }
+  &__status--published { color: var(--feige-success-text); }
   &__status--hidden, &__status--archived { color: var(--feige-text-tertiary); }
-  &__content-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__content-title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__summary { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
-  &__time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__reject {
     margin-top: 6rpx; padding: 16rpx; border-radius: var(--feige-radius-md);
     background: var(--feige-warning-bg); display: flex; flex-direction: column; gap: 6rpx;
   }
-  &__reject-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-warning); }
+  &__reject-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-warning); }
   &__reject-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.6; word-break: break-word; }
   &__actions { display: flex; gap: 16rpx; margin-top: 8rpx; }
   &__btn {
@@ -238,7 +227,7 @@ onMounted(() => { void reload() })
     background: var(--feige-surface-muted); color: var(--feige-text);
     font-size: calc(24rpx * var(--feige-font-scale, 1));
     &::after { border: 0; }
-    &--primary { background: var(--feige-cta); color: #fff; font-weight: 600; }
+    &--primary { background: var(--feige-cta); color: var(--feige-on-cta); font-weight: 600; }
     &[disabled] { opacity: .45; }
   }
   &__more { padding: 28rpx 0; text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }

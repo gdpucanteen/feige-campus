@@ -1,0 +1,2 @@
+GAP|server-v2/java|server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java|1345|1274
+GAP|server-v2/java|server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java|1030|984

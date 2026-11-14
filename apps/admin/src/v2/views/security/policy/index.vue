@@ -23,7 +23,7 @@
         <template #header>
           <span class="v2-security-policy__title">{{ t('admin.v2.security.policy.loginTitle') }}</span>
         </template>
-        <el-form label-width="220px" class="v2-security-policy__form">
+        <el-form label-width="208px" class="v2-security-policy__form">
           <el-form-item :label="t('admin.v2.security.policy.maxFailedAttempts')">
             <el-input-number v-model="form.maxFailedAttempts" :min="3" :max="20" />
             <span class="v2-security-policy__hint">{{ t('admin.v2.security.policy.maxFailedAttemptsHint') }}</span>
@@ -40,9 +40,9 @@
         <template #header>
           <span class="v2-security-policy__title">{{ t('admin.v2.security.policy.passwordTitle') }}</span>
         </template>
-        <el-form label-width="220px" class="v2-security-policy__form">
+        <el-form label-width="208px" class="v2-security-policy__form">
           <el-form-item :label="t('admin.v2.security.policy.minPasswordLength')">
-            <el-input-number v-model="form.minPasswordLength" :min="8" :max="64" />
+            <el-input-number v-model="form.minPasswordLength" :min="10" :max="64" />
             <span class="v2-security-policy__hint">{{ t('admin.v2.security.policy.minPasswordLengthHint') }}</span>
           </el-form-item>
           <el-form-item :label="t('admin.v2.security.policy.requireUppercase')">
@@ -58,6 +58,9 @@
             <el-switch v-model="form.requireSpecialChar" />
           </el-form-item>
         </el-form>
+        <!-- 组成开关的真实作用面：注册 / 自助改密 / 管理员重置 / 密保重置都执行；
+             存量口令与登录校验不受影响。改库后 ≤5s 生效（服务端 5s 短缓存）。 -->
+        <p class="v2-security-policy__note">{{ t('admin.v2.security.policy.passwordCompositionHint') }}</p>
       </el-card>
       </template>
 
@@ -101,7 +104,7 @@
           <el-table-column :label="t('admin.v2.security.policy.colCreatedAt')" min-width="160">
             <template #default="{ row }">{{ formatRfc3339(asIp(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="100">
+          <el-table-column fixed="right" :label="t('admin.v2.common.colActions')" width="100">
             <template #default="{ row }">
               <el-button
                 size="small"
@@ -122,7 +125,7 @@
         <template #header>
           <span class="v2-security-policy__title">{{ t('admin.v2.security.policy.alertTitle') }}</span>
         </template>
-        <el-form label-width="220px" class="v2-security-policy__form">
+        <el-form label-width="208px" class="v2-security-policy__form">
           <el-form-item :label="t('admin.v2.security.policy.notifyNewDevice')">
             <el-switch v-model="form.notifyNewDevice" />
             <!-- 连续 N 次阈值（alert_new_device_threshold）后端键未开通：不提供可编辑控件，
@@ -135,19 +138,29 @@
         </el-form>
       </el-card>
 
-      <!-- ── 告警配置（业务阈值：异常订单/纠纷率已随保存提交；新设备/新 IP 阈值仍为前端骨架） ── -->
+      <!-- ── 告警配置（业务阈值：异常订单/纠纷率） ── -->
       <el-card class="v2-security-policy__card">
         <template #header>
           <span class="v2-security-policy__title">{{ t('admin.v2.security.policy.alertConfigTitle') }}</span>
         </template>
         <p class="v2-security-policy__note">{{ t('admin.v2.security.policy.alertConfigNote') }}</p>
-        <el-form label-width="220px" class="v2-security-policy__form">
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          class="v2-security-policy__alert"
+          :title="t('admin.v2.security.policy.alertConfigNoConsumer')"
+        />
+        <el-form label-width="208px" class="v2-security-policy__form">
+          <!-- 这两个阈值已落库、可回显，但当前版本没有任何消费方读取它们（无告警任务、
+               指标与 Prometheus 规则也不读该值）。做成可编辑控件等于承诺"改完会告警"，
+               因此显式 disabled，并把原因写在卡片里，直到接入告警消费方再开放。 -->
           <el-form-item :label="t('admin.v2.security.policy.abnormalOrderThreshold')">
-            <el-input-number v-model="skeleton.abnormalOrderAlertThreshold" :min="1" :max="10000" />
+            <el-input-number v-model="skeleton.abnormalOrderAlertThreshold" :min="1" :max="10000" disabled />
             <span class="v2-security-policy__hint">{{ t('admin.v2.security.policy.abnormalOrderThresholdHint') }}</span>
           </el-form-item>
           <el-form-item :label="t('admin.v2.security.policy.disputeRateThreshold')">
-            <el-input-number v-model="skeleton.disputeRateAlertThreshold" :min="1" :max="100" :step="0.5" />
+            <el-input-number v-model="skeleton.disputeRateAlertThreshold" :min="1" :max="100" :step="0.5" disabled />
             <span class="v2-security-policy__hint">{{ t('admin.v2.security.policy.disputeRateThresholdHint') }}</span>
           </el-form-item>
         </el-form>
@@ -242,7 +255,7 @@ const loadError = ref('')
 const form = reactive<PolicyForm>({
   maxFailedAttempts: 5,
   lockoutMinutes: 15,
-  minPasswordLength: 8,
+  minPasswordLength: 10,
   requireUppercase: true,
   requireLowercase: true,
   requireDigit: true,
@@ -253,10 +266,16 @@ const form = reactive<PolicyForm>({
 
 /**
  * 告警阈值与服务端策略键的映射。
- *  - abnormalOrderAlertThreshold → alert_abnormal_order_threshold（V91 已开通，可读写落库）
- *  - disputeRateAlertThreshold   → alert_dispute_rate_threshold（V91 已开通，可读写落库）
+ *  - abnormalOrderAlertThreshold → alert_abnormal_order_threshold（V91 已落库，可读写）
+ *  - disputeRateAlertThreshold   → alert_dispute_rate_threshold（V91 已落库，可读写）
+ *
+ * 事实校正（2026-11-07）：这两条值**没有任何后端消费方**——`SecurityPolicyDefaults`
+ * 里解析它们的方法没有调用点，既没有告警任务，指标与 Prometheus 规则也不读该值。
+ * 落库 + 回显都在，但"改完会告警"不成立，所以控件显式 disabled 并在卡片上写明原因；
+ * 等接入告警消费方（需要先定义"异常订单数/纠纷率"的口径）再放开编辑。
+ *
  * 新设备/新 IP 的两个连续 N 次阈值（alert_new_device_threshold / alert_new_ip_threshold）
- * 后端策略键尚未开通：页面不再提供可编辑控件（伪设置已移除），也不进本映射。
+ * 后端策略键尚未开通：页面不提供控件（伪设置已移除），也不进本映射。
  */
 const SKELETON_KEY_MAP = {
   abnormalOrderAlertThreshold: 'alert_abnormal_order_threshold',
@@ -268,11 +287,8 @@ const skeleton = reactive({
   disputeRateAlertThreshold: 5,
 })
 
-type ThresholdKey = keyof typeof SKELETON_KEY_MAP
-
 /** 成功加载后的策略快照：保存只提交与它不同的键。用 ref 以让 hasDirty 跟踪"基线建立"这一事件。 */
 const baselinePolicy = ref<Record<keyof PolicyForm, string> | null>(null)
-const baselineThresholds = ref<Record<ThresholdKey, string> | null>(null)
 
 function snapshotPolicy(): Record<keyof PolicyForm, string> {
   const snapshot = {} as Record<keyof PolicyForm, string>
@@ -280,26 +296,19 @@ function snapshotPolicy(): Record<keyof PolicyForm, string> {
   return snapshot
 }
 
-function snapshotThresholds(): Record<ThresholdKey, string> {
-  return {
-    abnormalOrderAlertThreshold: String(skeleton.abnormalOrderAlertThreshold),
-    disputeRateAlertThreshold: String(skeleton.disputeRateAlertThreshold),
-  }
-}
-
-/** 与加载基线的差异（服务端键名 → 字符串值）；未成功加载过则为空集合。 */
+/**
+ * 与加载基线的差异（服务端键名 → 字符串值）；未成功加载过则为空集合。
+ *
+ * <p>两个告警阈值不进本函数：它们没有消费方，控件已 disabled，提交它们只会让
+ * "保存成功"看起来像"阈值已生效"。等接入告警消费方后再恢复编辑与提交。
+ */
 function dirtyValues(): Record<string, string> {
   const baseline = baselinePolicy.value
-  const thresholdBaseline = baselineThresholds.value
-  if (!baseline || !thresholdBaseline) return {}
+  if (!baseline) return {}
   const values: Record<string, string> = {}
   const currentPolicy = snapshotPolicy()
   for (const key of Object.keys(FORM_KEY_MAP) as (keyof PolicyForm)[]) {
     if (currentPolicy[key] !== baseline[key]) values[FORM_KEY_MAP[key]] = currentPolicy[key]
-  }
-  const currentThresholds = snapshotThresholds()
-  for (const key of Object.keys(SKELETON_KEY_MAP) as ThresholdKey[]) {
-    if (currentThresholds[key] !== thresholdBaseline[key]) values[SKELETON_KEY_MAP[key]] = currentThresholds[key]
   }
   return values
 }
@@ -335,19 +344,17 @@ async function loadPolicy(): Promise<void> {
     form.requireSpecialChar = toBool(read('requireSpecialChar'), form.requireSpecialChar)
     form.notifyNewDevice = toBool(read('notifyNewDevice'), form.notifyNewDevice)
     form.notifyNewIp = toBool(read('notifyNewIp'), form.notifyNewIp)
-    // V91 已开通的两条业务阈值：从服务端读回；缺失/解析失败回落骨架初值
+    // V91 两条业务阈值：只做只读回显（无消费方，控件 disabled，不参与保存）
     skeleton.abnormalOrderAlertThreshold = toNum(
       byKey.get(SKELETON_KEY_MAP.abnormalOrderAlertThreshold), skeleton.abnormalOrderAlertThreshold)
     skeleton.disputeRateAlertThreshold = toNum(
       byKey.get(SKELETON_KEY_MAP.disputeRateAlertThreshold), skeleton.disputeRateAlertThreshold)
     // 只有这一次成功读取才建立"可保存"基线；此后的保存只发差异键。
     baselinePolicy.value = snapshotPolicy()
-    baselineThresholds.value = snapshotThresholds()
   } catch (cause) {
     // 关键：记错误态并把基线清空。渲染层据此整块替换掉表单，保存入口不可达。
     loadError.value = describeLoadFailure(cause)
     baselinePolicy.value = null
-    baselineThresholds.value = null
   } finally {
     loading.value = false
   }
@@ -361,7 +368,6 @@ async function onSave(): Promise<void> {
   try {
     await updateSecurityPolicy({ values }, mfaCode.value)
     baselinePolicy.value = snapshotPolicy()
-    baselineThresholds.value = snapshotThresholds()
     ElMessage.success(t('admin.v2.security.policy.saveSuccess'))
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
@@ -457,20 +463,23 @@ onMounted(async () => {
 .v2-security-policy__card {
   margin-bottom: 16px;
 }
+.v2-security-policy__alert {
+  margin-bottom: 12px;
+}
 .v2-security-policy__phase {
   padding: 64px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-security-policy__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-security-policy__title {
   font-weight: 600;
 }
 .v2-security-policy__note {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -479,7 +488,7 @@ onMounted(async () => {
 }
 .v2-security-policy__hint {
   margin-left: 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-security-policy__add-row {
@@ -500,8 +509,8 @@ onMounted(async () => {
   position: sticky;
   bottom: 0;
   padding: 16px 0 8px;
-  background: #fff;
-  border-top: 1px solid #ebeef5;
+  background: var(--feige-surface);
+  border-top: 1px solid var(--feige-border-color);
   text-align: center;
 }
 </style>

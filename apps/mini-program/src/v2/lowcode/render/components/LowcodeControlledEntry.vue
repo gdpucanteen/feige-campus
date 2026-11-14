@@ -42,10 +42,10 @@ function onPress(): void {
 }
 </script>
 <style>
-.lowcode-controlled-entry { position: relative; display: flex; flex-direction: column; gap: 8rpx; align-items: center; justify-content: center; min-height: 72rpx; padding: 16rpx 24rpx; border-radius: var(--feige-radius-md); background: var(--feige-cta); color: #ffffff; text-align: center; }
+.lowcode-controlled-entry { position: relative; display: flex; flex-direction: column; gap: 8rpx; align-items: center; justify-content: center; min-height: 72rpx; padding: 16rpx 24rpx; border-radius: var(--feige-radius-md); background: var(--feige-cta); color: var(--feige-on-cta); text-align: center; }
 .lowcode-controlled-entry--login { background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
-.lowcode-controlled-entry--purchase { background: var(--feige-cta); color: #ffffff; }
-.lowcode-controlled-entry__verify { position: absolute; top: -10rpx; right: -6rpx; padding: 2rpx 10rpx; border-radius: var(--feige-radius-sm); background: var(--feige-warning-bg); color: var(--feige-warning); font-size: calc(18rpx * var(--feige-font-scale, 1)); font-weight: 600; }
-.lowcode-controlled-entry__hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); opacity: .82; }
+.lowcode-controlled-entry--purchase { background: var(--feige-cta); color: var(--feige-on-cta); }
+.lowcode-controlled-entry__verify { position: absolute; top: -10rpx; right: -6rpx; padding: 2rpx 10rpx; border-radius: var(--feige-radius-sm); background: var(--feige-warning-bg); color: var(--feige-warning); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; }
+.lowcode-controlled-entry__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); opacity: .82; }
 .lowcode-controlled-entry__label { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
 </style>

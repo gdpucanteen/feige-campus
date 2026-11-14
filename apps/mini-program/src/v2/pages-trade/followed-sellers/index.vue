@@ -1,14 +1,15 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-followed feige-page">
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
+    <FeigeSkeleton v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
-    <view v-else-if="rows.length === 0" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-user-indigo v2-followed__glyph" /></view>
-      <text class="feige-empty__title">{{ t('mini.secondhandV2.noFollowedSellers') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="rows.length === 0"
+      icon="feige-i-user-indigo"
+      :title="t('mini.secondhandV2.noFollowedSellers')"
+    />
 
     <view v-else class="v2-followed__list">
       <view v-for="row in rows" :key="row.sellerId" class="v2-followed__row feige-press" @tap="openSellerHome(row.sellerId)">
@@ -40,14 +41,19 @@
  */
 import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { listFollowedSellers, listUserListings, unfollowSeller } from '../../services/api/trade'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.secondhandV2.myFollowedSellers')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 interface FollowedRow {
@@ -152,9 +158,9 @@ async function unfollow(row: FollowedRow): Promise<void> {
     // 取关即新一代：在途 loadMore 回来时不许把刚移除的卖家重新拼进列表。
     loadGeneration += 1
     rows.value = rows.value.filter((item) => item.sellerId !== row.sellerId)
-    Taro.showToast({ title: t('mini.secondhandV2.unfollowSuccess'), icon: 'none' })
+    feigeToast(t('mini.secondhandV2.unfollowSuccess'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.failed-to-unfollow')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.failed-to-unfollow')))
   } finally {
     pendingId.value = ''
   }
@@ -177,18 +183,21 @@ onMounted(() => void load())
   &__row {
     display: flex; align-items: center; gap: 20rpx;
     padding: 24rpx 28rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
     &:active { background: var(--feige-surface-muted); }
   }
   &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
-  &__handle { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__handle { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__unfollow {
+    /* Taro H5 的 <button> 自带 width:100%：放在 flex 行里会把主文案挤成"一字一行"，
+       实测卖家名被压成竖排 7 行、日期逐字换行（7.补.81 实拍）。按内容宽度收口。 */
+    flex: 0 0 auto; width: auto; white-space: nowrap;
     margin: 0; padding: 0 30rpx; height: 58rpx; line-height: 58rpx;
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }

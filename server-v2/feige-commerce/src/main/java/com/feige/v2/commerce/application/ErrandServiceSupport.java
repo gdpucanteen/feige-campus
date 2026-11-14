@@ -42,6 +42,7 @@ import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
@@ -104,6 +105,32 @@ abstract class ErrandServiceSupport {
 
     final RiderProfileRepository riderProfiles;
 
+    /**
+     * 来源联动（V154）：只在"下单时校验来源归属"这一处用到——不是跑腿聚合的依赖，
+     * 更不参与状态机；装配层显式传入，单测传内存替身。
+     */
+    final SecondhandOrderRepository secondhandOrders;
+
+    /**
+     * 合票代收（V171）：下单时读来源单冻结的跑腿费，判定这笔运费是"已经随商品款收妥"还是"本单要自己收"。
+     * <b>可空后置注入</b>：{@code null} = 不代收（本单照旧走渠道收款），存量装配与纯单测行为不变；
+     * 生产装配在 {@code CommerceConfiguration#compose} 里显式注入。
+     */
+    volatile com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository secondhandFeeSnapshots;
+
+    /**
+     * 卖家包邮·平台垫付（V172）：按"承担方 + 商品重量 + 后台档位"算出这一趟该垫多少。
+     * <b>可空后置注入</b>：{@code null} = 不垫付（卖家包邮的单照旧自己收款）。
+     */
+    volatile SecondhandSellerAdvancePolicy sellerAdvancePolicy;
+
+    /**
+     * 交易时限热供值（V186）：支付超时窗口是后台可配的同一个键 {@code commerce.trade.paymentWindowMinutes}，
+     * 二手扫描早已改读热值，跑腿扫描此前仍读启动期 {@code CommercePolicy}——运营改数字只影响二手、跑腿静态不动。
+     * <b>可空后置注入</b>：{@code null} = 未接线，回落 {@code CommercePolicy} 静态值（单测与纯领域上下文行为不变）。
+     */
+    volatile com.feige.v2.commerce.domain.support.TradeDeadlineSource tradeDeadlines;
+
 
     /**
      * 校园服务区域闸（6.1），<b>可空后置注入</b>：{@code null} = 不限制（测试台与存量装配的
@@ -151,7 +178,8 @@ abstract class ErrandServiceSupport {
             ErrandReceiptCodeService receiptCodes,
             ErrandDisputeRepository disputes,
             ErrandPhoneWindowRepository phoneWindows,
-            RiderProfileRepository riderProfiles) {
+            RiderProfileRepository riderProfiles,
+            SecondhandOrderRepository secondhandOrders) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
         this.payments = Objects.requireNonNull(payments, "payments");
@@ -170,6 +198,7 @@ abstract class ErrandServiceSupport {
         this.disputes = Objects.requireNonNull(disputes, "disputes");
         this.phoneWindows = Objects.requireNonNull(phoneWindows, "phoneWindows");
         this.riderProfiles = Objects.requireNonNull(riderProfiles, "riderProfiles");
+        this.secondhandOrders = Objects.requireNonNull(secondhandOrders, "secondhandOrders");
     }
 
     ErrandServiceSupport(ErrandServiceSupport other) {
@@ -191,6 +220,7 @@ abstract class ErrandServiceSupport {
         this.disputes = other.disputes;
         this.phoneWindows = other.phoneWindows;
         this.riderProfiles = other.riderProfiles;
+        this.secondhandOrders = other.secondhandOrders;
         this.campusZones = other.campusZones;
         this.slaTasks = other.slaTasks;
         this.metrics = other.metrics;
@@ -214,6 +244,12 @@ abstract class ErrandServiceSupport {
     /** 骑手净收益：抽成比例取本单下单时冻结的快照（V147），三种完成方式共用这一个算点。 */
     Money riderEarningOf(ErrandOrder order) {
         return policy.riderEarning(order.fee(), order.policy().platformCommissionBps());
+    }
+
+
+    /** 已取货后终止的骑手补偿：50% 应得收入、下限 2 元、上限本单全款（{@link CommercePolicy}）。 */
+    Money riderCompensationOf(ErrandOrder order) {
+        return policy.riderCompensation(order.fee(), riderEarningOf(order));
     }
 
 
@@ -244,6 +280,29 @@ abstract class ErrandServiceSupport {
             ErrandOrder failed = order.failSettlement(command.businessEventId(), supervision, order.orderState(),
                     order.version());
             commit(order, failed, ACTION_SETTLEMENT_SUBMIT, supervision, traceId);
+        }
+        return new SettlementSubmission(command, outcome);
+    }
+
+
+    /**
+     * 补偿入账（owner 2026-11-14）：与正常结算同一账本、同一科目（{@code RIDER_EARNING}），
+     * 只是幂等键换成 {@code <orderId>:RIDER_COMPENSATION}，不给现金、不手工转账。
+     *
+     * <p>钱从担保持有/平台垫付池出（{@code RIDER_EARNING} 的 payer 侧就是它），
+     * 所以"买家出"与"平台出"在这一层是同一笔出账：两者差别只在退款端扣不扣这笔钱，
+     * 终止链路里没有任何"找卖家追"的动作。
+     */
+    SettlementSubmission submitRiderCompensation(ErrandOrder order, Money amount, String traceId) {
+        PublicId riderAccount = riderSettlementAccount(order);
+        SettlementCommand command = new SettlementCommand(order.orderId().value() + ":RIDER_COMPENSATION",
+                SettlementCommand.SettlementKind.RIDER_EARNING, order.orderId(), "ERRAND_ORDER",
+                order.tenantId(), null, riderAccount, amount, time.now(), traceId);
+        SettlementCommandPort.Outcome outcome = settlements.submit(command);
+        if (outcome == SettlementCommandPort.Outcome.ACCEPTED) {
+            publish(EventKind.SETTLEMENT_REQUESTED, order, traceId, new SettlementRequestedPayload(
+                    command.businessEventId(), command.kind().name(), command.aggregateId(),
+                    command.amount().minor()));
         }
         return new SettlementSubmission(command, outcome);
     }

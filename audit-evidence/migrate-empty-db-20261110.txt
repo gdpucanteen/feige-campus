@@ -1,0 +1,7 @@
+=== 空库实跑 Flyway 迁移（按版本号 1..172 顺序，mysql 8.4.11）===
+start=2026-11-10 04:16:49 db=feige_mig_test files=172
+tables	166
+weight_grams	1
+errand_fee_minor	1
+user_credit	0
+forum_setting	1

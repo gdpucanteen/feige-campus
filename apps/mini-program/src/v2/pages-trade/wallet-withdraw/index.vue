@@ -1,18 +1,14 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-withdraw feige-page">
-    <!-- 顶栏 -->
-    <view class="v2-withdraw__topbar">
-      <view class="v2-withdraw__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-withdraw__back-icon" /></view>
-      <text class="v2-withdraw__title">{{ t('mini.withdraw.title') }}</text>
-      <view class="v2-withdraw__topbar-spacer" />
-    </view>
+    <!-- 顶栏（公共 FeigeTopbar，全站同一套口径） -->
+    <FeigeTopbar :title="t('mini.withdraw.title')" fallback="/v2/pages-trade/wallet/index" />
 
     <!-- 可用余额 -->
     <view class="v2-withdraw__balance">
       <text class="v2-withdraw__balance-label">{{ t('mini.withdraw.availableLabel') }}</text>
       <text v-if="wallet" class="v2-withdraw__balance-value feige-num">{{ formatMoney(wallet.availableAmountMinor, wallet.currency) }}</text>
-      <view v-else-if="loadingBalance" class="feige-phase"><view class="feige-spinner" /></view>
+      <feige-loading v-else-if="loadingBalance" text="" />
       <text v-else class="v2-withdraw__balance-empty">{{ t('mini.withdraw.notOpened') }}</text>
     </view>
 
@@ -26,6 +22,7 @@
         :placeholder="t('mini.withdraw.inputPlaceholder')"
         placeholder-class="v2-withdraw__input-ph"
       />
+      <text v-if="!yuan" class="v2-withdraw__ph">{{ t('mini.withdraw.inputPlaceholder') }}</text>
     </view>
     <view class="v2-withdraw__quick">
       <view class="v2-withdraw__all feige-press" @tap="fillAll">{{ t('mini.withdraw.all') }}</view>
@@ -70,8 +67,12 @@ import { getForumSettingsClient } from '../../services/api/content'
 import { generateIdempotencyKey } from '../../services/api/client'
 import { errorTextOf, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.withdraw.title')
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
@@ -201,10 +202,6 @@ async function onSubmit(): Promise<void> {
   }
 }
 
-function goBack(): void {
-  Taro.navigateBack().catch(() => Taro.navigateTo({ url: '/v2/pages-trade/wallet/index' }))
-}
-
 function goRecords(): void {
   Taro.navigateTo({ url: '/v2/pages-trade/withdrawals/index' }).catch(() => undefined)
 }
@@ -233,16 +230,7 @@ onMounted(() => { void loadWallet(); void loadCapability(); void loadMinAmount()
   padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx);
   box-sizing: border-box;
 }
-.v2-withdraw__topbar {
-  position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
-  padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 0 12rpx;
-  background: var(--feige-bg);
-}
-.v2-withdraw__back { display: flex; padding: 8rpx; }
-.v2-withdraw__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-withdraw__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-withdraw__topbar-spacer { flex-shrink: 0; width: 56rpx; height: 1rpx; }
+/* 顶栏改走公共 FeigeTopbar */
 
 .v2-withdraw__balance {
   margin-top: 16rpx; padding: 32rpx 36rpx;
@@ -257,28 +245,37 @@ onMounted(() => { void loadWallet(); void loadCapability(); void loadMinAmount()
 .v2-withdraw__balance-empty { color: var(--feige-text-secondary); font-size: calc(26rpx * var(--feige-font-scale, 1)); }
 
 .v2-withdraw__amount {
+  position: relative;
   display: flex; align-items: center; gap: 16rpx; margin-top: 36rpx; padding: 0 8rpx;
-  border-bottom: 1rpx solid var(--feige-hairline);
+  border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
 }
 .v2-withdraw__currency { font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-withdraw__input { flex: 1; height: 88rpx; font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-withdraw__input-ph { color: var(--feige-text-tertiary); font-weight: 400; }
+.v2-withdraw__input-ph { color: var(--feige-text-placeholder); font-weight: 400; }
+.v2-withdraw__ph {
+  position: absolute; left: 64rpx; right: 8rpx; top: 0; bottom: 0;
+  display: flex; align-items: center;
+  font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 400;
+  color: var(--feige-text-placeholder); pointer-events: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .v2-withdraw__quick { display: flex; justify-content: flex-end; margin-top: 16rpx; }
 .v2-withdraw__all {
   font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-cta);
-  padding: 8rpx 20rpx; border: 1rpx solid var(--feige-cta); border-radius: var(--feige-radius-full);
+  padding: 8rpx 20rpx; border: 1PX solid var(--feige-cta); border-radius: var(--feige-radius-full);
 }
 
 .v2-withdraw__notes { margin-top: 36rpx; display: flex; flex-direction: column; gap: 10rpx; padding: 0 8rpx; }
-.v2-withdraw__note { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+.v2-withdraw__note { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 
 .v2-withdraw__hint { display: block; margin: 24rpx 8rpx 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-withdraw__hint--error { color: var(--feige-danger); }
+.v2-withdraw__hint--error { color: var(--feige-danger-text); }
 
 .v2-withdraw__cta {
+  display: block; width: 100%; box-sizing: border-box; text-align: center;
   margin-top: 40rpx; height: 88rpx; line-height: 88rpx;
-  background: var(--feige-cta); color: #ffffff; border: 0; border-radius: var(--feige-radius-full);
-  font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  background: var(--feige-cta); color: var(--feige-on-cta); border: 0; border-radius: var(--feige-radius-full);
+  font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700;
   &::after { border: 0; }
   &[disabled] { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
 }

@@ -1,0 +1,19 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+B8-infra-residual-3,realtime,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/InMemoryRealtimeDelivery.java,381,完整读,380,有问题,B8-P2-001,markUndelivered catch 静默吞异常无日志:344-346;其余无问题,B8-residual@wave1
+B8-infra-residual-3,realtime,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatConnectionLimiter.java,76,完整读,75,无问题,,已读 1-75，无问题,B8-residual@wave1
+B8-infra-residual-3,realtime,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatFanoutPublisher.java,138,完整读,137,有问题,B8-P3-002,replaceDelivered 扇出失败仍返回 true:70-75,B8-residual@wave1
+B8-infra-residual-3,realtime,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatFanoutSubscriber.java,94,完整读,93,无问题,,已读 1-93，无问题,B8-residual@wave1
+B8-infra-residual-3,search,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/search/ElasticsearchSearchAdapter.java,473,完整读,472,有问题,B8-P3-003,docCount 把 JacksonException 标为网络失败:252-254,B8-residual@wave1
+B8-infra-residual-3,search,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/search/MySqlMirrorSearchIndexAdapter.java,93,完整读,92,无问题,,已读 1-92，无问题;excerpt 作 searchable_text 是设计如此(SearchableContent javadoc),B8-residual@wave1
+B8-infra-residual-3,security,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/BcryptPasswordAdapter.java,108,完整读,107,无问题,,已读 1-107，无问题,B8-residual@wave1
+B8-infra-residual-3,security,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/HmacIndexer.java,74,完整读,73,无问题,,已读 1-73，无问题,B8-residual@wave1
+B8-infra-residual-3,security,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/JwtTokenAdapter.java,170,完整读,169,无问题,,已读 1-169，无问题,B8-residual@wave1
+B8-infra-residual-3,security,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/MfaTicketStore.java,151,完整读,150,无问题,,已读 1-150，无问题,B8-residual@wave1
+B8-infra-residual-3,security,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/StudentIdentifierIndex.java,78,完整读,77,无问题,,已读 1-77，无问题,B8-residual@wave1
+B8-infra-residual-3,security,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/TokenRevocationStore.java,56,完整读,55,无问题,,已读 1-55，无问题,B8-residual@wave1
+B8-infra-residual-3,security,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/Totp.java,138,完整读,137,无问题,,已读 1-137，无问题,B8-residual@wave1
+B8-infra-residual-3,security,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/TotpOtpAdapter.java,181,完整读,180,无问题,,已读 1-180，无问题,B8-residual@wave1
+B8-infra-residual-3,storage,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/JooqMediaAccessAdapter.java,228,完整读,227,无问题,,已读 1-227，租户谓词 TENANT_ID.eq 在 loadAll:211,B8-residual@wave1
+B8-infra-residual-3,storage,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/S3VerificationEvidenceAdapter.java,155,完整读,154,无问题,,已读 1-154，无问题,B8-residual@wave1
+B8-infra-residual-3,storage,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/UnconfiguredMediaAccessAdapter.java,80,完整读,79,无问题,,已读 1-79，fail-closed 正确,B8-residual@wave1
+B8-infra-residual-3,storage,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/UnconfiguredVerificationEvidenceAdapter.java,65,完整读,64,无问题,,已读 1-64，fail-closed 正确,B8-residual@wave1

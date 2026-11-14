@@ -46,7 +46,7 @@ class JooqSecondhandListingRepositoryTest {
     private final JooqSecondhandListingRepository repository = new JooqSecondhandListingRepository(db.dsl(), cipher);
 
     @Test
-    @DisplayName("insert 绑 15 值：正文是按本行 AAD 加密的密文、图片是 CSV、版本必须是 1")
+    @DisplayName("insert 绑 20 值：正文是按本行 AAD 加密的密文、图片是 CSV、版本必须是 1")
     void insertBindsEncryptedDescriptionAndMediaCsv() {
         PublicId listingId = PublicId.random();
         PublicId media = PublicId.random();
@@ -59,9 +59,10 @@ class JooqSecondhandListingRepositoryTest {
                 .contains("`contact_policy`").contains("`description_ciphertext`");
         Object[] bindings = db.lastBindings();
         // 绑定顺序 = insert 的 .set() 顺序：id, tenant, seller, title, description, condition, category,
-        // trade_location, media, contact, anonymous, price, currency, state, created, updated, version。
+        // trade_location, media, contact, anonymous, price, original_price, trade_mode, weight,
+        // currency, state, created, updated, version（V116 原价/交易方式、V169 重量各插一列）。
         // 位置本身不是要测的语义，要测的是"哪一列拿到哪个值"——错位一次就会把标题写进密文列、把价格写进币种。
-        assertThat(bindings).hasSize(19);
+        assertThat(bindings).hasSize(20);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat((byte[]) bindings[2]).isEqualTo(UuidBytes.toBytes(SELLER.uuid()));
@@ -81,11 +82,12 @@ class JooqSecondhandListingRepositoryTest {
         assertThat(bindings[11]).isEqualTo(1_990L);
         assertThat(bindings[12]).as("原价未填即 NULL").isNull();
         assertThat(bindings[13]).as("交易方式未填即 NULL").isNull();
-        assertThat(bindings[14]).isEqualTo("CNY");
-        assertThat(bindings[15]).isEqualTo("ON_SALE");
-        assertThat(bindings[16]).isEqualTo(UTC_T0);
+        assertThat(bindings[14]).as("重量夹具未填 = 0（V169）").isEqualTo(0);
+        assertThat(bindings[15]).isEqualTo("CNY");
+        assertThat(bindings[16]).isEqualTo("ON_SALE");
         assertThat(bindings[17]).isEqualTo(UTC_T0);
-        assertThat(bindings[18]).as("首建版本必须是 1").isEqualTo(1L);
+        assertThat(bindings[18]).isEqualTo(UTC_T0);
+        assertThat(bindings[19]).as("首建版本必须是 1").isEqualTo(1L);
     }
 
     @Test
@@ -107,9 +109,9 @@ class JooqSecondhandListingRepositoryTest {
         assertThat(bindings[bindings.length - 2]).isEqualTo("ON_SALE");
         assertThat(bindings[bindings.length - 1]).isEqualTo(3L);
         // SET 序：title, description, condition, category, trade_location, media, contact,
-        // original_price, trade_mode, state, updated_at, version
-        // （V73 trade_location、V116 原价/交易方式各插一列，版本索引随之后移）
-        assertThat(bindings[11]).isEqualTo(4L);
+        // original_price, trade_mode, weight, state, updated_at, version
+        // （V73 trade_location、V116 原价/交易方式、V169 重量各插一列，版本索引随之后移）
+        assertThat(bindings[12]).isEqualTo(4L);
     }
 
     @Test
@@ -236,7 +238,9 @@ class JooqSecondhandListingRepositoryTest {
         return new SecondhandListing(listingId, 1001L, SELLER, "二手商品标题", "无笔记",
                 ConditionLevel.LIKE_NEW, Money.ofCnyMinor(1_990L), "教材", mediaIds, ContactPolicy.DM_OR_VERIFY,
                 false, state, 0L, T0, T0, version, null, null, null);
-    }    @Test
+    }
+
+    @Test
     @DisplayName("findByIdInTenant：跨校只读 tenant_id 一列，正文密文不进进程；同租户才发取行语句")
     void tenantScopedListingReadDoesNotDecryptForeignRow() {
         final long own = 7201L;

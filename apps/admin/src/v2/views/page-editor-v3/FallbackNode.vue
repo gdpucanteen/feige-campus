@@ -25,7 +25,7 @@
       </span>
     </span>
     <span v-if="previewText" class="pe3__fb-text" :data-test="`fb-text-${nodeId}`">{{ previewText }}</span>
-    <span v-else-if="assetId" class="pe3__fb-img" :data-test="`fb-img-${nodeId}`">🖼 {{ assetId }}</span>
+    <span v-else-if="assetId" class="pe3__fb-img" :data-test="`fb-img-${nodeId}`">图 {{ assetId }}</span>
     <div v-if="childNodes.length > 0" class="pe3__fb-children" :data-children-for="componentType">
       <FallbackNode
         v-for="(child, ci) in childNodes"

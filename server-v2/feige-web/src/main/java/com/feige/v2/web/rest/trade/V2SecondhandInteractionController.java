@@ -187,11 +187,17 @@ public class V2SecondhandInteractionController {
         }
         CursorPage<SecondhandListing> page = listings.showcase(viewer, sellerId,
                 new SecondhandListingApplicationService.ListingPage(trimmedCursor, limit));
-        java.util.Map<PublicId, Long> counts = listings.wantCountsIn(viewer.tenantId(),
-                page.items().stream().map(SecondhandListing::listingId).toList());
+        java.util.List<PublicId> listingIds = page.items().stream().map(SecondhandListing::listingId).toList();
+        java.util.Map<PublicId, Long> counts = listings.wantCountsIn(viewer.tenantId(), listingIds);
+        // 橱窗卖家恒为同一人，但仍走批量身份查询口径（findAuthors）——与浏览列表一致，避免逐行点查。
+        java.util.Map<PublicId, AuthorSnapshot> sellers = new java.util.HashMap<>();
+        for (AuthorSnapshot snapshot : authors.findAuthors(
+                page.items().stream().map(SecondhandListing::sellerId).distinct().toList())) {
+            sellers.put(snapshot.authorId(), snapshot);
+        }
         return new V2ListingController.ListingPageView(page.items().stream()
-                .map(item -> V2ListingController.viewOf(item, viewer, counts.getOrDefault(item.listingId(), 0L),
-                        authors)).toList(),
+                .map(item -> V2ListingController.viewOf(item, viewer,
+                        counts.getOrDefault(item.listingId(), 0L), authors, sellers)).toList(),
                 page.nextCursor(), page.hasMore());
     }
 

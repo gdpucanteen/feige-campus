@@ -19,6 +19,8 @@ const mockAdminApi = {
   listPages: vi.fn(),
   releasePage: vi.fn(),
   listPageRevisions: vi.fn(),
+  getPageDraft: vi.fn(),
+  createPageDraft: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -314,6 +316,72 @@ describe('页面模板发布页（V2）', () => {
     await wrapper.vm.confirm()
     await flushPromises()
     expect(mockAdminApi.releasePage).toHaveBeenCalledWith(expect.objectContaining({ action: 'ROLLBACK', targetVersion: 5 }))
+    wrapper.unmount()
+  })
+
+  it('复制为新方案：复用 head schema，slug 另起、pageKey 由 schema 保持同一逻辑页', async () => {
+    mockAdminApi.getPageDraft.mockResolvedValue({
+      pageId: PAGE_ID,
+      revision: 8,
+      state: 'DRAFT',
+      schema: '{"schemaVersion":"3.0","pageKey":"home-square"}',
+      version: 7,
+    })
+    mockAdminApi.createPageDraft.mockResolvedValue({
+      pageId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002',
+      revision: 1,
+      state: 'DRAFT',
+    })
+    const wrapper = await mountPage()
+    await wrapper.vm.cloneVariant({ ...row(), pageKey: 'home-square', key: 'home-square' })
+    await flushPromises()
+    expect(mockAdminApi.getPageDraft).toHaveBeenCalledWith(PAGE_ID)
+    const body = mockAdminApi.createPageDraft.mock.calls[0][0] as { slug: string; name: string; schema: string }
+    expect(body.slug.startsWith('home-square-s')).toBe(true)
+    expect(body.schema).toContain('"pageKey":"home-square"')
+    expect(mockRouter.push).toHaveBeenCalledWith({
+      path: '/v2/editor-v3',
+      query: { pageId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002' },
+    })
+    wrapper.unmount()
+  })
+
+  it('复制为新方案：slug 撞唯一键时换后缀重试，不把 409 丢给运营', async () => {
+    mockAdminApi.getPageDraft.mockResolvedValue({
+      pageId: PAGE_ID,
+      revision: 8,
+      state: 'DRAFT',
+      schema: '{"schemaVersion":"3.0","pageKey":"home-square"}',
+      version: 7,
+    })
+    mockAdminApi.createPageDraft
+      .mockRejectedValueOnce(new V2ApiError({
+        code: 'CONFLICT',
+        number: 409,
+        httpStatus: 409,
+        message: '页面 slug 已存在: home-square-sxxx',
+        traceId: 'trace-clone-conflict',
+        retryable: false,
+        details: {},
+        envelope: true,
+      }))
+      .mockResolvedValueOnce({
+        pageId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0003',
+        revision: 1,
+        state: 'DRAFT',
+      })
+    const wrapper = await mountPage()
+    await wrapper.vm.cloneVariant({ ...row(), pageKey: 'home-square', key: 'home-square' })
+    await flushPromises()
+    expect(mockAdminApi.createPageDraft).toHaveBeenCalledTimes(2)
+    const first = mockAdminApi.createPageDraft.mock.calls[0][0] as { slug: string }
+    const second = mockAdminApi.createPageDraft.mock.calls[1][0] as { slug: string }
+    expect(second.slug).not.toBe(first.slug)
+    expect(mockElMessage.success).toHaveBeenCalled()
+    expect(mockRouter.push).toHaveBeenCalledWith({
+      path: '/v2/editor-v3',
+      query: { pageId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0003' },
+    })
     wrapper.unmount()
   })
 })

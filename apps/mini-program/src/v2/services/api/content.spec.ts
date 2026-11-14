@@ -32,6 +32,7 @@ import {
   feedPager,
   dmMessagesPager,
   getMediaDownloadUrl,
+  getPublicUserProfile,
   getContent,
   listCommentReplies,
   listComments,
@@ -95,6 +96,7 @@ describe('content 模块接线', () => {
     ['getDmUnreadSummary', () => getDmUnreadSummary(), CONTENT_PATHS.dmUnreadSummary],
     ['listDmMessages', () => listDmMessages('dm-1'), CONTENT_PATHS.dmMessages('dm-1')],
     ['getMediaDownloadUrl', () => getMediaDownloadUrl('m-1'), CONTENT_PATHS.mediaDownloadUrl('m-1')],
+    ['getPublicUserProfile', () => getPublicUserProfile('u-1'), CONTENT_PATHS.userProfile('u-1')],
   ])('%s：GET 契约路径 + Bearer', async (_name, call, path) => {
     taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
     await call()
@@ -221,5 +223,49 @@ describe('content 模块接线', () => {
   it('contentThreadPager/topicsPager：翻页器指向对应契约路径', () => {
     expect(contentThreadPager('c-1')).toBeDefined()
     expect(topicsPager()).toBeDefined()
+  })
+})
+
+import { listMyReports, myContentsPager, searchHotWords, topicContentsPager } from './content'
+
+/**
+ * 默认参数路径（2026-11-12 覆盖率补齐）：`query: {...} = {}` / `options?` 这种默认值
+ * 只有"不传"时才走到；页面大多不传，之前的用例全传了实参，于是默认臂一直没人走。
+ * 这里逐个断言"不传参 → URL 不带查询串"，顺便钉住 searchHotWords 对缺 items 的兜底。
+ */
+describe('content 模块：省略参数时的默认臂', () => {
+  it('myContentsPager()：不带游标时 URL 无查询串', async () => {
+    taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
+    await myContentsPager().next()
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toBe(`http://localhost:8092${CONTENT_PATHS.mine}`)
+  })
+
+  it('topicContentsPager(topicId)：省略 query 与 options 时仍走 GET 且无查询串', async () => {
+    taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
+    await topicContentsPager('tp-1').next()
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('GET')
+    expect(request.url).toBe(`http://localhost:8092${CONTENT_PATHS.topicContents('tp-1')}`)
+  })
+
+  it('listMyReports()：省略游标直接拉首页', async () => {
+    taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
+    await listMyReports()
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toBe(`http://localhost:8092${CONTENT_PATHS.myReports}`)
+  })
+
+  it('searchHotWords()：响应缺 items 时返回空数组，不抛 TypeError', async () => {
+    taro.request.mockImplementation(() => ok({}))
+    await expect(searchHotWords()).resolves.toEqual([])
+  })
+
+  it('searchHotWords({ limit })：带上限时透传查询串', async () => {
+    taro.request.mockImplementation(() => ok({ items: [{ word: '高数' }] }))
+    const words = await searchHotWords({ limit: 5 })
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toBe(`http://localhost:8092${CONTENT_PATHS.searchHot}?limit=5`)
+    expect(words).toHaveLength(1)
   })
 })

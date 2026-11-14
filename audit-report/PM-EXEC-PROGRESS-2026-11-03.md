@@ -113,6 +113,18 @@ P0-02/P0-03 在并行会话完成前，整套 P0 不能宣告全清。
   `outcome/decisionReason` 断言，未落控制器实现，HEAD 上该用例应红；P2-10 提交的控制器文件
   带上这段接线，并在本批复跑 18/18 绿。
 
+- **并行 WIP 批量落链（2026-11-09，`e540f75e8` + `89983af5` + `d89ae6f7`）**：工作树剩余可入链批次
+  457 文件整体提交（page-editor/二手/跑腿/活动/审批管理端、契约/i18n/迁移/门禁/审查报告）；
+  批量提交带入了 V159 费用共担的迁移/领域/端口/Jooq/装配，但配置服务、买家读取器与
+  `toUuid→fromBytes` 修正仍在工作树，`89983af5` 补齐后干净树 `test-compile` 恢复 BUILD SUCCESS；
+  `d89ae6f7` 把放错目录的 V159 回滚挪回 `migration/rollback`，链上迁移恢复 **159/159**。
+  - 读数（批量内容）：后端全量 **4157/0/0/0**；管理端 **1366/1366**；小程序 **2061/2061**；
+    契约 **202/202**；contract-sync 0；schema/baseline/UI token/gate-runtime 0。
+  - 本地 `.audit-*`、审查过程目录、`patch_jar_v153.py`、`secondhand-pm-fixes.patch` 按本地产物排除。
+  - **共享树随后出现新 page-skin WIP**：`V159__page_skin_config.sql` 与已入链的
+    `V159__errand_fee_sharing_settings.sql` **撞号**；page-skin 的 mini 代码使当前 mini 全量
+    37 files / 387 tests 红。未入链，需该泳道重排版本并修 page-skin 后再提交。
+
 ## 五、建议下一批
 
 1. 与并行会话对齐 P0-02/03、P1-01/02 与 consent 收口，合并后复跑全量与 P0 资金链 IT。

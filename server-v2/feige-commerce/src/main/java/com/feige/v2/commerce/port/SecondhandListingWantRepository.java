@@ -28,4 +28,12 @@ public interface SecondhandListingWantRepository {
 
     /** 商品的想要人数（公开计数，detail/单条路径用；列表路径走批量端口）。 */
     long countWant(long tenantId, PublicId listingId);
+
+    /**
+     * 某商品当前所有"想要"者的账号 ID（2026-11-07：降价通知扇出口）。
+     *
+     * <p>只用于事件扇出（尽力而为通知），不返回行数限制之外的语义；调用方负责排除卖家本人
+     * （卖家不会想要自己的商品，但防御性排除一次更稳）。结果按 id 升序，便于通知可重放。
+     */
+    java.util.List<PublicId> wantUserIds(long tenantId, PublicId listingId);
 }

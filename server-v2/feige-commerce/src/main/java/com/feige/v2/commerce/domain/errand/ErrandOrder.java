@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.PaymentState;
@@ -49,9 +50,42 @@ public record ErrandOrder(
         Fulfillment fulfillment,
         Timeline timeline,
         long version,
-        PublicId pendingRefundTicket) implements StateAxes {
+        PublicId pendingRefundTicket,
+        ErrandSource source,
+        /**
+         * 卖家承担·平台垫付（V172）：这一趟跑腿费由平台先付给骑手，二手订单结算时从卖家净额里扣回。
+         * 它与 {@link Funds#coveredBySource()} 是两件事：那个是"钱已经在来源单那张票的担保户里"，
+         * 这个连钱都还没收过——没有任何人以本单名义付款，所以 payer/holding 为空，本单也不拥有退款权。
+         */
+        boolean sellerAdvance) implements StateAxes {
 
     public static final String AGGREGATE_TYPE = "errand_order";
+
+    /**
+     * 旧 21 参形态（来源事实之前）：直接发单的来源为 {@code null}，与历史行同形。
+     * 保留它是为了让既有构造点不必逐个改签名——来源缺失本来就是"没有这个事实"。
+     */
+    public ErrandOrder(PublicId orderId, long tenantId, String orderNo, PublicId publisherId, PublicId riderId,
+                       PublicId campusId, int requiredRiderTier, int distanceMeters, Instant serviceWindowStart,
+                       Instant serviceWindowEnd, String pickUpPoint, String deliverToPoint, String itemType,
+                       String itemDescription, Long itemValueMinor, Funds funds, Status status,
+                       Fulfillment fulfillment, Timeline timeline, long version, PublicId pendingRefundTicket, boolean sellerAdvance) {
+        this(orderId, tenantId, orderNo, publisherId, riderId, campusId, requiredRiderTier, distanceMeters,
+                serviceWindowStart, serviceWindowEnd, pickUpPoint, deliverToPoint, itemType, itemDescription,
+                itemValueMinor, funds, status, fulfillment, timeline, version, pendingRefundTicket, null, false);
+    }
+
+    /** 旧 22 参形态（V172 之前）：资金不是平台垫付的（本单自己收，或随来源单代收）。 */
+    public ErrandOrder(PublicId orderId, long tenantId, String orderNo, PublicId publisherId, PublicId riderId,
+                       PublicId campusId, int requiredRiderTier, int distanceMeters, Instant serviceWindowStart,
+                       Instant serviceWindowEnd, String pickUpPoint, String deliverToPoint, String itemType,
+                       String itemDescription, Long itemValueMinor, Funds funds, Status status,
+                       Fulfillment fulfillment, Timeline timeline, long version, PublicId pendingRefundTicket,
+                       ErrandSource source) {
+        this(orderId, tenantId, orderNo, publisherId, riderId, campusId, requiredRiderTier, distanceMeters,
+                serviceWindowStart, serviceWindowEnd, pickUpPoint, deliverToPoint, itemType, itemDescription,
+                itemValueMinor, funds, status, fulfillment, timeline, version, pendingRefundTicket, source, false);
+    }
 
     public ErrandOrder {
         orderId = Objects.requireNonNull(orderId, "orderId");
@@ -63,18 +97,27 @@ public record ErrandOrder(
         // 物品事实：V74 前的历史单没有这三列（NULL = 没有这个事实，如实保留不编造）；
         // 新单的"物品类型必填"在 open() 以 spec 判定。价值声明允许 NULL（选填），但不得为负。
         funds = Objects.requireNonNull(funds, "funds");
+        // 同一笔钱不可能既随商品款代收、又由平台垫付：前者钱已在担保户，后者钱还没收。
+        Invariant.check(!(sellerAdvance && funds.coveredBySource()), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "同一笔跑腿费不可能既随商品款代收、又由平台垫付");
         status = Objects.requireNonNull(status, "status");
         fulfillment = Objects.requireNonNull(fulfillment, "fulfillment");
         timeline = Objects.requireNonNull(timeline, "timeline");
         serviceWindowStart = Objects.requireNonNull(serviceWindowStart, "serviceWindowStart");
         serviceWindowEnd = Objects.requireNonNull(serviceWindowEnd, "serviceWindowEnd");
         checkInvariants(tenantId, riderId, requiredRiderTier, distanceMeters, serviceWindowStart,
-                serviceWindowEnd, funds, status, fulfillment, timeline, version, pendingRefundTicket);
+                serviceWindowEnd, funds, status, fulfillment, timeline, version, pendingRefundTicket, sellerAdvance);
     }
 
     /** 金额与账户事实：{@code riderEarning}/{@code riderDebitAmount} 一旦写下即为结算事实，不随政策变化。 */
     public record Funds(Money fee, Money paidAmount, Money refundedAmount, Money riderEarning,
-                        Money riderDebitAmount, PublicId payerAccountId, PublicId holdingAccountId) {
+                        Money riderDebitAmount, PublicId payerAccountId, PublicId holdingAccountId,
+                        /**
+                         * 合票代收事实（V171）：这笔跑腿费是随来源单（二手商品款）一次性收进平台担保持有的，
+                         * 本单没有、也不该再发起第二次收款。退款归属因此不同——钱属于来源单那张票，
+                         * 本单只登记"已收妥"，不单独退款（否则同一笔钱从担保池里退两次）。
+                         */
+                        boolean coveredBySource) {
 
         public Funds {
             fee = Objects.requireNonNull(fee, "fee");
@@ -82,17 +125,68 @@ public record ErrandOrder(
             refundedAmount = Objects.requireNonNull(refundedAmount, "refundedAmount");
         }
 
+        /** 旧 7 参形态（V171 之前）：钱是本单独立收的。 */
+        public Funds(Money fee, Money paidAmount, Money refundedAmount, Money riderEarning,
+                     Money riderDebitAmount, PublicId payerAccountId, PublicId holdingAccountId) {
+            this(fee, paidAmount, refundedAmount, riderEarning, riderDebitAmount, payerAccountId, holdingAccountId,
+                    false);
+        }
+
         Funds withAmounts(Money nextPaid, Money nextRefunded, PublicId payer, PublicId holding) {
-            return new Funds(fee, nextPaid, nextRefunded, riderEarning, riderDebitAmount, payer, holding);
+            return new Funds(fee, nextPaid, nextRefunded, riderEarning, riderDebitAmount, payer, holding,
+                    coveredBySource);
+        }
+
+        /**
+         * 只写金额、不写任何账户事实（平台垫付 V172 专用）：垫付没有任何一笔真实收款，
+         * payer/holding 就该是"没有"，而不是调用方在实参位置写 {@code null, null}——
+         * 后者会让静态分析把"故意没有"读成"可能漏填"，也让人读不出意图。
+         */
+        Funds withAmountsWithoutAccounts(Money nextPaid, Money nextRefunded) {
+            return new Funds(fee, nextPaid, nextRefunded, riderEarning, riderDebitAmount, null, null,
+                    coveredBySource);
+        }
+
+        /** 合票代收到账：金额、双方账户与"代收"事实一起写入，之后不可改回独立收款。 */
+        Funds withCoverage(Money nextPaid, PublicId payer, PublicId holding) {
+            return new Funds(fee, nextPaid, refundedAmount, riderEarning, riderDebitAmount, payer, holding, true);
         }
 
         Funds withEarning(Money earning) {
             return new Funds(fee, paidAmount, refundedAmount, earning, riderDebitAmount, payerAccountId,
-                    holdingAccountId);
+                    holdingAccountId, coveredBySource);
         }
 
         Funds withDebit(Money debit) {
-            return new Funds(fee, paidAmount, refundedAmount, riderEarning, debit, payerAccountId, holdingAccountId);
+            return new Funds(fee, paidAmount, refundedAmount, riderEarning, debit, payerAccountId, holdingAccountId,
+                    coveredBySource);
+        }
+    }
+
+    /**
+     * 来源事实（V154）：本单服务的是哪一笔"别的业务"（当前只有二手订单）。
+     *
+     * <p>它是**事实投影**，不是资金或状态轴：不参与支付、结算、履约迁移，也不改变二手订单的
+     * 任何状态（跑腿送达 ≠ 二手自动确认收货——商品款仍按二手担保链路流转，两笔钱永不互相驱动）。
+     * 它存在的三个理由：① 后台能把跑腿单与二手订单对上；② 同一来源只允许一张进行中的跑腿单；
+     * ③ 来源交易的对手方不得承接本单（聚合入口拒绝，见 {@link #accept}）。
+     *
+     * @param kind             来源业务类型，当前只允许 {@link #SECONDHAND_ORDER}
+     * @param sourceOrderId    来源业务单 ID（二手订单 ID）
+     * @param counterpartyId   来源交易的对手方账号（二手订单里"不是发布人"的那一方）
+     */
+    public record ErrandSource(String kind, PublicId sourceOrderId, PublicId counterpartyId) {
+
+        public static final String SECONDHAND_ORDER = "SECONDHAND_ORDER";
+
+        /** 当前支持的来源类型闭集：新增来源必须同时改数据库词表、契约枚举与本集合。 */
+        private static final Set<String> KINDS = Set.of(SECONDHAND_ORDER);
+
+        public ErrandSource {
+            Invariant.check(kind != null && !kind.isBlank(), ErrorCode.VALIDATION_FAILED, "来源类型不能为空");
+            Invariant.check(KINDS.contains(kind), ErrorCode.VALIDATION_FAILED, "不支持的来源类型: " + kind);
+            sourceOrderId = Objects.requireNonNull(sourceOrderId, "sourceOrderId");
+            counterpartyId = Objects.requireNonNull(counterpartyId, "counterpartyId");
         }
     }
 
@@ -232,7 +326,19 @@ public record ErrandOrder(
             Long itemValueMinor,
             Money fee,
             ErrandFulfillmentPolicy policy,
-            Instant createdAt) {
+            Instant createdAt,
+            ErrandSource source) {
+
+        /** 旧 17 参形态：来源缺省 {@code null}（直接发单）。 */
+        public NewErrandOrder(PublicId orderId, long tenantId, String orderNo, PublicId publisherId,
+                              PublicId campusId, int requiredRiderTier, int distanceMeters,
+                              Instant serviceWindowStart, Instant serviceWindowEnd, String pickUpPoint,
+                              String deliverToPoint, String itemType, String itemDescription,
+                              Long itemValueMinor, Money fee, ErrandFulfillmentPolicy policy, Instant createdAt) {
+            this(orderId, tenantId, orderNo, publisherId, campusId, requiredRiderTier, distanceMeters,
+                    serviceWindowStart, serviceWindowEnd, pickUpPoint, deliverToPoint, itemType, itemDescription,
+                    itemValueMinor, fee, policy, createdAt, null);
+        }
     }
 
     public record PaymentConfirmation(PublicId paymentId, Money paidAmount, PublicId payerAccountId,
@@ -318,7 +424,8 @@ public record ErrandOrder(
                 new Funds(spec.fee(), Money.ZERO_CNY, Money.ZERO_CNY, null, null, null, null),
                 new Status(ErrandOrderState.UNPAID, PaymentState.UNPAID, SettlementState.NOT_SETTLED),
                 Fulfillment.fresh(spec.policy()),
-                new Timeline(spec.createdAt(), null, null, null, null, null, null), 1L, null);
+                new Timeline(spec.createdAt(), null, null, null, null, null, null), 1L, null,
+                spec.source());
     }
 
     public ErrandOrderState orderState() {
@@ -336,6 +443,11 @@ public record ErrandOrder(
 
     public PaymentState paymentState() {
         return status.paymentState();
+    }
+
+    /** 这笔跑腿费是否随来源单一次性代收（V171，见 {@link Funds#coveredBySource()}）。 */
+    public boolean coveredBySource() {
+        return funds.coveredBySource();
     }
 
     public SettlementState settlementState() {
@@ -497,6 +609,7 @@ public record ErrandOrder(
     }
 
     public SettlementCommand refundCommand(PublicId ticketId, Money approvedAmount, Instant at, String traceId) {
+        requireNotCoveredBySource("退款");
         // 出账咽喉（与二手 SecondhandOrder#escrowRefundCommand 同一条规则）：命令只认聚合登记的那张工单。
         Invariant.check(ticketId != null && ticketId.equals(pendingRefundTicket),
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED,
@@ -529,6 +642,70 @@ public record ErrandOrder(
     }
 
     /**
+     * 合票代收到账（V171）：买家承担运费时，跑腿费已经随商品款一次性收进了平台担保持有账户，
+     * 本单不再走渠道收款——但"这笔钱在、归本单履约"仍必须是一个登记过的事实，
+     * 否则 {@link #accept} 永远放不出手、骑手永远抢不到这一单。
+     *
+     * <p>三条闸门：① 必须有二手来源（直接发单的钱只能自己收）；② 金额必须与本单应收完全一致
+     * （多收少收都是来源单那张票的事实错误，不能让跑腿单替它背）；③ 不得重复登记。
+     * 写入的 payer/holding 是**来源单**的付款账户与担保持有账户——钱确实在那里面。
+     */
+    public ErrandOrder collectWithSource(Money collected, PublicId payerAccountId, PublicId holdingAccountId,
+                                         Supervision channel, ErrandOrderState expectedState, long expectVersion) {
+        Objects.requireNonNull(channel, "channel");
+        requireConditional(expectedState, expectVersion, ErrandOrderState.PAID, "合票代收到账");
+        Invariant.check(source != null && ErrandSource.SECONDHAND_ORDER.equals(source.kind()),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "本单没有二手来源，跑腿费只能由本单自己收");
+        Invariant.check(!paymentState().fundsArrived(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "重复到账：本单资金已确认（当前 " + paymentState() + "）");
+        Invariant.check(collected != null && collected.equals(funds.fee()),
+                ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH,
+                "合票代收 " + collected + " 与本单应收 " + funds.fee() + " 不一致");
+        Invariant.check(payerAccountId != null && holdingAccountId != null,
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "合票代收必须带上来源单的付款账户与担保持有账户");
+        // 非空收窄落在局部变量上：交给 Funds 的实参"一定不是 null"由 requireNonNull 证明，
+        // 而不是只靠上面的 check 让静态分析看不见（SpotBugs NP_NULL_PARAM_DEREF）。错误码与上面完全一致。
+        Money collectedAmount = Invariant.requireNonNull(collected, ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH,
+                "合票代收金额不能为空");
+        PublicId payer = Invariant.requireNonNull(payerAccountId, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "合票代收必须带上来源单的付款账户");
+        PublicId holding = Invariant.requireNonNull(holdingAccountId, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "合票代收必须带上来源单的担保持有账户");
+        return with(ErrandOrderState.PAID, PaymentState.PAID, settlementState(),
+                funds.withCoverage(collectedAmount, payer, holding),
+                fulfillment, riderId, channel.at());
+    }
+
+    /**
+     * 卖家承担·平台垫付（V172）：卖家选「包邮（我承担）」时，没人向买家收过这笔运费，
+     * 但骑手不能被"没人付钱"挡在门外——平台先垫，钱从校级担保池出给骑手，
+     * 二手订单结算时再从卖家净额扣回（见 `SecondhandOrderService#release`）。
+     *
+     * <p>三条闸门：① 必须有二手来源；② 垫付金额必须等于本单应收；③ 不得重复登记。
+     * 刻意<b>不写</b> payer/holding——这里没有任何一笔真实收款，写上去就是伪造资金事实；
+     * 也正因如此，{@link #refundCommand} 对本单永远拒绝。
+     */
+    public ErrandOrder advanceForSeller(Money advance, Supervision channel, ErrandOrderState expectedState,
+                                        long expectVersion) {
+        Objects.requireNonNull(channel, "channel");
+        requireConditional(expectedState, expectVersion, ErrandOrderState.PAID, "卖家承担·平台垫付");
+        Invariant.check(source != null && ErrandSource.SECONDHAND_ORDER.equals(source.kind()),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "本单没有二手来源，垫付只发生在二手来源单上");
+        Invariant.check(!paymentState().fundsArrived(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "重复到账：本单资金已确认（当前 " + paymentState() + "）");
+        Invariant.check(advance != null && advance.equals(funds.fee()),
+                ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH,
+                "垫付金额 " + advance + " 与本单应收 " + funds.fee() + " 不一致");
+        // 垫付金额非空收窄（错误码与上方 check 一致）；账户事实走 withAmountsWithoutAccounts——
+        // 这里没有任何一笔真实收款，写 null 是"没有这个事实"，不是"漏填"。
+        Money advanceAmount = Invariant.requireNonNull(advance, ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH,
+                "垫付金额不能为空");
+        return with(ErrandOrderState.PAID, PaymentState.PAID, settlementState(),
+                funds.withAmountsWithoutAccounts(advanceAmount, refundedAmount()),
+                fulfillment, riderId, channel.at(), pendingRefundTicket, true);
+    }
+
+    /**
      * 抢单：只有"尚无人接单"且版本未变才能成功，并发下由条件更新保证唯一胜出者。
      * 资质凭证（校园/时段/距离/等级/账号可用性）在此复核，不接受调用方口头声明；
      * 定位同意与首次有效点是接单前置门槛——没有有效首点的同意不足以进入履约（V4 强制定位）。
@@ -548,6 +725,10 @@ public record ErrandOrder(
         // 会凭空制造"完成 + 收益"事实，必须在聚合入口拒绝，而不是留给风控事后追认。
         Invariant.check(!acceptance.riderId().equals(publisherId), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE,
                 "不能承接自己发布的跑腿订单");
+        // 来源联动拦截（V154）：二手交易的两方之一发起的配送单，另一方不得承接——
+        // 这等于"自己把自己的东西搬一遍再收一次钱"，与自买自送同属凭空制造完成与收益事实。
+        Invariant.check(source == null || !acceptance.riderId().equals(source.counterpartyId()),
+                ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE, "不能承接自己这笔交易产生的跑腿订单");
         if (riderId != null || orderState() != ErrandOrderState.PAID) {
             throw ErrorCode.ERRAND_ALREADY_TAKEN.of("订单已派给骑手或被其他骑手抢先接单");
         }
@@ -812,7 +993,7 @@ public record ErrandOrder(
                 : fulfillment.dispute().rejected(resolutionNote, actor.at());
         if (upholdUser) {
             // 有可退资金就必须带工单（否则退款没有出口）；已退清/未付款则只终止订单。
-            if (paymentState().refundable()) {
+            if (paymentState().refundable() && !fundedElsewhere()) {
                 // 与售后裁决同一条出账咽喉：退款在途时不得再 mint 第二张工单（§30 P0-F）
                 Invariant.check(pendingRefundTicket == null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                         "本单已有在途退款工单 " + pendingRefundTicket + "，异议裁决不得再派生第二笔退款");
@@ -863,7 +1044,7 @@ public record ErrandOrder(
                 "售后裁决被拒绝: " + decision.reasonCode());
         Dispute resolved = upholdUser ? fulfillment.dispute().resolved(resolutionNote, actor.at())
                 : fulfillment.dispute().rejected(resolutionNote, actor.at());
-        if (upholdUser && paymentState().refundable()) {
+        if (upholdUser && paymentState().refundable() && !fundedElsewhere()) {
             // 出账咽喉（与 refundCommand/approveRefund 同源，§30 P0-F）：可退判定含 REFUND_REQUESTED，
             // 所以"退款在途"也算可退——此刻再 mint 一张工单会盖掉 pendingRefundTicket，同一笔担保资金
             // 就有了两个出账身份。裁决必须先确认上一条退款已经落回执（工单被释放）。
@@ -946,7 +1127,9 @@ public record ErrandOrder(
 
     /** 中止会不会把订单推进"待退款"：调用方据此决定要不要为这笔退款登记工单。 */
     public boolean abortsIntoRefund() {
-        return paymentState().refundable();
+        // 合票代收的钱属于来源单那张票：本单中止不派生退款（否则同一笔钱会从担保池退两次），
+        // 买家的运费随商品订单退款走。调用方据此不登记工单。
+        return paymentState().refundable() && !fundedElsewhere();
     }
 
     /**
@@ -976,6 +1159,19 @@ public record ErrandOrder(
             }
             case ADMIN_CANCEL -> Invariant.check(actor.executedByAdmin(), ErrorCode.ACCESS_DENIED,
                     "管理员取消需要管理员身份");
+            case SOURCE_INVALIDATED -> {
+                // 来源失效只由系统（或管理员代执行）判定；"跑没跑过"由调用方在关单前自己把关，
+                // 领域这里只守住"不是下单人能自己声称来源失效"。
+                Invariant.check(actor.executedByAdmin(), ErrorCode.ACCESS_DENIED,
+                        "来源失效关单只能由系统或管理员执行");
+                // owner 2026-11-10：已接单但还没取货时，货还在卖家手上，这一趟没有发生，系统可以
+                // 直接关单退款。owner 2026-11-14 补充：合票代收/平台垫付的单已取货也允许终止，
+                // 前提是终止那刻给骑手补偿（由调用方按 riderCompensation 投一笔，不走本单退款）；
+                // 普通自付单仍维持"已取货必须人工处置"，因为退款端没有可扣运费的口径。
+                Invariant.check(!orderState().pickedUpOrLater() || fundedElsewhere(),
+                        ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                        "骑手已取货，来源失效不得自动关单，需走人工处置");
+            }
             case EXPIRED_NO_PAYMENT, EXPIRED_NO_RIDER, RIDER_DEFAULT ->
                     Invariant.check(actor.executedByAdmin(), ErrorCode.ACCESS_DENIED,
                             closeKind + " 只能由管理员或系统超时入口执行");
@@ -1057,7 +1253,24 @@ public record ErrandOrder(
                 fulfillment, riderId, channel.at(), null);
     }
 
+    /**
+     * 合票代收的单不得从本单退钱：这笔运费和商品款是同一张票、同一个担保持有账户，
+     * 两边都退一次就是同一个 5 元退给买家两次，还会动到担保池里别的订单的钱。
+     */
+    private void requireNotCoveredBySource(String what) {
+        Invariant.check(!fundedElsewhere(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                sellerAdvance
+                        ? what + "：这一趟由平台垫付、从卖家结算款里扣，退款不走本单"
+                        : what + "：这笔跑腿费随商品款一起收的，退款请走商品订单退款（本单不单独退）");
+    }
+
+    /** 钱是不是"别人那张票（或平台）付的"：这两种单本单都不拥有退款权。 */
+    private boolean fundedElsewhere() {
+        return funds.coveredBySource() || sellerAdvance;
+    }
+
     private void requireRefundable(Money amount) {
+        requireNotCoveredBySource("退款");
         // 与二手同一处：金额是调用方给的，币种必须先在领域里对齐，不能让 Money 的比较抛
         // IllegalArgumentException（那是 500，不是 400）。见 §55。
         Invariant.checkSameCurrency(refundable(), amount, "退款金额币种与订单不一致");
@@ -1072,6 +1285,9 @@ public record ErrandOrder(
     // ------------------------------------------------------------------ 内部
 
     private PaymentState nextPaymentOnAbort() {
+        if (fundedElsewhere()) {
+            return paymentState();
+        }
         return paymentState().refundable() ? PaymentState.REFUND_REQUESTED : paymentState();
     }
 
@@ -1142,6 +1358,14 @@ public record ErrandOrder(
     private ErrandOrder with(ErrandOrderState nextOrder, PaymentState nextPayment, SettlementState nextSettlement,
                              Funds nextFunds, Fulfillment nextFulfillment, PublicId nextRider, Instant at,
                              PublicId nextPendingRefundTicket) {
+        return with(nextOrder, nextPayment, nextSettlement, nextFunds, nextFulfillment, nextRider, at,
+                nextPendingRefundTicket, sellerAdvance);
+    }
+
+    /** 收敛点全量形态：垫付事实只能由 {@link #advanceForSeller} 在本单上写一次，其余迁移原样继承。 */
+    private ErrandOrder with(ErrandOrderState nextOrder, PaymentState nextPayment, SettlementState nextSettlement,
+                             Funds nextFunds, Fulfillment nextFulfillment, PublicId nextRider, Instant at,
+                             PublicId nextPendingRefundTicket, boolean nextSellerAdvance) {
         Invariant.check(nextOrder == orderState() || orderState().canMoveTo(nextOrder),
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "主流程态迁移非法: " + orderState() + " → " + nextOrder);
@@ -1172,7 +1396,7 @@ public record ErrandOrder(
                                 : (nextOrder.completed() ? at : null),
                         timeline.cancelledAt() != null ? timeline.cancelledAt()
                                 : (nextOrder == ErrandOrderState.CANCELLED ? at : null)),
-                version + 1, nextPendingRefundTicket);
+                version + 1, nextPendingRefundTicket, source, nextSellerAdvance);
     }
 
     /**
@@ -1182,7 +1406,7 @@ public record ErrandOrder(
     private static void checkInvariants(long tenantId, PublicId riderId, int requiredRiderTier,
                                         int distanceMeters, Instant serviceWindowStart, Instant serviceWindowEnd,
                                         Funds funds, Status status, Fulfillment fulfillment, Timeline timeline,
-                                        long version, PublicId pendingRefundTicket) {
+                                        long version, PublicId pendingRefundTicket, boolean sellerAdvance) {
         ErrandOrderState orderState = status.orderState();
         PaymentState paymentState = status.paymentState();
         SettlementState settlementState = status.settlementState();
@@ -1211,7 +1435,14 @@ public record ErrandOrder(
             Invariant.check(paymentState == PaymentState.REFUND_REQUESTED,
                     ErrorCode.TRADE_STATE_TRANSITION_DENIED, "在途退款工单必须伴随退款在途付款态");
         }
-        if (paymentState.capturesFunds()) {
+        if (sellerAdvance) {
+            Invariant.check(paymentState.capturesFunds() && funds.paidAmount().isPositive()
+                            && funds.payerAccountId() == null && funds.holdingAccountId() == null,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "平台垫付单不得携带付款账户或担保持有账户");
+        }
+        if (paymentState.capturesFunds() && !sellerAdvance) {
+            // 垫付单（V172）是唯一例外：平台先付、卖家结算扣回，全程没有任何人以本单名义付款，
+            // 因此 payer/holding 必须为空——填上就是伪造资金事实。它只允许有实付金额。
             Invariant.check(funds.paidAmount().isPositive() && funds.payerAccountId() != null
                             && funds.holdingAccountId() != null,
                     ErrorCode.TRADE_STATE_TRANSITION_DENIED, "已捕获资金态必须携带实付金额与双方账户");
@@ -1278,10 +1509,14 @@ public record ErrandOrder(
         if (orderState == ErrandOrderState.CANCELLED) {
             Invariant.check(timeline.cancelledAt() != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                     "中止态缺少取消/过期时间");
-            if (funds.paidAmount().isPositive()) {
+            if (funds.paidAmount().isPositive() && !(funds.coveredBySource() || sellerAdvance)) {
                 Invariant.check(paymentState == PaymentState.REFUND_REQUESTED || paymentState.refunded(),
                         ErrorCode.TRADE_ESCROW_NOT_RELEASED, "已付款的中止订单必须进入退款流程，资金不得悬空");
             }
+            // 两种例外都不是"允许悬空"：合票的钱在来源单那张票上，由商品订单管；垫付的钱根本没收过，
+            // 由商品订单结算时从卖家净额扣。两条都靠事实列（covered_by_source_order / seller_payout_advance）
+            // 让财务在对账时看得见。
+
         }
     }
 

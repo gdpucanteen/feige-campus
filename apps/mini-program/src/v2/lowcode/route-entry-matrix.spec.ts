@@ -24,6 +24,15 @@ import { H5_EDITOR_PREVIEW_ALIAS, H5_LOWCODE_ALIASES } from '../../../config/h5-
 /** lowcode 宿主：多个 pageKey 共享一个落地页，靠 ?pageKey= 区分（排除在重复检测外）。 */
 const LOWCODE_HOST = '/v2/pages/lowcode/index'
 
+/**
+ * 壳页宿主：`*-shell` 与自己的原生页共用同一条 miniProgram 路径（LowcodeShell 就挂在原生页内部），
+ * 属"一个宿主页、两种 pageKey"的有意设计，和 lowcode 宿主同理排除在重复检测外。
+ * 从注册表推导而不是硬编码，登记增减时这里自动跟上。
+ */
+const SHELL_HOSTS = new Set(
+  LOWCODE_PAGE_ROUTES.filter((r) => r.pageKey.endsWith('-shell')).map((r) => r.miniProgram ?? ''),
+)
+
 /** app.config.ts 静态清单提取：主包 pages + 分包（root 拼接）+ tabBar pagePath + customRoutes 值。 */
 function registeredMiniProgramPages(): Set<string> {
   const raw = readFileSync(`${process.cwd()}/src/app.config.ts`, 'utf8')
@@ -79,6 +88,21 @@ describe('低代码发布生效入口矩阵', () => {
     const h5Routes = new Set(LOWCODE_PAGE_ROUTES.map((r) => r.h5).filter(Boolean))
     const dangling = H5_LOWCODE_ALIASES.filter((alias) => !h5Routes.has(alias))
     expect(dangling, '以下 H5 别名没有对应 pageKey 路由，访问会 404/回落首页').toEqual([])
+    const missing = LOWCODE_TEMPLATES
+      .map((t) => LOWCODE_PAGE_ROUTES.find((r) => r.pageKey === t.schema.pageKey)?.h5)
+      .filter((h5): h5 is string => Boolean(h5) && !H5_LOWCODE_ALIASES.includes(h5 as (typeof H5_LOWCODE_ALIASES)[number]))
+    expect(missing, '以下模板 H5 别名为空：路由登记了但 H5 直达进不去').toEqual([])
+  })
+
+  it('H5 低代码别名只指向低代码宿主，不把原生页路径当别名', () => {
+    const nativeAliases = H5_LOWCODE_ALIASES.filter((alias) => {
+      const route = LOWCODE_PAGE_ROUTES.find((r) => r.h5 === alias)
+      return route !== undefined && route.miniProgram !== LOWCODE_HOST
+    })
+    expect(
+      nativeAliases,
+      '以下别名命中的是原生页；H5_LOWCODE_ALIASES 映射到低代码宿主，塞进来会以空 pageKey 进错页面',
+    ).toEqual([])
   })
 
   it('编辑器预览别名也已注册为真实页面', () => {
@@ -86,7 +110,9 @@ describe('低代码发布生效入口矩阵', () => {
   })
 
   it('miniProgram（除共享宿主）与 h5 路径均无重复登记', () => {
-    const mp = LOWCODE_PAGE_ROUTES.map((r) => r.miniProgram).filter((v): v is string => Boolean(v) && v !== LOWCODE_HOST)
+    const mp = LOWCODE_PAGE_ROUTES.map((r) => r.miniProgram).filter(
+      (v): v is string => typeof v === 'string' && v !== LOWCODE_HOST && !SHELL_HOSTS.has(v),
+    )
     const h5 = LOWCODE_PAGE_ROUTES.map((r) => r.h5).filter((v): v is string => Boolean(v))
     const mpDup = mp.filter((v, i) => mp.indexOf(v) !== i)
     const h5Dup = h5.filter((v, i) => h5.indexOf(v) !== i)

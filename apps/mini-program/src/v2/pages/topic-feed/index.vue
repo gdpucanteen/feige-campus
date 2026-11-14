@@ -2,39 +2,36 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-topic-feed feige-page">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
-    <view class="v2-topic-feed__topbar">
-      <view class="v2-topic-feed__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-topic-feed__back-icon" /></view>
-      <view class="v2-topic-feed__head">
-        <text class="v2-topic-feed__name">#{{ topicName }}</text>
-      </view>
-      <view v-if="shareable" class="v2-topic-feed__share feige-press" @tap="shareTopic">
-        <view class="feige-i feige-i-share-gray v2-topic-feed__share-icon" />
-      </view>
-    </view>
+    <FeigeTopbar inset :title="`#${topicName}`" fallback="/v2/pages/topics/index">
+      <template #right>
+        <view v-if="shareable" class="v2-topic-feed__share feige-press" @tap="shareTopic">
+          <view class="feige-i feige-i-share-gray v2-topic-feed__share-icon" />
+        </view>
+      </template>
+    </FeigeTopbar>
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.topicFeed.loading') }}</text></view>
+    <FeigeSkeleton v-if="state === 'loading'" />
     <!-- 停用态：契约把「话题不存在或非 ACTIVE」统一收成 404，前端无从区分二者，
          故如实合并成一句「已停用或不存在」，不给重试（重试必然同样 404）。 -->
-    <view v-else-if="disabled" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-topic-feed__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ t('mini.topicFeed.emptyGoneTitle') }}</text>
-      <text class="feige-empty__copy">{{ t('mini.topicFeed.emptyGoneCopy') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="disabled"
+      icon="feige-i-comment-gray"
+      :title="t('mini.topicFeed.emptyGoneTitle')"
+      :copy="t('mini.topicFeed.emptyGoneCopy')"
+    />
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
-    <view v-else-if="state === 'empty'" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-topic-feed__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ t('mini.topicFeed.emptyTitle') }}</text>
-      <text class="feige-empty__copy">{{ t('mini.topicFeed.emptyCopy') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="state === 'empty'"
+      icon="feige-i-comment-gray"
+      :title="t('mini.topicFeed.emptyTitle')"
+      :copy="t('mini.topicFeed.emptyCopy')"
+    />
     <view v-else class="v2-topic-feed__list">
       <view v-for="item in items" :key="item.id" class="v2-topic-feed__card feige-press" @tap="openDetail(item.id)">
         <view class="v2-topic-feed__card-head">
-          <view class="feige-avatar feige-avatar--md" :class="{ 'v2-topic-feed__avatar--img': displayOf(item).avatarSrc }">
-            <image v-if="displayOf(item).avatarSrc" class="v2-topic-feed__avatar-img" :src="displayOf(item).avatarSrc!" mode="aspectFill" />
-            <template v-else>{{ displayOf(item).initial }}</template>
-          </view>
+          <FeigeAvatar :src="displayOf(item).avatarSrc" :name="displayOf(item).initial || displayOf(item).name" :size="72" />
           <text class="v2-topic-feed__author">{{ displayOf(item).name }}</text>
           <!-- 匿名 + 认证标（§3.6）：匿名时认证状态不展示；角标给"匿名内容"的明示（与 feed 同口径） -->
           <view v-if="item.author?.verification === 'VERIFIED' && !displayOf(item).isAnonymous" class="feige-i feige-i-verified-blue v2-topic-feed__verified" />
@@ -47,12 +44,11 @@
         <text v-if="item.title" class="v2-topic-feed__title">{{ item.title }}</text>
         <text class="v2-topic-feed__body">{{ bodyOf(item) }}</text>
         <!-- 访问策略受限（accessGranted=false）：正文已替换为认证引导，封面图一并不渲染，避免图照看 -->
-        <image
+        <FeigeImage
           v-if="item.accessGranted !== false && coverUrlOf(item)"
           class="v2-topic-feed__cover"
           :src="coverUrlOf(item)"
           mode="aspectFill"
-          lazy-load
           @tap.stop="openDetail(item.id)"
         />
         <view class="v2-topic-feed__actions">
@@ -93,6 +89,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { getMediaDownloadUrl, getMediaDownloadUrls, topicContentsPager, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { uniqueInOrder } from '../../shared/concurrency'
@@ -103,6 +100,11 @@ import { contentDetailPath, contentStateLabel, isPublicContentState } from '../s
 // 匿名展示统一口径（§3.4/§4.6）：persona 名/卡通头像走共享 helper，与 feed 同一出口
 import { authorDisplay, type AuthorDisplayLabels } from '../../shared/anonymous-display'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../shared/FeigeSkeleton.vue'
+import FeigeTopbar from '../shared/FeigeTopbar.vue'
+import FeigeImage from '../shared/FeigeImage.vue'
+import FeigeAvatar from '../shared/FeigeAvatar.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
@@ -119,7 +121,7 @@ let loadGeneration = 0
 
 async function load(options?: { fresh?: boolean }) {
   if (!topicId.value) {
-    state.value = 'error'; errorText.value = t('mini.tpl.missing-topic-parameter'); errorKind.value = 'error'
+    state.value = 'error'; errorText.value = t('mini.tpl.missing-topic-parameter'); errorKind.value = 'missing'
     return
   }
   const generation = ++loadGeneration
@@ -219,15 +221,11 @@ function openDetail(id: string): void { if (id) Taro.navigateTo({ url: contentDe
 async function shareTopic(): Promise<void> {
   const link = buildShareLink(`/v2/pages/topic-feed/index?id=${topicId.value}&name=${encodeURIComponent(topicName.value)}`)
   if (!link) {
-    Taro.showToast({ title: t('mini.common.shareUnavailable'), icon: 'none' })
+    feigeToast(t('mini.common.shareUnavailable'))
     return
   }
   const outcome = await copyText(link)
-  Taro.showToast({ title: outcome.copied ? t('mini.tpl.topic-link-copied') : copyFailureHint(outcome.reason), icon: 'none' })
-}
-
-function goBack() {
-  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' }))
+  feigeToast(outcome.copied ? t('mini.tpl.topic-link-copied') : copyFailureHint(outcome.reason))
 }
 
 usePullDownRefresh(async () => {
@@ -247,24 +245,12 @@ onMounted(() => {
 <style lang="scss">
 
 .v2-topic-feed {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 60rpx);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0PX) + 60rpx);
 }
 
-.v2-topic-feed__topbar {
-  position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; gap: 20rpx;
-  padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 28rpx 20rpx;
-  background: var(--feige-bg); border-bottom: 1rpx solid var(--feige-hairline);
-}
-
-.v2-topic-feed__back { display: flex; padding: 8rpx; }
-/* 标题占满剩余宽度，把分享键挤到最右 */
-.v2-topic-feed__head { flex: 1; min-width: 0; display: flex; align-items: center; }
+/* 顶栏改走公共 FeigeTopbar（页头样式见 pages/shared/FeigeTopbar.vue）；分享键走 right 插槽 */
 .v2-topic-feed__share { display: flex; padding: 8rpx; }
 .v2-topic-feed__share-icon { width: 40rpx; height: 40rpx; }
-/* chevron 基础字形朝右（❯）：返回键转 180° 成 ‹ */
-.v2-topic-feed__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-topic-feed__name { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 
 .v2-topic-feed__empty-glyph { width: 72rpx; height: 72rpx; }
 
@@ -272,38 +258,35 @@ onMounted(() => {
 
 .v2-topic-feed__card {
   display: flex; flex-direction: column; gap: 12rpx;
-  padding: 28rpx 0; border-bottom: 1rpx solid var(--feige-hairline);
+  padding: 28rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
 }
 
 .v2-topic-feed__card-head { display: flex; align-items: center; gap: 16rpx; }
-/* 匿名 persona 卡通头像（与 feed 同口径）：图片填满字母头像圆框 */
-.v2-topic-feed__avatar--img { overflow: hidden; }
-.v2-topic-feed__avatar-img { width: 100%; height: 100%; border-radius: 50%; display: block; }
 .v2-topic-feed__author { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .v2-topic-feed__verified { width: 28rpx; height: 28rpx; }
 /* 匿名小角标：与 feed 的 v2-feed__anon-tag、状态标签同形（灰 pill） */
 .v2-topic-feed__anon-tag {
   padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
   background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   white-space: nowrap; flex-shrink: 0;
 }
 /* 内容状态标签：与 feed 卡片、内容详情横幅、个人主页条目标签同色同形（shared/content-status） */
 .v2-topic-feed__state-tag {
   padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
   background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600; white-space: nowrap;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; white-space: nowrap;
 }
 .v2-topic-feed__time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 
-.v2-topic-feed__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.v2-topic-feed__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-topic-feed__body {
   font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.55; color: var(--feige-text);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
 }
 
 .v2-topic-feed__cover {
-  width: 100%; height: 420rpx; border-radius: 20rpx; background: var(--feige-accent-soft);
+  width: 100%; height: 420rpx; border-radius: var(--feige-radius-md); background: var(--feige-accent-soft);
 }
 
 .v2-topic-feed__actions { display: flex; align-items: center; gap: 40rpx; }

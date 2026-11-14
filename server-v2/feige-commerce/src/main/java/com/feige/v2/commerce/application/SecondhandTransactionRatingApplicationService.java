@@ -1,9 +1,11 @@
 package com.feige.v2.commerce.application;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+import com.feige.v2.commerce.domain.support.TradeDeadlineSource;
 import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating;
 import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating.Dimensions;
 import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating.RatedSide;
@@ -20,11 +22,34 @@ public final class SecondhandTransactionRatingApplicationService {
 
     private final SecondhandTransactionRatingRepository ratings;
     private final TimeProvider time;
+    /**
+     * 评价窗口热供值（2026-11-14）。未接线（单测/纯领域上下文）时回落
+     * {@link TradeDeadlineSource#DEFAULT_RATING_WINDOW}（15 天），与键默认同值；空表示不设限。
+     */
+    private final TradeDeadlineSource deadlines;
 
     public SecondhandTransactionRatingApplicationService(SecondhandTransactionRatingRepository ratings,
                                                          TimeProvider time) {
+        this(ratings, time, null);
+    }
+
+    public SecondhandTransactionRatingApplicationService(SecondhandTransactionRatingRepository ratings,
+                                                         TimeProvider time,
+                                                         TradeDeadlineSource deadlines) {
         this.ratings = Objects.requireNonNull(ratings, "ratings");
         this.time = Objects.requireNonNull(time, "time");
+        this.deadlines = deadlines;
+    }
+
+    /** 本单的评价截止时刻：完结时刻 + 当前窗口；未完结点或窗口关闭（0=不限）时为空。 */
+    public java.util.Optional<Instant> ratingDeadline(PublicId orderId, Instant completedAt) {
+        if (completedAt == null) {
+            return java.util.Optional.empty();
+        }
+        java.util.Optional<Duration> window = deadlines == null
+                ? java.util.Optional.of(TradeDeadlineSource.DEFAULT_RATING_WINDOW)
+                : deadlines.ratingWindow();
+        return window.map(completedAt::plus);
     }
 
     public SecondhandTransactionRating rate(ActiveTenant actor, RateCommand command) {
@@ -40,6 +65,12 @@ public final class SecondhandTransactionRatingApplicationService {
         }
         if (order.state() != TradeOrderState.COMPLETED) {
             throw ErrorCode.CONFLICT.of("Only completed orders may be rated");
+        }
+        // 评价窗口（2026-11-14）：完结 N 天内可评，0 天 = 不设限。窗口空值时**不能**当成"立即禁止"，
+        // 那是本口唯一一个反义用法——空表示放开。已过点由端点明确拒绝，不靠前端藏入口。
+        java.util.Optional<Instant> deadline = ratingDeadline(order.orderId(), order.completedAt());
+        if (deadline.isPresent() && !time.now().isBefore(deadline.get())) {
+            throw ErrorCode.CONFLICT.of("Rating window has closed at " + deadline.get());
         }
 
         PublicId ratee;

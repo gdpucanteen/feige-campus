@@ -1,0 +1,61 @@
+> 【作废】口径错误（分母混入 docs/audit-evidence 历史资产），以 _tools/覆盖率终算.md 为准。
+
+ledgers: 98 | universe: 3855 files / 797372 lines | matched ledger rows: 2939 | unmatched rows: 37
+已读完: 2800 files / 558145 lines
+核心覆盖率: 70.00%
+缺口: 1055 files / 130406 lines（其中 read_to=0: 921）
+豁免: 35 files / 1641 lines
+
+TOP 30 缺口:
+ 11909   11909  docs/architecture-v2/HANDOFF-2026-09-19.md  []
+  7072    7072  audit-evidence/20261022-pre-launch-audit/static-audit.json  []
+  3834    3834  audit-evidence/local-db-backup-20260928-063034.sql  []
+  3805    3805  docs/code-review-report.md  []
+  3449    3449  docs/FEIGE-CAMPUS-V2-MASTER-EXECUTION-PLAN.md  []
+  1846    1846  audit-evidence/_feature-audit-raw.json  []
+  1624    1624  audit-evidence/20261022-r14-errand-split/before/ErrandApplicationService.java  []
+  1455    1455  docs/architecture-v2/EXECUTION-STATUS.md  []
+  1438    1438  audit-evidence/20261022-r14-admin-errand-controller-split/split-report.json  []
+  1422    1422  apps/mini-program/src/v2/pages/publish/index.spec.ts  []
+  1392    1392  apps/mini-program/src/v2/pages/feed/index.spec.ts  []
+  1250    1250  docs/P3-长期架构演进方案.md  []
+  1225    1225  audit-evidence/20261022-pre-launch-audit/pnpm-audit-20261022.json  []
+   940     940  docs/跑腿工程执行文档-2026-10-13.md  []
+   937     937  docs/architecture-v2/V2-DELIVERY-AUDIT-2026-09-22.md  []
+   932     932  audit-evidence/VC-160/mutate-VC-160.mjs  []
+   922     922  docs/superpowers/plans/2026-09-29-errand-fulfillment-v4-implementation.md  []
+   916     916  audit-evidence/VC-160/execution.md  []
+   867   35561  packages/api-contract/generated/typescript/schema.d.ts  [W1-13]
+   818    1702  packages/api-contract/src/lowcode/templates.ts  [W1-13]
+   800     800  docs/二手闲置PM评审-对标闲鱼全旅程-2026-09-30.md  []
+   800     800  docs/二手闲置V2执行实施文档-2026-09-30.md  []
+   771     771  audit-evidence/20261020-r13-deployment-wiring/compose-config-rendered.yaml  []
+   765     765  audit-evidence/w7/monitoring-stack-live-2026-09-21.md  []
+   675     675  docs/architecture-v2/OBSERVABILITY.md  []
+   628     628  audit-evidence/20261022-r14-admin-errand-controller-split/endpoint-inventory-before.json  []
+   616     616  audit-evidence/20261022-r14-admin-errand-controller-split/endpoint-inventory-after.json  []
+   602     602  server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2ContentConfiguration.java  []
+   583     583  docs/research/threads-ui-ux-analysis-20261006.md  []
+   579     579  docs/lowcode-platform-engineering-runbook-2026-09-30.md  []
+
+UNMATCHED 前 20:
+B2-commerce-ledger.csv | pom.xml | 25
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/constants.ts | 167
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/block-schema.ts | 284
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/AdBannerBlock.vue | 82
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/AnnouncementBlock.vue | 91
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/BaseBlock.vue | 68
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/ButtonBlock.vue | 112
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/CarouselBlock.vue | 97
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/CourseCardBlock.vue | 92
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/EmptyBlock.vue | 42
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/ImageBlock.vue | 122
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/SectionBlock.vue | 88
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/StatsBlock.vue | 104
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/TextBlock.vue | 104
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/blocks/TopicBlock.vue | 97
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/editor.spec.ts | 395
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/editor.vue | 386
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/editor-dsl.ts | 204
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/editor-preview.vue | 186
+GAPq4-ledger.csv | apps/admin/src/v2/views/page-editor-v3/editor-serializer.ts | 168

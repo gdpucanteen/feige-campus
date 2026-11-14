@@ -1,0 +1,43 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandOrderControllerTest.java,920,完整读,920,只能静态判断,GAPB24-P3-004,"已读 1-920；参数化测试内 GET 401 断言重复 6 次",GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandQuoteControllerTest.java,79,完整读,79,无问题,,已读 1-79，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2SecondhandOfferControllerTest.java,121,完整读,121,无问题,,已读 1-121，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderControllerTest.java,1297,完整读,1297,无问题,,已读 1-1297，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2AccountAppealControllerTest.java,113,完整读,113,无问题,,已读 1-113，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2ContentControllerTest.java,782,完整读,782,无问题,,已读 1-782，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2ContentEndpointHarness.java,196,完整读,196,无问题,,已读 1-196，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2ContentFeedControllerTest.java,307,完整读,307,无问题,,已读 1-307，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2ContentReportControllerTest.java,167,完整读,167,无问题,,已读 1-167，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2MyReportControllerTest.java,106,完整读,106,无问题,,已读 1-106，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/content/V2TopicControllerTest.java,113,完整读,113,无问题,,已读 1-113，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/identity/V2GrowthTaskControllerTest.java,111,完整读,111,无问题,,已读 1-111，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/identity/V2IdentityEndpointTest.java,407,完整读,407,有问题,GAPB24-P3-003,"已读 1-407；268-270 链式打桩 thenReturn 不可达",GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/identity/V2InviteControllerTest.java,277,完整读,277,无问题,,已读 1-277，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/identity/V2RewardControllerTest.java,227,完整读,227,无问题,,已读 1-227，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/lowcode/V2LowcodeRuntimeControllerTest.java,114,完整读,114,无问题,,已读 1-114，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/media/V2MediaControllerTest.java,429,完整读,429,有问题,GAPB24-P3-002,"已读 1-429；类级 DisplayName 称直传 503 但测试断言 201",GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/media/V2MediaEndpointHarness.java,154,完整读,154,无问题,,已读 1-154，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2DirectMessageControllerTest.java,404,完整读,404,有问题,GAPB24-P3-005,"已读 1-404；249 行 DisplayName 为英文",GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2MessagingEndpointHarness.java,123,完整读,123,无问题,,已读 1-123，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2NotificationControllerTest.java,427,完整读,427,有问题,GAPB24-P3-001,"已读 1-427；235 行 DisplayName 与 244-245 断言相反",GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2NotificationPreferenceControllerTest.java,85,完整读,85,无问题,,已读 1-85，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2NotificationSubscriptionControllerTest.java,68,完整读,68,无问题,,已读 1-68，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2ProfilePrivacyControllerTest.java,187,完整读,187,无问题,,已读 1-187，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2ChannelPaymentTestSupport.java,64,完整读,64,无问题,,已读 1-64，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2MoneyEndpointHarness.java,182,完整读,182,无问题,,已读 1-182，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2PaymentControllerTest.java,369,完整读,369,无问题,,已读 1-369，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2WalletControllerTest.java,381,完整读,381,无问题,,已读 1-381，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/money/V2WithdrawalControllerTest.java,241,完整读,241,无问题,,已读 1-241，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/MyPermissionsEndpointTest.java,139,完整读,139,无问题,,补缺段从 81 行读到末行 139；清单标 59 行实际 139 行,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java,266,完整读,266,无问题,,补缺段从 181 行读到末行 266；清单标 87 行实际 266 行,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2CommentControllerTest.java,460,完整读,460,无问题,,已读 1-460，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2CommentReportControllerTest.java,165,完整读,165,无问题,,已读 1-165，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2FavoriteControllerTest.java,436,完整读,436,无问题,,已读 1-436，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2FollowControllerTest.java,249,完整读,249,无问题,,已读 1-249，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2ReactionControllerTest.java,301,完整读,301,无问题,,已读 1-301，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2SocialEndpointHarness.java,108,完整读,108,无问题,,已读 1-108，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2UserBlockControllerTest.java,128,完整读,128,无问题,,已读 1-128，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2UserDirectoryControllerTest.java,190,完整读,190,无问题,,已读 1-190，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/social/V2UserRestrictControllerTest.java,128,完整读,128,无问题,,已读 1-128，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2ListingControllerTest.java,657,完整读,657,无问题,,已读 1-657，无问题,GAP@wave1
+GAPB24,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2RiderProfileControllerTest.java,320,完整读,320,无问题,,已读 1-320，无问题,GAP@wave1

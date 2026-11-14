@@ -9,6 +9,9 @@
     <view
       class="feige-sheet"
       :class="{ 'feige-sheet--raised': raised, 'feige-sheet--closing': closing }"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="title || undefined"
       @tap.stop
     >
       <view class="feige-sheet__grip" />
@@ -64,11 +67,14 @@ const closing = ref(false)
 let closeTimer: ReturnType<typeof setTimeout> | null = null
 
 let h5LockCount = 0
+/** 加锁前的 body.overflow 原值：解锁时还原而不是清空，避免踩掉其他库设置的滚动策略。 */
+let h5PrevOverflow = ''
 
 function lockH5Scroll(): void {
   if (process.env.TARO_ENV !== 'h5') return
   h5LockCount += 1
-  if (typeof document !== 'undefined' && document.body) {
+  if (h5LockCount === 1 && typeof document !== 'undefined' && document.body) {
+    h5PrevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
   }
 }
@@ -77,8 +83,24 @@ function unlockH5Scroll(): void {
   if (process.env.TARO_ENV !== 'h5') return
   h5LockCount = Math.max(0, h5LockCount - 1)
   if (h5LockCount === 0 && typeof document !== 'undefined' && document.body) {
-    document.body.style.overflow = ''
+    document.body.style.overflow = h5PrevOverflow
+    h5PrevOverflow = ''
   }
+}
+
+/** H5 键盘可达性：Esc 关闭。小程序无键盘事件，guard 掉。 */
+function onH5Keydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') close()
+}
+
+function bindH5Escape(): void {
+  if (process.env.TARO_ENV !== 'h5' || typeof document === 'undefined') return
+  document.addEventListener('keydown', onH5Keydown)
+}
+
+function unbindH5Escape(): void {
+  if (process.env.TARO_ENV !== 'h5' || typeof document === 'undefined') return
+  document.removeEventListener('keydown', onH5Keydown)
 }
 
 watch(
@@ -89,9 +111,11 @@ watch(
       closing.value = false
       rendered.value = true
       lockH5Scroll()
+      bindH5Escape()
       await nextTick()
     } else {
       unlockH5Scroll()
+      unbindH5Escape()
       closing.value = true
       closeTimer = setTimeout(() => {
         rendered.value = false
@@ -104,6 +128,7 @@ watch(
 
 onUnmounted(() => {
   if (closeTimer !== null) { clearTimeout(closeTimer); closeTimer = null }
+  unbindH5Escape()
   unlockH5Scroll()
 })
 
@@ -118,8 +143,9 @@ function close(): void {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
-  /* 高于 H5 全局底栏（#h5-bottomnav, 1200）：弹层打开时底栏一并压暗，不被浮在其上 */
-  z-index: 1300;
+  /* 高于 H5 全局底栏（--feige-z-nav, 1200）：弹层打开时底栏一并压暗，不被浮在其上。
+     层级统一走令牌，禁止再写裸数字。 */
+  z-index: var(--feige-z-sheet-mask);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -142,7 +168,7 @@ function close(): void {
 .feige-sheet {
   width: 100%;
   background: var(--feige-bg);
-  border-radius: 28rpx 28rpx 0 0;
+  border-radius: var(--feige-radius-lg) var(--feige-radius-lg) 0 0;
   padding: 16rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
@@ -163,7 +189,7 @@ function close(): void {
   to { transform: translateY(100%); }
 }
 
-.feige-sheet__grip { align-self: center; width: 72rpx; height: 8rpx; border-radius: 8rpx; background: var(--feige-border-strong); margin-bottom: 12rpx; }
+.feige-sheet__grip { align-self: center; width: 72rpx; height: 8rpx; border-radius: var(--feige-radius-xs); background: var(--feige-border-strong); margin-bottom: 12rpx; }
 
 .feige-sheet__head {
   position: relative;
@@ -182,11 +208,14 @@ function close(): void {
 .feige-sheet__title--left { align-self: flex-start; text-align: left; }
 .feige-sheet__close {
   position: absolute;
-  right: 0;
+  /* 热区 88rpx（44px）：原 56rpx 只有 28px，是全站图标按钮的普遍尺寸，
+     手指点关闭经常点空。视觉上 ✕ 不放大，只把命中的圆撑开，
+     并右移 16rpx 让 ✕ 的视觉中心仍与旧的 56rpx 圆重合。 */
+  right: -16rpx;
   top: 50%;
   transform: translateY(-50%);
-  width: 56rpx;
-  height: 56rpx;
+  width: 88rpx;
+  height: 88rpx;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -194,5 +223,5 @@ function close(): void {
   transition: background 120ms ease, transform 120ms ease;
   &:active { background: var(--feige-surface-muted); transform: translateY(-50%) scale(0.9); }
 }
-.feige-sheet__close-x { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1; }
+.feige-sheet__close-x { font-size: calc(32rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1; }
 </style>

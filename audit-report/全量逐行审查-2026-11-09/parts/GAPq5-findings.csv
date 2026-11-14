@@ -1,0 +1,3 @@
+reviewer,batch,severity,file,line,title,detail
+GAP@wave1,GAPq5,LOW,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepository.java,140,FAILED行复活不重置max_attempts,复活时attempts归零但max_attempts保持原值；有意设计（不无限刷新重试预算）但复活次数无独立日志
+GAP@wave1,GAPq5,REVIEW,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/TradePaymentEventHandler.java,134,VIP分支未传paymentId,SECONDHAND/ERRAND分支均传facts.paymentId()，VIP分支构造PaymentSucceededNotice时未传；需确认SecondhandMembershipApplicationService.PaymentSucceededNotice是否需要paymentId

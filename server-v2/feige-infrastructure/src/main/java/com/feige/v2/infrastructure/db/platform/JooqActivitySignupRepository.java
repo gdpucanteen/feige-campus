@@ -9,6 +9,7 @@ import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireColu
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireInstant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.utc;
 import static org.jooq.impl.DSL.coalesce;
+import static org.jooq.impl.DSL.count;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
@@ -243,6 +244,31 @@ public final class JooqActivitySignupRepository implements ActivitySignupReposit
                 .orderBy(S_ID)
                 .limit(limit)
                 .fetch(this::map);
+    }
+
+    @Override
+    public SignupCounts countsOf(long tenantId, PublicId activityId) {
+        List<? extends Record> rows = dsl.select(S_STATE.as("state"), count().as("total"))
+                .from(SIGNUP)
+                .where(S_TENANT.eq(tenantId))
+                .and(S_ACTIVITY.eq(bytes(activityId)))
+                .groupBy(S_STATE)
+                .fetch();
+        return new SignupCounts(
+                countOf(rows, ActivitySignup.SIGNED_UP),
+                countOf(rows, ActivitySignup.WAITLISTED),
+                countOf(rows, ActivitySignup.CHECKED_IN),
+                countOf(rows, ActivitySignup.CANCELLED),
+                countOf(rows, ActivitySignup.EXPIRED),
+                countOf(rows, ActivitySignup.PENDING_PAYMENT));
+    }
+
+    private static int countOf(List<? extends Record> rows, String state) {
+        return rows.stream()
+                .filter(row -> state.equals(row.get("state", String.class)))
+                .map(row -> row.get("total", Integer.class))
+                .findFirst()
+                .orElse(0);
     }
 
     private static Condition keyset(PublicId cursor) {

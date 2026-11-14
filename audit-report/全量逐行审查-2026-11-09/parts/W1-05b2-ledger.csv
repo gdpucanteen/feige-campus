@@ -1,0 +1,90 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+W1-05b2,test/platform/event,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/event/DeadLetterReplayServiceTest.java",26,完整读,166,无问题,,已读 141-166，confirmResolved CAS 与 replay 失败回退 OPEN 均闭合,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AdminQueryService.java",26,完整读,327,无问题,,已读 302-327，分页/时间窗校验 helper 闭合,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/AgreementServiceTest.java",26,完整读,218,无问题,,已读 193-218，内存仓储 transitionStatus CAS 语义正确,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/BoardDescriptionTest.java",26,完整读,146,无问题,,已读 121-146，内存 Board 仓储 update CAS +1,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PageModel.java",24,完整读,165,无问题,,已读 142-165，Release published/failed/rolledBack 工厂字段闭合,B5-residual@wave1
+W1-05b2,platform/search,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchApplicationService.java",24,完整读,304,无问题,,已读 281-304，关键词长度 1..MAX 校验 + IndexCommand record,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/OperationAuditTrailTest.java",24,完整读,176,无问题,,已读 153-176，反馈工单幂等重放返回首次记录,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/ApprovalRequestTest.java",23,完整读,184,无问题,,已读 162-184，金额非正/非法币种/超长理由构造期拒绝,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/NavConfigServiceTest.java",23,完整读,244,无问题,,已读 222-244，db down 降级默认 5 槽 + update 后缓存刷新,B5-residual@wave1
+W1-05b2,platform/event,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/InboxEvent.java",22,完整读,129,无问题,,已读 108-129，markProcessed/markFailed/retry 仅 FAILED→RECEIVED,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AdminAuditService.java",22,完整读,467,无问题,,已读 446-467，IPv4 /24 推导校验 octet<=255,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ApprovalApplicationService.java",22,完整读,247,无问题,,已读 226-247，requireApprovalAction 白名单枚举校验,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminExportJobRepository.java",22,完整读,185,无问题,,已读 164-185，ExportJob.expired() 仅 DONE→EXPIRED，终态唯一出口,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ScheduleRepository.java",22,完整读,96,无问题,,已读 75-96，ReplaceOutcome replayed 语义正确,B5-residual@wave1
+W1-05b2,test/platform,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/DurableJobAndReplayTest.java",22,完整读,214,无问题,,已读 193-214，durableEvent 禁止 abandon，非 durable 可 abandon,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SearchMirrorStore.java",21,完整读,104,无问题,,已读 84-104，PolicyFilteredQuery 降级检索必须带 filter 否则抛错,B5-residual@wave1
+W1-05b2,test/platform,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/InboxIdempotencyTest.java",21,完整读,210,无问题,,已读 190-210，回调未验签禁绑单，重复 markApplied 抛错,B5-residual@wave1
+W1-05b2,platform/media,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaImageInspector.java",20,完整读,234,无问题,,已读 215-234，le32/le24 手工位运算大端小端区分正确,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/OperationAuditGateway.java",20,完整读,157,无问题,,已读 138-157，Outcome 仅 ALLOWED/DENIED 无 UNKNOWN,B5-residual@wave1
+W1-05b2,test/platform/media,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/media/ImageMetadataStripperTest.java",20,完整读,164,无问题,,已读 145-164，畸形/截断输入返回 empty 失败安全,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/PlatformContactConfigServiceTest.java",20,完整读,190,无问题,,已读 171-190，db down 降级空配置 + update 缓存刷新,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ApprovalRequest.java",19,完整读,225,无问题,,已读 207-225，requireText trim 后空与超长校验,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationPreferenceGateway.java",19,完整读,155,无问题,,已读 137-155，UserNotificationSettings.allOn() 默认全开,B5-residual@wave1
+W1-05b2,platform/media,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaObject.java",18,完整读,123,无问题,,已读 106-123，quarantinedForScan/withRetention/markedDeleted version+1,B5-residual@wave1
+W1-05b2,platform/moderation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/moderation/ModerationItem.java",18,完整读,129,无问题,,已读 112-129，decidedBy 拒 ESCALATE，escalatedBy depth+1 仅一层,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ActivityApplicationService.java",18,完整读,216,无问题,,已读 199-216，非管理员抛 ACCESS_DENIED + audit ALLOWED,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ActivitySignup.java",18,完整读,219,无问题,,已读 202-219，checkedIn 幂等 CHECKED_IN，仅 SIGNED_UP 可签,WAITLISTED 拒,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PlatformContactConfigService.java",18,完整读,154,无问题,,已读 137-154，update 要求 updatedBy 非空 + CAS + 刷缓存,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AiRecordStore.java",18,完整读,85,无问题,,已读 68-85，staleUsages 默认空 fail-closed，conversationsOf 批量取,B5-residual@wave1
+W1-05b2,platform/push,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushTaskWorker.java",18,完整读,265,无问题,,已读 248-265，Outcome 三态 DELIVERED/SKIPPED/FAILED 互斥,B5-residual@wave1
+W1-05b2,platform/search,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchPort.java",18,完整读,76,无问题,,已读 59-76，SearchUnavailableException.degradedOk=false 时应用必须失败,B5-residual@wave1
+W1-05b2,test/platform/notification,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/notification/PlatformNotificationInboxServiceTest.java",18,完整读,113,无问题,,已读 96-113，unreadCounts 四类恒在别名相加,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/UserSideListUseCasesTest.java",18,完整读,100,无问题,,已读 83-100，activeBoards 带服务端 tenant，limit>100 与 tenant=0 均拒,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AgreementService.java",17,完整读,160,无问题,,已读 145-160，requireText max 用 raw.length 防空格绕过,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ForumSettingRegistry.java",17,完整读,355,无问题,,已读 339-355，durationMinutes/durationDays helper 闭合,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaObjectRepository.java",17,完整读,92,无问题,,已读 76-92，purge 双保险 SQL 条件 + findOrphaned,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/PageTemplateRepository.java",17,完整读,70,无问题,,已读 54-70，repointPublished 历史 release 只改状态不改 revision,B5-residual@wave1
+W1-05b2,platform/push,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushApplicationService.java",17,完整读,219,无问题,,已读 203-219，View preview/from 工厂闭合,B5-residual@wave1
+W1-05b2,platform/event,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/DeadLetterReplayService.java",16,完整读,149,无问题,,已读 134-149，kindOf 要求 eventType 唯一命中否则抛错,B5-residual@wave1
+W1-05b2,platform/event,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/EventReplayService.java",16,完整读,116,无问题,,已读 101-116，match scope 分支 + ids 提取,B5-residual@wave1
+W1-05b2,platform/event,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/InboxEventDispatcher.java",16,完整读,114,无问题,,已读 99-114，重复登记 handler 抛错，build 闭合,B5-residual@wave1
+W1-05b2,platform/jobs,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/jobs/DurableJobRunner.java",16,完整读,121,无问题,,已读 106-121，NeedsHumanIntervention 异常类 BLOCKED+告警,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/BoardApplicationService.java",16,完整读,152,无问题,,已读 137-152，audit ALLOWED + requirePaging 1..MAX,B5-residual@wave1
+W1-05b2,test/platform/search,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/search/IndexBuildRunTest.java",16,完整读,90,无问题,,已读 75-90，succeed/fail 状态与 finishedAt 闭合,B5-residual@wave1
+W1-05b2,platform/notification,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/notification/PlatformNotificationInboxService.java",15,完整读,118,无问题,,已读 104-118，categoryOf 兜底 SYSTEM + matches 空 category 通配,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ClientErrorReportService.java",15,完整读,160,无问题,,已读 146-160，truncate 安全截断 + debugBuckets 只读,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/XlsxArtifactWriter.java",15,完整读,169,无问题,,已读 155-169，styles.xml 固定 Calibri 字体定义,B5-residual@wave1
+W1-05b2,platform/media,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/ImageMetadataStripper.java",14,完整读,179,无问题,,已读 166-179，le32 读与 writeLe32 写对称,B5-residual@wave1
+W1-05b2,platform/media,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaType.java",14,完整读,94,无问题,,已读 81-94，byMime 匹配 mime/扩展名大小写不敏感,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/BlobStorageGateway.java",14,完整读,69,无问题,,已读 56-69，StorageConflict/Capability 异常语义清晰,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/CourseRatingRepository.java",14,完整读,67,无问题,,已读 54-67，RatingRow compact 校验 rating 非空,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationChannelGateway.java",14,完整读,70,无问题,,已读 57-70，PresenceGateway online/activeSessionDevice,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationFactGateway.java",14,完整读,76,无问题,,已读 63-76，markInboxRead/markAllInboxRead 默认抛 UnsupportedOperationException fail-closed,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/ActivityCancellationNotifierTest.java",14,完整读,98,无问题,,已读 85-98，构造 cancelled activity/signup test fixtures,B5-residual@wave1
+W1-05b2,platform/event,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/InboxConsumerTemplate.java",13,完整读,180,无问题,,已读 168-180，retryable 判定 + DeadLetterEntry 构造 durable 标记,B5-residual@wave1
+W1-05b2,platform/rating,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/CourseRating.java",13,完整读,101,无问题,,已读 89-101，published/deleted 状态迁移 + countsTowardAggregate 仅 PUBLISHED,B5-residual@wave1
+W1-05b2,test/platform/ai,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/ai/AiOpenConversationTest.java",13,完整读,103,无问题,,已读 91-103，usagesOfAccount limit 0/101 拒 + 固定时钟 fixture,B5-residual@wave1
+W1-05b2,platform/event,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/OutboxPublisher.java",12,完整读,126,无问题,,已读 115-126，Outcome.healthy()=dead==0,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/FeedbackTicket.java",12,完整读,100,无问题,,已读 89-100，redacted() 抹 detail 保留 reply,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ApprovalRepository.java",11,完整读,58,无问题,,已读 48-58，markExecuted CAS WHERE state=APPROVED,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationChannelConfigPort.java",11,完整读,72,无问题,,已读 61-72，upsert 模板 ID 空=清空回落未配置,B5-residual@wave1
+W1-05b2,platform/rating,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/RatingAggregate.java",11,完整读,138,无问题,,已读 127-138，averageBasisPoints HALF_UP longValueExact 无浮点入持久层,B5-residual@wave1
+W1-05b2,platform/media,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaModerationApplicationService.java",10,完整读,96,无问题,,已读 86-96，Decided record 打包 item+media 防半完成,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/Board.java",11,完整读,85,无问题,,已读 75-85，state() active→ACTIVE/INACTIVE 唯一映射点,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminPushTaskRepository.java",11,完整读,49,无问题,,已读 40-49，finish 仅租约持有者写 + requeue CAS,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ContentReportRepository.java",11,完整读,54,无问题,,已读 44-54，Report.open() 初始 OPEN,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaMachineScanPort.java",10,完整读,68,无问题,,已读 59-68，ScanResult risky/error 工厂闭合,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ModerationQueueRepository.java",10,完整读,50,无问题,,已读 41-50，listOpenByTargetType + historyOf,B5-residual@wave1
+W1-05b2,platform/search,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchHit.java",10,完整读,61,无问题,,已读 51-61，readableCount 过滤 masked + Backend 枚举,B5-residual@wave1
+W1-05b2,test/platform/media,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/media/JpegMetadataStripperTest.java",10,完整读,91,无问题,,已读 81-91，截断 APP1 段与非 JPEG 头返回 empty,B5-residual@wave1
+W1-05b2,test/platform/notification,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/notification/NotificationMutePreferenceTest.java",10,完整读,79,无问题,,已读 69-79，空集合=恢复全部接收,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/XlsxArtifactWriterTest.java",10,完整读,79,无问题,,已读 69-79，unzipOnly 提取 sheet1.xml,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AdSlot.java",10,完整读,83,无问题,,已读 74-83，URL 校验拦 javascript:/data:/file: + @/.. 可疑字符,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ForumSettingsService.java",10,完整读,98,无问题,,已读 89-98，Resolved record Map.copyOf 不可变,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ActivityRepository.java",9,完整读,49,无问题,,已读 41-49，closeExpired SQL state IN (OPEN,FULL) 多副本并发裁决,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ClientErrorReportRepository.java",10,完整读,74,无问题,,已读 65-74，record 字段列表闭合,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ContentAccessGateway.java",10,完整读,49,无问题,,已读 40-49，exposedAuthorIds 匿名必返回别名不返真实 ID,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/EventBacklogProbe.java",10,完整读,50,无问题,,已读 42-50，积压指标口径分组清晰,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/OutboxRepository.java",9,完整读,39,无问题,,已读 31-39，purgePublished 只删 PUBLISHED 不动 DEAD/FAILED,B5-residual@wave1
+W1-05b2,platform/schedule,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/TermWeek.java",10,完整读,81,无问题,,已读 72-81，ScheduledClass 非空校验,B5-residual@wave1
+W1-05b2,test/platform/operation,"server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/AnnouncementTest.java",10,完整读,52,无问题,,已读 43-52，PUBLISHED/EXPIRED 不可编辑,B5-residual@wave1
+W1-05b2,platform/ai,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiChargePolicy.java",9,完整读,75,无问题,,已读 67-75，ceilPerThousand multiplyExact+floorDiv 正确上取整，defaults 闭合,B5-residual@wave1
+W1-05b2,platform/media,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaTypeSniffer.java",9,完整读,84,无问题,,已读 76-84，toHex 小写稳定编码,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ActivityCancellationNotifier.java",9,完整读,90,无问题,,已读 82-90，取消通知文案闭合,B5-residual@wave1
+W1-05b2,platform/operation,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AgreementDocument.java",9,完整读,81,无问题,,已读 73-81，Summary record 非空校验,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AnnouncementRepository.java",10,完整读,37,无问题,,已读 24-37，listLive verifiedViewer 门控 ALL/VERIFIED_ONLY,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/FeedbackTicketRepository.java",9,完整读,36,无问题,,已读 28-36，listMine 按 accountId 隔离,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/PolicyFilter.java",9,完整读,94,无问题,,已读 86-94，equals 校验 verifiedOnly/sameSchoolOnly 严格包含,B5-residual@wave1
+W1-05b2,platform/port,"server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/StatsCounterGateway.java",9,完整读,38,无问题,,已读 30-38，scan GLOBAL 视角仅平台任务用,B5-residual@wave1

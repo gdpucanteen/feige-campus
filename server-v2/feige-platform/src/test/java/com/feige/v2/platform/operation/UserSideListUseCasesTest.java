@@ -21,6 +21,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.port.ActivityRepository;
 import com.feige.v2.platform.port.BoardRepository;
 import com.feige.v2.platform.port.OperationAuditGateway;
@@ -54,7 +55,7 @@ class UserSideListUseCasesTest {
         activityRepo = mock(ActivityRepository.class);
         boardRepo = mock(BoardRepository.class);
         activities = new ActivityApplicationService(activityRepo, mock(OperationAuditGateway.class),
-                TimeProvider.fixed(T0));
+                TimeProvider.fixed(T0), mock(MediaApplicationService.class));
         boards = new BoardApplicationService(boardRepo, mock(OperationAuditGateway.class), TimeProvider.fixed(T0));
     }
 

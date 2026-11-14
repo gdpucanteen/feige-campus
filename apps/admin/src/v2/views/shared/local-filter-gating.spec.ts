@@ -32,30 +32,20 @@ import {
   VERIFICATION_STATUS_DOMAIN,
 } from './format'
 
-const PAGE_GAPS: ReadonlyArray<{ dir: string; key: string; note: string }> = [
-  // 今天只剩 users 一条，而且是"决定长期留着"的那一条（掩码列不许 LIKE）：
-  // 页面只有一个 LOCAL_FILTER 开关，但每一枚键都要各自被认领 ——
-  // 摘掉任一条登记都必须同时改掉页面的谓词与口径文案。
-  { dir: 'users', key: 'GET /api/v2/admin/users#keyword', note: '服务端暂不下推' },
-]
+// §32 之后没有页面再把 keyword 留在浏览器里筛：users 的 keyword 已接服务端（只搜昵称明文）。
+// PAGE_GAPS 因此清空，原来的"每页必须认领一条 filter 登记"改为只校验 unclaimed 清单。
 
 /**
  * 登记了 filter 缺口、但**没有页面来挂开关**的那一类（台账 §72）。
  *
- * 为什么允许存在：filter 类的语义是"这一枚查询参数服务端不参与查询"，与"有没有页面"是两件事。
- * stats/overview 的数据看板页（dashboard）已建并消费 totals/tenants，但 topN 这枚参数本身
- * 服务端不消费——不给它登记，门禁 G 段就只能报红，而红在这里的唯一出路会变成"偷偷把这枚参数
- * 从契约里删掉"，那是把未决口径抹平，不是解决。
+ * §33 起该清单为空：唯一一条 stats/overview#topN 已从契约与控制器删除——它从未参与查询，
+ * 留着一条"传了也没用"的说明不如让参数本身不存在。清单保留为空数组，是为了让认领关系仍可读：
+ * 一旦将来又出现"服务端收了不读"的参数，这里要么挂页面开关，要么写明为什么没有控件。
  *
  * 为什么每一条都要写理由：不写理由的"没人认领"与"忘了挂开关"完全无法区分，
  * 而后者恰恰是这条判据要抓的东西。所以这里只许登记**为什么没有控件**。
  */
-const UNCLAIMED_FILTER_GAPS: ReadonlyArray<{ key: string; why: string }> = [
-  {
-    key: 'GET /api/v2/admin/stats/overview#topN',
-    why: '看板页（dashboard）已消费 totals/tenants，但这枚参数服务端不参与查询、跨校集合口径未决 ⇒ 没有控件可挂，也不许由页面替筛',
-  },
-]
+const UNCLAIMED_FILTER_GAPS: ReadonlyArray<{ key: string; why: string }> = []
 
 /**
  * 已经服务端化的每一条筛选：[页面目录, 已摘的登记键, api 函数, 页面上的 ref, 发出去的查询参数名,
@@ -108,9 +98,14 @@ const SERVER_FILTERED: ReadonlyArray<{
   {
     // 用户页的认证那一枚：§70 之前它能选、能改，但谓词拿一个行里根本不存在的字段比，
     // 任何取值都只能筛出空集。现在这一格由服务端 coalesce 出来（六格恒有值），改值即重新打服务端。
-    // 同页的 keyword 仍在本地筛——两枚的处境不同，所以这里只钉 verification 这一枚。
     dir: 'users', key: 'GET /api/v2/admin/users#verification', api: 'listAdminUsers',
     ref: 'verificationFilter', param: 'verification', value: 'VERIFIED',
+  },
+  {
+    // §32：users 的 keyword 也接进服务端，只搜 display_name 明文；手机号是 HMAC 掩码列，
+    // 网关的可搜列里没有它。文本框按回车才发请求。
+    dir: 'users', key: 'GET /api/v2/admin/users#keyword', api: 'listAdminUsers',
+    ref: 'keyword', param: 'keyword', value: '小明', watch: 'enter',
   },
 ]
 
@@ -160,30 +155,13 @@ describe('本地筛选开关（登记表驱动）', () => {
     for (const fn of Object.values(mockAdminApi)) fn.mockResolvedValue(EMPTY_PAGE)
   })
 
-  it.each(PAGE_GAPS)('$dir 依赖的键在册且是 filter 类', ({ key }) => {
-    const gap = capabilityGap(key)
-    expect(gap, `登记表里没有 ${key}：页面会把本地筛选挂在一个没人认领的键上`).toBeDefined()
-    expect(gap?.kind).toBe('filter')
-  })
-
-  it.each(PAGE_GAPS)('$dir：LOCAL_FILTER 为真并给出与服务端事实一致的说明', async ({ dir, note }) => {
-    const mod = await import(`../${dir}/index.vue`)
-    const wrapper = mount(mod.default, createGlobalConfig())
-    await flushPromises()
-    expect(wrapper.vm.LOCAL_FILTER).toBe(true)
-    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
-    expect(wrapper.vm.list.localNote.value).toContain(note)
-    wrapper.unmount()
-  })
-
   it.each(SERVER_FILTERED)('$dir：登记条目已摘、本地谓词已撤', ({ key }) => {
     expect(capabilityGap(key), '条目还在册 = 页面会退回本地筛').toBeUndefined()
   })
 
   it('filter 类登记必须逐条被认领：要么某张页面挂着它的开关，要么写明为什么没有页面', () => {
     const registered = allCapabilityGaps().filter((gap) => gap.kind === 'filter').map((gap) => gap.key).sort()
-    expect(registered, '一枚 filter 类登记都没有 = 这条判据开始空转').not.toHaveLength(0)
-    const claimed = PAGE_GAPS.map((gap) => gap.key)
+    const claimed: string[] = []
     const unclaimed = UNCLAIMED_FILTER_GAPS.map((gap) => gap.key)
     // 两份名单重叠 = "没人认领"那一格里其实有页面在挂开关，认领关系就此变成读不出来的东西
     expect(claimed.filter((key) => unclaimed.includes(key)), '同一枚键既被页面认领又登记为"没有页面"')
@@ -303,7 +281,7 @@ describe('值域数组 = 契约上的字面量副本', () => {
     { name: 'FEEDBACK_STATE_DOMAIN', contract: 'AdminFeedbackState', values: ['OPEN', 'HANDLING', 'CLOSED'] },
     { name: 'RATING_STATE_DOMAIN', contract: 'AdminRatingState', values: ['PUBLISHED', 'HIDDEN', 'DELETED'] },
     { name: 'ORDER_STATE_DOMAIN', contract: 'AdminOrderState', values: ['CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED', 'UNPAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION', 'COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'DISPUTED', 'POST_COMPLETION_DISPUTE'] },
-    { name: 'ORDER_BIZ_TYPE_DOMAIN', contract: 'AdminOrderRecord.bizType', values: ['SECONDHAND', 'ERRAND'] },
+    { name: 'ORDER_BIZ_TYPE_DOMAIN', contract: 'AdminOrderRecord.bizType', values: ['SECONDHAND', 'ERRAND', 'VIP'] },
     { name: 'AUDIT_FILTER_STATE_DOMAIN', contract: 'AdminAuditFilterState', values: ['APPLIED', 'DENIED', 'UNKNOWN'] },
     { name: 'VERIFICATION_STATUS_DOMAIN', contract: 'VerificationStatus', values: ['UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED'] },
   ]
@@ -318,12 +296,11 @@ describe('值域数组 = 契约上的字面量副本', () => {
 })
 
 /**
- * 用户页那两枚筛选现在分属两侧：keyword 仍在浏览器里筛（掩码列不许 LIKE，是决定留下的那条），
- * verification 交给服务端（§70 给了它事实源）。这一组判据钉的就是"该放的放了、该留的还留着"，
- * 尤其是**不许在浏览器里再按 verification 筛一遍**——双层筛选会把"服务端筛错了"这件事藏起来，
- * 而那一层已经没有任何理由存在。
+ * 用户页那两枚筛选现在都交给服务端：keyword 只搜 display_name 明文（§32），
+ * verification 由 §70 的跨表推导值支撑。这一组判据钉的是**不许在浏览器里再筛一遍**——
+ * 双层筛选会把"服务端筛错了"这件事藏起来，而那一层已经没有任何理由存在。
  */
-describe('用户页：认证走服务端筛选、关键字仍走本地', () => {
+describe('用户页：认证与关键字都走服务端筛选', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     for (const fn of Object.values(mockAdminApi)) fn.mockResolvedValue(EMPTY_PAGE)
@@ -365,10 +342,11 @@ describe('用户页：认证走服务端筛选、关键字仍走本地', () => {
     expect(mockAdminApi.listAdminUsers).toHaveBeenLastCalledWith(expect.objectContaining({ verification: 'VERIFIED' }))
     expect(wrapper.vm.list.rows.value).toHaveLength(2)
 
-    // 正向对照：keyword 那一条仍然真的在本地筛（把它也摘掉就等于宣称服务端参与了，而它没有）
+    // 反向对照：keyword 也不再在浏览器里筛（§32 已接服务端），改值不会当场少行；
+    // 只有回车才重打服务端。
     wrapper.vm.keyword = '小明'
     await flushPromises()
-    expect(wrapper.vm.list.rows.value).toHaveLength(1)
+    expect(wrapper.vm.list.rows.value, '关键字不许再叠一层本地筛').toHaveLength(2)
     wrapper.unmount()
   })
 })

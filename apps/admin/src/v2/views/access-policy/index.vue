@@ -29,16 +29,16 @@
 
       <template v-else>
         <el-descriptions :column="2" border class="v2-access-policy__meta">
-          <el-descriptions-item :label="t('admin.v2.common.colTenant')">{{ policy.tenantId }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.accessPolicy.labelPolicyVersion')">{{ policy.policyVersion }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.accessPolicy.labelUpdatedAt')">{{ formatRfc3339(policy.updatedAt) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colTenant')">{{ policy.tenantId || t('admin.v2.common.notIssued') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.accessPolicy.labelPolicyVersion')">{{ policy.policyVersion || t('admin.v2.common.notIssued') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.accessPolicy.labelUpdatedAt')">{{ formatRfc3339(policy.updatedAt) || t('admin.v2.common.notIssued') }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.accessPolicy.labelUpdatedBy')">
             <span v-if="policy.updatedBy">{{ policy.updatedBy }}</span>
             <span v-else class="v2-access-policy__absent">{{ t('admin.v2.common.notIssued') }}</span>
           </el-descriptions-item>
         </el-descriptions>
 
-        <el-form label-width="220px" class="v2-access-policy__form">
+        <el-form label-width="208px" class="v2-access-policy__form">
           <el-form-item :label="t('admin.v2.accessPolicy.labelMode')">
             <el-select v-model="form.mode" class="v2-access-policy__mode" :disabled="saving">
               <el-option
@@ -240,28 +240,28 @@ onMounted(() => {
 }
 .v2-access-policy__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-access-policy__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-access-policy__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-access-policy__meta {
   margin-bottom: 16px;
 }
 .v2-access-policy__form {
-  max-width: 560px;
+  max-width: 820px;
 }
 .v2-access-policy__mode {
   width: 280px;
 }
 .v2-access-policy__absent {
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 </style>

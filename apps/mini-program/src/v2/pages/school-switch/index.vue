@@ -4,15 +4,16 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-switch feige-page">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+    <feige-loading v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadCurrent" />
 
-    <view v-else-if="state === 'empty'" class="feige-empty">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-building-gray" /></view>
-      <text class="feige-empty__title">{{ t('mini.schoolSwitch.notLoggedIn') }}</text>
-      <text class="feige-empty__copy">{{ t('mini.schoolSwitch.notLoggedInCopy') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="state === 'empty'"
+      icon="feige-i-building-gray"
+      :title="t('mini.schoolSwitch.notLoggedIn')"
+      :copy="t('mini.schoolSwitch.notLoggedInCopy')"
+    />
 
     <view v-else class="v2-switch__panel">
       <view class="v2-switch__section">
@@ -42,6 +43,7 @@
 
 <script setup lang="ts">
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -51,16 +53,20 @@ import { useFontScale } from '../../shared/theme'
  */
 import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { V2ApiError } from '../../services/api/client'
 import { me, switchSchool } from '../../services/api/identity'
 import type { CurrentUser } from '../../services/api/identity'
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import FeigeLoading from '../shared/FeigeLoading.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.profile.switchSchool')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
@@ -119,7 +125,7 @@ async function handleSwitch(): Promise<void> {
     feedback.value = errorTextOf(cause, t('mini.tpl.switched-refreshing-campus-info'))
   }
   state.value = 'success'
-  Taro.showToast({ title: t('mini.tpl.campus-switched'), icon: 'success' })
+  feigeToast(t('mini.tpl.campus-switched'), { icon: 'success' })
   void Taro.reLaunch({ url: '/v2/pages/feed/index' }).catch(() => undefined)
 }
 
@@ -155,9 +161,9 @@ onMounted(() => {
   }
   &__label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__value { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__meta { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__field {
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     padding: 8rpx 0;
   }
   &__input {
@@ -174,15 +180,15 @@ onMounted(() => {
     }
   }
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: var(--feige-cta); color: #ffffff;
+    height: 84rpx; line-height: 84rpx; background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     margin-top: 8rpx;
     &::after { border: 0; }
     &:active { transform: scale(0.98); background: var(--feige-cta-press); }
-    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   }
-  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
-  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  &__error { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
+  &__ok { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); }
   &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
 }
 </style>

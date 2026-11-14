@@ -89,6 +89,11 @@ public class ApprovalApplicationService {
     }
 
     public record ApprovalView(ApprovalRequest request, List<ApprovalDecision> decisions) {
+        public ApprovalView {
+            // 审批轨迹是"已发生的事实"，读模型出站即定稿：调用方增删自己的集合不该改到已返回的视图
+            // （SpotBugs EI_EXPOSE_REP / EI_EXPOSE_REP2）。
+            decisions = List.copyOf(decisions);
+        }
     }
 
     /** 执行强操作时对审批单的硬性要求：三格事实必须与申请逐字一致。 */

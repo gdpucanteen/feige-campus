@@ -58,7 +58,7 @@
             :title="linked ? t('admin.v2.pageEditor.radiusLinked') : t('admin.v2.pageEditor.radiusUnlinked')"
             :data-test="`radius-link-${linked ? 'on' : 'off'}`"
             @click="linked = !linked"
-          >🔗</button>
+          >{{ linked ? '链' : '断' }}</button>
         </template>
       </div>
       <div class="si__chips">
@@ -112,7 +112,7 @@
             :title="linked ? t('admin.v2.pageEditor.spacingLinked') : t('admin.v2.pageEditor.spacingUnlinked')"
             :data-test="`spacing-link-${linked ? 'on' : 'off'}`"
             @click="linked = !linked"
-          >🔗</button>
+          >{{ linked ? '链' : '断' }}</button>
         </template>
         <el-select
           :model-value="lengthUnit || 'px'"
@@ -249,18 +249,18 @@ function onUnitInput(unit: string): void {
   min-width: 28px;
   height: 22px;
   padding: 0 6px;
-  border: 1px solid #dcdfe6;
+  border: 1px solid var(--feige-border-color);
   border-radius: 4px;
-  background: #fff;
-  color: #606266;
+  background: var(--feige-surface);
+  color: var(--feige-text-secondary);
   font-size: 11px;
   cursor: pointer;
 }
-.si-chip:hover { border-color: #a5b4fc; color: #4f46e5; }
+.si-chip:hover { border-color: var(--feige-primary-lighter); color: var(--feige-primary); }
 .si-chip.is-active {
-  border-color: #4f46e5;
-  background: #eef2ff;
-  color: #4f46e5;
+  border-color: var(--feige-primary);
+  background: var(--feige-surface);
+  color: var(--feige-primary);
   font-weight: 600;
 }
 .si__input { width: 130px; }
@@ -269,8 +269,8 @@ function onUnitInput(unit: string): void {
 .si__radius-box {
   width: 44px;
   height: 34px;
-  border: 2px solid #4f46e5;
-  background: #eef2ff;
+  border: 2px solid var(--feige-primary);
+  background: var(--feige-surface);
   flex: none;
 }
 .si__corners, .si__sides {
@@ -283,12 +283,15 @@ function onUnitInput(unit: string): void {
   width: 26px;
   height: 26px;
   flex: none;
-  border: 1px solid #dcdfe6;
+  border: 1px solid var(--feige-border-color);
   border-radius: 4px;
-  background: #f5f7fa;
+  background: var(--feige-surface-2);
   cursor: pointer;
   font-size: 12px;
 }
-.si__link.is-linked { background: #eef2ff; border-color: #a5b4fc; }
+.si__link.is-linked {
+  background: var(--feige-surface);
+  border-color: var(--feige-primary-lighter, #dce8ff);
+}
 .si__unit { width: 92px; }
 </style>

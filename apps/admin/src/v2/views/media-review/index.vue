@@ -36,9 +36,10 @@
       </div>
       <template v-else>
         <el-table v-loading="busy" :data="rows">
-          <el-table-column :label="t('admin.v2.mediaReview.colPreview')" width="120">
+          <el-table-column :label="t('admin.v2.mediaReview.colPreview')" width="200">
             <template #default="{ row }">
               <el-button size="small" :disabled="busy" @click="openPreview(row as QueueRow)">{{ t('admin.v2.mediaReview.actionView') }}</el-button>
+              <el-button size="small" plain :disabled="busy" @click="openOriginal(row as QueueRow)">{{ t('admin.v2.mediaReview.actionDownload') }}</el-button>
             </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.mediaReview.colPolicy')" min-width="140">
@@ -59,8 +60,10 @@
               <el-tag v-if="row.escalationDepth > 0" size="small" type="warning">{{ t('admin.v2.mediaReview.escalated') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="createdAt" :label="t('admin.v2.mediaReview.colQueuedAt')" min-width="170" />
-          <el-table-column :label="t('admin.v2.common.colActions')" width="180">
+          <el-table-column :label="t('admin.v2.mediaReview.colQueuedAt')" min-width="170">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column fixed="right" :label="t('admin.v2.common.colActions')" width="180">
             <template #default="{ row }">
               <el-button size="small" type="primary" :disabled="busy" @click="openDecision(row as QueueRow, 'APPROVE')">
                 {{ t('admin.v2.mediaReview.actionApprove') }}
@@ -98,10 +101,11 @@ import { ElMessageBox } from 'element-plus'
 import {
   decideAdminMediaModeration,
   getAdminMediaAuditUrl,
+  getAdminMediaDownloadUrl,
   listAdminMediaModerationQueue,
 } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
-import { MODERATION_MACHINE_DECISION_DOMAIN, machineDecisionText } from '@/v2/views/shared/format'
+import { MODERATION_MACHINE_DECISION_DOMAIN, machineDecisionText, formatRfc3339 } from '@/v2/views/shared/format'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -206,6 +210,23 @@ async function openPreview(row: QueueRow): Promise<void> {
   }
 }
 
+/**
+ * 下载原件（2026-11-07）：本页此前只有审核语境预览（`audit-url` 会按当时审核态签发，
+ * 不是原件语义）。管理员要留证/转交法务时需要原始字节，走 `admin/media/{id}/download-url`
+ * ——每次签发单独落审计，所以仍然按行按需签发，不预取。
+ */
+async function openOriginal(row: QueueRow): Promise<void> {
+  busy.value = true
+  try {
+    const url = await getAdminMediaDownloadUrl(row.mediaId, { skipCache: true })
+    window.open(url.url, '_blank', 'noopener')
+  } catch (cause) {
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.mediaReview.downloadSignFailed')), t('admin.v2.mediaReview.downloadUnavailableTitle'))
+  } finally {
+    busy.value = false
+  }
+}
+
 async function openDecision(row: QueueRow, decision: 'APPROVE' | 'REJECT'): Promise<void> {
   const title = decision === 'APPROVE' ? t('admin.v2.mediaReview.approveConfirmTitle') : t('admin.v2.mediaReview.rejectConfirmTitle')
   const placeholder = decision === 'APPROVE'
@@ -237,7 +258,7 @@ async function openDecision(row: QueueRow, decision: 'APPROVE' | 'REJECT'): Prom
 
 onMounted(() => { void reload() })
 
-defineExpose({ phase, errorText, rows, nextCursor, machineFilter, reload, loadMore, openPreview, openDecision })
+defineExpose({ phase, errorText, rows, nextCursor, machineFilter, reload, loadMore, openPreview, openOriginal, openDecision })
 </script>
 
 <style scoped>
@@ -262,12 +283,12 @@ defineExpose({ phase, errorText, rows, nextCursor, machineFilter, reload, loadMo
   text-align: center;
 }
 .v2-media-review__phase--error {
-  color: #c0392b;
+  color: var(--feige-danger-text);
 }
 .v2-media-review__policy {
   font-family: monospace;
   font-size: 12px;
-  color: #888;
+  color: var(--feige-text-secondary);
 }
 .v2-media-review__more {
   margin-top: 12px;

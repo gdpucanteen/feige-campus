@@ -1,7 +1,9 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-user feige-page">
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+    <!-- 顶部壳（低代码可配区）：默认不渲染，发布 user-profile-shell 后出现公告/提示条 -->
+    <LowcodeShell page-key="user-profile-shell" />
+    <FeigeSkeleton v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -17,7 +19,7 @@
           <view class="v2-user__who">
             <view class="v2-user__name-row">
               <text class="v2-user__handle">{{ authorHandle }}</text>
-              <view v-if="authorSnapshot?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-user__verified" />
+              <view v-if="isVerified" class="feige-i feige-i-verified-blue v2-user__verified" />
             </view>
             <text class="v2-user__meta">{{ verificationLabel }}{{ itemTotalText }}</text>
             <!-- Threads 式计数行：关注/粉丝可点进列表页；好评率外显（无评价不显示数字） -->
@@ -31,9 +33,12 @@
               </text>
             </view>
           </view>
-          <view class="feige-avatar v2-user__big-avatar"><text>{{ avatarInitial }}</text></view>
+          <FeigeAvatar class="v2-user__big-avatar" :name="avatarInitial" :size="168" />
         </view>
-        <view v-if="!isSelf" class="v2-user__btnrow">
+        <view v-if="isDisabled" class="v2-user__disabled">
+          <text>{{ t('mini.userProfile.unavailableNotice') }}</text>
+        </view>
+        <view v-if="!isSelf && !isDisabled" class="v2-user__btnrow">
           <button
             class="v2-user__follow-btn"
             :class="{ 'v2-user__follow-btn--on': following }"
@@ -42,10 +47,10 @@
           >{{ following ? t('mini.tpl.following') : t('mini.tpl.follow') }}</button>
           <button class="v2-user__dm-btn" :disabled="dmSubmitting" @tap="startDm">{{ t('mini.common.dmLabel') }}</button>
           <view class="v2-user__more-btn feige-press" :class="{ 'v2-user__more-btn--loading': blockLoading }" :aria-label="t('mini.common.moreLabel')" @tap="openBlockSheet">
-            <view class="feige-i feige-i-more-gray v2-user__more-icon" />
+            <view class="feige-i feige-i-more-strong v2-user__more-icon" />
           </view>
         </view>
-        <view v-else class="v2-user__self-hint"><text>{{ t('mini.userProfile.selfHint') }}</text></view>
+        <view v-else-if="!isDisabled" class="v2-user__self-hint"><text>{{ t('mini.userProfile.selfHint') }}</text></view>
       </view>
       <!-- ═══════════════════════════════════════════════════════════
            顶部壳 end
@@ -68,8 +73,7 @@
               class="v2-user__goods"
               @tap="openListingDetail(listing.id)"
             >
-              <image v-if="showcaseCoverOf(listing)" class="v2-user__goods-cover" :src="showcaseCoverOf(listing)" mode="aspectFill" lazy-load />
-              <view v-else class="v2-user__goods-cover v2-user__goods-cover--ph"><text class="v2-user__goods-ph">{{ t('mini.userProfile.noImage') }}</text></view>
+              <FeigeImage v-if="showcaseCoverOf(listing)" class="v2-user__goods-cover" :src="showcaseCoverOf(listing)" mode="aspectFill" />
               <text class="v2-user__goods-title">{{ listing.title }}</text>
               <text class="v2-user__goods-price feige-price">¥{{ priceYuanOfListing(listing) }}</text>
             </view>
@@ -78,11 +82,12 @@
       </view>
 
       <!-- 统一空态：淡灰图标居中 + 加粗标题 + 淡色描述（与 feed 空态同构） -->
-      <view v-if="items.length === 0" class="v2-user__empty">
-        <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-user__empty-icon" /></view>
-        <text class="feige-empty__title">{{ isSelf ? t('mini.tpl.you-have-not-posted-yet') : t('mini.tpl.no-posts-yet') }}</text>
-        <text class="feige-empty__copy">{{ t('mini.userProfile.emptyFeedCopy') }}</text>
-      </view>
+      <FeigeEmpty
+        v-if="items.length === 0"
+        icon="feige-i-comment-gray"
+        :title="isSelf ? t('mini.tpl.you-have-not-posted-yet') : t('mini.tpl.no-posts-yet')"
+        :copy="t('mini.userProfile.emptyFeedCopy')"
+      />
       <view v-else class="v2-user__list">
         <view v-for="item in items" :key="item.id" class="v2-user__item" @tap="openDetail(item.id)">
           <view class="v2-user__item-head">
@@ -145,19 +150,22 @@
 
 <script setup lang="ts">
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 
 /**
  * V2 平行实现：用户主页（?userId=）。
- * 诚实口径：契约没有"公开用户资料"读端点，作者资料只能从其内容项的
- * AuthorSnapshotPublic 快照取得（取 authorId 与参数一致的那条）；列表为空或
- * 全是匿名内容时，昵称/认证等字段如实显示"—"，不伪造。
+ * 公开资料优先走 `GET /users/{id}/profile`（昵称 + 认证态 + 可用状态）；
+ * 该端点不存在时（404=查无此人/已注销/跨校统一不可见/旧服务端）回落到内容项的
+ * `AuthorSnapshotPublic` 快照（取 authorId 与参数一致、且非匿名的那条）。
+ * 两者都没有时昵称/认证如实显示"—"，不伪造；头像不在身份域契约内，用昵称首字生成。
  * 关注状态契约里没有"查询与某人关系"的读端点：按钮初始一律"关注"，
  * 动作结果以 setFollow 返回的 FollowState.following 为准。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro, { usePullDownRefresh } from '@tarojs/taro'
-import { createDmConversation, getMediaDownloadUrl, getUserRelationship, listBlockedUsers, listFollows, reportUser, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
+import { feigeToast } from '../../shared/toast'
+import { createDmConversation, getMediaDownloadUrl, getPublicUserProfile, getUserRelationship, listBlockedUsers, listFollows, reportUser, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { listUserListings, getUserRating } from '../../services/api/trade'
@@ -170,11 +178,17 @@ import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import { REPORT_REASONS, reportReasonLabel, type ReportReasonValue } from '../shared/report-reasons'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../shared/FeigeSkeleton.vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
+import FeigeImage from '../shared/FeigeImage.vue'
+import FeigeAvatar from '../shared/FeigeAvatar.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.page.userProfile')
 const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
@@ -182,6 +196,12 @@ const state = ref<PagePhase>('loading')
 const errorText = ref('')
 const errorKind = ref<PageErrorKind>('error')
 const items = ref<Content[]>([])
+/**
+ * 公开资料（GET /users/{id}/profile）：昵称/认证/可用状态。
+ * 此前只能从内容作者快照里“猜”——对方没有公开内容时整页昵称是“—”。
+ * 头像/简介不在身份域契约内，故不设字段，继续用昵称首字字母头像。
+ */
+const publicProfile = ref<{ handle: string; verification: string; verified: boolean; disabled: boolean } | null>(null)
 const loadingMore = ref(false)
 const moreError = ref('')
 const hasMore = ref(false)
@@ -204,7 +224,7 @@ async function openBlockSheet(): Promise<void> {
     targetBlocked.value = page.items.some((entry) => entry.userId === userId.value)
     blockSheetOpen.value = true
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-check-block-status')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tpl.failed-to-check-block-status')))
   } finally {
     blockLoading.value = false
   }
@@ -228,9 +248,9 @@ async function handleBlockAction(key: string): Promise<void> {
   try {
     await setUserBlocked({ targetUserId: userId.value, blocked })
     targetBlocked.value = blocked
-    Taro.showToast({ title: blocked ? t('mini.tpl.blocked-you-can-no-longer-message-each-other') : t('mini.tpl.unblocked'), icon: 'none' })
+    feigeToast(blocked ? t('mini.tpl.blocked-you-can-no-longer-message-each-other') : t('mini.tpl.unblocked'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, blocked ? t('mini.tpl.failed-to-block') : t('mini.tpl.failed-to-unblock')), icon: 'none' })
+    feigeToast(errorTextOf(cause, blocked ? t('mini.tpl.failed-to-block') : t('mini.tpl.failed-to-unblock')))
   }
 }
 
@@ -258,9 +278,9 @@ async function handleReportAction(reasonKey: string): Promise<void> {
   reportSubmitting.value = true
   try {
     const receipt = await reportUser(userId.value, { reason: picked.value as ReportReasonValue })
-    Taro.showToast({ title: receipt.status === 'RECEIVED' ? t('mini.tpl.report-accepted') : t('mini.common.reportSubmitted'), icon: 'none' })
+    feigeToast(receipt.status === 'RECEIVED' ? t('mini.tpl.report-accepted') : t('mini.common.reportSubmitted'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.reportFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.reportFailed')))
   } finally {
     reportSubmitting.value = false
   }
@@ -285,16 +305,20 @@ const authorSnapshot = computed(() => {
   return null
 })
 
-const authorHandle = computed(() => authorSnapshot.value?.handle ?? '—')
+const authorHandle = computed(() => publicProfile.value?.handle ?? authorSnapshot.value?.handle ?? '—')
+const isVerified = computed(() => publicProfile.value?.verified ?? authorSnapshot.value?.verification === 'VERIFIED')
+/** 账号被停用/封禁：不再给一个点下去只会失败的关注/私信按钮。 */
+const isDisabled = computed(() => publicProfile.value?.disabled === true)
 const avatarInitial = computed(() => {
-  const handle = authorSnapshot.value?.handle
+  const handle = publicProfile.value?.handle ?? authorSnapshot.value?.handle
   return handle ? handle.slice(0, 1).toUpperCase() : '？'
 })
 
 const verificationLabel = computed(() => {
-  if (!authorSnapshot.value) return '—'
-  if (authorSnapshot.value.verification === 'VERIFIED') return t('mini.tpl.verified')
-  if (authorSnapshot.value.verification === 'PENDING') return t('mini.tpl.verification-under-review')
+  const verification = publicProfile.value?.verification ?? authorSnapshot.value?.verification
+  if (!verification) return '—'
+  if (verification === 'VERIFIED') return t('mini.tpl.verified')
+  if (verification === 'PENDING') return t('mini.tpl.verification-under-review')
   return t('mini.tpl.unverified')
 })
 
@@ -416,6 +440,16 @@ async function loadSelf(): Promise<void> {
   }
 }
 
+async function loadPublicProfile(): Promise<void> {
+  if (!userId.value) return
+  try {
+    publicProfile.value = await getPublicUserProfile(userId.value)
+  } catch {
+    // 404=查无此人/已注销/跨校统一不可见；静默回落到内容作者快照，不把整页打进 error
+    publicProfile.value = null
+  }
+}
+
 async function load(): Promise<void> {
   if (!userId.value) {
     state.value = 'empty'
@@ -425,6 +459,7 @@ async function load(): Promise<void> {
   const generation = ++loadGeneration
   state.value = 'loading'
   errorText.value = ''
+  void loadPublicProfile()
   try {
     pager = userContentsPager(userId.value, { limit: 10 })
     const page = await pager.next()
@@ -468,9 +503,9 @@ async function toggleFollow(): Promise<void> {
   try {
     const result = await setFollow({ targetUserId: userId.value, follow: !following.value })
     following.value = result.following
-    Taro.showToast({ title: result.following ? t('mini.common.followed') : t('mini.common.unfollowed'), icon: 'none' })
+    feigeToast(result.following ? t('mini.common.followed') : t('mini.common.unfollowed'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.followFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.followFailed')))
   } finally {
     followSubmitting.value = false
   }
@@ -483,7 +518,7 @@ async function startDm(): Promise<void> {
     const conversation = await createDmConversation({ peerUserId: userId.value, source: 'PROFILE' })
     await Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversation.id}` })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.dmCreateFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.dmCreateFailed')))
   } finally {
     dmSubmitting.value = false
   }
@@ -553,14 +588,15 @@ onMounted(() => {
   &__avatar-row { display: flex; align-items: flex-start; justify-content: space-between; }
   &__big-avatar {
     width: 168rpx; height: 168rpx;
-    font-size: calc(60rpx * var(--feige-font-scale, 1));
+    /* 大头像首字母沿用页面 60rpx 口径，覆盖 FeigeAvatar 默认字号 */
+    .feige-avatar__initial { font-size: calc(60rpx * var(--feige-font-scale, 1)); }
   }
   &__actions { display: flex; gap: 14rpx; padding-top: 12rpx; }
   &__self-hint {
     align-self: flex-start;
     padding: 10rpx 24rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted);
-    text { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-weight: 600; }
+    text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-weight: 600; }
   }
   &__who { display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
   &__name-row { display: flex; align-items: center; gap: 10rpx; }
@@ -570,15 +606,23 @@ onMounted(() => {
   &__counts { display: flex; gap: 32rpx; padding-top: 6rpx; align-items: baseline; }
   &__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__count-num { font-weight: 800; color: var(--feige-text); }
-  &__count--rating { color: var(--feige-success); font-weight: 600; }
+  &__count--rating { color: var(--feige-success-text); font-weight: 600; }
   /* 等宽双钮行（Threads 口径：关注 CTA 蓝 + 私信灰底 + ⋯ 圆钮） */
+  /* 账号停用/封禁：灰底灰字在深色皮肤上会变成一块脏灰，改用面底 + 细边框 */
+  &__disabled {
+    padding: 16rpx 22rpx;
+    border-radius: var(--feige-radius-md);
+    border: 1PX solid var(--feige-border);
+    background: var(--feige-surface);
+    text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
+  }
   &__btnrow { display: flex; align-items: center; gap: 16rpx; }
   /* 主按钮（关注）：CTA 蓝底白字胶囊；次按钮（私信/已关注）：灰底灰字；统一 :active 缩放 */
   &__follow-btn {
     flex: 1; margin: 0; padding: 0; height: 76rpx; line-height: 76rpx;
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     transition: transform 120ms ease;
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
@@ -589,14 +633,16 @@ onMounted(() => {
     flex: 1; margin: 0; padding: 0; height: 76rpx; line-height: 76rpx;
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     transition: transform 120ms ease;
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }
   }
   &__more-btn {
-    width: 76rpx; height: 76rpx; flex-shrink: 0;
+    /* 76rpx≈39.6px 略低于 44pt 最小可点尺寸，撑到 88rpx（≈45.8px）；
+       页面顶部右侧这是个孤立的图标键，点空就等于"更多"打不开。 */
+    width: 88rpx; height: 88rpx; flex-shrink: 0;
     border-radius: 50%;
     background: var(--feige-surface-muted);
     display: flex; align-items: center; justify-content: center;
@@ -607,39 +653,37 @@ onMounted(() => {
   &__showcase { padding: 0 0 8rpx; }
   &__showcase-head { display: flex; align-items: baseline; gap: 12rpx; padding: 0 28rpx 14rpx; }
   &__showcase-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__showcase-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__showcase-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
   &__showcase-scroll { width: 100%; white-space: nowrap; }
   &__showcase-track { display: inline-flex; gap: 14rpx; padding: 4rpx 28rpx 12rpx; }
   &__goods {
     display: inline-flex; flex-direction: column; gap: 8rpx;
     width: 200rpx; padding: 12rpx;
-    background: var(--feige-surface); border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-lg);
+    background: var(--feige-surface); border: 1PX solid var(--feige-border); border-radius: var(--feige-radius-lg);
     &:active { transform: scale(0.97); }
   }
   &__goods-cover {
     width: 100%; height: 176rpx; border-radius: var(--feige-radius-md);
     background: var(--feige-surface-muted); display: block;
-    &--ph { display: flex; align-items: center; justify-content: center; }
   }
-  &__goods-ph { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__goods-title {
     width: 100%;
-    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.4;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.4;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
     white-space: normal; box-sizing: border-box;
   }
   &__goods-price { font-size: calc(26rpx * var(--feige-font-scale, 1)); }
   /* 帖子流：Threads 式分隔线列表 */
-  &__list { display: flex; flex-direction: column; border-top: 1rpx solid var(--feige-border); }
-  &__item { padding: 24rpx 28rpx; border-bottom: 1rpx solid var(--feige-border); display: flex; flex-direction: column; gap: 10rpx; }
+  &__list { display: flex; flex-direction: column; border-top: var(--feige-divider-width) solid var(--feige-divider-color); }
+  &__item { padding: 24rpx 28rpx; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); display: flex; flex-direction: column; gap: 10rpx; }
   &__item-head { display: flex; align-items: center; gap: 12rpx; }
   &__item-author { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__item-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__item-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   /* 非公开态徽标（仅作者可见）：推到行尾，与时间区分开 */
   &__item-state {
     margin-left: auto; padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
   }
   &__item-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__item-body {
@@ -650,7 +694,7 @@ onMounted(() => {
   &__item-stats { display: flex; align-items: center; gap: 44rpx; }
   &__item-act { display: inline-flex; align-items: center; gap: 10rpx; }
   &__item-act-icon { width: 32rpx; height: 32rpx; }
-  &__item-act-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__item-act-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
   /* 统一空态：淡灰图标 + 加粗标题 + 淡色描述，全部居中 */
   &__empty {
     display: flex; flex-direction: column; align-items: center; text-align: center;
@@ -658,4 +702,7 @@ onMounted(() => {
   }
   &__empty-icon { width: 72rpx; height: 72rpx; opacity: 0.45; }
 }
+/* H5 下 Taro 的 button 不是原生 button，text-align 缺省 start：
+   关注 / 私信两个胶囊的标签会顶到左边缘、被圆角切掉（390 实测「关注」压到 x=0） */
+.v2-user__follow-btn, .v2-user__dm-btn { text-align: center; }
 </style>

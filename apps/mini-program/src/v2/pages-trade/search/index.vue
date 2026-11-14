@@ -2,6 +2,7 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-search feige-page">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
+    <LowcodeShell page-key="search-shell" />
     <view class="v2-search__bar">
       <view class="v2-search__back feige-press" :aria-label="t('mini.common.back')" @tap="goBack">
         <view class="feige-i feige-i-chevron-gray v2-search__back-icon" />
@@ -57,16 +58,14 @@
       >{{ t('mini.search.tabErrands') }}</text>
     </view>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.search.searching') }}</text></view>
+    <FeigeSkeleton v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="handleSearch" />
 
     <view v-else-if="state === 'empty'" class="v2-search__empty-zone">
-      <view class="feige-phase v2-search__empty">
-        <view class="feige-empty__icon"><view class="feige-i feige-i-search-gray v2-search__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ emptyTitle }}</text>
+      <FeigeEmpty class="v2-search__empty" icon="feige-i-search-gray" :title="emptyTitle">
         <text v-if="searched" class="v2-search__empty-desc">{{ t('mini.search.noResults') }}</text>
-      </view>
+      </FeigeEmpty>
       <view v-if="!searched && scope === 'content' && hotTopics.length > 0" class="v2-search__topics">
         <view class="v2-search__topics-head"><text class="v2-search__topics-title">{{ t('mini.tpl.hot-topics') }}</text></view>
         <view class="v2-search__hot-list">
@@ -121,10 +120,7 @@
         class="v2-search__goods-row feige-press"
         @tap="openListing(listing.id)"
       >
-        <image v-if="goodsCoverUrlOf(listing)" class="v2-search__goods-thumb" :src="goodsCoverUrlOf(listing)" mode="aspectFill" lazy-load />
-        <view v-else class="v2-search__goods-thumb v2-search__goods-thumb--ph">
-          <view class="feige-i feige-i-image-gray v2-search__goods-ph-icon" />
-        </view>
+        <FeigeImage v-if="goodsCoverUrlOf(listing)" class="v2-search__goods-thumb" :src="goodsCoverUrlOf(listing)" mode="aspectFill" />
         <view class="v2-search__goods-main">
           <text class="v2-search__goods-title"><text v-for="(seg, i) in highlightSegments(listing.title, lastQuery)" :key="i" :class="{ 'v2-search__hit': seg.hit }">{{ seg.text }}</text></text>
           <text class="v2-search__goods-seller">{{ listing.seller?.handle ?? t('mini.tpl.unknown-seller') }}</text>
@@ -159,11 +155,14 @@
          未搜时浏览进行中跑腿单（真实端点 listOpenErrandOrders）；
          输入关键词搜索时端点未落定，如实渲染「待接线」提示，不造假结果。 -->
     <view v-else-if="scope === 'errand'" class="v2-search__list">
-      <view v-if="errandPending" class="v2-search__errand-pending">
-        <view class="feige-empty__icon"><view class="feige-i feige-i-bolt-indigo v2-search__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ t('mini.search.errandPendingTitle') }}</text>
+      <FeigeEmpty
+        v-if="errandPending"
+        class="v2-search__errand-pending"
+        icon="feige-i-bolt-indigo"
+        :title="t('mini.search.errandPendingTitle')"
+      >
         <text class="v2-search__empty-desc">{{ t('mini.search.errandPendingDesc') }}</text>
-      </view>
+      </FeigeEmpty>
       <template v-else>
         <text class="v2-search__summary">{{ t('mini.tpl.total-2') }} {{ errandItems.length }} {{ t('mini.search.errandUnit') }}{{ hasMore ? t('mini.tpl.pull-up-for-more') : '' }}</text>
         <view
@@ -245,6 +244,10 @@ import { errorTextOf, studentVerifyGuideText, describePageError, type PageErrorK
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../../pages/shared/content-status'
 import { highlightSegments } from '../../shared/search-highlight'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
+import FeigeImage from '../../pages/shared/FeigeImage.vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -592,6 +595,14 @@ function openUser(userId: string): void {
 
 /** 统一顶栏左返回：优先回退上一页，页面栈为空时回首页 tab。 */
 function goBack(): void {
+  // H5：走外壳 routeStack（Taro.navigateBack 对 hash 直跳不生效，会点了没反应）
+  if (process.env.TARO_ENV === 'h5') {
+    const shellBack = (globalThis as { __feigeBack?: () => void }).__feigeBack
+    if (typeof shellBack === 'function') {
+      shellBack()
+      return
+    }
+  }
   Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' }))
 }
 
@@ -765,6 +776,11 @@ defineExpose({
 })
 
 onMounted(() => {
+  // 作用域直达：?scope=goods|user|errand 决定初始 tab，非法值保持默认 content（不猜）。
+  const initialScope = Taro.useRouter?.().params?.scope
+  if (initialScope === 'goods' || initialScope === 'user' || initialScope === 'errand') {
+    scope.value = initialScope
+  }
   // 初始态即 empty：搜索页没有"自动加载全部"的语义
   void loadHotTopics()
   void loadHotWords()
@@ -798,7 +814,7 @@ onMounted(() => {
     align-items: center;
     gap: 18rpx;
     padding: 22rpx 4rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
   }
   &__goods-thumb {
@@ -807,9 +823,7 @@ onMounted(() => {
     border-radius: var(--feige-radius-md);
     background: var(--feige-surface-muted);
     flex-shrink: 0;
-    &--ph { display: flex; align-items: center; justify-content: center; }
   }
-  &__goods-ph-icon { width: 44rpx; height: 44rpx; opacity: 0.6; }
   &__goods-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
   &__goods-title {
     font-size: calc(26rpx * var(--feige-font-scale, 1));
@@ -819,31 +833,31 @@ onMounted(() => {
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
   &__goods-seller {
-    font-size: calc(21rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  &__goods-price { flex-shrink: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); }
+  &__goods-price { flex-shrink: 0; font-size: calc(32rpx * var(--feige-font-scale, 1)); }
   /* 跑腿结果行（项1）：标题+取送地 左，价格+状态 右，发丝线分隔 */
   &__errand-row {
     display: flex; align-items: center; gap: 18rpx;
     padding: 22rpx 4rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
   }
   &__errand-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
   &__errand-title {
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   &__errand-meta {
-    font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   &__errand-side { flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6rpx; }
-  &__errand-price { font-size: calc(30rpx * var(--feige-font-scale, 1)); }
+  &__errand-price { font-size: calc(32rpx * var(--feige-font-scale, 1)); }
   &__errand-state {
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
     padding: 2rpx 12rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted);
   }
   &__errand-pending { display: flex; flex-direction: column; align-items: center; gap: 12rpx; padding: 56rpx 0; text-align: center; }
@@ -853,15 +867,16 @@ onMounted(() => {
   &__hotwords-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__hotwords-chips { display: flex; flex-wrap: wrap; gap: 16rpx; }
   &__chip--hot { display: flex; align-items: center; gap: 8rpx; }
-  &__hotwords-rank { color: var(--feige-cta); font-weight: 700; font-size: calc(22rpx * var(--feige-font-scale, 1)); }
+  &__hotwords-rank { color: var(--feige-cta); font-weight: 700; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+  /* 搜索栏：与公共 FeigeTopbar 同高（88rpx = 46px）——返回键 64rpx、字段 68rpx、上下各 10rpx */
   &__bar {
     position: sticky; top: 0; z-index: 20;
     display: flex;
     align-items: center;
     gap: 16rpx;
-    padding: calc(env(safe-area-inset-top, 0px) + 16rpx) 28rpx 16rpx;
-    background: var(--feige-surface);
-    border-bottom: 1rpx solid var(--feige-hairline);
+    padding: calc(env(safe-area-inset-top, 0px) + 10rpx) 28rpx 10rpx;
+    background: var(--feige-bg);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
   }
   &__back {
     width: 64rpx; height: 64rpx; flex-shrink: 0;
@@ -871,16 +886,18 @@ onMounted(() => {
   &__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
   &__field {
     flex: 1;
+    position: relative;
     display: flex;
     align-items: center;
     gap: 14rpx;
-    height: 76rpx;
+    height: 68rpx;
     padding: 0 26rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border-radius: var(--feige-radius-full);
   }
+  /* 占位叠层：跳过左侧 30rpx 图标 + 14rpx 间距，与输入文字起点对齐 */
   &__glyph { width: 30rpx; height: 30rpx; }
-  &__input { flex: 1; height: 76rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__input { flex: 1; height: 68rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   /* 方向 B：输入框清空钮（与二手发现页 × 同语系） */
   &__clear {
     flex-shrink: 0;
@@ -894,32 +911,39 @@ onMounted(() => {
   &__hit { color: var(--feige-primary); font-weight: 700; }
   &__go {
     flex-shrink: 0;
-    height: 76rpx;
-    line-height: 76rpx;
+    /* Taro H5 原生 button 默认 width:100%，在 flex 行内会吃满容器把搜索条顶出视口 */
+    width: auto;
+    height: 68rpx;
+    line-height: 68rpx;
     padding: 0 30rpx;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-primary-contrast);
     border: 0;
     border-radius: var(--feige-radius-full);
-    font-size: calc(27rpx * var(--feige-font-scale, 1));
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     &::after { border: 0; }
-    &[disabled] { opacity: 0.45; }
+    /* 禁用态不压整颗蓝底：换灰面 + 次级字，保证可读 */
+    &[disabled] {
+      opacity: 1;
+      background: var(--feige-surface-muted);
+      color: var(--feige-text-secondary);
+    }
   }
   &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__empty-zone { display: flex; flex-direction: column; }
-  &__empty { gap: 12rpx; padding: 56rpx 0 12rpx; align-items: center; }
+  &__empty { gap: 16rpx; padding: 48rpx 0 24rpx; align-items: center; }
   &__empty-desc { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); text-align: center; }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__list { padding: 26rpx 28rpx; display: flex; flex-direction: column; }
-  &__summary { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__summary { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   /* 用户域结果项：与内容结果卡通栏同口径，只放昵称 + 右箭头（契约只给 handle） */
   &__user-card {
     display: flex;
     align-items: center;
     gap: 18rpx;
     padding: 26rpx 4rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
   }
   &__user-glyph { flex: none; width: 36rpx; height: 36rpx; opacity: 0.75; }
@@ -927,7 +951,7 @@ onMounted(() => {
   &__user-arrow { flex: none; width: 26rpx; height: 26rpx; opacity: 0.45; }
   /* 结果项：Threads 式通栏 + 发丝线分隔（同 dm-list 口径） */
   &__card {
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     padding: 26rpx 4rpx;
     display: flex;
     flex-direction: column;
@@ -937,7 +961,7 @@ onMounted(() => {
   &__card-meta {
     display: flex;
     gap: 16rpx;
-    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-tertiary);
   }
   &__board { color: var(--feige-primary); font-weight: 600; }
@@ -947,9 +971,9 @@ onMounted(() => {
   &__state-tag {
     margin-left: auto; padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600; white-space: nowrap;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; white-space: nowrap;
   }
-  &__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__body {
     font-size: calc(26rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
@@ -968,7 +992,7 @@ onMounted(() => {
   &__hot-row {
     display: flex; align-items: center; gap: 20rpx;
     padding: 20rpx 4rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
   }
   &__hot-rank {
@@ -980,7 +1004,7 @@ onMounted(() => {
   }
   &__hot-name {
     flex: 1; min-width: 0;
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   &__card-topics { display: flex; flex-wrap: wrap; gap: 12rpx; }

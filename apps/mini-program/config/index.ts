@@ -25,6 +25,12 @@ type WebpackChainStub = {
     filename: (pattern: string) => void
     chunkFilename: (pattern: string) => void
   }
+  /** weapp 链上只用到"遍历 minimizer 并 tap 参数"这一面（改 terser ascii_only 用）。 */
+  optimization: {
+    minimizers: {
+      values: () => Array<{ tap: (fn: (args: unknown) => unknown) => unknown }>
+    }
+  }
 }
 
 // 编译期单一来源：Taro CLI 在加载本配置前已设置 TARO_ENV / NODE_ENV。
@@ -150,6 +156,30 @@ export default defineConfig(async (merge) => {
         ],
       },
       webpackChain(chain: WebpackChainStub) {
+        // 中文按 UTF-8 直出，不转 `\uXXXX`（2026-11-07 实测）：四语语言包全静态进主包，
+        // 默认 terser 会把每个中日韩字符写成 6 字节的 `\uXXXX`，而 UTF-8 只占 3 字节。
+        // 本机 dist-weapp/common.js 实测 60781 处转义 ≈ 178KB 纯浪费；主包贴着 2MB 上限，
+        // 这一项直接决定能否发布。微信开发者工具与真机均按 UTF-8 读 .js，源码产物同为 UTF-8。
+        // 注意 `output.charset=false` 在 Taro 的 weapp 链上不生效（minimizer 是自行注册的 TerserPlugin），
+        // 必须直接改 terser 的 format.ascii_only。
+        for (const minimizer of chain.optimization.minimizers.values()) {
+          minimizer.tap((args: unknown) => {
+            const option = Array.isArray(args) ? args[0] : args
+            if (!option || typeof option !== 'object') return args
+            const terserOptions = (option as { terserOptions?: Record<string, unknown> }).terserOptions
+            if (!terserOptions) return args
+            // Taro 4 的 terserOptions 里仍留着已弃用的 `output`（与 `format` 互斥），
+            // 两个同时存在 terser 会直接报 "Please only specify either output or format"。
+            const format = { ...((terserOptions.format ?? {}) as Record<string, unknown>) }
+            const legacyOutput = terserOptions.output as Record<string, unknown> | undefined
+            if (legacyOutput) {
+              Object.assign(format, legacyOutput)
+              delete terserOptions.output
+            }
+            terserOptions.format = { ...format, ascii_only: false }
+            return args
+          })
+        }
         chain.merge({
           optimization: {
             splitChunks: {
@@ -205,6 +235,12 @@ export default defineConfig(async (merge) => {
       // 拿到 30 天缓存的旧样式配新 JS（本轮冒烟即现场：新样式 40 分钟后仍不生效）。
       // css/js 文件名加 contenthash 后，immutable 缓存语义才成立。
       webpackChain(chain: WebpackChainStub) {
+        // 2026-11-10 尝试过的方向，已撤回：`optimization.sideEffects = false` 能让
+        // @tarojs/components 的 customElements.define 回到产物里（注册处 1 → 99），
+        // 但同时让 taro-textarea-core 真正实例化，发布页的 composer 多行框变成一个
+        // 覆盖整屏的原生 textarea，整页内容被压到看不见（实测截图全白）。
+        // 该问题属于 Taro H5 组件侧，不在页面样式层，故不在构建配置里硬改；
+        // 现场证据与未闭环结论见 audit-findings 报告 §7.补.34.4 / §7.补.34.5。
         const cssPlugin =
           chain.plugins.get('MiniCssExtractPlugin') || chain.plugins.get('miniCssExtractPlugin')
         cssPlugin?.tap((args) => {

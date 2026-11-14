@@ -21,28 +21,30 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <!-- 服务端访问策略拒绝（accessGranted=false 占位返回）：不猜内容，只给认证引导 -->
-    <view v-else-if="restricted" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-lock-gray v2-detail__restricted-glyph" /></view>
-      <text class="v2-detail__restricted">{{ restrictedText }}</text>
+    <FeigeEmpty v-else-if="restricted" icon="feige-i-lock-gray" :title="restrictedText">
       <text v-if="content?.excerpt" class="v2-detail__excerpt">{{ content.excerpt }}</text>
       <button class="feige-button v2-detail__retry" @tap="goVerify">{{ t('mini.contentDetail.verifyCta') }}</button>
-    </view>
+    </FeigeEmpty>
 
-    <view v-else-if="state === 'empty'" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-detail__restricted-glyph" /></view>
-      <text class="feige-empty__title">{{ t('mini.contentDetail.empty') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="state === 'empty'"
+      icon="feige-i-comment-gray"
+      :title="t('mini.contentDetail.empty')"
+    />
 
     <view v-else class="v2-detail__panel">
-      <!-- 管理模式黄条（仅管理员本人开启后可见）：提醒当前长按主帖/评论出管理菜单 -->
-      <view v-if="adminModeEnabled" class="v2-detail__admin-banner">
-        <view class="feige-i feige-i-shield-indigo v2-detail__admin-banner-icon" />
-        <text>{{ t('mini.common.adminModeOn') }}</text>
-      </view>
       <!-- ═══════════════════════════════════════════════════════════
-           顶部壳（低代码可配区 / top shell slot）
-           —— 主帖卡：作者行/标题/正文/话题/投票/串文/媒体/动作行/统计/本人操作
-           —— 后续低代码化可整体替换为配置化卡片；本层业务逻辑保持不动
+           顶部运营壳（低代码可配区 / top shell slot）
+           —— 默认不渲染；发布 content-detail-shell 后在主帖卡上方插入公告/运营位
+           —— 主帖卡保持原生，避免把作者行/投票/串文等业务逻辑搬进低代码
+           ═══════════════════════════════════════════════════════════ -->
+      <LowcodeShell page-key="content-detail-shell" />
+      <!-- 不设"管理模式"提示条：管理身份来自后台授权，不需要在正文顶部长期昭示 -->
+
+      <!-- ═══════════════════════════════════════════════════════════
+           主帖卡（原生业务芯，不在壳槽位内）
+           —— 作者行/标题/正文/话题/投票/串文/媒体/动作行/统计/本人操作
+           —— 节点级外观由上方 content-detail-shell 与页面皮肤共同覆盖
            ═══════════════════════════════════════════════════════════ -->
       <view class="feige-card v2-detail__main" @longpress="onPostLongPress">
         <!-- 主帖：Threads 式排版——作者行置顶（头像+粗昵称+灰时间+关注胶囊），正文白底黑字大号 -->
@@ -298,7 +300,10 @@
       <!-- 评论区：Threads 式流式列表（无边框卡），楼中楼为灰底圆角块 -->
       <view class="v2-detail__comments">
         <view class="v2-detail__comments-head">
-          <text class="v2-detail__section">{{ comments.length > 0 ? t('mini.tpl.reply-count', { p1: comments.length }) : t('mini.common.replyAction') }}</text>
+          <!-- 回复数取服务端总数（stats.commentCount），不取 comments.length：
+               列表一页只挂 20 层，用已加载数会让「心 5 / 3 条回复」在同一个页面里互相打脸；
+               有更多页时下面还有「加载更多回复」，总数 + 可展开才对得上。 -->
+          <text class="v2-detail__section">{{ replyCountHeadline }}</text>
           <!-- Threads 式排序切换（对标 "↑↓ 热门 ∨"）：热门=HOTTEST / 最新=NEWEST，服务端排序 -->
           <text class="v2-detail__sort" @tap="switchCommentSort">
             ↑↓ {{ commentSort === 'HOTTEST' ? t('mini.tpl.hot') : t('mini.tpl.latest') }} <text class="v2-detail__sort-caret">∨</text>
@@ -306,24 +311,24 @@
         </view>
 
         <!-- 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：正文/媒体/互动栏不被整页错误页替换 -->
-        <view v-if="commentLoadError" class="v2-detail__comments-error" @tap="retryComments">
+        <view v-if="commentLoadError" class="v2-detail__comments-error" @tap="onCommentsErrorTap">
           <text>{{ commentLoadError }}</text>
-          <text class="v2-detail__comments-retry">{{ t('mini.tpl.tap-to-retry') }}</text>
+          <text v-if="!commentsGone" class="v2-detail__comments-retry">{{ t('mini.tpl.tap-to-retry') }}</text>
         </view>
 
         <view v-if="comments.length === 0 && !commentLoadError" class="v2-detail__empty">{{ t('mini.tpl.no-replies-yet-be-the-first') }}</view>
-        <view v-for="comment in comments" :id="`c-${comment.id}`" :key="comment.id" class="v2-detail__comment" :class="{ 'v2-detail__comment--expanded': expandedReplies[comment.id] }">
+        <view v-for="comment in renderedComments" :id="`c-${comment.id}`" :key="comment.id" class="v2-detail__comment" :class="{ 'v2-detail__comment--expanded': expandedReplies[comment.id] }">
           <view class="v2-detail__comment-row" @longpress="openCommentMenu(comment)">
             <view class="v2-detail__comment-avatar-col feige-press" @tap="openCommenter(comment)">
-              <view class="feige-avatar feige-avatar--sm" :class="{ 'v2-detail__avatar--img': avatarUrlOf(comment.author) }">
-                <image v-if="avatarUrlOf(comment.author)" class="v2-detail__avatar-img" :src="avatarUrlOf(comment.author)!" mode="aspectFill" />
-                <template v-else>{{ avatarInitialOf(comment.author) }}</template>
+              <view class="feige-avatar feige-avatar--sm" :class="{ 'v2-detail__avatar--img': commentAvatarUrlOf(comment) }">
+                <image v-if="commentAvatarUrlOf(comment)" class="v2-detail__avatar-img" :src="commentAvatarUrlOf(comment)!" mode="aspectFill" />
+                <template v-else>{{ commentAvatarInitialOf(comment) }}</template>
               </view>
             </view>
             <view class="v2-detail__comment-main">
               <!-- Threads 头部顺序（2026-10-07 实测）：昵称(常规字重，可点进主页) + 时间 + t('mini.tpl.author')标 -->
               <view class="v2-detail__comment-head">
-                <text class="v2-detail__comment-author" @tap="openCommenter(comment)">{{ displayNameOf(comment.author) }}</text>
+                <text class="v2-detail__comment-author" @tap="openCommenter(comment)">{{ commentDisplayNameOf(comment) }}</text>
                 <text class="v2-detail__comment-time">{{ relativeTimeOf(comment.createdAt) }}</text>
                 <text v-if="isOpComment(comment)" class="v2-detail__comment-op">{{ t('mini.tpl.author') }}</text>
               </view>
@@ -402,14 +407,14 @@
           <view v-if="expandedReplies[comment.id]" class="v2-detail__replies-block">
             <view v-for="reply in repliesByComment[comment.id] ?? []" :key="reply.id" class="v2-detail__reply" @longpress.stop="openCommentMenu(reply)">
               <view class="v2-detail__reply-col">
-                <view class="feige-avatar v2-detail__reply-avatar feige-press" :class="{ 'v2-detail__avatar--img': avatarUrlOf(reply.author) }" @tap="openCommenter(reply)">
-                  <image v-if="avatarUrlOf(reply.author)" class="v2-detail__avatar-img" :src="avatarUrlOf(reply.author)!" mode="aspectFill" />
-                  <template v-else>{{ avatarInitialOf(reply.author) }}</template>
+                <view class="feige-avatar v2-detail__reply-avatar feige-press" :class="{ 'v2-detail__avatar--img': commentAvatarUrlOf(reply) }" @tap="openCommenter(reply)">
+                  <image v-if="commentAvatarUrlOf(reply)" class="v2-detail__avatar-img" :src="commentAvatarUrlOf(reply)!" mode="aspectFill" />
+                  <template v-else>{{ commentAvatarInitialOf(reply) }}</template>
                 </view>
               </view>
               <view class="v2-detail__reply-main">
                 <view class="v2-detail__reply-head">
-                  <text class="v2-detail__reply-author" @tap="openCommenter(reply)">{{ displayNameOf(reply.author) }}</text>
+                  <text class="v2-detail__reply-author" @tap="openCommenter(reply)">{{ commentDisplayNameOf(reply) }}</text>
                   <text class="v2-detail__comment-time">{{ relativeTimeOf(reply.createdAt) }}</text>
                   <text v-if="isOpComment(reply)" class="v2-detail__comment-op">{{ t('mini.tpl.author') }}</text>
                 </view>
@@ -523,7 +528,13 @@
          ═══════════════════════════════════════════════════════════ -->
     <!-- Threads 式底部：胶囊"添加回复"输入栏 + 分隔 + 图标操作行，合一个固定底栏；
          H5 端需抬高避让全局底栏（#h5-bottomnav z-index 更高，bottom:0 会被整条盖住） -->
-    <view class="v2-detail__bottombar" :class="{ 'v2-detail__bottombar--h5nav': !feigeWeappRuntime }">
+    <!-- 只在正文真的加载出来后出现：加载中/错误态（404、跨校 403、需学生认证）若还留着这条
+         "添加回复…"，等于对着一个看不见的内容开输入框——实测需学生认证的 403 帧底部就挂着它。 -->
+    <view
+      v-if="state === 'success'"
+      class="v2-detail__bottombar"
+      :class="{ 'v2-detail__bottombar--h5nav': !feigeWeappRuntime }"
+    >
       <!-- threads.com 实测：串页底栏只有回复胶囊（头像+占位+配图快捷钮），互动全在主帖内联动作行 -->
       <view class="v2-detail__replybar" @tap="focusComposer">
         <view class="feige-avatar v2-detail__replybar-avatar">{{ (selfNickname || t('mini.common.meLabel')).slice(0, 1) }}</view>
@@ -695,6 +706,40 @@
       @close="muteSheetVisible = false"
     />
 
+    <!-- 账号档案抽屉（用户处置卡）：事实来自服务端，解禁/解除禁言各一条反向出口 -->
+    <FeigeBottomSheet
+      :visible="userCardVisible"
+      :title="t('mini.tpl.user-record')"
+      show-close
+      @close="userCardVisible = false"
+    >
+      <view class="v2-detail__user-card">
+        <view v-if="userCardLoading" class="v2-detail__user-card-loading"><view class="feige-spinner" /></view>
+        <feige-error-phase v-else-if="userCardError" :text="userCardError" kind="error" @retry="loadUserCard" />
+        <template v-else>
+          <view v-for="(line, index) in userCardFacts" :key="index" class="v2-detail__user-card-fact">
+            <text>{{ line }}</text>
+          </view>
+          <view v-if="userCardActions.length > 0" class="v2-detail__user-card-actions">
+            <view
+              v-for="action in userCardActions"
+              :key="action.key"
+              class="v2-detail__user-card-action feige-press"
+              :class="{ 'v2-detail__user-card-action--busy': userCardBusy === action.key }"
+              @tap="runUserCardAction(action.key)"
+            >{{ userCardBusy === action.key ? t('mini.common.submitting') : action.label }}</view>
+          </view>
+          <text v-else class="v2-detail__user-card-hint">{{ t('mini.tpl.user-card-no-action') }}</text>
+        </template>
+      </view>
+    </FeigeBottomSheet>
+
+    <!-- 撤销条（处置后 6s 内可回滚）：点一次即反向调用，误操作不用再走一遍菜单 -->
+    <view v-if="undoState" class="v2-detail__undo feige-press" @tap="runUndo">
+      <text class="v2-detail__undo-text">{{ undoState.text }}</text>
+      <text class="v2-detail__undo-action">{{ t('mini.common.undo') }}</text>
+    </view>
+
     <!-- 举报向导（Threads 对齐）：分类 → 确认 → 提交（提交后平台核实处理） -->
     <FeigeBottomSheet :visible="reportSheetOpen" :title="reportSheetTitle" @close="closeReportSheet">
       <template v-if="reportPickedReason === null">
@@ -753,7 +798,9 @@
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import PrivacyAuthorizationSheet from '../shared/PrivacyAuthorizationSheet.vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 
 /**
  * V2 平行实现：内容详情。
@@ -767,8 +814,9 @@ import PrivacyAuthorizationSheet from '../shared/PrivacyAuthorizationSheet.vue'
  *   （单向关注语义，不做取消关注翻转），成功或重复关注冲突后按 FollowState.following 切"已关注"。
  * - 所有写操作幂等键由 client 统一生成并在重试中复用（见 services/api/client.ts）。
  */
-import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
 import Taro, { useShareAppMessage } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { V2ApiError, generateIdempotencyKey } from '../../services/api/client'
 import {
   addFavoriteItem,
@@ -818,6 +866,7 @@ import {
   type AuthorSnapshotPublic,
 } from '../../shared/anonymous-display'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
@@ -827,7 +876,10 @@ import { REACTIONS, type ReactionKind } from '../shared/reactions'
 import { REPORT_REASONS, reportReasonLabel as reasonText } from '../shared/report-reasons'
 import { isReportInCooldown, markReportSubmitted } from '../shared/report-guard'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
-import { adminModeEnabled, setAdminRole } from '../shared/admin-mode'
+import { setAdminRole } from '../shared/admin-mode'
+import { can } from '../shared/abilities'
+import { adminReason } from '../shared/admin-reasons'
+import { showReasonModal } from '../shared/editable-modal'
 import { alertAccountRestrictionOnEnter, assertWriteAllowed } from '../shared/account-restriction'
 import { requestSubscribe } from '../../shared/subscribe'
 import {
@@ -835,16 +887,23 @@ import {
   adminDeleteComment,
   adminDeleteContent,
   adminFeatureContent,
+  adminGetUserDetail,
   adminHideContent,
   adminMuteUser,
   adminPinContent,
+  adminRestoreContent,
+  adminUnfoldContent,
+  adminUnmuteUser,
+  adminListContentComments,
   MUTE_DURATION_LABELS,
+  type AdminUserDetail,
   type MuteDuration,
 } from '../../services/api/admin'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.page.contentDetail')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 /** 举报原因枚举已抽至 shared/report-reasons（feed 卡片菜单共用同一来源）。 */
@@ -861,6 +920,28 @@ const restrictedText = ref(studentVerifyGuideText())
 const comments = shallowRef<Comment[]>([])
 const nextCursor = ref<string | null>(null)
 const hasMoreComments = ref(false)
+/**
+ * 评论区分批渲染（与信息流同一手法）：评论区可以靠"加载更多"攒到几百层，每层还带回复、
+ * 媒体、行内动作，一次全挂就是成百上千节点——管理员逐层处置时最容易感到"点一下要等一下"。
+ *
+ * 只挂前 COMMENT_CHUNK 层，滚到底再放行；未挂出的楼层仍在 `comments` 里（计数、去重、
+ * 定位、乐观插入口径都不变）。被回复楼层的 `pageScrollTo` 定位会先把 limit 推到那一层，
+ * 否则"跳到某层"会跳到一个还没上屏的位置（和服务端分页无关，纯前端渲染窗口）。
+ */
+const COMMENT_CHUNK = 30
+const commentRenderLimit = ref(COMMENT_CHUNK)
+const renderedComments = computed(() => comments.value.slice(0, commentRenderLimit.value))
+
+/**
+ * 评论标题的回复数：服务端总数优先（`stats.commentCount`），退化到已加载层数。
+ * 只在列表里数会和服务端下发的总数打架——同一屏互动行写着心 5、标题写着 3 条回复，
+ * 用户没法判断到底有几条。有更多页时标题给总数、下方给「加载更多回复」，口径才自洽。
+ */
+const replyCountHeadline = computed(() => {
+  const total = content.value?.stats?.commentCount ?? 0
+  const count = total > 0 ? total : comments.value.length
+  return count > 0 ? t('mini.tpl.reply-count', { p1: count }) : t('mini.common.replyAction')
+})
 
 // ---------- 楼中楼（GET /comments/{id}/replies，按父评论就地分页） ----------
 // 以下 Record 全部整体替换写回，shallowRef 去掉深层代理开销。
@@ -918,13 +999,29 @@ function isAnonymousAuthor(author?: AuthorSnapshotPublic | null): boolean {
 function displayNameOf(author?: AuthorSnapshotPublic | null): string {
   return displayOf(author).name
 }
-/** 头像图片：匿名 → 契约 key 映射的本地卡通 png；实名 → avatarUrl；都无 → undefined（回落字母）。 */
-function avatarUrlOf(author?: AuthorSnapshotPublic | null): string | undefined {
-  return displayOf(author).avatarSrc ?? undefined
+
+/**
+ * 评论/回复作者的匿名口径合并：契约把"这条评论是匿名"标在 Comment 顶层 `anonymous`，
+ * 把脱敏后的 persona 放在 author 快照里。若服务端只标了顶层、author 里残留真实 handle，
+ * 直接按 handle 渲染就把真名露在页面上（此时 authorId 已是稳定别名，展示名更不该是真名）。
+ * 判定仍交给共享 helper（不在这里另造一套规则），只把顶层标记并进快照。
+ */
+function commentAuthorSnapshot(comment: Comment): AuthorSnapshotPublic | null {
+  const author = comment.author ?? null
+  if (!author) return null
+  return comment.anonymous && !isAnonymousAuthor(author) ? { ...author, anonymous: true } : author
 }
-/** 首字母兜底：匿名无图用"匿"，实名用 handle 首字（模板仅在无图分支渲染它）。 */
-function avatarInitialOf(author?: AuthorSnapshotPublic | null): string {
-  return displayOf(author).initial
+
+/** 评论/楼中楼回复的展示名出口（与 displayNameOf 同规则，额外并进评论级匿名标记）。 */
+function commentDisplayNameOf(comment: Comment): string {
+  return displayOf(commentAuthorSnapshot(comment)).name
+}
+/** 评论/回复头像：同样走合并后的快照——否则匿名评论会渲染出真实头像地址/真名首字母。 */
+function commentAvatarUrlOf(comment: Comment): string | undefined {
+  return displayOf(commentAuthorSnapshot(comment)).avatarSrc ?? undefined
+}
+function commentAvatarInitialOf(comment: Comment): string {
+  return displayOf(commentAuthorSnapshot(comment)).initial
 }
 
 /**
@@ -1057,7 +1154,7 @@ async function castVote(optionId: string): Promise<void> {
     poll.value = next
     // 投票计数变化同步回 stats 展示位（若有）：详情 stats 无投票位，无需 patch
   } catch (cause) {
-    void Taro.showToast?.({ title: errorTextOf(cause, t('mini.contentDetail.voteFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.contentDetail.voteFailed')))
   } finally {
     pollVoting.value = false
   }
@@ -1098,7 +1195,7 @@ async function onPartyAction(): Promise<void> {
       full: receipt.signedUpCount >= current.capacity,
     }
   } catch (cause) {
-    void Taro.showToast?.({ title: errorTextOf(cause, t('mini.contentDetail.voteFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.contentDetail.voteFailed')))
   } finally {
     partyActionSubmitting.value = false
   }
@@ -1121,9 +1218,9 @@ async function onPartyClose(): Promise<void> {
   try {
     await closeParty(contentId, { idempotencyKey: generateIdempotencyKey() })
     party.value = party.value ? { ...party.value, closedAt: new Date().toISOString() } : null
-    Taro.showToast({ title: t('mini.tpl.partyCloseDone'), icon: 'success' })
+    feigeToast(t('mini.tpl.partyCloseDone'), { icon: 'success' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.contentDetail.voteFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.contentDetail.voteFailed')))
   } finally {
     partyCloseSubmitting.value = false
   }
@@ -1173,16 +1270,16 @@ async function toggleFollow(): Promise<void> {
   try {
     const result = await setFollow({ targetUserId: author.authorId, follow: true })
     following.value = result.following
-    Taro.showToast({ title: t('mini.chat.toastFollowed'), icon: 'none' })
+    feigeToast(t('mini.chat.toastFollowed'))
   } catch (cause) {
     // 重复关注的冲突类错误（409/CONFLICT/FOLLOW_*）：静默吞掉并标记已关注，不误报失败
     const alreadyFollowing = cause instanceof V2ApiError
       && (cause.httpStatus === 409 || cause.code === 'CONFLICT' || /FOLLOW/i.test(cause.code))
     if (alreadyFollowing) {
       following.value = true
-      Taro.showToast({ title: t('mini.chat.toastFollowed'), icon: 'none' })
+      feigeToast(t('mini.chat.toastFollowed'))
     } else {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.contentDetail.followFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.contentDetail.followFailed')))
     }
   } finally {
     followSubmitting.value = false
@@ -1197,7 +1294,7 @@ async function startDm(): Promise<void> {
     const conversation = await createDmConversation({ peerUserId: author.authorId, source: 'CONTENT' })
     await Taro.navigateTo?.({ url: `/v2/pages/chat/index?id=${conversation.id}` })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.dmCreateFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.dmCreateFailed')))
   } finally {
     dmSubmitting.value = false
   }
@@ -1315,7 +1412,7 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
   } catch (cause) {
     patchStats({ reactionCount: previousCount })
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.common.reactFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.common.reactFailed')))
     }
   } finally {
     likeSubmitting.value = false
@@ -1392,7 +1489,7 @@ async function likeContent(): Promise<void> {
     } catch (cause) {
       patchStats({ reactionCount: previousCount })
       if (!isReactionDuplicate(cause)) {
-        Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? t('mini.tpl.failed-to-unlike') : t('mini.tpl.failed-to-remove-reaction')), icon: 'none' })
+        feigeToast(errorTextOf(cause, kind === 'LIKE' ? t('mini.tpl.failed-to-unlike') : t('mini.tpl.failed-to-remove-reaction')))
       }
     } finally {
       likeSubmitting.value = false
@@ -1409,7 +1506,7 @@ async function likeContent(): Promise<void> {
   } catch (cause) {
     patchStats({ reactionCount: previousCount })
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? t('mini.common.likeFailed') : t('mini.common.reactFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, kind === 'LIKE' ? t('mini.common.likeFailed') : t('mini.common.reactFailed')))
     }
   } finally {
     likeSubmitting.value = false
@@ -1509,7 +1606,7 @@ async function toggleCommentLike(comment: Comment): Promise<void> {
     commentLikedReactions.value = rest
     patchComment(comment.id, { reactionCount: previousCount })
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.common.likeFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.common.likeFailed')))
     }
   } finally {
     commentLikeSubmitting.value = { ...commentLikeSubmitting.value, [comment.id]: false }
@@ -1544,9 +1641,9 @@ async function onFavoriteFolderSelected(folderId: string, folderName: string): P
     favoritedItemId.value = item.id
     patchStats({ favoriteCount: (content.value?.stats?.favoriteCount ?? 0) + 1 })
     void Taro.vibrateShort?.() // 收藏成功：轻震动反馈（测试/不支持环境静默跳过）
-    Taro.showToast({ title: t('mini.tpl.saved-to-p1', { p1: (folderName) }), icon: 'none' })
+    feigeToast(t('mini.tpl.saved-to-p1', { p1: (folderName) }))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.favoriteFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.favoriteFailed')))
   } finally {
     favoriteSubmitting.value = false
   }
@@ -1560,9 +1657,9 @@ async function unfavoriteContent(): Promise<void> {
     await removeReaction(reactionId)
     favoritedItemId.value = ''
     patchStats({ favoriteCount: Math.max(0, (content.value?.stats?.favoriteCount ?? 1) - 1) })
-    Taro.showToast({ title: t('mini.tpl.removed-from-favorites'), icon: 'none' })
+    feigeToast(t('mini.tpl.removed-from-favorites'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-remove-favorite')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tpl.failed-to-remove-favorite')))
   } finally {
     favoriteSubmitting.value = false
   }
@@ -1592,17 +1689,17 @@ async function confirmRepost(): Promise<void> {
   const comment = repostComment.value.trim()
   if (!contentId.value || repostSubmitting.value) return
   if (!comment) {
-    Taro.showToast({ title: t('mini.contentDetail.repostNoteRequired'), icon: 'none' })
+    feigeToast(t('mini.contentDetail.repostNoteRequired'))
     return
   }
   repostSubmitting.value = true
   try {
     const rootId = content.value?.repostRoot ?? content.value?.id ?? contentId.value
     await repostContent(contentId.value, { rootContentId: rootId, comment })
-    Taro.showToast({ title: t('mini.contentDetail.repostSucceeded'), icon: 'success' })
+    feigeToast(t('mini.contentDetail.repostSucceeded'), { icon: 'success' })
     repostSheetOpen.value = false
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.repost-failed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tpl.repost-failed')))
   } finally {
     repostSubmitting.value = false
   }
@@ -1624,7 +1721,7 @@ const reportDetailCount = computed(() => Array.from(reportDetail.value.trim()).l
 /** 打开举报向导的统一闸门：防滥用前端限频（60s 冷却窗内先提示，服务端 429 由信封文案兜底）。 */
 function openReportTarget(target: { kind: 'CONTENT' | 'COMMENT'; id: string }): void {
   if (isReportInCooldown()) {
-    Taro.showToast({ title: t('mini.feed.reportCooldownHint'), icon: 'none' })
+    feigeToast(t('mini.feed.reportCooldownHint'))
     return
   }
   reportTarget.value = target
@@ -1667,10 +1764,10 @@ async function submitReport(): Promise<void> {
       ? await reportComment(target.id, body)
       : await reportContent(target.id, body)
     markReportSubmitted()
-    Taro.showToast({ title: receipt.status === 'RECEIVED' ? t('mini.contentDetail.reportAccepted') : t('mini.contentDetail.reportSubmitted'), icon: 'none' })
+    feigeToast(receipt.status === 'RECEIVED' ? t('mini.contentDetail.reportAccepted') : t('mini.contentDetail.reportSubmitted'))
     closeReportSheet()
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.contentDetail.reportFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.contentDetail.reportFailed')))
   } finally {
     reportSubmitting.value = false
   }
@@ -1697,14 +1794,11 @@ async function copyContentLink(): Promise<void> {
   const link = buildShareLink(contentDetailPath(contentId.value))
   if (!link) {
     // weapp 未注入 TARO_APP_H5_ORIGIN：产不出有效链接就明说，不复制死链（X-16）。
-    Taro.showToast({ title: t('mini.common.shareUnavailable'), icon: 'none' })
+    feigeToast(t('mini.common.shareUnavailable'))
     return
   }
   const outcome = await copyText(link)
-  Taro.showToast({
-    title: outcome.copied ? t('mini.common.linkCopied') : copyFailureHint(outcome.reason),
-    icon: 'none',
-  })
+  feigeToast(outcome.copied ? t('mini.common.linkCopied') : copyFailureHint(outcome.reason))
 }
 
 // ---------- 本人编辑 / 删除 ----------
@@ -1752,7 +1846,7 @@ async function saveEdit(): Promise<void> {
     content.value = updated
     editorVisible.value = false
     await loadMedia(updated)
-    Taro.showToast({ title: t('mini.tpl.saved'), icon: 'success' })
+    feigeToast(t('mini.tpl.saved'), { icon: 'success' })
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 409) {
       editError.value = t('mini.tpl.content-changed-refresh-and-retry')
@@ -1780,14 +1874,14 @@ async function confirmDelete(): Promise<void> {
   try {
     await deleteContent(contentId.value)
     void Taro.vibrateLong?.() // 删除不可逆：中震动确认
-    Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
+    feigeToast(t('mini.common.deleted'))
     try {
       await Taro.navigateBack?.()
     } catch {
       await Taro.switchTab?.({ url: '/v2/pages/feed/index' })
     }
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.deleteFailed')))
   }
 }
 
@@ -2149,6 +2243,7 @@ async function loadComments(): Promise<void> {
   const page = await listComments(contentId.value, { limit: 20, sort: commentSort.value })
   if (generation !== commentGeneration) return // 已被更新的排序切换作废
   comments.value = page.items
+  commentRenderLimit.value = COMMENT_CHUNK
   nextCursor.value = page.nextCursor
   hasMoreComments.value = page.hasMore && page.nextCursor !== null
   void resolveCommentMedia(page.items)
@@ -2156,14 +2251,27 @@ async function loadComments(): Promise<void> {
 
 // 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：此前整篇帖子被打成错误页
 const commentLoadError = ref('')
+/** 评论列表 404：透服务端「内容不存在或已删除」会让用户以为是正文没了（正文就在上面）。
+ *  这一档只说"评论加载失败"，并且不给重试键——真删了的话重试还是同一个答案。 */
+const commentsGone = ref(false)
 
 async function retryComments(): Promise<void> {
   commentLoadError.value = ''
   try {
+    commentsGone.value = false
     await loadComments()
   } catch (cause) {
-    commentLoadError.value = errorTextOf(cause, t('mini.common.commentLoadFailed'))
+    commentsGone.value = isResourceGone(cause)
+    commentLoadError.value = commentsGone.value
+      ? t('mini.common.commentLoadFailed')
+      : errorTextOf(cause, t('mini.common.commentLoadFailed'))
   }
+}
+
+/** 评论错误条整块可点重试；gone 档不给这个出口（点了也不会变） */
+function onCommentsErrorTap(): void {
+  if (commentsGone.value) return
+  void retryComments()
 }
 
 /** 服务端按码点限长（1000 码点，emoji 按字符计）；maxlength=2000 只挡 UTF-16 传输上限，CJK 长文必须码点预检。 */
@@ -2196,13 +2304,15 @@ async function loadMoreComments(): Promise<void> {
     const merged = new Map(comments.value.map((item) => [item.id, item]))
     for (const item of page.items) merged.set(item.id, item)
     comments.value = [...merged.values()]
+    // 新翻到的一页要直接上屏：否则"点了加载更多却没反应"（渲染窗口还停在上一批）
+    commentRenderLimit.value = Math.max(commentRenderLimit.value, comments.value.length)
     nextCursor.value = page.nextCursor
     hasMoreComments.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
     // 游标失败必须可见（此前只写 errorText 而它只在 error 分支渲染 = 静默吞掉）；
     // toast 提示 + 保留 hasMore，用户可再点"加载更多"重试
     if (generation === commentGeneration) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.common.commentLoadFailed')), icon: 'none' })
+      feigeToast(errorTextOf(cause, t('mini.common.commentLoadFailed')))
     }
   } finally {
     state.value = 'success'
@@ -2250,7 +2360,7 @@ async function submitComment(): Promise<void> {
       comments.value = [created, ...comments.value]
       void resolveCommentMedia([created])
     } else {
-      Taro.showToast({ title: t('mini.tpl.comment-posted'), icon: 'none' })
+      feigeToast(t('mini.tpl.comment-posted'))
     }
     commentLoadError.value = ''
     // 评论/回复成功后静默请求"评论回复提醒"订阅授权（拒绝/失败不阻塞）
@@ -2324,6 +2434,12 @@ async function submitReply(): Promise<void> {
       await fetchReplies(target.commentId, null)
     }
     // 滚动定位到被回复的楼层，让"刚发的回复"落在视线里
+    // 分批渲染下必须先放行到这一层：目标楼层没上屏时 `#c-<id>` 选择器找不到节点，
+    // pageScrollTo 会静默失败（还停在原地，看起来像"定位没生效"）。
+    const floorIndex = comments.value.findIndex((comment) => comment.id === target.commentId)
+    if (floorIndex >= 0 && floorIndex + 1 > commentRenderLimit.value) {
+      commentRenderLimit.value = floorIndex + 1
+    }
     Taro.nextTick?.(() => {
       const result = Taro.pageScrollTo?.({ selector: `#c-${target.commentId}`, duration: 300 })
       result?.catch?.(() => undefined)
@@ -2393,6 +2509,25 @@ useShareAppMessage?.(() => ({
 }))
 
 /**
+ * 触底两段式（评论区分批渲染）：渲染窗口还没放完就先放一批——用户滑到底看到的是"下面还有"，
+ * 而不是直接跳去请求下一页；渲染窗口放完之后才走服务端翻页。
+ * 好处是"加载更多"按钮与触底两条路都收敛到同一处判断，不会出现一边加数据一边又请求。
+ *
+ * 走运行时空值判断（不具名 import）：单测的 Taro mock 没有这个钩子，具名 import 会在
+ * setup 阶段直接抛 "No 'useReachBottom' export"，整页用例连带全红；真机上有钩子才注册。
+ */
+const reachBottomHook = (Taro as unknown as { useReachBottom?: (cb: () => void) => void }).useReachBottom
+if (typeof reachBottomHook === 'function') {
+  reachBottomHook(() => {
+    if (commentRenderLimit.value < comments.value.length) {
+      commentRenderLimit.value += COMMENT_CHUNK
+      return
+    }
+    if (hasMoreComments.value) void loadMoreComments()
+  })
+}
+
+/**
  * 本人评论判定：已删评论不再提供删除入口。2026-11-01 匿名改版解除 2026-10-15 的已知
  * 限制——契约 Comment 已下发 {@code ownedByViewer}（匿名评论对本人仍可识别），在场优先
  * 采信，本人匿名评论从此出「删除」入口；旧服务端不下发时保持旧口径回退（authorId 相等
@@ -2407,7 +2542,7 @@ function isSelfComment(comment: Comment): boolean {
 
 /** 评论者可跳主页（Threads：点头像/昵称进对方主页）；匿名/脱敏作者是别名不可跳——共享 helper 同口径。 */
 function commentAuthorInteractable(comment: Comment): boolean {
-  return canInteractWithAuthor(comment.author)
+  return canInteractWithAuthor(commentAuthorSnapshot(comment))
 }
 
 function openCommenter(comment: Comment): void {
@@ -2427,12 +2562,20 @@ function miniStackOf(comment: Comment): Array<{ key: string; initial: string; sr
   }
   const fromPreview = (comment.replyAuthors ?? []).map((author) => entryOf(author, `p-${author.authorId}`))
   if (fromPreview.length > 0) return fromPreview.slice(0, 3)
-  return (repliesByComment.value[comment.id] ?? []).slice(0, 3).map((reply) => entryOf(reply.author, `c-${reply.id}`))
+  // 本地缓存兜底走 commentAuthorSnapshot：reply 也是 Comment，匿名标记同样只在顶层
+  return (repliesByComment.value[comment.id] ?? [])
+    .slice(0, 3)
+    .map((reply) => entryOf(commentAuthorSnapshot(reply), `c-${reply.id}`))
 }
+
+// ---------- 处置理由（进 operation_audit） ----------
+/** 每条动作一句能读懂的人话；不再统一写"小程序处置"把审计压成一句话（审查 P0-3）。文案见 shared/admin-reasons.ts。 */
 
 // ---------- 评论长按菜单（Threads 口径：举报收在这里，行内只留点赞/回复/本人删除） ----------
 const commentMenuVisible = ref(false)
 const commentMenuTarget = ref<Comment | null>(null)
+/** 匿名评论追溯进行中的评论 id：防连点，同一条只发一次请求。 */
+const revealingCommentId = ref('')
 
 function openCommentMenu(comment: Comment): void {
   if (comment.state === 'DELETED') return
@@ -2453,13 +2596,30 @@ const commentMenuActions = computed(() => {
   } else {
     actions.push({ key: 'report', label: t('mini.common.report'), icon: 'feige-i-flag-red', danger: true })
   }
-  // 管理模式：他人评论尾部追加管理动作（删除评论/禁言/拉黑）；匿名作者 authorId 是别名，不做用户级处置
-  if (adminModeEnabled.value && !isSelfComment(target) && !isAnonymousAuthor(target.author)) {
+  // 管理动作：**删评论与用户级处置分开判**（审查 P0-4）。
+  // 删评论只需 commentId，匿名作者同样可删；禁言/拉黑需要真实 authorId，匿名时 authorId 是
+  // 别名、不承载真实用户，做了只会打到无关账号，故整组不渲染。
+  if (can('forum.contents') && !isSelfComment(target) && target.state !== 'DELETED') {
     actions.push(
       { key: 'admin-delete-comment', get label() { return t('mini.enums.data.delete-comment') }, icon: 'feige-i-trash-red', danger: true },
+    )
+  }
+  if (can('users.act') && !isSelfComment(target) && !isAnonymousAuthor(target.author)) {
+    actions.push(
       { key: 'admin-mute-comment', label: t('mini.common.muteUser'), icon: 'feige-i-clock-orange' },
       { key: 'admin-ban-comment', label: t('mini.common.blacklistUser'), icon: 'feige-i-warn-red', danger: true },
     )
+  }
+  // 账号档案（含解禁/解除禁言）：只读 users.read，与写权限 users.act 分开判——
+  // 能看档案不等于能处置，能不能点按钮由抽屉内 users.act 再判一次。
+  if (can('users.read') && !isAnonymousAuthor(target.author) && target.author?.authorId) {
+    actions.push({ key: 'admin-user-card', label: t('mini.tpl.user-record'), icon: 'feige-i-user-gray' })
+  }
+  // 匿名评论的作者追溯（P2-5）：公开面只给稳定别名，真实账号 ID 只有治理视角有
+  // （`GET /api/v2/admin/content/{id}/comments` 回真实 authorId + 匿名标志）。
+  // 这里刻意不把"追溯"做成处置前置，而是单独一项：先看是谁，再决定要不要处置。
+  if (can('users.read') && isAnonymousAuthor(target.author) && !isSelfComment(target)) {
+    actions.push({ key: 'admin-reveal-comment-author', label: t('mini.tpl.trace-comment-author'), icon: 'feige-i-user-gray' })
   }
   return actions
 })
@@ -2472,14 +2632,48 @@ function onCommentMenuPick(key: string): void {
   else if (key === 'delete') void removeComment(target)
   else if (key === 'reply') openReplySheet(target)
   else if (key === 'copy') void copyCommentText(target)
-  else if (key === 'admin-delete-comment') void runAdminAction(adminDeleteComment(target.id), t('mini.tpl.comment-deleted'))
+  else if (key === 'admin-delete-comment') void runAdminAction(adminDeleteComment(target.id, adminReason(t, 'comment')), t('mini.tpl.comment-deleted'))
   else if (key === 'admin-mute-comment') { muteSheetTargetAuthorId.value = target.author?.authorId ?? ''; muteSheetTargetLabel.value = displayNameOf(target.author); muteSheetVisible.value = true }
   else if (key === 'admin-ban-comment') void confirmBanAuthor(target.author?.authorId, displayNameOf(target.author))
+  else if (key === 'admin-user-card') void openUserCard(target.author?.authorId, displayNameOf(target.author))
+  else if (key === 'admin-reveal-comment-author') void revealCommentAuthor(target)
 }
 
-// ---------- 管理模式：主帖管理菜单 + 禁言时长子菜单 ----------
+/**
+ * 匿名评论作者追溯（P2-5）：治理视角评论列表回真实 authorId，但它是**按内容分页**的，
+ * 没有"按评论 ID 取单条"的端点。这里从第一页顺序找：命中就打开账号档案抽屉，
+ * 找不到就如实说"这一页里没有"——绝不拿昵称或别名去猜一个人。
+ *
+ * 只扫第一页（最多 50 条）是权衡：评论长贴里翻到很深的楼层时追溯会失败，
+ * 但把整条评论流全部拉下来只为查一个人，对手机流量与等待时间都不划算。
+ */
+async function revealCommentAuthor(target: Comment): Promise<void> {
+  if (revealingCommentId.value) return
+  revealingCommentId.value = target.id
+  try {
+    const page = await adminListContentComments(contentId.value, { limit: 50 })
+    const hit = (page.items || []).find((row) => row.commentId === target.id)
+    if (!hit) {
+      feigeToast(t('mini.tpl.trace-comment-not-found'))
+      return
+    }
+    await openUserCard(hit.authorId, displayNameOf(target.author))
+  } catch (cause) {
+    feigeToast((cause as Error)?.message || t('mini.tpl.trace-comment-failed'))
+  } finally {
+    revealingCommentId.value = ''
+  }
+}
+
+// ---------- 管理面板：主帖管理菜单（长按直出，能力驱动，动作可反向） ----------
 const adminPostSheetVisible = ref(false)
 const muteSheetVisible = ref(false)
+
+/** 详情页内的处置乐观标记：列表/详情契约不一定下发 pin/feature 状态，操作后就地翻出反向动作。 */
+const postPatches = reactive<{ pinned?: boolean; featured?: boolean }>({})
+/** 防连点：同一动作只允许一次在途请求。 */
+let adminPostInflight = ''
+
 /** 禁言/拉黑的目标作者：主帖菜单与评论菜单共用同一份子菜单，各自记录目标。 */
 const muteSheetTargetAuthorId = ref('')
 const muteSheetTargetLabel = ref(t('mini.tpl.this-user'))
@@ -2490,19 +2684,49 @@ const muteSheetActions: Array<{ key: string; label: string; icon: string; danger
     icon: 'feige-i-clock-orange',
   }))
 
-/** 管理动作统一出口：成功 toast、失败把服务端原因（或 TODO 未接入原因）原样上屏。 */
-async function runAdminAction(action: Promise<unknown>, successText: string): Promise<void> {
+/** 管理动作统一出口：成功 toast、失败把服务端原因原样上屏；返回值供调用方决定是否翻状态。 */
+// ---------- 撤销条（折叠/置顶/加精等可逆处置的 6s 一键回滚） ----------
+const undoState = ref<{ text: string; run: () => Promise<unknown> } | null>(null)
+let undoTimer: ReturnType<typeof setTimeout> | null = null
+
+function showUndo(text: string, run: () => Promise<unknown>): void {
+  if (undoTimer) clearTimeout(undoTimer)
+  undoState.value = { text, run }
+  undoTimer = setTimeout(() => { undoState.value = null }, 6000)
+}
+
+async function runUndo(): Promise<void> {
+  const entry = undoState.value
+  undoState.value = null
+  if (!entry) return
   try {
-    await action
-    Taro.showToast({ title: successText, icon: 'none' })
+    await entry.run()
+    feigeToast(t('mini.tpl.restored'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.operationFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
   }
 }
 
-/** 管理模式下长按主帖：弹出管理菜单（普通长按时长等于阅读手势，菜单关闭即恢复浏览）。 */
+onBeforeUnmount(() => {
+  if (undoTimer) clearTimeout(undoTimer)
+  undoTimer = null
+})
+
+async function runAdminAction(action: Promise<unknown>, successText: string, undo?: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await action
+    feigeToast(successText)
+    if (undo) showUndo(successText, undo)
+    return true
+  } catch (cause) {
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
+    return false
+  }
+}
+
+/** 有管理能力时长按主帖才弹管理菜单；普通用户长按仍是阅读手势，不拦截。 */
 function onPostLongPress(): void {
-  if (!adminModeEnabled.value) return
+  if (!can('forum.contents') && !can('users.act')) return
   if (!content.value) return
   void Taro.vibrateShort?.()
   adminPostSheetVisible.value = true
@@ -2511,28 +2735,48 @@ function onPostLongPress(): void {
 const adminPostSheetActions = computed(() => {
   const item = content.value
   if (!item) return []
-  const actions: Array<{ key: string; label: string; icon: string; danger?: boolean }> = [
-    { key: 'admin-hide', get label() { return t('mini.enums.data.hide-post') }, icon: 'feige-i-lock-gray' },
-    { key: 'admin-delete', get label() { return t('mini.enums.data.delete-post') }, icon: 'feige-i-trash-red', danger: true },
-    { key: 'admin-pin', get label() { return t('mini.enums.data.pin-post') }, icon: 'feige-i-trend-green' },
-    { key: 'admin-feature', get label() { return t('mini.enums.data.feature-post') }, icon: 'feige-i-star-gold' },
-  ]
-  if (authorInteractable.value) {
+  const actions: Array<{ key: string; label: string; icon: string; danger?: boolean }> = []
+  if (can('forum.contents')) {
+    // 已下架 → 只能恢复；否则给"折叠（或取消折叠）+ 删除"。
+    if (item.state === 'REMOVED') {
+      actions.push({ key: 'admin-restore', label: t('mini.tpl.restore-post'), icon: 'feige-i-lock-gray' })
+    } else {
+      actions.push(item.state === 'FOLDED'
+        ? { key: 'admin-unfold', get label() { return t('mini.tpl.unfold-post') }, icon: 'feige-i-lock-gray' }
+        : { key: 'admin-hide', get label() { return t('mini.enums.data.hide-post') }, icon: 'feige-i-lock-gray' })
+      actions.push({ key: 'admin-delete', get label() { return t('mini.enums.data.delete-post') }, icon: 'feige-i-trash-red', danger: true })
+      actions.push(postPatches.pinned
+        ? { key: 'admin-unpin', get label() { return t('mini.tpl.unpin-post') }, icon: 'feige-i-trend-green' }
+        : { key: 'admin-pin', get label() { return t('mini.enums.data.pin-post') }, icon: 'feige-i-trend-green' })
+      actions.push(postPatches.featured
+        ? { key: 'admin-unfeature', get label() { return t('mini.tpl.unfeature-post') }, icon: 'feige-i-star-gold' }
+        : { key: 'admin-feature', get label() { return t('mini.enums.data.feature-post') }, icon: 'feige-i-star-gold' })
+    }
+  }
+  if (can('users.act') && authorInteractable.value) {
     actions.push(
       { key: 'admin-mute', label: t('mini.common.muteUser'), icon: 'feige-i-clock-orange' },
       { key: 'admin-ban', label: t('mini.common.blacklistUser'), icon: 'feige-i-warn-red', danger: true },
       { key: 'admin-view-user', get label() { return t('mini.enums.data.view-profile') }, icon: 'feige-i-user-gray' },
     )
   }
+  if (can('users.read') && authorInteractable.value && item.author?.authorId) {
+    actions.push({ key: 'admin-user-card', get label() { return t('mini.tpl.user-record') }, icon: 'feige-i-user-gray' })
+  }
   return actions
 })
 
-/** 拉黑确认弹窗（主帖/评论菜单共用）。 */
+/** 拉黑确认弹窗（主帖/评论菜单共用）；确认框可顺手写理由，留空用默认那句。 */
 async function confirmBanAuthor(authorId: string | undefined, label: string): Promise<void> {
   if (!authorId) return
-  const confirmed = await Taro.showModal({ title: t('mini.common.blacklistUser'), content: t('mini.tpl.block-p1-the-other-side-will-be-restricted', { p1: (label) }) })
+  const confirmed = await showReasonModal(
+    t('mini.common.blacklistUser'),
+    t('mini.tpl.block-p1-the-other-side-will-be-restricted', { p1: (label) }),
+    t('mini.tpl.admin-reason-editable-hint'),
+  )
   if (!confirmed.confirm) return
-  await runAdminAction(adminBanUser(authorId, true), t('mini.tpl.user-blocked'))
+  const reason = confirmed.text || adminReason(t, 'ban')
+  await runAdminAction(adminBanUser(authorId, true, reason), t('mini.tpl.user-blocked'))
 }
 
 function onMuteDurationPick(key: string): void {
@@ -2541,37 +2785,169 @@ function onMuteDurationPick(key: string): void {
   muteSheetTargetAuthorId.value = ''
   const duration = key.replace('mute-', '') as MuteDuration
   if (!authorId || !MUTE_DURATION_LABELS[duration]) return
-  void runAdminAction(adminMuteUser(authorId, duration), t('mini.tpl.muted-p1', { p1: (MUTE_DURATION_LABELS[duration]) }))
+  void runAdminAction(adminMuteUser(authorId, duration, adminReason(t, 'mute')), t('mini.tpl.muted-p1', { p1: (MUTE_DURATION_LABELS[duration]) }))
 }
 
 async function onAdminPostPick(key: string): Promise<void> {
   adminPostSheetVisible.value = false
   const item = content.value
   if (!item) return
-  if (key === 'admin-hide') { await runAdminAction(adminHideContent(item.id), t('mini.tpl.post-hidden')); return }
-  if (key === 'admin-delete') {
-    const confirmed = await Taro.showModal({ title: t('mini.tpl.deleted-by-admin'), content: t('mini.tpl.this-cannot-be-undone-delete-this-post') })
-    if (!confirmed.confirm) return
-    try {
-      await adminDeleteContent(item.id)
-      void Taro.vibrateLong?.()
-      Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
-      Taro.navigateBack()
-    } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
+  if (adminPostInflight) return
+  adminPostInflight = key
+  try {
+    if (key === 'admin-hide') {
+      await runAdminAction(adminHideContent(item.id, adminReason(t, 'fold')), t('mini.tpl.post-hidden'), () => adminUnfoldContent(item.id, adminReason(t, 'unfold')))
+      return
     }
-    return
+    if (key === 'admin-unfold') {
+      await runAdminAction(adminUnfoldContent(item.id, adminReason(t, 'unfold')), t('mini.tpl.unfolded'), () => adminHideContent(item.id, adminReason(t, 'fold')))
+      return
+    }
+    if (key === 'admin-restore') {
+      await runAdminAction(adminRestoreContent(item.id, adminReason(t, 'restore')), t('mini.tpl.restored'), () => adminDeleteContent(item.id, adminReason(t, 'delete')))
+      return
+    }
+    if (key === 'admin-delete') {
+      // 确认与理由合一：可编辑确认框里写一句（留空用默认理由），不额外多一层弹窗
+      const confirmed = await showReasonModal(
+        t('mini.tpl.deleted-by-admin'),
+        t('mini.tpl.this-cannot-be-undone-delete-this-post'),
+        t('mini.tpl.admin-reason-editable-hint'),
+      )
+      if (!confirmed.confirm) return
+      const reason = confirmed.text || adminReason(t, 'delete')
+      try {
+        await adminDeleteContent(item.id, reason)
+        void Taro.vibrateLong?.()
+        feigeToast(t('mini.common.deleted'))
+        Taro.navigateBack()
+      } catch (cause) {
+        feigeToast(errorTextOf(cause, t('mini.common.deleteFailed')))
+      }
+      return
+    }
+    if (key === 'admin-pin') {
+      if (await runAdminAction(adminPinContent(item.id, true, adminReason(t, 'pin')), t('mini.common.pinned'), async () => {
+        await adminPinContent(item.id, false, adminReason(t, 'unpin'))
+        postPatches.pinned = false
+      })) postPatches.pinned = true
+      return
+    }
+    if (key === 'admin-unpin') {
+      if (await runAdminAction(adminPinContent(item.id, false, adminReason(t, 'unpin')), t('mini.tpl.unpinned'), async () => {
+        await adminPinContent(item.id, true, adminReason(t, 'pin'))
+        postPatches.pinned = true
+      })) postPatches.pinned = false
+      return
+    }
+    if (key === 'admin-feature') {
+      if (await runAdminAction(adminFeatureContent(item.id, true, adminReason(t, 'feature')), t('mini.tpl.featured'), async () => {
+        await adminFeatureContent(item.id, false, adminReason(t, 'unfeature'))
+        postPatches.featured = false
+      })) postPatches.featured = true
+      return
+    }
+    if (key === 'admin-unfeature') {
+      if (await runAdminAction(adminFeatureContent(item.id, false, adminReason(t, 'unfeature')), t('mini.tpl.unfeatured'), async () => {
+        await adminFeatureContent(item.id, true, adminReason(t, 'feature'))
+        postPatches.featured = true
+      })) postPatches.featured = false
+      return
+    }
+    if (key === 'admin-mute') {
+      muteSheetTargetAuthorId.value = item.author?.authorId ?? ''
+      muteSheetTargetLabel.value = mainAuthorDisplay.value.name
+      muteSheetVisible.value = true
+      return
+    }
+    if (key === 'admin-ban') { await confirmBanAuthor(item.author?.authorId, mainAuthorDisplay.value.name); return }
+    if (key === 'admin-user-card') { await openUserCard(item.author?.authorId, mainAuthorDisplay.value.name); return }
+    if (key === 'admin-view-user') { openAuthorProfile() }
+  } finally {
+    adminPostInflight = ''
   }
-  if (key === 'admin-pin') { await runAdminAction(adminPinContent(item.id, true), t('mini.common.pinned')); return }
-  if (key === 'admin-feature') { await runAdminAction(adminFeatureContent(item.id, true), t('mini.tpl.featured')); return }
-  if (key === 'admin-mute') {
-    muteSheetTargetAuthorId.value = item.author?.authorId ?? ''
-    muteSheetTargetLabel.value = mainAuthorDisplay.value.name
-    muteSheetVisible.value = true
-    return
+}
+
+// ---------- 账号档案抽屉（P1 用户处置卡）：档案事实 + 解禁/解除禁言 ----------
+//
+// 事实源 GET /api/v2/admin/users/{id}（banned/mutedNow/mutedUntil 都由服务端给，不在客户端猜）；
+// 解禁/解除禁言各一条反向出口——审查发现此前全库只有 adminBanUser(id,true)，没有解除路径。
+const userCardVisible = ref(false)
+const userCardLoading = ref(false)
+const userCardError = ref('')
+const userCardTargetId = ref('')
+const userCardLabel = ref('')
+const userCardDetail = ref<AdminUserDetail | null>(null)
+const userCardBusy = ref<'UNBAN' | 'UNMUTE' | ''>('')
+
+const userCardFacts = computed(() => {
+  const detail = userCardDetail.value
+  if (!detail) return []
+  const lines = [
+    userCardLabel.value ? `${userCardLabel.value} · ${shortAccountId(detail.userId)}` : shortAccountId(detail.userId),
+    detail.banned ? t('mini.tpl.user-banned-yes') : t('mini.tpl.user-banned-no'),
+  ]
+  if (detail.banned && detail.banReason) lines.push(`${t('mini.tpl.user-ban-reason')} ${detail.banReason}`)
+  if (detail.mutedNow && detail.mutedUntil) lines.push(`${t('mini.tpl.user-muted-until')} ${formatDateTime(detail.mutedUntil)}`)
+  else lines.push(t('mini.tpl.user-not-muted'))
+  if (detail.lastActiveAt) lines.push(`${t('mini.tpl.user-last-active')} ${formatDateTime(detail.lastActiveAt)}`)
+  return lines
+})
+
+/** 处置动作按事实出：已封禁 → 解除封禁；禁言生效中 → 解除禁言；都没有就不给按钮。 */
+const userCardActions = computed<Array<{ key: 'UNBAN' | 'UNMUTE'; label: string }>>(() => {
+  const detail = userCardDetail.value
+  if (!detail || !can('users.act')) return []
+  const actions: Array<{ key: 'UNBAN' | 'UNMUTE'; label: string }> = []
+  if (detail.banned) actions.push({ key: 'UNBAN', label: t('mini.tpl.user-unban') })
+  if (detail.mutedNow) actions.push({ key: 'UNMUTE', label: t('mini.tpl.user-unmute') })
+  return actions
+})
+
+function shortAccountId(value: string | undefined): string {
+  return value ? `${value.slice(0, 8)}…` : '—'
+}
+
+async function openUserCard(authorId: string | undefined, label: string): Promise<void> {
+  if (!authorId) return
+  userCardTargetId.value = authorId
+  userCardLabel.value = label
+  userCardVisible.value = true
+  await loadUserCard()
+}
+
+async function loadUserCard(): Promise<void> {
+  if (!userCardTargetId.value) return
+  userCardLoading.value = true
+  userCardError.value = ''
+  userCardDetail.value = null
+  try {
+    userCardDetail.value = await adminGetUserDetail(userCardTargetId.value)
+  } catch (cause) {
+    userCardError.value = errorTextOf(cause, t('mini.tpl.user-card-failed'))
+  } finally {
+    userCardLoading.value = false
   }
-  if (key === 'admin-ban') { await confirmBanAuthor(item.author?.authorId, mainAuthorDisplay.value.name); return }
-  if (key === 'admin-view-user') { openAuthorProfile() }
+}
+
+async function runUserCardAction(key: 'UNBAN' | 'UNMUTE'): Promise<void> {
+  const detail = userCardDetail.value
+  if (!detail || userCardBusy.value !== '') return
+  userCardBusy.value = key
+  try {
+    if (key === 'UNBAN') {
+      await adminBanUser(detail.userId, false, adminReason(t, 'unban'))
+    } else {
+      await adminUnmuteUser(detail.userId, adminReason(t, 'unban'))
+    }
+    feigeToast(t(key === 'UNBAN' ? 'mini.tpl.user-unbanned' : 'mini.tpl.user-unmuted'))
+    // 事实已变：重新拉档案（不就地改 detail，免得把"解除成功"说成"从未封禁"）
+    await loadUserCard()
+  } catch (cause) {
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
+  } finally {
+    userCardBusy.value = ''
+  }
 }
 
 /** 复制评论文本（Threads 长按菜单口径）：纯文本进剪贴板，失败给可执行指引。 */
@@ -2579,10 +2955,7 @@ async function copyCommentText(comment: Comment): Promise<void> {
   const text = comment.body ?? ''
   if (!text) return
   const outcome = await copyText(text)
-  Taro.showToast({
-    title: outcome.copied ? t('mini.common.copied') : copyFailureHint(outcome.reason),
-    icon: 'none',
-  })
+  feigeToast(outcome.copied ? t('mini.common.copied') : copyFailureHint(outcome.reason))
 }
 
 /**
@@ -2621,9 +2994,9 @@ async function removeComment(comment: Comment): Promise<void> {
     }
     // 正在回复的目标就是被删楼层：回复目标如实清空（服务端对 DELETED 楼层的回复会拒）
     if (replyTarget.value?.commentId === comment.id) cancelReply()
-    Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
+    feigeToast(t('mini.common.deleted'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.deleteFailed')))
   } finally {
     commentDeleting.value = false
   }
@@ -2747,6 +3120,28 @@ onMounted(() => {
   box-sizing: border-box;
 }
 
+/* 撤销条：吸附在回复栏上方，点一次反向调用（6s 自动消失） */
+.v2-detail__user-card { display: flex; flex-direction: column; gap: 16rpx; padding-bottom: 12rpx; }
+.v2-detail__user-card-loading { display: flex; justify-content: center; padding: 24rpx 0; }
+.v2-detail__user-card-fact { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
+.v2-detail__user-card-actions { display: flex; flex-direction: column; gap: 14rpx; }
+.v2-detail__user-card-action { height: 84rpx; line-height: 84rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: var(--feige-on-cta); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+.v2-detail__user-card-action--busy { opacity: 0.6; }
+.v2-detail__user-card-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+
+.v2-detail__undo {
+  position: fixed; left: 28rpx; right: 28rpx;
+  bottom: calc(env(safe-area-inset-bottom) + 148rpx);
+  z-index: 900;
+  display: flex; align-items: center; justify-content: space-between; gap: 24rpx;
+  padding: 22rpx 28rpx; border-radius: 18rpx;
+  background: var(--feige-text); color: var(--feige-bg);
+  box-shadow: 0 12rpx 32rpx rgba(0, 0, 0, 0.18);
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
+}
+.v2-detail__undo-text { flex: 1; opacity: 0.86; }
+.v2-detail__undo-action { font-weight: 700; color: var(--feige-primary, #000000); }
+
 /* 主帖（无卡片，纯流式） */
 .v2-detail__panel { display: flex; flex-direction: column; }
 /* 管理模式黄条：详情页顶部流内提示（与信息流/个人中心同色口径） */
@@ -2759,8 +3154,8 @@ onMounted(() => {
 .v2-detail__admin-banner-icon { width: 30rpx; height: 30rpx; }
 .v2-detail__main { padding: 28rpx 32rpx 20rpx; display: flex; flex-direction: column; gap: 20rpx; }
 .v2-detail__restricted-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
-.v2-detail__restricted { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; }
-.v2-detail__excerpt { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__restricted { font-size: calc(32rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; }
+.v2-detail__excerpt { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__retry { margin: 8rpx auto 0; width: 280rpx; }
 
 .v2-detail__author-row { display: flex; align-items: center; gap: 16rpx; }
@@ -2774,12 +3169,12 @@ onMounted(() => {
 .v2-detail__anon-tag {
   padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
   background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   white-space: nowrap; flex-shrink: 0;
 }
 /* 本人匿名帖辅助行「对外展示为：{persona}」：比时间次一档的灰字，只在作者自己面前出现 */
 .v2-detail__anon-displayed {
-  font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
@@ -2797,8 +3192,8 @@ onMounted(() => {
 }
 .v2-detail__follow-btn {
   margin: 0; padding: 0 30rpx; height: 60rpx; line-height: 60rpx;
-  background: var(--feige-text); color: var(--feige-bg);
-  border: 0; border-radius: var(--feige-radius-full);
+  background: var(--feige-btn-bg); color: var(--feige-btn-text);
+  border: var(--feige-btn-border-width) solid var(--feige-btn-border-color); border-radius: var(--feige-btn-radius);
   font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
   &::after { border: 0; }
   &[disabled] { opacity: 0.45; }
@@ -2819,13 +3214,13 @@ onMounted(() => {
   border-radius: var(--feige-radius-full); background: var(--feige-surface-muted);
 }
 .v2-detail__state-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-.v2-detail__body { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; word-break: break-word; }
+.v2-detail__body { font-size: calc(32rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; word-break: break-word; }
 .v2-detail__topics { display: flex; flex-wrap: wrap; gap: 14rpx; margin-top: 16rpx; }
 .v2-detail__topic-chip {
   padding: 8rpx 22rpx;
   background: var(--feige-primary-soft);
   border-radius: var(--feige-radius-full);
-  font-size: calc(23rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   color: var(--feige-primary);
   font-weight: 600;
 }
@@ -2849,9 +3244,9 @@ onMounted(() => {
 .v2-detail__poll-option--mine .v2-detail__poll-bar { background: var(--feige-primary-lighter); opacity: 0.28; }
 .v2-detail__poll-row { position: relative; display: flex; align-items: center; gap: 12rpx; }
 .v2-detail__poll-mine { width: 28rpx; height: 28rpx; flex-shrink: 0; }
-.v2-detail__poll-label { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-detail__poll-label { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
 .v2-detail__poll-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-variant-numeric: tabular-nums; }
-.v2-detail__poll-total { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__poll-total { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 
 /* ── 组局卡（组局 v1 发布闭环）：与投票卡同口径的浅底信息块 + 报名按钮 ── */
 .v2-detail__party {
@@ -2866,22 +3261,22 @@ onMounted(() => {
   padding: 2rpx 14rpx; border-radius: var(--feige-radius-md);
 }
 .v2-detail__party-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-variant-numeric: tabular-nums; }
-.v2-detail__party-full { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); font-weight: 600; }
+.v2-detail__party-full { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); font-weight: 600; }
 .v2-detail__party-actions { display: flex; gap: 16rpx; margin-top: 12rpx; }
-.v2-detail__party-btn--close { color: var(--feige-danger); }
+.v2-detail__party-btn--close { color: var(--feige-danger-text); }
 .v2-detail__roster-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 120; display: flex; align-items: flex-end; }
 .v2-detail__roster { width: 100%; max-height: 60vh; overflow-y: auto; background: var(--feige-bg, #fff); border-radius: 24rpx 24rpx 0 0; padding: 32rpx; box-sizing: border-box; }
-.v2-detail__roster-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; display: block; margin-bottom: 16rpx; }
+.v2-detail__roster-title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 600; display: block; margin-bottom: 16rpx; }
 .v2-detail__roster-row { display: flex; align-items: center; gap: 16rpx; padding: 16rpx 0; font-size: calc(26rpx * var(--feige-font-scale, 1)); }
-.v2-detail__roster-no { color: var(--feige-text-tertiary, #999); width: 48rpx; }
+.v2-detail__roster-no { color: var(--feige-text-tertiary, #767676); width: 48rpx; }
 .v2-detail__roster-name { flex: 1; }
-.v2-detail__roster-time { color: var(--feige-text-tertiary, #999); font-size: calc(22rpx * var(--feige-font-scale, 1)); }
-.v2-detail__roster-error { color: var(--feige-danger); }
+.v2-detail__roster-time { color: var(--feige-text-tertiary, #767676); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+.v2-detail__roster-error { color: var(--feige-danger-text); }
 .v2-detail__party-row { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; }
 .v2-detail__party-btn {
   margin-top: 8rpx; height: 72rpx; line-height: 72rpx;
-  background: var(--feige-text); color: var(--feige-bg);
-  border: 0; border-radius: var(--feige-radius-lg);
+  background: var(--feige-btn-bg); color: var(--feige-btn-text);
+  border: var(--feige-btn-border-width) solid var(--feige-btn-border-color); border-radius: var(--feige-btn-radius);
   font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
   &::after { border: 0; }
   &:active { transform: scale(0.98); }
@@ -2893,14 +3288,14 @@ onMounted(() => {
 /* 串文项：Threads 式串联行（无卡片底）——头像列下挂竖线连到下一环，正文行右侧展开 */
 .v2-detail__thread-item { display: flex; align-items: stretch; gap: 16rpx; }
 .v2-detail__thread-avatar-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
-.v2-detail__thread-avatar { width: 56rpx; height: 56rpx; font-size: 21rpx; } /* a11y:fixed: 头像首字母随容器固定 */
+.v2-detail__thread-avatar { width: 56rpx; height: 56rpx; font-size: 24rpx; } /* a11y:fixed: 头像首字母随容器固定 */
 .v2-detail__thread-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; padding: 4rpx 0 12rpx; }
-.v2-detail__thread-author { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+.v2-detail__thread-author { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
 .v2-detail__thread-body {
   font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
-.v2-detail__stats { display: flex; gap: 20rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-detail__stats { display: flex; gap: 20rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-detail__stats-actors { text-decoration: underline; text-underline-offset: 6rpx; text-decoration-color: var(--feige-border-strong); }
 
 /* 互动明细（作者可见）：底部弹层，头像首字 + 展示名 + 档位 emoji */
@@ -2919,15 +3314,15 @@ onMounted(() => {
   padding-bottom: env(safe-area-inset-bottom);
 }
 .v2-actors__head { display: flex; align-items: baseline; gap: 12rpx; padding: 28rpx 32rpx 16rpx; border-bottom: 2rpx solid var(--feige-border); }
-.v2-actors__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+.v2-actors__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .v2-actors__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-actors__list { max-height: 50vh; padding: 8rpx 32rpx 24rpx; box-sizing: border-box; }
 .v2-actors__row { display: flex; align-items: center; gap: 20rpx; padding: 18rpx 0; border-bottom: 2rpx solid var(--feige-border); }
 .v2-actors__row:last-child { border-bottom: none; }
-.v2-actors__name { flex: 1; min-width: 0; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-actors__name { flex: 1; min-width: 0; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v2-actors__emoji { font-size: calc(32rpx * var(--feige-font-scale, 1)); flex-shrink: 0; }
 .v2-actors__hint { padding: 24rpx 0; text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
-  &--error { color: var(--feige-danger); }
+  &--error { color: var(--feige-danger-text); }
 }
 .v2-detail__pill-with-icon { display: inline-flex; align-items: center; gap: 8rpx; }
 .v2-detail__pill-icon { width: 26rpx; height: 26rpx; }
@@ -2952,7 +3347,7 @@ onMounted(() => {
   padding: 4rpx 16rpx;
   border-radius: var(--feige-radius-full);
   background: rgba(0, 0, 0, 0.55);
-  text { color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
+  text { color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
 }
 .v2-detail__media-glyph { width: 44rpx; height: 44rpx; margin-bottom: 12rpx; }
 .v2-detail__media-image { width: 100%; height: 440rpx; border-radius: 32rpx; background: var(--feige-surface-muted); }
@@ -2967,31 +3362,31 @@ onMounted(() => {
 /* 评论区：Threads 式流式（无卡片框） */
 .v2-detail__comments {
   padding: 12rpx 32rpx 24rpx; display: flex; flex-direction: column; gap: 8rpx;
-  border-top: 1rpx solid var(--feige-border);
+  border-top: var(--feige-divider-width) solid var(--feige-divider-color);
 }
 .v2-detail__comments-head { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
 .v2-detail__sort { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); padding: 8rpx 0; }
-.v2-detail__sort-caret { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__sort-caret { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__section { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); padding: 12rpx 0 8rpx; }
-.v2-detail__comment { padding: 18rpx 0; border-bottom: 1rpx solid var(--feige-border); }
+.v2-detail__comment { padding: 18rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
 .v2-detail__comment:last-of-type { border-bottom: 0; }
 .v2-detail__comment-row { display: flex; align-items: flex-start; gap: 16rpx; }
 .v2-detail__comment-avatar-col { padding-top: 2rpx; }
 .v2-detail__comment-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
 .v2-detail__comment-head { display: flex; align-items: center; gap: 10rpx; }
 /* Threads 字阶（2026-10-07 实测 15px 体系）：评论昵称常规字重（非粗体），时间/徽章同阶灰色 */
-.v2-detail__comment-author { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-detail__comment-author { font-size: calc(32rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 头部顺序（实测）：昵称 → 时间 → "· 作者"标（灰色无底色） */
 .v2-detail__comment-op { flex-shrink: 0; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__comment-time { flex-shrink: 0; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-detail__comment-body { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.45; word-break: break-word; }
+.v2-detail__comment-body { font-size: calc(32rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.45; word-break: break-word; }
 /* 评论配图（V64）：右缩进与媒体/串文同轴，圆角网格；占位格与图同尺寸 */
 .v2-detail__comment-media { display: flex; flex-wrap: wrap; gap: 8rpx; }
 .v2-detail__comment-media-img { width: 280rpx; height: 280rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
 .v2-detail__comment-media-ph {
   width: 280rpx; height: 280rpx; border-radius: 16rpx; background: var(--feige-surface-muted);
   display: flex; align-items: center; justify-content: center;
-  color: var(--feige-text-tertiary); font-size: calc(22rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 .v2-detail__comment-foot { display: flex; align-items: center; gap: 44rpx; padding-top: 4rpx; }
 /* 评论操作行：Threads 同款线性图标 + 计数（0 时隐藏），点赞红、回复灰 */
@@ -3001,10 +3396,10 @@ onMounted(() => {
 /* 点赞弹跳（点按按钮 scale 1→1.3→1，200ms，紧凑回弹） */
 .v2-detail__comment-act-icon--pop { animation: v2-detail-heart-pop 0.2s ease; }
 .v2-detail__comment-act-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-.v2-detail__comment-act--on { color: var(--feige-danger); }
-.v2-detail__comment-act--on .v2-detail__comment-act-count { color: var(--feige-danger); }
+.v2-detail__comment-act--on { color: var(--feige-danger-text); }
+.v2-detail__comment-act--on .v2-detail__comment-act-count { color: var(--feige-danger-text); }
 .v2-detail__comment-delete { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-detail__empty { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); text-align: center; padding: 36rpx 0; }
+.v2-detail__empty { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); text-align: center; padding: 36rpx 0; }
 
 /* ── 楼中楼（2026-10-09 实测 threads.com 串页）：回复列表无竖向连接线，嵌套层级靠缩进表达，
    行与行之间用发丝线分隔（与 feed 同一 --feige-hairline 口径）；旧"脊柱线"已按实测移除 ── */
@@ -3021,13 +3416,13 @@ onMounted(() => {
 }
 /* Threads "显示回复"：主文字色（非灰），无破折号装饰；展开过一次后带迷你头像堆叠（本地缓存渐进增强） */
 .v2-detail__replies-toggle { display: inline-flex; align-items: center; gap: 12rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; }
-.v2-detail__replies-mini { width: 32rpx; height: 32rpx; font-size: 16rpx; box-shadow: 0 0 0 3rpx var(--feige-bg); } /* a11y:fixed: 迷你头像首字母随容器固定 */
+.v2-detail__replies-mini { width: 44rpx; height: 44rpx; font-size: 24rpx; box-shadow: 0 0 0 3rpx var(--feige-bg); } /* a11y:fixed: 迷你头像首字母随容器固定 */
 .v2-detail__replies-mini + .v2-detail__replies-mini { margin-left: -12rpx; }
 /* 回复行（threads.com 实测 36px 头像 + 行间发丝线） */
 .v2-detail__reply { display: flex; align-items: flex-start; gap: 14rpx; padding: 20rpx 0; }
-.v2-detail__reply + .v2-detail__reply { border-top: 1rpx solid var(--feige-hairline); }
+.v2-detail__reply + .v2-detail__reply { border-top: var(--feige-divider-width) solid var(--feige-divider-color); }
 .v2-detail__reply-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
-.v2-detail__reply-avatar { width: 72rpx; height: 72rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); }
+.v2-detail__reply-avatar { width: 72rpx; height: 72rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
 .v2-detail__reply-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
 .v2-detail__reply-head { display: flex; align-items: center; gap: 10rpx; }
 .v2-detail__reply-author { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; }
@@ -3036,10 +3431,10 @@ onMounted(() => {
 .v2-detail__reply-mention { color: var(--feige-text-tertiary); }
 .v2-detail__reply-body--muted { color: var(--feige-text-tertiary); }
 
-.v2-detail__comments-error { display: flex; gap: 12rpx; align-items: center; padding: 12rpx 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+.v2-detail__comments-error { display: flex; gap: 12rpx; align-items: center; padding: 12rpx 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
 .v2-detail__comments-retry { color: var(--feige-text-secondary); font-weight: 600; }
 .v2-detail__more {
-  background: transparent; color: var(--feige-text-secondary); font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  background: transparent; color: var(--feige-text-secondary); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
   border: 0; margin: 0; padding: 12rpx 0; line-height: 1.5;
   &::after { border: 0; }
   &[disabled] { opacity: 0.5; }
@@ -3051,12 +3446,12 @@ onMounted(() => {
   left: 0; right: 0; bottom: 0;
   z-index: 20;
   background: var(--feige-bg);
-  border-top: 1rpx solid var(--feige-border);
+  border-top: var(--feige-divider-width) solid var(--feige-divider-color);
   padding: 16rpx 32rpx 14rpx;
   padding-bottom: calc(14rpx + env(safe-area-inset-bottom));
   display: flex; flex-direction: column; gap: 12rpx;
   /* H5 全局底栏（约 61PX 高）避让：整条抬到其上方；weapp 无全局底栏不启用 */
-  &--h5nav { bottom: 61PX; padding-bottom: calc(14rpx + env(safe-area-inset-bottom)); }
+  &--h5nav { bottom: var(--h5-bottomnav-h, 61PX); padding-bottom: calc(14rpx + env(safe-area-inset-bottom)); }
 }
 /* 平板三栏（≥900px）：底栏与中间列同宽对齐（避开左侧导航栏） */
 @media screen and (min-width: 900px) {
@@ -3071,13 +3466,14 @@ onMounted(() => {
   background: var(--feige-surface-muted);
   display: flex; align-items: center; gap: 16rpx; padding: 0 24rpx;
 }
-.v2-detail__replybar-avatar { width: 52rpx; height: 52rpx; font-size: 22rpx; flex-shrink: 0; } /* a11y:fixed: 输入栏头像首字母随容器固定 */
-.v2-detail__replybar-hint { color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-detail__replybar-avatar { width: 52rpx; height: 52rpx; font-size: 24rpx; flex-shrink: 0; } /* a11y:fixed: 输入栏头像首字母随容器固定 */
+/* 占位文字压在 #efefef 胶囊底上：tertiary #767676 只有 3.98:1，改用占位档 #6b6b6b=4.67 */
+.v2-detail__replybar-hint { color: var(--feige-text-placeholder); font-size: calc(26rpx * var(--feige-font-scale, 1)); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 胶囊尾部配图快捷钮（threads.com 回复胶囊右侧图片钮同位）：点按开回复弹层 */
 .v2-detail__replybar-quick { width: 36rpx; height: 36rpx; flex-shrink: 0; }
 .v2-detail__replytarget {
   display: flex; align-items: center; justify-content: space-between;
-  font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
   background: var(--feige-surface-muted);
   border-radius: var(--feige-radius-md);
   padding: 8rpx 20rpx;
@@ -3088,7 +3484,7 @@ onMounted(() => {
 /* ── 主帖内联动作行（2026-10-09 实测 threads.com：正文下图标+计数，长按点赞弹表态面板）── */
 .v2-detail__actrow { display: flex; align-items: center; gap: 44rpx; margin-top: 4rpx; }
 .v2-detail__act {
-  display: inline-flex; align-items: center; gap: 10rpx;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10rpx;
   margin: 0; padding: 14rpx 16rpx;
   background: transparent; border: 0;
   color: var(--feige-text-tertiary);
@@ -3097,7 +3493,7 @@ onMounted(() => {
   margin: -14rpx -16rpx;
   &::after { border: 0; }
   &[disabled] { opacity: 0.5; }
-  &--on { color: var(--feige-danger); }
+  &--on { color: var(--feige-danger-text); }
 }
 .v2-detail__act-icon { width: 36rpx; height: 36rpx; }
 /* 点赞弹跳（点按按钮 scale 1→1.3→1，200ms，紧凑回弹） */
@@ -3107,8 +3503,8 @@ onMounted(() => {
   50% { transform: scale(1.3); }
   100% { transform: scale(1); }
 }
-.v2-detail__act-count { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-.v2-detail__act-count--on { color: var(--feige-danger); }
+.v2-detail__act-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-detail__act-count--on { color: var(--feige-danger-text); }
 /* 作者行 ⋯（官方三点图标）：更多菜单入口（复制链接/收藏/举报） */
 .v2-detail__author-more { width: 56rpx; height: 56rpx; flex-shrink: 0; display: flex; align-items: center; justify-content: center; margin-left: auto; border-radius: 50%; }
 .v2-detail__author-more-icon { width: 34rpx; height: 34rpx; }
@@ -3135,19 +3531,19 @@ onMounted(() => {
 .v2-detail__report-detail-count {
   display: block;
   text-align: right;
-  font-size: calc(21rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-tertiary);
 }
 .v2-detail__report-submit {
   margin: 8rpx 0 0; width: 100%; height: 84rpx;
-  background: var(--feige-danger); color: #ffffff;
+  background: var(--feige-danger); color: var(--feige-on-cta);
   border: 0; border-radius: var(--feige-radius-full);
   font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
   &::after { border: 0; }
   &[disabled] { opacity: 0.5; }
 }
-.v2-detail__composer-count { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); align-self: flex-end; }
-.v2-detail__composer-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+.v2-detail__composer-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); align-self: flex-end; }
+.v2-detail__composer-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
 /* 错误条外壳（F3 §5.1 第 3 条）：原因占满剩余宽度，「下一步」贴右不换行 */
 .v2-detail__composer-errorbar { display: flex; align-items: center; gap: 16rpx; }
 .v2-detail__composer-errorbar .v2-detail__composer-error { flex: 1; min-width: 0; }
@@ -3164,7 +3560,7 @@ onMounted(() => {
   position: absolute; inset: 0; border-radius: 16rpx;
   background: rgba(0, 0, 0, 0.5);
   display: flex; align-items: center; justify-content: center;
-  color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); text-align: center;
+  color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); text-align: center;
 }
 .v2-detail__sheet-media-remove {
   position: absolute; top: -10rpx; right: -10rpx;
@@ -3177,7 +3573,7 @@ onMounted(() => {
   width: 152rpx; height: 152rpx; border-radius: 16rpx;
   border: 2rpx dashed var(--feige-border-strong);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8rpx;
-  color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 .v2-detail__sheet-media-add-icon { width: 32rpx; height: 32rpx; }
 
@@ -3209,11 +3605,11 @@ onMounted(() => {
 .v2-detail__sheet-grip { display: none; }
 .v2-detail__sheet-quote {
   display: flex; align-items: center; justify-content: space-between;
-  font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
 }
 .v2-detail__sheet-input {
   width: 100%; flex: 1; min-height: 200rpx;
-  font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55;
+  font-size: calc(32rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55;
   background: transparent;
   /* H5：穿透内层原生 textarea（同发布页根因） */
   .taro-textarea {
@@ -3225,7 +3621,7 @@ onMounted(() => {
 .v2-detail__sheet-topbar {
   display: flex; align-items: center; justify-content: space-between;
   padding: 24rpx 32rpx 12rpx;
-  border-bottom: 1rpx solid var(--feige-border);
+  border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
   flex-shrink: 0;
 }
 .v2-detail__sheet-cancel {
@@ -3233,24 +3629,24 @@ onMounted(() => {
   padding: 8rpx 0;
 }
 .v2-detail__sheet-title {
-  font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text);
+  font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text);
 }
 .v2-detail__sheet-author {
   display: flex; align-items: center; gap: 18rpx; flex-shrink: 0;
 }
 .v2-detail__sheet-author-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2rpx; }
-.v2-detail__sheet-author-name { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-detail__sheet-author-sub { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__sheet-author-name { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.v2-detail__sheet-author-sub { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 
 /* 匿名评论开关（与发帖页高级选项同一 checkbox 口径，仅影响展示） */
 .v2-detail__anon-row {
   display: flex; align-items: center; gap: 20rpx;
   padding: 20rpx 0; flex-shrink: 0;
-  border-bottom: 1rpx solid var(--feige-border);
+  border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
 }
 .v2-detail__anon-main { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
-.v2-detail__anon-label { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-.v2-detail__anon-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__anon-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+.v2-detail__anon-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__checkbox {
   width: 40rpx; height: 40rpx; border-radius: 12rpx; box-sizing: border-box;
   border: 2rpx solid var(--feige-border-strong); background: var(--feige-surface);
@@ -3270,7 +3666,7 @@ onMounted(() => {
 .v2-detail__sheet-post {
   margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
   /* Threads composer 口径：主行动键 CTA 蓝；禁用态灰底灰字（与发帖页发布键同一口径） */
-  background: var(--feige-cta); color: #ffffff;
+  background: var(--feige-cta); color: var(--feige-on-cta);
   border: 0; border-radius: var(--feige-radius-full);
   font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
   &::after { border: 0; }
@@ -3288,7 +3684,7 @@ onMounted(() => {
 }
 .v2-detail__editor-input {
   height: 84rpx; padding: 0 28rpx;
-  background: var(--feige-surface-muted);
+  background: var(--feige-field-bg);
   border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
   font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
 }

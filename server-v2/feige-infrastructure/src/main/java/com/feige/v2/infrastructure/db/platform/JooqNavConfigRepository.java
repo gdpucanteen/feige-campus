@@ -109,6 +109,10 @@ public final class JooqNavConfigRepository implements NavConfigStore {
             int height = root.path("height").isInt() ? root.path("height").asInt()
                     : NavConfigService.DEFAULT_HEIGHT;
             String borderStyle = textOr(root, "borderStyle", NavConfigService.DEFAULT_BORDER_STYLE);
+            int borderWidth = root.path("borderWidth").isInt() ? root.path("borderWidth").asInt()
+                    : NavConfigService.DEFAULT_BORDER_WIDTH;
+            String borderColor = root.path("borderColor").isTextual() ? root.path("borderColor").asText() : null;
+            String borderLineStyle = textOr(root, "borderLineStyle", NavConfigService.DEFAULT_BORDER_LINE_STYLE);
             JsonNode itemsNode = root.path("items");
             java.util.List<NavConfigService.NavItem> items = new java.util.ArrayList<>();
             if (itemsNode.isArray()) {
@@ -129,7 +133,8 @@ public final class JooqNavConfigRepository implements NavConfigStore {
                             n.path("badge").isTextual() ? n.path("badge").asText() : null));
                 }
             }
-            return new NavConfigService.NavConfig(items, background, color, selectedColor, height, borderStyle);
+            return new NavConfigService.NavConfig(items, background, color, selectedColor, height, borderStyle,
+                    borderWidth, borderColor, borderLineStyle);
         } catch (RuntimeException ex) {
             if (ex instanceof V2Exception) {
                 throw ex;
@@ -145,6 +150,11 @@ public final class JooqNavConfigRepository implements NavConfigStore {
         root.put("selectedColor", config.selectedColor());
         root.put("height", config.height());
         root.put("borderStyle", config.borderStyle());
+        root.put("borderWidth", config.borderWidth());
+        if (config.borderColor() != null) {
+            root.put("borderColor", config.borderColor());
+        }
+        root.put("borderLineStyle", config.borderLineStyle());
         ArrayNode items = root.putArray("items");
         for (NavConfigService.NavItem it : config.items()) {
             ObjectNode n = items.addObject();

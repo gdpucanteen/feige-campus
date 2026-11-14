@@ -11,10 +11,15 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.media.MediaObject;
 import com.feige.v2.platform.operation.ActivityApplicationService;
 import com.feige.v2.platform.operation.Activity;
+import com.feige.v2.platform.operation.ActivityCancellationNotifier;
+import com.feige.v2.platform.operation.ActivitySignupApplicationService;
+import com.feige.v2.platform.operation.ActivitySettlementApplicationService;
+import com.feige.v2.platform.port.ActivitySignupRepository;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.operation.AdminExportJobWorker;
 import com.feige.v2.platform.operation.AdminQueryService;
@@ -34,6 +39,7 @@ import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.platform.lowcode.LowcodeSchemaPrecheck;
 import com.feige.v2.web.security.V2Requests;
+import com.feige.v2.web.rest.campus.ActivityTicketPaymentSupport;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -66,41 +72,87 @@ public class V2AdminOperationController {
     private final AdminQueryService adminQueries;
     private final BoardApplicationService boards;
     private final ActivityApplicationService activities;
+    private final ActivitySettlementApplicationService settlements;
     private final AdminAuditService adminAudit;
     private final AdminExportJobWorker exportJobs;
     private final IdempotentRequestLog idempotency;
     private final MediaApplicationService mediaLibrary;
     private final AuditTrailPort auditTrail;
+    private final ActivitySignupApplicationService signups;
+    private final ActivityTicketPaymentSupport tickets;
+    private final UnitOfWork unitOfWork;
+    private final ActivityCancellationNotifier cancellationNotifier;
 
     public V2AdminOperationController(OperationApplicationService operations, PagePublisher pages,
                                       AdminQueryService adminQueries, BoardApplicationService boards,
-                                      ActivityApplicationService activities, AdminAuditService adminAudit,
+                                      ActivityApplicationService activities,
+                                      ActivitySettlementApplicationService settlements,
+                                      AdminAuditService adminAudit,
                                       AdminExportJobWorker exportJobs, IdempotentRequestLog idempotency,
-                                      MediaApplicationService mediaLibrary, AuditTrailPort auditTrail) {
+                                      MediaApplicationService mediaLibrary, AuditTrailPort auditTrail,
+                                      ActivitySignupApplicationService signups,
+                                      ActivityTicketPaymentSupport tickets, UnitOfWork unitOfWork,
+                                      ActivityCancellationNotifier cancellationNotifier) {
         this.operations = operations;
         this.pages = pages;
         this.adminQueries = adminQueries;
         this.boards = boards;
         this.activities = activities;
+        this.settlements = settlements;
         this.adminAudit = adminAudit;
         this.exportJobs = exportJobs;
         this.idempotency = idempotency;
         this.mediaLibrary = mediaLibrary;
         this.auditTrail = auditTrail;
+        this.signups = signups;
+        this.tickets = tickets;
+        this.unitOfWork = unitOfWork;
+        this.cancellationNotifier = cancellationNotifier;
     }
 
     // ------------------------------------------------------------------ 公告
 
+    /**
+     * 创建（并默认立即发布）公告。契约要求 `Idempotency-Key`，这里不再"收下但不读"：
+     *
+     * <p>服务端按 `操作者 + 本校 + announcements.create + 键值` 作用域落幂等记录；同键同体重放
+     * 直接返回首次落库的公告（按 id 重读当前状态），同键不同体 409 `IDEMPOTENT_KEY_REUSED`。
+     * 创建、发布与幂等完成标记在同一个 {@link UnitOfWork} 事务内提交，避免"公告已发、键没记上"
+     * 的重试二次落库；失败时释放未完成的抢占，允许客户端带同一个键重试。
+     */
     @PostMapping("/announcements")
     @ResponseStatus(HttpStatus.CREATED)
     public AnnouncementView publishAnnouncement(@RequestBody @Valid AnnouncementCreateRequest body,
                                                 HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
-        Announcement draft = operations.createAnnouncement(admin, body.title(), body.body());
-        Announcement result = body.publishImmediately() == null || body.publishImmediately()
-                ? operations.publishAnnouncement(admin, draft.id(), null, body.offlineAt())
-                : draft;
-        return toView(result);
+        IdempotencyKey key = requireIdempotencyKey(request);
+        String scopedKey = scopedKey(admin, "announcements.create", key);
+        String fingerprint = fingerprint("createAnnouncement",
+                body.title().trim(), body.body().trim(),
+                body.audience() == null || body.audience().isBlank()
+                        ? Announcement.AUDIENCE_ALL : body.audience().trim(),
+                Boolean.TRUE.equals(body.publishImmediately()) || body.publishImmediately() == null
+                        ? "publish" : "draft",
+                body.offlineAt() == null ? "" : body.offlineAt().toString());
+        AnnouncementView replay = replayAnnouncementIfPresent(admin, scopedKey, fingerprint);
+        if (replay != null) {
+            return replay;
+        }
+        reserveOrReject(scopedKey, fingerprint);
+        try {
+            Announcement result = unitOfWork.inTransaction(() -> {
+                Announcement draft = operations.createAnnouncement(admin, body.title(), body.body(), body.audience());
+                Announcement effective = body.publishImmediately() == null || body.publishImmediately()
+                        ? operations.publishAnnouncement(admin, draft.id(), null, body.offlineAt())
+                        : draft;
+                idempotency.complete(scopedKey, fingerprint, effective.id().value(), Instant.now());
+                return effective;
+            });
+            return toView(result);
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scopedKey);
+            throw ex;
+        }
     }
 
     /** 公告详情（契约 {@code adminGetAnnouncement}）：列表不解密正文，编辑弹窗按 id 取一次。 */
@@ -144,13 +196,12 @@ public class V2AdminOperationController {
     public record AnnouncementCreateRequest(@NotBlank @Size(max = 120) String title,
                                             @NotBlank String body,
                                             String audience,
-                                            PublicId boardId,
                                             Boolean publishImmediately,
                                             Instant offlineAt) {
     }
 
-    public record AnnouncementView(String id, String tenantId, String title, String body, String state,
-                                   Instant publishedAt, Instant offlineAt, long version) {
+    public record AnnouncementView(String id, String tenantId, String title, String body, String audience,
+                                   String state, Instant publishedAt, Instant offlineAt, long version) {
     }
 
     // ------------------------------------------------------------------ 页面模板
@@ -251,11 +302,6 @@ public class V2AdminOperationController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         IdempotencyKey key = requireIdempotencyKey(request);
         requireSchemaWithinLimit(body.schema());
-        // v3 内容在草稿创建时即 fail-fast（含 slug==pageKey 一致性，见 LowcodeSchemaPrecheck.requireV3Safe 重载）；
-        // 存量 v2 block 模型不带 schemaVersion，仍由发布闸门负责。
-        if (LowcodeSchemaPrecheck.declaresSchemaVersion(body.schema())) {
-            LowcodeSchemaPrecheck.requireV3Safe(body.schema(), body.slug());
-        }
         String scopedKey = scopedKey(admin, "pages.createDraft", key);
         String fingerprint = fingerprint("create", body.slug(), body.name(), body.schema());
         PageDraftView replay = replayDraftIfPresent(admin, scopedKey, fingerprint);
@@ -264,7 +310,17 @@ public class V2AdminOperationController {
         }
         reserveOrReject(scopedKey, fingerprint);
         try {
-            PagePublisher.DraftSnapshot snapshot = pages.createDraft(admin, body.slug(), body.name(), body.schema());
+            // v3 内容在草稿创建时即 fail-fast。预检比对的是逻辑页 pageKey（schema 声明），
+            // 不是方案 slug：同页多方案共用 pageKey，slug 只标识这一套方案。
+            PagePublisher.DraftSnapshot snapshot;
+            if (LowcodeSchemaPrecheck.declaresSchemaVersion(body.schema())) {
+                String pageKey = LowcodeSchemaPrecheck.declaredPageKey(body.schema());
+                LowcodeSchemaPrecheck.requireV3Safe(body.schema(), pageKey);
+                snapshot = pages.createDraft(admin, body.slug(), pageKey, body.name(), body.schema());
+            } else {
+                // 存量 v2 block 模型不带 schemaVersion，仍由发布闸门负责。
+                snapshot = pages.createDraft(admin, body.slug(), body.name(), body.schema());
+            }
             PageDraftView result = toDraftView(snapshot, "DRAFT");
             idempotency.complete(scopedKey, fingerprint, snapshot.template().id().value(), Instant.now());
             return result;
@@ -291,11 +347,11 @@ public class V2AdminOperationController {
         }
         requireSchemaWithinLimit(body.schema());
         PublicId templateId = requireId(pageId);
-        // 与 createDraft 同一口径：v3 修订落库前即 fail-fast。slug 取自模板头（append 的目标必有修订），
-        // 不让 slug≠pageKey 的修订进入 append-only 版本线。
+        // 与 createDraft 同一口径：v3 修订落库前即 fail-fast。比对的是模板逻辑页 pageKey，
+        // 不是方案 slug——同页多套方案各自 append，schema.pageKey 始终指向同一逻辑页。
         if (LowcodeSchemaPrecheck.declaresSchemaVersion(body.schema())) {
             LowcodeSchemaPrecheck.requireV3Safe(body.schema(),
-                    pages.headDraft(admin, templateId).template().slug());
+                    pages.headDraft(admin, templateId).template().pageKey());
         }
         String scopedKey = scopedKey(admin, "pages.appendDraft:" + templateId.value(), key);
         String fingerprint = fingerprint("append", templateId.value(), body.schema(), String.valueOf(body.expectedVersion()));
@@ -467,7 +523,8 @@ public class V2AdminOperationController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         FeedbackTicket ticket = switch (body.state() == null ? FeedbackState.IN_PROGRESS : body.state()) {
             case IN_PROGRESS -> operations.startHandlingFeedback(admin, body.feedbackId(), body.reply());
-            case RESOLVED, REJECTED -> operations.closeFeedback(admin, body.feedbackId(), body.reply());
+            case RESOLVED, REJECTED ->
+                    operations.closeFeedback(admin, body.feedbackId(), body.reply(), body.state().name());
         };
         return toView(ticket);
     }
@@ -495,7 +552,7 @@ public class V2AdminOperationController {
     }
 
     public record FeedbackView(String id, String tenantId, String submitterUserId, String category, String content,
-                               String state, Instant createdAt, String reply, Instant repliedAt) {
+                               String state, String outcome, Instant createdAt, String reply, Instant repliedAt) {
     }
 
     // ------------------------------------------------------------------ 导出
@@ -640,7 +697,7 @@ public class V2AdminOperationController {
 
     /**
      * 新建板块（契约 {@code BoardCreateRequest} → {@code board} 行）：slug 即唯一键 code 的来源，
-     * 重复 slug 409；description 在表上没有列，非空值由服务层响亮拒绝。建单落
+     * 重复 slug 409；description 自 V156 起是真实列（≤200 字，超长响亮 400）。建单落
      * {@code operation_audit}（BOARD_CREATE），服务层完成。
      */
     @PostMapping("/boards")
@@ -652,6 +709,19 @@ public class V2AdminOperationController {
         return toView(board);
     }
 
+    /**
+     * 编辑板块（V157，契约 {@code PUT /api/v2/admin/boards/{boardId}}）：建完还能改的五格——
+     * 名称/描述/仅认证可发帖/排序/上下线。slug 与 kind 是板块身份，不在编辑语义内；版本冲突 409。
+     */
+    @PutMapping("/boards/{boardId}")
+    public BoardView updateBoard(@PathVariable String boardId, @RequestBody @Valid BoardUpdateRequest body,
+                                 HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        Board board = boards.update(admin, requireId(boardId), new BoardApplicationService.UpdateBoard(body.name(),
+                body.description(), Boolean.TRUE.equals(body.requiresVerification()), body.sortIndex(), body.state()));
+        return toView(board);
+    }
+
     public record BoardCreateRequest(@NotBlank @Size(max = 32) String name,
                                      @Size(max = 32) String slug,
                                      @Size(max = 200) String description,
@@ -660,14 +730,23 @@ public class V2AdminOperationController {
                                      Integer sortIndex) {
     }
 
-    public record BoardView(String id, String tenantId, String name, String slug, Boolean requiresVerification,
-                            Integer sortIndex, String state) {
+    public record BoardUpdateRequest(@NotBlank @Size(max = 32) String name,
+                                     @Size(max = 200) String description,
+                                     Boolean requiresVerification,
+                                     @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(10000)
+                                     Integer sortIndex,
+                                     String state) {
+    }
+
+    public record BoardView(String id, String tenantId, String name, String slug, String description,
+                            Boolean requiresVerification, Integer sortIndex, String state) {
     }
 
     /**
      * 新建活动（契约 {@code ActivityCreateRequest} → {@code activity} 行）：起期在未来直接 OPEN
-     * （报名型活动"建单即开报"），票价 0 即免费；location/coverMediaId 在表上没有列，非空值由
-     * 服务层响亮拒绝。建单落 {@code operation_audit}（ACTIVITY_CREATE），服务层完成。
+     * （报名型活动"建单即开报"），票价 0 即免费；正文/地点都是真实列（V155/V158），
+     * {@code coverMediaId} 自 V158 起是真实列，服务层在落库前校验本租户/已过审/未删除。
+     * 建单落 {@code operation_audit}（ACTIVITY_CREATE），服务层完成。
      */
     @PostMapping("/activities")
     @ResponseStatus(HttpStatus.CREATED)
@@ -678,6 +757,100 @@ public class V2AdminOperationController {
                 body.description(), body.location(), body.capacity(), body.ticketAmountMinor(), body.currency(),
                 body.startsAt(), body.endsAt(), null, body.coverMediaId()));
         return toView(activity);
+    }
+
+    /**
+     * 活动详情（V158，契约 {@code GET /api/v2/admin/activities/{activityId}}）：编辑弹窗必须拿到
+     * 解密后的正文回填——管理端列表走通用读模型，投影的是 {@code body_ciphertext} 的不可读形态，
+     * 拿它当回填源会把正文覆盖成空。
+     */
+    @GetMapping("/activities/{activityId}")
+    public ActivityView getActivity(@PathVariable String activityId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        return toView(activities.byId(admin, requireId(activityId)));
+    }
+
+    /**
+     * 编辑活动文案与封面（V158/V161，契约 {@code PUT /api/v2/admin/activities/{activityId}}）：
+     * 只收标题/正文/地点/封面。时间、容量、票价刻意不在请求体里——改它们等于单方面变更用户已据此
+     * 报名的承诺条件，本迭代没有变更通知/退款链路，因此不提供入口；版本冲突 409。
+     */
+    @PutMapping("/activities/{activityId}")
+    public ActivityView updateActivity(@PathVariable String activityId,
+                                       @RequestBody @Valid ActivityUpdateCopyRequest body,
+                                       HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        Activity activity = activities.updateCopy(admin, requireId(activityId),
+                new ActivityApplicationService.UpdateActivityCopy(body.title(), body.description(), body.location(),
+                        body.coverMediaId()));
+        return toView(activity);
+    }
+
+    /**
+     * 取消活动（V159，契约 {@code POST /api/v2/admin/activities/{activityId}/cancel}）。
+     *
+     * <p>这是一条“状态 + 名单 + 钱”一起动的路径，必须同事务：活动落 CANCELLED、所有有效报名落 CANCELLED
+     * 并释放座位、已支付票逐笔登记原路退款。任一步失败整体回滚——不能出现“活动取消了，但用户还显示
+     * 报名成功、钱没退”的半程事实。退款用固定幂等键，响应丢包后重试不会重复退。
+     */
+    @PostMapping("/activities/{activityId}/cancel")
+    public ActivityCancelView cancelActivity(@PathVariable String activityId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        String traceId = TraceIdFilter.of(request);
+        record CancelOutcome(Activity activity,
+                             ActivitySignupApplicationService.ActivityCancelReceipt receipt,
+                             List<com.feige.v2.web.rest.money.V2PaymentController.RefundView> refunds) {
+        }
+        PublicId id = requireId(activityId);
+        CancelOutcome outcome = unitOfWork.inTransaction(() -> {
+            activities.cancel(admin, id);
+            ActivitySignupApplicationService.ActivityCancelReceipt receipt =
+                    signups.cancelAllForActivity(admin, id);
+            List<com.feige.v2.web.rest.money.V2PaymentController.RefundView> refunds = receipt
+                    .refundInstructions().stream()
+                    .map(instruction -> tickets.refund(admin, instruction, traceId))
+                    .toList();
+            // 取消前读到的 signedUpCount 是旧值；名单作废后必须重读，回执里的容量占用要与库里一致
+            Activity cancelledActivity = activities.byId(admin, id);
+            // 通知注册在事务内、执行在提交后：事务回滚时不会告诉用户“活动取消了”；
+            // 通知失败也不回滚已成立的取消事实，失败由通知器逐条记录并计数。
+            unitOfWork.afterCommit(() -> cancellationNotifier.notifyCancelled(admin, cancelledActivity,
+                    receipt.cancelled(), traceId));
+            return new CancelOutcome(cancelledActivity, receipt, refunds);
+        });
+        return new ActivityCancelView(
+                AdminStateVocabulary.requirePresent("ActivityCancelResponse.activity", toView(outcome.activity()), id),
+                outcome.receipt().cancelled().size(), outcome.refunds().size());
+    }
+
+    /** 取消回执：活动最终状态 + 作废的报名行数 + 已发起退款笔数（金额不回传，退款单里有实付额）。 */
+    public record ActivityCancelView(ActivityView activity, int cancelledSignups, int refunds) {
+    }
+
+    /**
+     * 活动结算封账（V161，契约 {@code POST /api/v2/admin/activities/{activityId}/settle}）。
+     *
+     * <p>只能在 {@code endsAt} 之后调用，且必须没有待支付锁座；回执里带报名/候补/签到/取消/失效的
+     * 封账计数——这些数字是结算时刻的事实快照，活动随后进入 SETTLED 只读态。
+     * 已 SETTLED 重放幂等返回同一份快照，不重复写审计。整段放在同一事务里。
+     */
+    @PostMapping("/activities/{activityId}/settle")
+    public ActivitySettlementView settleActivity(@PathVariable String activityId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId id = requireId(activityId);
+        ActivitySettlementApplicationService.SettlementReceipt receipt =
+                unitOfWork.inTransaction(() -> settlements.settle(admin, id));
+        ActivitySignupRepository.SignupCounts counts = receipt.counts();
+        return new ActivitySettlementView(
+                AdminStateVocabulary.requirePresent("ActivitySettlementResponse.activity",
+                        toView(receipt.activity()), id),
+                counts.signedUp(), counts.checkedIn(), counts.waitlisted(), counts.cancelled(),
+                counts.expired(), counts.pendingPayment(), counts.total());
+    }
+
+    /** 结算回执：封账后的活动 + 六类报名计数 + 总行数。 */
+    public record ActivitySettlementView(ActivityView activity, int signedUp, int checkedIn, int waitlisted,
+                                         int cancelled, int expired, int pendingPayment, int totalSignups) {
     }
 
     public record ActivityCreateRequest(@NotBlank @Size(max = 120) String title,
@@ -691,9 +864,16 @@ public class V2AdminOperationController {
                                         PublicId coverMediaId) {
     }
 
-    public record ActivityView(String id, String tenantId, String title, String state, Integer capacity,
-                               Long ticketAmountMinor, String currency, Instant startsAt, Instant endsAt,
-                               long signedUpCount) {
+    public record ActivityUpdateCopyRequest(@NotBlank @Size(max = 120) String title,
+                                             @Size(max = 20000) String description,
+                                             @Size(max = 200) String location,
+                                             PublicId coverMediaId) {
+    }
+
+    public record ActivityView(String id, String tenantId, String title, String description, String location,
+                               String state, Integer capacity, Long ticketAmountMinor, String currency,
+                               Instant startsAt, Instant endsAt, long signedUpCount, PublicId coverMediaId,
+                               Instant settledAt) {
     }
 
     // ------------------------------------------------------------------ 私有
@@ -727,7 +907,7 @@ public class V2AdminOperationController {
     private static IdempotencyKey requireIdempotencyKey(HttpServletRequest request) {
         IdempotencyKey key = V2Requests.idempotencyKey(request);
         if (key == null) {
-            throw ErrorCode.VALIDATION_FAILED.of("页面草稿写操作必须携带 Idempotency-Key 头");
+            throw ErrorCode.VALIDATION_FAILED.of("管理端写操作必须携带 Idempotency-Key 头");
         }
         return key;
     }
@@ -742,7 +922,7 @@ public class V2AdminOperationController {
             if (existing != null && !existing.requestFingerprint().equals(fingerprint)) {
                 throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
             }
-            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的页面草稿请求正在处理，请稍后重试");
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的请求正在处理，请稍后重试");
         }
     }
 
@@ -755,10 +935,25 @@ public class V2AdminOperationController {
             throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
         }
         if (existing.resultRef() == null) {
-            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的页面草稿请求正在处理，请稍后重试");
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的请求正在处理，请稍后重试");
         }
         PagePublisher.DraftSnapshot snapshot = pages.headDraft(admin, requireId(existing.resultRef()));
         return toDraftView(snapshot, "DRAFT");
+    }
+
+    private AnnouncementView replayAnnouncementIfPresent(ActiveTenant admin, String scopedKey, String fingerprint) {
+        IdempotentRequestLog.RecordedResult existing = idempotency.find(scopedKey).orElse(null);
+        if (existing == null) {
+            return null;
+        }
+        if (!existing.requestFingerprint().equals(fingerprint)) {
+            throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
+        }
+        if (existing.resultRef() == null) {
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的公告请求正在处理，请稍后重试");
+        }
+        // 结果引用是公告 id：重放按 id 重读当前状态，正文仍由 announcementOf 解密，不信任客户端回传。
+        return toView(operations.announcementOf(admin, requireId(existing.resultRef())));
     }
 
     private static String fingerprint(String... parts) {
@@ -781,7 +976,7 @@ public class V2AdminOperationController {
     }
 
     private static AnnouncementView toView(Announcement a) {
-        return new AnnouncementView(a.id().value(), V2Wire.tenant(a.tenantId()), a.title(), a.body(),
+        return new AnnouncementView(a.id().value(), V2Wire.tenant(a.tenantId()), a.title(), a.body(), AdminStateVocabulary.emitOrOmit("Announcement.audience", a.audience()),
                 AdminStateVocabulary.requireEmitted("Announcement.state", a.state(), a.id()), a.publishAt(),
                 a.expireAt(), a.version());
     }
@@ -801,6 +996,7 @@ public class V2AdminOperationController {
                 AdminStateVocabulary.emitOrOmit("Feedback.category", t.kind()),
                 t.detail(),
                 AdminStateVocabulary.requireEmitted("Feedback.state", t.state(), t.id()),
+                AdminStateVocabulary.emitOrOmit("Feedback.outcome", t.outcome()),
                 t.createdAt(), t.reply(), t.repliedAt());
     }
 
@@ -820,7 +1016,7 @@ public class V2AdminOperationController {
 
     private static BoardView toView(Board board) {
         return new BoardView(board.id().value(), V2Wire.tenant(board.tenantId()), board.name(), board.code(),
-                board.verifiedOnly(), board.sortOrder(),
+                board.description(), board.verifiedOnly(), board.sortOrder(),
                 AdminStateVocabulary.requireEmitted("Board.state",
                         board.active() ? "ACTIVE" : "INACTIVE", board.id()));
     }
@@ -830,8 +1026,10 @@ public class V2AdminOperationController {
         // （任务刚落库，报名事实表不可能有行），但取值仍走聚合而不是写死字面量——
         // 写死 0 的话，将来若这里被复用到别的出口就会开始说谎
         return new ActivityView(activity.id().value(), V2Wire.tenant(activity.tenantId()), activity.title(),
+                activity.description(), activity.location(),
                 AdminStateVocabulary.requireEmitted("Activity.state", activity.state(), activity.id()),
                 activity.capacity(), activity.fee().minor(), activity.fee().currency(),
-                activity.startsAt(), activity.endsAt(), activity.signedUpCount());
+                activity.startsAt(), activity.endsAt(), activity.signedUpCount(), activity.coverMediaId(),
+                activity.settledAt());
     }
 }

@@ -40,6 +40,14 @@ final class RecordingDatabase {
             int where = normalised.lastIndexOf(" where ");
             return where < 0 ? "" : normalised.substring(where);
         }
+
+        /** 语句里 {@code set} 与 {@code where} 之间的部分：写入列必须落在这里。 */
+        String setPart() {
+            String normalised = normalised();
+            int set = normalised.indexOf(" set ");
+            int where = normalised.lastIndexOf(" where ");
+            return set < 0 ? "" : normalised.substring(set, where < 0 ? normalised.length() : where);
+        }
     }
 
     private final List<Executed> executed = new ArrayList<>();

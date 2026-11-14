@@ -1,0 +1,1371 @@
+=== W2-Z TAIL DUMP ===
+
+##### W1-06 TODO (42 files) #####
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2TopicController.java  (read 61..104 of 104)
+61:         return V2ContentController.pageOf(topics.topicFeed(viewer, viewer.activeTenantId(), requireId(id),
+62:                 blankToNull(cursor), limit));
+63:     }
+64: 
+65:     // ------------------------------------------------------------------ 契约形状
+66: 
+67:     /** 契约 {@code TopicSummary}。 */
+68:     public record TopicView(String id, String name, long contentCount) {
+69:     }
+70: 
+71:     /** 契约 {@code TopicListResponse}。 */
+72:     public record TopicListResponse(List<TopicView> items, String nextCursor, boolean hasMore) {
+73:     }
+74: 
+75:     private static TopicView viewOf(TopicQueryPort.TopicSummary summary) {
+76:         return new TopicView(summary.id().value(), summary.name(), summary.contentCount());
+77:     }
+78: 
+79:     // ------------------------------------------------------------------ 私有
+80: 
+81:     /** 读路径的读者快照：与 V2ContentFeedController 同一构造，认证状态由服务端解析。 */
+82:     private ViewerAccess viewer(HttpServletRequest request) {
+83:         ActiveTenant actor = V2Requests.tenant(request);
+84:         StudentVerificationApplicationService.VerificationSnapshot snapshot =
+85:                 profiles.snapshotFor(actor.actorId(), actor.tenantId());
+86:         return new ViewerAccess(actor.actorId(), actor.role(), actor.tenantId(), snapshot.status(),
+87:                 snapshot.verificationSchoolId(), snapshot.policyVersion(), actor.viewScope());
+88:     }
+89: 
+90:     private static PublicId requireId(String raw) {
+91:         if (!PublicId.isValid(raw)) {
+92:             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+93:         }
+94:         return PublicId.parse(raw);
+95:     }
+96: 
+97:     private static boolean notBlank(String raw) {
+98:         return raw != null && !raw.isBlank();
+99:     }
+100: 
+101:     private static String blankToNull(String raw) {
+102:         return notBlank(raw) ? raw : null;
+103:     }
+104: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminVerificationController.java  (read 251..292 of 292)
+251:         }
+252:     }
+253: 
+254:     public record RevokeRequest(RevokeReason reason, @Size(max = 512) String note, Long expectedVersion,
+255:                                 String otpCode) {
+256: 
+257:         public enum RevokeReason {
+258:             GRADUATED, WITHDRAWN, VIOLATION, MISTAKE, OTHER
+259:         }
+260:     }
+261: 
+262:     private static VerificationView toView(StudentVerification v) {
+263:         return new VerificationView(v.verificationId().value(),
+264:                 AdminStateVocabulary.requireEmitted("StudentVerification.status", v.status().name(), v.verificationId()),
+265:                 v.maskedStudentNumber(),
+266:                 AdminStateVocabulary.emitOrOmit("StudentVerification.verificationType",
+267:                         v.verificationType() == null ? null : v.verificationType().name()),
+268:                 V2Wire.tenant(v.schoolId()), v.submittedAt(), v.reviewDeadlineAt(), v.reviewedAt(),
+269:                 v.reviewerId() == null ? null : v.reviewerId().value(), v.reviewReason(), null,
+270:                 v.revokeReason(), v.version(), v.evidenceRef() != null, v.expiresAt());
+271:     }
+272: 
+273:     private static AccessPolicyView toView(SchoolAccessPolicy policy) {
+274:         return new AccessPolicyView(V2Wire.tenant(policy.schoolId()),
+275:                 AdminStateVocabulary.requireEmitted("SchoolAccessPolicy.mode", policy.mode().name()),
+276:                 policy.studentVerificationEnabled(),
+277:                 policy.policyVersion(), policy.updatedBy() == null ? null : policy.updatedBy().value(),
+278:                 policy.updatedAt());
+279:     }
+280: 
+281:     private static PublicId parseId(String raw) {
+282:         try {
+283:             return PublicId.parse(raw);
+284:         } catch (IllegalArgumentException malformed) {
+285:             throw ErrorCode.RESOURCE_NOT_FOUND.of("认证记录不存在");
+286:         }
+287:     }
+288: 
+289:     private static PublicId parseCursor(String raw) {
+290:         return raw == null || raw.isBlank() ? null : parseId(raw);
+291:     }
+292: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2ReadinessController.java  (read 51..91 of 91)
+51:             // 分组缺失说明 management.endpoint.health.probes.enabled 被改掉：判据本身不可信，按 DOWN 处理。
+52:             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+53:                     .body(new ReadinessView("GROUP_MISSING", writeGate.frozen()));
+54:         }
+55:         boolean up = "UP".equals(probe.getStatus().getCode());
+56:         return ResponseEntity.status(up ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
+57:                 .body(new ReadinessView(probe.getStatus().getCode(), writeGate.frozen()));
+58:     }
+59: 
+60:     /**
+61:      * 开写前的"线上库到没到 head"判据（切换脚本第 4 步）。
+62:      *
+63:      * <p>字段名对齐 {@code blue-green-deploy.ps1} 已实现的解析顺序
+64:      * （{@code currentVersion | current | version | migrationsApplied}），不新造一套。
+65:      *
+66:      * <p>刻意不提供 {@code /api/v2/admin/migrations/status} 那个原设计路径：它在鉴权前缀下，
+67:      * 而发布脚本发的是匿名 GET —— 实现出来也只会拿到 401。判据必须落在免鉴权 + 闸门豁免的
+68:      * {@code /api/v2/health/} 下才可用（见 {@code V2GatewayProperties} 的公开集）。
+69:      */
+70:     @GetMapping("/migrations")
+71:     public ResponseEntity<MigrationView> migrations() {
+72:         MigrationStatusSource.MigrationStatus snapshot = migrations.snapshot();
+73:         if (!snapshot.available()) {
+74:             // 拿不到可信事实时不返回 200 + 空版本：那会被脚本读成"版本不一致"以外的任何东西，
+75:             // 甚至被下一个只判 HTTP 200 的检查读成通过。
+76:             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+77:                     .body(new MigrationView(null, 0, snapshot.failed(), snapshot.reason()));
+78:         }
+79:         HttpStatus status = snapshot.failed()
+80:                 ? HttpStatus.SERVICE_UNAVAILABLE   // 有失败记录：禁止跳版本，必须人工修复后重跑
+81:                 : HttpStatus.OK;
+82:         return ResponseEntity.status(status).body(new MigrationView(
+83:                 snapshot.currentVersion(), snapshot.migrationsApplied(), snapshot.failed(), null));
+84:     }
+85: 
+86:     public record ReadinessView(String status, boolean writeFrozen) {
+87:     }
+88: 
+89:     public record MigrationView(String currentVersion, int migrationsApplied, boolean failed, String reason) {
+90:     }
+91: }
+
+### FILE: server-v2/feige-web/src/test/rest/ai/V2AiControllerTest.java  (read 201..241 of 241)
+201:     @Test
+202:     @DisplayName("GET /ai/usage：limit 越出 1~100 与非法 conversationId 都是 400，不混进业务")
+203:     void listUsageValidatesQueryShape() throws Exception {
+204:         mvc.perform(get("/api/v2/ai/usage").param("limit", "0")
+205:                         .header("Authorization", "Bearer student-token"))
+206:                 .andExpect(status().isBadRequest())
+207:                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+208: 
+209:         mvc.perform(get("/api/v2/ai/usage").param("limit", "101")
+210:                         .header("Authorization", "Bearer student-token"))
+211:                 .andExpect(status().isBadRequest())
+212:                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+213: 
+214:         mvc.perform(get("/api/v2/ai/usage").param("conversationId", "not-a-uuid")
+215:                         .header("Authorization", "Bearer student-token"))
+216:                 .andExpect(status().isBadRequest())
+217:                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+218: 
+219:         mvc.perform(get("/api/v2/ai/usage").param("cursor", "bad cursor!")
+220:                         .header("Authorization", "Bearer student-token"))
+221:                 .andExpect(status().isBadRequest())
+222:                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+223:     }
+224: 
+225:     @Test
+226:     @DisplayName("两条路由都要求登录：匿名 401，被撤销的令牌 401")
+227:     void bothRoutesRequireAuthentication() throws Exception {
+228:         mvc.perform(get("/api/v2/ai/usage"))
+229:                 .andExpect(status().isUnauthorized())
+230:                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+231: 
+232:         mvc.perform(post("/api/v2/ai/conversations").contentType("application/json")
+233:                         .content("{\"scene\":\"SUMMARY\"}"))
+234:                 .andExpect(status().isUnauthorized())
+235:                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+236: 
+237:         mvc.perform(get("/api/v2/ai/usage").header("Authorization", "Bearer stale-token"))
+238:                 .andExpect(status().isUnauthorized())
+239:                 .andExpect(jsonPath("$.code").value("AUTH_TOKEN_REVOKED"));
+240:     }
+241: }
+
+### FILE: server-v2/feige-web/src/test/config/V2WebConfigurationWiringTest.java  (read 101..138 of 138)
+101:         Files.writeString(gate, "true");
+102:         assertThat(wired.frozen())
+103:                 .as("同一个实例必须每次重读：热开写不重启 Pod")
+104:                 .isFalse();
+105:     }
+106: 
+107:     @Test
+108:     @DisplayName("feige_v2_write_frozen 由真导出器落地：告警规则那一行匹配的是暴露名，不是注册名")
+109:     void writeFrozenIsScrapedUnderTheContractName(@TempDir Path workspace) throws IOException {
+110:         Path gate = workspace.resolve("enabled");
+111:         Files.writeString(gate, "false");
+112:         PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+113:         new V2WebConfiguration().writeFrozenGauge(registry, WriteGate.fileBacked(false, gate.toString()));
+114: 
+115:         assertThat(scrapedValue(registry, "feige_v2_write_frozen"))
+116:                 .as("切换窗口四块门禁看板之一：「现在到底停没停写」只能有一个读数来源")
+117:                 .isOne();
+118: 
+119:         Files.writeString(gate, "true");
+120:         assertThat(scrapedValue(registry, "feige_v2_write_frozen")).isZero();
+121: 
+122:         Files.writeString(gate, "false");
+123:         assertThat(scrapedValue(registry, "feige_v2_write_frozen"))
+124:                 .as("gauge 绑的是 frozen() 而不是「变更时 set 一下」：重启后从没打过点也不会显示成开写")
+125:                 .isOne();
+126:     }
+127: 
+128:     private static double scrapedValue(PrometheusMeterRegistry registry, String expositionName) {
+129:         for (String line : registry.scrape().split("\n")) {
+130:             String trimmed = line.trim();
+131:             if (trimmed.startsWith(expositionName + " ") || trimmed.startsWith(expositionName + "{")) {
+132:                 return Double.parseDouble(trimmed.substring(trimmed.lastIndexOf(' ') + 1));
+133:             }
+134:         }
+135:         throw new AssertionError("暴露文本里没有 " + expositionName
+136:                 + " 这条序列 —— 注册名与告警规则用的名字不一致。实际输出：\n" + registry.scrape());
+137:     }
+138: }
+
+### FILE: server-v2/feige-web/src/test/rest/V2NavConfigClientControllerTest.java  (read 61..98 of 98)
+61:                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
+62:         mvc = MockMvcBuilders.standaloneSetup(new V2NavConfigClientController(navConfig))
+63:                 .setControllerAdvice(new RestErrorHandler())
+64:                 .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper))
+65:                 .addFilters(new TraceIdFilter(), authentication)
+66:                 .build();
+67:     }
+68: 
+69:     @Test
+70:     @DisplayName("GET /nav-config：返回 items + 全局样式 + version；media 引用原样透传")
+71:     void shipsConfig() throws Exception {
+72:         var config = new NavConfigService.NavConfig(List.of(
+73:                 new NavConfigService.NavItem("home", "首页", "home", null, null, null, null,
+74:                         "/v2/pages/feed/index", false, null),
+75:                 new NavConfigService.NavItem("errand", "跑腿", "media:11111111-2222-3333-4444-555555555555",
+76:                         null, 56, "#333333", "#ff6b00", "/v2/pages/errand/index", false, null)),
+77:                 "#ffffff", "#999999", "#141414", 120, "black");
+78:         when(navConfig.current()).thenReturn(new NavConfigService.Resolved(config, 7L, T0));
+79: 
+80:         mvc.perform(get("/api/v2/nav-config").header("Authorization", "Bearer student-token"))
+81:                 .andExpect(status().isOk())
+82:                 .andExpect(jsonPath("$.version").value(7))
+83:                 .andExpect(jsonPath("$.height").value(120))
+84:                 .andExpect(jsonPath("$.backgroundColor").value("#ffffff"))
+85:                 .andExpect(jsonPath("$.items.length()").value(2))
+86:                 .andExpect(jsonPath("$.items[1].icon").value("media:11111111-2222-3333-4444-555555555555"))
+87:                 .andExpect(jsonPath("$.items[1].iconSize").value(56));
+88:     }
+89: 
+90:     @Test
+91:     @DisplayName("未认证 → 401（该路由不在公开集），不进服务")
+92:     void unauthenticatedIsRejected() throws Exception {
+93:         mvc.perform(get("/api/v2/nav-config"))
+94:                 .andExpect(status().isUnauthorized())
+95:                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+96:         verifyNoInteractions(navConfig);
+97:     }
+98: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/error/TraceIdFilter.java  (read 71..108 of 108)
+71:         }
+72:         for (int i = 0; i < value.length(); i++) {
+73:             char c = value.charAt(i);
+74:             boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+75:                     || c == '-' || c == '_' || c == ':';
+76:             if (!ok) {
+77:                 return false;
+78:             }
+79:         }
+80:         return true;
+81:     }
+82: 
+83:     private static boolean isHex(String value) {
+84:         for (int i = 0; i < value.length(); i++) {
+85:             char c = value.charAt(i);
+86:             if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+87:                 return false;
+88:             }
+89:         }
+90:         return true;
+91:     }
+92: 
+93:     private static String newTraceId() {
+94:         return java.util.UUID.randomUUID().toString().replace("-", "");
+95:     }
+96: 
+97:     /** 供过滤器链之外的地方（如 WebSocket 握手）取用；缺省即拒绝，避免"没有 trace 的写操作"。 */
+98:     public static String require(HttpServletRequest request) {
+99:         String traceId = of(request);
+100:         if (traceId == null || traceId.isBlank()) {
+101:             throw ErrorCode.INTERNAL_ERROR.of("缺少 traceId");
+102:         }
+103:         if (traceId.length() > MAX_LENGTH) {
+104:             throw ErrorCode.VALIDATION_FAILED.of("traceId 超过 " + MAX_LENGTH + " 字符");
+105:         }
+106:         return traceId;
+107:     }
+108: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2PartyController.java  (read 81..117 of 117)
+81:     }
+82: 
+83:     /** 契约 {@code PartyMembersView}：名册（按加入时间升序）。 */
+84:     public record PartyMembersView(java.util.List<MemberView> items) {
+85:     }
+86: 
+87:     /** 契约 {@code PartyMember}。 */
+88:     public record MemberView(String accountId, java.time.Instant joinedAt) {
+89:     }
+90: 
+91:     private static PartyActionReceipt receiptOf(ContentPartyState state) {
+92:         return new PartyActionReceipt(state.signedUpCount());
+93:     }
+94: 
+95:     /**
+96:      * 写命令上下文：与 {@link V2ContentController} 同一构造口径——认证状态与认证学校取身份上下文的
+97:      * 服务端快照（不读请求体），幂等键取 {@code Idempotency-Key} 头（缺失直接 400）。
+98:      */
+99:     private CommandContext commandContext(HttpServletRequest request) {
+100:         ActiveTenant actor = V2Requests.tenant(request);
+101:         IdempotencyKey key = V2Requests.idempotencyKey(request);
+102:         if (key == null) {
+103:             throw ErrorCode.VALIDATION_FAILED.of("组局写操作必须携带 Idempotency-Key 头");
+104:         }
+105:         StudentVerificationApplicationService.VerificationSnapshot snapshot =
+106:                 profiles.snapshotFor(actor.actorId(), actor.tenantId());
+107:         return new CommandContext(actor, snapshot.status(), snapshot.verificationSchoolId(), key,
+108:                 TraceIdFilter.of(request));
+109:     }
+110: 
+111:     private static PublicId requireId(String raw) {
+112:         if (!PublicId.isValid(raw)) {
+113:             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+114:         }
+115:         return PublicId.parse(raw);
+116:     }
+117: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java  (read 950..984 of 984)
+950:     }
+951: 
+952:     private static String mapState(String state) {
+953:         return switch (state == null ? "" : state) {
+954:             case ExportJob.STATE_PENDING -> "QUEUED";
+955:             case ExportJob.STATE_RUNNING -> "RUNNING";
+956:             case ExportJob.STATE_DONE -> "SUCCEEDED";
+957:             case ExportJob.STATE_FAILED -> "FAILED";
+958:             case ExportJob.STATE_EXPIRED -> "EXPIRED";
+959:             // 原来是 default -> state：库里多一个状态就直接把库里的词透到线上，
+960:             // 页面拿到一个契约里没有的字符串（DONE 而不是 SUCCEEDED 那一类）。缺格必须是数据事故，不是静默放行。
+961:             default -> throw ErrorCode.INTERNAL_ERROR.of("导出任务的 state 是契约说不出来的值 \"" + state
+962:                     + "\"，回执无法下发");
+963:         };
+964:     }
+965: 
+966:     private static BoardView toView(Board board) {
+967:         return new BoardView(board.id().value(), V2Wire.tenant(board.tenantId()), board.name(), board.code(),
+968:                 board.description(), board.verifiedOnly(), board.sortOrder(),
+969:                 AdminStateVocabulary.requireEmitted("Board.state",
+970:                         board.active() ? "ACTIVE" : "INACTIVE", board.id()));
+971:     }
+972: 
+973:     private static ActivityView toView(Activity activity) {
+974:         // V94 起 signedUpCount 是 activity.signed_up_count 上的真实事实；建单回执上它必然是 0
+975:         // （任务刚落库，报名事实表不可能有行），但取值仍走聚合而不是写死字面量——
+976:         // 写死 0 的话，将来若这里被复用到别的出口就会开始说谎
+977:         return new ActivityView(activity.id().value(), V2Wire.tenant(activity.tenantId()), activity.title(),
+978:                 activity.description(), activity.location(),
+979:                 AdminStateVocabulary.requireEmitted("Activity.state", activity.state(), activity.id()),
+980:                 activity.capacity(), activity.fee().minor(), activity.fee().currency(),
+981:                 activity.startsAt(), activity.endsAt(), activity.signedUpCount(), activity.coverMediaId(),
+982:                 activity.settledAt());
+983:     }
+984: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandRatingController.java  (read 81..114 of 114)
+81:         ActiveTenant actor = V2Requests.tenant(request);
+82:         RatingView view = ratings.viewForParticipant(actor, requireId(id));
+83:         return new ErrandRatingOrderView(
+84:                 view.mine() == null ? null : sideViewOf(view.mine()),
+85:                 view.counterpart() == null ? null : sideViewOf(view.counterpart()),
+86:                 view.counterpartHidden(), view.windowEndsAt(), view.windowClosed());
+87:     }
+88: 
+89:     @GetMapping("/riders/{accountId}/rating-summary")
+90:     public ErrandRatingSummary summary(@PathVariable String accountId, HttpServletRequest request) {
+91:         ActiveTenant actor = V2Requests.tenant(request); // 认证闸；聚合分对登录用户开放（抢单广场展示用）
+92:         return summaryOf(ratings.rateeSummary(actor.tenantId(), requireId(accountId)));
+93:     }
+94: 
+95:     // ------------------------------------------------------------------ 内部
+96: 
+97:     private static ErrandRatingSideView sideViewOf(ErrandRating rating) {
+98:         RaterRole role = rating.raterRole();
+99:         return new ErrandRatingSideView(role.name(), rating.stars(), rating.tags(), rating.comment(),
+100:                 rating.createdAt());
+101:     }
+102: 
+103:     private static ErrandRatingSummary summaryOf(
+104:             com.feige.v2.commerce.port.ErrandRatingRepository.RateeSummary summary) {
+105:         return new ErrandRatingSummary(summary.ratingCount(), summary.avgScoreBp());
+106:     }
+107: 
+108:     private static PublicId requireId(String raw) {
+109:         if (!PublicId.isValid(raw)) {
+110:             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+111:         }
+112:         return PublicId.parse(raw);
+113:     }
+114: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2Principal.java  (read 61..93 of 93)
+61:     @Override
+62:     public boolean isAuthenticated() {
+63:         return true;
+64:     }
+65: 
+66:     @Override
+67:     public void setAuthenticated(boolean isAuthenticated) {
+68:         if (!isAuthenticated) {
+69:             throw new IllegalArgumentException("已验签主体不能被降级为未认证");
+70:         }
+71:     }
+72: 
+73:     @Override
+74:     public String getName() {
+75:         return tenant.actorId().value();
+76:     }
+77: 
+78:     /** 从当前请求解析主体；未登录时 empty，由调用方决定是拒绝还是按匿名处理。 */
+79:     public static Optional<V2Principal> from(HttpServletRequest request) {
+80:         Authentication authentication =
+81:                 org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+82:         if (authentication instanceof V2Principal principal) {
+83:             return Optional.of(principal);
+84:         }
+85:         return Optional.empty();
+86:     }
+87: 
+88:     @Override
+89:     public String toString() {
+90:         return "V2Principal{actor=" + tenant.actorId() + ", tenant=" + tenant.tenantId()
+91:                 + ", role=" + tenant.role() + '}';
+92:     }
+93: }
+
+### FILE: server-v2/feige-web/src/test/config/V2ReleasePropertiesBindingTest.java  (read 91..122 of 122)
+91: 
+92:         // 必须走 Binder.get(env)：它才带上 PlaceholdersResolver，
+93:         // 于是 application.yml 里的 "${FEIGE_V2_WRITE_GATE_FILE:}" 会像真实进程那样被解成环境变量的值。
+94:         // 用 new Binder(sources) 会拿到未解析的占位符原文，测试就成了自证。
+95:         return Binder.get(environment).bindOrCreate("feige.v2.release", V2GatewayProperties.class);
+96:     }
+97: 
+98:     private static List<PropertySource<?>> loadProductionApplicationYaml() {
+99:         try {
+100:             return new YamlPropertySourceLoader()
+101:                     .load("application.yml", new org.springframework.core.io.FileSystemResource(productionYaml()));
+102:         } catch (IOException ex) {
+103:             throw new UncheckedIOException(ex);
+104:         }
+105:     }
+106: 
+107:     /** 从模块目录与仓库根两种工作目录分别回溯，找那份真正的生产描述符。 */
+108:     private static Path productionYaml() {
+109:         Path cursor = Path.of("").toAbsolutePath();
+110:         while (cursor != null) {
+111:             for (String candidate : List.of("feige-bootstrap/src/main/resources/application.yml",
+112:                     "server-v2/feige-bootstrap/src/main/resources/application.yml")) {
+113:                 Path path = cursor.resolve(candidate);
+114:                 if (Files.isRegularFile(path)) {
+115:                     return path;
+116:                 }
+117:             }
+118:             cursor = cursor.getParent();
+119:         }
+120:         throw new IllegalStateException("未找到 feige-bootstrap 的 application.yml，绑定测试失去意义");
+121:     }
+122: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2RewardController.java  (read 81..112 of 112)
+81:         if (cursor == null || cursor.isBlank()) {
+82:             return null;
+83:         }
+84:         if (!PublicId.isValid(cursor.trim())) {
+85:             throw ErrorCode.VALIDATION_FAILED.of("cursor 必须是合法 UUID");
+86:         }
+87:         return PublicId.parse(cursor.trim());
+88:     }
+89: 
+90:     /** 契约 {@code RewardCatalogEntry}。 */
+91:     public record RewardItemView(String code, String name, String description, int costPoints,
+92:                                  Integer stockRemaining, int perAccountLimit, int usedByMe, Instant startsAt,
+93:                                  Instant expiresAt, boolean affordable) {
+94:     }
+95: 
+96:     /** 契约 {@code RewardCatalogResponse}。 */
+97:     public record CatalogView(long availablePoints, List<RewardItemView> rewards) {
+98:     }
+99: 
+100:     /** 契约 {@code RewardRedemptionEntry}。 */
+101:     public record RedemptionView(String id, String rewardCode, String rewardName, int costPoints, String claimCode,
+102:                                  String state, Instant createdAt, Instant fulfilledAt) {
+103:     }
+104: 
+105:     /** 契约 {@code RewardRedemptionPage}。 */
+106:     public record RedemptionPageView(List<RedemptionView> items, String nextCursor, boolean hasMore) {
+107:     }
+108: 
+109:     /** 契约 {@code RewardRedeemResult}。 */
+110:     public record RedeemResultView(RedemptionView redemption, long remainingPoints, boolean replayed) {
+111:     }
+112: }
+
+### FILE: server-v2/feige-web/src/test/rest/V2ContactSupportClientControllerTest.java  (read 61..91 of 91)
+61: 
+62:         mvc.perform(get("/api/v2/contact-support"))
+63:                 .andExpect(status().isOk())
+64:                 .andExpect(jsonPath("$.serviceQrMediaId").value(MEDIA_ID))
+65:                 .andExpect(jsonPath("$.announcement").value("服务时间 9:00-18:00"));
+66:     }
+67: 
+68:     @Test
+69:     @DisplayName("未配置：两字段缺席（端上隐藏入口），响应不含管理面元数据")
+70:     void omitsUnconfiguredFields() throws Exception {
+71:         when(contactConfig.current()).thenReturn(new PlatformContactConfigService.Resolved(
+72:                 PlatformContactConfigService.EMPTY_CONFIG, 0L, null, T0));
+73: 
+74:         mvc.perform(get("/api/v2/contact-support"))
+75:                 .andExpect(status().isOk())
+76:                 .andExpect(jsonPath("$.serviceQrMediaId").doesNotExist())
+77:                 .andExpect(jsonPath("$.announcement").doesNotExist())
+78:                 .andExpect(jsonPath("$.version").doesNotExist());
+79:     }
+80: 
+81:     @Test
+82:     @DisplayName("匿名可达：公开集路径不带令牌也 200（与 campuses/agreements 同口径）")
+83:     void anonymousIsAllowed() throws Exception {
+84:         // 上一条用例已经不带 Authorization 头访问成功；这里显式钉住"公开路径"事实，
+85:         // 防止将来有人把路径从 V2GatewayProperties 摘掉而端上静默变成 401。
+86:         when(contactConfig.current()).thenReturn(new PlatformContactConfigService.Resolved(
+87:                 PlatformContactConfigService.EMPTY_CONFIG, 0L, null, T0));
+88:         mvc.perform(get("/api/v2/contact-support"))
+89:                 .andExpect(status().isOk());
+90:     }
+91: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2Wire.java  (read 41..70 of 70)
+41:             return Long.parseLong(trimmed);
+42:         } catch (NumberFormatException overflow) {
+43:             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("租户标识超出可表示范围");
+44:         }
+45:     }
+46: 
+47:     /**
+48:      * 契约 {@code Rating.scoreBps} 的口径：评分 ×1000 的整数（4.5 → 4500），禁止浮点上线。
+49:      *
+50:      * <p>放在这里而不是各控制器各写一遍：评价列表走通用读模型、处置详情走领域对象，两条路都在发同一枚
+51:      * 契约格，倍数写岔过一次（×10000 那条把 4.5 星发成 45000，越过契约的 {@code maximum: 10000}，
+52:      * 前端 {@code formatBps(x, 1000)} 就把它显示成 45.0 分）。值域闸判得出"越界没有"，判不出"两处同不同"。
+53:      */
+54:     public static Long scoreBps(java.math.BigDecimal score) {
+55:         return score == null ? null
+56:                 : score.movePointRight(3).stripTrailingZeros().longValueExact();
+57:     }
+58: 
+59:     /**
+60:      * 契约 {@code Course.creditBps} 的口径：学分 ×100 的整数（3.50 → 350），禁止小数上线。
+61:      *
+62:      * <p>与 {@link #scoreBps} 同族、同一理由：列是 {@code DECIMAL(4,2) NULL}，契约写的是
+63:      * {@code 学分×100 / maximum: 2000}，而这一度按 ×10000 折——"基点"那个说法是交付层自造的，
+64:      * 契约里没有那一句话，于是 3.00 学分的课在页面上读成 300.0（前端 {@code formatBps(x, 100)}
+65:      * 与它的样例都是 ×100）。
+66:      */
+67:     public static Integer creditBps(java.math.BigDecimal credit) {
+68:         return credit == null ? null : credit.movePointRight(2).stripTrailingZeros().intValueExact();
+69:     }
+70: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2UserNotificationSettingsController.java  (read 61..88 of 88)
+61: 
+62:     /** 契约 {@code UserNotificationSettings}。 */
+63:     public record NotificationSettingsView(boolean commentEnabled, boolean likeEnabled, boolean messageEnabled,
+64:                                           boolean followEnabled, boolean announcementEnabled,
+65:                                           String quietStart, String quietEnd) {
+66:     }
+67: 
+68:     /** 契约 {@code UserNotificationSettingsUpdateRequest}：布尔可空（缺省 true），时间为 "HH:mm"。 */
+69:     public record NotificationSettingsUpdateRequest(Boolean commentEnabled, Boolean likeEnabled,
+70:                                                    Boolean messageEnabled, Boolean followEnabled,
+71:                                                    Boolean announcementEnabled,
+72:                                                    String quietStart, String quietEnd) {
+73:     }
+74: 
+75:     // ------------------------------------------------------------------ 私有
+76: 
+77:     private static ActiveTenant tenant(HttpServletRequest request) {
+78:         return V2Requests.tenant(request);
+79:     }
+80: 
+81:     private static NotificationSettingsView viewOf(UserNotificationSettings settings) {
+82:         return new NotificationSettingsView(
+83:                 settings.commentEnabled(), settings.likeEnabled(), settings.messageEnabled(),
+84:                 settings.followEnabled(), settings.announcementEnabled(),
+85:                 settings.quietStart() == null ? "00:00" : settings.quietStart().toString(),
+86:                 settings.quietEnd() == null ? "00:00" : settings.quietEnd().toString());
+87:     }
+88: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2ProfilePrivacyController.java  (read 61..88 of 88)
+61:     /** 契约 {@code ProfilePrivacy}：与 {@code ProfilePrivacySettings} 字段同名。 */
+62:     public record ProfilePrivacy(DirectMessagePolicy directMessagePolicy, boolean showFollowingList,
+63:                                 boolean showFavoritesList, boolean showWalletEntry, boolean allowSearchIndexing,
+64:                                 boolean showCampusBadge, Instant updatedAt) {
+65:     }
+66: 
+67:     /** 契约 {@code ProfilePrivacyUpdateRequest}：全部可选，缺席即"不改这项"（合并规则属于应用层）。 */
+68:     public record ProfilePrivacyUpdateRequest(DirectMessagePolicy directMessagePolicy, Boolean showFollowingList,
+69:                                              Boolean showFavoritesList, Boolean showWalletEntry,
+70:                                              Boolean allowSearchIndexing, Boolean showCampusBadge) {
+71: 
+72:         boolean carriesAnySetting() {
+73:             return directMessagePolicy != null || showFollowingList != null || showFavoritesList != null
+74:                     || showWalletEntry != null || allowSearchIndexing != null || showCampusBadge != null;
+75:         }
+76: 
+77:         ProfilePrivacyApplicationService.Patch toPatch() {
+78:             return new ProfilePrivacyApplicationService.Patch(directMessagePolicy, showFollowingList,
+79:                     showFavoritesList, showWalletEntry, allowSearchIndexing, showCampusBadge);
+80:         }
+81:     }
+82: 
+83:     private static ProfilePrivacy viewOf(ProfilePrivacySettings settings) {
+84:         return new ProfilePrivacy(settings.directMessagePolicy(), settings.showFollowingList(),
+85:                 settings.showFavoritesList(), settings.showWalletEntry(), settings.allowSearchIndexing(),
+86:                 settings.showCampusBadge(), settings.updatedAt());
+87:     }
+88: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminNavConfigController.java  (read 93..119 of 119)
+93:                               String path, boolean raised, String badge) {
+94: 
+95:         static NavItemView from(NavConfigService.NavItem item) {
+96:             return new NavItemView(item.key(), item.label(), item.icon(), item.selectedIcon(),
+97:                     item.iconSize(), item.color(), item.selectedColor(),
+98:                     item.path(), item.raised(),
+99:                     AdminStateVocabulary.emitOrOmit("NavItemConfig.badge", item.badge()));
+100:         }
+101:     }
+102: 
+103:     /** 契约 {@code AdminNavConfigUpdateRequest}（全量替换 + 乐观锁 + 理由；五个全局样式字段契约必填）。 */
+104:     public record AdminNavConfigUpdateRequest(
+105:             @NotNull Long expectedVersion,
+106:             @NotBlank @Size(min = 2, max = 200) String reason,
+107:             @NotNull @Size(min = 1, max = NavConfigService.MAX_ITEMS) List<ItemUpdate> items,
+108:             @NotNull String backgroundColor, @NotNull String color, @NotNull String selectedColor,
+109:             @NotNull Integer height, @NotNull String borderStyle,
+110:             Integer borderWidth, String borderColor, String borderLineStyle) {
+111: 
+112:         /** 契约 {@code NavItemConfig} 的写入形态。 */
+113:         public record ItemUpdate(@NotNull String key, String label, @NotNull String icon,
+114:                                  String selectedIcon, Integer iconSize, String color,
+115:                                  String selectedColor, @NotNull String path,
+116:                                  Boolean raised, String badge) {
+117:         }
+118:     }
+119: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2GatewayGateFilter.java  (read 101..126 of 126)
+101:     }
+102: 
+103:     /** 点分十进制语义版本比较：只比较数字段，{@code 2.0.0-beta} 与 {@code 2.0.0} 视为同版。 */
+104:     static int compare(String left, String right) {
+105:         int[] a = segments(left);
+106:         int[] b = segments(right);
+107:         for (int i = 0; i < Math.max(a.length, b.length); i++) {
+108:             int l = i < a.length ? a[i] : 0;
+109:             int r = i < b.length ? b[i] : 0;
+110:             if (l != r) {
+111:                 return Integer.compare(l, r);
+112:             }
+113:         }
+114:         return 0;
+115:     }
+116: 
+117:     private static int[] segments(String version) {
+118:         String numeric = version.split("[-+]", 2)[0];
+119:         String[] parts = numeric.split("\\.");
+120:         int[] result = new int[parts.length];
+121:         for (int i = 0; i < parts.length; i++) {
+122:             result[i] = Integer.parseInt(parts[i]);
+123:         }
+124:         return result;
+125:     }
+126: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2WithdrawalController.java  (read 181..206 of 206)
+181:             case SETTLED -> "PAID";
+182:             // 被拒、渠道失败、出款后红冲三者在契约里只有"没成"这一档可用。
+183:             case FAILED, REVERSED -> "FAILED";
+184:         };
+185:     }
+186: 
+187:     // ------------------------------------------------------------------ 私有
+188: 
+189:     private static PublicId requireId(String raw) {
+190:         if (!PublicId.isValid(raw)) {
+191:             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+192:         }
+193:         return PublicId.parse(raw);
+194:     }
+195: 
+196:     /** 契约把 {@code Idempotency-Key} 标为 required：缺头是 400，不能放进领域后炸成不可定位的 500。 */
+197:     private static void requireIdempotencyKey(HttpServletRequest request, String what) {
+198:         if (V2Requests.idempotencyKey(request) == null) {
+199:             throw ErrorCode.VALIDATION_FAILED.of(what + "必须携带 Idempotency-Key 头");
+200:         }
+201:     }
+202: 
+203:     private static String blankToNull(String raw) {
+204:         return raw == null || raw.isBlank() ? null : raw;
+205:     }
+206: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/config/FlywayEndpointMigrationStatusSource.java  (read 71..95 of 95)
+71:                 // 不 continue 就会有第二个假绿：条数被失败行抬高，且 head 变成那支失败的版本 ——
+72:                 // 脚本随后比"线上是否已到目标版本"就会在没跑成的库上通过。
+73:                 failed = true;
+74:                 continue;
+75:             }
+76:             if (!state.isApplied()) {
+77:                 continue;
+78:             }
+79:             applied++;
+80:             Integer rank = migration.getInstalledRank();
+81:             // 按 installedRank 而不是版本字符串取 head：V10 在字典序上排在 V2 之前，
+82:             // 用字符串比较会在迁移数超过 9 支之后静默取到错误的 head。
+83:             if (rank != null && (currentRank == null || rank > currentRank)) {
+84:                 currentRank = rank;
+85:                 currentVersion = migration.getVersion();
+86:             }
+87:         }
+88:         if (applied == 0) {
+89:             // 一条都没成功应用 vs. 唯一的应用还失败了：处置不同（前者可能是漏跑，后者要 repair），
+90:             // 合并成一个原因就要靠人猜。
+91:             return MigrationStatus.unavailable(failed ? "ONLY_FAILED_MIGRATION" : "NO_APPLIED_MIGRATION");
+92:         }
+93:         return MigrationStatus.available(currentVersion, applied, failed);
+94:     }
+95: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2CommentReportController.java  (read 101..124 of 124)
+101:             case PRIVACY_LEAK -> Report.Reason.PRIVACY_LEAK;
+102:             case FRAUD -> Report.Reason.FRAUD;
+103:             case OTHER -> Report.Reason.OTHER;
+104:             case PORN, VIOLENCE, POLITICAL -> Report.Reason.ILLEGAL;
+105:         };
+106:     }
+107: 
+108:     /** 领域举报状态 → 契约回执状态（与内容举报同翻译表）。 */
+109:     private static String statusOf(Report.Status status) {
+110:         return switch (status) {
+111:             case PENDING -> "RECEIVED";
+112:             case FOLDED -> "IN_REVIEW";
+113:             case UPHELD -> "RESOLVED";
+114:             case REJECTED -> "DISMISSED";
+115:         };
+116:     }
+117: 
+118:     private static PublicId requireId(String raw) {
+119:         if (!PublicId.isValid(raw)) {
+120:             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+121:         }
+122:         return PublicId.parse(raw);
+123:     }
+124: }
+
+### FILE: server-v2/feige-web/src/test/rest/AuthSessionEndpointTest.java  (read 151..174 of 174)
+151:                 .andExpect(status().isNotFound())
+152:                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+153:         verifyNoInteractions(identity);
+154:     }
+155: 
+156:     @Test
+157:     @DisplayName("未认证 401（TENANT_CONTEXT_MISSING），请求不进入 Controller")
+158:     void missingTokenAnswers401() throws Exception {
+159:         mvc.perform(get("/api/v2/auth/sessions/" + SESSION.value()))
+160:                 .andExpect(status().isUnauthorized())
+161:                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+162:         verifyNoInteractions(identity);
+163:     }
+164: 
+165:     @Test
+166:     @DisplayName("失效令牌 401（AUTH_TOKEN_REVOKED）：公开豁免不等于忽略坏令牌")
+167:     void revokedTokenAnswers401() throws Exception {
+168:         mvc.perform(get("/api/v2/auth/sessions/" + SESSION.value())
+169:                         .header("Authorization", "Bearer stale-token"))
+170:                 .andExpect(status().isUnauthorized())
+171:                 .andExpect(jsonPath("$.code").value("AUTH_TOKEN_REVOKED"));
+172:         verifyNoInteractions(identity);
+173:     }
+174: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2AgreementPublicController.java  (read 61..81 of 81)
+61:     }
+62: 
+63:     /** 注册必须同意的两条；与 identity 侧 {@code ConsentRules.REGISTRATION_REQUIRED} 同一口径。 */
+64:     private static final List<String> REGISTRATION_REQUIRED_KEYS = List.of(
+65:             AgreementDocument.KEY_USER_AGREEMENT,
+66:             AgreementDocument.KEY_PRIVACY_POLICY);
+67: 
+68:     /** 协议正文页路径：小程序与 H5 共用同一 v2 页面（docKey 由该页经公开读接口拉正文）。 */
+69:     private static String agreementPageUrl(String docKey) {
+70:         return "/v2/pages/agreement/index?docKey=" + docKey;
+71:     }
+72: 
+73:     /** 契约 {@code AgreementDocument}（公开读形态：与管理端详情同形，但不含 updatedBy/createdAt）。 */
+74:     public record AgreementPublicView(String docKey, String title, String content, String version,
+75:                                       String status, Instant updatedAt) {
+76:     }
+77: 
+78:     /** 契约 {@code ConsentRequiredDocument}：勾选区渲染名（name）+ 正文页路径（url）+ 随注册提交的版本。 */
+79:     public record ConsentRequiredView(String docKey, String version, String name, String url) {
+80:     }
+81: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/client/V2ClientErrorReportController.java  (read 61..79 of 79)
+61:             @NotBlank
+62:             @Size(max = 32)
+63:             String errorType,
+64:             @NotBlank
+65:             @Size(max = 255)
+66:             String pagePath,
+67:             @NotBlank
+68:             @Size(max = 2000)
+69:             String errorMessage,
+70:             @Size(max = 4000)
+71:             String stackSummary,
+72:             @Size(max = 32)
+73:             String networkStatus,
+74:             long clientTime) {
+75:     }
+76: 
+77:     public record ErrorReportAck(boolean accepted) {
+78:     }
+79: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2ContentReportController.java  (read 121..137 of 137)
+121:      */
+122:     private static String statusOf(Report.Status status) {
+123:         return switch (status) {
+124:             case PENDING -> "RECEIVED";
+125:             case FOLDED -> "IN_REVIEW";
+126:             case UPHELD -> "RESOLVED";
+127:             case REJECTED -> "DISMISSED";
+128:         };
+129:     }
+130: 
+131:     private static PublicId requireId(String raw) {
+132:         if (!PublicId.isValid(raw)) {
+133:             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+134:         }
+135:         return PublicId.parse(raw);
+136:     }
+137: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/security/AdminIpWhitelistFilter.java  (read 111..126 of 126)
+111: 
+112:     /**
+113:      * 与细闸共用同一套路径规范化（解码 + 剥矩阵参数 + 折叠点段）。
+114:      *
+115:      * <p>畸形编码解不开时退回原始 URI：后面的 MVC/认证仍会拒绝畸形请求，但绝不把它当成
+116:      * "/api/v2/admin/xxx" 的等价物放行；最坏结果也只是这条请求继续走认证，不会绕开 IP 白名单
+117:      * 拿到管理端数据（畸形路径进不了任何 handler）。
+118:      */
+119:     private static String normalizedPath(String rawPath) {
+120:         try {
+121:             return AdminPermissionInterceptor.canonicalize(rawPath);
+122:         } catch (RuntimeException malformed) {
+123:             return rawPath == null ? "" : rawPath;
+124:         }
+125:     }
+126: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2AddressBookController.java  (read 151..164 of 164)
+151: 
+152:     private static void requireIdempotencyKey(HttpServletRequest request) {
+153:         if (V2Requests.idempotencyKey(request) == null) {
+154:             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("地址簿写操作必须携带 Idempotency-Key 头");
+155:         }
+156:     }
+157: 
+158:     private static PublicId requireId(String raw) {
+159:         if (!PublicId.isValid(raw)) {
+160:             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+161:         }
+162:         return PublicId.parse(raw);
+163:     }
+164: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2NavConfigClientController.java  (read 51..64 of 64)
+51:     }
+52: 
+53:     /** 契约 {@code NavItemConfig}。 */
+54:     public record NavItemView(String key, String label, String icon, String selectedIcon,
+55:                               Integer iconSize, String color, String selectedColor,
+56:                               String path, boolean raised, String badge) {
+57: 
+58:         static NavItemView from(NavConfigService.NavItem item) {
+59:             return new NavItemView(item.key(), item.label(), item.icon(), item.selectedIcon(),
+60:                     item.iconSize(), item.color(), item.selectedColor(),
+61:                     item.path(), item.raised(), item.badge());
+62:         }
+63:     }
+64: }
+
+### FILE: server-v2/feige-web/src/test/error/RestErrorHandlerTest.java  (read 201..214 of 214)
+201:         ResponseEntity<String> required(@RequestParam String keyword) {
+202:             return ResponseEntity.ok(keyword);
+203:         }
+204: 
+205:         @PostMapping("/v2-probe/thing")
+206:         ResponseEntity<String> create(@RequestBody ThingRequest body) {
+207:             return ResponseEntity.ok(body.name());
+208:         }
+209: 
+210:         record ThingRequest(String name) {
+211:         }
+212:     }
+213: 
+214: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2MyReportController.java  (read 81..89 of 89)
+81:             case UPHELD -> "RESOLVED";
+82:             case REJECTED -> "DISMISSED";
+83:         };
+84:     }
+85: 
+86:     private static String blankToNull(String raw) {
+87:         return raw == null || raw.isBlank() ? null : raw;
+88:     }
+89: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandSettingsController.java  (read 211..219 of 219)
+211:                         global.expiryHandling().keepRecentN()),
+212:                 global.notificationTemplates().overrides().stream()
+213:                         .map(o -> new TemplatePayload(o.templateKey(), o.title(), o.body())).toList(),
+214:                 new FeePolicyPayload(global.feePolicy().buyerServiceFeeBps(),
+215:                         global.feePolicy().sellerCommissionBps(),
+216:                         global.feePolicy().memberServiceFeeDiscountBps(),
+217:                         global.feePolicy().memberCommissionDiscountBps()));
+218:     }
+219: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2GatewayProperties.java  (read 81..85 of 85)
+81:         gateExemptPaths = gateExemptPaths == null || gateExemptPaths.isEmpty()
+82:                 ? List.of("/api/v2/callbacks/", "/api/v2/health/", "/actuator/", "/api/v2/ws/chat")
+83:                 : List.copyOf(gateExemptPaths);
+84:     }
+85: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/AdminStateVocabulary.java  (read 823..827 of 827)
+823:         return List.of(values).stream().map(Enum::name).toList();
+824:     }
+825: 
+826:     /** 并集且保持稳定顺序：二手在前、跑腿在后，便于台账与错误信息里读到同一串。 */
+827:     private static List<String> concat(List<String> first, List<String> second) {
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2ValueJsonModule.java  (read 56..60 of 60)
+56:             }
+57:             return PublicId.parse(raw);
+58:         }
+59:     }
+60: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPaymentChannelConfigController.java  (read 188..191 of 191)
+188:     /** 契约 {@code PaymentChannelConfigReceipt}（脱敏回执）。 */
+189:     public record ReceiptView(String channel, boolean enabled, String source, long version) {
+190:     }
+191: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandProfileController.java  (read 230..232 of 232)
+230:         return PublicId.parse(raw);
+231:     }
+232: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminActivitySignupController.java  (read 103..104 of 104)
+103:     }
+104: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/MigrationStatusSource.java  (read 31..32 of 32)
+31:     }
+32: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/error/RestErrorHandler.java  (read 181..181 of 181)
+181: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminAgreementController.java  (read 170..170 of 170)
+170: }
+
+### FILE: server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2RateLimitProperties.java  (read 61..61 of 61)
+61: }
+
+##### W1-05 BATCH4 (45 files) #####
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/StatsCounterGateway.java  (read 30..38 of 38)
+30: 
+31:     Map<PublicId, Long> values(long tenantId, String subjectType, Collection<PublicId> subjectIds, String metric);
+32: 
+33:     /** 对账任务读取：跨租户按 subject_type 全量扫描（GLOBAL 视角，只给平台侧任务用）。 */
+34:     List<CounterRow> scan(long tenantId, String subjectType, PublicId cursor, int limit);
+35: 
+36:     record CounterRow(long tenantId, String subjectType, PublicId subjectId, String metric, long value) {
+37:     }
+38: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/CourseSession.java  (read 65..73 of 73)
+65:     }
+66: 
+67:     /** 学期总周数上限：超出即视为跨学期，不再属于本学期课表。 */
+68:     public static final int MAX_WEEKS_PER_TERM = 20;
+69: 
+70:     public boolean inTerm(LocalDate date) {
+71:         return TermWeek.weekOfTerm(semesterStartDate, date, MAX_WEEKS_PER_TERM).isPresent();
+72:     }
+73: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchDocument.java  (read 88..96 of 96)
+88:     public boolean verifiedAuthor() {
+89:         return authorVerification != null && authorVerification.verified();
+90:     }
+91: 
+92:     /** 索引侧的状态收窄：只有已发布内容可被普通读者检索到。 */
+93:     public boolean indexable() {
+94:         return "PUBLISHED".equals(state);
+95:     }
+96: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiConversation.java  (read 54..61 of 61)
+54:         return new AiConversation(id, tenantId, accountId, title, schoolContext, ACTIVE, createdAt, 1L,
+55:                 scene, null, null);
+56:     }
+57: 
+58:     public boolean usable() {
+59:         return ACTIVE.equals(state);
+60:     }
+61: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/notification/NotificationFact.java  (read 69..76 of 76)
+69:         return dedupeToken == null ? base : base + ":" + dedupeToken;
+70:     }
+71: 
+72:     public NotificationFact maskedAs(String placeholderTitle, String placeholderBody) {
+73:         return new NotificationFact(id, tenantId, recipientId, dedupeKey, kind, placeholderTitle,
+74:                 placeholderBody, route, true, targetType, targetId, sourceEventId, readAt, createdAt);
+75:     }
+76: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminPushTargetGateway.java  (read 48..55 of 55)
+48:      * 游标分批读：按账号 id 升序，只取 id 严格大于 cursor 的行。
+49:      * cursor 为 null 表示从头开始。
+50:      */
+51:     List<Recipient> listBatch(Filter filter, PublicId cursorAccount, int limit);
+52: 
+53:     /** 创建时估算目标数（预览用）：与 listBatch 同一套过滤口径。 */
+54:     long estimate(Filter filter);
+55: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/BoardRepository.java  (read 28..35 of 35)
+28:     Optional<Board> findByCode(long tenantId, String code);
+29: 
+30:     /**
+31:      * 用户侧板块列表：租户内 {@code active=1} 的板块（INACTIVE 板块不进客户端导航），
+32:      * 按 ID 升序游标翻页，与全域游标分页同口径。
+33:      */
+34:     CursorPage<Board> listActive(long tenantId, PublicId cursor, int limit);
+35: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/CallbackInboxRepository.java  (read 13..20 of 20)
+13:     Optional<CallbackInboxRecord> find(String channel, String notificationId);
+14: 
+15:     Optional<CallbackInboxRecord> findById(String id);
+16: 
+17:     boolean update(CallbackInboxRecord record, long expectedVersion);
+18: 
+19:     long countUnprocessed(Instant now);
+20: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DurableJobRepository.java  (read 15..22 of 22)
+15:     List<DurableJob> claimDue(String jobType, String workerId, Instant now, int limit, Duration lease);
+16: 
+17:     boolean update(DurableJob job, long expectedVersion);
+18: 
+19:     Optional<DurableJob> findByBusinessKey(String jobType, String businessKey);
+20: 
+21:     long countStalled(Instant now);
+22: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/EventTransport.java  (read 22..29 of 29)
+22:             this.retryable = retryable;
+23:         }
+24: 
+25:         public boolean retryable() {
+26:             return retryable;
+27:         }
+28:     }
+29: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/QuestionBankRepository.java  (read 26..33 of 33)
+26:     /** 普通读路径：返回的条目 {@code answer} 恒为 null（列未被选取）。 */
+27:     CursorPage<QuestionBankItem> listStems(long tenantId, PublicId courseId, String kind, PublicId cursor, int limit);
+28: 
+29:     /** 授权读路径（组卷/批改）：显式取答案列。 */
+30:     Optional<QuestionBankItem> findWithAnswer(PublicId id);
+31: 
+32:     List<QuestionBankItem> stemBatch(long tenantId, PublicId courseId, int limit);
+33: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SearchBuildRunRepository.java  (read 21..28 of 28)
+21:     Optional<IndexBuildRun> findById(PublicId id);
+22: 
+23:     /** 同一 {@code (index_name, phase)} 的最新一次执行，用于判断是否已有重建在跑。 */
+24:     Optional<IndexBuildRun> latest(String indexName, String phase);
+25: 
+26:     /** RUNNING 状态的构建（用于并发保护：同一别名不允许两个重建同时 swap）。 */
+27:     Optional<IndexBuildRun> running(String aliasName, String phase);
+28: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushTask.java  (read 75..82 of 82)
+75:         }
+76:         if (!TYPE_ALL.equals(targetType) && !TYPE_SCHOOLS.equals(targetType) && !TYPE_TIER.equals(targetType)) {
+77:             throw new IllegalArgumentException("未知目标范围类型: " + targetType);
+78:         }
+79:         Objects.requireNonNull(targetScopeJson, "targetScopeJson");
+80:         Objects.requireNonNull(state, "state");
+81:     }
+82: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaPolicy.java  (read 83..89 of 89)
+83:                         MediaType.IMAGE_WEBP, MediaType.IMAGE_BMP, MediaType.VIDEO_MP4, MediaType.DOCUMENT_PDF),
+84:                 // 1 亿像素（≈10000×10000）：手机照片上限约 1 亿内，帖子图/封面图远低于此；
+85:                 // 单边 20000：挡住 1×4 亿这类绕开总像素上限的极端形状。
+86:                 100_000_000L,
+87:                 20_000);
+88:     }
+89: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/moderation/ModerationOutcome.java  (read 45..51 of 51)
+45:                 item.reviewerId() == null ? null : item.reviewerId().value(), reviewerRole, policyVersion);
+46:     }
+47: 
+48:     public boolean approved() {
+49:         return decision == ModerationItem.Human.APPROVE;
+50:     }
+51: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DeadLetterRepository.java  (read 12..18 of 18)
+12: 
+13:     Optional<DeadLetterEntry> find(String id);
+14: 
+15:     List<DeadLetterEntry> findOpen(int limit);
+16: 
+17:     boolean update(DeadLetterEntry entry, long expectedVersion);
+18: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/InboxRepository.java  (read 28..34 of 34)
+28:      * 死信重放前置：把 FAILED 行重置回 RECEIVED、attempts 归零，让重投的消息能重新走
+29:      * 完整消费流程（否则模板一读到 attempts≥max 就立刻再判死信）。
+30:      *
+31:      * @return false 表示行不存在或已是 PROCESSED（已生效的事件绝不允许被重放改写）
+32:      */
+33:     boolean resetForReplay(String eventId, String consumerGroup);
+34: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaIdempotencyLog.java  (read 31..37 of 37)
+31:             if (requestFingerprint == null || requestFingerprint.isBlank()) {
+32:                 throw ErrorCode.VALIDATION_FAILED.of("媒体幂等记录缺少请求指纹");
+33:             }
+34:             Objects.requireNonNull(occurredAt, "occurredAt");
+35:         }
+36:     }
+37: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SettlementGateway.java  (read 33..39 of 39)
+33:         APPLIED,
+34:         /** 同一 businessEventId 已存在分录：未重复记账 */
+35:         DUPLICATE,
+36:         /** 账户余额不足等可判定失败：调用方必须把业务对象退回待处理态 */
+37:         REJECTED
+38:     }
+39: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/Course.java  (read 55..61 of 61)
+55:         return new Course(id, tenantId, code,
+56:                 nextName == null || nextName.isBlank() ? name : nextName,
+57:                 nextTeacherId == null ? teacherId : nextTeacherId,
+58:                 nextCredit == null ? credit : nextCredit,
+59:                 source, externalRef, version + 1, createdAt);
+60:     }
+61: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchQuery.java  (read 36..42 of 42)
+36:         return new SearchQuery(keyword, filter, limit, null, Sort.RELEVANCE);
+37:     }
+38: 
+39:     public SearchQuery after(PublicId cursor) {
+40:         return new SearchQuery(keyword, filter, limit, cursor, sort);
+41:     }
+42: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/EventBusMetrics.java  (read 34..39 of 39)
+34:             @Override public void onOutboxBatch(int claimed, int dead) { }
+35:             @Override public void onInboxDuplicate(String consumerGroup) { }
+36:             @Override public void onInboxPayloadConflict(String consumerGroup) { }
+37:         };
+38:     }
+39: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/JpegMetadataStripper.java  (read 120..125 of 125)
+120:                 || cleaned.length >= jpeg.length) {
+121:             return Optional.empty();
+122:         }
+123:         return Optional.of(cleaned);
+124:     }
+125: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/notification/NotificationDelivery.java  (read 57..62 of 62)
+57: 
+58:     /** 投递失败后重投时使用的任务 businessKey：同一事实同一渠道只排一次。 */
+59:     public String retryBusinessKey() {
+60:         return notificationId.value() + ":" + channel.name();
+61:     }
+62: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AgreementStore.java  (read 32..37 of 37)
+32:      * @param expectedFrom 期望的当前状态；0 行 = 行不存在或并发状态已变，由应用层抛 CONFLICT
+33:      * @return 受影响行数
+34:      */
+35:     int transitionStatus(String docKey, AgreementDocument.Status expectedFrom,
+36:                          AgreementDocument.Status target, String updatedBy, Instant at);
+37: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdSlotRepository.java  (read 18..23 of 23)
+18:     boolean insert(AdSlot slot);
+19: 
+20:     Optional<AdSlot> findById(PublicId id);
+21: 
+22:     boolean update(AdSlot slot, long expectedVersion);
+23: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/QuestionBankItem.java  (read 43..48 of 48)
+43: 
+44:     /** 安全视图：把答案字段彻底抹掉，用于普通列表/练习接口。 */
+45:     public QuestionBankItem withoutAnswer() {
+46:         return new QuestionBankItem(id, tenantId, courseId, stem, null, kind, difficulty, createdBy, createdAt);
+47:     }
+48: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiMessage.java  (read 30..34 of 34)
+30:         if (content == null) {
+31:             throw new IllegalArgumentException("message content 不可为 null");
+32:         }
+33:     }
+34: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/RetryPolicy.java  (read 34..38 of 38)
+34:         }
+35:         long jitter = Math.floorMod(Long.hashCode((long) attempt * 31 + millis), Math.max(1L, millis / 4));
+36:         return Duration.ofMillis(Math.min(maximum.toMillis(), millis + jitter));
+37:     }
+38: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ApprovalDecision.java  (read 39..43 of 43)
+39:         }
+40:         return new ApprovalDecision(PublicId.random(), approvalId, tenantId, actorId, actorRole, decision,
+41:                 normalized, now);
+42:     }
+43: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ForumSettingStore.java  (read 19..23 of 23)
+19:         public StoredSettings {
+20:             values = Map.copyOf(values);
+21:         }
+22:     }
+23: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/NavConfigStore.java  (read 23..27 of 27)
+23:         public StoredConfig {
+24:             config = NavConfigService.NavConfig.copyOf(config);
+25:         }
+26:     }
+27: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PlatformContactConfigStore.java  (read 25..29 of 29)
+25:         public StoredConfig {
+26:             config = PlatformContactConfigService.ContactConfig.copyOf(config);
+27:         }
+28:     }
+29: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/CrossTenantReadGateway.java  (read 20..24 of 24)
+20:     List<String> availableMetrics();
+21: 
+22:     record CrossMetric(LocalDate metricDate, long tenantId, String metric, BigDecimal value) {
+23:     }
+24: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/QuestionAccessGateway.java  (read 20..24 of 24)
+20:     AccessDecision decideAnswer(ViewerAccess viewer, PublicId questionId);
+21: 
+22:     /** 批量版本：缺失项按不可读处理。 */
+23:     List<PublicId> answerReadableBy(ViewerAccess viewer, Collection<PublicId> questionIds);
+24: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/VirusScanGateway.java  (read 24..28 of 28)
+24:         public ScannerUnavailableException(String message, Throwable cause) {
+25:             super(message, cause);
+26:         }
+27:     }
+28: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/Teacher.java  (read 33..37 of 37)
+33:                              String externalRef, Instant createdAt) {
+34:         return new Teacher(id, tenantId, displayName.trim(), department == null ? null : department.trim(),
+35:                 externalRef, createdAt);
+36:     }
+37: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiCitation.java  (read 32..35 of 35)
+32:             throw new IllegalArgumentException("引用必须记录策略版本，禁止 0 或负值: " + policyVersion);
+33:         }
+34:     }
+35: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/OutboxState.java  (read 19..22 of 22)
+19:     public boolean claimable() {
+20:         return this == PENDING || this == FAILED;
+21:     }
+22: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/CourseMaterial.java  (read 31..34 of 34)
+31:             throw new IllegalArgumentException("资料标题缺失或超过 200 字符");
+32:         }
+33:     }
+34: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ApprovalReminderPort.java  (read 47..49 of 49)
+47:      */
+48:     void notifyReviewers(ApprovalRequest request, Reason reason, java.util.List<com.feige.v2.kernel.id.PublicId> alreadyReviewed);
+49: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DeadLetterRedrive.java  (read 26..28 of 28)
+26:     int requeue(String deadLetterQueue, String workQueue, String eventId, int scanLimit)
+27:             throws EventTransport.TransportException;
+28: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DomainEventPublisher.java  (read 15..17 of 17)
+15:     /** @return 事件的稳定 ID；重复发布同一 eventId 必须幂等而不是报错 */
+16:     String publish(DomainEventEnvelope<?> envelope);
+17: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/RateLimitDecision.java  (read 20..22 of 22)
+20:         return new RateLimitDecision(false, Math.max(1, retryAfterSeconds));
+21:     }
+22: }
+
+### FILE: server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/RateLimitStore.java  (read 33..35 of 35)
+33:      */
+34:     RateLimitDecision tryAcquire(String scope, String principalHash, Long tenantId, Instant now);
+35: }

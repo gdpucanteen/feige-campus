@@ -248,6 +248,11 @@ describe('v2 关注/粉丝列表', () => {
     expect(vm.items.map((i) => i.userId)).toEqual(['u-3'])
 
     // 进行中互斥：第一次未 resolve 时第二次直接返回
+    // （本用例已弹过一次「已取消关注」，3s 去重窗会吞掉下面的成功 toast；
+    // beforeEach 里 vi.resetModules() 让组件拿到全新的 toast 模块实例，
+    // 所以必须动态 import 组件正在用的同一实例来清窗，静态导入的是陈旧副本）
+    const { resetToastDedupeForTest: resetDedupeForCurrentModules } = await import('../../shared/toast')
+    resetDedupeForCurrentModules()
     contentApi.setFollow.mockClear()
     let release: (v: unknown) => void = () => undefined
     contentApi.setFollow.mockImplementationOnce(() => new Promise((r) => { release = r }))

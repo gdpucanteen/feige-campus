@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaIdempotencyLog.java,8,完整读,37,无问题,,已读 31-37（紧凑构造器校验 requestFingerprint/occurredAt），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaMachineScanPort.java,12,完整读,69,无问题,,已读 59-69（ScanResult.risky/error 工厂），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaObjectRepository.java,18,完整读,92,无问题,,已读 76-92（purge 双保险注释+findOrphaned），契约清晰，无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ModerationQueueRepository.java,12,完整读,51,无问题,,已读 41-51（listOpenByTargetType 带 tenantId scope），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationChannelConfigPort.java,13,完整读,72,无问题,,已读 61-72（upsert 带 updatedBy 审计），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationChannelGateway.java,15,完整读,70,无问题,,已读 57-70（PresenceGateway），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationFactGateway.java,15,完整读,76,无问题,,已读 63-76（markInboxRead/markAllInboxRead 默认抛 UOE），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationPreferenceGateway.java,20,完整读,155,无问题,,已读 137-155（UserNotificationSettings allOn 缺省全开），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/OperationAuditGateway.java,21,完整读,157,无问题,,已读 138-157（Outcome{ALLOWED,DENIED} 刻意不留 UNKNOWN），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/OutboxRepository.java,11,完整读,40,无问题,,已读 31-40（purgePublished 只动 PUBLISHED 终态，DEAD/FAILED 保留），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/PageTemplateRepository.java,18,完整读,70,无问题,,已读 54-70（repointPublished 带 expectedTemplateVersion 乐观锁），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/PolicyFilter.java,10,完整读,94,无问题,,已读 86-94（equals 包含校验 containsAllStrict），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/QuestionAccessGateway.java,6,完整读,24,无问题,,已读 20-24（decideAnswer/answerReadableBy），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/QuestionBankRepository.java,9,完整读,33,无问题,,已读 26-33（listStems 不取 answer 列，findWithAnswer 显式授权），纵深防御到位,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/RateLimitDecision.java,4,完整读,22,无问题,,已读 20-22（retryAfter Math.max(1,)），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/RateLimitStore.java,4,完整读,35,无问题,,已读 33-35（tryAcquire 签名），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ScheduleRepository.java,23,完整读,96,无问题,,已读 75-96（ReplaceOutcome.replayed 幂等语义），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SearchBuildRunRepository.java,9,完整读,28,无问题,,已读 21-28（running(alias,phase) 并发重建保护），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SearchMirrorStore.java,22,完整读,104,无问题,,已读 84-104（PolicyFilteredQuery 紧凑构造器拒绝 null filter：禁止无条件全量读），守卫到位,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SettlementGateway.java,8,完整读,39,无问题,,已读 33-39（PostingResult APPLIED/DUPLICATE/REJECTED 语义清晰），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/StatsCounterGateway.java,10,完整读,38,无问题,,已读 30-38（scan 跨租户对账），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/VirusScanGateway.java,6,完整读,28,无问题,,已读 24-28（ScannerUnavailableException），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushApplicationService.java,18,完整读,219,无问题,,已读 203-219（View.preview/from），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushTask.java,9,完整读,82,无问题,,已读 75-82（targetType 白名单校验），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushTaskWorker.java,19,完整读,265,有问题,GAPC13-P3-002,parseScopeList 手写 JSON 抽取（235-257），受控形状可用但脆弱,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/CourseRating.java,14,完整读,101,无问题,,已读 89-101（publish/deleted 版本递增，countsTowardAggregate 只认 PUBLISHED），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/QuestionBankItem.java,7,完整读,48,无问题,,已读 43-48（withoutAnswer 抹答案列），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/RatingAggregate.java,13,完整读,138,无问题,,已读 127-138（averageBasisPoints BigDecimal→long HALF_UP，非金额不涉 Money 绕过），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/RatingApplicationService.java,40,完整读,515,有问题,GAPC13-P3-001,错误文案"题库"残留于课程评价服务 511 行；requireSameOrPlatform 507-513 仅单分支,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/Course.java,8,完整读,61,无问题,,已读 55-61（update 版本+1），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/CourseMaterial.java,5,完整读,34,无问题,,已读 31-34（标题≤200 校验），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/CourseSession.java,10,完整读,73,无问题,,已读 65-73（MAX_WEEKS_PER_TERM=20，inTerm），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/ScheduleApplicationService.java,33,完整读,357,无问题,,已读 326-357（ImportRow/ImportSummary.idempotent/WeekRow），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/Teacher.java,6,完整读,37,无问题,,已读 33-37（trim），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/TermWeek.java,11,完整读,81,无问题,,已读 72-81（ScheduledClass record 非空校验），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/IndexBuildRun.java,31,完整读,170,无问题,,已读 141-170（纯 accessor），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchApplicationService.java,25,完整读,304,无问题,,已读 281-304（placeholderOf 兜底 MASKED_EXCERPT；validateKeyword 长短双向校验），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchDocument.java,10,完整读,96,无问题,,已读 88-96（indexable 仅 PUBLISHED），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchHit.java,12,完整读,61,无问题,,已读 51-61（readableCount/Backend 枚举），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchPort.java,19,完整读,76,无问题,,已读 59-76（SearchUnavailableException.degradedOk 显式降级判据），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchQuery.java,8,完整读,42,无问题,,已读 36-42（after(cursor)），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/test/java/com/feige/v2/platform/rating/RatingAndQuestionBankTest.java,115,完整读,768,无问题,,已读 655-768（FakeQuestionAccess/FakeSchedule 桩方法，全为接口兜底空实现），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/test/java/com/feige/v2/platform/schedule/ScheduleTest.java,95,完整读,615,有问题,GAPC13-P3-003,Fake usedBytesByOwner 525-528 不按 tenantId/ownerId 过滤即求和，usedBytesByTenant 复用之,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/test/java/com/feige/v2/platform/search/IndexBuildRunTest.java,17,完整读,90,无问题,,已读 75-90（succeed/fail 状态机断言，真断言），无问题,GAP@wave1
+GAPC13,server-v2,server-v2/feige-platform/src/test/java/com/feige/v2/platform/search/SearchVisibilityTest.java,53,完整读,325,无问题,,已读 274-325（mirror-first 写入+事件断言、热词只计可读命中），断言扎实,GAP@wave1

@@ -24,13 +24,14 @@
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-ratings__table">
-          <el-table-column :label="t('admin.v2.ratings.colId')" min-width="200">
+          <!-- ULID 全长 36 字符，min-width 200 装不下会折成两行（7.补.83 实拍）；单行截断 + 悬浮看全文 -->
+          <el-table-column :label="t('admin.v2.ratings.colId')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colTarget')" min-width="150">
-            <template #default="{ row }">{{ asRow(row).targetType }} / {{ shortId(asRow(row).targetId) }}</template>
+            <template #default="{ row }">{{ targetTypeText(asRow(row).targetType) }} · {{ shortId(asRow(row).targetId) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.ratings.colScore')" width="90">
+          <el-table-column :label="t('admin.v2.ratings.colScore')" width="90" align="right">
             <template #default="{ row }">{{ formatBps(asRow(row).scoreBps, 1000) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colBody')" min-width="160">
@@ -65,7 +66,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
+    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :title="dialogTitle" width="560px">
       <p class="v2-ratings__dialog-fact">
         {{ t('admin.v2.ratings.dialogRating') }} {{ activeRow?.id }} · {{ t('admin.v2.ratings.dialogScore') }} {{ formatBps(activeRow?.scoreBps, 1000) }} · {{ t('admin.v2.ratings.dialogCurrent') }} {{ ratingStateText(activeRow?.state) }}
       </p>
@@ -137,8 +138,25 @@ function asRow(row: unknown): RatingRow {
   return row as RatingRow
 }
 
+// 评价对象有三种（契约 RatingView.targetType = USER / RIDER / LISTING）。
+// 直接拼原始枚举会在表里留下 "USER / 019abcde…" 这样的半英文行（7.补.83 实拍）。
+function targetTypeText(value: string | undefined): string {
+  switch (value) {
+    case 'USER':
+      return t('admin.v2.ratings.targetUser')
+    case 'RIDER':
+      return t('admin.v2.ratings.targetRider')
+    case 'LISTING':
+      return t('admin.v2.ratings.targetListing')
+    default:
+      return value ?? '—'
+  }
+}
+
+// 缩略号取「后 6 位」而不是前 8 位：本系统 id 是 ULID，前 10 位是同一时期的时间戳，
+// 同一页里所有行的前 8 位完全相同（实测三行都是 "019abcde"），等于没缩略。
 function shortId(value: string | undefined): string {
-  return value ? `${value.slice(0, 8)}…` : '—'
+  return value ? `…${value.slice(-6)}` : '—'
 }
 
 const dialogVisible = ref(false)
@@ -207,6 +225,7 @@ defineExpose({
   reason,
   newComment,
   shortId,
+  targetTypeText,
   openVerdict,
   confirm,
 })
@@ -230,19 +249,19 @@ onMounted(() => {
 }
 .v2-ratings__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-ratings__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-ratings__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-ratings__absent {
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-ratings__more {
@@ -252,12 +271,12 @@ onMounted(() => {
 }
 .v2-ratings__dialog-fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-ratings__dialog-note {
   margin: 8px 0 0;
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 </style>

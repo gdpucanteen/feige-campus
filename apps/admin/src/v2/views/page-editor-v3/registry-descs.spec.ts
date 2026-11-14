@@ -83,12 +83,21 @@ describe('注册表层 B 描述文本 ↔ i18n 键一致性', () => {
   it('分母自检：注册表里确实存在待本地化的描述文本（遍历失效即红）', () => {
     // 2026-10-26 form-submit 字段映射面板：form-input/address-picker 的 fieldKey 属性说明 +2、
     // form-submit 动作字段说明 +2（此前注册表有 description 但 i18n 漏键，门禁据此钉死）。
-    // 实跑基数：组件属性说明 193、条目子属性说明 19、动作字段说明 9（合计 221）。
-    expect(expected.size).toBe(221)
+    // 2026-11-09 低代码数据消费：data-list.emptyText、load-more.sourceId、user-card.disabled/disabledText +4。
+    // 2026-11-10 设置写回组件：switch-row 11 个属性说明 + radio-group 12 个属性说明 + options 3 个条目说明；
+    // 同时 settings-save 动作新增 operationKey 说明。合计 225 → 244。
+    // 2026-11-10 边框自定义补口：switch-row / radio-group 各增加 bgColor / borderColor / borderWidth / radius 4 条，合计 244 → 252。
+    // 2026-11-10 设置语义区块：settings-appearance 14 + settings-notification 13 + settings-consent 14 + settings-account 16 = 57 条属性说明。
+    // 2026-11-12 并线新入册 7 个卡片/清单组件（wallet-ledger-list 18、invite-tier-list 18、
+    //   errand-order-card 26、secondhand-order-card 32、rider-onboarding-card 32、
+    //   help-faq-list 28、feedback-thread-list 14 = 168 条属性说明）：311 → 479，
+    //   其中组件属性说明 277 → 445、条目子属性说明 24（两组不变）、动作字段说明 10（不变）。
+    // 实跑基数：组件属性说明 445、条目子属性说明 24、动作字段说明 10（合计 479）。
+    expect(expected.size).toBe(479)
     const byPrefix = (prefix: string) => [...expected.keys()].filter((k) => k.startsWith(prefix)).length
-    expect(byPrefix('propFieldDescs.')).toBe(193)
-    expect(byPrefix('propItemDescs.')).toBe(19)
-    expect(byPrefix('actionFieldDescs.')).toBe(9)
+    expect(byPrefix('propFieldDescs.')).toBe(445)
+    expect(byPrefix('propItemDescs.')).toBe(24)
+    expect(byPrefix('actionFieldDescs.')).toBe(10)
   })
 
   it('每条描述在四语言都有键，且 zh-CN 逐字等于注册表原文', () => {

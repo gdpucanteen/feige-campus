@@ -1,11 +1,16 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-ado feige-page">
-    <view class="v2-ado__topbar">
-      <view class="v2-ado__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-ado__back-icon" /></view>
-      <text class="v2-ado__title">{{ t('mini.adminOrders.title') }}</text>
-      <view class="v2-ado__topbar-spacer" />
-    </view>
+    <!-- 公共页头（FeigeTopbar）：排序入口走 right 插槽，无权限时只留空占位保持标题居中 -->
+    <FeigeTopbar :title="t('mini.adminOrders.title')">
+      <template #right>
+        <view
+          v-if="accessChecked && canSortListings"
+          class="v2-ado__sort-entry feige-press"
+          @tap="openListingSort"
+        >{{ t('mini.adminOrders.sortListings') }}</view>
+      </template>
+    </FeigeTopbar>
 
     <!-- me() 失败：证明不了身份也证伪不了，按错误态如实展示（绝不把它说成"无权访问"） -->
     <feige-error-phase v-if="accessError" :text="accessError" kind="error" @retry="init" />
@@ -36,15 +41,20 @@
         </view>
       </view>
 
-      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+      <feige-loading v-if="state === 'loading'" />
       <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
-      <view v-else-if="state === 'empty'" class="feige-phase">
-        <view class="feige-phase__icon"><view class="feige-i feige-i-receipt-gray" /></view>
-        <text class="v2-ado__empty-text">{{ t('mini.adminOrders.empty') }}</text>
-      </view>
+      <FeigeEmpty
+        v-else-if="state === 'empty'"
+        compact
+        icon="feige-i-receipt-gray"
+        :title="t('mini.adminOrders.empty')"
+      />
 
       <template v-else>
-        <view v-for="item in items" :key="item.orderId" class="v2-ado__card">
+        <view id="order-list" class="v2-ado__list">
+        <!-- 顶部等高占位：滑出视口的订单卡片由这条空盒撑住，页面高度与下方卡片位置都不变 -->
+        <view v-if="orderSpacerTop > 0" class="v2-ado__recycled" :style="{ height: `${orderSpacerTop}px` }" />
+        <view v-for="item in renderedOrders" :key="item.orderId" class="v2-ado__card">
           <view class="v2-ado__row">
             <text class="v2-ado__order-id feige-num">{{ shortId(item.orderId) }}</text>
             <text class="v2-ado__badge" :class="stateBadgeClass(item.state)">{{ stateLabel(item.state) }}</text>
@@ -59,12 +69,16 @@
             <text class="v2-ado__meta">{{ formatDateTime(item.createdAt) }}</text>
             <text class="v2-ado__meta">{{ partiesText(item) }}</text>
           </view>
-          <view class="v2-ado__dispose feige-press" @tap="openDispose(item)">{{ t('mini.adminOrders.dispose') }}</view>
+          <view class="v2-ado__card-actions">
+            <view class="v2-ado__detail feige-press" @tap="openDaily(item)">{{ t('mini.adminOrders.daily.open') }}</view>
+            <view class="v2-ado__dispose feige-press" @tap="openDispose(item)">{{ t('mini.adminOrders.dispose') }}</view>
+          </view>
         </view>
 
         <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
         <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · {{ t('mini.wallet.retrySuffix') }}</view>
         <view v-else-if="exhausted" class="feige-more feige-more--end">{{ t('mini.common.noMore') }}</view>
+        </view>
       </template>
     </view>
 
@@ -130,13 +144,15 @@
         />
 
         <text class="v2-ado__form-label">{{ t('mini.adminOrders.form.reasonLabel') }}</text>
-        <textarea
-          v-model="reason"
-          class="v2-ado__form-textarea"
-          :maxlength="500"
-          :placeholder="t('mini.adminOrders.form.reasonPlaceholder')"
-          placeholder-class="v2-ado__form-input-ph"
-        />
+        <view class="v2-ado__form-textarea-wrap">
+          <textarea
+            v-model="reason"
+            class="v2-ado__form-textarea"
+            :maxlength="500"
+            :placeholder="t('mini.adminOrders.form.reasonPlaceholder')"
+            placeholder-class="v2-ado__form-input-ph"
+          />
+        </view>
 
         <template v-if="activeAction === 'FORCE_REFUND'">
           <text class="v2-ado__form-label">{{ t('mini.adminOrders.form.amountLabel') }}</text>
@@ -162,6 +178,107 @@
         >{{ submitting ? t('mini.adminOrders.form.submitting') : t('mini.adminOrders.form.confirm') }}</button>
       </view>
     </FeigeBottomSheet>
+    <!-- 订单详情抽屉：事实（金额/状态/物流轨迹）+ 日常业务一键动作（免审批，D3） -->
+    <FeigeBottomSheet
+      :visible="dailyVisible"
+      :title="t('mini.adminOrders.daily.title')"
+      show-close
+      @close="dailyVisible = false"
+    >
+      <view class="v2-ado__daily">
+        <view v-if="dailyLoading" class="v2-ado__daily-loading"><view class="feige-spinner" /></view>
+        <feige-error-phase v-else-if="dailyError" :text="dailyError" kind="error" @retry="loadDaily" />
+        <template v-else>
+          <view v-for="(line, index) in dailyFacts" :key="index" class="v2-ado__daily-fact">
+            <text>{{ line }}</text>
+          </view>
+
+          <!-- 物流/状态轨迹：当事人视角的脱敏迁移事实，按发生顺序 -->
+          <view v-if="dailyTimeline.length > 0" class="v2-ado__daily-timeline">
+            <text class="v2-ado__daily-section">{{ t('mini.adminOrders.daily.timeline') }}</text>
+            <view v-for="(entry, index) in dailyTimeline" :key="index" class="v2-ado__daily-move">
+              <text class="v2-ado__daily-move-at feige-num">{{ formatDateTime(entry.movedAt) }}</text>
+              <text class="v2-ado__daily-move-text">{{ entry.action }} · {{ entry.orderStateFrom }} → {{ entry.orderStateTo }}</text>
+            </view>
+          </view>
+
+          <!-- 日常动作：只有当前状态允许的才出现，点了就是最终结果（不弹审批单） -->
+          <view v-if="dailyActions.length > 0" class="v2-ado__daily-actions">
+            <view
+              v-for="action in dailyActions"
+              :key="action.key"
+              class="v2-ado__daily-action feige-press"
+              :class="{ 'v2-ado__daily-action--danger': action.danger, 'v2-ado__daily-action--busy': dailyBusy === action.key }"
+              @tap="runDailyAction(action.key)"
+            >{{ dailyBusy === action.key ? t('mini.adminOrders.form.submitting') : action.label }}</view>
+          </view>
+          <text v-else class="v2-ado__daily-hint">{{ t('mini.adminOrders.daily.noDailyAction') }}</text>
+
+          <!-- 定向邀约（V175）：只写"我请了他"，接单仍由骑手本人完成 -->
+          <view v-if="inviteOpenable" class="v2-ado__invite">
+            <text class="v2-ado__daily-section">{{ t('mini.adminOrders.invite.title') }}</text>
+            <text class="v2-ado__daily-hint">{{ t('mini.adminOrders.invite.hint') }}</text>
+            <view class="v2-ado__daily-action feige-press" @tap="openInvitePicker">{{ t('mini.adminOrders.invite.pick') }}</view>
+            <view v-if="invites.length > 0" class="v2-ado__invite-list">
+              <text class="v2-ado__invite-caption">{{ t('mini.adminOrders.invite.invitedTitle') }}</text>
+              <view v-for="iv in invites" :key="iv.inviteId" class="v2-ado__invite-row">
+                <text class="v2-ado__invite-who">{{ shortId(iv.riderId) }}</text>
+                <text class="v2-ado__invite-state" :class="{ 'v2-ado__invite-state--dim': iv.expired || iv.state === 'DECLINED' }">{{ inviteStateText(iv) }}</text>
+              </view>
+            </view>
+          </view>
+
+          <text v-if="!dailyOrder" class="v2-ado__daily-hint">{{ t('mini.adminOrders.daily.errandHint') }}</text>
+        </template>
+      </view>
+    </FeigeBottomSheet>
+
+    <!-- 邀约选人：本校骑手档案行；点了即写入邀约（不改订单接单状态） -->
+    <FeigeBottomSheet
+      :visible="invitePickerVisible"
+      :title="t('mini.adminOrders.invite.pickTitle')"
+      show-close
+      @close="invitePickerVisible = false"
+    >
+      <view class="v2-ado__riders">
+        <text class="v2-ado__daily-hint">{{ t('mini.adminOrders.invite.pickHint') }}</text>
+        <!-- 有效期自选（owner 2026-11-11：“时间我可以自己设置”）：点谁就按这个时长请他，
+            不选则沿用服务端缺省 120 分钟 -->
+        <view class="v2-ado__ttl">
+          <text class="v2-ado__ttl-label">{{ t('mini.adminOrders.invite.ttlLabel') }}</text>
+          <view class="v2-ado__ttl-chips">
+            <view
+              v-for="opt in INVITE_TTL_OPTIONS"
+              :key="opt.minutes"
+              class="v2-ado__ttl-chip feige-press"
+              :class="{ 'v2-ado__ttl-chip--on': inviteTtlMinutes === opt.minutes }"
+              @tap="inviteTtlMinutes = opt.minutes"
+            >
+              <text class="v2-ado__ttl-text">{{ t(`mini.adminOrders.invite.ttl.${opt.key}`) }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-if="inviteRidersLoading" class="v2-ado__daily-loading"><view class="feige-spinner" /></view>
+        <feige-error-phase v-else-if="inviteRidersError" :text="inviteRidersError" kind="error" @retry="loadInviteRiders" />
+        <text v-else-if="inviteRiders.length === 0" class="v2-ado__daily-hint">{{ t('mini.adminOrders.invite.noRider') }}</text>
+        <template v-else>
+          <view
+            v-for="rider in inviteRiders"
+            :key="rider.userId"
+            class="v2-ado__rider feige-press"
+            :class="{ 'v2-ado__rider--busy': invitingRiderId === rider.userId }"
+            @tap="inviteRider(rider)"
+          >
+            <view class="v2-ado__rider-main">
+              <text class="v2-ado__rider-name">{{ riderName(rider) }}</text>
+              <text class="v2-ado__rider-meta">{{ riderMeta(rider) }}</text>
+            </view>
+            <text class="v2-ado__rider-cta">{{ invitingRiderId === rider.userId ? t('mini.adminOrders.form.submitting') : t('mini.adminOrders.invite.invite') }}</text>
+          </view>
+        </template>
+      </view>
+    </FeigeBottomSheet>
+
   </view>
 </template>
 
@@ -187,43 +304,73 @@ import { useFontScale } from '../../shared/theme'
  *    不是 MFA；若服务端将来要求 MFA，403/4xx 错误会原样上屏。
  *  - 动作在该行状态下是否合法由服务端状态机裁决：本页照 PC 端口映射列出五个基础动作，
  *    不在客户端复刻状态迁移表（复刻必漂移）；非法迁移的拒绝原样展示。
- *  - 管理视角判定沿用 mini 的 isAdminRole（MODERATOR/SCHOOL_ADMIN/PLATFORM_ADMIN）：
- *    FINANCE_OPERATOR 在服务端 x-roles 内但不在小程序管理视角里，进不了本页（已知边界）。
+ *  - 管理视角判定改为**能力驱动**（2026-11-07）：只要账号在后台被授予 `trade.orders`
+ *    或 `errand.orders` 就进得来。此前用角色白名单，导致 MODERATOR 能进但点任何动作都 403、
+ *    FINANCE_OPERATOR 有 `trade.orders` 却完全进不来（审查 P0-1）。
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { me, type CurrentUser } from '../../services/api/identity'
 import {
   adminActOnOrder,
+  adminInviteErrandRider,
+  adminListErrandRiderInvites,
+  adminListErrandRiders,
   adminOrdersPager,
   listAdminOrderApprovals,
   type AdminActionReceipt,
   type AdminApproval,
+  type AdminErrandRiderInviteRow,
   type AdminOrderRecord,
   type AdminOrderState,
+  type AdminRiderRow,
 } from '../../services/api/admin'
 import type { components } from '@api-schema'
-import { errorTextOf, formatDateTime, formatMoney, formatYuanMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import {
+  approveSecondhandRefund,
+  cancelSecondhandOrder,
+  completeSecondhandOrder,
+  getErrandOrder,
+  getSecondhandOrder,
+  getSecondhandOrderTimeline,
+  type ErrandOrder,
+  type SecondhandOrder,
+  type SecondhandOrderTimelineResponse,
+} from '../../services/api/trade'
+import { describePageError, errorTextOf, formatDateTime, formatMoney, formatYuanMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
 import FeigeActionSheet from '../../pages/shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../../pages/shared/FeigeBottomSheet.vue'
-import { isAdminRole } from '../../pages/shared/admin-mode'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
+import { can, refreshAbilities } from '../../pages/shared/abilities'
+import { decideRecycle, RECYCLE_WINDOW_CHUNKS } from '../../pages/shared/list-window'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 
 type Schemas = components['schemas']
 type OrderAction = Schemas['AdminOrderActionRequest']['action']
 type ApprovalAction = Schemas['AdminApprovalAction']
 
 const { t } = useMiniI18n()
+usePageTitle('mini.adminOrders.title')
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
-// ── 管理视角判定（身份驱动）：me() 的服务端角色是唯一依据 ──
+// ── 管理视角判定（能力驱动）：后台授予 trade.orders / errand.orders 才进得来 ──
 const accessChecked = ref(false)
 const accessError = ref('')
 const user = ref<CurrentUser | null>(null)
-const isAdminViewer = computed(() => isAdminRole(user.value?.role))
+const isAdminViewer = computed(() => can('trade.orders') || can('errand.orders'))
+/** 商品排序入口只看商品能力（拿订单权限的人未必能改商品次序，两件事不能合并判断）。 */
+const canSortListings = computed(() => can('secondhand.review'))
+
+function openListingSort(): void {
+  Taro.navigateTo({ url: '/v2/pages-trade/admin-listings/index' })
+}
 
 // ── 列表：二手 + 跑腿两个 tab（bizType）+ 状态筛选（state），都进 SQL ──
 const tab = ref<'SECONDHAND' | 'ERRAND'>('SECONDHAND')
@@ -232,6 +379,23 @@ const state = ref<PagePhase>('loading')
 const errorText = ref('')
 const errorKind = ref<PageErrorKind>('error')
 const items = ref<AdminOrderRecord[]>([])
+/**
+ * 分批渲染（与信息流同一手法）：订单列表可以靠"加载更多"攒到几百条，每条卡片还带金额、
+ * 状态徽标、两段操作按钮。一次全挂就是几百个节点，长按卡片要看订单详情时会明显迟一步。
+ * 只挂前 ORDER_CHUNK 条，触底再放一批；`items` 仍是全量（翻页、撤销、重拉口径不变）。
+ */
+const ORDER_CHUNK = 30
+const orderRenderLimit = ref(ORDER_CHUNK)
+/**
+ * 顶部回收（与信息流同一方案，判定共用 `pages/shared/list-window.ts`）：
+ * 订单列表能滑到几百条时，把已经滑出视口的那一批从页面上撤掉、留一条**实测等高**的空盒，
+ * 页面总高与下方卡片 y 坐标都不变，**不需要滚动补偿**，也就没有回收瞬间的跳动——订单卡片
+ * 上要长按/点"处置"，跳一下就可能点到隔壁那条。
+ */
+const orderStart = ref(0)
+const orderSpacerTop = ref(0)
+let lastOrderRecycleAt = 0
+const renderedOrders = computed(() => items.value.slice(orderStart.value, orderStart.value + orderRenderLimit.value))
 const loadingMore = ref(false)
 const moreError = ref('')
 const exhausted = ref(false)
@@ -301,11 +465,15 @@ async function load(): Promise<void> {
   try {
     const page = await pager.next()
     items.value = page?.items ?? []
+    orderRenderLimit.value = ORDER_CHUNK
+    orderStart.value = 0
+    orderSpacerTop.value = 0
     exhausted.value = !page?.hasMore
     state.value = items.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
-    errorText.value = errorTextOf(cause)
-    errorKind.value = 'error'
+    const info = describePageError(cause)
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -318,6 +486,8 @@ async function loadMore(): Promise<void> {
     const page = await pager.next()
     if (!page) return
     items.value = [...items.value, ...page.items]
+    // 新翻到的一页直接上屏：否则"点了加载更多没反应"（渲染窗口还停在上一批）
+    orderRenderLimit.value = Math.max(orderRenderLimit.value, items.value.length)
     exhausted.value = !page.hasMore
   } catch (cause) {
     moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
@@ -341,6 +511,223 @@ function onStateFilterSelect(value: AdminOrderState | ''): void {
   stateFilter.value = value
   // 两枚筛选都进 SQL ⇒ 改条件必须重新打服务端（与 PC 端 watch reload 同理）
   void load()
+}
+
+// ── 订单详情抽屉（P1）：一单到底发生什么 + 日常业务动作一键 ──
+//
+// 用户拍板口径（D3）：**日常业务走业务审批，一键**——买家申请退款管理员点同意即原路退回；
+// 买家来电要求取消，管理员点取消即关闭。依据是服务端 `authorizePartyOrAdmin`
+// （SecondhandOrder#approveRefund:606、#cancel:719），管理员可代当事人执行，不需要第二个
+// 人复核。只有 FORCE_*（无用户申请就动钱）才守四眼，那些仍在本页「处置」表单里。
+//
+// 跑腿侧同理的日常动作（取消/改派）目前只有当事人授权，管理员是否可代办未在服务端证实，
+// 所以抽屉里只读事实、不放假按钮（改派属 P2 定向邀约）。
+const dailyVisible = ref(false)
+const dailyRow = ref<AdminOrderRecord | null>(null)
+const dailyLoading = ref(false)
+const dailyError = ref('')
+const dailyOrder = ref<SecondhandOrder | null>(null)
+const dailyErrand = ref<ErrandOrder | null>(null)
+const dailyTimeline = ref<SecondhandOrderTimelineResponse['items']>([])
+const dailyBusy = ref<'APPROVE_REFUND' | 'CANCEL' | 'COMPLETE' | ''>('')
+
+/** 抽屉里的一句话事实行（金额/状态/退款主张），都取自服务端聚合，不由列表行推断。 */
+const dailyFacts = computed(() => {
+  const order = dailyOrder.value
+  if (order) {
+    const lines = [
+    `${order.orderNo ?? shortId(order.id)} · ${stateLabel(order.state)}`,
+    `${formatMoney(order.amountMinor, order.currency)}${order.listingTitle ? ` · ${order.listingTitle}` : ''}`,
+    ]
+    if (order.state === 'REFUND_REQUESTED' && order.refundAmountMinor !== undefined) {
+      lines.push(`${t('mini.adminOrders.daily.refundAsk')} ${formatMoney(order.refundAmountMinor, order.currency)}`)
+    }
+    return lines
+  }
+  const errand = dailyErrand.value
+  if (errand) {
+    return [
+      `${shortId(errand.id)} · ${stateLabel(errand.state)}`,
+      formatMoney(errand.rewardAmountMinor, errand.currency),
+    ]
+  }
+  return []
+})
+
+/**
+ * 日常动作只有"当前状态真的允许"才挂出来：状态来自详情聚合（不是列表行），
+ * 所以不会出现点了必然 409 的按钮。
+ */
+const dailyActions = computed<Array<{ key: 'APPROVE_REFUND' | 'CANCEL' | 'COMPLETE'; label: string; danger?: boolean }>>(() => {
+  const order = dailyOrder.value
+  if (!order) return []
+  const actions: Array<{ key: 'APPROVE_REFUND' | 'CANCEL' | 'COMPLETE'; label: string; danger?: boolean }> = []
+  if (order.state === 'REFUND_REQUESTED') {
+    actions.push({ key: 'APPROVE_REFUND', label: t('mini.adminOrders.daily.approveRefund') })
+  }
+  if (order.state === 'AWAITING_PAYMENT' || order.state === 'CREATED') {
+    actions.push({ key: 'CANCEL', label: t('mini.adminOrders.daily.cancel') })
+  }
+  if (order.state === 'SHIPPED') {
+    actions.push({ key: 'COMPLETE', label: t('mini.adminOrders.daily.complete') })
+  }
+  return actions
+})
+
+async function openDaily(row: AdminOrderRecord): Promise<void> {
+  dailyRow.value = row
+  dailyVisible.value = true
+  await loadDaily()
+}
+
+async function loadDaily(): Promise<void> {
+  const row = dailyRow.value
+  if (!row) return
+  dailyLoading.value = true
+  dailyError.value = ''
+  dailyOrder.value = null
+  dailyErrand.value = null
+  dailyTimeline.value = []
+  invites.value = []
+  try {
+    if (tab.value === 'SECONDHAND') {
+      // 轨迹是"锦上添花"：取不到不挡详情，只把这块留空（不把整单详情一起打成错误态）
+      const [order, timeline] = await Promise.all([
+        getSecondhandOrder(row.orderId),
+        getSecondhandOrderTimeline(row.orderId).catch(() => null),
+      ])
+      dailyOrder.value = order
+      dailyTimeline.value = timeline?.items ?? []
+    } else {
+      dailyErrand.value = await getErrandOrder(row.orderId)
+      // 已请名单与订单详情并行取：名单失败不影响详情（loadInvites 自己兜住）
+      void loadInvites(row.orderId)
+    }
+  } catch (cause) {
+    dailyError.value = errorTextOf(cause)
+  } finally {
+    dailyLoading.value = false
+  }
+}
+
+async function runDailyAction(key: 'APPROVE_REFUND' | 'CANCEL' | 'COMPLETE'): Promise<void> {
+  const row = dailyRow.value
+  if (!row || dailyBusy.value !== '') return
+  dailyBusy.value = key
+  try {
+    if (key === 'APPROVE_REFUND') {
+      // 工单号与金额由服务端从订单聚合同步，客户端不自称金额
+      await approveSecondhandRefund(row.orderId)
+    } else if (key === 'CANCEL') {
+      await cancelSecondhandOrder(row.orderId)
+    } else {
+      await completeSecondhandOrder(row.orderId)
+    }
+    feigeToast(t(`mini.adminOrders.daily.done.${key}`))
+    dailyVisible.value = false
+    // 列表状态已变：回源刷新当前页（不就地猜状态）
+    void load()
+  } catch (cause) {
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
+  } finally {
+    dailyBusy.value = ''
+  }
+}
+
+// ── 定向邀约（V175）：后台点名请某位骑手接这一单 ──
+//
+// 「邀约」不是「指派」：订单的 riderId / ACCEPTED 只能由骑手本人的接单动作写入（他要同意定位、
+// 过资质与当日配额，抢单还有并发裁决）。单方面把单塞给一个人，一旦他没看手机或不去，这单就压在
+// 一个人身上，发布者还在等——比"没人接"更难解释。所以这里只写"我请了他"，接单流程完全复用原
+// POST /errand/orders/{id}/accept。
+const invites = ref<AdminErrandRiderInviteRow[]>([])
+const invitePickerVisible = ref(false)
+const inviteRiders = ref<AdminRiderRow[]>([])
+const inviteRidersLoading = ref(false)
+const inviteRidersError = ref('')
+const invitingRiderId = ref('')
+
+/**
+ * 邀约有效期档位（分钟）。只放"人话档位"，不放输入框：管理员在跑腿单前不需要算分钟数，
+ * 而且 5–1440 的极小/极大值对骑手没有实际意义（太短看不到，太长会压住旧单）。
+ * 缺省 120 = 与服务端缺省一致，不选中也不影响行为。
+ */
+const INVITE_TTL_OPTIONS = [
+  { key: 'm30', minutes: 30 },
+  { key: 'h1', minutes: 60 },
+  { key: 'h2', minutes: 120 },
+  { key: 'h6', minutes: 360 },
+  { key: 'h12', minutes: 720 },
+  { key: 'h24', minutes: 1440 }
+] as const
+const inviteTtlMinutes = ref<number>(120)
+
+/** 只有"可接单"态（已付款且还没人接）才挂邀约入口：别的状态请了也接不了。 */
+const inviteOpenable = computed(() => {
+  const errand = dailyErrand.value
+  if (!errand) return false
+  return errand.state === 'PAID' && !errand.rider
+})
+
+function inviteStateText(row: AdminErrandRiderInviteRow): string {
+  if (row.expired) return t('mini.adminOrders.invite.stateExpired')
+  if (row.state === 'DECLINED') return t('mini.adminOrders.invite.stateDeclined')
+  return t('mini.adminOrders.invite.statePending')
+}
+
+function riderName(rider: AdminRiderRow): string {
+  return rider.handle ? rider.handle : shortId(rider.userId)
+}
+
+function riderMeta(rider: AdminRiderRow): string {
+  const state = t(`mini.adminOrders.invite.riderState.${rider.state}`)
+  const level = rider.qualificationLevel ? ` · ${t(`mini.adminOrders.invite.level.${rider.qualificationLevel}`)}` : ''
+  return `${state}${level}`
+}
+
+async function loadInvites(orderId: string): Promise<void> {
+  try {
+    invites.value = (await adminListErrandRiderInvites(orderId)).items ?? []
+  } catch {
+    // 邀约名单是"锦上添花"：取不到不挡订单详情，也不冒充"没请过"
+    invites.value = []
+  }
+}
+
+async function openInvitePicker(): Promise<void> {
+  invitePickerVisible.value = true
+  await loadInviteRiders()
+}
+
+async function loadInviteRiders(): Promise<void> {
+  inviteRidersLoading.value = true
+  inviteRidersError.value = ''
+  try {
+    // 只取"可接单"档：待审/停用/被拒的请了也接不了，列出来只会让管理员白点一次
+    inviteRiders.value = (await adminListErrandRiders({ limit: 30, state: 'ACTIVE' })).items ?? []
+  } catch (cause) {
+    inviteRidersError.value = errorTextOf(cause)
+  } finally {
+    inviteRidersLoading.value = false
+  }
+}
+
+async function inviteRider(rider: AdminRiderRow): Promise<void> {
+  const row = dailyRow.value
+  if (!row || invitingRiderId.value !== '') return
+  invitingRiderId.value = rider.userId
+  try {
+    const invite = await adminInviteErrandRider(row.orderId, rider.userId,
+      inviteTtlMinutes.value === 120 ? undefined : inviteTtlMinutes.value)
+    // 幂等重发只刷新有效期：就地替换该骑手那一行，不整表重拉
+    invites.value = [invite, ...invites.value.filter((iv) => iv.riderId !== invite.riderId)]
+    invitePickerVisible.value = false
+    feigeToast(t('mini.adminOrders.invite.done'))
+  } catch (cause) {
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
+  } finally {
+    invitingRiderId.value = ''
+  }
 }
 
 // ── 处置：动作菜单 → 表单（审批单 + 理由 [+ 退款金额]）→ 确认执行 ──
@@ -459,6 +846,9 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
   const row = activeRow.value
   const action = activeAction.value
   if (!row || !action) return { ok: false, warning: t('mini.adminOrders.form.approvalRequired') }
+  if (row.bizType === 'VIP') return { ok: false, warning: t('mini.adminOrders.form.vipNoAction') }
+  // 属性收窄在后续 `t()` 调用后不可靠：先落到局部常量，保证请求体只可能是两张订单表。
+  const bizType = row.bizType
 
   const approval = approvalId.value.trim()
   if (approval === '') return { ok: false, warning: t('mini.adminOrders.form.approvalRequired') }
@@ -469,7 +859,7 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
 
   const body: Schemas['AdminOrderActionRequest'] = {
     orderId: row.orderId,
-    bizType: row.bizType,
+    bizType,
     action,
     reason: text,
     approvalId: approval,
@@ -506,7 +896,7 @@ async function confirmAction(): Promise<void> {
     formVisible.value = false
     activeRow.value = null
     activeAction.value = null
-    Taro.showToast({ title: receiptText(receipt), icon: 'none' })
+    feigeToast(receiptText(receipt))
     // 成功后重拉当前筛选的第一页（状态可能已被本次动作推进）
     await load()
   } catch (cause) {
@@ -531,15 +921,13 @@ function closeForm(): void {
   formVisible.value = false
 }
 
-function goBack(): void {
-  Taro.navigateBack().catch(() => Taro.navigateTo({ url: '/v2/pages/profile/index' }))
-}
-
 async function init(): Promise<void> {
   accessChecked.value = false
   accessError.value = ''
   try {
-    user.value = await me()
+    // 并行拉档案与权限：权限决定"能不能进"，档案只用于展示，两者互不阻塞。
+    const [profile] = await Promise.all([me(), refreshAbilities()])
+    user.value = profile
   } catch (cause) {
     // me() 失败：证明不了身份，按错误态如实展示（不是"无权访问"）
     accessError.value = errorTextOf(cause)
@@ -549,7 +937,90 @@ async function init(): Promise<void> {
   if (isAdminViewer.value) await load()
 }
 
-useReachBottom(() => { void loadMore() })
+// 触底两段式（分批渲染）：渲染窗口没放完先放一批，放完才去请求下一页；
+// 否则用户滑到底会撞见"上面还有 100 条没挂出来"却开始等网络。
+const orderViewportHeight = (() => {
+  try {
+    const height = Number(Taro.getSystemInfoSync?.().windowHeight)
+    return Number.isFinite(height) && height > 0 ? height : 667
+  } catch {
+    return 667
+  }
+})()
+
+/** 逐条实测高度（回收用）：端上能力缺失返回空数组，调用方据此放弃回收。 */
+function measureOrderHeights(): Promise<number[]> {
+  return new Promise((resolve) => {
+    try {
+      const createQuery = Taro.createSelectorQuery as unknown as (() => {
+        selectAll: (selector: string) => {
+          boundingClientRect: (callback: (rects: Array<{ height?: number } | null> | null) => void) => { exec: (cb?: () => void) => void }
+        }
+      }) | undefined
+      if (typeof createQuery !== 'function') {
+        resolve([])
+        return
+      }
+      let done = false
+      const finish = (value: number[]): void => {
+        if (done) return
+        done = true
+        resolve(value)
+      }
+      const selection = createQuery().selectAll('#order-list .v2-ado__card')
+      void selection.boundingClientRect((rects) => {
+        const list = Array.isArray(rects) ? rects : []
+        finish(list.map((rect) => Number(rect?.height) || 0))
+      }).exec(() => finish([]))
+    } catch {
+      resolve([])
+    }
+  })
+}
+
+/** 顶部回收：门槛与"量不齐就不收"都交给共享内核，页面只负责测量与记账。 */
+async function maybeRecycleOrders(scrollTop: number): Promise<void> {
+  if (renderedOrders.value.length < ORDER_CHUNK * RECYCLE_WINDOW_CHUNKS) return
+  // 全窗口矩形查询成本不低，节流到 500ms，避免测量自己变成卡顿源
+  if (Date.now() - lastOrderRecycleAt < 500) return
+  lastOrderRecycleAt = Date.now()
+  const heights = await measureOrderHeights()
+  const decision = decideRecycle({
+    windowLength: renderedOrders.value.length,
+    chunkSize: ORDER_CHUNK,
+    heights,
+    spacerTop: orderSpacerTop.value,
+    scrollTop,
+  })
+  if (!decision.drop) return
+  orderSpacerTop.value += decision.droppedHeight
+  orderStart.value += ORDER_CHUNK
+}
+
+/** 往回滚到占位上方一屏半就把占位还原成真实卡片，避免撞见一块空白。 */
+function maybeRestoreOrders(scrollTop: number): void {
+  if (orderStart.value === 0) return
+  if (scrollTop > orderSpacerTop.value - orderViewportHeight * 1.5) return
+  orderStart.value = 0
+  orderSpacerTop.value = 0
+}
+
+// 用运行时空值判断注册滚动钩子（单测 mock 未必导出 usePageScroll，具名 import 会在 setup 抛错）
+const orderScrollHook = (Taro as unknown as { usePageScroll?: (cb: (event: { scrollTop: number }) => void) => void }).usePageScroll
+if (typeof orderScrollHook === 'function') {
+  orderScrollHook((event) => {
+    maybeRestoreOrders(event.scrollTop)
+    void maybeRecycleOrders(event.scrollTop)
+  })
+}
+
+useReachBottom(() => {
+  if (orderRenderLimit.value < items.value.length) {
+    orderRenderLimit.value += ORDER_CHUNK
+    return
+  }
+  void loadMore()
+})
 onMounted(() => { void init() })
 
 defineExpose({
@@ -559,6 +1030,8 @@ defineExpose({
   accessChecked,
   accessError,
   isAdminViewer,
+  canSortListings,
+  openListingSort,
   user,
   tab,
   stateFilter,
@@ -594,57 +1067,100 @@ defineExpose({
 
 <style lang="scss">
 .v2-ado { min-height: 100vh; background: var(--feige-bg); padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx); box-sizing: border-box; }
-.v2-ado__topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 0 12rpx; background: var(--feige-bg); }
-.v2-ado__back { display: flex; padding: 8rpx; }
-.v2-ado__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-ado__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-ado__topbar-spacer { flex-shrink: 0; width: 56rpx; height: 1rpx; }
+/* 顶栏改走公共 FeigeTopbar（页头样式见 pages/shared/FeigeTopbar.vue）；排序入口走 right 插槽 */
+.v2-ado__sort-entry {
+  flex-shrink: 0; padding: 8rpx 16rpx; border-radius: var(--feige-radius-full);
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-cta);
+  background: var(--feige-surface-muted);
+}
 
-.v2-ado__denied-title { margin-top: 20rpx; font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.v2-ado__denied-title { margin-top: 20rpx; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-ado__denied-body { margin: 12rpx 40rpx 0; text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
-.v2-ado__empty-text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-
 .v2-ado__tabs { display: flex; align-items: center; gap: 12rpx; padding: 8rpx 0 4rpx; }
-.v2-ado__tab { flex: 1; height: 72rpx; line-height: 72rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); transition: background 120ms ease, color 120ms ease; }
-.v2-ado__tab--active { background: var(--feige-cta); color: var(--feige-accent-contrast, #fff); }
+.v2-ado__tab { flex: 1; height: 72rpx; line-height: 72rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); transition: background 120ms ease, color 120ms ease; }
+.v2-ado__tab--active { background: var(--feige-cta); color: var(--feige-accent-contrast, var(--feige-on-cta)); }
 .v2-ado__filter { display: flex; align-items: center; gap: 4rpx; padding: 0 18rpx; height: 72rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .v2-ado__filter-icon { width: 26rpx; height: 26rpx; transform: rotate(90deg); }
 /* 状态筛选面板：契约 AdminOrderState 16 值 + 全部，固定高度内滚动（weapp scroll-y 需要确定高度）。
    feige-sheet__item(--active) 样式来自 FeigeActionSheet 的全局样式块，这里只补选中态。 */
 .v2-ado__state-scroll { height: 56vh; }
 .feige-sheet__item--active { background: var(--feige-surface-muted); }
-.feige-sheet__item--active .feige-sheet__label { color: var(--feige-primary, #4f46e5); }
+.feige-sheet__item--active .feige-sheet__label { color: var(--feige-primary, #000000); }
 
-.v2-ado__card { margin-top: 20rpx; padding: 28rpx; background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg); display: flex; flex-direction: column; gap: 12rpx; }
+.v2-ado__list { display: block; }
+/* 顶部占位：高度由实测累加，必须 flex:none/固定高度，不能被压缩，否则页面变短、卡片整体上移 */
+.v2-ado__recycled { flex: none; width: 100%; }
+.v2-ado__card { margin-top: 20rpx; padding: var(--feige-card-pad); background: var(--feige-surface); border: 1PX solid var(--feige-border-strong); border-radius: var(--feige-radius-md); display: flex; flex-direction: column; gap: 12rpx; }
 .v2-ado__row { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
 .v2-ado__order-id { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); word-break: break-all; }
-.v2-ado__badge { flex-shrink: 0; font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full); }
+.v2-ado__badge { flex-shrink: 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full); }
 .v2-ado__badge--info { color: var(--feige-text-secondary); background: rgba(100, 116, 139, 0.14); }
-.v2-ado__badge--ok { color: var(--feige-success); background: rgba(52, 168, 83, 0.12); }
-.v2-ado__badge--warn { color: var(--feige-warning, #b26a00); background: rgba(178, 106, 0, 0.12); }
-.v2-ado__badge--bad { color: var(--feige-danger); background: rgba(216, 65, 65, 0.12); }
+.v2-ado__badge--ok { color: var(--feige-success-text); background: var(--feige-success-bg); }
+.v2-ado__badge--warn { color: var(--feige-warning, #b45309); background: var(--feige-warning-bg); }
+.v2-ado__badge--bad { color: var(--feige-danger-text); background: var(--feige-danger-bg); }
 .v2-ado__amount { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-ado__refunded { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-ado__refunded { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-ado__row--meta { margin-top: 2rpx; }
-.v2-ado__meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-ado__dispose { margin-top: 6rpx; height: 68rpx; line-height: 68rpx; text-align: center; border-radius: var(--feige-radius-full); border: 1rpx solid var(--feige-border); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+.v2-ado__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-ado__card-actions { display: flex; gap: 16rpx; margin-top: 6rpx; }
+.v2-ado__detail, .v2-ado__dispose { flex: 1; height: 68rpx; line-height: 68rpx; text-align: center; border-radius: var(--feige-radius-full); border: 1PX solid var(--feige-border); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+.v2-ado__detail { color: var(--feige-text-secondary); }
+
+/* 订单详情抽屉 */
+.v2-ado__daily { display: flex; flex-direction: column; gap: 16rpx; padding-bottom: 12rpx; }
+.v2-ado__daily-loading { display: flex; justify-content: center; padding: 24rpx 0; }
+.v2-ado__daily-fact { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-ado__daily-section { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
+.v2-ado__daily-timeline { display: flex; flex-direction: column; gap: 10rpx; padding: 16rpx; border-radius: var(--feige-radius-lg); background: var(--feige-surface-muted); }
+.v2-ado__daily-move { display: flex; flex-direction: column; gap: 4rpx; }
+.v2-ado__daily-move-at { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-ado__daily-move-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
+.v2-ado__daily-actions { display: flex; flex-direction: column; gap: 14rpx; }
+.v2-ado__daily-action { height: 84rpx; line-height: 84rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: var(--feige-on-cta); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+.v2-ado__daily-action--danger { background: var(--feige-danger); }
+.v2-ado__daily-action--busy { opacity: 0.6; }
+.v2-ado__daily-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 
 /* 处置表单 */
 .v2-ado__form { display: flex; flex-direction: column; gap: 14rpx; }
 .v2-ado__form-fact { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .v2-ado__form-label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-ado__form-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+.v2-ado__form-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 .v2-ado__form-approvals-loading { display: flex; justify-content: center; padding: 12rpx 0; }
-.v2-ado__form-approvals-empty { padding: 14rpx; border-radius: var(--feige-radius-lg); background: var(--feige-surface-muted); font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-ado__form-approval { padding: 18rpx 20rpx; border-radius: var(--feige-radius-lg); border: 1rpx solid var(--feige-border); transition: background 120ms ease, border-color 120ms ease; }
+.v2-ado__form-approvals-empty { padding: 14rpx; border-radius: var(--feige-radius-lg); background: var(--feige-surface-muted); font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-ado__form-approval { padding: 18rpx 20rpx; border-radius: var(--feige-radius-lg); border: 1PX solid var(--feige-border); transition: background 120ms ease, border-color 120ms ease; }
 .v2-ado__form-approval--active { border-color: var(--feige-cta); background: var(--feige-surface-muted); }
-.v2-ado__form-approval-text { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
-.v2-ado__form-input { height: 84rpx; padding: 0 22rpx; border-radius: var(--feige-radius-lg); background: var(--feige-surface-muted); font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-.v2-ado__form-textarea { width: 100%; box-sizing: border-box; min-height: 140rpx; padding: 18rpx 22rpx; border-radius: var(--feige-radius-lg); background: var(--feige-surface-muted); font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-.v2-ado__form-input-ph { color: var(--feige-text-tertiary); }
-.v2-ado__form-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); line-height: 1.5; word-break: break-all; }
-.v2-ado__form-preview { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary, #666); line-height: 1.5; }
-.v2-ado__form-confirm { margin-top: 6rpx; height: 84rpx; line-height: 84rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: var(--feige-accent-contrast, #fff); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+.v2-ado__form-approval-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
+.v2-ado__form-input { height: 84rpx; padding: 0 22rpx; border-radius: var(--feige-radius-lg); background: var(--feige-field-bg); font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-ado__form-textarea-wrap { width: 100%; box-sizing: border-box; min-height: 140rpx; padding: 18rpx 22rpx; border-radius: var(--feige-radius-md); background: var(--feige-field-bg); }
+.v2-ado__form-textarea { width: 100%; min-height: 104rpx; line-height: 1.6; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-ado__form-input-ph { color: var(--feige-text-placeholder); }
+.v2-ado__form-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); line-height: 1.5; word-break: break-all; }
+.v2-ado__form-preview { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary, #666); line-height: 1.5; }
+.v2-ado__form-confirm { margin-top: 6rpx; height: 84rpx; line-height: 84rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: var(--feige-accent-contrast, var(--feige-on-cta)); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
 .v2-ado__form-confirm--danger { background: var(--feige-danger); }
 .v2-ado__form-confirm[disabled] { opacity: 0.6; }
+
+/* 定向邀约（V175）：邀约区 + 选人列表 */
+.v2-ado__invite { margin-top: 18rpx; padding-top: 18rpx; border-top: var(--feige-divider-width) solid var(--feige-divider-color); display: flex; flex-direction: column; gap: 12rpx; }
+.v2-ado__invite-caption { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-ado__invite-list { display: flex; flex-direction: column; gap: 10rpx; }
+.v2-ado__invite-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 14rpx 18rpx; border-radius: var(--feige-radius-lg); background: var(--feige-surface-muted); }
+.v2-ado__invite-who { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-ado__invite-state { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-warning); }
+.v2-ado__invite-state--dim { color: var(--feige-text-tertiary); }
+/* 邀约有效期档位：一键切换，选中态只靠底色与描边，不做下拉 */
+.v2-ado__ttl { display: flex; flex-direction: column; gap: 10rpx; }
+.v2-ado__ttl-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+.v2-ado__ttl-chips { display: flex; flex-wrap: wrap; gap: 12rpx; }
+.v2-ado__ttl-chip { padding: 12rpx 22rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); border: 1PX solid transparent; }
+.v2-ado__ttl-chip--on { background: var(--feige-surface-muted); border-color: var(--feige-cta); }
+.v2-ado__ttl-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-ado__riders { display: flex; flex-direction: column; gap: 12rpx; }
+.v2-ado__rider { display: flex; align-items: center; justify-content: space-between; gap: 18rpx; padding: 20rpx 22rpx; border-radius: var(--feige-radius-lg); background: var(--feige-surface-muted); }
+.v2-ado__rider--busy { opacity: 0.6; }
+.v2-ado__rider-main { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
+.v2-ado__rider-name { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 600; }
+.v2-ado__rider-meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-ado__rider-cta { flex: none; font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-cta); }
 </style>

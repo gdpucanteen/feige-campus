@@ -1,0 +1,91 @@
+file,lines,reviewed,note
+v2/services/api/lowcode.ts,62,Y,取图降级 catch->空source;无金额
+v2/services/api/media.ts,209,Y,手写SHA256;FIPS向量测试覆盖
+v2/services/api/media.upload.spec.ts,235,Y,SHA256已知向量;weapp直传/H5代理分流
+v2/services/api/money.spec.ts,150,Y,幂等键格式;refund不重试断言
+v2/services/api/money.ts,93,Y,*Minor透传;钱写skipRetry
+v2/services/api/nav.ts,13,Y,纯GET
+v2/services/api/refresh-lease.spec.ts,138,Y,跨tab刷新协调
+v2/services/api/refresh-lease.ts,167,Y,Web Locks原子性;H5专属
+v2/services/api/support.ts,19,Y,纯GET fail-closed
+v2/services/api/tokens-lifecycle.spec.ts,82,Y,token生命周期事件
+v2/services/api/trade.spec.ts,500,Y,状态机动作幂等键;removeNoRetry
+v2/services/api/trade.ts,949,Y,见F6-001/F6-002
+v2/shared/anonymous-avatars.ts,51,Y,16头像映射
+v2/shared/anonymous-display.spec.ts,131,Y,匿名不泄露handle
+v2/shared/anonymous-display.ts,123,Y,统一作者名
+v2/shared/clipboard.spec.ts,64,Y,安全上下文
+v2/shared/clipboard.ts,56,Y,insecure-context指引
+v2/shared/concurrency.spec.ts,79,Y,有界并发
+v2/shared/concurrency.ts,49,Y,next递增加同步
+v2/shared/crash-buffer.spec.ts,25,Y,内存环形缓冲
+v2/shared/crash-buffer.ts,23,Y,内存态不上报
+v2/shared/design-tokens.scss,555,Y,深浅色双通道;字号缩放令牌
+v2/shared/emoji-recent.spec.ts,74,Y,存储探测
+v2/shared/emoji-recent.ts,62,Y,损坏清洗
+v2/shared/error-reporter.spec.ts,97,Y,去抖重试队列
+v2/shared/error-reporter.ts,213,Y,不抛错
+v2/shared/icons.scss,89,Y,base64线性图标
+v2/shared/nav-config.spec.ts,185,Y,换签降级;errand空兜底
+v2/shared/nav-config.ts,293,Y,DEFAULT五槽;media refs回退内置
+v2/shared/offline-banner.spec.ts,198,Y,H5横幅/weapp toast
+v2/shared/offline-banner.ts,71,Y,网络状态
+v2/shared/onboarding.spec.ts,112,Y,本地标记
+v2/shared/onboarding.ts,64,Y,local flag
+v2/shared/privacy-authorize.spec.ts,82,Y,微信隐私
+v2/shared/privacy-authorize.ts,65,Y,onNeedPrivacyAuthorization
+v2/shared/pull-refresh-gesture.spec.ts,197,Y,H5手势
+v2/shared/pull-refresh-gesture.ts,205,Y,armed才preventDefault
+v2/shared/search-highlight.spec.ts,47,Y,纯函数无XSS
+v2/shared/search-highlight.ts,34,Y,文本分段
+v2/shared/share-link.spec.ts,67,Y,weapp守卫
+v2/shared/share-link.ts,38,Y,typeof守卫
+v2/shared/shell-events.spec.ts,100,Y,route/title/theme
+v2/shared/shell-events.ts,98,Y,事件驱动外壳
+v2/shared/subscribe.spec.ts,85,Y,模板缓存inflight去重
+v2/shared/subscribe.ts,129,Y,失败静默
+v2/shared/tabbar-badge.spec.ts,74,Y,unreadCount非0才亮
+v2/shared/tabbar-badge.ts,36,Y,未核实不点亮
+v2/shared/theme.spec.ts,48,Y,weapp page-meta/H5 documentElement
+v2/shared/theme.ts,93,Y,依赖page-skin(切片外)
+v2/shared/toast.spec.ts,53,Y,3s去重
+v2/shared/toast.ts,41,Y,文案去重
+v2/shared/poster/poster-images.ts,24,Y,downloadFile失败->null
+v2/shared/poster/poster-media.spec.ts,97,Y,wxacode双码降级
+v2/shared/poster/poster-qr.ts,76,Y,直读v2_access_token下载
+v2/shared/poster/poster-save.ts,45,Y,存相册
+v2/shared/poster/poster-shared.spec.ts,115,Y,换行/QR矩阵/价格
+v2/shared/poster/poster-shared.ts,132,Y,见F6-006
+v2/stores/draft.spec.ts,117,Y,损坏草稿清key
+v2/stores/draft.ts,147,Y,单一key体系
+v2/stores/locale.spec.ts,94,Y,allowlist;不双写
+v2/stores/locale.ts,33,Y,镜像i18n ref
+v2/stores/pinia.ts,16,Y,模块级active
+v2/stores/session.spec.ts,105,Y,指纹不可逆;不写storage
+v2/stores/session.ts,71,Y,只存指纹无串用户
+v2/i18n/i18n.spec.ts,636,Y,四语键对齐;迁移清零门禁
+v2/i18n/index.ts,193,Y,缺键回退key;不静态import Taro
+v2/i18n/packs.h5.spec.ts,33,Y,H5只静态zh
+v2/i18n/packs.h5.ts,32,Y,非中文动态加载
+v2/i18n/packs.ts,28,Y,weapp全量静态
+v2/payments/payment-flow.spec.ts,139,Y,轮询/bizKey复用/取消
+v2/payments/payment-flow.ts,194,Y,见F6-003/F6-004
+v2/a11y-font-scale.spec.ts,60,Y,font-size缩放门禁
+v2/config-merge.spec.ts,63,Y,webpack-merge保留hooks
+v2/password-input-shape.spec.ts,47,Y,:password=true形状守卫
+src/build/client-version.spec.ts,51,Y,版本号第四段;非数字不加
+src/build/h5-routes.spec.ts,33,Y,别名单一来源
+src/build/manifest.spec.ts,72,Y,PWA manifest拷到dist
+src/custom-tab-bar/index.js,282,Y,见F6-005
+src/custom-tab-bar/index.json,4,Y,component:true
+src/custom-tab-bar/index.spec.ts,244,Y,解析/渲染/导航/主题
+src/app-failure-surface.spec.ts,162,Y,四兜底回调真调
+src/app.config.ts,164,Y,V2-only注册;无V1
+src/app.h5.spec.ts,651,Y,H5外壳全行为
+src/app.scss,567,Y,dvh覆盖;临时对齐补丁
+src/app.spec.ts,154,Y,五槽两端同序同路径
+src/app.ts,576,Y,启动降级;见F6-004
+src/config-build-manifest.spec.ts,121,Y,页面注册闭环;tab主包
+src/env.d.ts,16,Y,*.png声明
+src/project.config.json,25,Y,appid占位
+src/theme.json,23,Y,深浅色原生令牌

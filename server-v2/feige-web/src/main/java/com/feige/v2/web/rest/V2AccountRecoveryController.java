@@ -121,6 +121,8 @@ public class V2AccountRecoveryController {
         view.put("keys", effective.keys());
         view.put("permissions", permissions);
         view.put("source", effective.source());
+        // 仅表示"是否管理员"，用于小程序安全页决定是否展示 MFA 自助绑定；真正的强制仍在管理端拦截器。
+        view.put("isAdmin", actor.isAdmin());
         if (effective.roleId() != null) {
             view.put("roleId", effective.roleId().value());
             view.put("roleName", effective.roleName());

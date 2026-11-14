@@ -4,16 +4,17 @@
       v-if="type === 'textarea'"
       class="lowcode-form-input__control lowcode-form-input__control--textarea"
       :style="controlStyle"
-      :value="value"
+      :value="innerValue"
       :placeholder="placeholder"
       placeholder-class="lowcode-form-input__placeholder"
+      @input="onInput"
     />
     <input
       v-else
       class="lowcode-form-input__control"
       :style="controlStyle"
       :type="inputType"
-      :value="value"
+      :value="innerValue"
       :placeholder="placeholder"
       placeholder-class="lowcode-form-input__placeholder"
       @input="onInput"
@@ -22,7 +23,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 /**
  * 表单输入框：text/number 走单行 input，textarea 走多行 textarea。
@@ -42,12 +43,27 @@ const props = defineProps<{
   fontSize?: number
   borderColor?: string
   borderWidth?: number
+  /** 边框线型（solid/dashed/dotted）：编辑器逐节点可配。 */
+  borderStyle?: string
   textAlign?: string
 }>()
 
 const emit = defineEmits<{
   (e: 'input', value: string): void
 }>()
+
+/**
+ * 本地输入态：组件只上抛 input(value)，父层（LowcodeNode/页面 formValues）不一定回写 value。
+ * 若模板直接绑 props.value，每次父层重渲染都会把用户刚输入的字冲回旧值。
+ * 本地态保证"输入即所见"，仅在外部 value 真正变化（数据绑定/程序赋值）时同步。
+ */
+const innerValue = ref(props.value ?? '')
+watch(
+  () => props.value,
+  (next) => {
+    if (next !== innerValue.value) innerValue.value = next ?? ''
+  },
+)
 
 const inputType = computed(() => (props.type === 'number' ? 'number' : 'text'))
 
@@ -59,7 +75,8 @@ const wrapperStyle = computed(() => {
 
 const controlStyle = computed(() => {
   const style: Record<string, string> = {}
-  style.background = props.bgColor || 'var(--feige-surface)'
+  // 默认面走 --feige-field-bg（深色近页面底色），不再回退 surface（深色 #1c1c1c 灰块）。
+  style.background = props.bgColor || 'var(--feige-field-bg)'
   if (props.radius !== undefined) style['border-radius'] = `${props.radius}rpx`
   style.color = props.textColor || 'var(--feige-text)'
   style['font-size'] = `calc(${props.fontSize ?? 28}rpx * var(--feige-font-scale, 1))`
@@ -70,16 +87,18 @@ const controlStyle = computed(() => {
     style['border-style'] = 'none'
   } else if (props.borderWidth !== undefined || props.borderColor) {
     style['border-width'] = `${props.borderWidth ?? 1}rpx`
-    style['border-style'] = 'solid'
-    style['border-color'] = props.borderColor || 'var(--feige-border)'
+    style['border-style'] = props.borderStyle || 'solid'
+    style['border-color'] = props.borderColor || 'var(--feige-field-border)'
   }
   if (props.textAlign) style['text-align'] = props.textAlign
   return style
 })
 
 function onInput(event: Event): void {
-  const target = event.target as HTMLInputElement | null
-  emit('input', target?.value ?? '')
+  const target = event.target as HTMLInputElement | HTMLTextAreaElement | null
+  const next = target?.value ?? ''
+  innerValue.value = next
+  emit('input', next)
 }
 </script>
 
@@ -93,7 +112,7 @@ function onInput(event: Event): void {
   width: 100%;
   height: 100%;
   padding: 0 24rpx;
-  border: 1rpx solid var(--feige-border);
+  border: 1rpx solid var(--feige-field-border);
   outline: none;
 }
 .lowcode-form-input__control--textarea {

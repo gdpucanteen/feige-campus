@@ -1,0 +1,342 @@
+package com.feige.v2.commerce;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import com.feige.v2.commerce.application.ErrandRiderInviteService;
+import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
+import com.feige.v2.commerce.domain.errand.ErrandOrder;
+import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.errand.ErrandRiderInvite;
+import com.feige.v2.commerce.domain.errand.RiderQualification;
+import com.feige.v2.commerce.domain.errand.RiderSelfService;
+import com.feige.v2.commerce.domain.support.Supervision;
+import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.commerce.port.DomainEventPublisher;
+import com.feige.v2.commerce.port.ErrandRiderInviteRepository;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.time.TimeProvider;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 定向邀约服务级测试（V175 + 2026-11-11 触达改造）。
+ *
+ * <p>锁两件本轮改过、且最容易悄悄坏掉的事：
+ * <ul>
+ *   <li><b>通知走事件出口而不是直写通知行</b>：邀约落库后必须发
+ *       {@code errand.riderInvited}，负载五个键与 {@code ttlMinutes} 的真实取值都要对得上
+ *       （消费侧按这些键拼文案与去重键，少一个键就进死信）；</li>
+ *   <li><b>先落库再发事件</b>：事件是旁路，不能出现"事件发了、邀约没写"的倒序。</li>
+ * </ul>
+ */
+class ErrandRiderInviteServiceTest {
+
+    private static final long TENANT = 101L;
+    private static final Instant T0 = Instant.parse("2026-11-11T09:00:00Z");
+    private static final PublicId PUBLISHER = PublicId.parse("018f0000-0000-7000-8000-000000000001");
+    private static final PublicId RIDER = PublicId.parse("018f0000-0000-7000-8000-000000000002");
+    private static final PublicId ADMIN = PublicId.parse("018f0000-0000-7000-8000-000000000003");
+    private static final PublicId CAMPUS = PublicId.parse("018f0000-0000-7000-8000-000000000004");
+    private static final Money FEE = Money.ofCnyMinor(2_000L);
+    private static final ErrandFulfillmentPolicy POLICY = new ErrandFulfillmentPolicy(4,
+            new ErrandEvidencePolicy(ErrandEvidenceRequirement.OPTIONAL, 0, 0),
+            new ErrandEvidencePolicy(ErrandEvidenceRequirement.OPTIONAL, 0, 0),
+            30, 48, 5, 180, 7, false);
+
+    private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
+    private final CommerceFakes.RiderProfiles riderProfiles = new CommerceFakes.RiderProfiles();
+    private final InMemoryInvites invites = new InMemoryInvites();
+    private final RecordingEvents events = new RecordingEvents();
+
+    private ErrandRiderInviteService service() {
+        // 订单号生成器 + 事件 ID 用号码器：这里给它固定序号，断言只关心"非空且互不相同"。
+        return new ErrandRiderInviteService(orders, invites, riderProfiles, new SequencedIdentifiers(),
+                TimeProvider.fixed(T0), events);
+    }
+
+    // ------------------------------------------------------------------ 触达
+
+    @Test
+    @DisplayName("邀约落库后才发 errand.riderInvited，负载五键齐全且 TTL 缺省 120")
+    void invitePublishesEventAfterUpsertWithDefaultTtl() {
+        ErrandOrder order = paidOrder();
+        riderProfiles.put(approvedRider());
+        invites.order = List.of(); // 空表：本次是首邀
+
+        ErrandRiderInvite invite = service().invite(new ErrandRiderInviteService.InviteCommand(
+                TENANT, order.orderId(), RIDER, ADMIN, null));
+
+        // 先 upsert 后 publish：事件是旁路，不允许"事件发了邀约还没写"
+        assertThat(invites.upserted).hasSize(1);
+        assertThat(events.envelopes).hasSize(1);
+        assertThat(invites.upserted.get(0).inviteId()).isEqualTo(invite.inviteId());
+
+        DomainEventEnvelope<?> envelope = events.envelopes.get(0);
+        assertThat(envelope.kind()).isEqualTo(EventKind.ERRAND_RIDER_INVITED);
+        assertThat(envelope.aggregateType()).isEqualTo("errand_rider_invite");
+        assertThat(envelope.aggregateId()).isEqualTo(invite.inviteId().value());
+        assertThat(envelope.tenantId()).isEqualTo(TENANT);
+
+        @SuppressWarnings("unchecked")
+        Map<String, String> payload = (Map<String, String>) (Object) envelope.payload();
+        assertThat(payload).containsOnlyKeys("orderId", "riderId", "inviteId", "orderNo", "ttlMinutes");
+        assertThat(payload.get("orderId")).isEqualTo(order.orderId().value());
+        assertThat(payload.get("riderId")).isEqualTo(RIDER.value());
+        assertThat(payload.get("inviteId")).isEqualTo(invite.inviteId().value());
+        assertThat(payload.get("orderNo")).isEqualTo(order.orderNo());
+        assertThat(payload.get("ttlMinutes")).isEqualTo("120");
+
+        assertThat(invite.expiresAt()).isEqualTo(T0.plus(Duration.ofMinutes(120)));
+    }
+
+    @Test
+    @DisplayName("有效期按后台自选透传，并夹在 5 分钟 ~ 24 小时之间")
+    void inviteClampsTtlAndPassesItToPayload() {
+        ErrandOrder order = paidOrder();
+        riderProfiles.put(approvedRider());
+        invites.order = List.of();
+
+        ErrandRiderInviteService svc = service();
+        ErrandRiderInvite sixHours = svc.invite(new ErrandRiderInviteService.InviteCommand(
+                TENANT, order.orderId(), RIDER, ADMIN, 360));
+        ErrandRiderInvite clamped = svc.invite(new ErrandRiderInviteService.InviteCommand(
+                TENANT, order.orderId(), RIDER, ADMIN, 9_999));
+
+        Map<String, String> first = payloadOf(events.envelopes.get(0));
+        Map<String, String> second = payloadOf(events.envelopes.get(1));
+        assertThat(first.get("ttlMinutes")).isEqualTo("360");
+        assertThat(second.get("ttlMinutes")).isEqualTo("1440");
+        assertThat(sixHours.expiresAt()).isEqualTo(T0.plus(Duration.ofMinutes(360)));
+        assertThat(clamped.expiresAt()).isEqualTo(T0.plus(Duration.ofMinutes(1440)));
+        // 同一单同一骑手重复邀约只刷新同一行，不新增（唯一键 (tenant, order, rider)）
+        assertThat(invites.rows).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("单里已有骑手：拒绝邀约且不发事件（骑手点进来也接不了的单不打扰他）")
+    void inviteRejectedWhenOrderAlreadyHasRider() {
+        ErrandOrder accepted = acceptedOrder();
+        riderProfiles.put(approvedRider());
+
+        assertThatThrownBy(() -> service().invite(new ErrandRiderInviteService.InviteCommand(
+                TENANT, accepted.orderId(), RIDER, ADMIN, 60)))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ERRAND_INVITE_NOT_ALLOWED);
+
+        assertThat(invites.upserted).isEmpty();
+        assertThat(events.envelopes).isEmpty();
+    }
+
+    @Test
+    @DisplayName("重新邀约把上次的『不接』作废：同一行回到 PENDING 并重新计有效期")
+    void reinviteResetsDeclineOnSameRow() {
+        ErrandOrder order = paidOrder();
+        riderProfiles.put(approvedRider());
+        invites.order = List.of();
+
+        ErrandRiderInvite first = service().invite(new ErrandRiderInviteService.InviteCommand(
+                TENANT, order.orderId(), RIDER, ADMIN, 60));
+        invites.rows.put(first.inviteId(), first.declinedAt(T0));
+        invites.order = List.of(first.declinedAt(T0));
+
+        ErrandRiderInvite again = service().invite(new ErrandRiderInviteService.InviteCommand(
+                TENANT, order.orderId(), RIDER, ADMIN, 360));
+
+        assertThat(again.inviteId()).isEqualTo(first.inviteId());
+        assertThat(again.state()).isEqualTo(ErrandRiderInvite.State.PENDING);
+        assertThat(again.expiresAt()).isEqualTo(T0.plus(Duration.ofMinutes(360)));
+        assertThat(invites.rows).hasSize(1);
+    }
+
+    // ------------------------------------------------------------------ 拒绝分支
+
+    @Test
+    @DisplayName("骑手点『这次不接』：只改邀约状态，订单不受影响")
+    void declineMarksInviteOnly() {
+        ErrandOrder order = paidOrder();
+        riderProfiles.put(approvedRider());
+        invites.order = List.of();
+        ErrandRiderInvite invite = service().invite(new ErrandRiderInviteService.InviteCommand(
+                TENANT, order.orderId(), RIDER, ADMIN, 120));
+        invites.rows.put(invite.inviteId(), invite);
+        invites.order = List.of(invite);
+
+        ErrandRiderInvite declined = service().decline(TENANT, invite.inviteId(), RIDER);
+
+        assertThat(declined.state()).isEqualTo(ErrandRiderInvite.State.DECLINED);
+        // 订单仍在 PAID 且无骑手：还在接单广场，别人也能接
+        ErrandOrder after = orders.findById(order.orderId()).orElseThrow();
+        assertThat(after.status().orderState()).isEqualTo(ErrandOrderState.PAID);
+        assertThat(after.riderId()).isNull();
+    }
+
+    @Test
+    @DisplayName("已过期的邀约不能再回应：409 而不是把过期按钮当可用")
+    void declineExpiredInviteIsClosed() {
+        ErrandOrder order = paidOrder();
+        ErrandRiderInvite expired = new ErrandRiderInvite(PublicId.random(), TENANT, order.orderId(), RIDER,
+                ErrandRiderInvite.State.PENDING, T0.minusSeconds(60), ADMIN, T0.minusSeconds(7_260),
+                T0.minusSeconds(7_260));
+        invites.rows.put(expired.inviteId(), expired);
+
+        assertThatThrownBy(() -> service().decline(TENANT, expired.inviteId(), RIDER))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ERRAND_INVITE_CLOSED);
+    }
+
+    @Test
+    @DisplayName("订单已被别人接走：邀约随之结束，回应给 409")
+    void declineWhenOrderTakenIsClosed() {
+        ErrandOrder accepted = acceptedOrder();
+        ErrandRiderInvite invite = new ErrandRiderInvite(PublicId.random(), TENANT, accepted.orderId(), RIDER,
+                ErrandRiderInvite.State.PENDING, T0.plusSeconds(3_600), ADMIN, T0, T0);
+        invites.rows.put(invite.inviteId(), invite);
+
+        assertThatThrownBy(() -> service().decline(TENANT, invite.inviteId(), RIDER))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ERRAND_INVITE_CLOSED);
+    }
+
+    @Test
+    @DisplayName("不是自己的邀约：404，不泄露『这单请过别人』")
+    void declineSomeoneElsesInviteIsNotFound() {
+        ErrandOrder order = paidOrder();
+        ErrandRiderInvite invite = new ErrandRiderInvite(PublicId.random(), TENANT, order.orderId(),
+                PublicId.random(), ErrandRiderInvite.State.PENDING, T0.plusSeconds(3_600), ADMIN, T0, T0);
+        invites.rows.put(invite.inviteId(), invite);
+
+        assertThatThrownBy(() -> service().decline(TENANT, invite.inviteId(), RIDER))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ERRAND_INVITE_NOT_FOUND);
+    }
+
+    // ------------------------------------------------------------------ 夹具
+
+    private ErrandOrder paidOrder() {
+        PublicId orderId = PublicId.random();
+        ErrandOrder open = ErrandOrder.open(new ErrandOrder.NewErrandOrder(orderId, TENANT,
+                "E" + orderId.value().substring(0, 13), PUBLISHER, CAMPUS, 1, 800,
+                T0.minusSeconds(3_600), T0.plusSeconds(21_600), "一号宿舍楼", "图书馆",
+                "CATERING", null, null, FEE, POLICY, T0));
+        ErrandOrder paid = open.confirmPayment(new ErrandOrder.PaymentConfirmation(PublicId.random(), FEE,
+                PublicId.random(), PublicId.random(), T0), systemSupervision(), ErrandOrderState.UNPAID, 1);
+        orders.put(paid);
+        return paid;
+    }
+
+    private ErrandOrder acceptedOrder() {
+        ErrandOrder paid = paidOrder();
+        ErrandOrder accepted = paid.accept(new ErrandOrder.RiderAcceptance(RIDER, T0),
+                new com.feige.v2.commerce.domain.errand.RiderEligibility(RIDER, paid.orderId(), TENANT, CAMPUS,
+                        3, 1, 800, 5_000, T0.minusSeconds(3_600), T0.plusSeconds(21_600), T0, T0,
+                        com.feige.v2.commerce.domain.errand.RiderEligibility.Decision.ELIGIBLE, null),
+                new ErrandOrder.LocationConsent(1, "rider-terms-2026-09", T0, 30.6586D, 104.0634D, 20, T0),
+                Supervision.byParty(RIDER, com.feige.v2.contracts.tenant.ActorRole.STUDENT, "骑手动作", T0),
+                ErrandOrderState.PAID, 2);
+        orders.put(accepted);
+        return accepted;
+    }
+
+    private com.feige.v2.commerce.domain.errand.RiderProfile approvedRider() {
+        RiderSelfService selfService = new RiderSelfService(RIDER, TENANT, List.of("东苑"),
+                RiderSelfService.VehicleType.BICYCLE, false, null, T0.minusSeconds(60), 1);
+        return new com.feige.v2.commerce.domain.errand.RiderProfile(selfService,
+                new RiderQualification(RiderQualification.Level.BASIC, null, null, null, T0, PublicId.random(),
+                        null));
+    }
+
+    private static Supervision systemSupervision() {
+        return Supervision.byParty(PUBLISHER, com.feige.v2.contracts.tenant.ActorRole.STUDENT, "支付回执", T0);
+    }
+
+    private static Map<String, String> payloadOf(DomainEventEnvelope<?> envelope) {
+        @SuppressWarnings("unchecked")
+        Map<String, String> payload = (Map<String, String>) (Object) envelope.payload();
+        return payload;
+    }
+
+    /** 内存邀约表：按唯一键 (order, rider) 覆盖，和生产 upsert 同语义。 */
+    private static final class InMemoryInvites implements ErrandRiderInviteRepository {
+
+        final Map<PublicId, ErrandRiderInvite> rows = new LinkedHashMap<>();
+        final List<ErrandRiderInvite> upserted = new ArrayList<>();
+        List<ErrandRiderInvite> order = new ArrayList<>();
+
+        @Override
+        public Optional<ErrandRiderInvite> find(long tenantId, PublicId inviteId) {
+            return Optional.ofNullable(rows.get(inviteId)).filter(row -> row.tenantId() == tenantId);
+        }
+
+        @Override
+        public List<ErrandRiderInvite> listByOrder(long tenantId, PublicId orderId) {
+            return order.stream().filter(row -> row.tenantId() == tenantId && row.orderId().equals(orderId))
+                    .toList();
+        }
+
+        @Override
+        public List<InboxRow> listPendingForRider(long tenantId, PublicId riderId, Instant now, int limit) {
+            return List.of();
+        }
+
+        @Override
+        public void upsert(ErrandRiderInvite invite) {
+            // 唯一键是 (order, rider)，不是 inviteId：重新邀约命中同一行
+            rows.entrySet().removeIf(entry -> entry.getValue().orderId().equals(invite.orderId())
+                    && entry.getValue().riderId().equals(invite.riderId()));
+            rows.put(invite.inviteId(), invite);
+            upserted.add(invite);
+            List<ErrandRiderInvite> next = new ArrayList<>(order);
+            next.removeIf(row -> row.orderId().equals(invite.orderId()) && row.riderId().equals(invite.riderId()));
+            next.add(invite);
+            order = next;
+        }
+    }
+
+    /** 记录事件；同时记录发布顺序（配合 upserted 断言"先落库后发事件"）。 */
+    private static final class RecordingEvents implements DomainEventPublisher {
+
+        final List<DomainEventEnvelope<?>> envelopes = new ArrayList<>();
+
+        @Override
+        public void publish(DomainEventEnvelope<?> envelope) {
+            envelopes.add(envelope);
+        }
+    }
+
+    /** 订单号 / 事件 ID：固定前缀 + 自增，形态由 {@link PublicId#random()} 保证合法。 */
+    private static final class SequencedIdentifiers implements com.feige.v2.commerce.port.OrderNumberGenerator {
+
+        private int seq = 0;
+
+        @Override
+        public PublicId nextPublicId() {
+            return PublicId.random();
+        }
+
+        @Override
+        public String nextOrderNo(long tenantId, Channel channel, Instant at) {
+            return channel.name() + "-" + (++seq);
+        }
+    }
+}

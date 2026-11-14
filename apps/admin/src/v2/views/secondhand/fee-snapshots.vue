@@ -151,15 +151,15 @@ defineExpose({ phase, errorText, rows, nextCursor, totalMinor, reload, loadMore 
   text-align: center;
 }
 .v2-sh-fees__phase--error {
-  color: #c0392b;
+  color: var(--feige-danger-text);
 }
 .v2-sh-fees__order {
   font-size: 12px;
-  color: #666;
+  color: var(--feige-text-secondary);
 }
 .v2-sh-fees__platform {
   font-weight: 600;
-  color: #16a34a;
+  color: var(--feige-success-text);
 }
 .v2-sh-fees__more {
   margin-top: 12px;

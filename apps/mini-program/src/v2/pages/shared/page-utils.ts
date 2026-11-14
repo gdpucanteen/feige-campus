@@ -57,7 +57,36 @@ const AUTH_FAMILY: ReadonlySet<string> = new Set([
   'AUTH_INVALID_CREDENTIALS',
 ])
 
-export type PageErrorKind = 'auth' | 'error'
+/**
+ * 页面错误分类：
+ *  - `auth`  认证家族（401 / AUTH_FAMILY），文案固定为登录引导；
+ *  - `gone`  永久终态（404 / 410，见 isResourceGone），**不给重试键**；
+ *  - `error` 其余，保持 errorTextOf 的文案口径 + 「重新加载」。
+ *
+ * `gone` 这一档是 7.补.85 补的：`isResourceGone` 早就建好了，判据和单测都在，
+ * 但全仓只有 content-detail / topic-feed 两处在调用它之前自己分流，另外 39 个
+ * 走 `describePageError` 的页面（课程详情、支付详情、板块……）遇到 404 一律落在
+ * 通用错误页上，带一个"点了必然再失败"的重新加载键。判据建好而没人接，等于没建。
+ */
+/**
+ * 六档：
+ * - `auth`      没登录 / 会话过期 → 给登录引导
+ * - `gone`      资源 404/410 永久不存在 → 只报"没有了"，不给动作键
+ * - `missing`   页面缺必需参数（单号、id、话题），URL 本身是坏的 → 同样重试无意义，不给动作键
+ * - `forbidden` 403 无权限 / 跨校（`ACCESS_DENIED`、`TENANT_MISMATCH`）→ 只说"无权访问"，不给动作键
+ * - `verify`    `STUDENT_VERIFICATION_*`（403 但可自助解除）→ 「去完成学生认证」
+ * - `error`     其余可重试失败 → 给"重新加载"
+ *
+ * `missing` 不由 describePageError 产生：它是页面自己知道"参数没传进来"，
+ * 不可能从异常里推断，只能由调用方显式设置。
+ *
+ * `forbidden` / `verify` 是 7.补.87 补的。此前 403 一律落进 `error` 档，
+ * 页面写着「请求失败，请稍后重试」——而契约里 403 家族（ACCESS_DENIED 30001、
+ * TENANT_MISMATCH 30002…）**全部标了 `retryable: false`**，课程详情还明确写着
+ * 「跨校 courseId 一律 403，不存在 404」。把"不是你的学校"说成"稍后重试"，
+ * 等于让用户对着一个永远不会变的结果反复点。
+ */
+export type PageErrorKind = 'auth' | 'error' | 'forbidden' | 'gone' | 'missing' | 'verify'
 
 /**
  * 「资源已不存在」家族：404 与 410 都是**永久**终态——再按一次重试必然再失败一次。
@@ -74,8 +103,12 @@ export function isResourceGone(error: unknown): boolean {
 }
 
 /**
- * 页面错误分类：认证家族返回 kind='auth'（文案固定为登录引导），
+ * 页面错误分类：认证家族 → `auth`（固定登录引导）；永久终态 → `gone`（不提供重试）；
  * 其余保持 errorTextOf 的文案口径。供 FeigeErrorPhase 渲染分支使用。
+ *
+ * `gone` 优先透出契约信封的 message（既有用例已钉住「404 展示服务端文案」这一口径，
+ * 如用户主页的「用户不存在」），没有 message 才用本地通用文案。
+ * 不给动作键的部分才是这一档的意义：404 / 410 是永久终态，重试必然再失败一次。
  */
 export function describePageError(error: unknown, fallback = t('mini.shared.requestFailed')): { text: string; kind: PageErrorKind } {
   if (error instanceof V2ApiError) {
@@ -88,6 +121,23 @@ export function describePageError(error: unknown, fallback = t('mini.shared.requ
       }
       const serverText = error.envelope && error.message ? error.message : ''
       return { text: serverText || t('mini.shared.loginToView'), kind: 'auth' }
+    }
+    if (isResourceGone(error)) {
+      const serverText = error.envelope && error.message ? error.message : ''
+      return { text: serverText || t('mini.shared.resourceGone'), kind: 'gone' }
+    }
+    // 学生认证家族优先于通用 403：同为 403，但这一族用户自己能解除，要给"去认证"。
+    // 文案固定取家族统一句（studentVerifyGuideText），不透出服务端 message——
+    // 既有用例已钉住这条：不同码（REQUIRED / PENDING / REJECTED…）必须说同一句话，
+    // 否则「内容存在但你看不了」之外的实施细节会漏到页面上。
+    if (STUDENT_VERIFY_FAMILY.has(error.code)) {
+      return { text: studentVerifyGuideText(), kind: 'verify' }
+    }
+    // 其余 403（ACCESS_DENIED / TENANT_MISMATCH / CONTENT_VISIBILITY_DENIED…）契约标了
+    // retryable:false：重试不会改变"这不是你的学校/你没这权限"，不能给重试键
+    if (error.httpStatus === 403) {
+      const serverText = error.envelope && error.message ? error.message : ''
+      return { text: serverText || t('mini.shared.forbiddenCopy'), kind: 'forbidden' }
     }
   }
   return { text: errorTextOf(error, fallback), kind: 'error' }

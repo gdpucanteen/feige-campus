@@ -115,17 +115,27 @@ public final class PagePublisher {
      * 修订号 append-only，不存在把半成品悄悄补完的路径。
      */
     public DraftSnapshot createDraft(ActiveTenant tenant, String slug, String name, String schema) {
-        return unitOfWork.inTransaction(() -> createDraftInternal(tenant, slug, name, schema));
+        return createDraft(tenant, slug, slug, name, schema);
     }
 
-    private DraftSnapshot createDraftInternal(ActiveTenant tenant, String slug, String name, String schema) {
+    /**
+     * 新建一套方案：{@code pageKey} 是逻辑页 key（同页多方案共用），{@code slug} 是本方案存储标识。
+     * 存量调用方走上面的三参重载，自动 {@code pageKey = slug}，行为与 V174 之前完全一致。
+     */
+    public DraftSnapshot createDraft(ActiveTenant tenant, String slug, String pageKey, String name, String schema) {
+        return unitOfWork.inTransaction(() -> createDraftInternal(tenant, slug, pageKey, name, schema));
+    }
+
+    private DraftSnapshot createDraftInternal(ActiveTenant tenant, String slug, String pageKey, String name,
+                                              String schema) {
         Objects.requireNonNull(tenant, "tenant");
         validateSchema(schema);
         require(slug != null && !slug.isBlank(), ErrorCode.VALIDATION_FAILED, "页面 slug 不能为空");
+        require(pageKey != null && !pageKey.isBlank(), ErrorCode.VALIDATION_FAILED, "页面 pageKey 不能为空");
         if (pages.findBySlug(tenant.tenantId(), slug).isPresent()) {
             throw ErrorCode.CONFLICT.of("页面 slug 已存在: " + slug);
         }
-        PageModel.Template template = PageModel.Template.create(PublicId.random(), tenant.tenantId(), slug,
+        PageModel.Template template = PageModel.Template.create(PublicId.random(), tenant.tenantId(), slug, pageKey,
                 name == null || name.isBlank() ? slug : name, time.now());
         if (!pages.insertTemplate(template)) {
             // 预检与插入之间的并发创建：唯一键兜底，语义与预检相同。
@@ -343,6 +353,17 @@ public final class PagePublisher {
             if (!pages.repointPublished(next, previous == null ? null : previous.id(), template.version())) {
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("模板指针移动失败，请重读");
             }
+            // 同逻辑页只能应用一套：发布成功后把其它方案的 PUBLISHED release 标 ROLLED_BACK、
+            // 模板转 ARCHIVED。published_revision 保留为历史事实，重新发布该方案仍可回到线上。
+            // 归档不是"悄悄改库"：每个被收起的方案都投一条 offline 事件，渲染 worker 据此回收旧产物。
+            List<PageModel.ArchivedSibling> archived = pages.archivePublishedSiblings(
+                    template.tenantId(), template.pageKey(), template.id(), time.now());
+            for (PageModel.ArchivedSibling sibling : archived) {
+                events.publish(DomainEventEnvelope.of(EventKind.PAGE_RELEASE_REQUESTED, PublicId.random().value(),
+                        sibling.templateId().value(), template.tenantId(), time.now(), null,
+                        new PageReleaseRequested(sibling.releaseId().value(), sibling.templateId().value(),
+                                sibling.revision(), null, false, true)));
+            }
         }
         return next;
     }
@@ -374,19 +395,19 @@ public final class PagePublisher {
     public record RuntimePage(String pageKey, String releaseId, int revision, String schema, Instant publishedAt) {
     }
 
-    /** 按 pageKey 读取线上发布版本；跨租户访问被拒绝。 */
+    /** 按 pageKey 读取当前应用的方案；跨租户访问被拒绝。 */
     public RuntimePage publishedRuntimePage(ActiveTenant tenant, String pageKey) {
         Objects.requireNonNull(tenant, "tenant");
         require(pageKey != null && !pageKey.isBlank(), ErrorCode.VALIDATION_FAILED, "pageKey 不能为空");
-        PageModel.Template template = pages.findBySlug(tenant.tenantId(), pageKey)
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("页面不存在: " + pageKey));
+        PageModel.Template template = pages.findAppliedByPageKey(tenant.tenantId(), pageKey)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("页面没有已发布方案: " + pageKey));
         tenant.requireSameTenant(template.tenantId());
         PageModel.Release release = pages.publishedRelease(template.id())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("页面没有已发布版本: " + pageKey));
         PageModel.Revision revision = pages.revision(template.id(), release.revision())
                 .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("已发布修订缺失: template=" + template.id().value()
                         + " revision=" + release.revision()));
-        return new RuntimePage(template.slug(), release.id().value(), release.revision(), revision.schema(),
+        return new RuntimePage(template.pageKey(), release.id().value(), release.revision(), revision.schema(),
                 release.publishedAt());
     }
 

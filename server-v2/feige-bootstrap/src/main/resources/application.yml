@@ -163,6 +163,13 @@ feige:
       # 空表 fail-closed 开关（R-13）：true 时启动期读 admin_ip_whitelist，空表直接拒绝启动。
       # 缺省 false（dev/staging 维持旧行为）；prod profile 覆盖为 true（可显式环境变量降档）。
       require-configured: ${FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED:false}
+    # 交易资金模式（由 V2MoneyConfiguration 直接读 Environment，非 @ConfigurationProperties 绑定）：
+    #   PLATFORM_COLLECT（缺省，本平台口径）= 平台代收：买家付款进平台担保池，买家确认收货后结算进卖家
+    #     钱包、卖家再提现；合规外套必须是"寄售/自营"或持牌清分（见资金模式文档）；
+    #   MATCH_ONLY = 纯信息撮合：WALLET_TOP_UP / SECONDHAND / ERRAND / TIP 不代收，创建即 409。
+    # 漏配、拼错、空值按 MATCH_ONLY 处理（宁可少收，不可误开代收）。
+    trade:
+      funds-mode: ${FEIGE_V2_TRADE_FUNDS_MODE:PLATFORM_COLLECT}
     # 本文件里 feige.v2.* 真正有绑定目标的只有这几段：V2Secrets（prefix=feige.v2.security，
     # record 分量只有 jwt / crypto）、V2ExternalProperties（feige.v2 下的 search/storage/…）、
     # V2RateLimitProperties（feige.v2.ratelimit）、V2GatewayProperties（feige.v2.release）、

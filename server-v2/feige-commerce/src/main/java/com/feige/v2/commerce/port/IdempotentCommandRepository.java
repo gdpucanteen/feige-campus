@@ -51,7 +51,8 @@ public interface IdempotentCommandRepository {
 
         /**
          * 兼容构造器：仅供测试与迁移前历史的 NULL 指纹行使用。
-         * 生产业务路径必须走带指纹的规范构造器（卡 #4 已收口：15 个调用点全部接入指纹）；
+         * 生产业务路径必须走带指纹的规范构造器（卡 #4 已收口：18 个调用点全部接入指纹，
+         * 2026-11-14 现读数；旧值 15 已过期，度量口径见台账 §123.6）；
          * 新代码用这个构造器会让"同键不同体 409"对该路径失效。
          */
         public Claim(String scopedKey, PublicId actorId, long tenantId, String action, PublicId resultId,

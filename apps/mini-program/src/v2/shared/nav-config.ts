@@ -53,6 +53,9 @@ export interface NavItemRuntime {
 /** 上边框/分隔线样式（对标微信 tabBar borderStyle）：black=深色、white=浅色、none=无。 */
 export type NavBorderStyle = 'black' | 'white' | 'none'
 
+/** 上边框线型：与低代码 styleSpec 的 borderStyle 同枚举。 */
+export type NavBorderLineStyle = 'solid' | 'dashed' | 'dotted'
+
 /** storage 中的运行时配置体。 */
 export interface NavConfigRuntime {
   items: NavItemRuntime[]
@@ -61,8 +64,37 @@ export interface NavConfigRuntime {
   selectedColor: string
   height: number
   borderStyle: NavBorderStyle
+  /** 上边框粗细（rpx）：0=无边框；缺省 1（历史配置）。 */
+  borderWidth: number
+  /** 上边框颜色；缺省按 borderStyle 预设（black=深色、white=浅色）。 */
+  borderColor?: string
+  borderLineStyle: NavBorderLineStyle
   version: number
   updatedAt?: string
+}
+
+export const DEFAULT_BORDER_WIDTH = 1
+export const MAX_BORDER_WIDTH = 16
+
+/** 上边框预设色（未配置 borderColor 时按 borderStyle 语义取值）。 */
+function presetBorderColor(style: NavBorderStyle): string {
+  return style === 'white' ? 'rgba(255, 255, 255, 0.2)' : 'rgba(0, 0, 0, 0.08)'
+}
+
+/**
+ * 底栏上边框的 CSS 值（weapp/H5/后台预览同口径）。
+ * rpx→px 按 0.5 折算（1rpx 发丝线 → 0.5px）；width=0 或 borderStyle=none 输出 none。
+ */
+export function navBorderCss(
+  config: Pick<NavConfigRuntime, 'borderStyle' | 'borderWidth' | 'borderColor' | 'borderLineStyle'>,
+): string {
+  // 用 0px 显式覆盖：如果设成 'none'，部分宿主（H5 inline style）会清空该属性，
+  // 反而让样式表里的默认边框透出来 → 必须显式写 0 宽。
+  if (config.borderStyle === 'none' || (config.borderWidth ?? 0) <= 0) return '0px solid transparent'
+  // 下限 1px：1rpx 在部分设备上会渲染成 0.5px 而"线消失"，默认 1rpx 必须至少可见 1px。
+  const widthPx = Math.max(1, (config.borderWidth ?? DEFAULT_BORDER_WIDTH) / 2)
+  const color = config.borderColor || presetBorderColor(config.borderStyle)
+  return `${widthPx}px ${config.borderLineStyle || 'solid'} ${color}`
 }
 
 export const DEFAULT_ICON_SIZE = 52
@@ -90,6 +122,8 @@ export const DEFAULT_NAV_CONFIG: NavConfigRuntime = {
   selectedColor: '',
   height: DEFAULT_HEIGHT,
   borderStyle: 'black',
+  borderWidth: DEFAULT_BORDER_WIDTH,
+  borderLineStyle: 'solid',
   version: 0,
 }
 
@@ -132,6 +166,15 @@ function borderStyleOr(value: unknown): NavBorderStyle {
   return value === 'white' || value === 'none' ? value : 'black'
 }
 
+function borderWidthOr(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_BORDER_WIDTH
+  return Math.min(MAX_BORDER_WIDTH, Math.max(0, Math.round(value)))
+}
+
+function borderLineStyleOr(value: unknown): NavBorderLineStyle {
+  return value === 'dashed' || value === 'dotted' ? value : 'solid'
+}
+
 /**
  * 解析配置：接受服务端/编辑器写入的对象形态（{@code {items, ...样式}}），
  * 也兼容编辑器历史写下的裸数组形态。任何非法项被剔除；空结果回落默认。
@@ -155,6 +198,7 @@ export function parseNavConfig(raw: unknown): NavConfigRuntime {
   const height = typeof (source as { height?: unknown }).height === 'number'
     ? Math.min(220, Math.max(80, Math.round((source as unknown as { height: number }).height)))
     : DEFAULT_HEIGHT
+  const rawBorderColor = (source as { borderColor?: unknown }).borderColor
   return {
     items,
     backgroundColor: hexOr((source as { backgroundColor?: unknown }).backgroundColor, ''),
@@ -163,6 +207,9 @@ export function parseNavConfig(raw: unknown): NavConfigRuntime {
     selectedColor: hexOr((source as { selectedColor?: unknown }).selectedColor, ''),
     height,
     borderStyle: borderStyleOr((source as { borderStyle?: unknown }).borderStyle),
+    borderWidth: borderWidthOr((source as { borderWidth?: unknown }).borderWidth),
+    borderColor: typeof rawBorderColor === 'string' && HEX.test(rawBorderColor) ? rawBorderColor : undefined,
+    borderLineStyle: borderLineStyleOr((source as { borderLineStyle?: unknown }).borderLineStyle),
     version: typeof (source as { version?: unknown }).version === 'number' ? (source as unknown as { version: number }).version : 0,
     updatedAt: typeof (source as { updatedAt?: unknown }).updatedAt === 'string'
       ? (source as unknown as { updatedAt: string }).updatedAt

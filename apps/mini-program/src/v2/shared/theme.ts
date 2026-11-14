@@ -1,5 +1,6 @@
 import Taro from '@tarojs/taro'
 import { computed, ref } from 'vue'
+import { applyPageSkinDom, pageSkinMetaStyle, refreshPageSkins } from './page-skin'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 const STORAGE_KEY = 'feige-theme-mode'
@@ -77,9 +78,16 @@ export function useTheme() {
 
 export function useFontScale() {
   const scaleValue = computed(() => FONT_SCALE_VALUE[fontScale.value])
-  const pageMetaStyle = computed(() =>
-    process.env.TARO_ENV === 'weapp' ? `--feige-font-scale: ${FONT_SCALE_VALUE[fontScale.value]}` : '',
-  )
+  // H5 无 page-meta：每个页面 setup 时把当前页皮肤写到 documentElement（weapp 走 page-meta）。
+  // 同时触发一次目录刷新（60s TTL 内 dedupe）→ 管理端保存后下一次进页即可见。
+  if (process.env.TARO_ENV !== 'weapp') applyPageSkinDom()
+  void refreshPageSkins()
+  const pageMetaStyle = computed(() => {
+    const font = process.env.TARO_ENV === 'weapp' ? `--feige-font-scale: ${FONT_SCALE_VALUE[fontScale.value]}` : ''
+    // V159 原生页皮肤：与字号共用一条 page-style 注入通道；目录更新时 computed 自动重算。
+    const skin = pageSkinMetaStyle()
+    return [font, skin].filter(Boolean).join('; ')
+  })
   return { fontScale, scaleValue, pageMetaStyle, setFontScale: applyFontScale }
 }
 

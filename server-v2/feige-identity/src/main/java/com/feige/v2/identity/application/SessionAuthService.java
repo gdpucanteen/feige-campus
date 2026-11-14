@@ -92,7 +92,7 @@ final class SessionAuthService {
             // 认领既有账号：微信手机号授权即本人持有该号码的证明，绑上 openid 后免密直登。
             Account claimed = support.accounts.findById(existing.accountId())
                     .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("凭据缺少对应账号: " + existing.credentialId()));
-            claimed.requireActive();
+            claimed.requireActive(support.time.now());
             if (support.wechatBindings.findByAccount(claimed.tenantId(), claimed.accountId()).isPresent()) {
                 // uk_wechat_account：一个账号只认一个微信号，后来的微信号不得免密进同一账号。
                 support.metrics.authLogin("wechat", "failure");
@@ -146,7 +146,7 @@ final class SessionAuthService {
                 .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("微信绑定缺少凭据: " + accountId));
         Account account = support.accounts.findById(credential.accountId())
                 .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("凭据缺少对应账号: " + credential.credentialId()));
-        account.requireActive();
+        account.requireActive(support.time.now());
         support.schools.findBySchoolId(account.tenantId())
                 .orElseThrow(() -> ErrorCode.TENANT_DISABLED.of("账号归属学校不存在"))
                 .requireAcceptsWrites();
@@ -187,10 +187,15 @@ final class SessionAuthService {
     private static String randomSecret() {
         byte[] raw = new byte[16];
         IdentityServiceSupport.RANDOM.nextBytes(raw);
-        StringBuilder hex = new StringBuilder(32);
+        StringBuilder hex = new StringBuilder(36);
+        // 服务端生成的占位口令同样要过安全策略里的四个组成开关：
+        // 前缀 Wx- 固定提供大写、小写与特殊字符，后缀 9 保证数字，剩余 32 位十六进制提供熵。
+        // 纯十六进制（小写+数字）在开启"必须含大写"后会直接被策略拒掉，微信无感注册随之 500。
+        hex.append("Wx-");
         for (byte item : raw) {
             hex.append(String.format("%02x", item));
         }
+        hex.append('9');
         return hex.toString();
     }
 
@@ -263,7 +268,7 @@ final class SessionAuthService {
             throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("账号或密码错误");
         }
         // 口令通过后才暴露账号状态，避免"先猜用户名再确认是否存在"。
-        account.requireActive();
+        account.requireActive(support.time.now());
         support.schools.findBySchoolId(account.tenantId())
                 .orElseThrow(() -> ErrorCode.TENANT_DISABLED.of("账号归属学校不存在"))
                 .requireAcceptsWrites();
@@ -427,7 +432,7 @@ final class SessionAuthService {
         }
         Account account = support.accounts.findById(presented.accountId())
                 .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("账号不存在"));
-        account.requireActive();
+        account.requireActive(support.time.now());
         Credential credential = support.credentials.findByAccountId(account.accountId())
                 .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("账号缺少登录凭据"));
         TenantMembership membership = MembershipSelection.select(

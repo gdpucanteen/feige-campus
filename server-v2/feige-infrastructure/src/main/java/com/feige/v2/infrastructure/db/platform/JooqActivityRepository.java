@@ -46,6 +46,8 @@ public final class JooqActivityRepository implements ActivityRepository {
     private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<String> TITLE = field(name("title"), String.class);
     private static final Field<byte[]> BODY = field(name("body_ciphertext"), byte[].class);
+    private static final Field<String> LOCATION = field(name("location"), String.class);
+    private static final Field<byte[]> COVER = field(name("cover_media_id"), byte[].class);
     private static final Field<String> KIND = field(name("kind"), String.class);
     private static final Field<Integer> CAPACITY = field(name("capacity"), Integer.class);
     private static final Field<Integer> WAITLIST = field(name("waitlist_capacity"), Integer.class);
@@ -57,9 +59,10 @@ public final class JooqActivityRepository implements ActivityRepository {
     private static final Field<LocalDateTime> DEADLINE = field(name("signup_deadline_at"), LocalDateTime.class);
     private static final Field<String> STATE = field(name("state"), String.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
+    private static final Field<LocalDateTime> SETTLED_AT = field(name("settled_at"), LocalDateTime.class);
 
-    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, TITLE, BODY, KIND, CAPACITY, WAITLIST,
-            SIGNED_UP, FEE_MINOR, CURRENCY, START_AT, END_AT, DEADLINE, STATE, VERSION};
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, TITLE, BODY, LOCATION, COVER, KIND, CAPACITY, WAITLIST,
+            SIGNED_UP, FEE_MINOR, CURRENCY, START_AT, END_AT, DEADLINE, STATE, VERSION, SETTLED_AT};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -79,6 +82,8 @@ public final class JooqActivityRepository implements ActivityRepository {
                     .set(TITLE, activity.title())
                     .set(BODY, activity.description() == null ? null
                             : cipher.encrypt(activity.description().getBytes(StandardCharsets.UTF_8), aad(activity.id())))
+                    .set(LOCATION, activity.location())
+                    .set(COVER, bytes(activity.coverMediaId()))
                     .set(KIND, activity.kind())
                     .set(CAPACITY, activity.capacity())
                     .set(WAITLIST, activity.waitlistCapacity())
@@ -90,6 +95,7 @@ public final class JooqActivityRepository implements ActivityRepository {
                     .set(DEADLINE, utc(activity.signupDeadlineAt()))
                     .set(STATE, activity.state())
                     .set(VERSION, activity.version())
+                    .set(SETTLED_AT, utc(activity.settledAt()))
                     .execute();
         } catch (RuntimeException ex) {
             if (!isDuplicateKey(ex)) {
@@ -98,6 +104,33 @@ public final class JooqActivityRepository implements ActivityRepository {
             throw ErrorCode.CONFLICT.of("活动 id 冲突: " + duplicateKeyDetail(ex));
         }
         return true;
+    }
+
+    @Override
+    public boolean updateCopy(Activity activity, long expectedVersion) {
+        Objects.requireNonNull(activity, "activity");
+        int updated = dsl.update(ACTIVITY)
+                .set(TITLE, activity.title())
+                .set(BODY, activity.description() == null ? null
+                        : cipher.encrypt(activity.description().getBytes(StandardCharsets.UTF_8), aad(activity.id())))
+                .set(LOCATION, activity.location())
+                .set(COVER, bytes(activity.coverMediaId()))
+                .set(VERSION, expectedVersion + 1)
+                .where(ID.eq(bytes(activity.id())).and(VERSION.eq(expectedVersion)))
+                .execute();
+        return updated == 1;
+    }
+
+    @Override
+    public boolean updateState(Activity activity, long expectedVersion) {
+        Objects.requireNonNull(activity, "activity");
+        int updated = dsl.update(ACTIVITY)
+                .set(STATE, activity.state())
+                .set(SETTLED_AT, utc(activity.settledAt()))
+                .set(VERSION, expectedVersion + 1)
+                .where(ID.eq(bytes(activity.id())).and(VERSION.eq(expectedVersion)))
+                .execute();
+        return updated == 1;
     }
 
     @Override
@@ -166,6 +199,7 @@ public final class JooqActivityRepository implements ActivityRepository {
                 requireColumn(row.get(TENANT_ID), "tenant_id", "Activity", activityId),
                 requireColumn(row.get(TITLE), "title", "Activity", activityId),
                 body == null ? null : new String(cipher.decrypt(body, aad(activityId)), StandardCharsets.UTF_8),
+                row.get(LOCATION),
                 requireColumn(row.get(KIND), "kind", "Activity", activityId),
                 requireColumn(row.get(CAPACITY), "capacity", "Activity", activityId),
                 requireColumn(row.get(WAITLIST), "waitlist_capacity", "Activity", activityId),
@@ -175,7 +209,9 @@ public final class JooqActivityRepository implements ActivityRepository {
                 requireInstant(row.get(END_AT), "end_at", "Activity", activityId),
                 instant(row.get(DEADLINE)),
                 requireColumn(row.get(STATE), "state", "Activity", activityId),
-                requireColumn(row.get(VERSION), "version", "Activity", activityId));
+                requireColumn(row.get(VERSION), "version", "Activity", activityId),
+                id(row.get(COVER)),
+                instant(row.get(SETTLED_AT)));
     }
 
     private static String aad(PublicId id) {

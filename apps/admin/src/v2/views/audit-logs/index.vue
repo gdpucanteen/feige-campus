@@ -4,7 +4,22 @@
       <template #header>
         <div class="v2-audit__bar">
           <span class="v2-audit__title">{{ t('admin.v2.auditLogs.title') }}</span>
-          <el-input v-model="actorId" class="v2-audit__actor" :placeholder="t('admin.v2.auditLogs.actorPlaceholder')" clearable />
+          <!-- 操作人：能选就选（选项=本次结果里出现过的人），选不到才手输 UUID；形状不对当场标红 -->
+          <el-select
+            v-model="actorId"
+            class="v2-audit__actor"
+            :class="{ 'v2-audit__actor--bad': actorBad }"
+            filterable
+            clearable
+            allow-create
+            default-first-option
+            :reserve-keyword="false"
+            :placeholder="t('admin.v2.auditLogs.actorPlaceholder')"
+            :title="actorBad ? t('admin.v2.auditLogs.actorIdFormat') : ''"
+            data-test="actor-select"
+          >
+            <el-option v-for="item in actorOptions" :key="item.id" :label="item.label" :value="item.id" />
+          </el-select>
           <el-select
             v-model="actionQuickPick"
             class="v2-audit__action-pick"
@@ -42,39 +57,56 @@
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.auditLogs.empty')" />
 
       <template v-else>
-        <el-table :data="list.rows.value" class="v2-audit__table">
-          <el-table-column :label="t('admin.v2.auditLogs.colOccurredAt')" min-width="140">
+        <el-table :data="list.rows.value" class="v2-audit__table" table-layout="fixed">
+          <el-table-column :label="t('admin.v2.auditLogs.colOccurredAt')" width="145" show-overflow-tooltip>
             <template #default="{ row }">{{ formatRfc3339(asRow(row).occurredAt) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.auditLogs.colAction')" min-width="160">
-            <template #default="{ row }">{{ asRow(row).action }}</template>
+          <!-- 动作是 `CONTENT_REVIEW_DECIDE` 这种长常量词：按词内断行完整显示，不靠悬浮才看得到。 -->
+          <el-table-column fixed="right" :label="t('admin.v2.auditLogs.colAction')" width="170">
+            <template #default="{ row }">
+              <span class="v2-audit__code">{{ asRow(row).action }}</span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.auditLogs.colOutcome')" width="130">
+          <el-table-column :label="t('admin.v2.auditLogs.colOutcome')" width="100">
             <template #default="{ row }">
               <el-tag :type="auditStateTag(asRow(row).state)">{{ auditStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.auditLogs.colActor')" min-width="180">
+          <el-table-column :label="t('admin.v2.auditLogs.colActor')" min-width="150">
             <template #default="{ row }">
-              {{ actorRoleText(asRow(row).actorRole) }} · {{ shortId(asRow(row).actorId) }}
+              <span class="v2-audit__stack">
+                <span>{{ actorRoleText(asRow(row).actorRole) }}</span>
+                <span class="v2-audit__stack-sub">{{ shortId(asRow(row).actorId) }}</span>
+              </span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colTarget')" min-width="150">
+          <!-- 对象与租户都可能是长 ID：拆两行（类型 / 短 ID），比单行省略更可读。 -->
+          <el-table-column :label="t('admin.v2.common.colTarget')" min-width="130">
             <template #default="{ row }">
-              {{ asRow(row).targetType ?? '—' }} / {{ shortId(asRow(row).targetId) }}
+              <span class="v2-audit__stack">
+                <span>{{ asRow(row).targetType ?? '—' }}</span>
+                <span class="v2-audit__stack-sub">{{ shortId(asRow(row).targetId) }}</span>
+              </span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="100">
+          <!-- 100px 放不下「学校（租户）」6 个字（约 75px 文本 + 28px 内边距 = 103px），
+               表头会折成两行并把这个表头行撑高一倍。 -->
+          <el-table-column :label="t('admin.v2.common.colTenant')" width="112">
             <template #default="{ row }">{{ asRow(row).tenantId ?? '—' }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.auditLogs.colReason')" min-width="180">
-            <template #default="{ row }">{{ maskedOrDash(asRow(row).reason) }}</template>
+          <el-table-column :label="t('admin.v2.auditLogs.colReason')" min-width="125">
+            <template #default="{ row }">
+              <span class="v2-audit__reason" :title="maskedOrDash(asRow(row).reason)">{{ maskedOrDash(asRow(row).reason) }}</span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.auditLogs.colIp')" min-width="130">
-            <template #default="{ row }">{{ maskedOrDash(asRow(row).ipMasked) }}</template>
-          </el-table-column>
-          <el-table-column label="trace" min-width="130">
-            <template #default="{ row }">{{ maskedOrDash(asRow(row).traceId) }}</template>
+          <!-- 来源 IP 与 trace 都是定位字段，合成一列两行，避免九列挤到互相截断。 -->
+          <el-table-column :label="`${t('admin.v2.auditLogs.colIp')} / trace`" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="v2-audit__stack">
+                <span>{{ maskedOrDash(asRow(row).ipMasked) }}</span>
+                <span class="v2-audit__stack-sub">{{ maskedOrDash(asRow(row).traceId) }}</span>
+              </span>
+            </template>
           </el-table-column>
         </el-table>
 
@@ -84,7 +116,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="exportVisible" :title="t('admin.v2.auditLogs.exportTitle')" width="560px">
+    <el-dialog v-model="exportVisible" :close-on-click-modal="false" :title="t('admin.v2.auditLogs.exportTitle')" width="560px" @closed="exportFocus.restore()">
       <el-alert
         v-if="exportBlocked"
         class="v2-audit__alert"
@@ -148,7 +180,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="jobVisible" :title="t('admin.v2.auditLogs.receiptTitle')" width="520px">
+    <el-dialog v-model="jobVisible" :title="t('admin.v2.auditLogs.receiptTitle')" width="560px" @closed="jobFocus.restore()">
       <p class="v2-audit__dialog-fact">
         {{ t('admin.v2.auditLogs.receiptJob') }} {{ job?.jobId }} · {{ job?.resource }} · {{ exportStateText(job?.state) }} ·
         {{ t('admin.v2.courses.receiptRows') }} {{ job?.rowCount ?? t('admin.v2.common.notBackfilled') }}
@@ -220,6 +252,7 @@ import {
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
+import { useDialogFocusReturn } from '../../shared/dialog-focus'
 
 type Schemas = components['schemas']
 type AuditRow = Schemas['AuditLog']
@@ -251,6 +284,9 @@ const EXPORT_RESOURCES: readonly ExportResource[] = [
 ]
 
 const actorId = ref('')
+/** 导出/取件两个弹窗各自记触发焦点（取件是从导出弹窗里点出来的，不能共用一个）。 */
+const exportFocus = useDialogFocusReturn()
+const jobFocus = useDialogFocusReturn()
 /** 深链用（?actorId=，2026-10-24 用户档案/私信治理页跳入）。 */
 const route = useRoute()
 const actionFilter = ref('')
@@ -298,6 +334,24 @@ const AUDIT_STATE_FILTER_LABELS: Record<AuditStateFilter, string> = {
 }
 const AUDIT_STATE_FILTERS: ReadonlyArray<{ value: AuditStateFilter; label: string }> =
   AUDIT_FILTER_STATE_DOMAIN.map((value) => ({ value, label: AUDIT_STATE_FILTER_LABELS[value] }))
+
+/** 形状不对当场标红：守卫只在提交时弹提示，敲错的人得等到点了「查询」才知道。 */
+const actorBad = computed(() => {
+  const value = actorId.value.trim()
+  return value !== '' && !isUuidV7(value)
+})
+
+/** 选项 = 本次已加载结果里出现过的操作人。不额外打接口：这不改变"缺省=看自己"的语义，
+ *  只是把已经翻到过的人摊开供选，仍是「可选项」，不冒充全站用户目录。 */
+const actorOptions = computed(() => {
+  const seen = new Map<string, string>()
+  for (const row of list.loaded.value) {
+    const id = String((row as AuditRow).actorId ?? '')
+    if (id === '' || seen.has(id)) continue
+    seen.set(id, `${actorRoleText((row as AuditRow).actorRole)} · ${id}`)
+  }
+  return [...seen].map(([id, label]) => ({ id, label }))
+})
 
 const list = useCursorList<AuditRow, Query>({
   fetchPage: (query) => listAuditLogs(query),
@@ -361,7 +415,7 @@ function asRow(row: unknown): AuditRow {
 }
 
 function shortId(value: string | undefined): string {
-  return value ? `${value.slice(0, 8)}…` : '—'
+  return value ? `${value.slice(0, 8)}…${value.slice(-4)}` : '—'
 }
 
 const exportVisible = ref(false)
@@ -382,6 +436,7 @@ const EXPORT_BLOCK_NOTICE = computed(() => exportGapNotice(exportForm.value.reso
 const exportBlocked = computed(() => EXPORT_BLOCK_NOTICE.value !== '')
 
 function openExport(): void {
+  exportFocus.remember()
   exportVisible.value = true
 }
 
@@ -430,6 +485,7 @@ async function submitExport(): Promise<void> {
     const result = await createExport(prepared.body)
     job.value = result
     exportVisible.value = false
+    jobFocus.remember()
     jobVisible.value = true
     ElMessage.success(t('admin.v2.auditLogs.exportAccepted', { state: exportStateText(result.state) }))
   } catch (cause) {
@@ -468,6 +524,8 @@ const exportState = computed(() => exportStateText(job.value?.state))
 defineExpose({
   list,
   actorId,
+  actorBad,
+  actorOptions,
   actionFilter,
   timeFrom,
   timeTo,
@@ -505,48 +563,108 @@ onMounted(() => {
 </script>
 
 <style scoped>
+/* 聚焦时 EP 自己的主色环也会画在这层，必须一起压掉：非法值在前台时红框要比"你在这"更优先 */
+.v2-audit__actor--bad :deep(.el-select__wrapper),
+.v2-audit__actor--bad :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 1px var(--el-color-danger) !important;
+}
+.v2-audit__actor--bad :deep(.el-select__placeholder) {
+  color: var(--feige-danger-text);
+}
 .v2-audit__bar {
   display: flex;
   align-items: center;
   gap: 12px;
+  /* 701px 实测：标题 + 4 个定宽筛选 + 2 个按钮共 6 项挤在一行，两个按钮右缘跑到 715 / 854。
+     允许换行即可——定宽控件各自占行，不会再把按钮推出视口。 */
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 .v2-audit__title {
   font-weight: 600;
+  flex: none;
 }
 .v2-audit__actor {
-  width: 300px;
+  /* 操作人显示完整 UUID：短 ID 在筛选框里不可辨，两个同前缀的人等于没区分 */
+  width: 320px;
+  max-width: 100%;
 }
 .v2-audit__action-pick {
   width: 180px;
+  max-width: 100%;
 }
 .v2-audit__action {
   width: 220px;
+  max-width: 100%;
 }
 .v2-audit__time {
   width: 230px;
+  max-width: 100%;
 }
 .v2-audit__state {
   width: 220px;
+  max-width: 100%;
 }
 .v2-audit__resource {
   width: 200px;
+  max-width: 100%;
+}
+/* 窄屏：定宽控件改成"弹性 160px 起"，410px 内容宽可以两列并排，工具条不至于堆成 5 行高 */
+@media (max-width: 1200px) {
+  .v2-audit__actor,
+  .v2-audit__action-pick,
+  .v2-audit__action,
+  .v2-audit__time,
+  .v2-audit__state,
+  .v2-audit__resource {
+    flex: 1 1 160px;
+    width: auto;
+    min-width: 0;
+  }
 }
 .v2-audit__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 /* 修饰类必须排在基类之后：两边都是单类选择器，同分时后写的规则胜，写反了这条琥珀色永远不会生效。 */
 .v2-audit__note--warn {
-  color: #b8860b;
+  color: var(--feige-warning-text);
+}
+/* 两行堆叠字段：类型/短 ID、IP/trace，给窄列留出可读的第二行。 */
+.v2-audit__stack {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+.v2-audit__stack-sub {
+  color: var(--feige-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 动作常量词按字符断行，两行内露出完整值；比单行省略更适合审计复核。 */
+.v2-audit__code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.35;
+  word-break: break-all;
+}
+/* 理由给两行：常见「举报成立，内容下架」这类短句两行内能读完。 */
+.v2-audit__reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.4;
 }
 .v2-audit__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-audit__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-audit__more {
   display: flex;
@@ -558,7 +676,7 @@ onMounted(() => {
 }
 .v2-audit__dialog-fact {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 </style>

@@ -165,6 +165,34 @@ describe('提现队列（V2 提现裁决台）', () => {
     wrapper.unmount()
   })
 
+  it('W2-S-P1-002：放款确认框标题必须带上这笔钱的金额（不能让管理员盲签）', async () => {
+    mockAdminApi.completeAdminWithdrawal.mockResolvedValue(view('SETTLED'))
+    const wrapper = await mountPage()
+    wrapper.vm.mfaCode = '123456'
+    mockPrompt.mockResolvedValueOnce({ value: '人工核对：已放款' })
+    await wrapper.vm.settleWithdrawal(row({ state: 'PENDING' }), 'complete')
+    await flushPromises()
+
+    expect(mockPrompt).toHaveBeenCalledWith(expect.stringContaining('放款'),
+      expect.stringContaining('¥128.00'), expect.anything())
+    expect(mockAdminApi.completeAdminWithdrawal)
+      .toHaveBeenCalledWith(WITHDRAWAL_ID, '人工核对：已放款', '123456')
+    wrapper.unmount()
+  })
+
+  it('W2-S-P1-002：驳回确认框标题同样带金额（驳回也不该盲签）', async () => {
+    mockAdminApi.rejectAdminWithdrawal.mockResolvedValue(view('FAILED'))
+    const wrapper = await mountPage()
+    wrapper.vm.mfaCode = '123456'
+    mockPrompt.mockResolvedValueOnce({ value: '核验失败：账户信息不符' })
+    await wrapper.vm.settleWithdrawal(row({ state: 'PENDING' }), 'reject')
+    await flushPromises()
+
+    expect(mockPrompt).toHaveBeenCalledWith(expect.stringContaining('驳回'),
+      expect.stringContaining('¥128.00'), expect.anything())
+    wrapper.unmount()
+  })
+
   it('确认失败（唯一解冻出口）：按契约 body { reason } 提交并刷新', async () => {
     mockAdminApi.confirmAdminWithdrawalPayoutFailed.mockResolvedValue(view('FAILED'))
     const wrapper = await mountPage()

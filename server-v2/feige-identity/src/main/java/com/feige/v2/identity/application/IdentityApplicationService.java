@@ -155,6 +155,12 @@ public class IdentityApplicationService {
         support.setPasswordMinLengthSource(source);
     }
 
+    /** 密码组成四开关（security_policy password_require_*）的门面委托：注册/改密/重置统一执行。 */
+    public void setPasswordCompositionSource(
+            java.util.function.Supplier<com.feige.v2.identity.domain.PasswordComposition> source) {
+        support.setPasswordCompositionSource(source);
+    }
+
     /**
      * 注册/登录总开关注入（2026-10-28 backlog）：热读 forum_setting。registrationEnabled=false 时
      * register 如实拒绝；loginEnabled=false 时 login 拒绝并提示系统维护中（既有安全校验不绕过）。
@@ -285,6 +291,11 @@ public class IdentityApplicationService {
         return adminOps.unbanAccount(admin, ctx, cmd);
     }
 
+    /** 限时封禁到期自动解封（定时任务入口，无管理员身份）。 */
+    public int liftExpiredBans(Instant now) {
+        return adminOps.liftExpiredBans(now);
+    }
+
     public Account muteAccount(ActiveTenant admin, RequestContext ctx, MuteCommand cmd) {
         return adminOps.muteAccount(admin, ctx, cmd);
     }
@@ -401,7 +412,7 @@ public class IdentityApplicationService {
      * 拿"列表里恰好有这一行"当事实。
      */
     public record AccountDetail(PublicId accountId, long tenantId, String displayName,
-                                boolean banned, String banReason,
+                                boolean banned, String banReason, Instant bannedUntil,
                                 Instant mutedUntil, String muteReason,
                                 Instant registeredAt, Instant lastActiveAt, boolean mutedNow,
                                 String role) {
@@ -470,10 +481,18 @@ public class IdentityApplicationService {
     public record ChangePasswordCommand(String currentPassword, String newPassword) {
     }
 
-    public record BanCommand(PublicId accountId, String reason, String otpCode) {
+    public record BanCommand(PublicId accountId, String reason, String otpCode, Integer durationMinutes) {
+
+        /** 兼容旧调用：不传时长 = 永久封禁。 */
+        public BanCommand(PublicId accountId, String reason, String otpCode) {
+            this(accountId, reason, otpCode, null);
+        }
 
         public BanCommand {
             DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "封禁原因");
+            if (durationMinutes != null && (durationMinutes < 0 || durationMinutes > 5_256_000)) {
+                throw ErrorCode.VALIDATION_FAILED.of("封禁时长必须在 0~5256000 分钟之间（0=永久）");
+            }
         }
     }
 

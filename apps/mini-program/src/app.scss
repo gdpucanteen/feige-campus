@@ -57,6 +57,14 @@ taro-scroll-view-core::-webkit-scrollbar {
   display: none;
 }
 
+/* Taro H5 把 <view> 渲染成自定义元素 taro-view-core，而自定义元素默认 display:inline；
+   weapp 里 view 是 block。这个差异让页面根容器的 padding 全部失效——实测 13 个页面根容器
+   padding-left 14.56px，但首个子节点 left 仍是 0（inline 盒子的 padding 不参与块级子元素布局），
+   H5 内容因此贴着屏幕边，与小程序形态不一致。这里按 weapp 语义还原成 block。 */
+taro-view-core {
+  display: block;
+}
+
 /* 全局按压反馈：可点元素统一轻微下沉 */
 .feige-press {
   transition: transform 120ms ease;
@@ -79,7 +87,11 @@ taro-scroll-view-core::-webkit-scrollbar {
 .taro-tabbar__bar,
 taro-tabbar { display: none !important; }
 
-/* 底部导航（<900px 全页面常驻，Threads mobile 式五槽：中间发布） */
+/* 底部导航（<900px，Threads mobile 式五槽：中间发布）
+ * 只在 **tab 语义页**（广场/消息/我的，以及低代码别名落地页）显示 —— 与小程序 tabBar 一致：
+ * 小程序里非 tab 页（发帖、设置、任务、详情等）没有底部菜单，H5 若常驻会出现
+ * “页面自己的底条 + 应用底栏”两条白条叠在一起（发帖页「高级/发布」被压、用户实测反馈）。
+ * 非 tab 页靠 `#h5-page-chrome` 的返回键回上一页，出口不缺。 */
 #h5-bottomnav {
   position: fixed;
   left: 0; right: 0; bottom: 0;
@@ -90,6 +102,61 @@ taro-tabbar { display: none !important; }
   background: var(--feige-bg);
   border-top: 1PX solid var(--feige-border);
   padding: 6PX 8PX calc(6PX + env(safe-area-inset-bottom));
+}
+/* 非 tab 页隐藏应用底栏（选择器权重高于上面的 #h5-bottomnav） */
+body:not(.h5-tab-on) #h5-bottomnav {
+  display: none;
+}
+
+/* H5 发布槽二选一弹层（自绘，替代渲染成 0 高的 Taro actionSheet）
+ * 层级压在底栏之上、与 FeigeBottomSheet 同档；跟随深色令牌。 */
+#h5-publish-sheet {
+  position: fixed;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: 1300;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(0, 0, 0, 0.42);
+  padding: 0 12PX calc(12PX + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+.h5-publish-sheet__panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 1PX;
+  border-radius: 16PX;
+  overflow: hidden;
+  background: var(--feige-border);
+}
+.h5-publish-sheet__item {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 17PX 0;
+  background: var(--feige-surface);
+  color: var(--feige-text);
+  font-size: 16PX;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.h5-publish-sheet__cancel {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 17PX 0;
+  background: var(--feige-surface);
+  color: var(--feige-text-secondary);
+  font-size: 16PX;
+  line-height: 1.4;
+  text-align: center;
+  -webkit-appearance: none;
+  appearance: none;
 }
 .h5-bottomnav-item {
   flex: 1;
@@ -120,10 +187,12 @@ taro-tabbar { display: none !important; }
   background-size: 100% 100%;
 }
 .h5-bottomnav-label {
-  font-size: 10PX;
+  /* 原 10PX（实测 10px）低于 12px 可读下限；底栏是 H5 唯一常驻导航，抬到 12PX。
+     weapp 用原生 tabBar，不受此规则影响。 */
+  font-size: 12PX;
   color: var(--feige-text-tertiary);
   font-weight: 600;
-  min-height: 12PX;
+  min-height: 14PX;
 }
 .h5-bottomnav-item.is-active .h5-bottomnav-label {
   color: var(--feige-text);
@@ -150,6 +219,7 @@ taro-tabbar { display: none !important; }
 #h5-rail { display: none; }
 
 @media screen and (min-width: 900px) {
+  :root { --h5-rail-tick: -10PX; } /* 高亮竖条相对图标左缘的偏移，随导航栏宽度换算，见 ≥1240 两套口径 */
   #h5-bottomnav { display: none !important; }
   #h5-rail {
     display: flex;
@@ -170,6 +240,7 @@ taro-tabbar { display: none !important; }
     color: var(--feige-text);
     padding: 4PX 0 18PX;
     cursor: pointer;
+    transition: opacity 120ms ease;
   }
   #h5-rail-icons { display: flex; flex-direction: column; gap: 6PX; }
   .h5-rail-icon {
@@ -180,12 +251,21 @@ taro-tabbar { display: none !important; }
     background-size: 26PX 26PX;
     border-radius: 50%;
     cursor: pointer;
+    /* 桌面端不能只有 :active —— 指针设备悬停要有反馈，120ms 与全局过渡口径一致 */
+    transition: background-color 120ms ease;
   }
   .h5-rail-icon:active { background-color: var(--feige-surface-muted); }
+  /* 只在真有"能悬停"的指针设备上生效，触屏 H5（平板）不会残留高亮 */
+  @media (hover: hover) {
+    .h5-rail-icon:hover { background-color: var(--feige-surface-muted); }
+    #h5-rail-logo:hover,
+    #h5-rail-avatar:hover { opacity: 0.72; }
+  }
   .h5-rail-icon--on::before {
     content: '';
     position: absolute;
-    left: -16PX; top: 50%;
+    left: var(--h5-rail-tick);
+    top: 50%;
     transform: translateY(-50%);
     width: 3PX; height: 26PX;
     border-radius: 2PX;
@@ -193,21 +273,34 @@ taro-tabbar { display: none !important; }
   }
   #h5-rail-foot { margin-top: auto; }
   #h5-rail-avatar {
-    width: 40PX; height: 40PX;
+    width: 44PX; height: 44PX;
     border-radius: 50%;
     background: var(--feige-surface-muted);
     color: var(--feige-text-secondary);
-    font-size: 15PX;
+    font-size: 16PX;
     font-weight: 700;
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    transition: opacity 120ms ease;
+  }
+  /* 左栏可聚焦元素要有可见焦点环（键盘 Tab 走查时不能"看不见自己在哪"） */
+  #h5-rail-logo:focus-visible,
+  .h5-rail-icon:focus-visible,
+  #h5-rail-avatar:focus-visible {
+    outline: 2PX solid var(--feige-text);
+    outline-offset: 2PX;
   }
 }
 
 /* H5 专属页面返回栏（元素由 app.ts 注入）：Taro H5 不挂载小程序式导航栏，
    非 tab 页在 H5 上没有标题与返回键。weapp 不注入该元素，样式随 selector 空转。 */
+/* ── 全局返回栏：与页内公共页头 `FeigeTopbar` 同一套尺寸 ──
+   页内页头是 88rpx 高 / 标题 32rpx 700 / 返回热区 64rpx（390 宽下 ≈ 46/17/34px）。
+   此前这里是 48px 高、16px 600、24px 箭头 + 玻璃底，两类页面的顶栏一高一矮、
+   一个毛玻璃一个实色，切页就能看出差别（用户诉求：每个页面视觉都一样）。
+   现在统一：同高、同字重字号、同实色底（玻璃只留在真正需要浮层的弹层上）。 */
 #h5-page-chrome {
   display: none;
   position: fixed;
@@ -215,44 +308,75 @@ taro-tabbar { display: none !important; }
   left: 0;
   right: 0;
   z-index: 1100;
-  height: 48px;
+  height: 46PX;
   align-items: center;
-  background: var(--feige-glass, rgba(255, 255, 255, 0.86));
-  backdrop-filter: blur(16px) saturate(160%);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
-  border-bottom: 1px solid var(--feige-border, rgba(16, 24, 40, 0.08));
+  background: var(--feige-bg, #ffffff);
+  border-bottom: 1PX solid var(--feige-border, rgba(16, 24, 40, 0.08));
 }
 
 #h5-page-chrome-back {
-  width: 48px;
-  height: 48px;
+  /* 与页内 FeigeTopbar 对齐：那里的返回热区从 28rpx 起排（390 下 14.6px）。此前全局栏返回键贴左 0，
+   * 二级页在两套页头之间切换时箭头会左右跳 15px（390 实测图标中心 22 vs 38）。改绝对定位后标题区仍是
+   * 44..(W-44)，文字中心不变，只有箭头落到同一条竖线上。 */
+  position: absolute;
+  left: 28rpx;
+  top: 0;
+  /* 热区宽度对齐 iOS 44pt / Android 48dp 最小可点尺寸：此前 34PX×46PX，
+     在 390 宽的手机上只有 34px 宽，拇指容易点空（返回栏又贴着屏幕左缘）。 */
+  width: 44PX;
+  height: 46PX;
   border: none;
   background: transparent;
-  font-size: 24px;
-  line-height: 48px;
+  font-size: 19PX;
+  line-height: 46PX;
   color: var(--feige-text, #1d2939);
-  padding: 0 0 2px;
+  padding: 0;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 返回箭头：与页内 FeigeTopbar 同一枚 chevron 图标（同一份 SVG、同色 #9aa3b5），
+   镜像成左向。此前用 '‹' 字形，粗细/颜色都和图标不一致。 */
+#h5-page-chrome .h5-chrome-back-icon {
+  display: block;
+  /* 用 rpx 而不是 PX：手机 36rpx ≈ 19px（与页内 FeigeTopbar 的 36rpx 图标等大），
+     宽屏根字号放大后自动变成 ~34px，一处写死两种视口都对 */
+  width: 36rpx;
+  height: 36rpx;
+  background: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNzY3Njc2IiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0ibTkgNiA2IDYtNiA2Ii8+PC9zdmc+") center center / contain no-repeat;
+  transform: rotate(180deg);
 }
 
 #h5-page-chrome-title {
   flex: 1;
   text-align: center;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 17PX;
+  font-weight: 700;
   color: var(--feige-text, #1d2939);
-  /* 视觉居中补偿：左侧返回键占位 48px */
-  margin-right: 48px;
+  /* 视觉居中补偿：返回键已绝对定位，标题仍留 44px 左右等宽内缩，文字中心不变 */
+  margin: 0 44PX;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+/* 页面正文已有同文大标题时（tasks/help/rewards…）返回栏不再重复一遍标题，
+   判重由 app.ts 的 markOwnTitle() 在路由/标题变化后打 body.h5-title-dup。
+   手机与宽屏同一判据，避免"栏里一遍、正文又一遍"。 */
+body.h5-title-dup #h5-page-chrome-title { display: none; }
+
 /* 栏出现时把页面内容整体下移，避免首屏被覆盖 */
 body.h5-chrome-on .taro_page {
-  padding-top: 48px;
+  padding-top: 46PX;
   box-sizing: border-box;
 }
+
+/* 标题让位后栏里只剩返回键：高度收到 40PX（与宽屏同口径），不留一条空白的 46PX 带 */
+body.h5-title-dup #h5-page-chrome { height: 40PX; }
+body.h5-title-dup #h5-page-chrome-back { height: 40PX; line-height: 40PX; }
+body.h5-title-dup.h5-chrome-on .taro_page { padding-top: 40PX; }
 
 /* ── H5 下拉刷新指示条（P2-1，shared/pull-refresh-gesture.ts）──
    H5 没有原生下拉壳，指示条由外壳注入到 body 顶部：高度即拖拽位移，
@@ -269,23 +393,24 @@ body.h5-chrome-on .taro_page {
   justify-content: center;
   overflow: hidden;
   font-size: 13px;
-  color: var(--feige-text-muted, #667085);
+  color: var(--feige-text-secondary);
   background: var(--feige-bg, #f7f7f8);
   transition: height 160ms ease;
   pointer-events: none;
 }
 #h5-pull-refresh[data-state='ready'] {
-  color: var(--feige-primary, #1d6ce0);
+  /* 回退值对齐令牌现状（--feige-primary 浅色 #000000）：旧品牌蓝 #1d6ce0 已退场 */
+  color: var(--feige-primary, #000000);
 }
 #h5-pull-refresh[data-state='refreshing'] {
-  color: var(--feige-text-muted, #667085);
+  color: var(--feige-text-secondary);
 }
 
 /* 桌面三栏下指示条与限宽主栏同宽居中，不横跨整屏 */
-@media screen and (min-width: 600px) {
+@media screen and (min-width: 900px) {
   #h5-pull-refresh {
     max-width: 640PX;
-    left: 50%;
+    left: calc(50% + var(--h5-col-shift, 0PX));
     right: auto;
     width: 640PX;
     transform: translateX(-50%);
@@ -303,33 +428,44 @@ body.h5-chrome-on .taro_page {
 
 /* H5 桌面视口：Threads 式三栏（左导航 + 限宽主栏 + 右侧面板）。
    小程序 H5 的 rpx/rem 随视口宽度等比缩放，宽屏下需锁定 rem 基准。
+   **只管 ≥900px**：低于 900 一律按小程序形态铺满——页面满宽、底部菜单与页面同宽。
+   之前这段从 600px 起生效，导致 600–899 区间（横屏手机 844、iPad 竖屏 768）出现
+   "主栏被压成 640 居中、底栏却 still 满视口宽" 的错位：底栏比页面宽出两侧黑边。
    weapp 真机视口 < 600px，此媒体查询不生效（主目标零影响）。 */
 /* stylelint-disable-next-line */
-@media screen and (min-width: 600px) {
+@media screen and (min-width: 900px) {
   html {
     font-size: 37.5PX !important; /* 锁定 rem 基准：等价 375px 视口 */
-    background: #000000;
+    /* 宽屏两侧留白跟随主题，不再刷纯黑：浅色下纯黑会在 640 主栏两侧拉出两条大黑边
+       （1280 实测查看区 0–380 / 1020–1280 全黑，用户读成"页面外面被黑框包住"）。
+       深色下同样收敛到 --feige-bg，与页面同色。 */
+    background: var(--feige-bg, #ffffff);
+    /* 主栏中心相对视口 50% 的偏移量。默认 0（主栏居中）；
+       ≥1240px 开启"导航栏 + 主栏 + 右侧栏"成组居中后由下方媒体查询改写。 */
+    --h5-col-shift: 0PX;
   }
   body {
     max-width: none;
     margin: 0;
     box-shadow: none;
-    background: #000000;
+    background: var(--feige-bg, #ffffff);
   }
   /* 主内容约束为 Threads 式中间栏（639px ≈ 640），feed 等页面在此基础上各自排版 */
   .taro_page {
     max-width: 640PX;
     margin: 0 auto;
+    /* 留白与页面同色后需要一条极细描边把 640 主栏的边界交代清楚（否则整屏一片白/一片黑） */
+    box-shadow: 0 0 0 1PX var(--feige-border);
   }
   .taro-tabbar__bar,
   taro-tabbar {
     max-width: 640PX !important;
-    left: 50% !important;
+    left: calc(50% + var(--h5-col-shift, 0PX)) !important;
     transform: translateX(-50%);
   }
   #h5-page-chrome {
     max-width: 640PX !important;
-    left: 50% !important;
+    left: calc(50% + var(--h5-col-shift, 0PX)) !important;
     transform: translateX(-50%);
   }
 }
@@ -367,24 +503,114 @@ body.h5-embed-preview {
 
 /* ── 平板三栏（≥900px，Threads 口径）：底部 tabBar 收起，左栏导航（FeigeSideRail）接管 ── */
 @media screen and (min-width: 900px) {
+  /* 主栏左缘统一由一个变量驱动：
+     900–1239px：把「导航栏 88 + 主栏 640 = 728」当一个组整体居中，导航栏贴住主栏左缘
+     （此前导航钉在视口 0、主栏在剩余空间居中，1024 宽时两块白底之间会空出 103px 黑缝）；
+     ≥1240px 由下方成组居中规则改写（见 --h5-col-left 的覆盖）。 */
+  :root {
+    --h5-col-left: calc((100vw - 728PX) / 2 + 88PX);
+    --h5-col-shift: 44PX;
+  }
+  #h5-rail {
+    left: calc((100vw - 728PX) / 2);
+    /* 把 1PX 右描边吃进 88 宽度里，否则描边压住主栏 1px */
+    box-sizing: border-box;
+  }
   .taro-tabbar__bar,
   taro-tabbar {
     display: none !important;
   }
   /* 中间列避开 88PX 左栏后在剩余空间居中（920 视口下列心与 Threads 一致） */
   .taro_page {
-    margin-left: calc(44PX + (100vw - 88PX - 640PX) / 2) !important;
+    margin-left: var(--h5-col-left) !important;
     margin-right: auto;
   }
   /* H5 返回栏同步对齐中间列 */
   #h5-page-chrome {
-    left: calc(44PX + (100vw - 88PX - 640PX) / 2) !important;
+    left: var(--h5-col-left) !important;
     transform: none !important;
+    /* 宽屏返回栏按页面 rpx 口径放大（88rpx 在这个根字号下 = 83px、32rpx = 30px），
+       与页内公共页头 FeigeTopbar 视觉同高同字：此前这里是 40PX 的"只有回退"窄条，
+       而改用 FeigeTopbar 的页面是 83px 高栏 —— 同一个应用两套页头高度。
+       现在统一按 83PX / 30PX / 1PX 分隔线走，所有走全局栏的页面与页内页头一致。 */
+    height: 83PX;
+    border-bottom: 1PX solid var(--feige-border);
+  }
+  #h5-page-chrome-back {
+    width: 80PX;
+    height: 83PX;
+    font-size: 34PX;
+    line-height: 83PX;
+    border-radius: 0;
+    transition: background-color 120ms ease;
+  }
+  #h5-page-chrome-back:hover { background: var(--feige-surface-muted); }
+  #h5-page-chrome-back:focus-visible {
+    outline: 2PX solid var(--feige-text);
+    outline-offset: 2PX;
+  }
+  #h5-page-chrome-title {
+    /* 宽屏补上标题：多数页（growth/settings/feedback…）正文没有大标题，
+       只剩一个返回箭头时页面没有名字。页面自己已有同文大标题时才隐藏——
+       判重由 app.ts 的 markOwnTitle() 打 h5-title-dup 标记。 */
+    display: block;
+    font-size: 30PX;
+    font-weight: 700;
+    margin-right: 80PX;
+  }
+  /* 页面自带同文大标题（剩余他人 WIP 页）：栏退化成窄条，只留回退，避免两行标题 */
+  body.h5-title-dup #h5-page-chrome { height: 40PX; }
+  body.h5-title-dup #h5-page-chrome-back { width: 40PX; height: 40PX; font-size: 20PX; line-height: 40PX; }
+  body.h5-title-dup #h5-page-chrome-title { display: none; }
+  body.h5-chrome-on .taro_page { padding-top: 83PX; }
+  body.h5-title-dup.h5-chrome-on .taro_page { padding-top: 40PX; }
+}
+
+/* ── 2026-11-07：宽屏"成组居中"，修光学重心偏右 ──
+   此前左侧导航栏（88px）钉在视口左缘，主栏 640 居中：1280 宽时右侧只剩 24px 边距、
+   左侧却空出 230px，视觉重心明显偏右；再叠上 feed 的 320px 右侧栏就彻底失衡。
+   ≥1240px 时把 导航(88) + 间距(16) + 主栏(640) + 间距(16) + 右侧栏(320) = 1080px
+   当成一个组整体居中：组左 = (100vw - 1080)/2，主栏左 = 组左 + 104（= 88 + 16）。
+   更窄的视口放不下这一组，保持"主栏居中 + 无侧栏"的原口径，不硬挤。
+   注意：本块必须排在下面 ≥900px 块之后——两者都是 :root 上的 --h5-col-left，
+   同特异性下源码顺序决定胜负（先写会被 900px 的默认值反覆盖）。 */
+@media screen and (min-width: 1240px) {
+  :root {
+    /* 默认口径 = "导航 + 间距 + 主栏" 三件套 760PX 成组居中（导航 120 已吃掉 16 间距）。
+       1307px 实测：之前一律按 1080 组（含 320 右侧栏）居中，没有右侧栏的页面（profile/tasks…）
+       主栏被推到 218–858，右边空出 449px 纯黑 —— 整页看着偏左。 */
+    --h5-col-left: calc((100vw - 760PX) / 2 + 120PX);
+    --h5-col-shift: 60PX; /* 主栏中心 = 50% + 60 */
+    --h5-rail-tick: -26PX; /* 图标左缘 = (120-56)/2 = 32，竖条落在导航栏左缘 6px 处 */
+  }
+  #h5-rail {
+    left: calc((100vw - 760PX) / 2);
+    /* 120 宽：把 16PX 间距吃进导航栏内部，右描边正好贴住主栏左缘，
+       否则两块白底之间会露出一条 16px 的黑色 body 缝。 */
+    width: 120PX;
+    box-sizing: border-box;
+  }
+
+  /* 带右侧栏的页面（当前只有 feed）：760 + 16 间距 + 320 = 1080 成组居中。
+     由页面在 H5 挂载时给 body 打 h5-aside-on 标记，避免把所有页面都按 1080 排。 */
+  body.h5-aside-on {
+    --h5-col-left: calc((100vw - 1080PX) / 2 + 104PX);
+    --h5-col-shift: -116PX;
+    --h5-rail-tick: -18PX; /* 图标左缘 = (104-56)/2 = 24 */
+  }
+  body.h5-aside-on #h5-rail {
+    left: calc((100vw - 1080PX) / 2);
+    width: 104PX;
   }
 }
 
-/* Taro H5 表控影子根内的原生控件默认白底——暗色主题全局穿透修正 */
+/* Taro H5 表控影子根内的原生控件默认白底——暗色主题全局穿透修正。
+   `taro-textarea` / `.taro-textarea` 是 H5 渲染出的外层容器（未聚焦时不渲染内层 textarea，
+   此时白底来自这一层），只覆盖内层 textarea 会漏出白块（账号申诉页暗色实测）。 */
 taro-textarea-core textarea,
+taro-textarea-core,
+taro-textarea,
+.taro-textarea,
 taro-input-core input {
   background: transparent !important;
   color: inherit !important;
@@ -399,4 +625,71 @@ taro-input-core {
 }
 taro-textarea-core {
   display: block;
+}
+
+/* 系统"减少动态效果"：全站动画/过渡退化为瞬时。
+   小程序侧此前有 30 处关键帧（弹层升降、骨架呼吸、心形爆裂），无一处尊重该偏好；
+   H5 端尤其明显。weapp 若不支持该媒体查询会被忽略，无副作用。 */
+@media (prefers-reduced-motion: reduce) {
+  page,
+  body,
+  view,
+  text,
+  button,
+  image,
+  scroll-view {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ── H5 深色：原生滚动条不跟随 data-theme，宽屏深色实测在 #101010 页面上是一条
+   rgb(252,252,252) 的纯白竖条（1307 宽、x≈1030），比页面里任何内容都抢眼。
+   WebKit 用伪元素，Firefox 用标准属性；weapp 忽略未知伪元素，无副作用。 */
+@mixin feige-dark-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #3d3d3d transparent;
+
+  &::-webkit-scrollbar {
+    width: 8PX;
+    height: 8PX;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: #3d3d3d;
+    border-radius: var(--feige-radius-full);
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+html[data-theme='dark'],
+html[data-theme='dark'] body {
+  @include feige-dark-scrollbar;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme='light']),
+  html:not([data-theme='light']) body {
+    @include feige-dark-scrollbar;
+  }
+}
+
+/* ── 临时对齐补丁（2026-11-08，可从外壳删）──
+   `content-detail` 的底部回复栏还在用 `calc(44PX + (100vw - 88PX - 640PX)/2)`，
+   那是"单栏 88px 导航"时代的公式；宽屏改成 760/1080 两套成组居中后，
+   1307 实测底栏 334–1034、主栏 394–1034，整体左偏 60px 骑到左导航栏上。
+   该页文件当前有他人未提交改动，不在里面改；等那边合入后用
+   `left: var(--h5-col-left); width: 640PX` 替换本规则即可删除这段补丁。
+   用三档类选择器是为了压过页面里那条 `!important`。 */
+@media screen and (min-width: 900px) {
+  html body .v2-detail__bottombar {
+    left: var(--h5-col-left) !important;
+    right: auto !important;
+    width: 640PX !important;
+    box-sizing: border-box !important;
+  }
 }

@@ -128,6 +128,24 @@ class SecondhandArbitrationCreditTest {
     }
 
     @Test
+    @DisplayName("MEDIATED 调解结案：和解不是败诉，双方都不扣信用分（2026-11-14）")
+    void mediatedRulingChargesNobody() {
+        service.setCreditService(new SecondhandCreditApplicationService(creditStore, time));
+        SecondhandOrder shipped = ship(placed());
+        PublicId caseId = service.fileArbitration(
+                new FileArbitration(TENANT, shipped.orderId(), sellerId, "货不对板，协商解决", "t"), buyer)
+                .arbitrations().getLast().caseId();
+
+        service.ruleArbitration(new RuleArbitration(TENANT, shipped.orderId(), caseId,
+                ArbitrationCase.Ruling.MEDIATED, null, "ARBITRATION-MEDIATED-0004", "卖家补偿 20 元，线下已转", "t"),
+                admin);
+
+        assertThat(creditStore.recorded()).as("调解结案不得产生任何 ARBITRATION_LOSS 事件").isEmpty();
+        assertThat(creditStore.scoreOf(buyerId)).isEqualTo(100);
+        assertThat(creditStore.scoreOf(sellerId)).isEqualTo(100);
+    }
+
+    @Test
     @DisplayName("同一订单重复裁决被状态机拒绝，信用事件不双计")
     void repeatedRulingDoesNotDoubleCharge() {
         service.setCreditService(new SecondhandCreditApplicationService(creditStore, time));

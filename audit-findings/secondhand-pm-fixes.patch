@@ -1,0 +1,1188 @@
+﻿diff --git a/packages/i18n/src/locales/zh-TW/admin.json b/packages/i18n/src/locales/zh-TW/admin.json
+index 1f8307409..32ba4a275 100644
+--- a/packages/i18n/src/locales/zh-TW/admin.json
++++ b/packages/i18n/src/locales/zh-TW/admin.json
+@@ -978,6 +978,10 @@
+         "clockNote": "倒數計時與佇列存續時間依瀏覽器時鐘換算（這兩條列表路由不下發伺服器時刻），僅供參考；處置裁決請以詳情裡的絕對時刻為準。",
+         "allBlockReasons": "全部阻斷原因",
+         "allRiskLevels": "全部風險等級",
++        "allSources": "全部來源",
++        "colSource": "來源",
++        "sourceNone": "直接發單",
++        "sourceSecondhandOrder": "二手訂單",
+         "disputeOpenOnly": "僅爭議進行中",
+         "pendingConfirmationOnly": "僅待確認（24 小時內到期）",
+         "rescueNote": "本校被阻斷自動完結的訂單，依自動完結截止升冪排序（無截止的排最後）。",
+@@ -1415,6 +1419,9 @@
+         "noticeTitle": "提示",
+         "previewSignFailed": "預覽地址簽發失敗",
+         "previewUnavailableTitle": "無法預覽",
++        "actionDownload": "下載原件",
++        "downloadSignFailed": "原件下載地址簽發失敗",
++        "downloadUnavailableTitle": "無法下載",
+         "approveConfirmTitle": "通過媒體",
+         "rejectConfirmTitle": "駁回媒體",
+         "approveReasonPlaceholder": "例如：內容合規，通過",
+@@ -1945,7 +1952,7 @@
+         "colPickupPoint": "取貨點",
+         "colDeliverToPoint": "送達點",
+         "colItemValueMinor": "價值聲明（分）",
+-        "imTitle": "商品關聯論壇 IM（保留 90 天）",
++        "imTitle": "商品關聯論壇 IM（保留期依本校設定）",
+         "imNote": "本檔案只展示會話中繼資料（傳送/已讀/銷毀標記），不含 IM 正文；正文由私訊網域管理與保留，管理端另走私訊端點，不支援匯出。",
+         "listingRef": "商品：{id}",
+         "colSentAt": "發送時間",
+@@ -1953,7 +1960,7 @@
+         "colReadAt": "已讀時間",
+         "colContentState": "內容狀態",
+         "colMessageContent": "訊息內容",
+-        "messageDestroyed": "內容已按 90 天規則銷毀",
++        "messageDestroyed": "內容已依保留期規則銷毀",
+         "messageRevoked": "訊息已撤回",
+         "messageNoBody": "（無正文）",
+         "emptyConversations": "沒有商品關聯 IM 對話",
+@@ -2022,7 +2029,43 @@
+         "takedownMessage": "商品「{title}」將被強制下架（ON_SALE/LOCKED → REMOVED）。理由將隨決策落審計並通知賣家。",
+         "takedownReasonPlaceholder": "例如：涉嫌違規廣告/與類目不符/多次被舉報",
+         "takedownToast": "已違規下架。",
+-        "takedownFailedToast": "下架失敗，請重新整理後重試"
++        "takedownFailedToast": "下架失敗，請重新整理後重試",
++        "actionDetail": "詳情",
++        "detailTitle": "商品詳情",
++        "detailLoadFailed": "詳情載入失敗，請稍後重試",
++        "detailSeller": "賣家",
++        "detailPrice": "售價",
++        "detailOriginalPrice": "原價",
++        "detailCondition": "成色",
++        "detailCategory": "分類",
++        "detailTradeMode": "交易方式",
++        "detailTradeLocation": "交易地點",
++        "detailContactPolicy": "聯絡方式口徑",
++        "detailEscrow": "擔保交易",
++        "detailViewCount": "瀏覽量",
++        "detailCreatedAt": "發佈時間",
++        "detailUpdatedAt": "最後變更",
++        "detailDescription": "商品描述",
++        "detailMedia": "商品圖片",
++        "detailComments": "留言（{count}）",
++        "detailCommentsEmpty": "暫無留言",
++        "detailNoValue": "—",
++        "tradeModeF2F": "面交",
++        "tradeModeExpress": "快遞（運費自理）",
++        "tradeModeExpressPaid": "快遞（包郵）",
++        "contactPolicyDmOnly": "僅站內私訊",
++        "contactPolicyDmOrVerify": "私訊或認證後可見",
++        "escrowYes": "已啟用（平臺擔保）",
++        "commentAuthor": "作者",
++        "commentAnonymous": "匿名",
++        "commentDeleteBtn": "刪除",
++        "commentDeleteTitle": "刪除留言",
++        "commentDeleteMessage": "留言將被軟刪，讀者側即刻不可見。請填寫刪除理由（4~200 字），隨操作審計落庫。",
++        "commentDeleteReasonPlaceholder": "例如：廣告引流/人身攻擊/洩露他人隱私",
++        "commentDeleteInvalid": "理由需 4~200 字",
++        "commentDeletedToast": "留言已刪除。",
++        "commentDeleteFailed": "刪除留言失敗，請稍後重試",
++        "commentsMore": "載入更多留言"
+       },
+       "secondhandFees": {
+         "title": "二手佣金對帳",
+@@ -2085,17 +2128,45 @@
+         "labelKeepRecentN": "額外保留最近 N 件",
+         "hintKeepRecentN": "僅「從舊到新自動下架」策略生效；LOCKED 交易佔用永不觸碰",
+         "templateTitle": "通知模板覆蓋",
+-        "templateNote": "按模板鍵覆蓋二手通知的標題/正文（支援 {'{'}orderId{'}'}/{'{'}amount{'}'}/{'{'}trackingNo{'}'} 佔位符）；空列表=全部走內建文案。只改文案，不改觸發規則與收件人。",
++        "templateNote": "只能從真實會發送的模板鍵裡選（共 17 個）：發送側按該鍵查找覆蓋，未知鍵會被服務端拒絕。支援 {'{'}orderNo{'}'} 等佔位符（未知佔位原樣保留）；空列表=全部走內建文案。只改文案，不改觸發規則與收件人。",
+         "colTemplateKey": "模板鍵",
+         "colOverrideTitle": "覆蓋標題",
+         "colOverrideBody": "覆蓋正文（可空）",
+         "addTemplate": "新增覆蓋",
++        "templateKeyHint": "只能選真實會發送的模板；選錯不會報錯但永遠不生效，所以這裡不再給自由輸入",
++        "templateKeyUnknownTitle": "模板鍵無效",
++        "templateKeyUnknown": "以下模板鍵不是真實會發送的通知，儲存後不會生效，請刪除或改選：{keys}",
++        "tplOrderCreated": "新訂單待出貨",
++        "tplOrderPaid": "買家已付款",
++        "tplOrderShipped": "訂單已出貨",
++        "tplOrderCompleted": "交易已完成",
++        "tplOrderClosed": "訂單已關閉",
++        "tplPriceDropped": "商品已降價",
++        "tplWantPriceDropped": "想要的商品降價了",
++        "tplRefundRequested": "買家申請退款",
++        "tplRefundApproved": "退款已通過",
++        "tplRefundRejected": "退款申請被拒絕",
++        "tplRefundWithdrawn": "買家撤銷退款",
++        "tplRefundFinal": "退款已到帳",
++        "tplEscrowReleased": "貨款已結算",
++        "tplEscrowFailed": "結算失敗",
++        "tplArbitrationFiled": "新的仲裁申請",
++        "tplArbitrationRuled": "仲裁已裁決",
++        "tplArbitrationExecuted": "仲裁已執行",
+         "imTitle": "IM 保留與銷毀",
+-        "imPolicyAria": "IM 固定保留策略",
+-        "tagRetention": "保留 90 天",
+-        "tagDestroy": "到期自動銷毀",
++        "imPolicyAria": "IM 保留與銷毀策略",
+         "tagNoExport": "不支援匯出",
+-        "imPolicyHint": "該策略由平臺安全規則固定，不能在後臺關閉或修改。",
++        "imPolicyHint": "保留天數與到期是否銷毀都依這裡儲存的值執行；變更於下一次銷毀循環生效（最長約 10 分鐘）。",
++        "imRetentionLabel": "保留天數",
++        "imRetentionUnit": "天（1~365，預設 90）",
++        "imRetentionHint": "到期判定依本校目前設定值計算；變更於下一次銷毀循環生效（最長約 10 分鐘）",
++        "imDestroyLabel": "到期自動銷毀",
++        "imDestroyHint": "開啟後到期清空正文、附件與檢索副本，只留銷毀稽核中繼資料",
++        "imDestroyOffWarning": "已關閉自動銷毀：到期訊息不會清理，正文與附件將持續保留，儲存與合規風險由本校承擔。",
++        "imDestroyOffConfirmTitle": "確認關閉自動銷毀",
++        "imDestroyOffConfirm": "關閉後本校到期 IM 訊息不再銷毀，正文與附件會一直保留。確定儲存？",
++        "imRetentionInvalidTitle": "保留天數不合法",
++        "imRetentionInvalid": "保留天數必須是 {min}~{max} 之間的整數。",
+         "saveTitle": "保存",
+         "labelReason": "變更理由（必填）",
+         "reasonPlaceholder": "例如：畢業季前將免費額度調整為 6 件",
+@@ -2260,11 +2331,12 @@
+           "lockoutMinutesHint": "帳號鎖定後需等待 N 分鐘才能重試",
+           "passwordTitle": "密碼原則",
+           "minPasswordLength": "最低密碼長度",
+-          "minPasswordLengthHint": "使用者設定密碼時的最小長度",
++          "minPasswordLengthHint": "使用者設定密碼時的最小長度，可設定範圍 10~64：程式底線為 10 位，低於 10 的設定伺服器會拒絕（避免顯示 8、實際攔 10）",
+           "requireUppercase": "需要大寫字母",
+           "requireLowercase": "需要小寫字母",
+           "requireDigit": "需要數字",
+           "requireSpecialChar": "需要特殊符號",
++          "passwordCompositionHint": "這四個開關作用於新設密碼：註冊、自助改密、管理員重設、密保重設都會執行；既有密碼與登入驗證不受影響。儲存後最遲 5 秒生效。",
+           "ipWhitelistTitle": "IP 白名單",
+           "ipWhitelistNote": "支援單一 IP（如 192.168.1.1）和網段（如 192.168.1.0/24）；加入白名單的 IP 不受登入失敗鎖定限制。",
+           "cidrPlaceholder": "CIDR，如 192.168.1.0/24",
+@@ -2284,7 +2356,8 @@
+           "newDeviceThresholdHint": "連續 N 次新裝置登入觸發告警",
+           "newIpThresholdHint": "連續 N 次新 IP 登入觸發告警",
+           "alertConfigTitle": "告警設定",
+-          "alertConfigNote": "異常訂單數與糾紛率閾值隨「儲存原則」落庫生效；新裝置/新 IP 連續次數閾值仍為前端骨架，後端鍵開通前僅本機展示。",
++          "alertConfigNote": "異常訂單數與糾紛率閾值已隨「儲存原則」落庫，但目前版本沒有任何告警消費方讀取它們，因此這兩項暫不可編輯。",
++          "alertConfigNoConsumer": "未接入告警消費方：服務端只保存與回顯這兩個值，沒有任務或指標會用它們觸發告警。接入前保持唯讀，避免把「改完會告警」當成事實。",
+           "abnormalOrderThreshold": "異常訂單數門檻（筆）",
+           "abnormalOrderThresholdHint": "今日異常訂單超過 N 筆時告警",
+           "disputeRateThreshold": "糾紛率門檻（%）",
+@@ -2343,22 +2416,6 @@
+       "ai": {
+         "title": "AI 助手",
+         "newConversation": "新建會話",
+-        "empty": "暫無訊息",
+-        "user": "我",
+-        "assistant": "AI 助手",
+-        "stopped": "生成已停止",
+-        "streaming": "正在生成",
+-        "placeholder": "輸入問題",
+-        "rag": "使用知識庫",
+-        "retry": "重試",
+-        "stop": "停止生成",
+-        "send": "傳送",
+-        "capability": "AI 服務尚未配置",
+-        "auth": "登入已失效，請重新登入",
+-        "access": "沒有訪問 AI 服務的權限",
+-        "rate": "請求過於頻繁，請稍後重試",
+-        "failed": "生成失敗，請重試",
+-        "network": "網路連線中斷，請重試",
+         "usageOpen": "用量記錄",
+         "usageTitle": "AI 用量記錄",
+         "usageHint": "唯讀展示 AI_TOKEN 帳本事實：chargedUnits 是本次扣費（分），refundedUnits 是已回補（分）；失敗回合按服務端口徑折疊展示。",
+@@ -2379,7 +2436,23 @@
+         "usageSceneModerationAssist": "審核輔助",
+         "usageStatusCharged": "已扣費",
+         "usageStatusRefunded": "已回補",
+-        "usageStatusFailed": "失敗"
++        "usageStatusFailed": "失敗",
++        "empty": "暫無訊息",
++        "user": "我",
++        "assistant": "AI 助手",
++        "stopped": "生成已停止",
++        "streaming": "正在生成",
++        "placeholder": "輸入問題",
++        "rag": "使用知識庫",
++        "retry": "重試",
++        "stop": "停止生成",
++        "send": "傳送",
++        "capability": "AI 服務尚未配置",
++        "auth": "登入已失效，請重新登入",
++        "access": "沒有訪問 AI 服務的權限",
++        "rate": "請求過於頻繁，請稍後重試",
++        "failed": "生成失敗，請重試",
++        "network": "網路連線中斷，請重試"
+       },
+       "common": {
+         "confirmAction": "確認執行",
+@@ -2867,7 +2940,19 @@
+         "switchOff": "關",
+         "effectiveNote": "儲存即生效（設定快取自動重讀，無需重啟服務）",
+         "anonymousPosting": "允許匿名發布",
+-        "anonymousPostingHint": "開=本校用戶可匿名發文/評論（對外僅 persona，治理可追溯）；關=匿名發布請求被拒絕，存量匿名內容展示不變。預設開。"
++        "anonymousPostingHint": "開=本校用戶可匿名發文/評論（對外僅 persona，治理可追溯）；關=匿名發布請求被拒絕，存量匿名內容展示不變。預設開。",
++        "groupReaction": "表態檔位（小程式面板）",
++        "reactionPublicKinds": "面板可見檔位",
++        "reactionPublicKindsHint": "至少保留一檔；未勾選的檔位在小程式面板與長按選單中不再出現（既有表態計數不受影響）",
++        "reactionPrimaryKind": "主按鈕檔位（單擊表態）",
++        "reactionPrimaryKindHint": "單擊走此檔，長按彈出面板選其餘可見檔；必須仍在可見檔位集合內，否則儲存會被 400 攔下",
++        "kindLIKE": "讚",
++        "kindAGREE": "認同",
++        "kindINSIGHTFUL": "有啟發",
++        "kindFUNNY": "有趣",
++        "kindSAD": "難過",
++        "reactionKindsRequired": "表態面板至少要保留一檔",
++        "reactionPrimaryRequired": "主按鈕檔位必須包含在可見檔位內"
+       },
+       "courses": {
+         "title": "課程",
+@@ -3056,6 +3141,9 @@
+         "reason": "申請理由",
+         "executedAt": "執行時間",
+         "tierNote": "金額 ≥ ¥1000（100000 分）自動要求雙人複核；通過後該審批單只能使用一次。",
++        "summaryPending": "待複核存量",
++        "summaryHint": "只統計未過期（expires_at > now）的 PENDING 審批單，與側欄角標同口徑；已過期單需重新發起。",
++        "summaryLoadFailed": "彙總載入失敗",
+         "targetSecondhand": "二手訂單",
+         "targetErrand": "跑腿訂單",
+         "decided": "複核已提交",
+@@ -3085,6 +3173,8 @@
+         "detailSellerNet": "賣家淨額",
+         "detailPlatformRevenue": "平臺收入",
+         "detailNoFee": "該訂單沒有費用快照（歷史訂單），不按目前費率補算。",
++        "detailLinkedErrands": "關聯跑腿單",
++        "detailNoErrand": "這筆交易還沒叫過跑腿：需要送貨時，賣家在發貨區可一鍵叫跑腿，或在跑腿工作臺按來源單號反查。",
+         "detailTimeline": "狀態遷移時間線（trade_order_move）",
+         "detailStates": "狀態遷移",
+         "detailOperator": "執行者",
+@@ -4915,7 +5005,13 @@
+         "colState": "狀態",
+         "colDetail": "差異快照",
+         "colOpenedAt": "開單時間",
++        "colUpdatedAt": "最後變更",
++        "colAssignee": "處置人",
++        "colResolutionNote": "裁決意見",
++        "colVersion": "版本號",
+         "colActions": "操作",
++        "actionDetail": "詳情",
++        "detailTitle": "工單詳情",
+         "actionApprove": "裁決通過",
+         "actionReject": "駁回",
+         "actionReverse": "人工紅沖",
+@@ -5324,6 +5420,8 @@
+         "commentingHint": "關閉後留言/回覆如實拒絕",
+         "dm": "私信 / IM",
+         "dmHint": "關閉後發起會話與發訊息如實拒絕",
++        "mediaMachineReview": "媒體圖片機審",
++        "mediaMachineReviewHint": "開=≤1MB 圖片上傳時同步機審、PASS 自動過審；關=送審媒體全部進人工隊列（影片與超限大圖始終人工）",
+         "secondhandPublish": "二手發佈",
+         "secondhandPublishHint": "關閉後二手商品發佈如實拒絕",
+         "secondhandOrder": "二手下單",
+@@ -5340,6 +5438,8 @@
+         "withdrawalMinAmountHint": "0=不限制；服務端在凍結/落帳前校驗，低於門檻如實拒絕（預設 100=¥1，改鍵後需同步小程式提示文案）",
+         "dualApprovalThreshold": "雙人複核門檻（分）",
+         "dualApprovalHint": "帶金額的強操作達到門檻需兩人複核，0=任何金額都雙人；調門檻只對之後建立的單生效（預設 ¥1000）",
++        "payoutReconcileTimeout": "出款對賬超時窗（分鐘）",
++        "payoutReconcileTimeoutHint": "渠道受理後等待到賬終態的最長時間；超時判失敗並解凍轉人工（5~10080，預設 120）",
+         "signInBasePoints": "簽到基礎分",
+         "signInBasePointsHint": "連續第 1 天得分，0=不發分（預設 3）",
+         "signInMaxPoints": "簽到封頂分",
+@@ -5357,7 +5457,7 @@
+         "shCommentDailyLimit": "二手留言日上限",
+         "shCommentDailyLimitHint": "每人每日留言條數上限（UTC 日，含已刪），0=不限制（預設 50）",
+         "reviewSlaHours": "發帖審核 SLA",
+-        "reviewSlaHoursHint": "送審時固化逾時線，逾時計入審核佇列已逾時口徑；調鍵只影響之後送審（預設 4 小時）"
++        "reviewSlaHoursHint": "送審時固化逾時線，逾時計入審核佇列已逾時口徑；調鍵隻影響之後送審（預設 4 小時）"
+       },
+       "exportDrawer": {
+         "resource": "資源",
+diff --git a/packages/i18n/src/locales/zh-TW/mini.json b/packages/i18n/src/locales/zh-TW/mini.json
+index c96092401..168fbd82b 100644
+--- a/packages/i18n/src/locales/zh-TW/mini.json
++++ b/packages/i18n/src/locales/zh-TW/mini.json
+@@ -15,6 +15,9 @@
+       "unread": "未讀",
+       "confirm": "確定",
+       "cancel": "取消",
++      "undo": "復原",
++      "pending-work": "待處理",
++      "pending-work-hint": "訂單與審核有事項等你處理",
+       "needLogin": "需要登入",
+       "loadFailedTitle": "載入失敗了",
+       "reload": "重新載入",
+@@ -544,6 +547,7 @@
+       "labelPickup": "取件：",
+       "labelDropoff": "送件：",
+       "labelItem": "物品：",
++      "labelSource": "來源：",
+       "labelValue": "價值宣告",
+       "expectedDelivery": "{time} 前",
+       "expectedDeliveryPrefix": "要求送達：",
+@@ -713,7 +717,9 @@
+       "suggestedFee": "參考價 ¥{amount}（按預估距離估算，最終由你定價）",
+       "suggestedEta": "預計 {minutes} 分鐘內送達（參考）",
+       "modeNative": "原生表單",
+-      "modePreview": "低程式碼版預覽"
++      "modePreview": "低程式碼版預覽",
++      "sourceSecondhandHint": "本單來自二手訂單配送：取貨/送達地址請按與買家約定的實際地點填寫，跑腿費與商品款分開結算。",
++      "sourceDuplicate": "該二手訂單已有進行中的跑腿單，請先在跑腿訂單裡完成或取消。"
+     },
+     "settings": {
+       "dmPermissionTitle": "誰可以私信我",
+@@ -1288,6 +1294,41 @@
+       "staleNotice": "新版本載入失敗，當前展示最近一次有效版本"
+     },
+     "tpl": {
++      "holding-to-drag": "按住任一商品上下拖曳，順序即時生效，放手後點「儲存」",
++      "exit-sort": "退出排序",
++      "save-sort": "儲存",
++      "save-sort-title": "儲存商品順序",
++      "save-sort-body": "將把目前 {p1} 則在售商品依新順序儲存，理由會寫進稽核（留空用預設理由）。",
++      "sort-saved": "已依新順序儲存 {p1} 則",
++      "sort-partial": "已儲存 {p1} 則，另有 {p2} 則已不在售未計入",
++      "no-listing-to-sort": "目前沒有可排序的在售商品",
++      "no-permission": "沒有商品管理權限",
++      "load-failed": "載入失敗，點此重試",
++      "batch-select": "批次選取",
++      "batch-selected": "已選 {p1} 則",
++      "batch-exit": "退出",
++      "batch-dispose": "處置",
++      "batch-delete": "批次刪除",
++      "batch-restore": "批次恢復",
++      "batch-pin": "批次置頂",
++      "batch-unpin": "批次取消置頂",
++      "batch-confirm-title": "批次處置",
++      "batch-confirm-body": "將對 {p1} 則內容執行處置，理由會寫進審計（留空用預設理由）。",
++      "batch-done": "已處置 {p1} 則",
++      "batch-partial": "成功 {p1} 則，失敗 {p2} 則",
++      "user-record": "帳號檔案",
++      "user-banned-yes": "狀態：已封禁",
++      "user-banned-no": "狀態：正常",
++      "user-ban-reason": "封禁理由",
++      "user-muted-until": "禁言至",
++      "user-not-muted": "未在禁言中",
++      "user-last-active": "最近活躍",
++      "user-unban": "解除封禁",
++      "user-unmute": "解除禁言",
++      "user-unbanned": "已解除封禁",
++      "user-unmuted": "已解除禁言",
++      "user-card-failed": "帳號檔案載入失敗，請稍後重試",
++      "user-card-no-action": "該帳號目前沒有需要解除的處罰（或目前權限不含處置）",
+       "image-loading": "圖片載入中…",
+       "pay": "去支付",
+       "escrow-released": "擔保已放款",
+@@ -1314,6 +1355,9 @@
+       "starting-payment": "支付發起中…",
+       "confirm-receipt": "確認收貨",
+       "confirm-shipment": "確認發貨",
++      "ask-errand-to-send": "叫跑腿送",
++      "ask-errand-hint": "由你發起跑腿、跑腿費單獨結算；送達不會自動確認收貨，商品款仍依擔保流程放款。",
++      "source-secondhand-order": "二手訂單",
+       "release-payment": "完成放款",
+       "mark-return-received": "登記已收到退貨",
+       "start-arbitration": "發起仲裁",
+@@ -1671,6 +1715,27 @@
+       "post-hidden": "已隱藏帖子",
+       "deleted-by-admin": "管理員刪除",
+       "featured": "已加精",
++      "unpin-post": "取消置頂",
++      "unfeature-post": "取消精選",
++      "unfold-post": "取消摺疊",
++      "restore-post": "恢復貼文",
++      "unpinned": "已取消置頂",
++      "unfeatured": "已取消精選",
++      "unfolded": "已取消摺疊",
++      "restored": "已恢復",
++      "admin-reason-fold": "內容不適合公開展示，折疊處理",
++      "admin-reason-unfold": "覆核後恢復展示，解除折疊",
++      "admin-reason-delete": "內容違規，刪除處理",
++      "admin-reason-restore": "覆核後恢復展示，撤銷刪除",
++      "admin-reason-pin": "校內重要資訊，置頂展示",
++      "admin-reason-unpin": "資訊時效已過，取消置頂",
++      "admin-reason-feature": "內容品質較好，加精推薦",
++      "admin-reason-unfeature": "覆核後取消加精",
++      "admin-reason-comment": "評論違規，刪除處理",
++      "admin-reason-mute": "多次違規發言，禁言處理",
++      "admin-reason-ban": "嚴重違規，封禁帳號",
++      "admin-reason-unban": "申訴覆核通過，解除封禁",
++      "admin-reason-editable-hint": "寫一句處置理由（留空用預設）",
+       "delete-comment": "刪除評論",
+       "send-after-saving-the-poster": "· 儲存海報後傳送",
+       "feige-campus": "肥哥校園",
+@@ -2438,7 +2503,10 @@
+       "partyRosterFailed": "名冊加載失敗",
+       "partyMemberNo": "同學 {no}",
+       "viewersLine": "{count} 人看過",
+-      "newViewersLine": " · 今日新增 {count} 人"
++      "newViewersLine": " · 今日新增 {count} 人",
++      "trace-comment-author": "追溯評論作者",
++      "trace-comment-not-found": "這一頁裡沒有該評論，請稍後重試",
++      "trace-comment-failed": "追溯失敗"
+     },
+     "errandRating": {
+       "title": "雙向評價（完結後 7 天內）",
+@@ -2678,6 +2746,8 @@
+       "claimSuccess": "+{points} 積分已到帳",
+       "claimFailed": "領取失敗，請稍後重試",
+       "loadFailed": "任務載入失敗",
++      "emptyTitle": "暫時沒有任務",
++      "emptyCopy": "任務依自然日重置，明天再來看看。",
+       "note": "任務按自然日（北京時間）重置；進度以當天已發放的積分記錄為準。",
+       "name": {
+         "POST": "發佈內容",
+@@ -2722,6 +2792,7 @@
+       }
+     },
+     "adminOrders": {
++      "sortListings": "商品排序",
+       "title": "管理員訂單",
+       "noAccessTitle": "無權存取",
+       "noAccessBody": "此頁面僅對管理員開放。目前帳號沒有管理角色，請使用 PC 管理後臺處置訂單。",
+@@ -2730,6 +2801,22 @@
+       "empty": "暫無訂單",
+       "refundedLabel": "已退",
+       "dispose": "處置",
++      "daily": {
++        "open": "詳情",
++        "title": "訂單詳情",
++        "refundAsk": "退款主張",
++        "timeline": "狀態軌跡",
++        "approveRefund": "同意退款",
++        "cancel": "取消訂單",
++        "complete": "確認完成",
++        "noDailyAction": "目前狀態沒有可直接執行的日常操作；需要強制動錢請用「處置」（需審批）。",
++        "errandHint": "跑腿單的改派與取消仍在 PC 工作臺：手機端只讀事實，不給假按鈕。",
++        "done": {
++          "APPROVE_REFUND": "已同意退款",
++          "CANCEL": "已取消訂單",
++          "COMPLETE": "已完成訂單"
++        }
++      },
+       "action": {
+         "FORCE_REFUND": "強制退款",
+         "FORCE_RELEASE_ESCROW": "放款",
+diff --git a/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2CommerceConfiguration.java b/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2CommerceConfiguration.java
+index 912582c3f..12b907077 100644
+--- a/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2CommerceConfiguration.java
++++ b/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2CommerceConfiguration.java
+@@ -786,11 +786,29 @@ public class V2CommerceConfiguration {
+     @Bean
+     SecondhandListingApplicationService secondhandListingApplicationService(
+             CommerceConfiguration.CommerceServices services,
+-            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
++            com.feige.v2.platform.operation.ForumSettingsService forumSettings,
++            com.feige.v2.commerce.port.SecondhandListingWantRepository wants,
++            com.feige.v2.commerce.port.NotificationPort notifications,
++            TimeProvider time) {
+         SecondhandListingApplicationService listings = services.listings();
+         // 二手发布总开关（commerce.secondhandPublishEnabled）：热读 forum_setting，0=关闭发布。
+         listings.setPublishEnabled(() -> intFlagOn(forumSettings,
+                 com.feige.v2.platform.operation.ForumSettingRegistry.COMMERCE_SECONDHAND_PUBLISH_ENABLED));
++        // 降价通知想要者（2026-11-07）：改价后扇出给点过"想要"的人，尽力而为旁路。
++        listings.setPriceDropNotifier((listing, oldPrice, newPrice) -> {
++            java.util.Map<String, String> params = new java.util.HashMap<>();
++            params.put("title", listing.title());
++            params.put("priceLabel", "¥" + (newPrice.minor() / 100.0));
++            for (com.feige.v2.kernel.id.PublicId wantUser : wants.wantUserIds(listing.tenantId(),
++                    listing.listingId())) {
++                if (wantUser.equals(listing.sellerId())) {
++                    continue; // 卖家本人不会想要自己的货，防御性排除
++                }
++                notifications.notify(com.feige.v2.commerce.port.NotificationPort.Notice.listing(
++                        listing.tenantId(), wantUser, "secondhand.want.price_dropped",
++                        listing.listingId(), params, time.now()));
++            }
++        });
+         return listings;
+     }
+ 
+@@ -850,12 +868,28 @@ public class V2CommerceConfiguration {
+         return new com.feige.v2.commerce.application.SecondhandSettingsApplicationService(settingsStore);
+     }
+ 
+-    /** IM 保留期销毁调度循环：固定延迟轮询，单租户失败不影响其它租户。 */
++    /**
++     * IM 保留策略来源：把"该校二手全局设置里的 imRetention 组"翻译成销毁循环能吃的策略。
++     * 未配置过设置的租户沿用文档默认（90 天 + 销毁）；读取失败原样上抛，由 worker 按租户隔离记录，
++     * 不回退默认——回退会让改小的保留期在故障窗口里静默不生效。
++     */
++    @Bean
++    com.feige.v2.social.port.ImRetentionPolicyPort imRetentionPolicyPort(
++            com.feige.v2.commerce.application.SecondhandSettingsApplicationService settingsService) {
++        return tenantId -> settingsService.find(tenantId)
++                .map(saved -> new com.feige.v2.social.port.ImRetentionPolicyPort.Policy(
++                        saved.settings().imRetention().retentionDays(),
++                        saved.settings().imRetention().destroyEnabled()))
++                .orElse(com.feige.v2.social.port.ImRetentionPolicyPort.Policy.DEFAULT);
++    }
++
++    /** IM 保留期销毁调度循环：逐租户读取当前生效策略，单租户失败不影响其它租户。 */
+     @Bean
+     com.feige.v2.bootstrap.event.ImRetentionDestroyWorker imRetentionDestroyWorker(
+             com.feige.v2.social.port.ImRetentionPort retention,
++            com.feige.v2.social.port.ImRetentionPolicyPort imRetentionPolicyPort,
+             CommerceConfiguration configuration) {
+-        return new com.feige.v2.bootstrap.event.ImRetentionDestroyWorker(retention,
++        return new com.feige.v2.bootstrap.event.ImRetentionDestroyWorker(retention, imRetentionPolicyPort,
+                 configuration.policy().systemOperatorId());
+     }
+ 
+diff --git a/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandListingApplicationService.java b/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandListingApplicationService.java
+index 5beec9558..3a3ce2d3d 100644
+--- a/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandListingApplicationService.java
++++ b/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandListingApplicationService.java
+@@ -79,6 +79,23 @@ public class SecondhandListingApplicationService {
+         this.publishEnabled = Objects.requireNonNull(publishEnabled, "publishEnabled");
+     }
+ 
++    /**
++     * 降价通知扇出（2026-11-07）：默认空实现，单测与未接线的装配不感知；
++     * 生产装配通过 {@link #setPriceDropNotifier} 注入"想要者仓储 + 通知端口"。
++     * 刻意后置注入而非进构造器：与 {@code trades.setMetrics} 同一口径，不动既有 9 参构造签名。
++     */
++    private PriceDropNotifier priceDropNotifier = (listing, oldPrice, newPrice) -> { };
++
++    /** 降价通知扇出口：实现负责排除卖家本人、按想要者逐条发通知（尽力而为旁路）。 */
++    public interface PriceDropNotifier {
++        void onPriceDropped(SecondhandListing listing, com.feige.v2.kernel.money.Money oldPrice,
++                            com.feige.v2.kernel.money.Money newPrice);
++    }
++
++    public void setPriceDropNotifier(PriceDropNotifier priceDropNotifier) {
++        this.priceDropNotifier = Objects.requireNonNull(priceDropNotifier, "priceDropNotifier");
++    }
++
+     public SecondhandListingApplicationService(SecondhandListingRepository listings,
+                                                com.feige.v2.commerce.port.SecondhandOrderRepository orders,
+                                                ReservationRepository reservations,
+@@ -306,6 +323,12 @@ public class SecondhandListingApplicationService {
+                         "管理员下架他人商品必须携带审批引用");
+             }
+             Instant now = time.now();
++            // 卖家本人不得下架已被下单锁单（LOCKED）的商品：买家正在付款窗口，此时下架会让订单
++            // 侧后续的 markSold(LOCKED)/releaseToOnSale(LOCKED) 全部 CAS 失败，付款确认断链。
++            // 管理员违规下架（带 approvalRef）不在此限——那是监管强操作，订单侧另有对账。
++            if (owner && current.state() == SecondhandListing.State.LOCKED) {
++                throw ErrorCode.CONFLICT.of("商品已有进行中的订单，请等待买家付款或取消后再下架");
++            }
+             SecondhandListing removed = current.remove(current.state(), current.version(), now);
+             if (!listings.compareAndSet(removed, current.state(), current.version())) {
+                 SecondhandListing concurrent = load(removed.listingId(), command.tenantId());
+@@ -420,6 +443,17 @@ public class SecondhandListingApplicationService {
+                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("编辑条件更新失败，商品已被并发修改: "
+                         + concurrent.state() + "/v" + concurrent.version());
+             }
++            // 降价通知想要者（2026-11-07）：只在"确实降价"且"改完仍在售可见"时扇出。
++            // 走重审（REVIEWING）的不发——想要者此刻点进去也买不到；涨价/无价差不发。
++            // 通知是尽力而为旁路，扇出失败不能回滚已落库的编辑。
++            if (edited.state() == SecondhandListing.State.ON_SALE
++                    && edited.price().minor() < current.price().minor()) {
++                try {
++                    priceDropNotifier.onPriceDropped(edited, current.price(), edited.price());
++                } catch (RuntimeException fanOutFailed) {
++                    metrics.secondhandListingPublish("price_drop_notify_failed");
++                }
++            }
+             return edited;
+         });
+     }
+diff --git a/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandOfferApplicationService.java b/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandOfferApplicationService.java
+index 5812dc4df..f52931941 100644
+--- a/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandOfferApplicationService.java
++++ b/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandOfferApplicationService.java
+@@ -244,6 +244,15 @@ public class SecondhandOfferApplicationService {
+                 return view(requireOffer(seller.tenantId(), replay.get().resultId()));
+             }
+             SecondhandOffer current = requireOffer(seller.tenantId(), offerId);
++            // 接受议价前校验商品仍在售（2026-11-07 联动缺口）：商品已被卖家下架/被其他买家锁单时，
++            // 接受一条悬空报价会让买家看到"还价被接受"却永远下不了单。拒绝路径不挡（拒绝一个已死报价是合法收尾）。
++            if (accept) {
++                SecondhandListing listing = listings
++                        .findByIdInTenant(current.listingId(), seller.tenantId())
++                        .orElseThrow(() -> ErrorCode.CONFLICT.of("商品已下架，无法接受还价"));
++                Invariant.check(listing.state() == SecondhandListing.State.ON_SALE, ErrorCode.CONFLICT,
++                        "商品当前状态 " + listing.state() + "，无法接受还价");
++            }
+             SecondhandOffer next = accept ? current.accept(seller.actorId(), now)
+                     : current.reject(seller.actorId(), now);
+             if (!offers.update(next, current.version(), SecondhandOffer.State.PENDING)) {
+diff --git a/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/NotificationPort.java b/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/NotificationPort.java
+index 10439370c..c9975eaa8 100644
+--- a/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/NotificationPort.java
++++ b/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/NotificationPort.java
+@@ -13,23 +13,47 @@ import com.feige.v2.kernel.id.PublicId;
+  *
+  * <p>通知是"尽力而为"的旁路，不得成为状态迁移的前置条件；模板渲染在 platform 上下文，
+  * 交易域只提供模板键与参数，避免把文案写进领域代码。
++ *
++ * <p>目标双维度（2026-11-07）：{@code targetType="order"}（默认，历史全部通知）回链到订单；
++ * {@code targetType="listing"} 回链到商品（如"你想要的商品降价了"——此时还没有订单）。
++ * {@code relatedId} 在两种语义下都是那根跳转目标的 UUID：订单场景=orderId，商品场景=listingId。
+  */
+ public interface NotificationPort {
+ 
+     void notify(Notice notice);
+ 
+-    record Notice(long tenantId, PublicId recipientId, String templateKey, PublicId relatedOrderId,
+-                  Map<String, String> params, Instant at) {
++    String TARGET_ORDER = "order";
++    String TARGET_LISTING = "listing";
++
++    record Notice(long tenantId, PublicId recipientId, String templateKey,
++                  PublicId relatedId, Map<String, String> params, Instant at,
++                  String targetType) {
++
++        /** 订单维度便捷构造（历史全部调用点）：targetType 默认 "order"。 */
++        public Notice(long tenantId, PublicId recipientId, String templateKey,
++                      PublicId relatedOrderId, Map<String, String> params, Instant at) {
++            this(tenantId, recipientId, templateKey, relatedOrderId, params, at, TARGET_ORDER);
++        }
+ 
+         public Notice {
+             recipientId = Objects.requireNonNull(recipientId, "recipientId");
+-            relatedOrderId = Objects.requireNonNull(relatedOrderId, "relatedOrderId");
++            relatedId = Objects.requireNonNull(relatedId, "relatedId");
+             templateKey = Invariant.requireText(templateKey, ErrorCode.VALIDATION_FAILED, "通知缺少模板键");
+             params = params == null ? Map.of() : Map.copyOf(params);
+             at = Objects.requireNonNull(at, "at");
++            targetType = (targetType == null || targetType.isBlank()) ? TARGET_ORDER : targetType;
+             if (tenantId <= 0) {
+                 throw ErrorCode.VALIDATION_FAILED.of("通知缺少租户归属");
+             }
++            if (!TARGET_ORDER.equals(targetType) && !TARGET_LISTING.equals(targetType)) {
++                throw ErrorCode.VALIDATION_FAILED.of("targetType 只支持 order/listing，收到 " + targetType);
++            }
++        }
++
++        /** 商品维度便捷构造（无订单的事件，如降价通知想要者）。 */
++        public static Notice listing(long tenantId, PublicId recipientId, String templateKey,
++                                     PublicId listingId, Map<String, String> params, Instant at) {
++            return new Notice(tenantId, recipientId, templateKey, listingId, params, at, TARGET_LISTING);
+         }
+     }
+ }
+diff --git a/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/SecondhandListingWantRepository.java b/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/SecondhandListingWantRepository.java
+index 3fe722d5e..c573cbc95 100644
+--- a/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/SecondhandListingWantRepository.java
++++ b/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/SecondhandListingWantRepository.java
+@@ -28,4 +28,12 @@ public interface SecondhandListingWantRepository {
+ 
+     /** 商品的想要人数（公开计数，detail/单条路径用；列表路径走批量端口）。 */
+     long countWant(long tenantId, PublicId listingId);
++
++    /**
++     * 某商品当前所有"想要"者的账号 ID（2026-11-07：降价通知扇出口）。
++     *
++     * <p>只用于事件扇出（尽力而为通知），不返回行数限制之外的语义；调用方负责排除卖家本人
++     * （卖家不会想要自己的商品，但防御性排除一次更稳）。结果按 id 升序，便于通知可重放。
++     */
++    java.util.List<PublicId> wantUserIds(long tenantId, PublicId listingId);
+ }
+diff --git a/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifier.java b/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifier.java
+index bc496cdc6..49dd48299 100644
+--- a/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifier.java
++++ b/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifier.java
+@@ -52,8 +52,9 @@ public final class JooqCommerceNotifier implements NotificationPort {
+             field(name("notification", "created_at"), java.time.LocalDateTime.class);
+ 
+     private static final int KIND_WIDTH = 32;
+-    private static final int DEDUPE_WIDTH = 160;
++    private static final int DEDUPE_WIDTH = 191;
+     private static final String TARGET_TYPE_ORDER = "order";
++    private static final String TARGET_TYPE_LISTING = "listing";
+ 
+     /**
+      * 模板键 → 展示文案（标题 / 正文模板）。
+@@ -70,6 +71,8 @@ public final class JooqCommerceNotifier implements NotificationPort {
+             java.util.Map.entry("secondhand.order.completed", new String[]{"交易已完成", "订单 {orderNo} 已完成"}),
+             java.util.Map.entry("secondhand.order.closed", new String[]{"订单已关闭", "订单 {orderNo} 已关闭"}),
+             java.util.Map.entry("secondhand.price.dropped", new String[]{"商品已降价", "订单 {orderNo} 的商品已降价"}),
++            java.util.Map.entry("secondhand.want.price_dropped",
++                    new String[]{"你想要的商品降价了", "《{title}》现在售价 {priceLabel}，快来看看"}),
+             java.util.Map.entry("secondhand.refund.requested",
+                     new String[]{"买家申请退款", "订单 {orderNo} 有新的退款申请，请尽快处理"}),
+             java.util.Map.entry("secondhand.refund.approved",
+@@ -101,6 +104,11 @@ public final class JooqCommerceNotifier implements NotificationPort {
+     private final DSLContext dsl;
+     private final AesGcmCipher cipher;
+ 
++    /** 本适配器认识的全部模板键；供 {@code JooqCommerceNotifierKeysTest} 与领域清单对账。 */
++    static java.util.Set<String> copyKeys() {
++        return COPY.keySet();
++    }
++
+     public JooqCommerceNotifier(DSLContext dsl, AesGcmCipher cipher) {
+         this.dsl = Objects.requireNonNull(dsl, "dsl");
+         this.cipher = Objects.requireNonNull(cipher, "cipher");
+@@ -112,7 +120,10 @@ public final class JooqCommerceNotifier implements NotificationPort {
+         if (notice.templateKey().length() > KIND_WIDTH) {
+             throw ErrorCode.VALIDATION_FAILED.of("模板键超过 " + KIND_WIDTH + " 字符列宽: " + notice.templateKey());
+         }
+-        String dedupeKey = notice.templateKey() + ":" + notice.relatedOrderId().value();
++        // dedupe key 带目标维度：订单通知与商品通知（如降价）即便 relatedId 碰巧同值也不会互相抑制。
++        // 降价通知的去重粒度：调用方把"新价"拼进 params 不合适（params 不进 key），
++        // 改价应用服务靠 CAS 版本天然幂等（重放要么 409 要么无价差），这里 key=template:target:listingId 已足够。
++        String dedupeKey = notice.templateKey() + ":" + notice.targetType() + ":" + notice.relatedId().value();
+         if (dedupeKey.length() > DEDUPE_WIDTH) {
+             throw ErrorCode.VALIDATION_FAILED.of("通知去重键超过 " + DEDUPE_WIDTH + " 字符列宽: " + dedupeKey);
+         }
+@@ -122,6 +133,8 @@ public final class JooqCommerceNotifier implements NotificationPort {
+         String body = copy == null
+                 ? new String(Json.params(notice.params()), java.nio.charset.StandardCharsets.UTF_8)
+                 : render(copy[1], notice.params());
++        String targetType = NotificationPort.TARGET_LISTING.equals(notice.targetType())
++                ? TARGET_TYPE_LISTING : TARGET_TYPE_ORDER;
+         try {
+             dsl.insertInto(NOTIFICATIONS)
+                     .set(ID, UuidBytes.toBytes(noticeId))
+@@ -132,8 +145,8 @@ public final class JooqCommerceNotifier implements NotificationPort {
+                     .set(TITLE_CIPHERTEXT, cipher.encrypt(title, aad(noticeId, "title")))
+                     .set(BODY_CIPHERTEXT, cipher.encrypt(body, aad(noticeId, "body")))
+                     .set(MASKED, 0)
+-                    .set(TARGET_TYPE, TARGET_TYPE_ORDER)
+-                    .set(TARGET_ID, UuidBytes.toBytes(notice.relatedOrderId().uuid()))
++                    .set(TARGET_TYPE, targetType)
++                    .set(TARGET_ID, UuidBytes.toBytes(notice.relatedId().uuid()))
+                     .set(CREATED_AT, CommerceValues.utc(notice.at()))
+                     .execute();
+         } catch (RuntimeException ex) {
+diff --git a/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingWantRepository.java b/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingWantRepository.java
+index df0a455f0..f1539139b 100644
+--- a/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingWantRepository.java
++++ b/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqSecondhandListingWantRepository.java
+@@ -93,4 +93,16 @@ public final class JooqSecondhandListingWantRepository implements SecondhandList
+                 .fetchOne(0, long.class);
+         return count == null ? 0L : count;
+     }
++
++    @Override
++    public java.util.List<PublicId> wantUserIds(long tenantId, PublicId listingId) {
++        Objects.requireNonNull(listingId, "listingId");
++        return dsl.select(USER_ID).from(WANTS)
++                .where(TENANT_ID.eq(tenantId))
++                .and(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))
++                .orderBy(USER_ID.asc())
++                .stream()
++                .map(r -> PublicId.of(UuidBytes.fromBytes(r.get(USER_ID, byte[].class))))
++                .toList();
++    }
+ }
+diff --git a/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderController.java b/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderController.java
+index c3fc3d9ff..7b82e6873 100644
+--- a/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderController.java
++++ b/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderController.java
+@@ -232,7 +232,15 @@ public class V2SecondhandOrderController {
+         // 封面批量收口：一页订单一次查询，禁止逐单 N+1
+         java.util.Map<PublicId, PublicId> covers = listings.coverMediaIdsIn(actor.tenantId(),
+                 page.items().stream().map(SecondhandOrder::listingId).toList());
+-        return new SecondhandOrderPage(page.items().stream().map(order -> viewOf(order, covers)).toList(),
++        // 买卖双方身份一把 IN 查询批量取（此前每单两次 findAuthor，一页 20 单放大成 40 次身份查询）
++        java.util.List<PublicId> partyIds = page.items().stream()
++                .flatMap(order -> java.util.stream.Stream.of(order.buyerId(), order.sellerId()))
++                .distinct().toList();
++        java.util.Map<PublicId, com.feige.v2.contracts.identity.AuthorSnapshot> parties = new java.util.HashMap<>();
++        for (com.feige.v2.contracts.identity.AuthorSnapshot snapshot : authors.findAuthors(partyIds)) {
++            parties.put(snapshot.authorId(), snapshot);
++        }
++        return new SecondhandOrderPage(page.items().stream().map(order -> viewOf(order, covers, parties)).toList(),
+                 page.nextCursor(), page.hasMore());
+     }
+ 
+@@ -686,9 +694,15 @@ public class V2SecondhandOrderController {
+ 
+         /** 契约 {@code AuthorSnapshotPublic} 要求 handle/verification 必填：由身份侧作者快照供给真实事实。 */
+         public static PartyView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId accountId) {
+-            return authors.findAuthor(accountId)
+-                    .map(snapshot -> new PartyView(accountId, snapshot.handle(), snapshot.verification().name()))
+-                    .orElseGet(() -> new PartyView(accountId, null, null));
++            return ofSnapshot(accountId, authors.findAuthor(accountId).orElse(null));
++        }
++
++        /** 批量路径直构（订单列表 N+1 收口）：快照由调用方 {@code findAuthors} 一把取齐。 */
++        public static PartyView ofSnapshot(PublicId accountId,
++                                           com.feige.v2.contracts.identity.AuthorSnapshot snapshot) {
++            return snapshot == null
++                    ? new PartyView(accountId, null, null)
++                    : new PartyView(accountId, snapshot.handle(), snapshot.verification().name());
+         }
+     }
+ 
+@@ -705,12 +719,26 @@ public class V2SecondhandOrderController {
+      * 买家点开历史订单时不因商品下架而失去"这单买过什么"的事实。
+      */
+     SecondhandOrderView viewOf(SecondhandOrder order, java.util.Map<PublicId, PublicId> covers) {
++        return viewOf(order, covers, null);
++    }
++
++    /**
++     * 批量路径形态（订单列表）：买卖双方身份由调用方 {@code findAuthors} 一把取齐后传入，
++     * 不在视图映射里逐单点查——一页 20 单此前放大成 40 次身份查询。
++     */
++    private SecondhandOrderView viewOf(SecondhandOrder order, java.util.Map<PublicId, PublicId> covers,
++                                       java.util.Map<PublicId, com.feige.v2.contracts.identity.AuthorSnapshot> parties) {
+         Money price = order.price();
+         // 自动确认收货截止时刻：仅发货后（shippedAt 非空）才有意义；未发货/已终态缺席（领域方法本身已守卫）。
+         Instant autoConfirmDeadline = order.autoConfirmDeadline(commercePolicy.timeouts());
++        PartyView buyer = parties == null
++                ? PartyView.of(authors, order.buyerId())
++                : PartyView.ofSnapshot(order.buyerId(), parties.get(order.buyerId()));
++        PartyView seller = parties == null
++                ? PartyView.of(authors, order.sellerId())
++                : PartyView.ofSnapshot(order.sellerId(), parties.get(order.sellerId()));
+         return new SecondhandOrderView(order.orderId(), order.listingId(), order.orderNo(), order.itemTitle(),
+-                covers.get(order.listingId()), PartyView.of(authors, order.buyerId()),
+-                PartyView.of(authors, order.sellerId()), stateOf(order), price.minor(),
++                covers.get(order.listingId()), buyer, seller, stateOf(order), price.minor(),
+                 order.refundedAmount().isPositive() ? order.refundedAmount().minor() : null, price.currency(),
+                 order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
+                 order.latestArbitrationCaseId(), order.carrierCode(), order.trackingNo(),
+diff --git a/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2ListingController.java b/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2ListingController.java
+index 2e61d79ec..1fb0323f9 100644
+--- a/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2ListingController.java
++++ b/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2ListingController.java
+@@ -1,13 +1,16 @@
+ package com.feige.v2.web.rest.trade;
+ 
+ import java.time.Instant;
++import java.util.HashMap;
+ import java.util.List;
++import java.util.Map;
+ import java.util.Objects;
+ 
+ import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+ import com.feige.v2.commerce.domain.trade.SecondhandListing;
+ import com.feige.v2.commerce.port.SecondhandListingRepository;
+ import com.feige.v2.contracts.idempotency.IdempotencyKey;
++import com.feige.v2.contracts.identity.AuthorSnapshot;
+ import com.feige.v2.contracts.tenant.ActiveTenant;
+ import com.feige.v2.kernel.error.ErrorCode;
+ import com.feige.v2.kernel.id.PublicId;
+@@ -208,9 +211,14 @@ public class V2ListingController {
+         return pageView(page, actor);
+     }
+ 
+-    /** 契约 {@code listSecondhandListings.sort}（P1）。 */
++    /**
++     * 契约 {@code listSecondhandListings.sort}（P1；V153 增 CURATED）。
++     *
++     * <p>{@code CURATED} 是管理员在小程序里拖拽出来的先后顺序（rank 升序，未编排的排最后）。
++     * 它和其它三种一样是"读"排序：不改变商品本身，只是换了取哪一页的键。
++     */
+     public enum Sort {
+-        LATEST, PRICE_ASC, PRICE_DESC, RATING_DESC
++        LATEST, PRICE_ASC, PRICE_DESC, RATING_DESC, CURATED
+     }
+ 
+     /** 契约 {@code SecondhandListingListResponse}（游标三件套），items 复用 {@link ListingView}。 */
+@@ -288,15 +296,31 @@ public class V2ListingController {
+         return raw == null || raw.isBlank() ? null : raw;
+     }
+ 
+-    /** 列表响应组装：wantCount 一条 GROUP BY 批量取（N+1 收口），不在计数表里的商品按 0 兜底。 */
++    /** 列表响应组装：wantCount 一条 GROUP BY 批量取（N+1 收口）；卖家身份一把 IN 查询批量取，
++     *  不在清单里的商品按 0 兜底。此前每个商品一次 findAuthor，一页 20 条放大成 20×2 次身份查询。 */
+     private ListingPageView pageView(CursorPage<SecondhandListing> page, ActiveTenant viewer) {
+-        java.util.Map<PublicId, Long> counts = listings.wantCountsIn(viewer.tenantId(),
+-                page.items().stream().map(SecondhandListing::listingId).toList());
++        java.util.List<PublicId> listingIds = page.items().stream().map(SecondhandListing::listingId).toList();
++        java.util.Map<PublicId, Long> counts = listings.wantCountsIn(viewer.tenantId(), listingIds);
++        java.util.Map<PublicId, AuthorSnapshot> sellers = findSellers(page.items());
+         return new ListingPageView(page.items().stream()
+-                .map(item -> viewOf(item, viewer, counts.getOrDefault(item.listingId(), 0L))).toList(),
++                .map(item -> viewOf(item, viewer, counts.getOrDefault(item.listingId(), 0L), authors, sellers))
++                .toList(),
+                 page.nextCursor(), page.hasMore());
+     }
+ 
++    /** 一把取齐本页卖家快照（一条 account IN + 一条 verification IN），缺失作者缺席返回集。 */
++    private Map<PublicId, AuthorSnapshot> findSellers(List<SecondhandListing> items) {
++        java.util.List<PublicId> sellerIds = items.stream().map(SecondhandListing::sellerId).distinct().toList();
++        if (sellerIds.isEmpty()) {
++            return Map.of();
++        }
++        Map<PublicId, AuthorSnapshot> byId = new HashMap<>();
++        for (AuthorSnapshot snapshot : authors.findAuthors(sellerIds)) {
++            byId.put(snapshot.authorId(), snapshot);
++        }
++        return byId;
++    }
++
+     /** 浏览过滤组装：keyword/category 超宽 400，游标必须是合法资源 ID（脏值 400 不进领域）。 */
+     private static SecondhandListingRepository.ListingFilter filterOf(String keyword, String category,
+                                                                       ConditionLevel conditionLevel,
+@@ -387,10 +411,17 @@ public class V2ListingController {
+ 
+         /** 契约 {@code AuthorSnapshotPublic} 要求 handle/verification 必填：由身份侧作者快照供给真实事实。 */
+         public static SellerView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId) {
+-            return authors.findAuthor(sellerId)
+-                    .map(snapshot -> new SellerView(sellerId.value(), snapshot.handle(),
+-                            snapshot.verification().name()))
+-                    .orElseGet(() -> new SellerView(sellerId.value(), null, null));
++            return ofSnapshot(sellerId, authors.findAuthor(sellerId).orElse(null));
++        }
++
++        /**
++         * 批量路径直构（浏览/橱窗 N+1 收口）：调用方先 {@code findAuthors} 一把取齐，
++         * 本方法不再触发任何身份查询；快照缺席与 {@link #of} 的"读不到"同语义——handle/verification 整个键缺席。
++         */
++        public static SellerView ofSnapshot(PublicId sellerId, AuthorSnapshot snapshot) {
++            return snapshot == null
++                    ? new SellerView(sellerId.value(), null, null)
++                    : new SellerView(sellerId.value(), snapshot.handle(), snapshot.verification().name());
+         }
+ 
+         /**
+@@ -403,12 +434,15 @@ public class V2ListingController {
+          */
+         public static SellerView masked(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId,
+                                         long tenantId) {
+-            return authors.findAuthor(sellerId)
+-                    .map(snapshot -> new SellerView(authors.pseudonymFor(sellerId, tenantId).value(),
+-                            com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE,
+-                            snapshot.verification().name()))
+-                    .orElseGet(() -> new SellerView(authors.pseudonymFor(sellerId, tenantId).value(),
+-                            com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE, null));
++            return maskedSnapshot(authors, sellerId, tenantId, authors.findAuthor(sellerId).orElse(null));
++        }
++
++        /** 批量路径直构：别名是纯 HMAC 派生（无查询），认证状态取已取齐的快照。 */
++        public static SellerView maskedSnapshot(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId,
++                                                long tenantId, AuthorSnapshot snapshot) {
++            return new SellerView(authors.pseudonymFor(sellerId, tenantId).value(),
++                    com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE,
++                    snapshot == null ? null : snapshot.verification().name());
+         }
+     }
+ 
+@@ -444,6 +478,27 @@ public class V2ListingController {
+         SellerView seller = masked
+                 ? SellerView.masked(authors, listing.sellerId(), listing.tenantId())
+                 : SellerView.of(authors, listing.sellerId());
++        return buildView(listing, seller, wantCount, viewerCount, newViewerCount);
++    }
++
++    /**
++     * 批量路径形态（浏览列表/橱窗 N+1 收口）：卖家快照由调用方 {@code findAuthors} 一把取齐后
++     * 传入，本方法与 {@link #masked} 的逐作者查询互斥——列表一页 20 条，逐条点查会放大成 20×2 次身份查询。
++     */
++    static ListingView viewOf(SecondhandListing listing, ActiveTenant viewer, Long wantCount,
++                              com.feige.v2.content.port.AuthorQueryPort authors,
++                              Map<PublicId, AuthorSnapshot> sellerSnapshots) {
++        boolean masked = listing.anonymous() && viewer != null && !listing.sellerId().equals(viewer.actorId())
++                && !viewer.role().administrative();
++        AuthorSnapshot snapshot = sellerSnapshots == null ? null : sellerSnapshots.get(listing.sellerId());
++        SellerView seller = masked
++                ? SellerView.maskedSnapshot(authors, listing.sellerId(), listing.tenantId(), snapshot)
++                : SellerView.ofSnapshot(listing.sellerId(), snapshot);
++        return buildView(listing, seller, wantCount, null, null);
++    }
++
++    private static ListingView buildView(SecondhandListing listing, SellerView seller, Long wantCount,
++                                          Long viewerCount, Long newViewerCount) {
+         return new ListingView(listing.listingId().value(), seller, listing.anonymous(),
+                 listing.title(), listing.description(), listing.conditionLevel().name(), listing.price().minor(),
+                 listing.price().currency(), listing.category(), listing.contactPolicy().name(),
+diff --git a/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionController.java b/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionController.java
+index 7aafdf0bf..21e084839 100644
+--- a/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionController.java
++++ b/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionController.java
+@@ -187,11 +187,17 @@ public class V2SecondhandInteractionController {
+         }
+         CursorPage<SecondhandListing> page = listings.showcase(viewer, sellerId,
+                 new SecondhandListingApplicationService.ListingPage(trimmedCursor, limit));
+-        java.util.Map<PublicId, Long> counts = listings.wantCountsIn(viewer.tenantId(),
+-                page.items().stream().map(SecondhandListing::listingId).toList());
++        java.util.List<PublicId> listingIds = page.items().stream().map(SecondhandListing::listingId).toList();
++        java.util.Map<PublicId, Long> counts = listings.wantCountsIn(viewer.tenantId(), listingIds);
++        // 橱窗卖家恒为同一人，但仍走批量身份查询口径（findAuthors）——与浏览列表一致，避免逐行点查。
++        java.util.Map<PublicId, AuthorSnapshot> sellers = new java.util.HashMap<>();
++        for (AuthorSnapshot snapshot : authors.findAuthors(
++                page.items().stream().map(SecondhandListing::sellerId).distinct().toList())) {
++            sellers.put(snapshot.authorId(), snapshot);
++        }
+         return new V2ListingController.ListingPageView(page.items().stream()
+-                .map(item -> V2ListingController.viewOf(item, viewer, counts.getOrDefault(item.listingId(), 0L),
+-                        authors)).toList(),
++                .map(item -> V2ListingController.viewOf(item, viewer,
++                        counts.getOrDefault(item.listingId(), 0L), authors, sellers)).toList(),
+                 page.nextCursor(), page.hasMore());
+     }
+ 
+diff --git a/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingUpdateTest.java b/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingUpdateTest.java
+index 51ab2b331..eb5910414 100644
+--- a/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingUpdateTest.java
++++ b/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingUpdateTest.java
+@@ -174,6 +174,47 @@ class SecondhandListingUpdateTest {
+         assertThat(service.browse(sellerTenant(), noFilter(), new ListingPage(null, 20)).items()).isEmpty();
+     }
+ 
++    @Test
++    @DisplayName("降价才通知想要者：涨价/同价不触发；通知失败不回滚编辑")
++    void priceDropNotifierFiresOnlyOnDecrease() {
++        java.util.List<String> calls = new java.util.ArrayList<>();
++        service.setPriceDropNotifier((listing, oldPrice, newPrice) -> {
++            calls.add(oldPrice.minor() + "->" + newPrice.minor());
++        });
++
++        // 降价 19900 -> 9900：触发
++        service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
++                null, null, null, 9_900L, null, null, null, null, null, null, null, null),
++                IdempotencyKey.of("update-key-drop"));
++        assertThat(calls).containsExactly("19900->9900");
++
++        // 涨价 9900 -> 12000：不触发
++        service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
++                null, null, null, 12_000L, null, null, null, null, null, null, null, null),
++                IdempotencyKey.of("update-key-up"));
++        assertThat(calls).containsExactly("19900->9900");
++
++        // 通知器抛错：编辑仍落库（尽力而为旁路不回滚）
++        service.setPriceDropNotifier((listing, oldPrice, newPrice) -> { throw new RuntimeException("fanout boom"); });
++        SecondhandListing stillSaved = service.update(sellerTenant(), new UpdateListing(TENANT,
++                published.listingId(), null, null, null, 8_000L, null, null, null, null, null, null, null, null),
++                IdempotencyKey.of("update-key-drop2"));
++        assertThat(stillSaved.price().minor()).isEqualTo(8_000L);
++    }
++
++    @Test
++    @DisplayName("卖家下架 LOCKED 商品必须 409（2026-11-07 联动缺口）：买家付款窗口内下架会让订单 markSnap CAS 断链")
++    void sellerCannotRemoveLockedListing() {
++        SecondhandListing locked = withState(published, State.LOCKED);
++        listings.put(locked);
++
++        assertDenied(() -> service.remove(sellerTenant(),
++                new com.feige.v2.commerce.application.SecondhandListingApplicationService.RemoveListing(TENANT, locked.listingId(), null)), ErrorCode.CONFLICT);
++
++        SecondhandListing stillLocked = listings.findById(locked.listingId()).orElseThrow();
++        assertThat(stillLocked.state()).isEqualTo(State.LOCKED);
++    }
++
+     @Test
+     @DisplayName("全字段 null 的编辑 400；缺幂等键 400；负价格与非 CNY 在聚合构造期被拒")
+     void commandGuardsAreUpFront() {
+diff --git a/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandOfferApplicationServiceTest.java b/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandOfferApplicationServiceTest.java
+index 3e739220d..51004c8af 100644
+--- a/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandOfferApplicationServiceTest.java
++++ b/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandOfferApplicationServiceTest.java
+@@ -163,4 +163,23 @@ class SecondhandOfferApplicationServiceTest {
+         assertThat(made.offer().amount()).isEqualTo(Money.ofCnyMinor(5_000L));
+         assertThat(idempotency.size()).isEqualTo(1);
+     }
++
++    @Test
++    @DisplayName("联动缺口（2026-11-07）：还价后商品被锁/下架，卖家再 accept 必须 CONFLICT，不得生成悬空 ACCEPTED")
++    void rejectsAcceptWhenListingNoLongerOnSale() {
++        SecondhandOfferApplicationService.OfferView made = offerService.makeOffer(tenant(buyer), listingId,
++                5_000L, null, null, KEY);
++
++        // 商品被其他订单锁单（或卖家下架）：商品不再在售——对原商品做 lock 状态迁移，不新建 ID
++        SecondhandListing current = listings.findById(listingId).orElseThrow();
++        listings.put(current.lock(SecondhandListing.State.ON_SALE, current.version()));
++
++        assertThatThrownBy(() -> offerService.accept(tenant(seller), made.offer().id(),
++                IdempotencyKey.of("accept-after-locked")))
++                .isInstanceOfSatisfying(V2Exception.class,
++                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.CONFLICT));
++        assertThat(offerRepo.findById(TENANT, made.offer().id()).orElseThrow().state())
++                .as("商品死了之后，报价应仍停在 PENDING（等待过期/拒绝），不得变 ACCEPTED")
++                .isEqualTo(SecondhandOffer.State.PENDING);
++    }
+ }
+diff --git a/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifierTest.java b/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifierTest.java
+index 389b82938..fc9f8a39d 100644
+--- a/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifierTest.java
++++ b/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/JooqCommerceNotifierTest.java
+@@ -46,7 +46,7 @@ class JooqCommerceNotifierTest {
+         assertThat(sql).startsWith("insert into `notification`");
+         Object[] bindings = db.lastBindings();
+         assertThat(bindings).hasSize(11);
+-        assertThat(bindings[3]).isEqualTo("secondhand.order.paid:" + orderId.value());
++        assertThat(bindings[3]).isEqualTo("secondhand.order.paid:order:" + orderId.value());
+         assertThat(bindings[4]).isEqualTo("secondhand.order.paid");
+         String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+         byte[] title = (byte[]) bindings[5];
+@@ -116,6 +116,26 @@ class JooqCommerceNotifierTest {
+                 1001L, PublicId.random(), "x".repeat(33), PublicId.random(), Map.of(), T0)));
+     }
+ 
++    @Test
++    @DisplayName("商品维度通知（降价给想要者）：target_type=listing、dedupe 带 listing 维度、文案用 title/priceLabel")
++    void listingScopedNoticeWritesListingTarget() {
++        PublicId listingId = PublicId.random();
++        notifier.notify(NotificationPort.Notice.listing(1001L, PublicId.random(),
++                "secondhand.want.price_dropped", listingId,
++                Map.of("title", "考研真题", "priceLabel", "¥99.0"), T0));
++
++        Object[] bindings = db.lastBindings();
++        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
++        // dedupe key 带维度：订单通知与商品通知即便 relatedId 同值也互不抑制
++        assertThat(bindings[3]).isEqualTo("secondhand.want.price_dropped:listing:" + listingId.value());
++        assertThat(bindings[8]).isEqualTo("listing");
++        assertThat((byte[]) bindings[9]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
++        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
++                StandardCharsets.UTF_8)).isEqualTo("你想要的商品降价了");
++        assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
++                StandardCharsets.UTF_8)).isEqualTo("《考研真题》现在售价 ¥99.0，快来看看");
++    }
++
+     private NotificationPort.Notice notice() {
+         return new NotificationPort.Notice(1001L, PublicId.random(), "secondhand.order.paid",
+                 PublicId.random(), Map.of("orderNo", "SH-1"), T0);
+diff --git a/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2ListingControllerTest.java b/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2ListingControllerTest.java
+index e6c014dae..f1c294782 100644
+--- a/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2ListingControllerTest.java
++++ b/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2ListingControllerTest.java
+@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.any;
+ import static org.mockito.Mockito.mock;
+ import static org.mockito.Mockito.doThrow;
+ import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.spy;
++import static org.mockito.Mockito.times;
+ import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.when;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+@@ -378,6 +380,32 @@ class V2ListingControllerTest {
+                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+     }
+ 
++    @Test
++    @DisplayName("浏览列表：卖家身份一把 findAuthors 批量取，不逐条 findAuthor（N+1 回归）")
++    void listBatchesAuthorLookupsInsteadOfPerRow() throws Exception {
++        com.feige.v2.content.port.AuthorQueryPort spying = spy(authors());
++        com.feige.v2.contracts.identity.AuthorSnapshot snap =
++                new com.feige.v2.contracts.identity.AuthorSnapshot(V2TradeEndpointHarness.SELLER, "卖家昵称",
++                        V2TradeEndpointHarness.TENANT, com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
++                        false);
++        when(spying.findAuthors(org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(snap));
++        MockMvc spied = V2TradeEndpointHarness.mvc(
++                new V2ListingController(listings, spying, wants, mediaAccess, browseHistory(), listingViews));
++        when(listings.browse(any(), any(), any())).thenReturn(new CursorPage<>(
++                List.of(listing(SecondhandListing.State.ON_SALE, List.of()),
++                        listing(SecondhandListing.State.ON_SALE, List.of())),
++                null, false));
++
++        spied.perform(get("/api/v2/secondhand/listings").header("Authorization", "Bearer stranger-token"))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.items[0].seller.handle").value("卖家昵称"))
++                .andExpect(jsonPath("$.items[1].seller.handle").value("卖家昵称"));
++
++        // 一页两行：批量身份查询恰好一次；逐行 findAuthor 在列表路径上零调用。
++        verify(spying, times(1)).findAuthors(org.mockito.ArgumentMatchers.anyList());
++        verify(spying, never()).findAuthor(any());
++    }
++
+     @Test
+     @DisplayName("GET /secondhand/listings/mine：我发布的含终态，items 与详情同一视图，卖家/租户取自签名态")
+     void myListingsReturnsCursorPageIncludingTerminalStates() throws Exception {
+diff --git a/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionControllerTest.java b/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionControllerTest.java
+index ff278e25d..c9c7f05ba 100644
+--- a/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionControllerTest.java
++++ b/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionControllerTest.java
+@@ -65,6 +65,13 @@ class V2SecondhandInteractionControllerTest {
+     void setUp() {
+         mvc = V2TradeEndpointHarness.mvc(new V2SecondhandInteractionController(wants, comments, sellerSummaries,
+                 listings, authors));
++        // 批量身份查询与逐条 findAuthor 同语义（与端口 default 方法一致）：列表/橱窗改批量后，
++        // 本类所有 stub findAuthor 的用例自动在 findAuthors 路径上生效，不逐处重复打桩。
++        when(authors.findAuthors(org.mockito.ArgumentMatchers.anyList())).thenAnswer(inv -> {
++            @SuppressWarnings("unchecked")
++            List<PublicId> ids = inv.getArgument(0);
++            return ids.stream().map(id -> authors.findAuthor(id)).flatMap(Optional::stream).toList();
++        });
+     }
+ 
+     /** 指定方法已被调用的次数：400 类失败用例用它断言"交互次数不增长"（Mockito 无按方法计数的现成 API）。 */

@@ -59,7 +59,7 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
         this(quota, membership, graduationSeason, imRetention, moderation,
                 expiryHandling, notificationTemplates, FeePolicy.defaults());
     }
-    /** 文档登记的初始口径：免费 4 件、超额触发会员、毕业季关闭、IM 保留 90 天。 */
+    /** 文档登记的初始口径：免费 4 件、超额触发会员、毕业季关闭、IM 默认保留 90 天（可改）。 */
     public static SecondhandGlobalSettings defaults() {
         return new SecondhandGlobalSettings(
                 new Quota(4, false, true),
@@ -228,14 +228,28 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
         }
     }
 
-    /** IM 保留组：期满自动销毁正文与附件，只留不可恢复的销毁审计元数据。 */
+    /**
+     * IM 保留组：{@code retentionDays} 由学校在 1~365 天内自定义（默认 90），到期后
+     * {@code destroyEnabled=true} 时由 {@code ImRetentionDestroyWorker} 按该校实际的 cutoff 清空正文与附件、
+     * 只留不可恢复的销毁审计元数据。
+     *
+     * <p>V-63（2026-11-07）：此前本组把 90 天/必须销毁写死为平台固定策略——管理与执行两侧都不读配置，
+     * "可配置"只是空话。现改为真正的策略输入：设置值落库后由销毁 worker 逐租户读取并作为 cutoff 与开关；
+     * 唯一的硬边界是取值域 1~365 天（0 或负数无法表达"立即/永久"，366+ 已超出本产品承诺的一年窗口）。
+     * {@code destroyEnabled=false} 是"到期不销毁、继续保留"，不是"永久关闭保留期"——天数仍然要配置，
+     * 页面必须给出合规提示，避免管理员以为关掉开关等于放弃保留策略。
+     */
     public record ImRetention(int retentionDays, boolean destroyEnabled) {
 
+        /** 允许的最短保留期（天）。 */
+        public static final int MIN_DAYS = 1;
+
+        /** 允许的最长保留期（天）。 */
+        public static final int MAX_DAYS = 365;
+
         public void validate() {
-            Invariant.check(retentionDays == 90, ErrorCode.VALIDATION_FAILED,
-                    "IM 保留策略固定为 90 天: " + retentionDays);
-            Invariant.check(destroyEnabled, ErrorCode.VALIDATION_FAILED,
-                    "IM 到期自动销毁不可关闭");
+            Invariant.check(retentionDays >= MIN_DAYS && retentionDays <= MAX_DAYS, ErrorCode.VALIDATION_FAILED,
+                    "IM 保留天数必须在 " + MIN_DAYS + "~" + MAX_DAYS + " 天之间: " + retentionDays);
         }
     }
 
@@ -291,7 +305,6 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
             Invariant.check(distinct == overrides.size(), ErrorCode.VALIDATION_FAILED, "模板键不得重复");
             overrides.forEach(TemplateOverride::validate);
         }
-
         public TemplateOverride overrideOf(String templateKey) {
             return overrides.stream().filter(o -> o.templateKey().equals(templateKey)).findFirst().orElse(null);
         }
@@ -304,6 +317,10 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
             Objects.requireNonNull(templateKey, "templateKey");
             Invariant.check(templateKey.length() >= 4 && templateKey.length() <= 40,
                     ErrorCode.VALIDATION_FAILED, "模板键长度必须落在 4~40: " + templateKey);
+            Invariant.check(SecondhandNotificationKeys.isKnown(templateKey),
+                    ErrorCode.VALIDATION_FAILED,
+                    "未知通知模板键（保存后也不会生效）: " + templateKey
+                            + "；可用键: " + String.join(", ", SecondhandNotificationKeys.ALL));
             Invariant.check(title != null && !title.isBlank() && title.length() <= 120,
                     ErrorCode.VALIDATION_FAILED, "模板标题必填且最长 120 字");
             Invariant.check(body == null || body.length() <= 300, ErrorCode.VALIDATION_FAILED,

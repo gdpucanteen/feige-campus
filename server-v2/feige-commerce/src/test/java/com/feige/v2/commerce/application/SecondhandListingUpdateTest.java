@@ -175,6 +175,47 @@ class SecondhandListingUpdateTest {
     }
 
     @Test
+    @DisplayName("降价才通知想要者：涨价/同价不触发；通知失败不回滚编辑")
+    void priceDropNotifierFiresOnlyOnDecrease() {
+        java.util.List<String> calls = new java.util.ArrayList<>();
+        service.setPriceDropNotifier((listing, oldPrice, newPrice) -> {
+            calls.add(oldPrice.minor() + "->" + newPrice.minor());
+        });
+
+        // 降价 19900 -> 9900：触发
+        service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
+                null, null, null, 9_900L, null, null, null, null, null, null, null, null),
+                IdempotencyKey.of("update-key-drop"));
+        assertThat(calls).containsExactly("19900->9900");
+
+        // 涨价 9900 -> 12000：不触发
+        service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
+                null, null, null, 12_000L, null, null, null, null, null, null, null, null),
+                IdempotencyKey.of("update-key-up"));
+        assertThat(calls).containsExactly("19900->9900");
+
+        // 通知器抛错：编辑仍落库（尽力而为旁路不回滚）
+        service.setPriceDropNotifier((listing, oldPrice, newPrice) -> { throw new RuntimeException("fanout boom"); });
+        SecondhandListing stillSaved = service.update(sellerTenant(), new UpdateListing(TENANT,
+                published.listingId(), null, null, null, 8_000L, null, null, null, null, null, null, null, null),
+                IdempotencyKey.of("update-key-drop2"));
+        assertThat(stillSaved.price().minor()).isEqualTo(8_000L);
+    }
+
+    @Test
+    @DisplayName("卖家下架 LOCKED 商品必须 409（2026-11-07 联动缺口）：买家付款窗口内下架会让订单 markSnap CAS 断链")
+    void sellerCannotRemoveLockedListing() {
+        SecondhandListing locked = withState(published, State.LOCKED);
+        listings.put(locked);
+
+        assertDenied(() -> service.remove(sellerTenant(),
+                new com.feige.v2.commerce.application.SecondhandListingApplicationService.RemoveListing(TENANT, locked.listingId(), null)), ErrorCode.CONFLICT);
+
+        SecondhandListing stillLocked = listings.findById(locked.listingId()).orElseThrow();
+        assertThat(stillLocked.state()).isEqualTo(State.LOCKED);
+    }
+
+    @Test
     @DisplayName("全字段 null 的编辑 400；缺幂等键 400；负价格与非 CNY 在聚合构造期被拒")
     void commandGuardsAreUpFront() {
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),

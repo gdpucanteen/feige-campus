@@ -2,12 +2,15 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-listing">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
-    <!-- Threads 顶栏（与内容发布页同口径）：取消 | 居中标题 | 占位；发布键沉到底栏 -->
-    <view class="v2-listing__topbar">
-      <text class="v2-listing__cancel" @tap="cancelCompose">{{ t('mini.common.cancel') }}</text>
-      <text class="v2-listing__title">{{ editing ? t('mini.tpl.edit-listing') : t('mini.profile.publishSecondhand') }}</text>
-      <view class="v2-listing__topbar-spacer" />
-    </view>
+    <!-- 公共页头：H5 全局返回栏对这页退让，否则上下两行标题；发布键沉到底栏，取消放右槽 -->
+    <FeigeTopbar
+      :title="editing ? t('mini.tpl.edit-listing') : t('mini.profile.publishSecondhand')"
+      fallback="/v2/pages/feed/index"
+    >
+      <template #right>
+        <text class="v2-listing__cancel" @tap="cancelCompose">{{ t('mini.common.cancel') }}</text>
+      </template>
+    </FeigeTopbar>
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
@@ -35,8 +38,9 @@
       <button v-if="policy.reasonCode === 'MEMBERSHIP_REQUIRED'" class="v2-listing__cta-btn" @tap="goMembership">{{ t('mini.tpl.view-membership-benefits') }}</button>
     </view>
     <view v-else-if="policy" class="v2-listing__notice">
+      <!-- 额度行 quotaSummary 的 p3 已拼过「· 毕业季标题」，这里若再单独渲染标题，
+           同一串活动名会连续出现两次（7.补.81 实拍）。公告文案仍独立一行。 -->
       <text class="v2-listing__hint">{{ quotaSummary }}</text>
-      <text v-if="policy.quota.graduationSeasonActive && policy.quota.graduationTitle" class="v2-listing__graduation-title">{{ policy.quota.graduationTitle }}</text>
       <text v-if="policy.quota.graduationSeasonActive && policy.quota.graduationAnnouncement" class="v2-listing__hint">{{ policy.quota.graduationAnnouncement }}</text>
     </view>
     <view v-else class="v2-listing__notice">
@@ -52,7 +56,7 @@
       </view>
       <view class="v2-listing__media">
         <view v-for="(tile, index) in imageTiles" :key="tile.key" class="v2-listing__media-item">
-          <image v-if="tile.path" class="v2-listing__media-thumb" :src="tile.path" mode="aspectFill" />
+          <FeigeImage v-if="tile.path" class="v2-listing__media-thumb" :src="tile.path" mode="aspectFill" />
           <view v-else class="v2-listing__media-thumb v2-listing__media-thumb--placeholder">
             <text>{{ t('mini.tpl.uploaded') }}</text>
           </view>
@@ -73,9 +77,17 @@
           <text class="v2-listing__media-plus">＋</text>
           <text class="v2-listing__media-add-label">{{ t('mini.tpl.album') }}</text>
         </view>
+        <!-- 拍照与相册并列成同一形制的虚线方块：原先它是网格下方一行孤立的小字链，
+             看着像散落的标签，也没能传达"这里可以点" -->
+        <view
+          v-if="imageTiles.length < IMAGE_MAX_COUNT"
+          class="v2-listing__media-item v2-listing__media-add"
+          @tap="pickAndUploadImages"
+        >
+          <text class="v2-listing__media-add-label">{{ t('mini.tpl.camera') }}</text>
+        </view>
       </view>
       <view class="v2-listing__media-actions">
-        <text class="v2-listing__link" @tap="pickAndUploadImages">{{ t('mini.tpl.camera') }}</text>
         <text v-if="hasFailedImage" class="v2-listing__link v2-listing__link--warn" @tap="retryFailedUploads">{{ t('mini.tpl.retry-all-failed-images') }}</text>
       </view>
       <text v-if="imageError" class="v2-listing__error">{{ imageError }}</text>
@@ -85,14 +97,23 @@
         <text class="v2-listing__label">{{ t('mini.tpl.title') }}</text>
         <text class="v2-listing__counter">{{ title.length }}/80</text>
       </view>
-      <input v-model="title" class="v2-listing__input" :placeholder="t('mini.tpl.e-g-like-new-mountain-bike-campus-pickup')" maxlength="80" />
+      <view class="v2-listing__field">
+        <input v-model="title" class="v2-listing__input" :placeholder="t('mini.tpl.e-g-like-new-mountain-bike-campus-pickup')" maxlength="80" />
+        <text v-if="title.length === 0" class="v2-listing__input-hint">{{ t('mini.tpl.e-g-like-new-mountain-bike-campus-pickup') }}</text>
+      </view>
       <text v-if="fieldErrors.title" class="v2-listing__error">{{ fieldErrors.title }}</text>
 
       <view class="v2-listing__section-head">
         <text class="v2-listing__label">{{ t('mini.tpl.description') }}</text>
         <text class="v2-listing__counter">{{ description.length }}/2000</text>
       </view>
-      <textarea v-model="description" class="v2-listing__textarea" :placeholder="t('mini.tpl.where-bought-how-long-used-why-selling-etc')" maxlength="2000" />
+      <view class="v2-listing__field-area">
+        <textarea v-model="description" class="v2-listing__textarea" placeholder="" maxlength="2000" />
+        <text
+          v-if="description.length === 0"
+          class="v2-listing__area-hint"
+        >{{ t('mini.tpl.where-bought-how-long-used-why-selling-etc') }}</text>
+      </view>
       <text v-if="fieldErrors.description" class="v2-listing__error">{{ fieldErrors.description }}</text>
 
       <view class="v2-listing__section-head">
@@ -100,18 +121,25 @@
       </view>
       <view class="v2-listing__price-row">
         <text class="v2-listing__price-symbol">¥</text>
-        <input :value="priceYuan" class="v2-listing__price-input" type="digit" placeholder="0.00" @input="onPriceInput" />
+        <!-- 占位只有自绘层可见：Taro H5 未聚焦时不渲染原生 placeholder，但聚焦后会再画一遍，
+             两层同一句"0.00"错开 20 多像素叠在一起，屏幕上就成了「¥ CCOOO」。 -->
+        <view class="v2-listing__price-field">
+          <input :value="priceYuan" class="v2-listing__price-input" type="digit" placeholder="0.00" @input="onPriceInput" />
+          <text v-if="!priceYuan" class="v2-listing__price-hint">0.00</text>
+        </view>
       </view>
       <text v-if="fieldErrors.priceYuan" class="v2-listing__error">{{ fieldErrors.priceYuan }}</text>
       <text class="v2-listing__hint">{{ t('mini.tpl.converted-to-integer-minor-units-cents-on-submit') }}</text>
 
       <view class="v2-listing__section-head">
         <text class="v2-listing__label">{{ t('mini.secondhandV2.originalPriceLabel') }}</text>
-        <text class="v2-listing__label v2-listing__label--optional">{{ t('mini.tpl.optional') }}</text>
       </view>
       <view class="v2-listing__price-row">
         <text class="v2-listing__price-symbol">¥</text>
-        <input v-model="originalPriceYuan" class="v2-listing__price-input" type="digit" :placeholder="t('mini.secondhandV2.originalPricePlaceholder')" />
+        <view class="v2-listing__price-field">
+          <input v-model="originalPriceYuan" class="v2-listing__price-input" type="digit" :placeholder="t('mini.secondhandV2.originalPricePlaceholder')" />
+          <text v-if="!originalPriceYuan" class="v2-listing__price-hint">{{ t('mini.secondhandV2.originalPricePlaceholder') }}</text>
+        </view>
       </view>
       <text v-if="fieldErrors.originalPriceYuan" class="v2-listing__error">{{ fieldErrors.originalPriceYuan }}</text>
       <text class="v2-listing__hint">{{ t('mini.secondhandV2.originalPriceHint') }}</text>
@@ -165,6 +193,31 @@
         >{{ option.label }}</text>
       </view>
 
+      <!-- 二手闲置叫跑腿（V164/V166）：后台配价，这里只显示"智能估算运费"并让卖家选谁承担 -->
+      <view v-if="errandPricing?.enabled" class="v2-listing__section-head">
+        <text class="v2-listing__label">{{ t('mini.secondhandV2.errandFeeTitle') }}</text>
+      </view>
+      <view v-if="errandPricing?.enabled" class="v2-listing__price-row">
+        <input
+          v-model="weightInput"
+          class="v2-listing__price-input"
+          type="number"
+          :placeholder="t('mini.secondhandV2.errandWeightPlaceholder')"
+        />
+        <text class="v2-listing__price-symbol">{{ t('mini.secondhandV2.errandWeightUnit') }}</text>
+      </view>
+      <text v-if="errandPricing?.enabled" class="v2-listing__hint">{{ errandEstimateText }}</text>
+      <view v-if="errandPricing?.enabled" class="v2-listing__chips">
+        <text
+          v-for="option in ERRAND_BEARER_OPTIONS"
+          :key="option.value"
+          class="v2-listing__chip"
+          :class="{ 'v2-listing__chip--on': feeBearer === option.value }"
+          @tap="feeBearer = option.value"
+        >{{ option.label }}</text>
+      </view>
+      <text v-if="errandPricing?.enabled" class="v2-listing__hint">{{ t('mini.secondhandV2.errandFeeBearerHint') }}</text>
+
       <view class="v2-listing__section-head">
         <text class="v2-listing__label">{{ t('mini.tpl.contact-info') }}</text>
       </view>
@@ -214,6 +267,7 @@
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 
 /**
  * V2 平行实现：发布二手商品（POST /api/v2/secondhand/listings）。
@@ -227,19 +281,23 @@ import { useMiniI18n } from '../../i18n'
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
 import { getMediaDownloadUrl } from '../../services/api/content'
-import { createListing, getListing, getPublishPolicy, updateListing, listPublicCategories, listPublicConditions } from '../../services/api/trade'
+import { createListing, getListing, getPublishPolicy, getSecondhandErrandFee, updateListing, listPublicCategories, listPublicConditions } from '../../services/api/trade'
 import type { SecondhandListing, SecondhandPublishPolicy } from '../../services/api/trade'
 import type { components } from '@api-schema'
 import { errorTextOf } from '../../pages/shared/page-utils'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
+import FeigeImage from '../../pages/shared/FeigeImage.vue'
 import { readListingPublishDraft, type ListingPublishDraft } from './index.utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.page.listingPublish')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 /* H5 端全局底栏（61PX）避让标记：weapp 无全局底栏不启用 */
 const h5Runtime = process.env.TARO_ENV === 'h5'
@@ -287,6 +345,71 @@ const TRADE_MODE_OPTIONS = [
   { value: 'EXPRESS', get label() { return t('mini.secondhandV2.tradeModeShippingBuyer') } },
   { value: 'EXPRESS_PAID', get label() { return t('mini.secondhandV2.tradeModeFreeShipping') } },
 ] as const
+
+// ---- 二手闲置叫跑腿（V164/V166）：价格全由后台价目表决定，页面只做估算展示 + 谁承担的选择 ----
+type ErrandFeeBearer = 'SELLER' | 'BUYER'
+type ErrandPricing = {
+  enabled: boolean
+  priceable: boolean
+  feeMinor?: number | null
+  tierNo?: number | null
+  tierMaxWeightGrams?: number | null
+  defaultedWeight: boolean
+  overHeaviest: boolean
+  heaviestGrams: number
+  defaultFeeBearer?: string
+}
+const weightInput = ref('')
+const feeBearer = ref<ErrandFeeBearer>('SELLER')
+const errandPricing = ref<ErrandPricing | null>(null)
+
+const ERRAND_BEARER_OPTIONS = [
+  { value: 'SELLER', get label() { return t('mini.secondhandV2.errandFeeBearerSeller') } },
+  { value: 'BUYER', get label() { return t('mini.secondhandV2.errandFeeBearerBuyer') } },
+] as const
+
+/** 估算运费文案：能报价就给"约 ¥X（重量 · 第N档）"；超重/未开启如实说清楚，不假装有价。 */
+const errandEstimateText = computed(() => {
+  const pricing = errandPricing.value
+  if (!pricing || !pricing.enabled) return ''
+  if (!pricing.priceable || pricing.feeMinor === null || pricing.feeMinor === undefined) {
+    return pricing.overHeaviest
+      ? t('mini.secondhandV2.errandFeeOverweight').replace('{kg}', String(pricing.heaviestGrams / 1000))
+      : t('mini.secondhandV2.errandFeeDisabled')
+  }
+  const yuan = (pricing.feeMinor / 100).toFixed(2)
+  const grams = pricing.defaultedWeight ? 3000 : Number(weightInput.value || 0)
+  return t('mini.secondhandV2.errandFeeEstimate')
+    .replace('{fee}', `¥${yuan}`)
+    .replace('{kg}', (grams / 1000).toFixed(grams % 1000 === 0 ? 0 : 1))
+    + (pricing.tierNo ? ` · #${pricing.tierNo}` : '')
+})
+
+async function loadErrandPricing(weightGrams?: number): Promise<void> {
+  try {
+    const view = await getSecondhandErrandFee(weightGrams)
+    errandPricing.value = view as ErrandPricing
+    // 只在卖家还没改过选择时回填后台默认，避免重算价格把用户的选择悄悄重置
+    if (!bearerTouched.value && (view.defaultFeeBearer === 'BUYER' || view.defaultFeeBearer === 'SELLER')) {
+      feeBearer.value = view.defaultFeeBearer
+    }
+  } catch {
+    // 估算拿不到就整块不显示：宁可不展示，也不编一个价格出来
+    errandPricing.value = null
+  }
+}
+
+const bearerTouched = ref(false)
+watch(feeBearer, () => { bearerTouched.value = true })
+
+let errandEstimateTimer: ReturnType<typeof setTimeout> | undefined
+watch(weightInput, (raw) => {
+  if (errandEstimateTimer) clearTimeout(errandEstimateTimer)
+  const grams = Number(raw)
+  errandEstimateTimer = setTimeout(() => {
+    void loadErrandPricing(Number.isFinite(grams) && grams > 0 ? Math.round(grams) : undefined)
+  }, 250)
+})
 
 // P2-5 动态类目/成色：从公开目录拉取（enabled=1），失败降级本地枚举
 const dynamicCategories = ref<string[]>([])
@@ -432,9 +555,19 @@ function goMembership(): void {
   void Promise.resolve(Taro.navigateTo?.({ url: '/v2/pages-trade/membership/index' })).catch(() => undefined)
 }
 
-/** 顶栏"取消"：直接退出编辑器（表单已防抖落草稿，下次进入可恢复）。 */
+/** 顶栏"取消"：直接退出编辑器（表单已防抖落草稿，下次进入可恢复）。
+ *  H5 优先交给外壳的 routeStack（`__feigeBack`），栈空兜底回广场——否则 hash 直跳进来点了没反应。 */
 function cancelCompose(): void {
-  void Promise.resolve(Taro.navigateBack?.()).catch(() => undefined)
+  if (process.env.TARO_ENV === 'h5') {
+    const shellBack = (globalThis as { __feigeBack?: () => void }).__feigeBack
+    if (typeof shellBack === 'function') {
+      shellBack()
+      return
+    }
+  }
+  void Promise.resolve(Taro.navigateBack()).catch(() => {
+    void Promise.resolve(Taro.switchTab({ url: '/v2/pages/feed/index' })).catch(() => undefined)
+  })
 }
 
 // ---- 图片（逐张直传，最多 2 路并发；状态：uploading / done / failed）----
@@ -502,6 +635,7 @@ watch([title, description, conditionLevel, priceYuan, originalPriceYuan, categor
 }, { deep: true })
 onMounted(() => {
   void loadCatalog()
+  void loadErrandPricing()
   if (editing.value) {
     void loadForEdit()
     return
@@ -514,6 +648,15 @@ onMounted(() => {
  * 元字符串 → minor 整数：只接受最多 2 位小数的非负数，其余一律拒绝。
  * 返回 null 表示输入不合法；不抛错、不做四舍五入（分以下的输入本就不该出现）。
  */
+/** 重量输入（克）：只接受正整数，空/非法一律 null（= 这件商品没填重量，买家看不到预估运费）。 */
+function parseWeightGrams(input: string): number | null {
+  const trimmed = input.trim()
+  if (!/^\d{1,7}$/.test(trimmed)) return null
+  const grams = Number(trimmed)
+  if (grams <= 0 || grams > 1_000_000) return null
+  return grams
+}
+
 function parseYuanToMinor(input: string): number | null {
   const trimmed = input.trim()
   if (!/^\d{1,6}(\.\d{1,2})?$/.test(trimmed)) return null
@@ -698,16 +841,16 @@ async function submit(): Promise<void> {
   // 编辑模式：发布资格闸门不适用（不改库存数量），授权全部交服务端 PATCH 裁决
   if (!editing.value) {
     if (policyError.value || !policy.value) {
-      Taro.showToast({ title: t('mini.tpl.failed-to-load-publishing-eligibility-retry'), icon: 'none' })
+      feigeToast(t('mini.tpl.failed-to-load-publishing-eligibility-retry'))
       return
     }
     if (!policy.value.canPublish) {
-      Taro.showToast({ title: policyGateTitle.value || t('mini.tpl.publishing-requirements-not-met'), icon: 'none' })
+      feigeToast(policyGateTitle.value || t('mini.tpl.publishing-requirements-not-met'))
       return
     }
   }
   if (imageMediaIds.value.some((id) => !id)) {
-    Taro.showToast({ title: t('mini.tpl.retry-or-remove-failed-images'), icon: 'none' })
+    feigeToast(t('mini.tpl.retry-or-remove-failed-images'))
     return
   }
   submitting.value = true
@@ -729,7 +872,7 @@ async function submit(): Promise<void> {
           : {}),
         ...(tradeLocation.value.trim() ? { tradeLocation: tradeLocation.value.trim() } : {}),
       })
-      Taro.showToast({ title: t('mini.tpl.changes-saved'), icon: 'success' })
+      feigeToast(t('mini.tpl.changes-saved'), { icon: 'success' })
       try {
         await Taro.navigateBack?.()
       } catch {
@@ -746,6 +889,11 @@ async function submit(): Promise<void> {
       contactPolicy: contactPolicy.value,
       anonymous: anonymous.value,
       tradeMode: tradeMode.value,
+      ...(errandPricing.value?.enabled ? { feeBearer: feeBearer.value } : {}),
+      // V169：重量是商品事实，不是"这一次估算的输入"——填了才带，不填就不带（服务端存 0）
+      ...(parseWeightGrams(weightInput.value) !== null
+        ? { weightGrams: parseWeightGrams(weightInput.value) as number }
+        : {}),
       ...(originalPriceYuan.value.trim()
         ? { originalPriceMinor: parseYuanToMinor(originalPriceYuan.value) ?? 0 }
         : {}),
@@ -758,10 +906,7 @@ async function submit(): Promise<void> {
     if (draftSaveTimer) { clearTimeout(draftSaveTimer); draftSaveTimer = undefined }
     Taro.removeStorageSync?.(DRAFT_STORAGE_KEY)
     // 开启商品审核时发布落的是 REVIEWING——校内列表看不见它，说"已发布"是骗人
-    Taro.showToast({
-      title: published.value.state === 'REVIEWING' ? t('mini.tpl.submitted-listed-after-approval') : t('mini.tpl.item-published'),
-      icon: 'success',
-    })
+    feigeToast(published.value.state === 'REVIEWING' ? t('mini.tpl.submitted-listed-after-approval') : t('mini.tpl.item-published'), { icon: 'success' })
     // 分享/扫码直达时本页可能是栈底：navigateBack 失败兜底回首页，别把用户困在已清空的表单页
     try {
       await Taro.navigateBack?.()
@@ -832,14 +977,8 @@ defineExpose({
   padding: 0 28rpx calc(140rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  /* ── Threads 顶栏三段式：取消 | 居中标题 | 占位 ── */
-  &__topbar {
-    display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
-    padding: 20rpx 0 8rpx;
-  }
-  &__cancel { flex-shrink: 0; font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
-  &__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__topbar-spacer { flex-shrink: 0; width: 68rpx; height: 1rpx; }
+  /* 顶栏已换成公共页头 FeigeTopbar，这里只剩右槽的"取消"文字 */
+  &__cancel { flex-shrink: 0; font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
 
   /* 表单区块：块间间距 24rpx，无卡片容器，贴近 Threads 平铺流 */
   &__panel { display: flex; flex-direction: column; gap: 24rpx; padding-top: 12rpx; }
@@ -858,35 +997,76 @@ defineExpose({
   &__section-head {
     display: flex; align-items: baseline; justify-content: space-between; gap: 16rpx;
   }
-  &__label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__counter {
-    font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     font-variant-numeric: tabular-nums;
   }
 
-  /* 透明底、无边框输入：与正文同排版风格（Threads composer 口径） */
+  /* 输入区：与全站表单同一口径（84rpx 高、28rpx 内边距、28rpx 字号、field-bg 底、md 圆角） */
   &__input {
-    width: 100%; padding: 12rpx 0;
-    background: transparent; border: 0;
-    font-size: calc(30rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
-    &::placeholder { color: var(--feige-text-tertiary); }
+    width: 100%; height: 84rpx; padding: 0 28rpx; box-sizing: border-box;
+    background: var(--feige-field-bg); border: 0; border-radius: var(--feige-radius-md);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+    /* 原生占位透明：可见占位只由 __input-hint / __price-hint 这一层提供，
+       避免聚焦后原生 placeholder 与自绘层各画一遍、错位成重影。placeholder 属性仍保留给读屏。 */
+    &::placeholder { color: transparent; }
   }
   &__input--flex { flex: 1; min-width: 0; }
+  /* 多行框外观画在外层：Taro 的 textarea 本体被全局规则强制透明 */
+  &__field { position: relative; }
+  &__input-hint {
+    position: absolute; left: 28rpx; right: 28rpx; top: 0; bottom: 0;
+    display: flex; align-items: center;
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-placeholder); pointer-events: none;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  /* 价格占位与输入框同一个盒子里：不再靠 left:70rpx 猜 ¥ 的宽度，字体缩放后也不会错位 */
+  &__price-field { position: relative; flex: 1; min-width: 0; display: flex; }
+  &__price-hint {
+    position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+    display: flex; align-items: center;
+    font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 400;
+    color: var(--feige-text-placeholder); pointer-events: none;
+  }
+  &__field-area {
+    position: relative; width: 100%; box-sizing: border-box; padding: 18rpx 28rpx;
+    background: var(--feige-field-bg); border-radius: var(--feige-radius-md);
+  }
   &__textarea {
-    width: 100%; min-height: 200rpx; padding: 12rpx 0;
+    width: 100%; min-height: 200rpx; padding: 0;
     background: transparent; border: 0;
-    font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55; box-sizing: border-box;
-    &::placeholder { color: var(--feige-text-tertiary); }
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55; box-sizing: border-box;
+    /* Taro 把 textarea 标签改写成外层 taro-textarea-core，内层真正的 <textarea> 要穿透：
+       不穿透的话 UA 的拉伸把手会留在右下角，屏幕上就是描述框角落里那个孤零零的小点 */
+    .taro-textarea {
+      width: 100%; min-height: inherit; padding: 0;
+      background: transparent; border: 0; outline: none; resize: none;
+      font: inherit; color: var(--feige-text); line-height: inherit;
+      &::placeholder { color: transparent; }
+    }
+  }
+  /* H5：textarea 未聚焦时不渲染原生 placeholder，补一层同文案提示 */
+  &__area-hint {
+    position: absolute; top: 18rpx; left: 28rpx; right: 28rpx;
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.55;
+    color: var(--feige-text-placeholder); pointer-events: none;
   }
 
-  /* 价格行：¥ 前缀 + 无框大数字 */
-  &__price-row { display: flex; align-items: center; gap: 12rpx; padding: 8rpx 0; }
-  &__price-symbol { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  /* 价格行：¥ 前缀 + 大数字，整行做成输入框 */
+  &__price-row {
+    position: relative;
+    display: flex; align-items: center; gap: 12rpx;
+    height: 96rpx; padding: 0 28rpx; box-sizing: border-box;
+    background: var(--feige-field-bg); border-radius: var(--feige-radius-md);
+  }
+  &__price-symbol { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__price-input {
-    flex: 1; height: 56rpx;
+    flex: 1; min-width: 0; height: 64rpx;
     background: transparent; border: 0;
-    font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text);
-    &::placeholder { color: var(--feige-text-tertiary); font-weight: 400; }
+    font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text);
+    &::placeholder { color: transparent; font-weight: 400; }
   }
 
   /* 胶囊选择器（分类/成色/联系方式/匿名）：选中主色高亮 */
@@ -894,7 +1074,7 @@ defineExpose({
   &__chip {
     padding: 12rpx 28rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted);
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
     transition: color 120ms ease, background-color 120ms ease;
     &--on { background: var(--feige-primary-soft); color: var(--feige-primary); font-weight: 600; }
   }
@@ -914,33 +1094,33 @@ defineExpose({
   &__media-thumb { width: 100%; height: 100%; display: block; }
   &__media-thumb--placeholder {
     display: flex; align-items: center; justify-content: center;
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
   }
   &__media-cover {
     position: absolute; left: 0; top: 0;
     padding: 4rpx 14rpx;
-    background: rgba(16, 16, 16, 0.62); color: #ffffff;
+    background: rgba(16, 16, 16, 0.62); color: var(--feige-on-cta);
     border-radius: 0 var(--feige-radius-md) 0 0;
-    font-size: calc(19rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   }
   &__media-mask {
     position: absolute; inset: 0;
     background: rgba(0, 0, 0, 0.45);
     display: flex; align-items: center; justify-content: center;
-    text { color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); }
+    text { color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   }
   &__media-spinner {
     width: 40rpx; height: 40rpx;
     border-width: 4rpx;
     border-color: rgba(255, 255, 255, 0.35);
-    border-top-color: #ffffff;
+    border-top-color: var(--feige-on-cta);
   }
   &__media-remove {
     position: absolute; top: 4rpx; right: 4rpx;
     width: 40rpx; height: 40rpx; border-radius: 50%;
     background: rgba(0, 0, 0, 0.55);
     display: flex; align-items: center; justify-content: center;
-    text { color: #ffffff; font-size: 30rpx; line-height: 1; margin-top: -4rpx; } /* a11y:fixed: 删除按钮图标固定 */
+    text { color: var(--feige-on-cta); font-size: 32rpx; line-height: 1; margin-top: -4rpx; } /* a11y:fixed: 删除按钮图标固定 */
   }
   &__media-add {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6rpx;
@@ -948,11 +1128,11 @@ defineExpose({
     &:active { transform: scale(0.97); }
   }
   &__media-plus { font-size: calc(48rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1; }
-  &__media-add-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__media-add-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__media-actions { display: flex; flex-wrap: wrap; gap: 24rpx; }
 
   /* 文字链接按钮（拍照 / 地址簿 / 重试全部） */
-  &__link { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__link { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
   &__link--warn { color: var(--feige-gold); }
 
   /* 次级小按钮（闸门重试）：浅底胶囊 */
@@ -961,16 +1141,16 @@ defineExpose({
     height: 68rpx; line-height: 68rpx; padding: 0 36rpx;
     background: var(--feige-surface-muted); color: var(--feige-text);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
   }
   /* 闸门主行动（去认证 / 会员）：CTA 蓝胶囊 */
   &__cta-btn {
     align-self: flex-start;
     height: 68rpx; line-height: 68rpx; padding: 0 44rpx;
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
   }
@@ -981,25 +1161,28 @@ defineExpose({
   &__bottombar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
     background: var(--feige-bg);
-    border-top: 1rpx solid var(--feige-border);
+    border-top: 1PX solid var(--feige-border);
     padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
-    display: flex; justify-content: flex-end;
+    display: flex;
+
     /* H5 全局底栏（61PX）避让：整条抬到其上方；weapp 不启用 */
-    &--h5nav { bottom: 61PX; }
+    &--h5nav { bottom: var(--h5-bottomnav-h, 61PX); }
   }
   /* 主 CTA：可用态 CTA 蓝全圆角胶囊；禁用态灰底灰字（Threads composer 口径） */
   &__submit {
-    margin: 0; padding: 0 56rpx; height: 76rpx; line-height: 76rpx;
-    background: var(--feige-cta); color: #ffffff;
+    /* 全站主 CTA 口径：底部全宽 88rpx（7.补.68 归位，此前是 Threads 式右侧 76rpx 胶囊） */
+    box-sizing: border-box; width: 100%;
+    margin: 0; padding: 0; height: 88rpx; line-height: 88rpx;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     transition: transform 120ms ease;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
-    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); transform: none; }
   }
 
-  &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
-  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); line-height: 1.4; }
+  &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); line-height: 1.4; }
 }
 </style>

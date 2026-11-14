@@ -93,7 +93,14 @@ public final class ForumSettingRegistry {
     public static final String ERRAND_PUBLISH_ENABLED = "errand.publishEnabled";
     /** 跑腿接单开关：0=关闭骑手接单（accept 命令路径如实拒绝）。 */
     public static final String ERRAND_ACCEPT_ENABLED = "errand.acceptEnabled";
-    /** 提现开关（fail-closed）：0=拒绝提现申请，在冻结/落账之前拒绝，不冻结资金、不改账。 */
+    /**
+     * 提现开关：0=拒绝提现申请，在冻结/落账之前拒绝，不冻结资金、不改账。
+     *
+     * <p><b>默认方向是"开"</b>：注册表缺省值为 1，且 {@code ForumSettingsService.current()} 在
+     * {@code forum_setting} 没有行时回落注册表缺省值（V52 建表不插种子行）——"新库 + 没人手动关"
+     * 等于提现开着。原注释写"fail-closed"与实现相反（W2-T-P1-002）。若要真的 fail-closed，
+     * 必须同日处理已有部署的"无行"状态，否则等于上线即停提现，故本轮只纠正注释、不翻缺省。
+     */
     public static final String MONEY_WITHDRAWAL_ENABLED = "money.withdrawalEnabled";
     /**
      * 出款受理后的对账超时窗（分钟，LED-02）：渠道异步受理（ACCEPTED_ASYNC）提现后等待到账
@@ -135,6 +142,43 @@ public final class ForumSettingRegistry {
      */
     public static final String CONTENT_REVIEW_SLA_HOURS = "content.reviewSlaHours";
 
+    // ------------------------------------------------------------------ 撮合模式下的交易规则
+    // 纯撮合没有"平台担保 → 放款"这条链，订单推进只能靠双方动作 + 超时规则，
+    // 所以下面这组键就是撮合模式的"结算规则"：谁确认、多久自动过、多久自动关。
+    // 全部热读，改键即生效（对之后发生的动作生效，不改已在途超时计时）。
+
+    /**
+     * 待支付订单关闭时限（分钟，V184）：下单起算，超时关闭并释放商品在售位。
+     * 下界 5 分钟——0 会让未付款单永久占住商品；要彻底不自动关单只能停用扫描任务。默认 30。
+     */
+    public static final String COMMERCE_TRADE_PAYMENT_WINDOW_MINUTES = "commerce.trade.paymentWindowMinutes";
+    /**
+     * 卖家发货时限（小时）：下单/买家声明已付款后起算，超时由扫描任务关闭订单并记违约。
+     * 0=不自动关闭。默认 72。
+     */
+    public static final String COMMERCE_TRADE_SHIP_DEADLINE_HOURS = "commerce.trade.shipDeadlineHours";
+    /**
+     * 退款申请自动通过时限（分钟，V187）：买家申请退款后起算，卖家既不驳回也不处理，超时由扫描任务自动通过并退款。
+     * 0=不自动通过（只能卖家自己处理）。默认 120（2 小时，给卖家留处理时间；owner 2026-11-14 拍板）。
+     *
+     * <p>拆分说明：以前这枚窗口和"结算命令重投间隔"共用 {@code CommercePolicy.settlementRetryDelay}（都是 10 分钟），
+     * 改一个会同时改两个节点。现在退款窗口独立成键，重投间隔仍是启动期常量（技术节拍，不该由运营调）。
+     * 只作用于**未发货**订单——已发货走不通直接退款，只能提仲裁。
+     */
+    public static final String COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES = "commerce.trade.refundApproveWindowMinutes";
+    /**
+     * 买家自动确认收货（小时）：卖家标记发货后起算，买家未确认则自动视为收货。
+     * 0=不自动（订单只能人工/仲裁推进）。默认 240（10 天，对齐行业主流；owner 2026-11-14 拍板）。
+     */
+    public static final String COMMERCE_TRADE_BUYER_AUTO_CONFIRM_HOURS = "commerce.trade.buyerAutoConfirmHours";
+    /**
+     * 二手评价窗口（天，2026-11-14 owner："二手评价窗口，这个增加吧"）：订单完结（COMPLETED）后起算，
+     * 超过窗口再提交评价由端点拒绝。0=不设限（完结后随时可评）。默认 15。
+     *
+     * <p>唯一一枚"0 表示放开"的时限键：评价是买家的正向动作，写死截止只会把"忘了评"变成永久不能评。
+     * 窗口只作用提交端，不回溯过滤历史评价。
+     */
+    public static final String COMMERCE_TRADE_RATING_WINDOW_DAYS = "commerce.trade.ratingWindowDays";
     /**
      * 表态档位值域（B7-2）：与 social 侧 {@code ReactionKind} 的公开计数档位同域。
      * platform 不反向依赖 social，这里登记镜像真源——两边增删档位必须同步改，否则
@@ -228,6 +272,20 @@ public final class ForumSettingRegistry {
             new Entry(CONTENT_REVIEW_SLA_HOURS, "int", 4, 1, 168, false,
                     "发帖人工审核 SLA（小时）：送审时固化 review_due_at，超时计入审核队列已超时口径；"
                             + "调键只影响之后送审的内容（默认 4）"),
+            new Entry(COMMERCE_TRADE_PAYMENT_WINDOW_MINUTES, "int", 30, 5, 1440, true,
+                    "待支付订单关闭（分钟）：下单起算，超时关闭订单并释放商品在售位；"
+                            + "下界 5 分钟（0 会让未付款单永久占在售位，要彻底不关单请停用扫描任务）；默认 30"),
+            new Entry(COMMERCE_TRADE_REFUND_APPROVE_WINDOW_MINUTES, "int", 120, 0, 2880, true,
+                    "退款申请自动通过（分钟）：买家申请退款起算，卖家既不驳回也不处理则自动按主张额退款；"
+                            + "只作用于未发货订单，0=不自动通过（默认 120＝2 小时，给卖家留处理时间）；上限 2880＝48 小时"),
+            new Entry(COMMERCE_TRADE_SHIP_DEADLINE_HOURS, "int", 72, 0, 720, true,
+                    "卖家发货时限（小时）：自买家声明已付款起算，超时关闭订单并记违约；0=不自动关闭（默认 72）"),
+            new Entry(COMMERCE_TRADE_BUYER_AUTO_CONFIRM_HOURS, "int", 240, 0, 8760, true,
+                    "买家自动确认收货（小时）：卖家标记发货后起算，买家未确认则自动视为收货；"
+                            + "0=不自动（默认 240＝10 天，与行业主流 10 天一致）"),
+            new Entry(COMMERCE_TRADE_RATING_WINDOW_DAYS, "int", 15, 0, 90, true,
+                    "二手评价窗口（天）：订单完结后这么多天内可提交评价，超时端点直接拒绝；"
+                            + "0=不设限（完结后随时可评，默认 15；这是唯一一个 0 表示放开的时限键）"),
             new Entry(CONTENT_DEFAULT_PAGE_SIZE, "int", 20, 1, 100, false, "feed/主页默认页大小"),
             new Entry(CONTENT_MAX_PAGE_SIZE, "int", 50, 10, 100, false, "单页硬上限（防绕过限流）"),
             new Entry(CONTENT_CACHE_TTL_MINUTES, "int", 5, 1, 60, false, "详情缓存 TTL（分钟）"),
@@ -240,6 +298,22 @@ public final class ForumSettingRegistry {
             .collect(java.util.stream.Collectors.toUnmodifiableMap(Entry::key, Entry::defaultValue));
 
     /** 每键一条校验（形状层）：按声明类型检查、未知键一律拒绝（防拼错静默失效）。 */
+    /**
+     * 读库用：历史行里可能残留已下线的键（如 2026-11-14 删除的六个死键），这类键一律忽略、回落默认。
+     *
+     * <p>为什么读要宽容而写要严格：写入面必须拒绝未知键，否则拼错的键会"保存成功但不生效"；
+     * 而读路径若也拒绝，一次删键就会让整张设置表读取失败，把所有键一起打成默认值——那是删键带来
+     * 的连带故障，不是数据损坏。已下线的键不再有消费方，忽略它比让整个设置中心失灵安全。
+     *
+     * <p>已知键仍按类型严格校验（与删除前一致）：脏值会让整次读取回落默认，不出现半套生效。
+     */
+    public static Map<String, Object> storedTolerant(Map<String, ?> stored) {
+        Map<String, ?> known = stored.entrySet().stream()
+                .filter(entry -> DEFAULTS.containsKey(entry.getKey()))
+                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+        return validated(known);
+    }
+
     public static Map<String, Object> validated(Map<String, ?> overrides) {
         Map<String, Object> merged = new HashMap<>(DEFAULTS);
         for (Map.Entry<String, ?> entry : overrides.entrySet()) {
@@ -248,7 +322,19 @@ public final class ForumSettingRegistry {
                             .of("未知论坛设置键: " + entry.getKey()));
             Object value = entry.getValue();
             if ("int".equals(meta.type())) {
-                int intValue = ((Number) value).intValue();
+                // 类型闸门（2026-11-07）：写入面已放开为 Object（表态档位类键是字符串），
+                // 所以整数键不能再无条件 (Number) 强转——JSON 里传 "20" 或 [1] 会抛
+                // ClassCastException 变成 500。这里只接受 Number 或纯数字字符串，
+                // 其余一律 400，且提示里不回显原始值。
+                int intValue;
+                if (value instanceof Number number) {
+                    intValue = number.intValue();
+                } else if (value instanceof String text && text.trim().matches("-?\\d{1,10}")) {
+                    intValue = Integer.parseInt(text.trim());
+                } else {
+                    throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                            .of("论坛设置 " + entry.getKey() + " 须为整数（" + meta.min() + "~" + meta.max() + "）");
+                }
                 if (meta.min() != null && intValue < meta.min().intValue()) {
                     throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
                             .of("论坛设置 " + entry.getKey() + " 须 ≥ " + meta.min() + "，收到 " + intValue);
@@ -257,6 +343,12 @@ public final class ForumSettingRegistry {
                     throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
                             .of("论坛设置 " + entry.getKey() + " 须 ≤ " + meta.max() + "，收到 " + intValue);
                 }
+                merged.put(meta.key(), intValue);
+                continue;
+            }
+            if (value == null) {
+                throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                        .of("论坛设置 " + entry.getKey() + " 不接受 null");
             }
             if (REACTION_PUBLIC_KINDS.equals(meta.key())) {
                 merged.put(meta.key(), normalizedPublicKinds(String.valueOf(value)));
@@ -271,7 +363,7 @@ public final class ForumSettingRegistry {
                 merged.put(meta.key(), kind);
                 continue;
             }
-            merged.put(entry.getKey(), value);
+            merged.put(entry.getKey(), value instanceof String text ? text : String.valueOf(value));
         }
         // 跨键一致性：主按钮档必须仍在可见集合内，否则 tap 主按钮点了没反应（静默失效）
         String primary = String.valueOf(merged.get(REACTION_PRIMARY_KIND));
@@ -311,9 +403,11 @@ public final class ForumSettingRegistry {
         // 是 Entry 元素本身，resolved.get(Entry) 恒为 null，toUnmodifiableMap 拒绝 null 值直接抛 NPE，
         // 使 GET /api/v2/forum-settings/client 对任何请求都 500（小程序 content.ts:59 正在消费）。
         // valueMapper 必须显式取 Entry.key() 再回查 resolved。
+        // 缺键回落该条自己的 default：client 端点对"新键尚未进库/测试夹具只给部分键"应当下发默认，
+        // 不能因为 toUnmodifiableMap 拒绝 null 把整个小程序配置读取打成 500。
         return ENTRIES.stream().filter(Entry::client)
                 .collect(java.util.stream.Collectors.toUnmodifiableMap(Entry::key,
-                        entry -> resolved.get(entry.key())));
+                        entry -> resolved.getOrDefault(entry.key(), entry.defaultValue())));
     }
 
     public static int intValue(Map<String, Object> resolved, String key) {

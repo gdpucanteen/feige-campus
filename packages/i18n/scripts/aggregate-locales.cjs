@@ -12,6 +12,35 @@ const localesDir = path.join(__dirname, '..', 'src', 'locales')
 const langs = ['zh-CN', 'en-US', 'zh-TW', 'ja-JP']
 const modules = ['common', 'content', 'user', 'errand', 'trade', 'social', 'payment', 'course', 'ai', 'validation', 'admin', 'mini']
 
+/**
+ * 落盘聚合文件。
+ *
+ * 这一步曾经让 `pnpm test`（turbo）偶发红：i18n 的 test 会重写 src/locales/*.json，
+ * 同一时刻 admin/mini 的 vitest 正在读这些 JSON（workspace 里指向 src），Windows 上
+ * 读共享冲突就抛 `UNKNOWN: unknown error, open '...zh-CN.json'`，与内容无关。
+ * 处置：① 内容没变就不写（绝大多数情况）；② 真要写时带重试与临时文件替换。
+ */
+function writeAggregated(outFile, content) {
+  if (fs.existsSync(outFile) && fs.readFileSync(outFile, 'utf8') === content) {
+    return false
+  }
+  const tmpFile = `${outFile}.tmp-${process.pid}`
+  fs.writeFileSync(tmpFile, content)
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      fs.renameSync(tmpFile, outFile)
+      return true
+    } catch (err) {
+      if (attempt === 5) {
+        fs.rmSync(tmpFile, { force: true })
+        throw err
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150)
+    }
+  }
+  return true
+}
+
 for (const lang of langs) {
   const langDir = path.join(localesDir, lang)
   if (!fs.existsSync(langDir)) {
@@ -38,8 +67,8 @@ for (const lang of langs) {
   aggregated._flat = {}
 
   const outFile = path.join(localesDir, `${lang}.json`)
-  fs.writeFileSync(outFile, JSON.stringify(aggregated, null, 2) + '\n')
-  console.log(`${lang}: aggregated ${modules.length} modules -> ${outFile}`)
+  const wrote = writeAggregated(outFile, JSON.stringify(aggregated, null, 2) + '\n')
+  console.log(`${lang}: aggregated ${modules.length} modules -> ${outFile}${wrote ? '' : '（内容未变，跳过写入）'}`)
 }
 
 console.log('Done!')

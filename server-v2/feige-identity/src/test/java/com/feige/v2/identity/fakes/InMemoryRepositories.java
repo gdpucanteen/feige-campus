@@ -12,6 +12,7 @@ import java.util.Optional;
 
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.identity.domain.Account;
+import com.feige.v2.identity.domain.AccountStatus;
 import com.feige.v2.identity.domain.Credential;
 import com.feige.v2.identity.domain.DeviceSession;
 import com.feige.v2.identity.domain.RevocationReason;
@@ -92,6 +93,15 @@ public final class InMemoryRepositories {
                     .limit(limit + 1L)
                     .toList();
             return pageOf(page, limit, a -> a.accountId().value());
+        }
+
+        @Override
+        public List<Account> findExpiredBans(Instant now, int limit) {
+            return rows.values().stream()
+                    .filter(a -> a.status() == AccountStatus.DISABLED)
+                    .filter(a -> a.bannedUntil() != null && !a.bannedUntil().isAfter(now))
+                    .limit(Math.max(1, limit))
+                    .toList();
         }
 
         public int casConflicts() {

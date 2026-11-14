@@ -3,7 +3,8 @@
  *
  * 钉住的是这个页面最容易自欺的三处：
  *  1) 服务端未装配的四个账号动作必须**拦住**（不开弹窗、不发请求），而不是发出去收 5xx；
- *  2) 列表筛选是本地筛选，页面必须把口径显示出来（否则管理员会把"未过滤"读成"已过滤"）；
+ *  2) 列表筛选的口径必须如实：keyword 走服务端（只搜昵称明文），账号状态/注册范围仍在已加载行上筛，
+ *     页面必须把"本地筛选"说明显示出来（否则管理员会把"未过滤"读成"已过滤"）；
  *  3) 回执文案两种形状都要如实：服务端现在会带 auditLogId（显示"审计 <id>"），
  *     缺字段的老回执则显示"未回填"——两种都不许拼出 undefined。
  */
@@ -21,12 +22,19 @@ type ContentRow = Schemas['AdminContentRecord']
 const mockAdminApi = {
   listAdminUsers: vi.fn(),
   actOnUser: vi.fn(),
+  muteUser: vi.fn(),
+  unmuteUser: vi.fn(),
+  blacklistUser: vi.fn(),
+  unblacklistUser: vi.fn(),
   listAdminContents: vi.fn(),
   getAdminContent: vi.fn(),
   // 档案详情：深链且本页没有该行时唯一的服务端事实源（V69 补格后的双源兜底）。
   getAdminUserDetail: vi.fn(),
   // 手动认证（线下窗口）：未认证账号的放行入口。
   grantAdminUserVerification: vi.fn(),
+  // 档案内的订单/跑腿详情（订单工作台与跑腿处置详情的同一投影）。
+  getAdminOrderDetail: vi.fn(),
+  getAdminErrandOrder: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -107,6 +115,10 @@ beforeEach(() => {
   mockRoute.query = {}
   mockAdminApi.listAdminUsers.mockResolvedValue(pageBody([row()]))
   mockAdminApi.actOnUser.mockResolvedValue(receipt())
+  mockAdminApi.muteUser.mockResolvedValue(receipt())
+  mockAdminApi.unmuteUser.mockResolvedValue(receipt())
+  mockAdminApi.blacklistUser.mockResolvedValue(receipt())
+  mockAdminApi.unblacklistUser.mockResolvedValue(receipt())
   mockAdminApi.listAdminContents.mockResolvedValue({
     items: [] as ContentRow[],
     nextCursor: null,
@@ -144,24 +156,27 @@ beforeEach(() => {
 describe('用户管理页（V2）', () => {
   it('首屏：只带契约声明的查询参数，limit 走客户端缺省', async () => {
     const wrapper = await mountPage()
-    expect(mockAdminApi.listAdminUsers).toHaveBeenCalledWith({ verification: undefined, limit: 20 })
+    expect(mockAdminApi.listAdminUsers).toHaveBeenCalledWith(expect.objectContaining({
+      verification: undefined,
+      keyword: undefined,
+      limit: 20,
+    }))
     expect(wrapper.vm.list.phase.value).toBe('success')
     expect(wrapper.vm.list.rows.value).toHaveLength(1)
     wrapper.unmount()
   })
 
-  it('关键字仍是本地筛选，且必须把口径显示出来（服务端只按 verification 过滤，不按 keyword）', async () => {
-    mockAdminApi.listAdminUsers.mockResolvedValue(pageBody([
-      row({ nickname: '小明' }),
-      row({ userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', nickname: '小红' }),
-    ]))
+  it('关键字走服务端搜索：改值不发请求，回车才带着 keyword 重打一页', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
-    expect(wrapper.vm.list.localNote.value).toContain('已加载 2 行，命中 2 行')
+    const before = mockAdminApi.listAdminUsers.mock.calls.length
     wrapper.vm.keyword = '小明'
     await flushPromises()
-    expect(wrapper.vm.list.rows.value.map((item: UserRow) => item.nickname)).toEqual(['小明'])
-    expect(wrapper.vm.list.localNote.value).toContain('命中 1 行')
+    expect(mockAdminApi.listAdminUsers.mock.calls.length,
+      '每敲一个字打一次服务端会把列表打成请求风暴').toBe(before)
+    await wrapper.find('input').trigger('keyup', { key: 'Enter', code: 'Enter' })
+    await flushPromises()
+    expect(mockAdminApi.listAdminUsers.mock.calls.length).toBe(before + 1)
+    expect(mockAdminApi.listAdminUsers).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '小明' }))
     wrapper.unmount()
   })
 
@@ -175,6 +190,21 @@ describe('用户管理页（V2）', () => {
     expect(mockAdminApi.actOnUser).toHaveBeenCalledWith({
       userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
       action: 'DISABLE',
+      reason: '发布违规内容，按校规处置',
+    })
+    wrapper.unmount()
+  })
+
+  it('拉黑弹窗默认永久（0），改填分钟数后 body 真带 durationMinutes', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openSanction(wrapper.vm.list.rows.value[0], 'BLACKLIST')
+    expect(wrapper.vm.sanctionDurationMinutes).toBe(0)
+    wrapper.vm.sanctionDurationMinutes = 1440
+    wrapper.vm.sanctionReason = '发布违规内容，按校规处置'
+    await wrapper.vm.confirmSanction()
+    await flushPromises()
+    expect(mockAdminApi.blacklistUser).toHaveBeenCalledWith('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001', {
+      durationMinutes: 1440,
       reason: '发布违规内容，按校规处置',
     })
     wrapper.unmount()
@@ -296,41 +326,27 @@ describe('用户管理页（V2）', () => {
 
   /*
    * 真进程 E2E（§53）实测出来的两条**相反**结论都在这里钉住：
-   * ① 校级管理员执行 GRANT_MODERATOR = 403 ACCESS_DENIED（管理角色须平台管理员签发）→ 这颗必须按住，
-   *    一颗对当前角色必然失败的按钮与 §45 那个"点了没反应的下拉框"是同一种缺陷；
+   * ① 校级管理员执行 GRANT_MODERATOR = 403 ACCESS_DENIED（管理角色须平台管理员签发）→ 必须按住；
    * ② 同一个人执行 REVOKE_MODERATOR = 200（revokeRole 按角色精确命中，只有跨校/自剪才被挡）
-   *    → 这颗**不能**按住，按住等于替运营制造一件做不了的事。
+   *    → **不能**按住，按住等于替运营制造一件做不了的事。
    *
-   * 取按钮一律走 labels()：`?.attributes()` 在按钮根本没渲染时同样得到 undefined，
-   * 会把"没渲染"读成"没禁用"——那是一颗假绿。
+   * 2026-11-13：动作收进「更多操作」后，菜单项是懒渲染的，不能再按初始 DOM 取按钮。
+   * 断言改到 securityDisabled()——菜单项 disabled 绑的就是这一个函数，角色闸门判断没有被绕开；
+   * 另外仍验「更多操作」入口真实渲染，避免整块被 v-if 吃掉。
    */
   function labels(wrapper: Awaited<ReturnType<typeof mountPage>>, label: string) {
     return wrapper.findAll('button').filter((node) => node.text() === label)
-  }
-
-  /** 先证明按钮渲染出来了，再证明其中有一颗没被按住——"能点"这句话否则什么都证不了。 */
-  function expectClickable(wrapper: Awaited<ReturnType<typeof mountPage>>, label: string) {
-    const found = labels(wrapper, label)
-    expect(found.length, `「${label}」未渲染，断言不出任何事`).toBeGreaterThan(0)
-    const clickable = found.some((node) => node.attributes('disabled') === undefined)
-    expect(clickable, `「${label}」应当可点`).toBe(true)
-  }
-
-  /** 先证明渲染出来了，再证明**每一颗**都被按住：半按半放仍然是个必败的按钮。 */
-  function expectHeldBack(wrapper: Awaited<ReturnType<typeof mountPage>>, label: string) {
-    const found = labels(wrapper, label)
-    expect(found.length, `「${label}」未渲染，断言不出任何事`).toBeGreaterThan(0)
-    for (const node of found) expect(node.attributes('disabled'), `「${label}」应当按住`).toBeDefined()
   }
 
   it('校级管理员：授予版主按住并给出原因，回收版主与撤销会话照常可点（E2E 实测的可执行边界）', async () => {
     mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID, role: 'SCHOOL_ADMIN' })
     const wrapper = await mountPage()
     expect(wrapper.vm.canIssueRoles).toBe(false)
-    expectHeldBack(wrapper, '授予版主')
+    expect(wrapper.vm.securityDisabled('GRANT_MODERATOR')).toBe(true)
     // 校级管理员回收本校版主在 E2E 里是 200：把它一起按住就是替运营制造做不了的事
-    expectClickable(wrapper, '回收版主')
-    expectClickable(wrapper, '撤销会话')
+    expect(wrapper.vm.securityDisabled('REVOKE_MODERATOR')).toBe(false)
+    expect(wrapper.vm.securityDisabled('REVOKE_SESSIONS')).toBe(false)
+    expect(labels(wrapper, '更多操作').length, '「更多操作」未渲染').toBeGreaterThan(0)
     expect(wrapper.vm.ROLE_GATE_NOTICE).toContain('平台管理员')
     wrapper.unmount()
   })
@@ -339,7 +355,7 @@ describe('用户管理页（V2）', () => {
     mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID, role: 'PLATFORM_ADMIN' })
     const wrapper = await mountPage()
     expect(wrapper.vm.canIssueRoles).toBe(true)
-    expectClickable(wrapper, '授予版主')
+    expect(wrapper.vm.securityDisabled('GRANT_MODERATOR')).toBe(false)
     wrapper.unmount()
   })
 
@@ -347,7 +363,21 @@ describe('用户管理页（V2）', () => {
     mockAuthApi.me.mockRejectedValueOnce(new Error('网络不可用'))
     const wrapper = await mountPage()
     expect(wrapper.vm.canIssueRoles).toBe(false)
-    expectHeldBack(wrapper, '授予版主')
+    expect(wrapper.vm.securityDisabled('GRANT_MODERATOR')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('更多操作：未知命令不误开弹窗，撤销会话按命令分发', async () => {
+    const wrapper = await mountPage()
+    const target = wrapper.vm.list.rows.value[0]
+    wrapper.vm.rowCommand(target, 'RESET_CREDENTIAL')
+    wrapper.vm.rowCommand(target, 'NOT_A_COMMAND')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    expect(mockAdminApi.actOnUser).not.toHaveBeenCalled()
+
+    wrapper.vm.rowCommand(target, 'REVOKE_SESSIONS')
+    expect(wrapper.vm.activeAction).toBe('REVOKE_SESSIONS')
+    expect(wrapper.vm.dialogVisible).toBe(true)
     wrapper.unmount()
   })
 
@@ -452,6 +482,165 @@ describe('用户管理页（V2）', () => {
 
     wrapper.vm.goReviewQueue()
     expect(mockRouterPush).toHaveBeenCalledWith('/v2/contents')
+    wrapper.unmount()
+  })
+
+  // ── 手动认证（线下窗口）：三个失败面必须拦住，成功面必须真的打到 grant 端点 ──
+
+  it('手动认证：学号过短不发请求（契约 minLength=4）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openGrantVerify(row({ verification: 'UNVERIFIED' }))
+    wrapper.vm.verifyStudentNumber = '123'
+    wrapper.vm.verifyReason = '线下核验通过'
+    await wrapper.vm.confirmGrantVerify()
+    expect(mockAdminApi.grantAdminUserVerification).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('手动认证：理由过短发请求前就拦住（reason 要进两处审计）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openGrantVerify(row({ verification: 'UNVERIFIED' }))
+    wrapper.vm.verifyStudentNumber = '20260001'
+    wrapper.vm.verifyReason = 'x'
+    await wrapper.vm.confirmGrantVerify()
+    expect(mockAdminApi.grantAdminUserVerification).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('手动认证：成功后关弹窗、重拉列表并刷新档案（状态真会变，不能只弹 toast）', async () => {
+    mockAdminApi.grantAdminUserVerification.mockResolvedValue({
+      verificationId: '0197eeee-7bbb-7ccc-8ddd-eeeeffff0004',
+      status: 'VERIFIED',
+      studentNumberMasked: '20****01',
+    })
+    mockRoute.query = { userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001' }
+    const wrapper = await mountPage()
+    const reloadCalls = mockAdminApi.listAdminUsers.mock.calls.length
+    wrapper.vm.openGrantVerify(row({ verification: 'UNVERIFIED' }))
+    wrapper.vm.verifyStudentNumber = '20260001'
+    wrapper.vm.verifyReason = '本人持学生证到办公室核验'
+    wrapper.vm.verifyOtpCode = '123456'
+    wrapper.vm.verifyExpiresAt = '2027-06-30'
+    await wrapper.vm.confirmGrantVerify()
+    await flushPromises()
+    expect(mockAdminApi.grantAdminUserVerification).toHaveBeenCalledWith(
+      '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      { studentNumber: '20260001', reason: '本人持学生证到办公室核验', otpCode: '123456', expiresAt: '2027-06-30' })
+    expect(wrapper.vm.verifyVisible).toBe(false)
+    expect(mockAdminApi.listAdminUsers.mock.calls.length).toBeGreaterThan(reloadCalls)
+    // 档案详情必须重取：否则"认证"一栏还停在 UNVERIFIED，管理员会以为没生效。
+    expect(mockAdminApi.getAdminUserDetail).toHaveBeenCalled()
+    expect(mockElMessage.success).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('手动认证：409（已有生效记录/学号被占）如实提示，不吞成成功', async () => {
+    mockAdminApi.grantAdminUserVerification.mockRejectedValue(new V2ApiError('该学号已被其他账号在该校绑定', 409, 'STUDENT_NUMBER_CONFLICT'))
+    const wrapper = await mountPage()
+    wrapper.vm.openGrantVerify(row({ verification: 'UNVERIFIED' }))
+    wrapper.vm.verifyStudentNumber = '20260001'
+    wrapper.vm.verifyReason = '线下核验通过'
+    await wrapper.vm.confirmGrantVerify()
+    expect(wrapper.vm.verifyVisible).toBe(true)
+    expect(mockElMessage.warning).toHaveBeenCalled()
+    expect(mockElMessage.success).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  // ── 档案内订单/跑腿详情 ──
+
+  it('二手买家行：打开订单工作台详情，金额/五轴状态/流转都来自服务端', async () => {
+    mockAdminApi.getAdminOrderDetail.mockResolvedValue({
+      id: '0197ffff-7bbb-7ccc-8ddd-eeeeffff0005',
+      orderNo: 'SO-2026-001',
+      listingTitle: '九成新自行车',
+      buyerId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      sellerId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002',
+      orderState: 'COMPLETED',
+      paymentState: 'PAID',
+      shippingState: 'RECEIVED',
+      escrowState: 'RELEASED',
+      settlementState: 'SETTLED',
+      priceMinor: 10000,
+      paidMinor: 10000,
+      refundedMinor: 0,
+      currency: 'CNY',
+      version: 3,
+      createdAt: '2026-10-01T02:30:00Z',
+      timeline: [{
+        action: 'PAY', orderStateFrom: 'CREATED', orderStateTo: 'PAID',
+        paymentStateFrom: 'UNPAID', paymentStateTo: 'PAID',
+        settlementStateFrom: 'NONE', settlementStateTo: 'NONE',
+        operatorId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001', operatorRole: 'STUDENT',
+        reason: '买家付款', movedAt: '2026-10-01T02:31:00Z', toVersion: 2,
+      }],
+    })
+    const wrapper = await mountPage()
+    await wrapper.vm.openSecondhandOrderDetail({
+      id: '0197ffff-7bbb-7ccc-8ddd-eeeeffff0005', role: 'BUYER', state: 'COMPLETED',
+      createdAt: '2026-10-01T02:30:00Z',
+    } as never)
+    await flushPromises()
+    expect(mockAdminApi.getAdminOrderDetail).toHaveBeenCalledWith(
+      '0197ffff-7bbb-7ccc-8ddd-eeeeffff0005', { skipCache: true })
+    expect(wrapper.vm.timelineDetailVisible).toBe(true)
+    expect(wrapper.vm.timelineDetailError).toBe('')
+    const values = wrapper.vm.timelineDetailFacts.map((f) => f.value)
+    expect(values).toContain('SO-2026-001')
+    expect(values).toContain('九成新自行车')
+    expect(values).toContain('¥100.00')
+    expect(wrapper.vm.timelineDetailMoves).toHaveLength(1)
+    expect(wrapper.vm.timelineDetailMoves[0].text).toContain('PAY')
+    wrapper.unmount()
+  })
+
+  it('跑腿行：打开处置详情，争议/轨迹/证据条数与赏金都列出', async () => {
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue({
+      id: '0197ffff-7bbb-7ccc-8ddd-eeeeffff0006',
+      orderNo: 'ER-2026-002',
+      state: 'COMPLETED',
+      blockReason: 'NONE',
+      riskLevel: 'LOW',
+      disputeStatus: 'NONE',
+      publisherId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      riderId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002',
+      rewardAmountMinor: 800,
+      currency: 'CNY',
+      createdAt: '2026-10-02T02:30:00Z',
+      version: 4,
+      itemDescription: '一份热干面',
+      itemType: 'CATERING',
+      pickupPoint: '一食堂',
+      deliverToPoint: '3 号宿舍楼',
+      evidence: [{ stage: 'PICKUP' }],
+      dispute: { status: 'OPEN', category: 'LATE', description: '晚到 20 分钟' },
+      location: { status: 'JUMP_DETECTED', anomalyReason: '跳点距离超限' },
+      phoneWindow: { status: 'OPEN' },
+      receipt: { attempts: 1, locked: false },
+    })
+    const wrapper = await mountPage()
+    await wrapper.vm.openErrandDetail({
+      id: '0197ffff-7bbb-7ccc-8ddd-eeeeffff0006', role: 'PUBLISHER', state: 'COMPLETED',
+      createdAt: '2026-10-02T02:30:00Z',
+    } as never)
+    await flushPromises()
+    const values = wrapper.vm.timelineDetailFacts.map((f) => f.value)
+    expect(values).toContain('ER-2026-002')
+    expect(values).toContain('¥8.00')
+    expect(values).toContain('1')
+    expect(values.some((v) => v.includes('JUMP_DETECTED'))).toBe(true)
+    expect(values.some((v) => v.includes('晚到 20 分钟'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('行 ID 形状非法：订单/跑腿详情不发请求（契约对非法 UUIDv7 直接 400）', async () => {
+    const wrapper = await mountPage()
+    await wrapper.vm.openSecondhandOrderDetail({ id: 'not-a-uuid', role: 'BUYER' } as never)
+    await wrapper.vm.openErrandDetail({ id: 'not-a-uuid', role: 'PUBLISHER' } as never)
+    expect(mockAdminApi.getAdminOrderDetail).not.toHaveBeenCalled()
+    expect(mockAdminApi.getAdminErrandOrder).not.toHaveBeenCalled()
+    expect(wrapper.vm.timelineDetailVisible).toBe(false)
     wrapper.unmount()
   })
 })

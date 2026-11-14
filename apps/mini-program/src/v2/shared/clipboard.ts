@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 import Taro from '@tarojs/taro'
+import { feigeToast } from './toast'
 
 /**
  * 复制文本的统一出口（P3-3）。
@@ -49,7 +50,7 @@ export async function copyText(text: string): Promise<CopyOutcome> {
 /** 复制 + 统一提示：成功/失败各提示一次，失败带可执行指引。 */
 export async function copyTextWithToast(text: string, successTitle = t('mini.common.copied')): Promise<CopyOutcome> {
   const outcome = await copyText(text)
-  if (outcome.copied) Taro.showToast({ title: successTitle, icon: 'none' })
-  else Taro.showToast({ title: copyFailureHint(outcome.reason), icon: 'none' })
+  if (outcome.copied) feigeToast(successTitle)
+  else feigeToast(copyFailureHint(outcome.reason))
   return outcome
 }

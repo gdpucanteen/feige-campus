@@ -13,6 +13,7 @@ vi.mock('../../api/admin', () => ({
   listAdminMediaModerationQueue: vi.fn(),
   decideAdminMediaModeration: vi.fn(),
   getAdminMediaAuditUrl: vi.fn(),
+  getAdminMediaDownloadUrl: vi.fn(),
 }))
 
 const mockAdminApi = vi.mocked(await import('../../api/admin'), true)
@@ -138,6 +139,25 @@ describe('媒体审核台（P0-4，V2）', () => {
     await wrapper.vm.openPreview(wrapper.vm.rows[0])
     expect(openSpy).toHaveBeenCalledWith('https://cdn.example/signed.png', '_blank', 'noopener')
     openSpy.mockRestore()
+  })
+
+  it('下载原件走 admin download-url 并按需签发；失败如实告警', async () => {
+    mockAdminApi.getAdminMediaDownloadUrl.mockResolvedValue({
+      mediaId: MEDIA_ID, url: 'https://cdn.example/original.jpg', expiresAt: '2026-10-13T03:00:00Z',
+    } as never)
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null)
+    const wrapper = await mountPage()
+    expect(mockAdminApi.getAdminMediaDownloadUrl).not.toHaveBeenCalled()
+    await wrapper.vm.openOriginal(wrapper.vm.rows[0])
+    // 与审核预览分开：原件语义是 download-url（每次签发单独落审计），不能复用 audit-url。
+    expect(mockAdminApi.getAdminMediaDownloadUrl).toHaveBeenCalledWith(MEDIA_ID, { skipCache: true })
+    expect(mockAdminApi.getAdminMediaAuditUrl).not.toHaveBeenCalled()
+    expect(openSpy).toHaveBeenCalledWith('https://cdn.example/original.jpg', '_blank', 'noopener')
+    openSpy.mockRestore()
+
+    mockAdminApi.getAdminMediaDownloadUrl.mockRejectedValue(new Error('存储未配置'))
+    await wrapper.vm.openOriginal(wrapper.vm.rows[0])
+    expect(mockBox.alert).toHaveBeenLastCalledWith(expect.stringContaining('存储未配置'), expect.anything())
   })
 
   it('加载更多沿用当前筛选与游标；期间切了筛选则丢弃这一页', async () => {

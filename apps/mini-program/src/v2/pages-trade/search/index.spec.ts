@@ -590,3 +590,102 @@ describe('v2 搜索页 · 跑腿域（项1）', () => {
     wrapper.unmount()
   })
 })
+
+
+describe('v2 搜索页 · 分支补齐', () => {
+  it('四个域的输入提示与空态文案各自独立（不把内容域文案套到商品/跑腿）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      switchScope: (s: 'content' | 'goods' | 'user' | 'errand') => void
+      placeholder: string
+      emptyTitle: string
+    }
+    const seen = new Set<string>()
+    for (const scope of ['content', 'goods', 'user', 'errand'] as const) {
+      vm.switchScope(scope)
+      await flushPromises()
+      expect(vm.placeholder, `${scope} 缺输入提示`).toBeTruthy()
+      expect(vm.emptyTitle, `${scope} 缺空态引导`).toBeTruthy()
+      seen.add(`${scope}:${vm.placeholder}|${vm.emptyTitle}`)
+    }
+    expect(seen.size).toBe(4)
+    wrapper.unmount()
+  })
+
+  it('商品域：卖家缺席标"未知卖家"、价格按分渲染；还有下一页给上拉提示', async () => {
+    tradeApi.listListings.mockResolvedValue({
+      items: [
+        goodsListing('g-1', { seller: null, priceAmountMinor: 0 }),
+        goodsListing('g-2', { title: '完全不同的标题' }),
+      ],
+      nextCursor: 'c-next',
+      hasMore: true,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      switchScope: (s: 'content' | 'goods' | 'user' | 'errand') => void
+      query: string
+      handleSearch: () => Promise<void>
+      state: string
+    }
+    vm.switchScope('goods')
+    vm.query = '闲置'
+    await vm.handleSearch()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    expect(wrapper.text()).toContain('未知卖家')
+    expect(wrapper.text()).toContain('¥0')
+    expect(wrapper.text()).toContain('¥25')
+    expect(wrapper.text()).toContain('共')
+    expect(wrapper.text()).toContain('上拉')
+    expect(tradeApi.listListings).toHaveBeenCalledWith({ keyword: '闲置', limit: 20 })
+    wrapper.unmount()
+  })
+
+  it('商品域加载更多失败：留下已加载结果 + 给可点重试；重试成功后到底提示', async () => {
+    tradeApi.listListings
+      .mockResolvedValueOnce({ items: [goodsListing('g-1')], nextCursor: 'c1', hasMore: true })
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({ items: [goodsListing('g-2')], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      switchScope: (s: 'content' | 'goods' | 'user' | 'errand') => void
+      query: string
+      handleSearch: () => Promise<void>
+      loadMore: () => Promise<void>
+      goodsItems: unknown[]
+    }
+    vm.switchScope('goods')
+    vm.query = '闲置'
+    await vm.handleSearch()
+    await flushPromises()
+    await vm.loadMore()
+    await flushPromises()
+    expect(vm.goodsItems.length).toBe(1)
+    expect(wrapper.find('.feige-more--error').exists()).toBe(true)
+    await wrapper.find('.feige-more--error').trigger('tap')
+    await flushPromises()
+    expect(vm.goodsItems.length).toBe(2)
+    expect(wrapper.text()).toContain('没有更多')
+    wrapper.unmount()
+  })
+
+  it('用户域与跑腿域各自打自己的端点（参数名不串）', async () => {
+    contentApi.searchUsers.mockResolvedValue({ items: [{ userId: 'u-9', handle: '阿强' }], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      switchScope: (s: 'content' | 'goods' | 'user' | 'errand') => void
+      query: string
+      handleSearch: () => Promise<void>
+      state: string
+    }
+    vm.switchScope('user')
+    vm.query = '阿强'
+    await vm.handleSearch()
+    await flushPromises()
+    expect(contentApi.searchUsers).toHaveBeenCalledWith({ query: '阿强', limit: 20 })
+    expect(vm.state).toBe('success')
+    expect(wrapper.text()).toContain('阿强')
+    wrapper.unmount()
+  })
+})

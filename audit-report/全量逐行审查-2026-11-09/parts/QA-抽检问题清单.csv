@@ -1,0 +1,25 @@
+类别,ID,严重度,业务线,文件,声称行号,实际位置,判定,说明
+finding,W2-G-P1-001,P1,会员,server-v2/feige-money/src/main/java/com/feige/v2/money/application/RefundApplicationService.java,116-120,116-120,成立,refundableByOwner 仅放行 USER_WALLET+ownerId==order.userId()，与证据一致
+finding,W2-E-P1-001,P1,跑腿,apps/mini-program/src/v2/pages-trade/errand-order/index.vue,327-733,759,行号偏移,证据 squareMode 实际在 759 行（view==='list'&&activeTab==='OPEN'），不在声称的 327-733 区间；327 行是模板闭合 </view>；抢单广场事实成立（:346 注释 / :1221 loadOpenOrders）
+finding,W1-12-P1-001,P1,基建,server-v2/feige-bootstrap/src/main/resources/db/migration/V115__drop_user_credit_and_review_positive.sql,28,28,成立,28 行确为 DROP TABLE IF EXISTS user_credit;
+finding,W1-13-money,P1,基建,packages/api-contract/openapi.yaml,18042-18044,18353/18355,行号偏移,fee/price format:decimal 实际在 18353/18355 行，声称的 18042-18044 是 ErrandRiskMarkRequest 段，偏移约 311 行；AdminTimelineItem 确在 18340，decimal 问题成立
+finding,B3-P2-001,P2,论坛,server-v2/feige-social/src/main/java/com/feige/v2/social/application/CommentApplicationService.java,719-746,719-746,成立,foldByReport:719/unfold:734 仅 requireSameTenant，无 ctx.administrative()，与声称一致
+finding,B2-002,P2,二手,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/config/CommercePolicy.java,86,86,成立,86 行确为整数除法 floor；HALF_UP 对照在 SecondhandFeeSnapshot.java（同根因跨文件），声称行号本身准确
+finding,W2-F-P2-002,P2,横切,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/ForumSettingRegistry.java,178-201,178-201,成立,12 个开关 def=1，含 MONEY_WITHDRAWAL_ENABLED:200 def=1，与证据一致
+finding,F5-P2-001b,P2,横切,apps/admin/src/v2/layout/menu.ts,51,apps/admin/src/layout/index.vue:289-291,行号偏移,证据 iconOf(name){return ICON_MAP[name]??Odometer} 实际在 layout/index.vue:290，不在 menu.ts:51；menu.ts 实际路径是 apps/admin/src/layout/menu.ts（无 v2/）；图标回退 Odometer 问题成立（'Picture' 不在 ICON_MAP）
+finding,B1-001,P3,横切,server-v2/feige-kernel/src/main/java/com/feige/v2/kernel/money/Money.java,15,15,成立,15 行确为 Pattern [A-Z]{3}，不校验 ISO-4217
+finding,W2-B-003,P3,二手,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/trade/TradeOrderState.java,48,48,成立,48 行 case RESERVED 允许 target==SHIPPED，与证据一致
+clean,W1-03,无问题,论坛,server-v2/feige-social/src/main/java/com/feige/v2/social/application/ProfilePrivacyApplicationService.java,read_to=133,实际 132 行,通过,read_to=实际+1（-split "\n" 尾空串约定），确已读末行；grep 无危险模式
+clean,W1-03,无问题,论坛,server-v2/feige-social/src/main/java/com/feige/v2/social/domain/ContentInteractionVerb.java,read_to=21,实际 20 行,通过,同上 +1 约定；枚举 record，无危险模式
+clean,W1-03,无问题,论坛,server-v2/feige-social/src/main/java/com/feige/v2/social/port/ContentSummaryQueryPort.java,read_to=27,实际 26 行,通过,同上；端口接口，无危险模式
+clean,W1-03,无问题,论坛,server-v2/feige-social/src/main/java/com/feige/v2/social/port/DirectMessageRepository.java,read_to=114,实际 113 行,通过,同上；端口接口，无危险模式
+clean,W1-04,无问题,横切,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/PasswordAcceptance.java,read_to=67,实际 66 行,通过,同上；密码校验，无危险模式
+clean,W1-07bp1,无问题,基建,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/identity/JooqAccountAnonymizationAdapter.java,read_to=291,实际 290 行,通过,同上；catch:232 处理 duplicate key 非空块；按 account_id 全局唯一查询无租户问题
+clean,W1-07bp1,无问题,基建,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/identity/JooqGrowthTaskRepository.java,read_to=101,实际 100 行,通过,同上；按 accountId 查询，account_id 全局唯一
+clean,W1-09bq1,无问题,横切,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/StatsCounterProjectionIT.java,read_to=132,实际 131 行,通过,同上；真 MySQL IT，无危险模式
+clean,W1-09bq2,无问题,横切,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/social/SocialCommentRollbackIT.java,read_to=445,实际 444 行,通过,同上；测试 IT，无危险模式
+clean,W1-11p1,无问题,二手,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandRefundNegotiationTest.java,read_to=233,实际 232 行,通过,同上；测试，无危险模式
+systemic,W1-17q1,横切,横切,01-覆盖账本.csv 中 91 个文件 read_to_line=0,,合并工具缺陷,源 ledger W1-17q1-ledger.csv schema=file,lines,status,notes（status=read），合并说明 §1 声明 read_to_line=lines，但实际 master 留空=0；非审查者造假，是合并映射漏填
+systemic,W1-07bp2,基建,基建,01-覆盖账本.csv 中 82 个文件 read_to_line=0,,合并工具缺陷,源 ledger lines_read=1-218 形式，合并说明 §1 声明取尾，但 master 留空=0；源 ledger 实际读了 1-218 全段，非未读
+systemic,W1-06,基建,基建,01-覆盖账本.csv 中 142 个文件 lines_read 远短于实际,部分真缺读,真缺读,V2WebConfiguration lines_read=104/实际241；AdminIpWhitelistProperties lines_read=50/实际152；reviewed=full 但只读了 33-43%；同批也有 50-85 行文件接近实际，lines_read 列不可靠
+systemic,W1-05,基建,基建,01-覆盖账本.csv 中 142 个文件 read_to_line 比实际少 ~18 行,尾部短读,轻度缺读,源 B5 ledger lines=874 但实际文件 946；AiChargePolicy 声称 66 行实际 75 行（漏读 ceilPerThousand 尾部+defaults()）；审查者行数统计偏小，尾部未读

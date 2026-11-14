@@ -13,7 +13,8 @@
 
       <view class="v2-security__field">
         <text class="v2-security__label">{{ t('mini.security.currentPassword') }}</text>
-        <input
+        <view class="v2-security__control">
+          <input
           v-model="form.currentPassword"
           class="v2-security__input"
           type="text"
@@ -21,11 +22,14 @@
           :placeholder="t('mini.security.currentPasswordPlaceholder')"
           :disabled="submitting"
         >
+          <text v-if="!form.currentPassword" class="v2-security__ph">{{ t('mini.security.currentPasswordPlaceholder') }}</text>
+        </view>
       </view>
 
       <view class="v2-security__field">
         <text class="v2-security__label">{{ t('mini.security.newPassword') }}</text>
-        <input
+        <view class="v2-security__control">
+          <input
           v-model="form.newPassword"
           class="v2-security__input"
           type="text"
@@ -33,6 +37,8 @@
           :placeholder="t('mini.security.newPasswordPlaceholder')"
           :disabled="submitting"
         >
+          <text v-if="!form.newPassword" class="v2-security__ph">{{ t('mini.security.newPasswordPlaceholder') }}</text>
+        </view>
       </view>
 
       <text v-if="formError" class="v2-security__field-error">{{ formError }}</text>
@@ -63,7 +69,8 @@
 
       <view class="v2-security__field">
         <text class="v2-security__label">{{ t('mini.security.currentPasswordConfirm') }}</text>
-        <input
+        <view class="v2-security__control">
+          <input
           v-model="sqForm.currentPassword"
           class="v2-security__input"
           type="text"
@@ -71,6 +78,8 @@
           :placeholder="t('mini.security.currentPasswordConfirmPlaceholder')"
           :disabled="sqBusy"
         >
+          <text v-if="!sqForm.currentPassword" class="v2-security__ph">{{ t('mini.security.currentPasswordConfirmPlaceholder') }}</text>
+        </view>
       </view>
 
       <view
@@ -91,12 +100,15 @@
             </text>
           </view>
         </picker>
-        <input
+        <view class="v2-security__control">
+          <input
           v-model="sqRows[index].answer"
           class="v2-security__input"
           :placeholder="sqRows[index].key ? t('mini.tpl.enter-answer-case-insensitive') : t('mini.tpl.choose-a-question-first')"
           :disabled="sqBusy || !sqRows[index].key"
         >
+          <text v-if="!sqRows[index].answer" class="v2-security__ph">{{ sqRows[index].key ? t('mini.tpl.enter-answer-case-insensitive') : t('mini.tpl.choose-a-question-first') }}</text>
+        </view>
       </view>
 
       <view class="v2-security__sq-actions">
@@ -156,12 +168,110 @@
       </view>
       <text v-if="sessionActionError" class="v2-security__error">{{ sessionActionError }}</text>
     </view>
+
+    <!-- V72 自助权限：让受限账号也能看懂"我到底有哪些权限"，不再靠入口显隐猜 -->
+    <view class="v2-security__card">
+      <text class="v2-security__card-title">
+        <view class="feige-i feige-i-shield-indigo v2-security__card-title-icon" />
+        <text>{{ t('mini.security.permissionsTitle') }}</text>
+      </text>
+      <text class="v2-security__card-hint">{{ t('mini.security.permissionsHint') }}</text>
+
+      <text v-if="permissionsState === 'loading'" class="v2-security__card-hint">{{ t('mini.security.permissionsLoading') }}</text>
+      <view v-else-if="permissionsState === 'error'" class="v2-security__field">
+        <text class="v2-security__error">{{ permissionsError }}</text>
+        <button class="v2-security__sq-toggle feige-press" @tap="loadPermissions">{{ t('mini.tpl.retry') }}</button>
+      </view>
+      <template v-else-if="permissions">
+        <text class="v2-security__card-hint">
+          {{ permissions.source === 'CUSTOM'
+            ? t('mini.security.permissionsCustom', { p1: permissions.roleName || '-' })
+            : t('mini.security.permissionsBuiltin') }}
+        </text>
+        <view v-if="permissions.permissions.length" class="v2-security__perm-list">
+          <view v-for="item in permissions.permissions" :key="item.key" class="v2-security__perm-row">
+            <text class="v2-security__perm-label">{{ item.label }}</text>
+            <text class="v2-security__perm-key">{{ item.key }}</text>
+          </view>
+        </view>
+        <text v-else class="v2-security__card-hint">{{ t('mini.security.permissionsEmpty') }}</text>
+      </template>
+    </view>
+
+    <!-- 管理员 TOTP 两步验证：enrollMfa / verifyMfa 的后台能力出口；普通账号不展示 -->
+    <view v-if="isAdmin" class="v2-security__card">
+      <text class="v2-security__card-title">
+        <view class="feige-i feige-i-lock-indigo v2-security__card-title-icon" />
+        <text>{{ t('mini.security.mfaTitle') }}</text>
+      </text>
+      <text class="v2-security__card-hint">{{ t('mini.security.mfaHint') }}</text>
+
+      <text v-if="mfaState === 'loading'" class="v2-security__card-hint">{{ t('mini.security.mfaLoading') }}</text>
+      <text v-else-if="mfaState === 'error'" class="v2-security__error">{{ mfaError }}</text>
+      <text v-else-if="mfaState === 'enrolled'" class="v2-security__done">{{ t('mini.security.mfaEnrolled') }}</text>
+
+      <template v-else>
+        <view v-if="mfaStep === 'idle'" class="v2-security__field">
+          <button class="v2-security__submit feige-press" :disabled="mfaBusy" @tap="mfaStep = 'password'">
+            {{ t('mini.security.mfaStart') }}
+          </button>
+        </view>
+
+        <view v-if="mfaStep === 'password'" class="v2-security__field">
+          <text class="v2-security__label">{{ t('mini.security.currentPassword') }}</text>
+          <view class="v2-security__control">
+          <input
+            v-model="mfaPassword"
+            class="v2-security__input"
+            type="text"
+            :password="true"
+            :placeholder="t('mini.security.mfaPasswordPlaceholder')"
+            :disabled="mfaBusy"
+          >
+          <text v-if="!mfaPassword" class="v2-security__ph">{{ t('mini.security.mfaPasswordPlaceholder') }}</text>
+        </view>
+          <text class="v2-security__card-hint">{{ t('mini.security.mfaPasswordHint') }}</text>
+          <button class="v2-security__submit feige-press" :disabled="!mfaPassword || mfaBusy" @tap="startMfaEnroll">
+            {{ mfaBusy ? t('mini.tpl.submitting') : t('mini.security.mfaGenerate') }}
+          </button>
+        </view>
+
+        <view v-if="mfaStep === 'challenge'" class="v2-security__field">
+          <text class="v2-security__card-hint">{{ t('mini.security.mfaScanHint') }}</text>
+          <view class="v2-security__secret">
+            <text class="v2-security__secret-label">{{ t('mini.security.mfaSecret') }}</text>
+            <text class="v2-security__secret-value">{{ mfaSecret || '-' }}</text>
+          </view>
+          <button class="v2-security__sq-toggle feige-press" @tap="copyMfaSecret">{{ t('mini.security.mfaCopySecret') }}</button>
+          <text class="v2-security__card-hint">{{ t('mini.security.mfaExpires', { p1: formatDateTime(mfaChallenge?.expiresAt) }) }}</text>
+          <text class="v2-security__label">{{ t('mini.security.mfaCode') }}</text>
+          <view class="v2-security__control">
+          <input
+            v-model="mfaCode"
+            class="v2-security__input"
+            type="text"
+            :maxlength="16"
+            :placeholder="t('mini.security.mfaCodePlaceholder')"
+            :disabled="mfaBusy"
+          >
+          <text v-if="!mfaCode" class="v2-security__ph">{{ t('mini.security.mfaCodePlaceholder') }}</text>
+        </view>
+          <button class="v2-security__submit feige-press" :disabled="!mfaCode || mfaBusy" @tap="confirmMfa">
+            {{ mfaBusy ? t('mini.tpl.submitting') : t('mini.security.mfaConfirm') }}
+          </button>
+        </view>
+
+        <text v-if="mfaError" class="v2-security__error">{{ mfaError }}</text>
+        <text v-if="mfaDoneText" class="v2-security__done">{{ mfaDoneText }}</text>
+      </template>
+    </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
 <script setup lang="ts">
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -184,20 +294,28 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import {
   changePassword,
+  enrollMfa,
   enrollSecurityQuestions,
   getSecurityQuestionStatus,
   listSessions,
+  mfaStatus,
+  myPermissions,
   revokeSession,
+  verifyMfa,
 } from '../../services/api/identity'
 import { V2ApiError, apiClient, createTaroTokenStore } from '../../services/api/client'
+// 登录优化批次：退出当前设备即抑制无感重登，否则 auth 页会把用户自动签回（违背退出意图）。
+import { markLoggedOut } from '../../services/auth/silent-login'
 import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime } from '../../pages/shared/page-utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.profile.accountSecurity')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type DeviceSession = components['schemas']['AuthSession']
@@ -263,6 +381,8 @@ async function confirmRevoke(session: DeviceSession): Promise<void> {
   try {
     await revokeSession(session.id)
     if (session.current) {
+      // 退出当前设备 = 登出：抑制无感重登，送回登录页停在"微信一键登录"按钮态
+      markLoggedOut()
       tokenStore.clear()
       // 旧会话的读缓存整体失效，避免下个账号读到上一账号的数据
       apiClient.clearCache()
@@ -349,8 +469,10 @@ async function loadSq(): Promise<void> {
   sqLoadError.value = ''
   try {
     const status = await getSecurityQuestionStatus()
-    sqCatalog.value = status.catalog
-    sqEnrolledKeys.value = [...status.enrolledKeys]
+    // catalog 缺失时模板里的 sqLabelsForRow 会在 .filter 上抛 TypeError，
+    // 把改密表单整页盖掉（7.补.81 实测）。缺目录只等于"没有可选题目"，不该整页崩。
+    sqCatalog.value = status.catalog ?? []
+    sqEnrolledKeys.value = [...(status.enrolledKeys ?? [])]
   } catch (cause) {
     sqLoadError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-security-questions-try-again-late'))
   }
@@ -402,7 +524,7 @@ async function submitSq(): Promise<void> {
     })
     sqForm.currentPassword = ''
     sqRows.value = sqRows.value.map(row => ({ key: row.key, label: row.label, answer: '' }))
-    await Taro.showToast({ title: t('mini.tpl.security-questions-enrolled'), icon: 'success' })
+    feigeToast(t('mini.tpl.security-questions-enrolled'), { icon: 'success' })
     await loadSq()
   } catch (cause) {
     sqError.value = errorTextOf(cause, t('mini.tpl.failed-to-register-security-questions-try-again-'))
@@ -411,7 +533,118 @@ async function submitSq(): Promise<void> {
   }
 }
 
-defineExpose({
+// ==================== 我的权限 + 管理员 MFA ====================
+
+type PermissionsView = components['schemas']['AuthPermissionsView']
+type MfaChallenge = components['schemas']['MfaEnrollChallenge']
+
+const permissions = ref<PermissionsView | null>(null)
+const permissionsState = ref<'loading' | 'ready' | 'error'>('loading')
+const permissionsError = ref('')
+const isAdmin = computed(() => permissions.value?.isAdmin === true)
+
+const mfaState = ref<'loading' | 'idle' | 'enrolled' | 'error'>('loading')
+const mfaStep = ref<'idle' | 'password' | 'challenge'>('idle')
+const mfaPassword = ref('')
+const mfaCode = ref('')
+const mfaBusy = ref(false)
+const mfaError = ref('')
+const mfaDoneText = ref('')
+const mfaChallenge = ref<MfaChallenge | null>(null)
+
+const mfaSecret = computed(() => {
+  const uri = mfaChallenge.value?.provisioningUri ?? ''
+  const query = uri.split('?')[1] ?? ''
+  const pair = query.split('&').find(part => part.startsWith('secret='))
+  return pair ? decodeURIComponent(pair.slice('secret='.length)) : ''
+})
+
+async function loadPermissions(): Promise<void> {
+  permissionsState.value = 'loading'
+  permissionsError.value = ''
+  try {
+    permissions.value = await myPermissions()
+    permissionsState.value = 'ready'
+  } catch (cause) {
+    permissionsState.value = 'error'
+    permissionsError.value = errorTextOf(cause, t('mini.security.permissionsLoadFailed'))
+  }
+}
+
+async function loadMfa(): Promise<void> {
+  if (!isAdmin.value) {
+    mfaState.value = 'idle'
+    return
+  }
+  mfaState.value = 'loading'
+  mfaError.value = ''
+  try {
+    const status = await mfaStatus()
+    mfaState.value = status.enrolled ? 'enrolled' : 'idle'
+  } catch (cause) {
+    mfaState.value = 'error'
+    mfaError.value = errorTextOf(cause, t('mini.security.mfaLoadFailed'))
+  }
+}
+
+async function startMfaEnroll(): Promise<void> {
+  if (mfaBusy.value) return
+  mfaError.value = ''
+  mfaDoneText.value = ''
+  if (mfaPassword.value.length < 8 || mfaPassword.value.length > 128) {
+    mfaError.value = t('mini.security.mfaPasswordInvalid')
+    return
+  }
+  mfaBusy.value = true
+  try {
+    mfaChallenge.value = await enrollMfa({ method: 'TOTP', currentPassword: mfaPassword.value })
+    mfaPassword.value = ''
+    mfaStep.value = 'challenge'
+  } catch (cause) {
+    if (cause instanceof V2ApiError && cause.code === 'CONFLICT') {
+      mfaState.value = 'enrolled'
+      mfaDoneText.value = t('mini.security.mfaAlreadyEnrolled')
+    } else if (cause instanceof V2ApiError && cause.code === 'ACCESS_DENIED') {
+      mfaError.value = t('mini.security.mfaAdminOnly')
+    } else {
+      mfaError.value = errorTextOf(cause, t('mini.security.mfaEnrollFailed'))
+    }
+  } finally {
+    mfaBusy.value = false
+  }
+}
+
+async function confirmMfa(): Promise<void> {
+  if (mfaBusy.value || !mfaChallenge.value) return
+  mfaError.value = ''
+  const code = mfaCode.value.trim()
+  if (!/^[0-9A-Za-z-]{4,16}$/.test(code)) {
+    mfaError.value = t('mini.security.mfaCodeInvalid')
+    return
+  }
+  mfaBusy.value = true
+  try {
+    const result = await verifyMfa({ method: 'TOTP', challengeId: mfaChallenge.value.challengeId, code })
+    if (!result.verified) {
+      mfaError.value = t('mini.security.mfaVerifyFailed')
+      return
+    }
+    mfaCode.value = ''
+    mfaChallenge.value = null
+    mfaStep.value = 'idle'
+    mfaState.value = 'enrolled'
+    mfaDoneText.value = t('mini.security.mfaSuccess')
+  } catch (cause) {
+    mfaError.value = errorTextOf(cause, t('mini.security.mfaVerifyFailed'))
+  } finally {
+    mfaBusy.value = false
+  }
+}
+
+async function copyMfaSecret(): Promise<void> {
+  if (!mfaSecret.value) return
+  await Taro.setClipboardData({ data: mfaSecret.value }).catch(() => undefined)
+}defineExpose({
   form,
   canSubmit,
   submitting,
@@ -435,11 +668,30 @@ defineExpose({
   submitSq,
   sqLabelsForRow,
   onPickQuestion,
+  permissions,
+  permissionsState,
+  permissionsError,
+  isAdmin,
+  loadPermissions,
+  mfaState,
+  mfaStep,
+  mfaPassword,
+  mfaCode,
+  mfaBusy,
+  mfaError,
+  mfaDoneText,
+  mfaChallenge,
+  mfaSecret,
+  loadMfa,
+  startMfaEnroll,
+  confirmMfa,
+  copyMfaSecret,
 })
 
 onMounted(() => {
   void loadSessions()
   void loadSq()
+  void loadPermissions().then(() => loadMfa())
 })
 </script>
 
@@ -463,16 +715,25 @@ onMounted(() => {
   }
   &__card-title { display: flex; align-items: center; gap: 12rpx; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__card-title-icon { width: 32rpx; height: 32rpx; }
-  &__card-hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__card-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
   &__field { display: flex; flex-direction: column; gap: 8rpx; }
   &__label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__control { position: relative; }
+  &__ph {
+    position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+    display: flex; align-items: center;
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.4;
+    color: var(--feige-text-placeholder);
+    pointer-events: none;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   &__input {
     min-height: 80rpx;
     padding: 8rpx 0;
     border-radius: 0;
     background: transparent;
     border: 0;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
     box-sizing: border-box;
@@ -484,9 +745,9 @@ onMounted(() => {
       &::placeholder { color: var(--feige-text-tertiary); }
     }
   }
-  &__field-error { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__field-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
   &__picker { display: flex; align-items: center; }
-  &__picker-placeholder { color: var(--feige-text-tertiary); }
+  &__picker-placeholder { color: var(--feige-text-placeholder); }
   &__sq-actions { display: flex; gap: 16rpx; }
   &__sq-toggle {
     width: auto; min-width: 0; height: 64rpx; line-height: 64rpx; padding: 0 30rpx;
@@ -495,11 +756,34 @@ onMounted(() => {
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
+  &__perm-list {
+    display: flex; flex-direction: column; gap: 0;
+    border-top: var(--feige-divider-width) solid var(--feige-divider-color);
+  }
+  &__perm-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 20rpx;
+    padding: 18rpx 0;
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
+  }
+  &__perm-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__perm-key { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__secret {
+    padding: 18rpx 20rpx;
+    border: var(--feige-card-border-width) solid var(--feige-card-border-color);
+    border-radius: var(--feige-card-radius);
+    background: var(--feige-card-bg);
+    display: flex; flex-direction: column; gap: 8rpx;
+  }
+  &__secret-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__secret-value { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); word-break: break-all; }
   &__submit {
-    height: 84rpx;
-    line-height: 84rpx;
+    /* 底部全宽提交条统一 88rpx：与提现（v2-withdraw__cta）、骑手入驻（v2-rider__primary）同高。
+       此前这里是 84rpx，390 下量到 44px，另两处 46px，同一语义两种高度。 */
+    height: 88rpx;
+    line-height: 88rpx;
+    text-align: center;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-on-cta);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
@@ -507,27 +791,27 @@ onMounted(() => {
     margin-top: 8rpx;
     &::after { border: 0; }
     &:active { transform: scale(0.98); background: var(--feige-cta-press); }
-    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   }
-  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
-  &__hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-warning); line-height: 1.5; }
-  &__done { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
+  &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-warning); line-height: 1.5; }
+  &__done { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); }
   &__sessions { display: flex; flex-direction: column; }
   &__session {
     display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
     padding: 20rpx 0;
-    & + & { border-top: 1rpx solid var(--feige-hairline); }
+    & + & { border-top: var(--feige-divider-width) solid var(--feige-divider-color); }
   }
   &__session-main { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
   &__session-name { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-  &__session-meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__session-meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__session-revoke {
     flex-shrink: 0;
     margin: 0;
     /* Taro button-core 默认 width:100%——不重置会独占整行、把会话文字列挤成 0 宽竖排 */
     width: auto; min-width: 0;
     height: 60rpx; line-height: 60rpx; padding: 0 26rpx;
-    background: var(--feige-danger-bg); color: var(--feige-danger);
+    background: var(--feige-danger-bg); color: var(--feige-danger-text);
     border: 0; border-radius: var(--feige-radius-full); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }

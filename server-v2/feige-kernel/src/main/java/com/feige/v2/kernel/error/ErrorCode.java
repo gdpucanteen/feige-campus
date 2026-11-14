@@ -109,6 +109,7 @@ public enum ErrorCode {
     REFUND_EXCEEDS_PAID(50_008, 409, "退款金额超过可退余额", false),
     REFUND_ALREADY_FINAL(50_009, 409, "退款已到达终态", false),
     WITHDRAW_INSUFFICIENT_BALANCE(50_010, 409, "可提现余额不足", false),
+    TRADE_FUNDS_MATCH_ONLY(50_012, 409, "平台仅提供信息撮合，不代收交易款，请与对方自行结算", false),
 
     // ---- 账本与结算 (55xxx) ----
     LEDGER_IMBALANCE(55_001, 500, "账本借贷不平", false),
@@ -140,6 +141,12 @@ public enum ErrorCode {
     ERRAND_DISPUTE_ALREADY_OPEN(60_018, 409, "异议已打开，请等待裁决", false),
     /** 履约配置的费用区间依赖违规（起送价 > 上限等）：与证据依赖违规同为 422，页面按改配置提示。 */
     ERRAND_FEE_POLICY_VIOLATED(60_019, 422, "费用区间配置非法", false),
+    /** 定向邀约（V175）：订单当前不是"可接单"态，或已经有骑手，不能再点名邀约。 */
+    ERRAND_INVITE_NOT_ALLOWED(60_020, 409, "该订单当前状态不能邀约骑手", false),
+    /** 定向邀约：邀约不存在，或不属于当前骑手（不区分"没有"与"不是你的"，避免探测他人邀约）。 */
+    ERRAND_INVITE_NOT_FOUND(60_021, 404, "邀约不存在或已不属于你", false),
+    /** 定向邀约：邀约已过期、已拒绝，或订单已经被接走，不能再回应。 */
+    ERRAND_INVITE_CLOSED(60_022, 409, "邀约已过期或已结束", false),
 
     // ---- 内容策略与审核 (65xxx) ----
     CONTENT_STATE_TRANSITION_DENIED(65_001, 409, "内容状态迁移非法", false),

@@ -1,5 +1,19 @@
 <template>
   <div class="v2-approvals">
+    <el-card class="v2-approvals__summary" shadow="never">
+      <div class="v2-approvals__summary-inner">
+        <div>
+          <div class="v2-approvals__summary-label">{{ t('admin.v2.approvals.summaryPending') }}</div>
+          <div class="v2-approvals__summary-value">
+            <span v-if="summaryLoading">…</span>
+            <span v-else-if="summaryError" class="v2-approvals__summary-error">{{ t('admin.v2.approvals.summaryLoadFailed') }}</span>
+            <span v-else>{{ summary?.pendingCount ?? 0 }}</span>
+          </div>
+        </div>
+        <p class="v2-approvals__summary-hint">{{ t('admin.v2.approvals.summaryHint') }}</p>
+      </div>
+    </el-card>
+
     <el-card>
       <template #header>
         <div class="v2-approvals__bar">
@@ -31,39 +45,57 @@
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.approvals.empty')" />
 
       <template v-else>
-        <el-table v-loading="list.phase.value === 'loading'" :data="list.rows.value" class="v2-approvals__table">
-          <el-table-column :label="t('admin.v2.approvals.colAction')" min-width="190">
+        <el-table v-loading="list.phase.value === 'loading'" :data="list.rows.value" class="v2-approvals__table"
+                  :fit="true">
+          <!-- 2026-11-13：9 列 1420 对 1082，中部还有 400px 左右固定列，申请/到期时间被推出视口。
+               动作、目标、金额、时间逐列压缩，审批仍保持时间双行完整可读，结果 9 列 1082，一屏无横滚。 -->
+          <el-table-column fixed="left" :label="t('admin.v2.approvals.colAction')" width="100">
             <template #default="{ row }">{{ approvalActionText(asRow(row).action) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.approvals.colTarget')" min-width="210">
+          <el-table-column :label="t('admin.v2.approvals.colTarget')" width="110">
             <template #default="{ row }">
               <div>{{ targetTypeText(asRow(row).targetType) }}</div>
-              <code class="v2-approvals__code">…{{ tail(asRow(row).targetId) }}</code>
+              <code class="v2-approvals__code" :title="asRow(row).targetId ?? ''">…{{ tail(asRow(row).targetId) }}</code>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.approvals.colAmount')" width="130" align="right">
+          <el-table-column :label="t('admin.v2.approvals.colAmount')" width="105" align="right">
             <template #default="{ row }">
               {{ asRow(row).amountMinor == null ? '—' : formatMoneyMinor(asRow(row).amountMinor ?? 0, asRow(row).currency) }}
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.approvals.colState')" width="120">
+          <el-table-column :label="t('admin.v2.approvals.colState')" width="112">
             <template #default="{ row }">
               <el-tag :type="stateTag(asRow(row).state)">{{ approvalStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.approvals.colVotes')" width="90" align="center">
+          <el-table-column :label="t('admin.v2.approvals.colVotes')" width="85" align="center">
             <template #default="{ row }">{{ asRow(row).approvedCount }} / {{ asRow(row).requiredApprovals }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.approvals.colRequester')" width="130">
-            <template #default="{ row }">{{ shortId(asRow(row).requestedBy) }}</template>
+          <el-table-column :label="t('admin.v2.approvals.colRequester')" width="150">
+            <template #default="{ row }">
+              <span :title="asRow(row).requestedBy ?? ''">{{ shortId(asRow(row).requestedBy) }}</span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.approvals.colRequestedAt')" width="170">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).requestedAt) || '—' }}</template>
+          <el-table-column :label="t('admin.v2.approvals.colRequestedAt')" width="120">
+            <template #default="{ row }">
+              <span v-if="timeParts(asRow(row).requestedAt)" class="v2-approvals__time">
+                <span>{{ timeParts(asRow(row).requestedAt)!.date }}</span>
+                <span class="v2-approvals__time-sub">{{ timeParts(asRow(row).requestedAt)!.time }}</span>
+              </span>
+              <span v-else>—</span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.approvals.colExpiresAt')" width="170">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).expiresAt) || '—' }}</template>
+          <el-table-column :label="t('admin.v2.approvals.colExpiresAt')" width="120">
+            <template #default="{ row }">
+              <span v-if="timeParts(asRow(row).expiresAt)" class="v2-approvals__time">
+                <span>{{ timeParts(asRow(row).expiresAt)!.date }}</span>
+                <span class="v2-approvals__time-sub">{{ timeParts(asRow(row).expiresAt)!.time }}</span>
+              </span>
+              <span v-else>—</span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="270" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="180" fixed="right"
+                           class-name="v2-approvals__actions-col">
             <template #default="{ row }">
               <el-button size="small" plain :disabled="list.busy.value"
                          @click="openDetail(asRow(row))">{{ t('admin.v2.approvals.detail') }}</el-button>
@@ -90,7 +122,7 @@
     </el-card>
 
     <el-dialog v-model="createVisible" :title="t('admin.v2.approvals.createTitle')" width="560px">
-      <el-form label-width="110px">
+      <el-form label-width="128px">
         <el-form-item :label="t('admin.v2.approvals.formAction')">
           <el-select v-model="createForm.action" class="v2-approvals__wide" data-testid="approval-create-action">
             <el-option v-for="value in APPROVAL_ACTION_DOMAIN" :key="value" :value="value" :label="approvalActionText(value)" />
@@ -126,7 +158,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="decisionVisible" :title="decisionTitle" width="520px">
+    <el-dialog v-model="decisionVisible" :title="decisionTitle" width="560px">
       <p class="v2-approvals__dialog-fact">
         {{ decisionRow ? approvalActionText(decisionRow.action) : '—' }} · {{ targetTypeText(decisionRow?.targetType) }} · …{{ tail(decisionRow?.targetId) }} ·
         {{ decisionRow?.amountMinor == null ? '—' : formatMoneyMinor(decisionRow.amountMinor ?? 0, decisionRow.currency ?? 'CNY') }}
@@ -196,8 +228,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
-  createApproval, decideApproval, getApproval, listApprovals,
-  type AdminApproval, type AdminApprovalCreateRequest, type AdminApprovalState,
+  createApproval, decideApproval, getApproval, getApprovalSummary, listApprovals,
+  type AdminApproval, type AdminApprovalCreateRequest, type AdminApprovalState, type AdminApprovalSummary,
 } from '../../api/admin'
 import { APPROVAL_ACTION_DOMAIN, APPROVAL_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
@@ -219,8 +251,31 @@ const list = useCursorList<AdminApproval, {
   }),
 })
 
+/**
+ * 待复核存量汇总（GET /admin/approvals/summary）：与侧栏角标同口径（只数未过期的 PENDING）。
+ * 单列一张卡是因为角标只在导航上，进页面后看不到总量；复核完一单要能立刻看到盘子在变小。
+ * 读失败如实报错、不显示 0——0 会被误读成"没有待办了"。
+ */
+const summary = ref<AdminApprovalSummary | null>(null)
+const summaryLoading = ref(true)
+const summaryError = ref('')
+
+async function loadSummary(): Promise<void> {
+  summaryLoading.value = true
+  summaryError.value = ''
+  try {
+    summary.value = await getApprovalSummary({ skipCache: true })
+  } catch (cause) {
+    summary.value = null
+    summaryError.value = describeActionFailure(cause)
+  } finally {
+    summaryLoading.value = false
+  }
+}
+
 onMounted(() => {
   void list.reload()
+  void loadSummary()
 })
 
 function asRow(row: unknown): AdminApproval {
@@ -232,7 +287,15 @@ function tail(value: string | null | undefined): string {
 }
 
 function shortId(value: string | null | undefined): string {
-  return value ? value.slice(0, 8) : '—'
+  return value ? `${value.slice(0, 8)}…${value.slice(-4)}` : '—'
+}
+
+/** 120px 列放不下完整时间戳：日期一行、时刻一行，避免浏览器从中间硬折成三行。 */
+function timeParts(value: string | null | undefined): { date: string; time: string } | null {
+  const text = formatRfc3339(value ?? undefined)
+  if (!text) return null
+  const [date, time = ''] = text.split(' ')
+  return { date, time }
 }
 
 function approvalStateText(value: string | undefined): string {
@@ -381,6 +444,7 @@ async function submitCreate(): Promise<void> {
     createVisible.value = false
     ElMessage.success(t('admin.v2.approvals.created'))
     await list.reload()
+    await loadSummary()
   } catch (cause) {
     createError.value = describeActionFailure(cause)
   } finally {
@@ -425,6 +489,7 @@ async function submitDecision(): Promise<void> {
     decisionVisible.value = false
     ElMessage.success(t('admin.v2.approvals.decided'))
     await list.reload()
+    await loadSummary()
   } catch (cause) {
     decisionError.value = describeActionFailure(cause)
   } finally {
@@ -480,15 +545,38 @@ async function openDetail(row: AdminApproval): Promise<void> {
   color: var(--el-text-color-secondary);
 }
 .v2-approvals__phase--error {
-  color: var(--el-color-danger);
+  color: var(--feige-danger-text);
+}
+/* 180px 单行：详情 + 通过 + 驳回；到期时间已缩到 120px 双行，不再被固定列压住。 */
+.v2-approvals__table :deep(.v2-approvals__actions-col .cell) {
+  white-space: nowrap;
+  padding: 6px 8px;
+}
+.v2-approvals__table :deep(.v2-approvals__actions-col .cell .el-button) {
+  margin: 0 0 0 6px;
+  padding: 5px 9px;
+}
+.v2-approvals__table :deep(.v2-approvals__actions-col .cell .el-button:first-child) {
+  margin-left: 0;
+}
+.v2-approvals__time {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.v2-approvals__time-sub {
+  color: var(--feige-text-secondary);
+  font-size: 12px;
 }
 .v2-approvals__more {
   margin-top: 12px;
   text-align: center;
 }
 .v2-approvals__code {
-  color: var(--el-text-color-secondary);
+  color: var(--feige-text-secondary);
   font-size: 12px;
+  white-space: nowrap;
 }
 .v2-approvals__wide {
   width: 100%;
@@ -504,5 +592,43 @@ async function openDetail(row: AdminApproval): Promise<void> {
 }
 .v2-approvals__detail-title {
   margin: 16px 0 8px;
+}
+.v2-approvals__summary {
+  margin-bottom: 16px;
+}
+.v2-approvals__summary-inner {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+/* 数字块不参与收缩：否则右侧说明一长，"待复核存量"就被挤成两行。 */
+.v2-approvals__summary-inner > div:first-child {
+  flex: none;
+}
+.v2-approvals__summary-label {
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.v2-approvals__summary-value {
+  margin-top: 2px;
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--feige-text-primary);
+}
+.v2-approvals__summary-error {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--feige-danger-text);
+}
+.v2-approvals__summary-hint {
+  margin: 0;
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+  max-width: 560px;
 }
 </style>

@@ -1,0 +1,5 @@
+dump-user-credit: SKIP（表 user_credit 在 feige_campus_v2 里不存在）
+时间: 2026-11-10T06:33:00.8730413+08:00
+容器: feige-v2-mysql  库: feige_campus_v2
+含义: V115 已经执行过 DROP TABLE user_credit，本次发布没有可备份对象。
+注意: 这不是"备份成功"，是"已经没有这张表"——回滚边界见 V2-RELEASE-CHECKLIST.md §3.2。

@@ -1,14 +1,17 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- 整页低代码宿主：invite-lowcode 已发布 → 渲染整页；未发布/失败 → 原生兜底 -->
+  <LowcodeShell page-key="invite-lowcode">
   <view class="v2-invite">
+    <LowcodeShell page-key="invite-shell" />
+    <!-- 公共页头（FeigeTopbar）：全站二级页统一 88rpx 高 / 32rpx 居中标题 -->
+    <FeigeTopbar :title="t('mini.invite.title')" />
     <view class="v2-invite__hero">
-      <text class="v2-invite__title">{{ t('mini.invite.title') }}</text>
       <text class="v2-invite__intro">{{ t('mini.invite.intro') }}</text>
     </view>
 
-    <view v-if="phase === 'loading'" class="v2-invite__phase">{{ t('mini.common.loading') }}</view>
-    <view v-else-if="phase === 'error'" class="v2-invite__phase" @tap="load">
-      {{ t('mini.invite.loadFailed') }} · {{ t('mini.common.retry') }}
-    </view>
+    <feige-loading v-if="phase === 'loading'" />
+    <FeigeErrorPhase v-else-if="phase === 'error'" :text="t('mini.invite.loadFailed')" @retry="load" />
     <template v-else>
       <view class="v2-invite__stats">
         <view class="v2-invite__stat">
@@ -209,9 +212,11 @@
       </view>
     </view>
   </view>
+  </LowcodeShell>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
 /**
  * V2 邀请同学页（V133 建码/兑换 + V136 阶梯 + V137 被邀请人进度与海报 + V140 排行榜）。
  *
@@ -227,8 +232,14 @@
  * </ul>
  */
 import { computed, onMounted, ref } from 'vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import Taro, { useShareAppMessage } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 import {
   ensureMyInviteCode,
   getInviteLeaderboard,
@@ -256,6 +267,7 @@ import {
 } from '../../shared/poster/poster-shared'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.invite.title')
 const isWeapp = process.env.TARO_ENV === 'weapp'
 
 const phase = ref<'loading' | 'success' | 'error'>('loading')
@@ -371,9 +383,9 @@ async function refreshCode(): Promise<void> {
   busy.value = true
   try {
     code.value = await ensureMyInviteCode()
-    Taro.showToast({ title: t('mini.invite.codeReady'), icon: 'none' })
+    feigeToast(t('mini.invite.codeReady'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.invite.codeFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.invite.codeFailed')))
   } finally {
     busy.value = false
   }
@@ -382,10 +394,7 @@ async function refreshCode(): Promise<void> {
 async function copyCode(): Promise<void> {
   if (!code.value) return
   const outcome = await copyText(code.value.code)
-  Taro.showToast({
-    title: outcome.copied ? t('mini.invite.copied') : copyFailureHint(outcome.reason),
-    icon: 'none',
-  })
+  feigeToast(outcome.copied ? t('mini.invite.copied') : copyFailureHint(outcome.reason))
 }
 
 async function redeem(): Promise<void> {
@@ -535,7 +544,7 @@ function savePoster(): void {
       .exec((res) => {
         const canvas = (res?.[0] as { node?: unknown } | undefined)?.node
         if (!canvas) {
-          Taro.showToast({ title: t('mini.invite.posterNotReady'), icon: 'none' })
+          feigeToast(t('mini.invite.posterNotReady'))
           return
         }
         void saveWeappCanvasPoster(canvas, {
@@ -547,7 +556,7 @@ function savePoster(): void {
   }
   if (!posterDataUrl.value) {
     // H5 图还没合成完（或失败）：不伪装成功，提示长按或稍后重试
-    Taro.showToast({ title: t('mini.invite.posterNotReady'), icon: 'none' })
+    feigeToast(t('mini.invite.posterNotReady'))
     return
   }
   downloadH5Poster(posterDataUrl.value, 'feige-invite-poster.png', t('mini.invite.posterSaved'))
@@ -574,34 +583,34 @@ defineExpose({
   posterOpen, posterBusy, posterDataUrl, posterAvailable, posterUnavailable,
   openPoster, closePoster, savePoster,
 })
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 </script>
 
 <style scoped>
-.v2-invite { min-height: 100vh; padding: 24rpx; background: var(--feige-bg); box-sizing: border-box; }
+.v2-invite { min-height: 100vh; padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom)); background: var(--feige-bg); box-sizing: border-box; }
 .v2-invite__hero { padding: 8rpx 4rpx 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
-.v2-invite__title { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-invite__intro { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
-.v2-invite__phase { padding: 80rpx 0; text-align: center; color: var(--feige-text-tertiary); }
+.v2-invite__intro { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
 .v2-invite__stats { display: flex; gap: 16rpx; margin-bottom: 20rpx; }
 .v2-invite__stat { flex: 1; padding: 20rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; flex-direction: column; gap: 6rpx; }
 .v2-invite__stat-value { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
-.v2-invite__stat-label { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-invite__card { margin-bottom: 20rpx; padding: 24rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; flex-direction: column; gap: 14rpx; }
+.v2-invite__stat-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-invite__card { margin-bottom: 20rpx; padding: var(--feige-card-pad); border-radius: var(--feige-radius-md); border: 1PX solid var(--feige-border-strong); background: var(--feige-surface); display: flex; flex-direction: column; gap: 14rpx; }
 .v2-invite__card-title { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .v2-invite__code { font-size: calc(52rpx * var(--feige-font-scale, 1)); font-weight: 800; letter-spacing: 8rpx; color: var(--feige-primary); font-family: monospace; }
-.v2-invite__meta { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-invite__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-invite__card-head { display: flex; flex-direction: row; align-items: center; justify-content: space-between; }
 .v2-invite__tier { display: flex; flex-direction: column; gap: 6rpx; }
 .v2-invite__tier-line { display: flex; flex-direction: row; align-items: center; justify-content: space-between; }
-.v2-invite__tier-name { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-.v2-invite__tier-state { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-invite__tier-name { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-invite__tier-state { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-invite__tier-state--done { color: var(--feige-primary); }
-.v2-invite__tier-bonus { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-.v2-invite__tier-alldone { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+.v2-invite__tier-bonus { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+.v2-invite__tier-alldone { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 /* 进度条是图形不是文字：高度与圆角不随字号缩放（缩放由上面三处文字自己承担） */
 .v2-invite__tier-bar { height: 10rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); overflow: hidden; }
 .v2-invite__tier-bar-fill { height: 100%; border-radius: var(--feige-radius-full); background: var(--feige-primary); }
-.v2-invite__empty { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+.v2-invite__empty { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 /* 2026-11-01 按钮过界修复（"按钮ui有错误，过界了"）——三处叠加让按钮越出卡片：
    1) H5 taro-button-core / weapp 原生 button 自带 UA 外边距与默认边框，本页此前未归零，
       窄屏下（320px）"复制 + 刷新邀请码 + 生成邀请海报" pill 组把卡片横向撑破 →
@@ -610,50 +619,50 @@ defineExpose({
       归零，本页漏了）→ 一并归零；
    3) .v2-invite__actions 不换行，三个按钮加间距超出容器宽 → flex-wrap: wrap 兜底换行。 */
 .v2-invite__actions { display: flex; flex-wrap: wrap; gap: 12rpx; }
-.v2-invite__btn { font-size: calc(22rpx * var(--feige-font-scale, 1)); line-height: 60rpx; padding: 0 28rpx; border-radius: var(--feige-radius-full); margin: 0; border: 0; box-sizing: border-box; max-width: 100%; min-width: 0; }
+.v2-invite__btn { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 60rpx; padding: 0 28rpx; border-radius: var(--feige-radius-full); margin: 0; border: 0; box-sizing: border-box; max-width: 100%; min-width: 0; text-align: center; }
 .v2-invite__btn::after { border: 0; }
-.v2-invite__btn--primary { color: #fff; background: var(--feige-primary); }
+.v2-invite__btn--primary { color: var(--feige-primary-contrast); background: var(--feige-primary); }
 .v2-invite__btn--ghost { color: var(--feige-text-secondary); background: var(--feige-surface-muted); }
-.v2-invite__input { height: 72rpx; padding: 0 20rpx; border-radius: var(--feige-radius-sm); background: var(--feige-surface-muted); font-size: calc(26rpx * var(--feige-font-scale, 1)); letter-spacing: 2rpx; color: var(--feige-text); }
-.v2-invite__hint { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-.v2-invite__note { display: block; margin-top: 8rpx; color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1)); text-align: center; line-height: 1.5; }
+.v2-invite__input { height: 72rpx; padding: 0 20rpx; border-radius: var(--feige-radius-sm); background: var(--feige-field-bg); font-size: calc(26rpx * var(--feige-font-scale, 1)); letter-spacing: 2rpx; color: var(--feige-text); }
+.v2-invite__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+.v2-invite__note { display: block; margin-top: 8rpx; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); text-align: center; line-height: 1.5; }
 /* 邀请排行榜（V140）：窗口 tab 组 + 榜单行（名次/掩码昵称/人数）+ "我的名次"一行。
    行间分隔线用相邻选择器（.row + .row）而不是 :last-of-type：卡片里 view 不止这一组，
    last-of-type 按元素类型算，真机上容易框错行；相邻选择器只画行与行之间，天然不画首尾。 */
 .v2-invite__board-tabs { display: flex; flex-wrap: wrap; gap: 10rpx; }
-.v2-invite__board-tab { padding: 8rpx 22rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); max-width: 100%; box-sizing: border-box; }
-.v2-invite__board-tab--on { background: var(--feige-primary); color: #fff; }
+.v2-invite__board-tab { padding: 8rpx 22rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); max-width: 100%; box-sizing: border-box; }
+.v2-invite__board-tab--on { background: var(--feige-primary); color: var(--feige-primary-contrast); }
 .v2-invite__board-row { display: flex; flex-direction: row; align-items: center; gap: 14rpx; padding: 10rpx 0; }
-.v2-invite__board-row + .v2-invite__board-row { border-top: 1rpx solid var(--feige-hairline); }
+.v2-invite__board-row + .v2-invite__board-row { border-top: var(--feige-divider-width) solid var(--feige-divider-color); }
 .v2-invite__board-rank { width: 44rpx; flex-shrink: 0; text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-tertiary); }
 .v2-invite__board-rank--top { color: var(--feige-primary); }
 .v2-invite__board-name { flex: 1; min-width: 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-.v2-invite__board-count { flex-shrink: 0; font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-.v2-invite__board-mine { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
-.v2-invite__board-hint { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-invite__board-retry { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+.v2-invite__board-count { flex-shrink: 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+.v2-invite__board-mine { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+.v2-invite__board-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-invite__board-retry { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 /* 被邀请人任务进度（V137）：掩码昵称行 + 六任务 chip 行 + "还差什么"一句话 */
-.v2-invite__invitee { display: flex; flex-direction: column; gap: 10rpx; padding-bottom: 14rpx; border-bottom: 1rpx solid var(--feige-hairline); }
+.v2-invite__invitee { display: flex; flex-direction: column; gap: 10rpx; padding-bottom: 14rpx; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
 .v2-invite__invitee:last-child { padding-bottom: 0; border-bottom: 0; }
 .v2-invite__invitee-line { display: flex; flex-direction: row; align-items: center; justify-content: space-between; }
 .v2-invite__invitee-name { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); min-width: 0; }
-.v2-invite__invitee-date { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); flex-shrink: 0; }
+.v2-invite__invitee-date { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); flex-shrink: 0; }
 .v2-invite__invitee-tasks { display: flex; flex-wrap: wrap; gap: 10rpx; }
 .v2-invite__task-chip { display: flex; flex-direction: row; align-items: center; gap: 8rpx; padding: 8rpx 18rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); max-width: 100%; box-sizing: border-box; }
-/* 已完成 chip 底色用固定 rgba（#4f46e5 的 12% 透明）：weapp WXSS 不支持 color-mix()，
-   写成颜色函数会在真机上被静默丢弃，颜色就不随状态变了。 */
-.v2-invite__task-chip--done { background: rgba(79, 70, 229, 0.12); }
-.v2-invite__task-chip-text { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); min-width: 0; }
+/* 已完成 chip 底色走 --feige-primary-soft（浅色 #efefef / 深色 12% 白），
+   weapp WXSS 不支持 color-mix()，不要在页面里另写颜色函数。 */
+.v2-invite__task-chip--done { background: var(--feige-primary-soft); }
+.v2-invite__task-chip-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); min-width: 0; }
 .v2-invite__task-chip--done .v2-invite__task-chip-text { color: var(--feige-primary); }
-.v2-invite__task-chip-points { font-size: calc(18rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); flex-shrink: 0; }
-.v2-invite__invitee-todo { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
-.v2-invite__invitees-hint { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-invite__invitees-retry { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+.v2-invite__task-chip-points { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); flex-shrink: 0; }
+.v2-invite__invitee-todo { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
+.v2-invite__invitees-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-invite__invitees-retry { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 /* 海报浮层：mask 点击收起，panel 阻断冒泡；canvas/预览图同宽等比。
    不用 inset 简写（weapp WXSS 老基础库不识别，浮层会失效），四边显式写。 */
 .v2-invite__poster-mask { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 40rpx; box-sizing: border-box; }
-.v2-invite__poster-panel { width: 100%; max-width: 640rpx; max-height: 86vh; overflow-y: auto; padding: 28rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; flex-direction: column; gap: 16rpx; box-sizing: border-box; }
+.v2-invite__poster-panel { width: 100%; max-width: 640rpx; max-height: 86vh; overflow-y: auto; padding: var(--feige-card-pad-lg); border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; flex-direction: column; gap: 16rpx; box-sizing: border-box; }
 .v2-invite__poster-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); text-align: center; }
 .v2-invite__poster-canvas { width: 100%; border-radius: var(--feige-radius-sm); }
-.v2-invite__poster-loading { height: 400rpx; display: flex; align-items: center; justify-content: center; color: var(--feige-text-tertiary); font-size: calc(22rpx * var(--feige-font-scale, 1)); background: var(--feige-surface-muted); }
+.v2-invite__poster-loading { height: 400rpx; display: flex; align-items: center; justify-content: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); background: var(--feige-surface-muted); }
 </style>

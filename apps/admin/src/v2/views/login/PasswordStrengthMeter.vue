@@ -67,17 +67,17 @@ interface Level {
 }
 
 const level = computed<Level>(() => {
-  if (props.modelValue === '') return { color: '#d1d5db', percent: 0, labelKey: '' }
+  if (props.modelValue === '') return { color: 'var(--feige-text-primary)', percent: 0, labelKey: '' }
   if (score.value <= 2) {
-    return { color: '#ef4444', percent: score.value === 1 ? 25 : 50, labelKey: 'admin.v2.security.passwordStrength.weak' }
+    return { color: 'var(--feige-text-primary)', percent: score.value === 1 ? 25 : 50, labelKey: 'admin.v2.security.passwordStrength.weak' }
   }
   if (score.value === 3) {
-    return { color: '#f59e0b', percent: 66, labelKey: 'admin.v2.security.passwordStrength.medium' }
+    return { color: 'var(--feige-text-primary)', percent: 66, labelKey: 'admin.v2.security.passwordStrength.medium' }
   }
   if (isVeryStrong.value) {
-    return { color: '#15803d', percent: 100, labelKey: 'admin.v2.security.passwordStrength.veryStrong' }
+    return { color: 'var(--feige-text-primary)', percent: 100, labelKey: 'admin.v2.security.passwordStrength.veryStrong' }
   }
-  return { color: '#22c55e', percent: 80, labelKey: 'admin.v2.security.passwordStrength.strong' }
+  return { color: 'var(--feige-text-primary)', percent: 80, labelKey: 'admin.v2.security.passwordStrength.strong' }
 })
 
 const color = computed(() => level.value.color)
@@ -123,16 +123,16 @@ const rules = computed(() => [
 .v2-pw-strength__rule {
   font-size: 12px;
   line-height: 1.8;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
 }
 .v2-pw-strength__mark {
   margin-right: 4px;
   font-weight: 600;
 }
 .v2-pw-strength__rule.is-met .v2-pw-strength__mark {
-  color: #22c55e;
+  color: var(--feige-text-primary);
 }
 .v2-pw-strength__rule.is-unmet .v2-pw-strength__mark {
-  color: #9ca3af;
+  color: var(--feige-text-secondary);
 }
 </style>

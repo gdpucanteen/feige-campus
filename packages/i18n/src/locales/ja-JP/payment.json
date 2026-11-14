@@ -84,7 +84,6 @@
     "balancePaySaveFailed": "残高決済設定の読み込みに失敗",
     "keyUploaded": "秘密鍵ファイルをアップロードしました",
     "keyUploadFailed": "秘密鍵のアップロードに失敗",
-    "testFailed": "テスト失敗",
-    "@review": "needs-native-review"
+    "testFailed": "テスト失敗"
   }
 }

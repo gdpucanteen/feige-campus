@@ -43,6 +43,19 @@ describe('LowcodeUserCard', () => {
     expect(wrapper.emitted('tap')).toHaveLength(1)
   })
 
+  it('disabled：只显示状态文案，不渲染可点的关注/私信按钮', () => {
+    const wrapper = mount(LowcodeUserCard, {
+      props: { name: '同学甲', followStatus: '关注', disabled: true },
+    })
+    expect(wrapper.find('.lowcode-user-card__disabled').text()).toBe('账号不可用')
+    expect(wrapper.find('.lowcode-user-card__button').exists()).toBe(false)
+
+    const custom = mount(LowcodeUserCard, {
+      props: { name: '同学甲', disabled: true, disabledText: '已停用' },
+    })
+    expect(custom.find('.lowcode-user-card__disabled').text()).toBe('已停用')
+  })
+
   it('followStatus 决定按钮文案；样式令牌与覆盖口径', () => {
     const defaults = mount(LowcodeUserCard, { props: { name: '同学甲' } })
     expect(defaults.find('.lowcode-user-card__button').text()).toBe('')

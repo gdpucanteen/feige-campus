@@ -32,6 +32,12 @@
         :data="roles"
         data-test="role-table"
       >
+        <template #empty>
+          <el-empty
+            :image-size="96"
+            :description="t('admin.v2.security.rbac.rolesEmpty')"
+          />
+        </template>
         <el-table-column
           :label="t('admin.v2.security.rbac.colRole')"
           min-width="180"
@@ -584,22 +590,22 @@ onMounted(() => {
 }
 .v2-roles__note {
   margin: 0 0 12px;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
   font-size: 12px;
 }
 .v2-roles__phase {
   padding: 48px 0;
   text-align: center;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
 }
 .v2-roles__phase--error {
-  color: var(--feige-danger, #d03050);
+  color: var(--feige-danger, #c2413b);
 }
 .v2-roles__tag {
   margin-left: 8px;
 }
 .v2-roles__builtin-hint {
-  color: var(--feige-text-tertiary, #a8abb2);
+  color: var(--feige-text-placeholder, #8fa1b8);
   font-size: 12px;
 }
 .v2-roles__group {
@@ -617,7 +623,7 @@ onMounted(() => {
   width: 100%;
   max-height: 46vh;
   overflow: auto;
-  border: 1px solid var(--feige-glass-border-subtle, rgba(0, 0, 0, 0.08));
+  border: 1px solid var(--feige-glass-border-subtle, #d9e4f2);
   border-radius: 8px;
   padding: 8px 12px;
 }
@@ -639,6 +645,6 @@ onMounted(() => {
 .v2-roles__member-id {
   word-break: break-all;
   font-size: 12px;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
 }
 </style>

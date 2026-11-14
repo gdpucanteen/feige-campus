@@ -1,0 +1,84 @@
+file_path,lines_read,reviewer,status,findings_count,focus_checked,notes
+money/JooqMoneyDurableJobRepository.java,1-218,B8-residual@wave1,read_ok,0,"①②③④⑤",claimDue FOR UPDATE SKIP LOCKED; duplicate key revives FAILED; no issues
+money/JooqPaymentChannelConfigStore.java,1-120,B8-residual@wave1,read_ok,0,"①②③④⑤",platform-level config no tenant needed; CAS on version
+money/JooqTenantAccountProvisioning.java,1-130,B8-residual@wave1,read_ok,0,"①②③④⑤",deterministic UUID; duplicate key swallowed as already provisioned
+money/LockContentions.java,1-100,B8-residual@wave1,read_ok,0,"①②③④⑤",walks cause chain incl V2Exception; self-ref break
+money/MoneyLockContentionGuard.java,1-120,B8-residual@wave1,read_ok,0,"①②③④⑤",bounded retry; ThreadLocal depth; throws on exhaustion
+money/MoneyValues.java,1-90,B8-residual@wave1,read_ok,0,"①②③④⑤",utc truncates MICROS; pageOf limit+1; decodeCursor wraps
+platform/JooqActivityRepository.java,1-200,B8-residual@wave1,read_ok,1,"③",findById:134 by-PK no tenant (F-BP2-02)
+platform/JooqActivitySignupRepository.java,1-150,B8-residual@wave1,read_ok,1,"③",findById:91 by-PK no tenant (F-BP2-02)
+platform/JooqAdminExportJobRepository.java,1-200,B8-residual@wave1,read_ok,1,"③",findById:113 by-PK no tenant; update has tenant
+platform/JooqAdminPushTargetGateway.java,1-100,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant-scoped; no issues
+platform/JooqAdminPushTaskRepository.java,1-150,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant-scoped list; CAS on version
+platform/JooqAdminReadGateway.java,1-964,B8-residual@wave1,read_ok,1,"④",F_FEE:104 dead code unused (F-BP2-04)
+platform/JooqAdSlotRepository.java,1-150,B8-residual@wave1,read_ok,1,"③",findById:91 by-PK no tenant (F-BP2-02)
+platform/JooqAgreementDocumentRepository.java,1-120,B8-residual@wave1,read_ok,0,"①②③④⑤",global singleton; no issues
+platform/JooqAiRecordStore.java,1-180,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant-scoped; CAS; no issues
+platform/JooqAnnouncementRepository.java,1-180,B8-residual@wave1,read_ok,1,"③",findById:104 by-PK no tenant (F-BP2-02)
+platform/JooqApprovalRepository.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant-scoped; CAS; no issues
+platform/JooqCallbackInboxRepository.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",idempotent; onConflictDoNothing; no issues
+platform/JooqClientErrorReportRepository.java,1-150,B8-residual@wave1,read_ok,0,"①②③④⑤",invalid cursor silently ignored (documented)
+platform/JooqContentAccessGateway.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",EXISTS subquery tenant-scoped; no issues
+platform/JooqContentReportRepository.java,1-180,B8-residual@wave1,read_ok,0,"①②③④⑤",update CAS on version; no tenant in WHERE (UUID global unique)
+platform/JooqCourseRatingRepository.java,1-150,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant-scoped; unique key on account+target
+platform/JooqCrossTenantReadGateway.java,1-300,B8-residual@wave1,read_ok,0,"①②③④⑤",explicit cross-tenant audit gateway; well documented
+platform/JooqDurableJobRepository.java,1-250,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant_id always NULL (platform jobs); FOR UPDATE SKIP LOCKED
+platform/JooqEventBacklogProbe.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",global monitoring queries; detailed comments
+platform/JooqFeedbackTicketRepository.java,1-260,B8-residual@wave1,read_ok,0,"①②③④⑤",findById:177 by-PK no tenant; update has tenant; P3 systematic
+platform/JooqForumSettingRepository.java,1-80,B8-residual@wave1,read_ok,0,"①②③④⑤",global single-row table; no tenant needed
+platform/JooqInboxRepository.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",idempotent three-state; CAS on complete
+platform/JooqMediaIdempotencyLog.java,1-100,B8-residual@wave1,read_ok,0,"①②③④⑤",insertIfAbsent; no issues
+platform/JooqMediaObjectRepository.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",update CAS on version; no tenant in WHERE (UUID)
+platform/JooqModerationQueueRepository.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",admin-facing; CAS on version; no issues
+platform/JooqNavConfigRepository.java,1-120,B8-residual@wave1,read_ok,0,"①②③④⑤",global config; no issues
+platform/JooqNotificationChannelConfigRepository.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",global single-row; parseFlags catch returns defaults (documented)
+platform/JooqNotificationFactGateway.java,1-400,B8-residual@wave1,read_ok,1,"③",findById:152 by-PK no tenant (F-BP2-02); bodyAadFailed throws on legacy AAD
+platform/JooqNotificationMuteQueryAdapter.java,1-80,B8-residual@wave1,read_ok,1,"③④",tenantId param unused in WHERE (F-BP2-05)
+platform/JooqNotificationPreferenceGateway.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",DEFAULT_QUIET_ZONE hardcoded Asia/Shanghai documented
+platform/JooqOperationAuditGateway.java,1-250,B8-residual@wave1,read_ok,0,"①②③④⑤",append-only no UPDATE/DELETE; global audit
+platform/JooqPageTemplateRepository.java,1-380,B8-residual@wave1,read_ok,1,"③",template:108/revision:206/release:292 by-PK no tenant (F-BP2-02)
+platform/JooqPlatformContactConfigRepository.java,1-150,B8-residual@wave1,read_ok,0,"①②③④⑤",global single-row; casUpdate distinguishes not-init vs conflict
+platform/JooqQuestionAccessGateway.java,1-150,B8-residual@wave1,read_ok,0,"①②③④⑤",explicit tenant check in decide(); batch method too
+platform/JooqQuestionBankRepository.java,1-250,B8-residual@wave1,read_ok,1,"③",findById:105 no tenant; answer column SQL-excluded from STEM_COLUMNS (good)
+platform/JooqScheduleRepository.java,1-400,B8-residual@wave1,read_ok,1,"③",courseById:153/teacherById:199/sessionById:234 by-PK no tenant (F-BP2-02)
+platform/JooqSearchBuildRunRepository.java,1-150,B8-residual@wave1,read_ok,0,"①②③④⑤",global table; CAS on version
+platform/JooqSearchMirrorStore.java,1-390,B8-residual@wave1,read_ok,0,"①②③④⑤",policy filters pushed to WHERE; hotWordRowId double hash (minor)
+platform/JooqSettlementGateway.java,1-96,B8-residual@wave1,read_ok,0,"①②③④⑤",V2Exception returns REJECTED explicitly; not pseudo-success
+platform/JooqStatsCounterGateway.java,1-165,B8-residual@wave1,read_ok,0,"①②③④⑤",atomic upsert; missing row=0 documented
+platform/PlatformValues.java,1-134,B8-residual@wave1,read_ok,0,"①②③④⑤",utc truncates MICROS; likeContains escapes
+social/JooqBlockVisibilityAdapter.java,1-80,B8-residual@wave1,read_ok,0,"①②③④⑤",both directions checked with tenant
+social/JooqCommentMediaAdapter.java,1-60,B8-residual@wave1,read_ok,0,"①②③④⑤",thin delegation
+social/JooqContentModerationAdapter.java,1-150,B8-residual@wave1,read_ok,0,"①②③④⑤",reportTenant+links checked before content update
+social/JooqContentSummaryQuery.java,1-150,B8-residual@wave1,read_ok,0,"①②③④⑤",access denial returns MASKED_EXCERPT; existence hiding
+social/JooqConversationListingLinkPort.java,1-120,B8-residual@wave1,read_ok,1,"②",line77 now(systemUTC) no MICROS truncation (F-BP2-03)
+social/JooqConversationParticipantPrefRepository.java,1-120,B8-residual@wave1,read_ok,0,"①②③④⑤",find by conv+participant; upsert has tenant
+social/JooqDirectMessageAdminReadPort.java,1-250,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant-scoped join; destroyed not decrypted
+social/JooqFavoriteFolderRepository.java,1-180,B8-residual@wave1,read_ok,1,"③",findById:116 by-PK no tenant (F-BP2-02)
+social/JooqFollowRepository.java,1-300,B8-residual@wave1,read_ok,1,"③",followerIdsOf:163 no tenant predicate (F-BP2-01)
+social/JooqImRetentionPort.java,1-160,B8-residual@wave1,read_ok,1,"②",utc:141 no MICROS truncation (F-BP2-03)
+social/JooqProfilePrivacySettingsAdapter.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant-scoped; unknown enum throws INTERNAL_ERROR
+social/JooqReportRepository.java,1-280,B8-residual@wave1,read_ok,1,"③",findById:125 by-PK no tenant (F-BP2-02)
+social/JooqSecondhandListingVisibility.java,1-80,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant-scoped EXISTS check
+social/JooqSocialActorQuery.java,1-250,B8-residual@wave1,read_ok,0,"①②③④⑤",tenant-scoped search; LIKE escaping
+social/JooqSocialContentAccessQuery.java,1-200,B8-residual@wave1,read_ok,0,"①②③④⑤",delegates to ContentAccessPolicy; existence hiding
+social/JooqSocialIdempotentCommandRepository.java,1-200,B8-residual@wave1,read_ok,1,"②",utc:176 no MICROS truncation (F-BP2-03)
+social/JooqUserBlockRepository.java,1-120,B8-residual@wave1,read_ok,1,"②",insertIfNew:57 no MICROS truncation (F-BP2-03)
+social/JooqUserProfilePrivacyAdapter.java,1-188,B8-residual@wave1,read_ok,0,"①②③④⑤",home_school_id not tenant_id; fail-closed cross-school
+social/JooqUserRestrictRepository.java,1-130,B8-residual@wave1,read_ok,1,"②",insertIfNew:56 no MICROS truncation (F-BP2-03)
+event/JacksonEventCodec.java,1-139,B8-residual@wave1,read_ok,0,"①②③④⑤",hash verified after decrypt; no envelope JSON duplication
+http/HttpTransport.java,1-51,B8-residual@wave1,read_ok,0,"①②③④⑤",defensive copies; interface
+http/JdkHttpTransport.java,1-89,B8-residual@wave1,read_ok,0,"①②③④⑤",skips host/content-length; interrupt re-armed
+http/ResilientHttp.java,1-191,B8-residual@wave1,read_ok,0,"①②③④⑤",nanoTime/1e6 correct; circuit breaker covers 5xx/429
+identity/WxOfficialWechatGateway.java,1-182,B8-residual@wave1,read_ok,0,"①②③④⑤",fail-closed when unconfigured; PNG/JSON detection by first byte
+mediascan/ClamAvVirusScanAdapter.java,1-146,B8-residual@wave1,read_ok,0,"①②③④⑤",fail-closed; unknown verdict throws; circuit breaker
+notify/HttpNotificationChannelAdapter.java,1-176,B8-residual@wave1,read_ok,0,"①②③④⑤",abstract skeleton; no long retry inside channel
+notify/RedisWsNotificationChannelAdapter.java,1-72,B8-residual@wave1,read_ok,0,"①②③④⑤",Redis down=retryable ChannelException; offline silent=correct
+notify/RedisWsNotifySubscriber.java,1-70,B8-residual@wave1,read_ok,0,"①②③④⑤",malformed message logged ERROR and dropped
+notify/WechatOfficialTemplateChannelAdapter.java,1-219,B8-residual@wave1,read_ok,0,"①②③④⑤",fail-closed; errcode classification; title truncation 50
+notify/WechatSubscribeMessageChannelAdapter.java,1-275,B8-residual@wave1,read_ok,0,"①②③④⑤",DB config > legacy yml; route template placeholder guard
+observability/AdapterMetrics.java,1-18,B8-residual@wave1,read_ok,0,"①②③④⑤",interface; noop default
+observability/TraceContext.java,1-116,B8-residual@wave1,read_ok,0,"①②③④⑤",W3C traceparent; invalid=empty; sanitize strips control chars
+rabbit/RabbitAckProtocol.java,1-77,B8-residual@wave1,read_ok,0,"①②③④⑤",RETRY via wait queue TTL; idempotent declare
+rabbit/RabbitDeadLetterRedrive.java,1-133,B8-residual@wave1,read_ok,0,"①②③④⑤",strips x-death header; quorum dependency documented
+ratelimit/HmacPrincipalHasher.java,1-55,B8-residual@wave1,read_ok,0,"①②③④⑤",HMAC-SHA256 with domain prefix; min 32-byte key
+ratelimit/RedisRateLimitStore.java,1-148,B8-residual@wave1,read_ok,0,"①②③④⑤",fail-closed to DB fallback; now.toEpochMilli/1000.0 correct

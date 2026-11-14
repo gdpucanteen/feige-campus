@@ -46,6 +46,16 @@ class LowcodeSchemaPrecheckTest {
     }
 
     @Test
+    @DisplayName("declaredPageKey：只认已支持 schemaVersion 的 v3 文档，否则返回 null")
+    void declaredPageKeyOnlyReadsSupportedVersions() {
+        assertThat(LowcodeSchemaPrecheck.declaredPageKey(VALID_V3)).isEqualTo("home");
+        assertThat(LowcodeSchemaPrecheck.declaredPageKey("{\"pageKey\":\"home\"}")).isNull();
+        assertThat(LowcodeSchemaPrecheck.declaredPageKey("{\"schemaVersion\":\"2.0\",\"pageKey\":\"home\"}")).isNull();
+        assertThat(LowcodeSchemaPrecheck.declaredPageKey("not-json")).isNull();
+        assertThat(LowcodeSchemaPrecheck.declaredPageKey(null)).isNull();
+    }
+
+    @Test
     @DisplayName("slug 一致性：pageKey 与 slug 错位拒绝，一致通过，null 跳过")
     void slugConsistencyEnforced() {
         // 运行时按 slug 解析、客户端按 pageKey 拉取——错位即发布成功但运行时 404（2026-10-02 staging 实测）
@@ -109,7 +119,9 @@ class LowcodeSchemaPrecheckTest {
     void allRegistryComponentsPass() {
         List<String> components = List.of("form-input", "form-button", "address-picker", "page-header",
                 "page-footer", "quick-entry-grid", "operation-slot", "notice-bar", "banner-carousel",
-                "post-card", "order-card", "user-card", "topic-chip", "stats-row", "price-tag", "status-pill");
+                "post-card", "order-card", "user-card", "topic-chip", "stats-row", "price-tag", "status-pill",
+                "wallet-ledger-list", "feedback-thread-list", "invite-tier-list", "help-faq-list", "errand-order-card",
+                "secondhand-order-card", "rider-onboarding-card");
         for (String component : components) {
             String schema = VALID_V3.replace("\"componentType\":\"text\"",
                     "\"componentType\":\"" + component + "\"");
@@ -125,7 +137,9 @@ class LowcodeSchemaPrecheckTest {
         List<String> pageKeys = List.of("secondhand-list", "forum-home", "errand-publish", "feed",
                 "profile", "activity-list", "article", "listing-publish", "wallet", "address-book",
                 "favorites", "membership", "notifications", "search", "security", "settings", "topics",
-                "topic-feed", "content-detail", "user-profile", "errand-order", "feedback");
+                "topic-feed", "content-detail", "user-profile", "errand-order", "errand-publish-native", "feedback",
+                "wallet-lowcode", "invite-lowcode", "feedback-lowcode", "help-lowcode", "errand-order-lowcode",
+                "secondhand-order-lowcode", "rider-onboarding-lowcode");
         for (String pageKey : pageKeys) {
             String schema = VALID_V3.replace("\"pageKey\":\"activity-detail\"",
                     "\"pageKey\":\"" + pageKey + "\"");
@@ -171,6 +185,38 @@ class LowcodeSchemaPrecheckTest {
 
         String missingMapping = "[{\"id\":\"fs\",\"actionType\":\"form-submit\",\"config\":{\"nativeActionKey\":\"trade:errand:order-create\"}}]";
         assertThat(codeOf(withActions(missingMapping))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("native-business-action：跑腿发单可携带二手来源两键；白名单外参数拒绝")
+    void nativeBusinessActionErrandSourceParamsValidated() {
+        String errandFromSecondhand = "[{\"id\":\"na\",\"actionType\":\"native-business-action\",\"config\":{"
+                + "\"nativeActionKey\":\"trade:errand:order-create\","
+                + "\"params\":{\"sourceOrderId\":{\"type\":\"route\",\"value\":\"sourceOrderId\"},"
+                + "\"listingId\":{\"type\":\"route\",\"value\":\"listingId\"}}}}]";
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(withActions(errandFromSecondhand)))
+                .doesNotThrowAnyException();
+
+        assertThat(codeOf(withActions(errandFromSecondhand.replace("\"sourceOrderId\"", "\"schoolId\"")),
+                "schoolId 属于租户上下文，必须拒绝")).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("settings-save：登记操作通过；未登记/缺 operationKey/自填 path 均拒绝")
+    void settingsSaveValidatedAgainstOperationRegistry() {
+        String privacy = "[{\"id\":\"ss\",\"actionType\":\"settings-save\",\"config\":{\"operationKey\":\"profile-privacy\"}}]";
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(withActions(privacy)))
+                .doesNotThrowAnyException();
+
+        String unknown = privacy.replace("profile-privacy", "admin-tenant-config");
+        assertThat(codeOf(withActions(unknown))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+
+        String missing = "[{\"id\":\"ss\",\"actionType\":\"settings-save\",\"config\":{}}]";
+        assertThat(codeOf(withActions(missing))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+
+        // 自填 method/path 属于白名单外字段：即使 operationKey 合法也必须拒绝（受控写面不能被绕过）。
+        String selfPath = privacy.replace("\"operationKey\":\"profile-privacy\"", "\"operationKey\":\"profile-privacy\",\"path\":\"/api/v2/admin/users\"");
+        assertThat(codeOf(withActions(selfPath))).isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 
     @Test
@@ -339,6 +385,30 @@ class LowcodeSchemaPrecheckTest {
         assertThat(codeOf(v3Page("4.0", positionedNode("n1")))).isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 
+    @Test
+    @DisplayName("style 全量键：逐边间距、行高字距、字体族、四角圆角通过；非法值与未知键拒绝")
+    void fullStyleKeysAccepted() {
+        String styled = "{\"id\":\"n1\",\"componentType\":\"text\",\"componentVersion\":\"1.0.0\"," +
+                "\"props\":{\"content\":\"hi\"},\"style\":{" +
+                "\"marginTop\":{\"value\":12,\"unit\":\"rpx\"}," +
+                "\"paddingLeft\":{\"value\":8,\"unit\":\"px\"}," +
+                "\"lineHeight\":1.5,\"letterSpacing\":2,\"fontFamily\":\"PingFang SC\"," +
+                "\"borderTopLeftRadius\":8,\"borderTopColor\":\"#112233\"}," +
+                "\"events\":[],\"visibleWhen\":null}";
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.0", styled)))
+                .doesNotThrowAnyException();
+
+        // 字体族只接受单族名，逗号族列被拒（与 style-spec 的受限串同口径）
+        String commaFamily = styled.replace("\"PingFang SC\"", "\"PingFang, SC\"");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.0", commaFamily)))
+                .hasMessageContaining("受限样式串");
+
+        // 未登记样式键仍然拒绝，白名单没有因为这次对齐而放开
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.0",
+                textNode("n1", "hi").replace("\"style\":{}", "\"style\":{\"right\":9}"))))
+                .hasMessageContaining("style");
+    }
+
     // ---------- 交易关键组件禁止条件隐藏（CT-B1） ----------
 
     private static String criticalNode(String id, String componentType, String visibleWhen) {
@@ -481,6 +551,34 @@ class LowcodeSchemaPrecheckTest {
     }
 
     @Test
+    @DisplayName("页面外壳语言键：title/导航/分享标题可配键，非法键拒绝，空串视作未配置")
+    void pageShellI18nKeyAcceptedWithStrictShape() {
+        String valid = withPageMetaExtra(
+                "\"titleI18nKey\":\"mini.tpl.home.title\"," +
+                "\"navigation\":{\"style\":\"custom\",\"title\":\"校园首页\",\"titleI18nKey\":\"mini.tpl.home.nav\"}," +
+                "\"share\":{\"title\":\"来肥哥校园看看\",\"titleI18nKey\":\"mini.tpl.home.share\"}");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(valid)).doesNotThrowAnyException();
+        // 编辑器 clearable 清空写空串：等同于未配置，不应阻断发布
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                withPageMetaExtra("\"titleI18nKey\":\"\""))).doesNotThrowAnyException();
+        for (String bad : new String[] {"not a key!", "mini..tpl", ".leading", "a".repeat(97), "home#title"}) {
+            assertThat(codeOf(withPageMetaExtra("\"titleI18nKey\":\"" + bad + "\"")))
+                    .as("pageMeta.titleI18nKey=%s 应被拒绝", bad)
+                    .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        }
+        assertThat(codeOf(withPageMetaExtra(
+                "\"navigation\":{\"style\":\"custom\",\"titleI18nKey\":\"bad key\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(codeOf(withPageMetaExtra(
+                "\"share\":{\"title\":\"ok\",\"titleI18nKey\":\"bad key\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        // 分享描述没有端上消费者（onShareAppMessage 只有 title/path/imageUrl），不开放语言键
+        assertThat(codeOf(withPageMetaExtra(
+                "\"share\":{\"title\":\"ok\",\"descriptionI18nKey\":\"mini.tpl.home.shareDesc\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
     @DisplayName("分享卡片：title 必填，imageAssetId 必须是 UUIDv7")
     void shareRejectsInvalidShape() {
         assertThat(codeOf(withPageMetaExtra("\"share\":{\"description\":\"无标题\"}")))
@@ -489,5 +587,90 @@ class LowcodeSchemaPrecheckTest {
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
         assertThat(codeOf(withPageMetaExtra("\"share\":{\"title\":\"ok\",\"description\":\"" + "x".repeat(121) + "\"}")))
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("钱包/邀请/反馈数据源：登记字段（含嵌套子路径）放行，未登记字段 fail-closed")
+    void walletInviteFeedbackDataSourcesAccepted() {
+        String schema = VALID_V3.replace("\"dataBindings\":[]", "\"dataBindings\":["
+                + "{\"sourceId\":\"ds-wallet\",\"targetNodeId\":\"n1\",\"fieldMapping\":[{\"from\":\"availableAmountMinor\",\"to\":\"props.amount\"}]},"
+                + "{\"sourceId\":\"ds-wallet-ledger\",\"targetNodeId\":\"n1\",\"fieldMapping\":[{\"from\":\"direction\",\"to\":\"props.direction\"}]},"
+                + "{\"sourceId\":\"ds-invite-summary\",\"targetNodeId\":\"n1\",\"fieldMapping\":[{\"from\":\"code.state\",\"to\":\"props.codeState\"}]},"
+                + "{\"sourceId\":\"ds-feedback-list\",\"targetNodeId\":\"n1\",\"fieldMapping\":[{\"from\":\"repliedAt\",\"to\":\"props.repliedAt\"}]}"
+                + "]");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(schema, "home"))
+                .as("四条新数据源的登记字段应通过发布预检")
+                .doesNotThrowAnyException();
+
+        // Code 是 object，允许 code.* 子路径；tiers 是数组，允许 tiers.*；但账本里不存在的字段必须拒。
+        assertThat(codeOf(VALID_V3.replace("\"dataBindings\":[]", "\"dataBindings\":["
+                + "{\"sourceId\":\"ds-wallet-ledger\",\"targetNodeId\":\"n1\","
+                + "\"fieldMapping\":[{\"from\":\"balanceAfterMinorX\",\"to\":\"props.balance\"}]}]"), "home"))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("P1 页面低代码版：新 pageKey 与真实数据源字段放行，未登记字段 fail-closed")
+    void p1LowcodeRoutesAndDataSourcesAccepted() {
+        for (String[] entry : new String[][] {
+                {"notifications-lowcode", "/notifications-lowcode"},
+                {"favorites-lowcode", "/favorites-lowcode"},
+                {"address-book-lowcode", "/address-book-lowcode"},
+                {"topics-lowcode", "/topics-lowcode"},
+                {"topic-feed-lowcode", "/topic-feed-lowcode"}}) {
+            String schema = VALID_V3
+                    .replace("\"pageKey\":\"home\"", "\"pageKey\":\"" + entry[0] + "\"")
+                    .replace("\"h5\":\"/home\"", "\"h5\":\"" + entry[1] + "\"");
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(schema, entry[0]))
+                    .as("%s 应通过发布预检", entry[0])
+                    .doesNotThrowAnyException();
+        }
+
+        String notificationBinding = VALID_V3
+                .replace("\"pageKey\":\"home\"", "\"pageKey\":\"notifications-lowcode\"")
+                .replace("\"h5\":\"/home\"", "\"h5\":\"/notifications-lowcode\"")
+                .replace("\"dataBindings\":[]",
+                        "\"dataBindings\":[{\"sourceId\":\"ds-notifications\",\"targetNodeId\":\"n1\","
+                                + "\"fieldMapping\":[{\"from\":\"snippet\",\"to\":\"props.x\"}]}]");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(notificationBinding, "notifications-lowcode"))
+                .doesNotThrowAnyException();
+        // actorIds 是内部用户 ID 组合，禁止进低代码白名单
+        assertThat(codeOf(notificationBinding.replace("\"from\":\"snippet\"", "\"from\":\"actorIds\""),
+                "notifications-lowcode")).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("P1 剩余页壳槽位：search/user-profile 的壳 pageKey 指向宿主原生页并放行")
+    void p1RemainingShellSlotsAccepted() {
+        for (String[] entry : new String[][] {
+                {"search-shell", "/v2/pages-trade/search/index"},
+                {"user-profile-shell", "/v2/pages/user-profile/index"}}) {
+            // 壳只嵌在宿主原生页里，不再声明独立的 H5 路由；target 也随之为 mini-program。
+            String schema = VALID_V3
+                    .replace("\"target\":[\"h5\",\"mini-program\"]", "\"target\":[\"mini-program\"]")
+                    .replace("\"route\":{\"h5\":\"/home\",", "\"route\":{")
+                    .replace("\"pageKey\":\"home\"", "\"pageKey\":\"" + entry[0] + "\"")
+                    .replace("\"miniProgram\":\"/v2/pages/lowcode/index\"", "\"miniProgram\":\"" + entry[1] + "\"");
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(schema, entry[0]))
+                    .as("%s 壳槽位应通过发布预检", entry[0])
+                    .doesNotThrowAnyException();
+        }
+
+        // 注册表没有 h5 的页面：schema 也不声明 h5 时应通过（聊天页就是这种形态）。
+        String chatNoH5 = VALID_V3
+                .replace("\"target\":[\"h5\",\"mini-program\"]", "\"target\":[\"mini-program\"]")
+                .replace("\"route\":{\"h5\":\"/home\",", "\"route\":{")
+                .replace("\"pageKey\":\"home\"", "\"pageKey\":\"chat\"")
+                .replace("\"miniProgram\":\"/v2/pages/lowcode/index\"", "\"miniProgram\":\"/v2/pages/chat/index\"");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(chatNoH5, "chat"))
+                .as("无 H5 路由的页面不应被 h5 检查误杀")
+                .doesNotThrowAnyException();
+
+        // 反向：注册表没有 h5，schema 却声明一个 h5 别名 → 必须拒绝（那是导航不到的路由）。
+        String fakeShellH5 = chatNoH5
+                .replace("\"pageKey\":\"chat\"", "\"pageKey\":\"search-shell\"")
+                .replace("\"route\":{", "\"route\":{\"h5\":\"/search-shell\",")
+                .replace("\"miniProgram\":\"/v2/pages/chat/index\"", "\"miniProgram\":\"/v2/pages-trade/search/index\"");
+        assertThat(codeOf(fakeShellH5, "search-shell")).isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 }

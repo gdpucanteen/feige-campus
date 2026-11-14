@@ -1,0 +1,38 @@
+ledger,raw_path,read_to
+B2-commerce-ledger.csv,pom.xml,25
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/constants.ts,167
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/block-schema.ts,284
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/AdBannerBlock.vue,82
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/AnnouncementBlock.vue,91
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/BaseBlock.vue,68
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/ButtonBlock.vue,112
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/CarouselBlock.vue,97
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/CourseCardBlock.vue,92
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/EmptyBlock.vue,42
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/ImageBlock.vue,122
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/SectionBlock.vue,88
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/StatsBlock.vue,104
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/TextBlock.vue,104
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/blocks/TopicBlock.vue,97
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/editor.spec.ts,395
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/editor.vue,386
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/editor-dsl.ts,204
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/editor-preview.vue,186
+GAPq4-ledger.csv,apps/admin/src/v2/views/page-editor-v3/editor-serializer.ts,168
+GAPq5-ledger.csv,REMAINING_270_FILES,0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/admin/*.java (35 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/campus/*.java (4 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/commerce/*.java (12 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/content/*.java (8 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/identity/*.java (5 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/lowcode/*.java (1 file),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/media/*.java (2 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/messaging/*.java (6 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/money/*.java (5 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/social/*.java (10 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/rest/trade/*.java (6 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/security/*.java (9 files),0
+W1-06-ledger.csv,server-v2/feige-web/src/test/sse/*.java (2 files),0
+W1-14p1-ledger.csv,TOTAL,10164
+W1-14p3-ledger.csv,packages/i18n/scripts/aggregate-locales.cjs,39
+W1-14p5-ledger.csv,TOTAL,0

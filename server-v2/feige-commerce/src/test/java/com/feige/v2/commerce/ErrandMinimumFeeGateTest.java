@@ -87,7 +87,7 @@ class ErrandMinimumFeeGateTest {
                     new CommerceFakes.ReceiptCodes(), idempotency, time, UnitOfWork.passthrough(),
                     new CommerceFakes.DisplayCipher()),
             new CommerceFakes.ErrandDisputes(), new CommerceFakes.ErrandPhoneWindows(),
-            new CommerceFakes.RiderProfiles());
+            new CommerceFakes.RiderProfiles(), new CommerceFakes.SecondhandOrders());
 
     @Test
     @DisplayName("199 分（¥1.99）被拒：VALIDATION_FAILED 且点名起送价 ¥2")

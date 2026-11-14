@@ -287,6 +287,12 @@ class SecondhandQuotaGuardApplicationServiceTest {
             return delegate.softDelete(listingId, tenantId, expectedState, expectVersion, at);
         }
 
+        /** 人工编排位与配额守卫无关，原样委托（端口 V153 新增方法）。 */
+        @Override
+        public int writeCuratedRank(long tenantId, java.util.List<PublicId> orderedIds) {
+            return delegate.writeCuratedRank(tenantId, orderedIds);
+        }
+
         @Override
         public List<SecondhandListing> lockOnlineBySellerOrdered(long tenantId, PublicId sellerId, int limit) {
             return delegate.lockOnlineBySellerOrdered(tenantId, sellerId, limit);

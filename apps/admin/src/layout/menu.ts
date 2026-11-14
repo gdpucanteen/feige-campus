@@ -135,6 +135,8 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
       { path: '/v2/pages', title: '页面发布', icon: 'Upload', i18nKey: 'admin.menu.pages', permission: 'miniapp.editor' },
       // V107 底部导航管控：全局底栏（items≤5 + 全局样式）；菜单挂在小程序运营组
       { path: '/v2/nav-config', title: '底部导航', icon: 'Operation', i18nKey: 'admin.menu.navConfig', permission: 'miniapp.nav' },
+      // V159 原生页皮肤：50 个原生 Vue 页面的页面级令牌覆盖（与装修编辑器同岗）
+      { path: '/v2/page-skin', title: '原生页皮肤', icon: 'Brush', i18nKey: 'admin.menu.pageSkin', permission: 'miniapp.editor' },
       { path: '/v2/announcements', title: '公告管理', icon: 'Notification', i18nKey: 'admin.menu.announcements', permission: 'miniapp.announcements' },
       { path: '/v2/activities', title: '活动管理', icon: 'Calendar', i18nKey: 'admin.menu.activities', permission: 'miniapp.activities' },
       { path: '/v2/courses', title: '课程管理', icon: 'Reading', i18nKey: 'admin.menu.courses', permission: 'miniapp.courses' },
@@ -181,6 +183,8 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
       { path: '/v2/dashboard', title: '数据看板', icon: 'DataAnalysis', i18nKey: 'admin.menu.dashboard', permission: 'overview.read' },
       // 运营报表（在途页面）：监控组、与数据看板同一权限域
       { path: '/v2/operational-reports', title: '运营报表', icon: 'TrendCharts', i18nKey: 'admin.menu.operationalReports', permission: 'overview.read' },
+      // 跨校报表（W2-P-P1-001）：同一 stats 权限域；服务端另限平台管理员，校级点了会吃 403
+      { path: '/v2/cross-tenant', title: '跨校报表', icon: 'Histogram', i18nKey: 'admin.menu.crossTenant', permission: 'overview.read' },
       { path: '/v2/audit-logs', title: '操作审计', icon: 'Tickets', i18nKey: 'admin.menu.auditLogs', permission: 'monitor.audit' },
       // V120 客户端错误上报：监控组，与登录日志同一权限域 monitor.audit
       { path: '/v2/monitoring/errors', title: '客户端错误', icon: 'Warning', i18nKey: 'admin.menu.clientErrors', permission: 'monitor.audit' },

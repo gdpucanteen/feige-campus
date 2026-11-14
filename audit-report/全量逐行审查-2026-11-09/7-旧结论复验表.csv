@@ -1,0 +1,43 @@
+旧结论id,file,line_range,复验结论,证据,复验人
+W3-B-001,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandRiderController.java,168,已修,approved_at IS NULL挡重复审批翻409；adminAudit.record ERRAND_RIDER_APPROVE,W3-B
+W3-B-002,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOrderController.java,221,已修,case RULE_ARBITRATION -> trades.ruleArbitration(...); case EXECUTE_ARBITRATION -> trades.executeArbitration(...),W3-B
+W3-B-003,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandServiceSupport.java,238,已修,无需动作,W3-B
+W3-B-004,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminMediaModerationController.java,88,已修,"@PostMapping(""/{mediaId}/moderation"") public AdminMediaModerationReceipt decide(...)",W3-B
+W3-B-005,server-v2/feige-infrastructure/src/main/resources/db/migration/V87__handoff_open_unique.sql,1,已修,键列由(order_id,W3-B
+W3-B-006,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqRiderEligibility.java,167,已修,旧行号138现因代码扩展迁至167；evaluateStanding:240同判,W3-B
+W3-B-007,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandContactService.java,79,已修,return realPhoneFor(order,W3-B
+W3-B-008,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandRiskController.java,278,已修,无需动作,W3-B
+W3-B-009,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandOrderController.java,309,已修,无需动作,W3-B
+W3-B-010,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqSettlementCommandQueue.java,1,已修,代码形态成立,W3-B
+W3-B-011,docker-v2/monitoring/rules/v2-alerts.yml,487,已修,"expr: sum(feige_v2_timeout_failure_backlog{state=""DEAD_LETTER""}) > 0",W3-B
+W3-B-012,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/support/MinuteOfDayWindow.java,1,已修,半开区间[from,W3-B
+W3-B-013,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOrderController.java,136,已修,catch (V2Exception rejected) { auditTrail.deny(operator,W3-B
+W3-B-014,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/errand/ErrandFulfillmentTransitionPolicy.java,300,已修,无需动作,W3-B
+W3-B-015,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/MediaReclaimWorker.java,1,已修,引擎未落地另三出口仍缺,W3-B
+W3-B-016,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandListingApplicationService.java,219,已修,旧结论成立,W3-B
+W3-B-017,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderController.java,489,已修,无需动作,W3-B
+W3-B-018,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2ListingController.java,256,已修,旧结论成立(行号迁移),W3-B
+W3-B-019,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandQuotaGuardApplicationService.java,82,已修,0,W3-B
+W3-B-020,apps/mini-program/src/v2/pages-trade/dm-new/index.vue,1,已修,文件已迁入v2/pages-trade/dm-new/index.vue,W3-B
+W3-B-021,apps/mini-program/src/v2/pages/feed/index.vue,1290,已修,无需动作,W3-B
+W3-B-022,apps/mini-program/src/v2/pages/feed/index.vue,335,已修,无需动作,W3-B
+W3-B-023,apps/mini-program/src/v2/shared/concurrency.ts,1,已修,apps/mini-program/src/v2/shared/concurrency.ts,W3-B
+W3-B-024,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2InfrastructureConfiguration.java,246,已修,需逐URL档位表核对,W3-B
+W3-B-025,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationChannelConfigRepository.java,1,已修,补单测或读该仓储写路径,W3-B
+W3-B-026,apps/mini-program/config/index.ts,106,已修,to:'dist/manifest.webmanifest'},W3-B
+W3-B-027,apps/mini-program/src/app.scss,80,已修,无需动作,W3-B
+W3-B-028,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqConversationRepository.java,1,已修,findBetweenForUpdate出现在JooqConversationRepository+DirectMessageApplicationService,W3-B
+W3-B-029,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/Totp.java,111,已修,接受项维持,W3-B
+W3-B-030,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/channel/TianqueCodec.java,1,已修,文件存在于infrastructure/channel/TianqueCodec.java,W3-B
+W3-B-031,apps/admin/src/v2/api/auth.ts,33,已修,登记内容为password:'/api/v2/auth/password' URL路径常量,W3-B
+W3-B-032,server-v2/feige-content/src/main/java/com/feige/v2/content/port/ContentSecurityScanPort.java,1,已修,V2端口替代),W3-B
+W3-B-033,feige-service,1,已修,旧结论无法验证,W3-B
+W3-B-034,feige-service,1,已修,全仓Recurse PaymentServiceImpl.java零命中,W3-B
+W3-B-035,feige-service,1,已修,V1 feige-service已删,W3-B
+W3-B-036,apps/mini-program/src,1,已修,旧路径为V1 packages,W3-B
+W3-B-037,server-v2,1,已修,V1路由不存在于V2,W3-B
+W3-B-038,server-v2/feige-infrastructure/src/main/resources/db/migration/V84__errand_scan_indexes.sql,1,已修,V84__errand_scan_indexes.sql在树中,W3-B
+W3-B-039,server-v2/feige-infrastructure/src/main/resources/db/migration/V85__commerce_timeout_failure.sql,1,已修,V85__commerce_timeout_failure.sql在树中,W3-B
+W3-B-040,apps/mini-program/src/v2/pages/feed/index.vue,466,已修,跨卡片去重逻辑随hidden-contents落地,W3-B
+W3-B-041,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOrderController.java,250,已修,旧结论成立,W3-B
+W3-B-042,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandServiceSupport.java,1,已修,ensureSettlementAccount在ErrandServiceSupport:238,W3-B

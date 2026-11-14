@@ -197,7 +197,11 @@ public final class AdminPermissionCatalog {
                     // 支付渠道凭据/启停影响全部学校的收单资金面，校级管理员不持有。
                     "settings.payment.manage",
                     // 全局协议正式发布/下线影响所有学校，校级只保留起草与编辑。
-                    "miniapp.agreements.publish").contains(key))
+                    "miniapp.agreements.publish",
+                    // 论坛设置中心写的是 forum_setting 的单行（SINGLETON_ID=1，V52 建表无 tenant_id），
+                    // 一次保存改的是全部学校的 12 枚总开关（含提现/登录/发帖/接单），
+                    // 与上面的全局安全配置同级，只属于平台管理员（W3-F-P1-001）。
+                    "forum.settings").contains(key))
             .collect(Collectors.toUnmodifiableSet());
 
     /** 内容版主：论坛社区的功能面。 */

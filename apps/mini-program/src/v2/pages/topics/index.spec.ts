@@ -109,12 +109,11 @@ describe('v2 话题广场', () => {
     wrapper.unmount()
   })
 
-  it('返回键：无上一页时回退到 feed tab（switchTab 兜底）', async () => {
+  it('返回键：点页头返回键走 navigateBack，无上一页时回退 feed tab（switchTab 兜底）', async () => {
     contentApi.topicsPager.mockReturnValue(makePager([{ items: [topic('t-1', '校园树洞')], hasMore: false }]))
     taro.navigateBack.mockRejectedValue(new Error('no page'))
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { goBack: () => void }
-    vm.goBack()
+    await wrapper.find('.feige-topbar__back').trigger('tap')
     await flushPromises()
     expect(taro.navigateBack).toHaveBeenCalled()
     expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })

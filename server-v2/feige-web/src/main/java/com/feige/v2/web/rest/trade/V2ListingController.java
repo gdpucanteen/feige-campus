@@ -1,13 +1,17 @@
 package com.feige.v2.web.rest.trade;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.domain.errand.SecondhandErrandPricing;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -68,6 +72,8 @@ public class V2ListingController {
     private final com.feige.v2.content.port.MediaAccessPort mediaAccess;
     /** 浏览足迹（V117）：详情读取后 upsert，失败静默不影响读取。 */
     private final com.feige.v2.commerce.application.BrowseHistoryApplicationService browseHistory;
+    /** 发布时选的跑腿费承担方（V166）：缺行 = 卖家没选过，下单时回落后台默认承担方。 */
+    private final com.feige.v2.commerce.application.SecondhandListingErrandBearerService errandBearers;
 
     // 可选（UV/新用户维度 V149，2026-11-06）：null = 详情不带 UV 两格（切片装配容忍）。
     private final com.feige.v2.commerce.port.ListingViewPort listingViews;
@@ -77,13 +83,15 @@ public class V2ListingController {
                                com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants,
                                com.feige.v2.content.port.MediaAccessPort mediaAccess,
                                com.feige.v2.commerce.application.BrowseHistoryApplicationService browseHistory,
-                               org.springframework.beans.factory.ObjectProvider<com.feige.v2.commerce.port.ListingViewPort> listingViews) {
+                               org.springframework.beans.factory.ObjectProvider<com.feige.v2.commerce.port.ListingViewPort> listingViews,
+                               com.feige.v2.commerce.application.SecondhandListingErrandBearerService errandBearers) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.wants = Objects.requireNonNull(wants, "wants");
         this.mediaAccess = Objects.requireNonNull(mediaAccess, "mediaAccess");
         this.browseHistory = Objects.requireNonNull(browseHistory, "browseHistory");
         this.listingViews = listingViews.getIfAvailable();
+        this.errandBearers = Objects.requireNonNull(errandBearers, "errandBearers");
     }
 
     /**
@@ -104,7 +112,15 @@ public class V2ListingController {
                 attachableImages(actor, body.mediaIds()),
                 contactPolicyOf(body.contactPolicy()), Boolean.TRUE.equals(body.anonymous()),
                 body.tradeLocation(), body.originalPriceMinor(),
-                body.tradeMode() == null ? null : SecondhandListing.TradeMode.valueOf(body.tradeMode().name())), key);
+                body.tradeMode() == null ? null : SecondhandListing.TradeMode.valueOf(body.tradeMode().name()),
+                body.weightGrams()), key);
+        // 发布时选的"谁承担跑腿费"（V166）：一次写侧表；缺省不写 = 下单时回落后台默认承担方。
+        // 非法值在解析时直接 400，不静默当成 SELLER——那是替卖家改了一次"钱谁出"。
+        SecondhandErrandPricing.FeeBearer bearer =
+                SecondhandErrandPricing.FeeBearer.parseOrThrow(body.feeBearer(), null);
+        if (bearer != null) {
+            errandBearers.remember(actor.tenantId(), published.listingId(), bearer, published.createdAt());
+        }
         // 刚发布的商品不可能有"想要"事实：单查一次计数是浪费，0 是构造性事实。
         return viewOf(published, actor, 0L);
     }
@@ -129,7 +145,8 @@ public class V2ListingController {
                         : attachableImages(actor, body.mediaIds()),
                 body.contactPolicy() == null ? null : contactPolicyOf(body.contactPolicy()),
                 body.anonymous(), body.tradeLocation(), body.originalPriceMinor(),
-                body.tradeMode() == null ? null : SecondhandListing.TradeMode.valueOf(body.tradeMode().name())), key);
+                body.tradeMode() == null ? null : SecondhandListing.TradeMode.valueOf(body.tradeMode().name()),
+                body.weightGrams()), key);
         return viewOf(updated, actor, wants.countFor(actor, updated.listingId()));
     }
 
@@ -208,9 +225,14 @@ public class V2ListingController {
         return pageView(page, actor);
     }
 
-    /** 契约 {@code listSecondhandListings.sort}（P1）。 */
+    /**
+     * 契约 {@code listSecondhandListings.sort}（P1；V153 增 CURATED）。
+     *
+     * <p>{@code CURATED} 是管理员在小程序里拖拽出来的先后顺序（rank 升序，未编排的排最后）。
+     * 它和其它三种一样是"读"排序：不改变商品本身，只是换了取哪一页的键。
+     */
     public enum Sort {
-        LATEST, PRICE_ASC, PRICE_DESC, RATING_DESC
+        LATEST, PRICE_ASC, PRICE_DESC, RATING_DESC, CURATED
     }
 
     /** 契约 {@code SecondhandListingListResponse}（游标三件套），items 复用 {@link ListingView}。 */
@@ -288,13 +310,29 @@ public class V2ListingController {
         return raw == null || raw.isBlank() ? null : raw;
     }
 
-    /** 列表响应组装：wantCount 一条 GROUP BY 批量取（N+1 收口），不在计数表里的商品按 0 兜底。 */
+    /** 列表响应组装：wantCount 一条 GROUP BY 批量取（N+1 收口）；卖家身份一把 IN 查询批量取，
+     *  不在清单里的商品按 0 兜底。此前每个商品一次 findAuthor，一页 20 条放大成 20×2 次身份查询。 */
     private ListingPageView pageView(CursorPage<SecondhandListing> page, ActiveTenant viewer) {
-        java.util.Map<PublicId, Long> counts = listings.wantCountsIn(viewer.tenantId(),
-                page.items().stream().map(SecondhandListing::listingId).toList());
+        java.util.List<PublicId> listingIds = page.items().stream().map(SecondhandListing::listingId).toList();
+        java.util.Map<PublicId, Long> counts = listings.wantCountsIn(viewer.tenantId(), listingIds);
+        java.util.Map<PublicId, AuthorSnapshot> sellers = findSellers(page.items());
         return new ListingPageView(page.items().stream()
-                .map(item -> viewOf(item, viewer, counts.getOrDefault(item.listingId(), 0L))).toList(),
+                .map(item -> viewOf(item, viewer, counts.getOrDefault(item.listingId(), 0L), authors, sellers))
+                .toList(),
                 page.nextCursor(), page.hasMore());
+    }
+
+    /** 一把取齐本页卖家快照（一条 account IN + 一条 verification IN），缺失作者缺席返回集。 */
+    private Map<PublicId, AuthorSnapshot> findSellers(List<SecondhandListing> items) {
+        java.util.List<PublicId> sellerIds = items.stream().map(SecondhandListing::sellerId).distinct().toList();
+        if (sellerIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<PublicId, AuthorSnapshot> byId = new HashMap<>();
+        for (AuthorSnapshot snapshot : authors.findAuthors(sellerIds)) {
+            byId.put(snapshot.authorId(), snapshot);
+        }
+        return byId;
     }
 
     /** 浏览过滤组装：keyword/category 超宽 400，游标必须是合法资源 ID（脏值 400 不进领域）。 */
@@ -336,7 +374,10 @@ public class V2ListingController {
                                        Boolean anonymous,
                                        @Size(max = 120) String tradeLocation,
                                        @PositiveOrZero Long originalPriceMinor,
-                                       TradeMode tradeMode) {
+                                       TradeMode tradeMode,
+                                       @Size(max = 16) String feeBearer,
+                                       @jakarta.validation.constraints.Min(0)
+                                       @jakarta.validation.constraints.Max(1_000_000) Integer weightGrams) {
     }
 
     /** 契约 {@code SecondhandListingUpdateRequest}（PATCH：字段全可选，全 null 由应用服务 400）。 */
@@ -350,7 +391,9 @@ public class V2ListingController {
                                        Boolean anonymous,
                                        @Size(max = 120) String tradeLocation,
                                        @PositiveOrZero Long originalPriceMinor,
-                                       TradeMode tradeMode) {
+                                       TradeMode tradeMode,
+                                       @jakarta.validation.constraints.Min(0)
+                                       @jakarta.validation.constraints.Max(1_000_000) Integer weightGrams) {
     }
 
     /** 契约 {@code SecondhandListing.conditionLevel}。 */
@@ -376,7 +419,7 @@ public class V2ListingController {
                               String contactPolicy, List<String> mediaIds, String state, String tenantId,
                               Long viewCount, Long wantCount, Instant createdAt, Instant updatedAt,
                               String tradeLocation, Boolean escrowSupported, Long originalPriceMinor,
-                              String tradeMode, Long viewerCount, Long newViewerCount) {
+                              String tradeMode, Long viewerCount, Long newViewerCount, Integer weightGrams) {
     }
 
     /**
@@ -387,10 +430,17 @@ public class V2ListingController {
 
         /** 契约 {@code AuthorSnapshotPublic} 要求 handle/verification 必填：由身份侧作者快照供给真实事实。 */
         public static SellerView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId) {
-            return authors.findAuthor(sellerId)
-                    .map(snapshot -> new SellerView(sellerId.value(), snapshot.handle(),
-                            snapshot.verification().name()))
-                    .orElseGet(() -> new SellerView(sellerId.value(), null, null));
+            return ofSnapshot(sellerId, authors.findAuthor(sellerId).orElse(null));
+        }
+
+        /**
+         * 批量路径直构（浏览/橱窗 N+1 收口）：调用方先 {@code findAuthors} 一把取齐，
+         * 本方法不再触发任何身份查询；快照缺席与 {@link #of} 的"读不到"同语义——handle/verification 整个键缺席。
+         */
+        public static SellerView ofSnapshot(PublicId sellerId, AuthorSnapshot snapshot) {
+            return snapshot == null
+                    ? new SellerView(sellerId.value(), null, null)
+                    : new SellerView(sellerId.value(), snapshot.handle(), snapshot.verification().name());
         }
 
         /**
@@ -403,12 +453,15 @@ public class V2ListingController {
          */
         public static SellerView masked(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId,
                                         long tenantId) {
-            return authors.findAuthor(sellerId)
-                    .map(snapshot -> new SellerView(authors.pseudonymFor(sellerId, tenantId).value(),
-                            com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE,
-                            snapshot.verification().name()))
-                    .orElseGet(() -> new SellerView(authors.pseudonymFor(sellerId, tenantId).value(),
-                            com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE, null));
+            return maskedSnapshot(authors, sellerId, tenantId, authors.findAuthor(sellerId).orElse(null));
+        }
+
+        /** 批量路径直构：别名是纯 HMAC 派生（无查询），认证状态取已取齐的快照。 */
+        public static SellerView maskedSnapshot(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId,
+                                                long tenantId, AuthorSnapshot snapshot) {
+            return new SellerView(authors.pseudonymFor(sellerId, tenantId).value(),
+                    com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE,
+                    snapshot == null ? null : snapshot.verification().name());
         }
     }
 
@@ -444,6 +497,27 @@ public class V2ListingController {
         SellerView seller = masked
                 ? SellerView.masked(authors, listing.sellerId(), listing.tenantId())
                 : SellerView.of(authors, listing.sellerId());
+        return buildView(listing, seller, wantCount, viewerCount, newViewerCount);
+    }
+
+    /**
+     * 批量路径形态（浏览列表/橱窗 N+1 收口）：卖家快照由调用方 {@code findAuthors} 一把取齐后
+     * 传入，本方法与 {@link #masked} 的逐作者查询互斥——列表一页 20 条，逐条点查会放大成 20×2 次身份查询。
+     */
+    static ListingView viewOf(SecondhandListing listing, ActiveTenant viewer, Long wantCount,
+                              com.feige.v2.content.port.AuthorQueryPort authors,
+                              Map<PublicId, AuthorSnapshot> sellerSnapshots) {
+        boolean masked = listing.anonymous() && viewer != null && !listing.sellerId().equals(viewer.actorId())
+                && !viewer.role().administrative();
+        AuthorSnapshot snapshot = sellerSnapshots == null ? null : sellerSnapshots.get(listing.sellerId());
+        SellerView seller = masked
+                ? SellerView.maskedSnapshot(authors, listing.sellerId(), listing.tenantId(), snapshot)
+                : SellerView.ofSnapshot(listing.sellerId(), snapshot);
+        return buildView(listing, seller, wantCount, null, null);
+    }
+
+    private static ListingView buildView(SecondhandListing listing, SellerView seller, Long wantCount,
+                                          Long viewerCount, Long newViewerCount) {
         return new ListingView(listing.listingId().value(), seller, listing.anonymous(),
                 listing.title(), listing.description(), listing.conditionLevel().name(), listing.price().minor(),
                 listing.price().currency(), listing.category(), listing.contactPolicy().name(),
@@ -456,7 +530,9 @@ public class V2ListingController {
                 // 原价（划线价，P2-3）与交易方式（P2-8）是选填：历史行/未填写如实回 null，不编默认值。
                 listing.originalPrice() == null ? null : listing.originalPrice().minor(),
                 listing.tradeMode() == null ? null : listing.tradeMode().name(),
-                viewerCount, newViewerCount);
+                viewerCount, newViewerCount,
+                // 商品重量（V169）：0 = 卖家没填，如实回 0（页面据此决定要不要显示"预估运费"）。
+                listing.weightGrams());
     }
 
     // ------------------------------------------------------------------ 私有

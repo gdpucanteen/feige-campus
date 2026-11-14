@@ -34,6 +34,7 @@
           @action="onAction"
           @render-issue="onRenderIssue"
           @form-field="onFormField"
+          @load-more="onLoadMore"
         />
       </view>
     </template>
@@ -42,7 +43,8 @@
 
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-import { useMiniI18n } from '../../i18n'
+import { useMiniI18n, locale } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -65,6 +67,9 @@ import { LOWCODE_PAGE_ROUTES } from '../../../../../../packages/api-contract/src
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+// 运行时标题兜底：无 custom navigation 配置的低代码页跟随界面语言；
+// 配了 custom navigation 的页面由 applyNavigationBar 在其后覆盖（watcher 创建序保证）。
+usePageTitle('mini.page.lowcode')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const route = useRouter()
@@ -124,8 +129,22 @@ const pageRootStyle = computed<Record<string, string> | undefined>(() => {
  *
  * H5 下这些 API 无实现会 reject：统一 catch 掉，导航栏是锦上添花，失败不该打断页面渲染。
  */
+/**
+ * 页面外壳文案取词：语言键命中当前语言时用译文，缺键/空串回退字面值。
+ * 与 LowcodeNode 的 localizedText 同口径——页面标题/导航/分享不因为不在组件 props 里就失去多语言。
+ */
+function localizedMetaText(literal: string | undefined, i18nKey: string | undefined): string | undefined {
+  const key = i18nKey?.trim()
+  if (key) {
+    const translated = t(key)
+    if (translated && translated !== key) return translated
+  }
+  return literal
+}
+
 function applyNavigationBar(): void {
-  const navigation = schema.value?.pageMeta?.navigation
+  const meta = schema.value?.pageMeta
+  const navigation = meta?.navigation
   if (!navigation || navigation.style !== 'custom') return
   if (process.env.TARO_ENV !== 'weapp') return
   void Taro.setNavigationBarColor({
@@ -133,8 +152,10 @@ function applyNavigationBar(): void {
     frontColor: navigation.textColor === '#ffffff' ? '#ffffff' : '#000000',
     backgroundColor: navigation.backgroundColor ?? '#ffffff',
   }).catch(() => undefined)
-  if (navigation.title) {
-    void Taro.setNavigationBarTitle({ title: navigation.title }).catch(() => undefined)
+  const title = localizedMetaText(navigation.title, navigation.titleI18nKey)
+    ?? localizedMetaText(meta?.title, meta?.titleI18nKey)
+  if (title) {
+    void Taro.setNavigationBarTitle({ title }).catch(() => undefined)
   }
 }
 
@@ -146,7 +167,9 @@ function applyNavigationBar(): void {
  */
 useShareAppMessage(() => {
   const meta = schema.value?.pageMeta
-  const title = meta?.share?.title || meta?.title || pageKey
+  const title = localizedMetaText(meta?.share?.title, meta?.share?.titleI18nKey)
+    ?? localizedMetaText(meta?.title, meta?.titleI18nKey)
+    ?? pageKey
   const assetId = meta?.share?.imageAssetId
   let imageUrl: string | undefined
   if (assetId) {
@@ -177,13 +200,29 @@ function onRenderIssue(issue: { kind: string; message: string }): void {
 function onFormField(payload: { key: string; value: string }): void {
   page.setFormField(payload.key, payload.value)
 }
+function onLoadMore(payload: { sourceId: string }): void {
+  void page.loadMore(payload.sourceId)
+}
 
 useDidShow(() => {
   void page.refresh()
 })
 
 // 导航栏配置随 schema 到达/更新才生效：首次渲染时 schema 还没拉到，只能等它落地。
-watch(() => schema.value?.pageMeta?.navigation, () => applyNavigationBar(), { deep: true })
+// 标题取词依赖 pageMeta.title*，所以不能只盯 navigation——自定义导航栏没填 title 时，
+// 改页面标题也必须重新下发，否则运营改了标题看不到变化。
+// watch 源再补 locale：标题经 localizedMetaText 取词，切语言后 custom navigation
+// 标题要重新下发（晚于 usePageTitle 的兜底写入执行，watcher 创建序保证覆盖它）。
+watch(
+  [
+    locale,
+    () => schema.value?.pageMeta?.navigation,
+    () => schema.value?.pageMeta?.title,
+    () => schema.value?.pageMeta?.titleI18nKey,
+  ],
+  () => applyNavigationBar(),
+  { deep: true },
+)
 </script>
 
 <style>
@@ -204,12 +243,12 @@ watch(() => schema.value?.pageMeta?.navigation, () => applyNavigationBar(), { de
   text-align: center;
 }
 .lowcode-page__state-title {
-  font-size: calc(31rpx * var(--feige-font-scale, 1));
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
   font-weight: 700;
   color: var(--feige-text);
 }
 .lowcode-page__state-copy {
-  font-size: calc(25rpx * var(--feige-font-scale, 1));
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-tertiary);
 }
 .lowcode-page__stale {
@@ -224,7 +263,7 @@ watch(() => schema.value?.pageMeta?.navigation, () => applyNavigationBar(), { de
   padding: 14rpx 22rpx;
   border-radius: var(--feige-radius-md);
   background: var(--feige-danger-bg);
-  color: var(--feige-danger);
+  color: var(--feige-danger-text);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
   margin-bottom: 16rpx;
   display: flex;

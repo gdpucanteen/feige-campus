@@ -144,7 +144,7 @@ onMounted(() => { void load() })
         </template>
       </el-table-column>
       <el-table-column prop="revision" :label="t('admin.v2.sensitiveWords.colRevision')" width="90" />
-      <el-table-column :label="t('admin.v2.sensitiveWords.colAction')" width="160">
+      <el-table-column fixed="right" :label="t('admin.v2.sensitiveWords.colAction')" width="160">
         <template #default="{ row }">
           <el-button link :type="row.enabled ? 'warning' : 'success'"
             @click="toggleEnabled(row as AdminSensitiveWordRecord)">
@@ -159,7 +159,7 @@ onMounted(() => { void load() })
 
     <el-dialog v-model="addVisible" :title="t('admin.v2.sensitiveWords.dialogTitle')" width="560px"
       :close-on-click-modal="false">
-      <el-form label-width="90px">
+      <el-form label-width="96px">
         <el-form-item :label="t('admin.v2.sensitiveWords.labelWordList')" required>
           <el-input v-model="addWordsText" type="textarea" :rows="5" maxlength="8000"
             :placeholder="t('admin.v2.sensitiveWords.wordPlaceholder')" />

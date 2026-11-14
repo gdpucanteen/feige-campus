@@ -4,7 +4,7 @@
       <div class="v2-login-page__logo">
         <el-icon
           size="26"
-          color="#fff"
+          class="v2-login-page__logo-glyph"
         >
           <HomeFilled />
         </el-icon>
@@ -57,13 +57,14 @@
 
       <el-form
         v-else
-        label-width="120px"
+        label-width="128px"
         @submit.prevent="signIn"
       >
         <el-form-item :label="t('admin.v2.login.labelIdentifier')">
           <el-input
             v-model="identifier"
             data-test="login-identifier"
+            autocomplete="username"
             :placeholder="t('admin.v2.login.identifierPlaceholder')"
           />
         </el-form-item>
@@ -73,6 +74,7 @@
             type="password"
             show-password
             data-test="login-credential"
+            autocomplete="current-password"
             :placeholder="t('admin.v2.login.credentialPlaceholder')"
           />
         </el-form-item>
@@ -91,6 +93,7 @@
               class="v2-login-page__captcha-image"
               data-test="login-captcha-image"
               :title="t('admin.v2.login.captchaRefreshTitle')"
+              :aria-label="t('admin.v2.login.captchaRefreshTitle')"
               :disabled="captcha === null"
               @click="loadCaptcha"
             >
@@ -127,11 +130,12 @@
           data-test="login-locked-alert"
           :title="t('admin.v2.login.loginLockedCountdown', { seconds: lockSecondsLeft })"
         />
-        <el-form-item>
+        <el-form-item class="v2-login-page__submit-row">
           <el-button
             type="primary"
             class="v2-login-page__submit"
             data-test="login-submit"
+            :loading="phase === 'submitting'"
             :disabled="phase === 'submitting' || lockSecondsLeft > 0"
             @click="signIn"
           >
@@ -140,6 +144,7 @@
           <el-button
             link
             type="primary"
+            class="v2-login-page__forgot"
             data-test="forgot-password"
             @click="openForgotDialog"
           >
@@ -153,7 +158,7 @@
     <el-dialog
       v-model="forgotVisible"
       :title="t('admin.v2.login.forgotTitle')"
-      width="520px"
+      width="560px"
       :close-on-click-modal="false"
       @closed="resetForgotDialog"
     >
@@ -171,7 +176,7 @@
       <!-- 第 1 步：手机号 + 全名 + 图形验证码 -->
       <el-form
         v-if="forgotStep === 0"
-        label-width="120px"
+        label-width="128px"
       >
         <el-form-item :label="t('admin.v2.login.forgotIdentifierLabel')">
           <el-input
@@ -220,7 +225,7 @@
       <!-- 第 2 步：作答全部密保问题 + 设置新密码 -->
       <el-form
         v-else-if="forgotStep === 1"
-        label-width="120px"
+        label-width="128px"
       >
         <p class="v2-login-page__hint">{{ t('admin.v2.login.forgotAnswersNote', { max: forgotChallenge?.maxAttempts ?? 5 }) }}</p>
         <el-form-item
@@ -642,9 +647,10 @@ onBeforeUnmount(() => {
   gap: var(--feige-space-5, 20px);
   padding: var(--feige-space-6, 24px) var(--feige-space-4, 16px);
   background:
-    radial-gradient(1200px 500px at 15% -10%, rgba(var(--feige-primary-rgb), 0.14), transparent 60%),
-    radial-gradient(1000px 480px at 110% 110%, rgba(var(--feige-primary-rgb), 0.10), transparent 55%),
-    var(--feige-main-bg);
+    radial-gradient(900px 520px at 12% -6%, rgba(59, 111, 224, 0.18), transparent 62%),
+    radial-gradient(720px 460px at 92% 108%, rgba(141, 178, 242, 0.22), transparent 66%),
+    radial-gradient(rgba(59, 111, 224, 0.07) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(135deg, #f8fbff 0%, #eef5ff 55%, #e7f0ff 100%);
   box-sizing: border-box;
 }
 
@@ -658,42 +664,58 @@ onBeforeUnmount(() => {
   width: 44px;
   height: 44px;
   border-radius: var(--feige-radius-lg, 12px);
-  background: linear-gradient(135deg, var(--feige-primary) 0%, var(--feige-primary-light) 100%);
+  background: linear-gradient(145deg, #6a93ea 0%, var(--feige-primary) 55%, #2f5bc0 100%);
+  border: 1px solid rgba(47, 91, 192, 0.9);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 6px 16px rgba(var(--feige-primary-rgb), 0.32);
+  box-shadow: 0 8px 20px rgba(59, 111, 224, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35);
   flex-shrink: 0;
+}
+
+.v2-login-page__logo-glyph {
+  color: var(--feige-text-inverse);
 }
 
 .v2-login-page__name {
   font-size: 22px;
   font-weight: 700;
-  color: var(--feige-text-primary, #1f2329);
+  color: var(--feige-text-primary, #182842);
   letter-spacing: -0.3px;
 }
 
 .v2-login-page__panel {
   font-size: 13px;
   font-weight: 600;
-  color: var(--feige-text-secondary, #646a73);
-  border: 1px solid var(--feige-glass-border-subtle, rgba(0, 0, 0, 0.08));
+  color: var(--feige-text-secondary, #5a6e8a);
+  border: 1px solid var(--feige-glass-border-subtle, #d9e4f2);
   border-radius: 999px;
   padding: 4px 12px;
 }
 
 .v2-login-page__card {
   width: min(680px, 100%);
+  border: 1px solid rgba(185, 205, 230, 0.7);
+  box-shadow: 0 24px 64px rgba(24, 40, 66, 0.12), 0 2px 6px rgba(24, 40, 66, 0.04);
+}
+
+.v2-login-page__card :deep(.el-card__header) {
+  padding: 16px 20px;
+  background: linear-gradient(90deg, #f1f7ff 0%, #fbfdff 72%);
+  border-bottom: 1px solid var(--feige-divider-color);
 }
 
 .v2-login-page__title {
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--feige-text-primary);
 }
 
 .v2-login-page__note,
 .v2-login-page__hint {
   margin: 0 0 16px;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
   font-size: 12px;
   line-height: 1.7;
 }
@@ -701,7 +723,7 @@ onBeforeUnmount(() => {
 .v2-login-page__phase {
   padding: 32px 0;
   text-align: center;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
 }
 
 .v2-login-page__alert {
@@ -711,11 +733,37 @@ onBeforeUnmount(() => {
 .v2-login-page__actions {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--feige-space-3, 12px);
+  padding-top: 4px;
+}
+
+/* 提交按钮独占一行、与输入框同宽；忘记密码贴右侧单独一行，
+   不再和按钮挤在同一行把整排推歪。 */
+.v2-login-page__submit-row .el-form-item__content {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
 }
 
 .v2-login-page__submit {
-  min-width: 160px;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.v2-login-page__forgot {
+  align-self: flex-end;
+  justify-content: flex-end;
+  margin-left: auto;
+  width: auto;
+  height: 24px;
+  padding: 0 2px;
+  font-size: 13px;
 }
 
 .v2-login-page__captcha {
@@ -733,9 +781,11 @@ onBeforeUnmount(() => {
   width: 132px;
   height: 44px;
   padding: 0;
-  border: 1px solid var(--feige-glass-border-subtle, rgba(0, 0, 0, 0.12));
+  border: 1px solid var(--feige-glass-border-subtle, #d9e4f2);
   border-radius: 6px;
-  background: #f3f5f9;
+  /* 亮色用浅灰承托 PNG 验证码；暗色改吃 --el-fill-color-light，
+     否则暗色登录页上会浮一块 243,245,249 的白板（1440 暗色实测） */
+  background: var(--el-fill-color-light, #ffffff);
   cursor: pointer;
   overflow: hidden;
   flex-shrink: 0;
@@ -745,14 +795,34 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   display: block;
+  /* 验证码 PNG 由服务端生成，字形仍按原样校验；这里只去色，
+     把蓝/紫噪点收成灰阶，不改变字符本身。 */
+  filter: grayscale(1) contrast(1.08);
 }
 
 .v2-login-page__captcha-loading {
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
   font-size: 12px;
 }
 
 .v2-login-page__steps {
   margin-bottom: 20px;
+}
+
+html.dark .v2-login-page {
+  background:
+    radial-gradient(900px 520px at 12% -6%, rgba(126, 168, 255, 0.22), transparent 62%),
+    radial-gradient(720px 460px at 92% 108%, rgba(91, 133, 214, 0.18), transparent 66%),
+    radial-gradient(rgba(126, 168, 255, 0.06) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(160deg, #081326 0%, #0b1b30 52%, #071120 100%);
+}
+
+html.dark .v2-login-page__card {
+  border-color: var(--feige-border-color);
+  box-shadow: 0 24px 64px rgba(3, 10, 22, 0.5), 0 2px 6px rgba(3, 10, 22, 0.3);
+}
+
+html.dark .v2-login-page__card :deep(.el-card__header) {
+  background: linear-gradient(90deg, #16273f 0%, #121f33 72%);
 }
 </style>

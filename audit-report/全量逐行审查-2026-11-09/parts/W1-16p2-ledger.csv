@@ -1,0 +1,58 @@
+unit,slice,file,declared_lines,read_to_line,status,notes
+W1-16p2,F3-mini-pages-2,feed/index.spec.ts,1393,1393,read,单测；覆盖乐观点赞/转发/举报/管理处置/回收
+W1-16p2,F3-mini-pages-2,feed/index.vue,2632,2632,read,信息流主页；见交互清单
+W1-16p2,F3-mini-pages-2,feed/index.weapp.spec.ts,274,274,read,weapp 海报/canvas 尺寸锁定
+W1-16p2,F3-mini-pages-2,feedback/index.config.ts,4,4,read,仅标题
+W1-16p2,F3-mini-pages-2,feedback/index.spec.ts,201,201,read,单测
+W1-16p2,F3-mini-pages-2,feedback/index.vue,325,325,read,意见反馈表单；applyQueryPrefill 仅读 category/body
+W1-16p2,F3-mini-pages-2,growth/index.config.ts,5,5,read,仅标题
+W1-16p2,F3-mini-pages-2,growth/index.spec.ts,187,187,read,单测
+W1-16p2,F3-mini-pages-2,growth/index.vue,270,270,read,积分/等级/签到聚合
+W1-16p2,F3-mini-pages-2,help/index.config.ts,4,4,read,仅标题
+W1-16p2,F3-mini-pages-2,help/index.spec.ts,161,161,read,单测
+W1-16p2,F3-mini-pages-2,help/index.vue,403,403,read,FAQ+工单入口；:235 拼 focus=history
+W1-16p2,F3-mini-pages-2,lowcode/index.config.ts,5,5,read,仅标题
+W1-16p2,F3-mini-pages-2,lowcode/index.spec.ts,289,289,read,单测
+W1-16p2,F3-mini-pages-2,lowcode/index.vue,238,238,read,低代码宿主页
+W1-16p2,F3-mini-pages-2,my-posts/index.config.ts,4,4,read,仅标题
+W1-16p2,F3-mini-pages-2,my-posts/index.spec.ts,122,122,read,单测
+W1-16p2,F3-mini-pages-2,my-posts/index.vue,247,247,read,作者自己帖子列表（域名 6 态，合理）
+W1-16p2,F3-mini-pages-2,notification-settings/index.config.ts,5,5,read,仅标题
+W1-16p2,F3-mini-pages-2,notification-settings/index.spec.ts,124,124,read,单测
+W1-16p2,F3-mini-pages-2,notification-settings/index.vue,281,281,read,5 总开关+免打扰；显式保存
+W1-16p2,F3-mini-pages-2,profile/index.config.ts,5,5,read,仅标题
+W1-16p2,F3-mini-pages-2,profile/index.spec.ts,254,254,read,单测
+W1-16p2,F3-mini-pages-2,profile/index.vue,710,710,read,个人中心；:119 见 F3-P2-001
+W1-16p2,F3-mini-pages-2,publish/index.config.ts,4,4,read,仅标题
+W1-16p2,F3-mini-pages-2,publish/index.deep.spec.ts,208,208,read,草稿深测
+W1-16p2,F3-mini-pages-2,publish/index.spec.ts,1423,1423,read,单测
+W1-16p2,F3-mini-pages-2,publish/index.vue,1946,1946,read,发帖；草稿/上传/审核态闭环完善
+W1-16p2,F3-mini-pages-2,reports/index.config.ts,4,4,read,仅标题
+W1-16p2,F3-mini-pages-2,reports/index.spec.ts,122,122,read,单测
+W1-16p2,F3-mini-pages-2,reports/index.vue,291,291,read,我的举报结果
+W1-16p2,F3-mini-pages-2,rewards/index.config.ts,5,5,read,仅标题
+W1-16p2,F3-mini-pages-2,rewards/index.spec.ts,350,350,read,单测
+W1-16p2,F3-mini-pages-2,rewards/index.vue,293,293,read,积分兑换商城
+W1-16p2,F3-mini-pages-2,school-switch/index.config.ts,4,4,read,仅标题
+W1-16p2,F3-mini-pages-2,school-switch/index.spec.ts,197,197,read,单测
+W1-16p2,F3-mini-pages-2,school-switch/index.vue,189,189,read,切换学校
+W1-16p2,F3-mini-pages-2,settings/index.config.ts,5,5,read,仅标题
+W1-16p2,F3-mini-pages-2,settings/index.spec.ts,291,291,read,单测
+W1-16p2,F3-mini-pages-2,settings/index.vue,808,808,read,隐私/通知退订/协议/注销/登出；:517 见 F3-P3-001
+W1-16p2,F3-mini-pages-2,shared/abilities.spec.ts,137,137,read,单测
+W1-16p2,F3-mini-pages-2,shared/abilities.ts,170,170,read,能力门 can()
+W1-16p2,F3-mini-pages-2,shared/account-restriction.spec.ts,190,190,read,单测
+W1-16p2,F3-mini-pages-2,shared/account-restriction.ts,115,115,read,禁言/拉黑写守卫
+W1-16p2,F3-mini-pages-2,shared/admin-mode.ts,56,56,read,角色驱动管理态
+W1-16p2,F3-mini-pages-2,shared/admin-reasons.ts,43,43,read,审计理由文案
+W1-16p2,F3-mini-pages-2,shared/consistency-ratchet.spec.ts,73,73,read,单测
+W1-16p2,F3-mini-pages-2,shared/content-status.spec.ts,43,43,read,单测
+W1-16p2,F3-mini-pages-2,shared/content-status.ts,48,48,read,内容状态 5 态映射
+W1-16p2,F3-mini-pages-2,shared/editable-modal.ts,24,24,read,可编辑理由弹窗
+W1-16p2,F3-mini-pages-2,shared/FavoriteFolderSheet.spec.ts,107,107,read,单测
+W1-16p2,F3-mini-pages-2,shared/FavoriteFolderSheet.vue,152,152,read,收藏选夹
+W1-16p2,F3-mini-pages-2,shared/feed-scroll-memory.spec.ts,46,46,read,单测
+W1-16p2,F3-mini-pages-2,shared/feed-scroll-memory.ts,41,41,read,按 tab 记滚动位置
+W1-16p2,F3-mini-pages-2,shared/FeigeActionSheet.spec.ts,54,54,read,单测
+W1-16p2,F3-mini-pages-2,shared/FeigeActionSheet.vue,90,90,read,底部动作抽屉
+W1-16p2,F3-mini-pages-2,shared/FeigeAddressPicker.spec.ts,166,166,read,单测

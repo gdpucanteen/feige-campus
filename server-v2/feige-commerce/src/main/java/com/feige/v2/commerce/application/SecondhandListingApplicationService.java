@@ -74,9 +74,34 @@ public class SecondhandListingApplicationService {
     /** 二手发布总开关（forum_setting commerce.secondhandPublishEnabled）：缺省=允许（既有单测行为不变）。 */
     private java.util.function.BooleanSupplier publishEnabled = () -> true;
 
+    /** 卖家售后欠款台账（V177）：有未清偿欠款时不许再挂新商品。未接线 = 不拦（旧行为）。 */
+    private SecondhandSellerDebtService sellerDebts;
+
+    /** 交付层（组合器）装配后接线：与订单写路径共享同一个欠款服务实例。 */
+    public void setSellerDebts(SecondhandSellerDebtService sellerDebts) {
+        this.sellerDebts = sellerDebts;
+    }
+
     /** 二手发布总开关注入（2026-10-28 backlog）：热读 forum_setting。false 时 publish 如实拒绝。 */
     public void setPublishEnabled(java.util.function.BooleanSupplier publishEnabled) {
         this.publishEnabled = Objects.requireNonNull(publishEnabled, "publishEnabled");
+    }
+
+    /**
+     * 降价通知扇出（2026-11-07）：默认空实现，单测与未接线的装配不感知；
+     * 生产装配通过 {@link #setPriceDropNotifier} 注入"想要者仓储 + 通知端口"。
+     * 刻意后置注入而非进构造器：与 {@code trades.setMetrics} 同一口径，不动既有 9 参构造签名。
+     */
+    private PriceDropNotifier priceDropNotifier = (listing, oldPrice, newPrice) -> { };
+
+    /** 降价通知扇出口：实现负责排除卖家本人、按想要者逐条发通知（尽力而为旁路）。 */
+    public interface PriceDropNotifier {
+        void onPriceDropped(SecondhandListing listing, com.feige.v2.kernel.money.Money oldPrice,
+                            com.feige.v2.kernel.money.Money newPrice);
+    }
+
+    public void setPriceDropNotifier(PriceDropNotifier priceDropNotifier) {
+        this.priceDropNotifier = Objects.requireNonNull(priceDropNotifier, "priceDropNotifier");
     }
 
     public SecondhandListingApplicationService(SecondhandListingRepository listings,
@@ -127,10 +152,24 @@ public class SecondhandListingApplicationService {
                                  SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
                                  List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy,
                                  boolean anonymous, String tradeLocation, Long originalPriceMinor,
-                                 SecondhandListing.TradeMode tradeMode) {
+                                 SecondhandListing.TradeMode tradeMode, Integer weightGrams) {
 
         public PublishListing {
             mediaIds = List.copyOf(mediaIds == null ? List.of() : mediaIds);
+        }
+
+        /** 老签名（12 参）：重量 null = 卖家没填，落库为 0。 */
+        public PublishListing(long tenantId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
+                List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy, boolean anonymous,
+                String tradeLocation, Long originalPriceMinor, SecondhandListing.TradeMode tradeMode) {
+            this(tenantId, title, description, conditionLevel, price, category, mediaIds, contactPolicy,
+                    anonymous, tradeLocation, originalPriceMinor, tradeMode, null);
+        }
+
+        /** 落库值：null（没填）= 0，负数与超上限交给聚合构造器拒（同一套不变式只在一处）。 */
+        public int weightGramsOrZero() {
+            return weightGrams == null ? 0 : weightGrams;
         }
     }
 
@@ -156,7 +195,17 @@ public class SecondhandListingApplicationService {
                                 String currency, String category, java.util.List<PublicId> mediaIds,
                                 SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous,
                                 String tradeLocation, Long originalPriceMinor,
-                                SecondhandListing.TradeMode tradeMode) {
+                                SecondhandListing.TradeMode tradeMode, Integer weightGrams) {
+
+        /** 老签名（14 参）：重量 null = 不改。 */
+        public UpdateListing(long tenantId, PublicId listingId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Long priceAmountMinor, String currency,
+                String category, java.util.List<PublicId> mediaIds,
+                SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous, String tradeLocation,
+                Long originalPriceMinor, SecondhandListing.TradeMode tradeMode) {
+            this(tenantId, listingId, title, description, conditionLevel, priceAmountMinor, currency, category,
+                    mediaIds, contactPolicy, anonymous, tradeLocation, originalPriceMinor, tradeMode, null);
+        }
 
         /** null = 不修改媒体；非 null 时防御性拷贝（SpotBugs EI_EXPOSE_REP/REP2）。 */
         public UpdateListing {
@@ -195,6 +244,17 @@ public class SecondhandListingApplicationService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
         Invariant.requireNonNull(idempotencyKey, ErrorCode.VALIDATION_FAILED, "发布商品必须携带 Idempotency-Key");
+        // 欠款闸门（V177，V179 起只对历史行生效）：未清偿的售后欠款没结清之前不许发布新商品。
+        // 否则"卖了不还、换一件接着卖"就是最省事的逃债路径（设计文档 §12.2 的三道前置拦截之一）。
+        // V179 停止记账后新订单不再产生欠款，这道闸只剩拦截改造前已入账的历史欠款。
+        // 放在占幂等键之前：被拒的这次不占键，结清后同一键可直接重试。
+        if (sellerDebts != null) {
+            com.feige.v2.kernel.money.Money owed =
+                    sellerDebts.outstandingOfSeller(actor.tenantId(), actor.actorId(),
+                            com.feige.v2.kernel.money.Money.CNY);
+            Invariant.check(!owed.isPositive(), ErrorCode.CONFLICT,
+                    "你有 " + owed + " 的历史二手售后欠款未结清（改造前已记账，买家退款尚未到账），结清前不能发布新商品");
+        }
         actor.requireSameTenant(command.tenantId());
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PUBLISH);
         // 发布链是"占幂等键 → insert 商品 → ensureStock → 额度复核 → 补偿/结算"的多步写，
@@ -206,7 +266,7 @@ public class SecondhandListingApplicationService {
         String fingerprint = RequestFingerprint.of(command.tenantId(), command.title(), command.description(),
                 command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
                 command.contactPolicy(), command.anonymous(), command.tradeLocation(),
-                command.originalPriceMinor(), command.tradeMode());
+                command.originalPriceMinor(), command.tradeMode(), command.weightGrams());
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
             Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
@@ -248,7 +308,7 @@ public class SecondhandListingApplicationService {
                 command.contactPolicy(), command.anonymous(), reviewRequired, now, command.tradeLocation(),
                 command.originalPriceMinor() == null ? null
                         : Money.ofMinor(command.originalPriceMinor(), Money.CNY),
-                command.tradeMode()));
+                command.tradeMode(), command.weightGramsOrZero()));
         if (!listings.insert(published)) {
             // 主键撞车只可能是同一次发布被另一个实例抢先落库（ID 由幂等记录预生成），直接返回既有事实。
             SecondhandListing concurrent = load(published.listingId(), command.tenantId());
@@ -306,6 +366,12 @@ public class SecondhandListingApplicationService {
                         "管理员下架他人商品必须携带审批引用");
             }
             Instant now = time.now();
+            // 卖家本人不得下架已被下单锁单（LOCKED）的商品：买家正在付款窗口，此时下架会让订单
+            // 侧后续的 markSold(LOCKED)/releaseToOnSale(LOCKED) 全部 CAS 失败，付款确认断链。
+            // 管理员违规下架（带 approvalRef）不在此限——那是监管强操作，订单侧另有对账。
+            if (owner && current.state() == SecondhandListing.State.LOCKED) {
+                throw ErrorCode.CONFLICT.of("商品已有进行中的订单，请等待买家付款或取消后再下架");
+            }
             SecondhandListing removed = current.remove(current.state(), current.version(), now);
             if (!listings.compareAndSet(removed, current.state(), current.version())) {
                 SecondhandListing concurrent = load(removed.listingId(), command.tenantId());
@@ -420,6 +486,17 @@ public class SecondhandListingApplicationService {
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("编辑条件更新失败，商品已被并发修改: "
                         + concurrent.state() + "/v" + concurrent.version());
             }
+            // 降价通知想要者（2026-11-07）：只在"确实降价"且"改完仍在售可见"时扇出。
+            // 走重审（REVIEWING）的不发——想要者此刻点进去也买不到；涨价/无价差不发。
+            // 通知是尽力而为旁路，扇出失败不能回滚已落库的编辑。
+            if (edited.state() == SecondhandListing.State.ON_SALE
+                    && edited.price().minor() < current.price().minor()) {
+                try {
+                    priceDropNotifier.onPriceDropped(edited, current.price(), edited.price());
+                } catch (RuntimeException fanOutFailed) {
+                    metrics.secondhandListingPublish("price_drop_notify_failed");
+                }
+            }
             return edited;
         });
     }
@@ -435,7 +512,8 @@ public class SecondhandListingApplicationService {
                         command.currency() == null ? current.price().currency() : command.currency());
         SecondhandListing.EditSpec spec = new SecondhandListing.EditSpec(command.title(), command.description(),
                 command.conditionLevel(), price, command.category(), command.mediaIds(), command.contactPolicy(),
-                command.anonymous(), nextState, command.tradeLocation(), originalPrice, command.tradeMode());
+                command.anonymous(), nextState, command.tradeLocation(), originalPrice, command.tradeMode(),
+                command.weightGrams());
         Invariant.check(!spec.changesNothing(), ErrorCode.VALIDATION_FAILED,
                 "编辑商品至少携带一个待修改字段");
         return spec;

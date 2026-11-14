@@ -81,50 +81,65 @@ onUnmounted(() => {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
-  z-index: 9999;
+  /* 全局最高层：隐私同意是首启阻断，不能被离线横幅（1400）或任何弹层压住。 */
+  z-index: var(--feige-z-consent);
   display: flex;
   align-items: flex-end;
+  animation: privacy-mask-in 200ms ease-out both;
 }
 
 .privacy-sheet__panel {
   width: 100%;
-  background: #fff;
-  border-radius: 24rpx 24rpx 0 0;
+  /* 此前写死 #fff：深色模式下首启会弹出一整块白板，和其余弹层完全脱节。
+     改用面令牌 + 与 FeigeBottomSheet 同一圆角/入场曲线。 */
+  background: var(--feige-surface);
+  border-radius: var(--feige-radius-lg) var(--feige-radius-lg) 0 0;
   padding: 40rpx 40rpx calc(40rpx + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 24rpx;
+  animation: privacy-sheet-rise 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+@keyframes privacy-mask-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes privacy-sheet-rise {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
 }
 
 .privacy-sheet__title {
   font-size: calc(32rpx * var(--feige-font-scale, 1));
   font-weight: 600;
-  color: #1f2329;
+  color: var(--feige-text);
 }
 
 .privacy-sheet__body {
   font-size: calc(26rpx * var(--feige-font-scale, 1));
-  color: #646a73;
+  color: var(--feige-text-secondary);
   line-height: 1.6;
 }
 
 .privacy-sheet__link {
   font-size: calc(26rpx * var(--feige-font-scale, 1));
-  color: #2f6bff;
+  color: var(--feige-primary);
   text-decoration: underline;
 }
 
 .privacy-sheet__agree {
-  background: #2f6bff;
-  color: #fff;
-  font-size: calc(30rpx * var(--feige-font-scale, 1));
-  border-radius: 16rpx;
+  background: var(--feige-primary);
+  color: var(--feige-primary-contrast);
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
+  border-radius: var(--feige-radius-md);
 }
 
 .privacy-sheet__disagree {
-  background: #f2f3f5;
-  color: #646a73;
-  font-size: calc(30rpx * var(--feige-font-scale, 1));
-  border-radius: 16rpx;
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-secondary);
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
+  border-radius: var(--feige-radius-md);
 }
 </style>

@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP5,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/V160__page_skin_config.sql,23,完整读,23,无问题,,"已读 1-23 至末行；page_skin_config GLOBAL 单行+version CAS+schema_catalog 登记",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqFeedbackTicketRepositoryTest.java,260,完整读,260,无问题,,"残差 238-260 已读至末行；V166 outcome round-trip 断言 CLOSED 行区分 RESOLVED/REJECTED，前段 1-237 前序批次覆盖",GAP5@wave1
+GAP5,admin,apps/admin/src/v2/views/users/index.spec.ts,642,完整读,642,无问题,,"残差 620-642 已读至末行；断言金额 ¥8.00 两位小数、非法 UUIDv7 不发请求，前段 1-619 前序批次覆盖",GAP5@wave1
+GAP5,docker-v2,docker-v2/alertbridge/README.md,23,完整读,23,无问题,,"已读 1-23；/ready 在告警配置缺失或上次投递失败时显式不健康 fail-closed",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/AnnouncementTest.java,75,完整读,75,无问题,,"残差 54-75 已读至末行；audience 封闭枚举 BOARD_ONLY 抛异常 VERIFIED_ONLY 按 verified 过滤",GAP5@wave1
+GAP5,docker-v2,docker-v2/nginx/includes/h5-api-loopback.inc,22,完整读,22,无问题,,"已读 1-22；H5 回环复用 :443 限流/停写闸门 X-Forwarded-For 覆盖而非追加",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AgreementDocument.java,102,完整读,102,无问题,,"残差 82-102 已读至末行；toSummary 列表瘦身不含正文 Summary record 非空校验",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PageSkinStore.java,21,完整读,21,无问题,,"已读 1-21；CAS 端口接口与 NavConfigStore 同构",GAP5@wave1
+GAP5,mini-program,apps/mini-program/src/v2/lowcode/render/normalize-style.spec.ts,191,完整读,191,无问题,,"残差 171-191 已读至末行；border-radius 四角/lineHeight/letterSpacing 归一化用例",GAP5@wave1
+GAP5,admin,apps/admin/src/v2/views/page-editor-v3/fallback-canvas.ts,191,完整读,191,无问题,,"残差 172-191 已读至末行；resolveFallbackDropTarget 纯函数落点解析容器/叶子分支正确",GAP5@wave1
+GAP5,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/V162__account_ban_until.sql,19,完整读,19,无问题,,"已读 1-19；banned_until 挂在 DISABLED 上不引入 banned TINYINT 双真源",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqActivityRepositoryTest.java,148,完整读,148,无问题,,"残差 130-148 已读至末行；updateState 同语句写 settled_at+state+version 不拆两条 UPDATE",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/lowcode/LowcodeSchemaPrecheck.java,769,完整读,769,有问题,GAP5-P3-001,"残差 751-769 已读至末行；危险内容扫描为黑名单子串匹配可被混淆绕过(752)",GAP5@wave1
+GAP5,docker-v2,docker-v2/nginx/ssl/fullchain.pem,19,完整读,19,无问题,,"已读 1-19；本地自签证书 feige-v2-local 2027 到期仅公钥无私钥",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/identity/JooqAccountRepository.java,319,完整读,319,无问题,,"残差 302-319 已读至末行；accountJoin LEFT JOIN PASSWORD 凭据不翻倍账号行",GAP5@wave1
+GAP5,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/V166__feedback_close_outcome.sql,17,完整读,17,无问题,,"已读 1-17；feedback outcome 列 RESOLVED/REJECTED 仅 CLOSED 行有值历史行 NULL",GAP5@wave1
+GAP5,mini-program,apps/mini-program/src/v2/pages-trade/search/index.vue,1025,完整读,1025,无问题,,"残差 1009-1025 已读至末行；纯样式结尾 history/chips 无逻辑",GAP5@wave1
+GAP5,admin,apps/admin/src/v2/views/announcements/index.spec.ts,240,完整读,240,无问题,,"残差 225-240 已读至末行；重名标题报错且 dialog 保持打开列表不下发正文提示",GAP5@wave1
+GAP5,api-contract,packages/api-contract/src/lowcode/route-registry.ts,283,完整读,283,无问题,,"残差 269-283 已读至末行；validateSchemaRoutes 按 actionType 分发校验",GAP5@wave1
+GAP5,scripts/v2,scripts/v2/ui-color-literal-baseline.json,15,完整读,15,无问题,,"已读 1-15；各页面色值字面量基线计数数据",GAP5@wave1
+GAP5,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U165__rules_documents.sql,14,完整读,14,无问题,,"已读 1-14；回滚仅删 V165 播种的六个 doc_key",GAP5@wave1
+GAP5,mini-program,apps/mini-program/src/v2/pages/dm-list/index.vue,716,完整读,716,无问题,,"残差 703-716 已读至末行；纯样式结尾 CTA 蓝/通知面板无逻辑",GAP5@wave1
+GAP5,mini-program,apps/mini-program/src/v2/services/api/page-skin.ts,14,完整读,14,无问题,,"已读 1-14；getPageSkins GET /api/v2/page-skins",GAP5@wave1
+GAP5,docker-v2,docker-v2/mysql/Dockerfile,14,完整读,14,无问题,,"已读 1-14；my.cnf 烘进镜像 chmod 0644 避免 Windows bind mount 0777 被 mysqld 忽略",GAP5@wave1
+GAP5,mini-program,apps/mini-program/src/v2/lowcode/render/__tests__/transports.spec.ts,247,完整读,247,无问题,,"残差 235-247 已读至末行；track 在 reportEvent 缺失时落 console.warn 而非静默丢弃",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/IdentityApplicationService.java,571,完整读,571,无问题,,"残差 560-571 已读至末行；方法签名/记录收尾",GAP5@wave1
+GAP5,mini-program,apps/mini-program/src/v2/lowcode/render/normalize-style.ts,140,完整读,140,无问题,,"残差 129-140 已读至末行；border-color/boxShadow/opacity/overflow 透传收尾",GAP5@wave1
+GAP5,admin,apps/admin/src/v2/views/users/index.vue,2059,完整读,2059,无问题,,"残差 2048-2059 已读至末行；纯样式结尾 media 缩略图无逻辑",GAP5@wave1
+GAP5,api-core,packages/api-core/coverage/favicon.png,12,完整读,12,无问题,,"coverage 构建产物二进制 PNG 非源码不逐行审",GAP5@wave1
+GAP5,api-core,packages/api-core/coverage/lcov-report/favicon.png,12,完整读,12,无问题,,"coverage 构建产物二进制 PNG 非源码不逐行审",GAP5@wave1
+GAP5,ui,packages/ui/coverage/favicon.png,12,完整读,12,无问题,,"coverage 构建产物二进制 PNG 非源码不逐行审",GAP5@wave1
+GAP5,ui,packages/ui/coverage/lcov-report/favicon.png,12,完整读,12,无问题,,"coverage 构建产物二进制 PNG 非源码不逐行审",GAP5@wave1
+GAP5,docker-v2,docker-v2/nginx/includes/callback-ip.inc,11,完整读,11,无问题,,"已读 1-11；回调 IP 白名单 fail-closed deny all",GAP5@wave1
+GAP5,docker-v2,docker-v2/nginx/includes/proxy.inc,11,完整读,11,无问题,,"已读 1-11；X-Forwarded-For 覆盖而非追加防伪造来源",GAP5@wave1
+GAP5,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U159__errand_fee_sharing_settings.sql,10,完整读,10,无问题,,"已读 1-10；回滚删表+schema_catalog 行无资金事实",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-identity/src/main/java/com/feige/v2/identity/domain/StudentVerification.java,220,完整读,220,无问题,,"残差 211-220 已读至末行；toString 用 studentNumber.maskedValue() PII 脱敏入日志",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNavConfigRepository.java,199,完整读,199,无问题,,"残差 190-199 已读至末行；textOr/toInstant 收尾",GAP5@wave1
+GAP5,mini-program,apps/mini-program/src/v2/lowcode/action/action-executor.spec.ts,352,完整读,352,无问题,,"残差 343-352 已读至末行；back 动作调 navigateBack 不走 navigateTo",GAP5@wave1
+GAP5,mini-program,apps/mini-program/src/v2/pages/chat/index.vue,1773,完整读,1773,无问题,,"残差 1764-1773 已读至末行；纯样式结尾搜索结果无逻辑",GAP5@wave1
+GAP5,api-contract,packages/api-contract/src/lowcode/style-spec.ts,115,完整读,115,无问题,,"残差 106-115 已读至末行；SPEC_BY_KEY 注册表未登记键返回 undefined",GAP5@wave1
+GAP5,docker-v2,docker-v2/alertbridge/Dockerfile,10,完整读,10,无问题,,"已读 1-10；node alpine USER node /ready 健康检查",GAP5@wave1
+GAP5,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/V161__activity_settlement.sql,9,完整读,9,无问题,,"已读 1-9；activity settled_at 仅 SETTLED 行有值",GAP5@wave1
+GAP5,flyway-migration,server-v2/feige-bootstrap/src/main/resources/db/migration/V163__announcement_audience.sql,9,完整读,9,无问题,,"已读 1-9；announcement audience 默认 ALL 复合索引含 audience",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-identity/src/test/java/com/feige/v2/identity/fakes/InMemoryRepositories.java,612,完整读,612,无问题,,"残差 604-612 已读至末行；requireCas 期望版本不符抛 OPTIMISTIC_LOCK_CONFLICT",GAP5@wave1
+GAP5,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/OperationApplicationService.java,402,完整读,402,无问题,,"残差 394-402 已读至末行；AnnouncementPublished 事件 record 收尾",GAP5@wave1

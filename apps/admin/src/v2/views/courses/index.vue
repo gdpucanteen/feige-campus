@@ -26,7 +26,7 @@
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-courses__table">
-          <el-table-column :label="t('admin.v2.courses.colId')" min-width="200">
+          <el-table-column :label="t('admin.v2.courses.colId')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.courses.colCode')" min-width="110">
@@ -41,7 +41,7 @@
           <el-table-column :label="t('admin.v2.courses.colTeacher')" min-width="100">
             <template #default="{ row }">{{ optional(asRow(row).teacher) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.courses.colCredit')" width="90">
+          <el-table-column :label="t('admin.v2.courses.colCredit')" width="90" align="right">
             <template #default="{ row }">{{ formatBps(asRow(row).creditBps, 100) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.courses.colSemester')" min-width="100">
@@ -55,7 +55,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="importVisible" :title="t('admin.v2.courses.importTitle')" width="640px">
+    <el-dialog v-model="importVisible" :close-on-click-modal="false" :title="t('admin.v2.courses.importTitle')" width="720px" @closed="importFocus.restore()">
       <el-form>
         <el-form-item :label="t('admin.v2.courses.labelSemesterCode')">
           <el-input v-model="importForm.semesterCode" maxlength="16" :placeholder="t('admin.v2.courses.semesterCodePlaceholder')" />
@@ -64,7 +64,11 @@
           <el-input v-model="importForm.semesterStartDate" :placeholder="t('admin.v2.courses.semesterStartPlaceholder')" />
         </el-form-item>
         <el-form-item :label="t('admin.v2.courses.labelBatchKey')">
-          <el-input v-model="importForm.batchKey" maxlength="64" :placeholder="t('admin.v2.courses.batchKeyPlaceholder')" />
+          <div class="v2-courses__batchrow">
+            <el-input v-model="importForm.batchKey" maxlength="64" :placeholder="t('admin.v2.courses.batchKeyPlaceholder')" />
+            <el-button @click="importForm.batchKey = genBatchKey()">{{ t('admin.v2.courses.batchKeyRegen') }}</el-button>
+          </div>
+          <span class="v2-courses__hint">{{ t('admin.v2.courses.batchKeyHint') }}</span>
         </el-form-item>
         <el-form-item :label="t('admin.v2.courses.labelDryRun')">
           <el-switch v-model="importForm.dryRun" />
@@ -86,7 +90,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="receiptVisible" :title="t('admin.v2.courses.receiptTitle')" width="520px">
+    <el-dialog v-model="receiptVisible" :title="t('admin.v2.courses.receiptTitle')" width="560px" @closed="receiptFocus.restore()">
       <p class="v2-courses__dialog-fact">
         {{ t('admin.v2.courses.receiptBatch') }} {{ receipt?.jobId ?? '—' }} · {{ importStateText(receipt?.state) }} ·
         {{ t('admin.v2.courses.receiptRows') }} {{ receipt?.totalRows ?? '—' }} · {{ t('admin.v2.courses.receiptImported') }} {{ receipt?.importedRows ?? t('admin.v2.common.notBackfilled') }} ·
@@ -122,6 +126,7 @@ import { importCourses, listCourses } from '../../api/admin'
 import { formatBps, importStateText, maskedOrDash } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import { useDialogFocusReturn } from '../../shared/dialog-focus'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -156,6 +161,8 @@ function optional(value: unknown): string {
 
 const importVisible = ref(false)
 const receiptVisible = ref(false)
+const importFocus = useDialogFocusReturn()
+const receiptFocus = useDialogFocusReturn()
 const importError = ref('')
 const receipt = ref<Schemas['CourseImportReceipt'] | null>(null)
 const importForm = ref({
@@ -166,8 +173,18 @@ const importForm = ref({
   rowsJson: '[]',
 })
 
+/** 批次键是导入幂等键，只该由系统给：同一键重复导入会被服务端去重。 */
+function genBatchKey(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `import-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+}
+
 function openImport(): void {
+  importFocus.remember()
   importError.value = ''
+  // 空着就预填一个：运营不该自己想一个"幂等键"，但保留可改（重跑同一批次要复用旧键）
+  if (importForm.value.batchKey.trim() === '') importForm.value.batchKey = genBatchKey()
   importVisible.value = true
 }
 
@@ -237,6 +254,7 @@ async function submitImport(): Promise<void> {
   }
   receipt.value = result.value
   importVisible.value = false
+  receiptFocus.remember()
   receiptVisible.value = true
   ElMessage.success(importForm.value.dryRun ? t('admin.v2.courses.dryRunDoneToast') : t('admin.v2.courses.importAcceptedTitle'))
   await list.reload()
@@ -262,6 +280,18 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.v2-courses__batchrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.v2-courses__hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--feige-text-secondary);
+}
 .v2-courses__bar {
   display: flex;
   align-items: center;
@@ -275,16 +305,16 @@ onMounted(() => {
 }
 .v2-courses__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-courses__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-courses__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-courses__more {
   display: flex;
@@ -293,12 +323,12 @@ onMounted(() => {
 }
 .v2-courses__error {
   margin: 0;
-  color: #d03050;
+  color: var(--feige-danger-text);
   font-size: 13px;
 }
 .v2-courses__dialog-fact {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 </style>

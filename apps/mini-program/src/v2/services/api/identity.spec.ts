@@ -24,6 +24,7 @@ import {
   listMyVerifications,
   listSessions,
   logout,
+  mfaStatus,
   myVerification,
   register,
   reissueVerificationEvidenceUploadUrl,
@@ -90,6 +91,14 @@ describe('identity 模块补面', () => {
     expect(sessionsCall.url).toBe(`http://localhost:8092${IDENTITY_PATHS.sessions}?limit=3`)
     const verificationsCall = taro.request.mock.calls[1][0] as RequestOptions
     expect(verificationsCall.url).toBe(`http://localhost:8092${IDENTITY_PATHS.verifications}?status=PENDING`)
+  })
+
+  it('mfaStatus：GET 契约路径', async () => {
+    taro.request.mockImplementation(() => ok({ enrolled: true, method: 'TOTP' }))
+    await mfaStatus()
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('GET')
+    expect(request.url).toBe(`http://localhost:8092${IDENTITY_PATHS.mfaStatus}`)
   })
 
   it('revokeSession：DELETE 契约路径', async () => {

@@ -1,92 +1,136 @@
-/* ═══════════════════════════════════════════════════════════
-   肥哥校园管理后台 — Apple-inspired Design Token System
-   以 macOS Sonoma / Vision Pro 为参考设计语言
-   ═══════════════════════════════════════════════════════════ */
+/* ═══════════════════════════════════════════════════════════════
+   肥哥校园管理后台 · 视觉系统 v5（2026-11-14：蓝白轻氧）
+   ───────────────────────────────────────────────────────────────
+   设计语言：Blue & White（清透、克制、有呼吸感）
+   · 画布是极浅冷蓝，内容卡是纯白；用柔和蓝灰描边 + 轻投影分层，
+     不再用大面积中间灰，也不回到高饱和晴空蓝。
+   · 主色是偏静的海雾蓝 #3b6fe0：按钮、选中、链接、分页、开关；
+     浅色态用 #eaf1ff 级别的蓝雾底，暗色态翻成夜蓝底 + 雾蓝主色。
+   · 成功/警告/危险/信息恢复低饱和语义色，状态标签靠颜色 + 文案双重区分。
+   · 暗色不是纯黑：深海军蓝底 + 夜蓝面板，文字为冷白，边界为蓝灰。
+   ═══════════════════════════════════════════════════════════════ */
 
-/* ─── 1. Design Tokens ──────────────────────────────────── */
+/* ─── 1. Design Tokens ──────────────────────────────────────── */
 :root {
-  /* 品牌色 — Indigo */
-  --feige-primary: #4f46e5;
-  --feige-primary-light: #6366f1;
-  --feige-primary-lighter: #818cf8;
-  --feige-primary-dark: #4338ca;
-  --feige-primary-darker: #3730a3;
-  --feige-primary-rgb: 79, 70, 229;
+  /* 表面与底色 — 浅冷蓝画布托住纯白卡片，不用大块灰 */
+  --feige-bg: #f4f8fe;
+  --feige-main-bg: var(--feige-bg);
+  --feige-surface: #ffffff;
+  --feige-surface-2: #eef5ff;
+  --feige-surface-sunken: #e9f1fc;
+  --feige-surface-hover: #e8f1ff;
 
-  /* 品牌色透明变体 (用于背景、hover、状态色) */
-  --feige-primary-5: rgba(var(--feige-primary-rgb), 0.05);
-  --feige-primary-8: rgba(var(--feige-primary-rgb), 0.08);
-  --feige-primary-10: rgba(var(--feige-primary-rgb), 0.10);
-  --feige-primary-15: rgba(var(--feige-primary-rgb), 0.15);
-  --feige-primary-20: rgba(var(--feige-primary-rgb), 0.20);
-  --feige-primary-25: rgba(var(--feige-primary-rgb), 0.25);
-  --feige-primary-50: rgba(var(--feige-primary-rgb), 0.50);
-  --feige-primary-80: rgba(var(--feige-primary-rgb), 0.80);
+  /* 品牌色 — 克制海雾蓝；暗色模式见 §15 */
+  --feige-primary: #3b6fe0;
+  --feige-primary-light: #6a93ea;
+  --feige-primary-lighter: #dce8ff;
+  --feige-primary-dark: #2f5bc0;
+  --feige-primary-darker: #24479a;
+  --feige-primary-rgb: 59, 111, 224;
 
-  /* 语义色 */
-  --feige-success: #10b981;
-  --feige-success-rgb: 16, 185, 129;
-  --feige-warning: #f59e0b;
-  --feige-warning-rgb: 245, 158, 11;
-  --feige-danger: #ef4444;
-  --feige-danger-rgb: 239, 68, 68;
-  --feige-info: #06b6d4;
-  --feige-info-rgb: 6, 182, 212;
+  /* 图表序列：主蓝 + 浅蓝 + 语义色，保持低饱和 */
+  --feige-chart-1: #3b6fe0;
+  --feige-chart-2: #8db2f2;
+  --feige-chart-3: #1f8f68;
+  --feige-chart-4: #c2413b;
+  --feige-chart-5: #b7791f;
 
-  /* 布局 */
-  --feige-sidebar-bg: #f9fafb;
-  --feige-sidebar-width: 240px;
-  --feige-sidebar-collapsed-width: 72px;
-  --feige-header-bg: #ffffff;
+  /* 主色透明层级：给选中底、图表面积、焦点光晕用 */
+  --feige-primary-5: rgba(59, 111, 224, 0.05);
+  --feige-primary-8: rgba(59, 111, 224, 0.08);
+  --feige-primary-10: rgba(59, 111, 224, 0.1);
+  --feige-primary-15: rgba(59, 111, 224, 0.15);
+  --feige-primary-20: rgba(59, 111, 224, 0.2);
+  --feige-primary-25: rgba(59, 111, 224, 0.25);
+  --feige-primary-50: rgba(59, 111, 224, 0.5);
+  --feige-primary-80: rgba(59, 111, 224, 0.8);
+
+  /* 空状态插画：一只空托盘线稿；el-empty 与表格默认空态共用同一份 mask */
+  --feige-empty-illustration: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='14' y='44' width='68' height='40' rx='10'/%3E%3Cpath d='M14 56h18l5 7h18l5-7h18'/%3E%3Crect x='32' y='12' width='32' height='24' rx='5'/%3E%3Cpath d='M40 21h16M40 28h10'/%3E%3Cpath d='M80 20v10M75 25h10'/%3E%3C/svg%3E");
+
+  /* 语义色 — 低饱和，状态可辨但不抢主色 */
+  --feige-success: #1f8f68;
+  --feige-success-rgb: 31, 143, 104;
+  --feige-warning: #b7791f;
+  --feige-warning-rgb: 183, 121, 31;
+  --feige-danger: #c2413b;
+  --feige-danger-rgb: 194, 65, 59;
+  --feige-info: #3b6fe0;
+  --feige-info-rgb: 59, 111, 224;
+  --feige-success-bg: #e9f8f1;
+  --feige-warning-bg: #fff6e5;
+  --feige-danger-bg: #fdecea;
+  --feige-info-bg: #eaf1ff;
+
+  /* 布局 — 雾白侧栏 + 蓝线分隔；选中用主色胶囊 */
+  --feige-sidebar-bg: #fbfdff;
+  --feige-sidebar-text: #334761;
+  --feige-sidebar-text-muted: #7c90aa;
+  --feige-sidebar-hover-text: #1d3557;
+  --feige-sidebar-active-text: #ffffff;
+  --feige-sidebar-hover-bg: #eaf2ff;
+  --feige-sidebar-active-bg: #3b6fe0;
+  --feige-sidebar-border: #e0eaf7;
+  --feige-sidebar-width: 248px;
+  --feige-sidebar-collapsed-width: 76px;
+  --feige-logo-bg: #3b6fe0;
+  --feige-logo-glyph: #ffffff;
+  --feige-logo-border: #3b6fe0;
+  --feige-header-bg: rgba(255, 255, 255, 0.88);
   --feige-header-height: 60px;
-  --feige-main-bg: #f5f6fa;
   --feige-content-max-width: 1600px;
 
-  /* 文字 */
-  --feige-text-primary: #1d2939;
-  --feige-text-regular: #475467;
-  --feige-text-secondary: #98a2b3;
-  --feige-text-placeholder: #d0d5dd;
+  /* 文字 — 墨蓝主文 + 蓝灰次要，避免纯黑压屏 */
+  --feige-text-primary: #182842;
+  --feige-text-regular: #334761;
+  --feige-text-secondary: #5a6e8a;
+  --feige-text-placeholder: #8fa1b8;
   --feige-text-inverse: #ffffff;
+  --feige-primary-text: #2f5bc0;
+  --feige-success-text: #16744f;
+  --feige-warning-text: #96610f;
+  --feige-danger-text: #a32e28;
+  --feige-info-text: #2f5bc0;
 
-  /* 边框/分割线 */
-  --feige-border-color: rgba(16, 24, 40, 0.06);
-  --feige-border-color-strong: rgba(16, 24, 40, 0.12);
-  --feige-divider-color: rgba(16, 24, 40, 0.04);
+  /* 边框 / 分割线 — 冷蓝灰，不是纯黑实线 */
+  --feige-border-color: #d9e4f2;
+  --feige-border-color-strong: #b9cde6;
+  --feige-divider-color: #e6eef9;
+  --feige-hairline: #edf3fb;
 
-  /* 毛玻璃 (Glassmorphism) */
-  --feige-glass-bg: rgba(255, 255, 255, 0.72);
-  --feige-glass-bg-heavy: rgba(255, 255, 255, 0.85);
-  --feige-glass-bg-light: rgba(255, 255, 255, 0.48);
-  --feige-glass-border: rgba(255, 255, 255, 0.50);
-  --feige-glass-border-subtle: rgba(255, 255, 255, 0.25);
+  /* 毛玻璃（保留旧令牌名：部分页面直接引用） */
+  --feige-glass-bg: rgba(255, 255, 255, 0.82);
+  --feige-glass-bg-heavy: rgba(255, 255, 255, 0.94);
+  --feige-glass-bg-light: rgba(255, 255, 255, 0.68);
+  --feige-glass-border: rgba(185, 205, 230, 0.72);
+  --feige-glass-border-subtle: rgba(185, 205, 230, 0.45);
   --feige-glass-blur: blur(20px) saturate(180%);
   --feige-glass-blur-light: blur(12px) saturate(160%);
 
-  /* Apple 式阴影 — 多层叠加 */
-  --feige-shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
-  --feige-shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.04), 0 1px 2px rgba(16, 24, 40, 0.06);
-  --feige-shadow-md: 0 4px 8px -2px rgba(16, 24, 40, 0.04), 0 2px 4px -2px rgba(16, 24, 40, 0.06);
-  --feige-shadow-lg: 0 12px 16px -4px rgba(16, 24, 40, 0.06), 0 4px 6px -2px rgba(16, 24, 40, 0.04);
-  --feige-shadow-xl: 0 20px 24px -4px rgba(16, 24, 40, 0.06), 0 8px 8px -4px rgba(16, 24, 40, 0.04);
-  --feige-shadow-hover: 0 16px 24px -4px rgba(16, 24, 40, 0.08), 0 4px 6px -2px rgba(16, 24, 40, 0.04);
+  /* 阴影 — 冷蓝灰柔光，给卡片和浮层真实的层次 */
+  --feige-shadow-xs: 0 1px 2px rgba(24, 40, 66, 0.04);
+  --feige-shadow-sm: 0 4px 12px rgba(24, 40, 66, 0.06);
+  --feige-shadow-md: 0 8px 24px rgba(24, 40, 66, 0.08);
+  --feige-shadow-lg: 0 16px 40px rgba(24, 40, 66, 0.1);
+  --feige-shadow-xl: 0 24px 64px rgba(24, 40, 66, 0.14);
+  --feige-shadow-hover: 0 10px 28px rgba(59, 111, 224, 0.16);
 
-  /* Glow (发光效果，用于品牌色元素) */
-  --feige-glow-sm: 0 0 12px rgba(var(--feige-primary-rgb), 0.15);
-  --feige-glow-md: 0 0 24px rgba(var(--feige-primary-rgb), 0.20);
-  --feige-glow-lg: 0 0 40px rgba(var(--feige-primary-rgb), 0.25);
+  /* Glow — 键盘焦点用蓝色光晕 */
+  --feige-glow-sm: 0 0 0 1px rgba(59, 111, 224, 0.4);
+  --feige-glow-md: 0 0 0 2px rgba(59, 111, 224, 0.45);
+  --feige-glow-lg: 0 0 0 3px rgba(59, 111, 224, 0.3);
 
-  /* 圆角 (Apple 式 — 更大更圆润) */
+  /* 圆角 — 收一档。20~24px 在信息密集后台会显得"泡泡糖" */
   --feige-radius-xs: 4px;
   --feige-radius-sm: 6px;
-  --feige-radius-md: 10px;
-  --feige-radius-lg: 14px;
-  --feige-radius-xl: 16px;
-  --feige-radius-2xl: 20px;
-  --feige-radius-3xl: 24px;
+  --feige-radius-md: 8px;
+  --feige-radius-lg: 10px;
+  --feige-radius-xl: 14px;
+  --feige-radius-2xl: 16px;
+  --feige-radius-3xl: 20px;
   --feige-radius-full: 50%;
 
-  /* 间距系统 */
+  /* 间距 */
   --feige-space-1: 4px;
   --feige-space-2: 8px;
   --feige-space-3: 12px;
@@ -96,146 +140,220 @@
   --feige-space-8: 32px;
   --feige-space-10: 40px;
 
-  /* 动画系统 (Apple 缓动曲线) */
-  --feige-ease-default: cubic-bezier(0.25, 0.1, 0.25, 1);
-  --feige-ease-in: cubic-bezier(0.42, 0, 1, 1);
-  --feige-ease-out: cubic-bezier(0, 0, 0.58, 1);
-  --feige-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --feige-ease-bounce: cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  /* 动效 — 一套曲线用到底 */
+  --feige-ease-default: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --feige-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --feige-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --feige-ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --feige-ease-spring: cubic-bezier(0.34, 1.26, 0.64, 1);
+  --feige-ease-bounce: cubic-bezier(0.34, 1.5, 0.64, 1);
   --feige-duration-instant: 100ms;
-  --feige-duration-fast: 200ms;
-  --feige-duration-normal: 300ms;
-  --feige-duration-mid: 400ms;
-  --feige-duration-slow: 600ms;
+  --feige-duration-fast: 160ms;
+  --feige-duration-normal: 220ms;
+  --feige-duration-mid: 320ms;
+  --feige-duration-slow: 480ms;
+
+  /* 键盘焦点环 */
+  --feige-focus-ring: 0 0 0 2px var(--feige-surface), 0 0 0 4px var(--feige-primary);
+
+  color-scheme: light;
 }
 
-/* ─── 2. Element Plus 主题覆盖 ─────────────────────────── */
-
-/* 主色 */
+/* ─── 2. Element Plus 变量桥接 ─────────────────────────────── */
 :root {
   --el-color-primary: var(--feige-primary);
-  --el-color-primary-light-3: var(--feige-primary-light);
-  --el-color-primary-light-5: var(--feige-primary-lighter);
-  --el-color-primary-light-7: #a5b4fc;
-  --el-color-primary-light-8: #c7d2fe;
-  --el-color-primary-light-9: #e0e7ff;
-  --el-color-primary-dark-2: var(--feige-primary-dark);
-}
+  --el-color-primary-light-3: #5b85e8;
+  --el-color-primary-light-5: #8aa9ef;
+  --el-color-primary-light-7: #b9ccf6;
+  --el-color-primary-light-8: #cfdcf9;
+  --el-color-primary-light-9: #e6eeff;
+  --el-color-primary-dark-2: #2f5bc0;
 
-/* 圆角 */
-:root {
+  --el-color-success: #1f8f68;
+  --el-color-success-light-3: #4ca884;
+  --el-color-success-light-5: #79c1a6;
+  --el-color-success-light-7: #a6dac8;
+  --el-color-success-light-8: #bce4d6;
+  --el-color-success-light-9: #dcf5eb;
+  --el-color-success-dark-2: #16744f;
+
+  --el-color-warning: #b7791f;
+  --el-color-warning-light-3: #c59345;
+  --el-color-warning-light-5: #d4ae6b;
+  --el-color-warning-light-7: #e3c992;
+  --el-color-warning-light-8: #ead6a8;
+  --el-color-warning-light-9: #f8efd9;
+  --el-color-warning-dark-2: #96610f;
+
+  --el-color-danger: #c2413b;
+  --el-color-danger-light-3: #ce625d;
+  --el-color-danger-light-5: #db847f;
+  --el-color-danger-light-7: #e8a6a1;
+  --el-color-danger-light-8: #ecb8b5;
+  --el-color-danger-light-9: #f9dedc;
+  --el-color-danger-dark-2: #a32e28;
+
+  --el-color-error: #c2413b;
+  --el-color-error-light-3: #ce625d;
+  --el-color-error-light-5: #db847f;
+  --el-color-error-light-7: #e8a6a1;
+  --el-color-error-light-8: #ecb8b5;
+  --el-color-error-light-9: #f9dedc;
+  --el-color-error-dark-2: #a32e28;
+
+  --el-color-info: #3b6fe0;
+  --el-color-info-light-3: #5b85e8;
+  --el-color-info-light-5: #8aa9ef;
+  --el-color-info-light-7: #b9ccf6;
+  --el-color-info-light-8: #cfdcf9;
+  --el-color-info-light-9: #e6eeff;
+  --el-color-info-dark-2: #2f5bc0;
+
+  --el-text-color-primary: var(--feige-text-primary);
+  --el-text-color-regular: var(--feige-text-regular);
+  --el-text-color-secondary: var(--feige-text-secondary);
+  --el-text-color-placeholder: var(--feige-text-placeholder);
+  --el-text-color-disabled: #a9b8cc;
+
+  --el-bg-color: var(--feige-surface);
+  --el-bg-color-page: var(--feige-bg);
+  --el-bg-color-overlay: var(--feige-surface);
+
+  --el-fill-color: #f3f7fd;
+  --el-fill-color-light: #eef4fc;
+  --el-fill-color-lighter: #f7fafe;
+  --el-fill-color-extra-light: #fbfdff;
+  --el-fill-color-blank: #ffffff;
+
+  --el-border-color: var(--feige-border-color-strong);
+  --el-border-color-light: var(--feige-border-color);
+  --el-border-color-lighter: var(--feige-hairline);
+  --el-border-color-extra-light: #f0f5fc;
+  --el-border-color-dark: #a9c0dc;
+  --el-border-color-darker: #93add0;
+
+  --el-box-shadow: var(--feige-shadow-md);
+  --el-box-shadow-light: var(--feige-shadow-sm);
+  --el-box-shadow-lighter: var(--feige-shadow-xs);
+  --el-box-shadow-dark: var(--feige-shadow-lg);
+
   --el-border-radius-base: var(--feige-radius-md);
   --el-border-radius-small: var(--feige-radius-sm);
-  --el-border-radius-round: var(--feige-radius-2xl);
-  --el-border-radius-circle: var(--feige-radius-full);
-}
+  --el-border-radius-round: 999px;
+  --el-border-radius-circle: 50%;
 
-/* 阴影 */
-:root {
-  --el-box-shadow: var(--feige-shadow-sm);
-  --el-box-shadow-light: var(--feige-shadow-xs);
-  --el-box-shadow-lighter: var(--feige-shadow-xs);
-  --el-box-shadow-dark: var(--feige-shadow-md);
-}
-
-/* 填充色 (更细腻的灰阶) */
-:root {
-  --el-fill-color: rgba(16, 24, 40, 0.04);
-  --el-fill-color-light: rgba(16, 24, 40, 0.03);
-  --el-fill-color-lighter: rgba(16, 24, 40, 0.02);
-  --el-fill-color-blank: #ffffff;
-  --el-fill-color-extra-light: rgba(16, 24, 40, 0.01);
-}
-
-/* 字号微调 */
-:root {
   --el-font-size-base: 14px;
   --el-font-size-small: 13px;
   --el-font-size-extra-small: 12px;
+
+  --el-mask-color: rgba(15, 27, 45, 0.52);
+  --el-mask-color-extra-light: rgba(15, 27, 45, 0.34);
+
+  --el-disabled-bg-color: var(--feige-surface-2);
+  --el-disabled-text-color: var(--feige-text-secondary);
+  --el-disabled-border-color: var(--feige-border-color);
 }
 
-/* 边框 */
-:root {
-  --el-border-color: var(--feige-border-color-strong);
-  --el-border-color-light: var(--feige-border-color);
-  --el-border-color-lighter: rgba(16, 24, 40, 0.03);
-  --el-border-color-extra-light: rgba(16, 24, 40, 0.02);
-}
-
-/* ─── 3. Global Reset & Base ─────────────────────────────── */
-
+/* ─── 3. Reset & 基础排版 ──────────────────────────────────── */
 * {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
 }
 
-html, body, #app {
+html,
+body,
+#app {
   height: 100%;
   width: 100%;
 }
 
-/* 弹层（dialog/drawer 打开）锁滚动时补偿滚动条占位：没有这条，每次开弹窗页面整体
-   左右窜一下（宽屏高表页尤其明显）——"点新建板块闪一下"的另一半来源。 */
+/* 弹层锁滚动时补偿滚动条占位，避免整页左右窜一下 */
 html {
   scrollbar-gutter: stable;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans SC', sans-serif;
+  font-family:
+    'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text',
+    'Segoe UI', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI',
+    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   color: var(--feige-text-primary);
-  background: var(--feige-main-bg);
+  background: var(--feige-bg);
+  font-feature-settings: 'kern' 1, 'liga' 1;
 }
 
-/* ─── 4. Scrollbar — 隐形精致 ────────────────────────────── */
+/* 数字统一等宽：表格与统计里"1,284.00"和"963"不再左右跳 */
+.el-table td .cell,
+.el-statistic__number,
+.el-descriptions__content,
+[class*='__card-value'],
+[class*='__metric'] {
+  font-variant-numeric: tabular-nums;
+}
 
+::selection {
+  background: var(--feige-primary);
+  color: var(--feige-text-inverse);
+}
+
+/* ─── 4. 滚动条 ────────────────────────────────────────────── */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.12);
-  border-radius: 3px;
-  transition: background 0.2s var(--feige-ease-default);
+  background: #b9cde6;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+  transition: background-color var(--feige-duration-fast) var(--feige-ease-default);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.20);
+  background: var(--feige-primary-light);
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* ─── 5. Page Transitions ────────────────────────────────── */
-
-/* Apple 风格 slide-fade (上滑 + 淡入) */
+/* ─── 5. 路由过渡与共享动效 ────────────────────────────────── */
+/* 一次切页的感知时长 = leave + enter；140 + 240 = 380ms。
+   只过渡 opacity/transform：`all` 会把高度、颜色一起插值，长列表页掉帧。 */
 .slide-fade-enter-active {
-  transition: all 0.35s var(--feige-ease-default);
+  transition:
+    opacity 0.24s var(--feige-ease-emphasized),
+    transform 0.24s var(--feige-ease-emphasized);
 }
 
 .slide-fade-leave-active {
-  transition: all 0.25s var(--feige-ease-in);
+  transition:
+    opacity 0.14s var(--feige-ease-in),
+    transform 0.14s var(--feige-ease-in);
 }
 
 .slide-fade-enter-from {
   opacity: 0;
-  transform: translateY(12px);
+  transform: translateY(8px);
 }
 
 .slide-fade-leave-to {
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(-4px);
 }
 
-/* 旧 fade 过渡保留兼容 */
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 0.25s var(--feige-ease-default);
+  transition: opacity var(--feige-duration-normal) var(--feige-ease-default);
 }
 
 .fade-enter-from,
@@ -243,39 +361,61 @@ body {
   opacity: 0;
 }
 
-/* Scale 弹入 */
 .scale-fade-enter-active {
-  transition: all 0.3s var(--feige-ease-spring);
+  transition:
+    opacity 0.24s var(--feige-ease-emphasized),
+    transform 0.24s var(--feige-ease-emphasized);
 }
 
 .scale-fade-leave-active {
-  transition: all 0.2s var(--feige-ease-in);
+  transition:
+    opacity 0.14s var(--feige-ease-in),
+    transform 0.14s var(--feige-ease-in);
 }
 
 .scale-fade-enter-from {
   opacity: 0;
-  transform: scale(0.92);
+  transform: translateY(6px) scale(0.985);
 }
 
 .scale-fade-leave-to {
   opacity: 0;
-  transform: scale(0.96);
+  transform: scale(0.99);
 }
 
-/* ─── 6. Animation Utilities ─────────────────────────────── */
+/* 页面进场：整块内容轻微上浮，只做一次、不做逐卡错峰——
+   错峰会让人每切一页都"等动画结束"，后台不该有这种仪式感。
+   注意不要加 fill-mode: both：动画结束后残留的 transform 会让页面成为
+   fixed 后代的包含块，弹窗遮罩就只盖住这张卡片（2026-11-12 实测踩到）。 */
+@keyframes feige-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 
-/* 悬浮抬升 */
+/* 0.3s 而不是 0.4s：后台连续切页时，每页 0.4s 的"等动画"会让人觉得卡；
+   也不做 scale —— 缩放期间文字会重新栅格化，看起来像糊了一下。 */
+.layout-content-wrapper > * {
+  animation: feige-page-in 0.3s var(--feige-ease-emphasized);
+}
+
+/* 悬浮抬升（只给真正的可点卡片用） */
 .feige-hover-lift {
-  transition: transform var(--feige-duration-normal) var(--feige-ease-default),
-              box-shadow var(--feige-duration-normal) var(--feige-ease-default);
+  transition:
+    transform var(--feige-duration-normal) var(--feige-ease-default),
+    box-shadow var(--feige-duration-normal) var(--feige-ease-default);
 }
 
 .feige-hover-lift:hover {
-  transform: translateY(-2px);
+  transform: translateY(-1px);
   box-shadow: var(--feige-shadow-hover);
 }
 
-/* 按压缩小 */
 .feige-press {
   transition: transform var(--feige-duration-fast) var(--feige-ease-spring);
 }
@@ -284,437 +424,1745 @@ body {
   transform: scale(0.97);
 }
 
-/* 卡片 */
 .feige-card {
   border-radius: var(--feige-radius-xl);
-  transition: transform var(--feige-duration-normal) var(--feige-ease-default),
-              box-shadow var(--feige-duration-normal) var(--feige-ease-default);
+  transition:
+    box-shadow var(--feige-duration-normal) var(--feige-ease-default),
+    border-color var(--feige-duration-normal) var(--feige-ease-default);
 }
 
 .feige-card:hover {
   box-shadow: var(--feige-shadow-hover);
 }
 
-/* 毛玻璃卡片 */
 .feige-glass-card {
-  background: var(--feige-glass-bg);
-  backdrop-filter: var(--feige-glass-blur);
-  -webkit-backdrop-filter: var(--feige-glass-blur);
-  border: 1px solid var(--feige-glass-border-subtle);
+  background: var(--feige-surface);
+  border: 1px solid var(--feige-border-color);
   border-radius: var(--feige-radius-xl);
-  transition: transform var(--feige-duration-normal) var(--feige-ease-default),
-              box-shadow var(--feige-duration-normal) var(--feige-ease-default);
+  transition:
+    box-shadow var(--feige-duration-normal) var(--feige-ease-default),
+    border-color var(--feige-duration-normal) var(--feige-ease-default);
 }
 
 .feige-glass-card:hover {
   box-shadow: var(--feige-shadow-hover);
+  border-color: var(--feige-border-color-strong);
 }
 
-/* Shimmer 骨架加载 */
+/* 骨架 */
 @keyframes shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }
 
+/* 骨架用低饱和蓝雾渐变，形状仍在，但不形成一块死灰 */
 .feige-shimmer {
-  background: linear-gradient(
-    90deg,
-    rgba(16, 24, 40, 0.04) 25%,
-    rgba(16, 24, 40, 0.08) 50%,
-    rgba(16, 24, 40, 0.04) 75%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.8s ease-in-out infinite;
+  background: linear-gradient(90deg, #eef4fc 25%, #e2edf9 37%, #eef4fc 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.6s linear infinite;
 }
 
-/* Glow 脉冲 */
 @keyframes glow-pulse {
-  0%, 100% { box-shadow: 0 0 12px rgba(var(--feige-primary-rgb), 0.15); }
-  50% { box-shadow: 0 0 24px rgba(var(--feige-primary-rgb), 0.25); }
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px var(--feige-primary);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--feige-primary);
+  }
 }
 
-/* 微妙浮动 */
 @keyframes float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
 }
 
-/* ─── 7. Element Plus 组件精细化覆盖 ─────────────────── */
-
-/* Button — 更圆润、按压反馈 */
+/* ─── 6. 按钮 ──────────────────────────────────────────────── */
 .el-button {
+  --el-button-text-color: var(--feige-text-regular);
+  --el-button-bg-color: var(--feige-surface);
+  --el-button-border-color: var(--feige-border-color-strong);
+  --el-button-hover-text-color: var(--feige-primary-text);
+  --el-button-hover-bg-color: var(--feige-surface-hover);
+  --el-button-hover-border-color: var(--feige-primary);
+  --el-button-active-text-color: var(--feige-primary-text);
+  --el-button-active-border-color: var(--feige-primary);
+  height: 34px;
+  padding: 0 14px;
   border-radius: var(--feige-radius-md);
+  font-size: 13.5px;
   font-weight: 500;
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+  letter-spacing: 0.01em;
+  /* 只过渡真正变化的属性；`all` 会把宽度/字号纳入插值，切 loading 时会重排 */
+  transition:
+    color var(--feige-duration-fast) var(--feige-ease-default),
+    background-color var(--feige-duration-fast) var(--feige-ease-default),
+    border-color var(--feige-duration-fast) var(--feige-ease-default),
+    box-shadow var(--feige-duration-fast) var(--feige-ease-default),
+    transform var(--feige-duration-fast) var(--feige-ease-spring);
 }
 
-.el-button:active {
-  transform: scale(0.97);
+.el-button:active,
+.el-button.is-active {
+  transform: scale(0.985);
 }
 
+.el-button:hover {
+  box-shadow: var(--feige-shadow-xs);
+}
+
+.el-button:focus-visible {
+  outline: none;
+  box-shadow: var(--feige-focus-ring);
+}
+
+.el-button--large {
+  height: 40px;
+  padding: 0 18px;
+  font-size: 14px;
+  border-radius: var(--feige-radius-md);
+}
+
+.el-button--small {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  border-radius: var(--feige-radius-sm);
+}
+
+.el-button.is-round {
+  border-radius: 999px;
+}
+
+/* 主按钮：海雾蓝实底 + 柔和蓝影 + 上浮；悬浮加深，不做黑白反转 */
 .el-button--primary {
-  background: linear-gradient(135deg, var(--feige-primary) 0%, var(--feige-primary-light) 100%);
-  border: none;
-  box-shadow: 0 2px 8px rgba(var(--feige-primary-rgb), 0.25);
+  --el-button-text-color: #ffffff;
+  --el-button-bg-color: var(--feige-primary);
+  --el-button-border-color: var(--feige-primary);
+  --el-button-hover-text-color: #ffffff;
+  --el-button-hover-bg-color: var(--feige-primary-dark);
+  --el-button-hover-border-color: var(--feige-primary-dark);
+  --el-button-active-text-color: #ffffff;
+  --el-button-active-bg-color: var(--feige-primary-darker);
+  --el-button-active-border-color: var(--feige-primary-darker);
+  background-image: none;
+  box-shadow: 0 4px 12px rgba(59, 111, 224, 0.22);
+  transition:
+    background-color 0.18s var(--feige-ease-default),
+    color 0.18s var(--feige-ease-default),
+    border-color 0.18s var(--feige-ease-default),
+    box-shadow 0.18s var(--feige-ease-default),
+    transform 0.18s var(--feige-ease-spring);
 }
 
 .el-button--primary:hover {
-  background: linear-gradient(135deg, var(--feige-primary-light) 0%, var(--feige-primary-lighter) 100%);
-  box-shadow: 0 4px 16px rgba(var(--feige-primary-rgb), 0.35);
+  background-image: none;
+  background-color: var(--feige-primary-dark);
+  color: #ffffff;
+  border-color: var(--feige-primary-dark);
+  box-shadow: 0 8px 20px rgba(59, 111, 224, 0.3);
   transform: translateY(-1px);
 }
 
 .el-button--primary:active {
   transform: translateY(0) scale(0.98);
+  background-image: none;
+  background-color: var(--feige-primary-darker);
+  color: #ffffff;
+  border-color: var(--feige-primary-darker);
+  box-shadow: 0 2px 8px rgba(59, 111, 224, 0.22);
 }
 
-/* Card — 更圆润、细腻阴影 */
+/* 禁用态：淡蓝底 + 虚线蓝边，不用灰胶囊 */
+.el-button--primary.is-disabled,
+.el-button--primary.is-disabled:hover,
+.el-button--primary.is-disabled:active {
+  background: var(--feige-surface-2);
+  border: 1px dashed var(--feige-border-color-strong);
+  color: var(--feige-text-secondary);
+  opacity: 1;
+  box-shadow: none;
+  transform: none;
+}
+
+/* plain 主按钮：浅底 + 深字。
+   第 6 节给 .el-button--primary 上了实底，选择器权重与 EP 的
+   `.el-button--primary.is-plain` 相同但本文件后加载 → plain 的浅底会被盖掉，
+   结果是「主色字压主色底」看不见字。这里显式抢回浅底。 */
+.el-button--primary.is-plain,
+.el-button--primary.is-plain:focus {
+  --el-button-text-color: var(--feige-primary-text);
+  --el-button-bg-color: var(--el-color-primary-light-9);
+  --el-button-border-color: var(--feige-primary);
+  --el-button-hover-text-color: var(--feige-primary-text);
+  --el-button-hover-bg-color: var(--el-color-primary-light-8);
+  --el-button-hover-border-color: var(--feige-primary);
+  background-image: none;
+  box-shadow: none;
+}
+
+.el-button--primary.is-plain:hover {
+  box-shadow: none;
+  transform: none;
+}
+
+/* 危险/成功/警告 plain 的文字统一到深色档（EP 默认基色在白底上偏浅） */
+.el-button--danger.is-plain {
+  --el-button-text-color: var(--feige-danger-text);
+  --el-button-hover-text-color: var(--feige-danger-text);
+}
+
+.el-button--success.is-plain {
+  --el-button-text-color: var(--feige-success-text);
+  --el-button-hover-text-color: var(--feige-success-text);
+}
+
+.el-button--warning.is-plain {
+  --el-button-text-color: var(--feige-warning-text);
+  --el-button-hover-text-color: var(--feige-warning-text);
+}
+
+.el-button--info.is-plain {
+  --el-button-text-color: var(--feige-info-text);
+  --el-button-hover-text-color: var(--feige-info-text);
+}
+
+/* 文字按钮：不要下划线，hover 用底色块 */
+.el-button.is-link,
+.el-button.is-text {
+  height: auto;
+  padding: 2px 4px;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.el-button.is-link:hover,
+.el-button.is-text:hover {
+  box-shadow: none;
+}
+
+/* 禁用态主按钮：淡蓝底 + 虚线蓝边 */
+.el-button--primary.is-disabled,
+.el-button--primary.is-disabled:hover,
+.el-button--primary.is-disabled:active {
+  background: var(--feige-surface-2);
+  color: var(--feige-text-secondary);
+  border: 1px dashed var(--feige-border-color-strong);
+  box-shadow: none;
+  opacity: 1;
+  transform: none;
+}
+
+/* ─── 7. 卡片 ──────────────────────────────────────────────── */
 .el-card {
   border-radius: var(--feige-radius-xl);
   border: 1px solid var(--feige-border-color);
   box-shadow: var(--feige-shadow-xs);
-  transition: all var(--feige-duration-normal) var(--feige-ease-default);
+  background: var(--feige-surface);
+  transition:
+    box-shadow var(--feige-duration-normal) var(--feige-ease-default),
+    border-color var(--feige-duration-normal) var(--feige-ease-default),
+    transform var(--feige-duration-normal) var(--feige-ease-default);
 }
 
 .el-card:hover {
-  box-shadow: var(--feige-shadow-md);
+  box-shadow: var(--feige-shadow-hover);
+  border-color: var(--feige-border-color-strong);
 }
 
 .el-card__header {
+  padding: 18px 20px 14px;
   border-bottom: 1px solid var(--feige-divider-color);
   font-weight: 600;
-  font-size: 15px;
+  font-size: 14.5px;
   color: var(--feige-text-primary);
+  letter-spacing: -0.01em;
 }
 
-/* Input — 圆润、柔和边框 */
-.el-input__wrapper {
-  border-radius: var(--feige-radius-md) !important;
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
-  box-shadow: 0 0 0 1px var(--feige-border-color-strong) !important;
+.el-card__header h3 {
+  font-size: inherit;
+  font-weight: inherit;
+  margin: 0;
+  color: inherit;
 }
 
-.el-input__wrapper:hover {
-  box-shadow: 0 0 0 1px rgba(var(--feige-primary-rgb), 0.30) !important;
+.el-card__body {
+  padding: 20px;
 }
 
-.el-input__wrapper.is-focus {
-  box-shadow: 0 0 0 1px var(--feige-primary), 0 0 0 3px rgba(var(--feige-primary-rgb), 0.10) !important;
-}
-
-/* Select — EP 2.x 的下拉框用 .el-select__wrapper（不是 .el-input__wrapper），
-   不并入这套规则就会出现：输入框 hover/focus 是品牌靛蓝描边+外光晕，
-   旁边紧邻的下拉框 hover 仍是 EP 灰边、focus 只有 1px 实线无光晕——
-   同一筛选栏里两种"框手感"。圆角经 --el-border-radius-base 已与 input 同源，这里只对齐描边三态。
-   hover 类名 EP 用 .is-hovering:not(.is-focused)，focus 用 .is-focused。 */
+/* ─── 8. 表单控件 ──────────────────────────────────────────── */
+.el-input__wrapper,
+.el-textarea__inner,
 .el-select__wrapper {
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
-  box-shadow: 0 0 0 1px var(--feige-border-color-strong) inset !important;
+  background-color: var(--feige-surface);
+  border-radius: var(--feige-radius-md);
+  /* EP 的 textarea 自带实线 border，input/select 用 box-shadow 描边；
+     不清掉这条 border 就会出现“同一表单里输入框描边深、文本域描边浅”的两种手感。 */
+  border-color: transparent;
+  box-shadow: 0 0 0 1px var(--feige-border-color-strong) inset;
+  transition:
+    box-shadow var(--feige-duration-fast) var(--feige-ease-default),
+    background-color var(--feige-duration-fast) var(--feige-ease-default);
 }
 
+.el-input__wrapper:hover,
+.el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px var(--feige-primary-light) inset;
+}
+
+.el-input__wrapper.is-focus,
+.el-textarea__inner:focus {
+  box-shadow:
+    0 0 0 1px var(--feige-primary) inset,
+    0 0 0 3px rgba(59, 111, 224, 0.14);
+}
+
+.el-input.is-disabled .el-input__wrapper,
+.el-textarea.is-disabled .el-textarea__inner {
+  background: var(--feige-surface-2);
+  box-shadow: 0 0 0 1px var(--feige-border-color) inset;
+}
+
+/* Select 的下拉框用 .el-select__wrapper（不是 .el-input__wrapper）。
+   不并入这套规则就会出现"输入框是蓝描边、紧邻下拉框还是灰描边"的两种手感。 */
 .el-select__wrapper.is-hovering:not(.is-focused) {
-  box-shadow: 0 0 0 1px rgba(var(--feige-primary-rgb), 0.30) inset !important;
+  box-shadow: 0 0 0 1px var(--feige-primary-light) inset;
 }
 
 .el-select__wrapper.is-focused {
-  box-shadow: 0 0 0 1px var(--feige-primary) inset, 0 0 0 3px rgba(var(--feige-primary-rgb), 0.10) !important;
+  box-shadow:
+    0 0 0 1px var(--feige-primary) inset,
+    0 0 0 3px rgba(59, 111, 224, 0.14);
 }
 
-/* Dialog — 毛玻璃效果 */
-.el-overlay-dialog {
-  backdrop-filter: blur(4px) saturate(120%);
-  -webkit-backdrop-filter: blur(4px) saturate(120%);
+.el-input__inner::placeholder,
+.el-textarea__inner::placeholder {
+  color: var(--feige-text-placeholder);
 }
 
-.el-dialog {
-  border-radius: var(--feige-radius-2xl) !important;
-  overflow: hidden;
-  box-shadow: var(--feige-shadow-xl);
+.el-form-item__label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--feige-text-regular);
+  padding-bottom: 6px;
 }
 
-.el-dialog__header {
-  padding: var(--feige-space-6) var(--feige-space-6) var(--feige-space-4);
+.el-form-item__error {
+  padding-top: 4px;
+  font-size: 12px;
 }
 
-.el-dialog__body {
-  padding: var(--feige-space-4) var(--feige-space-6);
+.el-checkbox__inner,
+.el-radio__inner {
+  border-color: var(--feige-border-color-strong);
+  transition:
+    background-color var(--feige-duration-fast) var(--feige-ease-default),
+    border-color var(--feige-duration-fast) var(--feige-ease-default);
 }
 
-/* Table — 精致化 */
-.el-table {
-  --el-table-border-color: var(--feige-divider-color);
-  --el-table-header-bg-color: rgba(16, 24, 40, 0.02);
-  --el-table-header-text-color: var(--feige-text-secondary);
-  --el-table-row-hover-bg-color: rgba(var(--feige-primary-rgb), 0.04);
+.el-checkbox__input.is-checked .el-checkbox__inner,
+.el-radio__input.is-checked .el-radio__inner {
+  background-color: var(--feige-primary);
+  border-color: var(--feige-primary);
+}
+
+.el-checkbox__input.is-checked + .el-checkbox__label,
+.el-radio__input.is-checked + .el-radio__label {
+  color: var(--feige-text-primary);
+}
+
+.el-switch {
+  --el-switch-on-color: var(--feige-primary);
+  --el-switch-off-color: #e2ebf7;
+}
+
+.el-switch .el-switch__core {
+  border: 1px solid var(--feige-border-color-strong);
+}
+
+.el-switch.is-checked .el-switch__core .el-switch__action {
+  background-color: #ffffff;
+}
+
+.el-switch:not(.is-checked) .el-switch__core .el-switch__action {
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgba(24, 40, 66, 0.14);
+}
+
+/* 分段选择器：白底黑边框，选中项黑白反转 */
+.el-radio-group {
+  background: var(--feige-surface);
+  border: 1px solid var(--feige-border-color);
   border-radius: var(--feige-radius-lg);
-  overflow: hidden;
+  padding: 3px;
+  gap: 2px;
 }
 
-/* 悬浮固定列表头不透明化（2026-10-24 修"表头字体重叠"）：
-   EP 2.x 的固定列是 sticky 悬浮格，浮在其它表头之上；而本主题的表头底色刻意做成
-   半透明层叠（浅色 2% 墨色 / 暗色 3% 白色）——透明悬浮格浮上去时被覆盖列的表头
-   文字会透出来（"AUTHOR"+"ACTIONS" 叠印）。合成同一套层叠色但以不透明的表格
-   底色打底，视觉与普通表头完全一致且不透底。
-   特异性必须压过 EP 的 .el-table__header-wrapper tr th.el-table-fixed-column--*（0,3,2），
-   否则半透明表头底色照旧透出——这里用 (0,4,2)。 */
-.el-table .el-table__header-wrapper tr th.el-table-fixed-column--left,
-.el-table .el-table__header-wrapper tr th.el-table-fixed-column--right {
-  background-color: var(--el-table-bg-color);
-  background-image: linear-gradient(var(--el-table-header-bg-color), var(--el-table-header-bg-color));
+.el-radio-button {
+  --el-radio-button-checked-bg-color: var(--feige-primary);
+  --el-radio-button-checked-text-color: var(--feige-text-inverse);
+  --el-radio-button-checked-border-color: transparent;
+}
+
+.el-radio-button__inner {
+  border: none !important;
+  border-radius: var(--feige-radius-sm) !important;
+  background: transparent;
+  color: var(--feige-text-secondary);
+  box-shadow: none !important;
+  padding: 6px 13px;
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background-color var(--feige-duration-fast) var(--feige-ease-default),
+    color var(--feige-duration-fast) var(--feige-ease-default),
+    box-shadow var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.el-radio-button__inner:hover {
+  color: var(--feige-text-inverse);
+  background: var(--feige-primary);
+}
+
+.el-radio-button.is-active .el-radio-button__inner,
+.el-radio-button__original-radio:checked + .el-radio-button__inner {
+  background: var(--feige-primary) !important;
+  color: var(--feige-text-inverse) !important;
+  box-shadow: none !important;
+}
+
+.el-radio-button.is-active .el-radio-button__inner,
+.el-radio-button__original-radio:checked + .el-radio-button__inner {
+  font-weight: 600;
+}
+
+/* 选中但不可用（契约不让切时间窗）：保持可读 */
+.el-radio-button.is-active.is-disabled .el-radio-button__inner {
+  background: var(--feige-surface) !important;
+  color: var(--feige-text-secondary) !important;
+  box-shadow: inset 0 0 0 1px var(--feige-border-color) !important;
+}
+
+/* ─── 9. 表格 ──────────────────────────────────────────────── */
+.el-table {
+  --el-table-border-color: var(--feige-border-color);
+  --el-table-header-bg-color: #eaf1ff;
+  --el-table-header-text-color: #1d3557;
+  --el-table-row-hover-bg-color: var(--feige-surface-hover);
+  --el-table-tr-bg-color: transparent;
+  /* 固定列分层投影：只在横向滚动出现时由 EP 叠到 .el-table-fixed-column--*:before 上 */
+  --el-table-fixed-right-column: none;
+  --el-table-fixed-left-column: none;
+  background: transparent;
+  border-radius: var(--feige-radius-lg);
+  font-size: 13.5px;
+  color: var(--feige-text-primary);
 }
 
 .el-table th.el-table__cell {
-  font-size: var(--el-font-size-small);
+  height: 44px;
+  padding: 0;
+  font-size: 12.5px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
+  /* 中文表头不做大写：英文列名被 text-transform 后信息密度反而下降 */
+  text-transform: none;
+  letter-spacing: 0.02em;
+  color: #1d3557;
+  background: #eaf1ff;
+  border-bottom: 1px solid var(--feige-border-color) !important;
 }
 
-/* Tag — 更圆润 */
-.el-tag {
+.el-table td.el-table__cell {
+  height: 52px;
+  padding: 0;
+  border-bottom: 1px solid var(--feige-divider-color);
+  /* 行 hover 之前是硬切底色，鼠标扫过整张表像在闪烁；给一点过渡后是渐变追踪 */
+  transition: background-color 0.16s var(--feige-ease-default);
+}
+
+.el-table .cell {
+  padding: 0 14px;
+  line-height: 1.5;
+}
+
+.el-table .el-table__row:hover > td.el-table__cell {
+  background: var(--el-table-row-hover-bg-color);
+}
+
+/* 悬浮固定列表头不透明化：EP 固定列是 sticky 悬浮格，浮在半透明表头之上时
+   覆盖列的文字会透出来（"AUTH"+"ACTIONS" 叠印）。用表格底色打底再叠一层表头色。 */
+.el-table .el-table__header-wrapper tr th.el-table-fixed-column--left,
+.el-table .el-table__header-wrapper tr th.el-table-fixed-column--right {
+  background-color: #eaf1ff;
+  background-image: linear-gradient(#eaf1ff, #eaf1ff);
+  color: #1d3557;
+}
+
+.el-table .el-table__body-wrapper tr td.el-table-fixed-column--left,
+.el-table .el-table__body-wrapper tr td.el-table-fixed-column--right {
+  background-color: var(--feige-surface);
+}
+
+.el-table .el-table__row:hover > td.el-table-fixed-column--left,
+.el-table .el-table__row:hover > td.el-table-fixed-column--right {
+  background-color: var(--feige-surface-hover);
+}
+
+/* 行内操作按钮：后台表格里 9 个白底描边按钮会排成两层彩色胶囊。
+   表格内一律收成"紧凑文字按钮"，只保留语义色文字；危险/主操作仍是浅底块。 */
+.el-table .el-button {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 7px;
+  margin: 2px 2px 2px 0;
   border-radius: var(--feige-radius-sm);
+  font-size: 12.5px;
   font-weight: 500;
+  box-shadow: none;
+  transform: none;
 }
 
-/* Badge */
+.el-table .el-button + .el-button {
+  margin-left: 0;
+}
+
+.el-table .el-button:not(.el-button--primary):not(.el-button--danger):not(.el-button--success):not(.el-button--warning):not(.is-link):not(.is-text) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--feige-text-regular);
+}
+
+.el-table .el-button:not(.el-button--primary):not(.el-button--danger):not(.el-button--success):not(.el-button--warning):not(.is-link):not(.is-text):hover {
+  background: var(--feige-primary);
+  border-color: transparent;
+  color: var(--feige-text-inverse);
+}
+
+.el-table .el-button:not(.el-button--primary):not(.el-button--danger):not(.el-button--success):not(.el-button--warning):not(.is-link):not(.is-text):disabled {
+  background: transparent;
+  color: var(--feige-text-primary);
+  border-color: var(--feige-border-color-strong);
+  border-style: dashed;
+  opacity: 1;
+}
+
+.el-table .el-button.is-disabled {
+  transform: none;
+  box-shadow: none;
+}
+
+/* 固定列的「分层投影」走 EP 自己的 CSS 变量，而不是给单元格硬挂 box-shadow：
+   EP 只在 `.is-scrolling-left / -middle` 时把 `--el-table-fixed-*-column` 叠到
+   `.el-table-fixed-column--*:before` 上——内容没超出宽度时根本没有投影，超出去才出现。
+   硬挂到单元格上的投影是常亮的，表很宽的时候还好，只有 6 列的表也会凭空多一条竖暗带。
+   这两个变量在下方 `.el-table` 与 `html.dark .el-table` 里分别定义（暗色必须重定，见那里注释）。 */
+
+/* ─── 10. 标签 / 徽标 ──────────────────────────────────────── */
+.el-tag {
+  --el-tag-border-color: transparent;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--feige-radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.el-tag .el-tag__content {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit !important;
+}
+
+/* 状态标签：淡彩底 + 同色描边 + 深色文字，状态可辨但不刺眼 */
+.el-tag.el-tag--success {
+  --el-tag-bg-color: var(--feige-success-bg);
+  --el-tag-border-color: #bce4d6;
+  --el-tag-text-color: var(--feige-success-text);
+  background: var(--feige-success-bg) !important;
+  color: var(--feige-success-text) !important;
+  border-color: #bce4d6 !important;
+}
+
+.el-tag.el-tag--warning {
+  --el-tag-bg-color: var(--feige-warning-bg);
+  --el-tag-border-color: #ead6a8;
+  --el-tag-text-color: var(--feige-warning-text);
+  background: var(--feige-warning-bg) !important;
+  color: var(--feige-warning-text) !important;
+  border-color: #ead6a8 !important;
+}
+
+.el-tag.el-tag--info {
+  --el-tag-bg-color: var(--feige-info-bg);
+  --el-tag-border-color: #cfdcf9;
+  --el-tag-text-color: var(--feige-info-text);
+  background: var(--feige-info-bg) !important;
+  color: var(--feige-info-text) !important;
+  border-color: #cfdcf9 !important;
+}
+
+.el-tag.el-tag--success .el-tag__content {
+  color: var(--feige-success-text) !important;
+}
+
+.el-tag.el-tag--warning .el-tag__content {
+  color: var(--feige-warning-text) !important;
+}
+
+.el-tag.el-tag--info .el-tag__content {
+  color: var(--feige-info-text) !important;
+}
+
+.el-tag.el-tag--danger {
+  --el-tag-bg-color: var(--feige-danger-bg);
+  --el-tag-border-color: #ecb8b5;
+  --el-tag-text-color: var(--feige-danger-text);
+  background: var(--feige-danger-bg) !important;
+  color: var(--feige-danger-text) !important;
+  border-color: #ecb8b5 !important;
+}
+
+.el-tag.el-tag--primary {
+  --el-tag-bg-color: var(--feige-primary-lighter);
+  --el-tag-border-color: #cfdcf9;
+  --el-tag-text-color: var(--feige-primary-text);
+  background: var(--feige-primary-lighter) !important;
+  color: var(--feige-primary-text) !important;
+  border-color: #cfdcf9 !important;
+}
+
+.el-tag.el-tag--danger .el-tag__content {
+  color: var(--feige-danger-text) !important;
+}
+
+.el-tag.el-tag--primary .el-tag__content {
+  color: var(--feige-primary-text) !important;
+}
+
+html body .el-tag .el-tag__content {
+  color: inherit !important;
+}
+
+html body #app .el-tag.el-tag--danger .el-tag__content {
+  color: var(--feige-danger-text) !important;
+}
+
+html body #app .el-tag.el-tag--primary .el-tag__content {
+  color: var(--feige-primary-text) !important;
+}
+
 .el-badge__content {
-  border-radius: var(--feige-radius-full);
+  border-radius: 999px;
+  background: var(--feige-primary);
+  color: var(--feige-text-inverse);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── 11. 弹层 ─────────────────────────────────────────────── */
+/* 遮罩用低透明深蓝，保留背景层次；弹窗本身靠白卡 + 蓝影分离 */
+.el-overlay {
+  background-color: rgba(15, 27, 45, 0.52);
+  transition: background-color 0.2s var(--feige-ease-default);
+}
+
+html.dark .el-overlay {
+  background-color: rgba(4, 10, 20, 0.68);
+}
+
+/* 入场收短、收弹簧：EP 默认 -20px/0.3s 的匀速下坠，视觉上像"砸下来"。
+   这里改成 8px + 0.985 缩放，260ms 强缓出；退场更快（180ms），避免关窗拖沓。 */
+@keyframes dialog-fade-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dialog-fade-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.99);
+  }
+}
+
+.dialog-fade-enter-active {
+  animation-duration: 0.18s !important;
+}
+
+.dialog-fade-enter-active .el-overlay-dialog {
+  animation-duration: 0.26s !important;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dialog-fade-leave-active {
+  animation-duration: 0.14s !important;
+}
+
+.dialog-fade-leave-active .el-overlay-dialog {
+  animation-duration: 0.18s !important;
+  animation-timing-function: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* 抽屉：EP 的 transition: all 走 0.3s 默认曲线，右侧滑入会略显"黏"。
+   保留位移距离，只把时长收到 260ms 并换成强缓出。 */
+.el-drawer-fade-enter-active {
+  transition-duration: 0.26s !important;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.el-drawer-fade-leave-active {
+  transition-duration: 0.2s !important;
+  transition-timing-function: cubic-bezier(0.4, 0, 1, 1) !important;
+}
+
+.el-dialog {
+  border-radius: var(--feige-radius-xl) !important;
+  overflow: hidden;
+  border: 1px solid var(--feige-border-color);
+  box-shadow: var(--feige-shadow-xl);
+  padding: 0;
+}
+
+.el-dialog__header {
+  padding: 20px 24px 12px;
+  margin: 0;
+}
+
+.el-dialog__title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--feige-text-primary);
+}
+
+.el-dialog__headerbtn {
+  top: 14px;
+  right: 14px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--feige-radius-md);
+  transition: background-color var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.el-dialog__headerbtn:hover {
+  background: var(--feige-surface-2);
+}
+
+.el-dialog__body {
+  padding: 8px 24px 16px;
+  color: var(--feige-text-regular);
+}
+
+.el-dialog__footer {
+  padding: 8px 24px 20px;
+}
+
+/* Drawer 与 Dialog 同一套壳：此前抽屉没有任何全局样式，同一个详情在弹窗里
+   是 20px 圆角 + 24px 内边距，在抽屉里是直角 + 20px。 */
+.el-drawer {
+  border-radius: var(--feige-radius-2xl) 0 0 var(--feige-radius-2xl);
+  overflow: hidden;
+  border-left: 1px solid var(--feige-border-color);
+  box-shadow: var(--feige-shadow-xl);
+}
+
+.el-drawer__header {
+  margin-bottom: 0;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--feige-border-color);
+  color: var(--feige-text-primary);
+  font-size: 15.5px;
   font-weight: 600;
 }
 
-/* Pagination — 精致 */
+.el-drawer__body {
+  padding: 20px 24px 24px;
+}
+
+.el-drawer__footer {
+  padding: 16px 24px;
+  border-top: 1px solid var(--feige-border-color);
+}
+
+.el-message-box {
+  border-radius: var(--feige-radius-xl);
+  border: 1px solid var(--feige-border-color);
+  box-shadow: var(--feige-shadow-xl);
+  padding: 20px 24px;
+}
+
+.el-message-box__title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.el-message-box__message {
+  color: var(--feige-text-regular);
+}
+
+/* ─── 12. 反馈类 ───────────────────────────────────────────── */
+.el-message {
+  border-radius: var(--feige-radius-lg) !important;
+  border: 1px solid var(--feige-border-color);
+  background: var(--feige-surface);
+  box-shadow: var(--feige-shadow-lg);
+  padding: 11px 14px;
+}
+
+.el-message__content {
+  font-size: 13.5px;
+  color: var(--feige-text-regular) !important;
+}
+
+.el-message--error .el-message__content {
+  color: var(--feige-danger-text) !important;
+}
+
+.el-message--warning .el-message__content {
+  color: var(--feige-warning-text) !important;
+}
+
+.el-message--success .el-message__content {
+  color: var(--feige-success-text) !important;
+}
+
+.el-alert {
+  border-radius: var(--feige-radius-lg);
+  padding: 12px 14px;
+  border: 1px solid transparent;
+}
+
+/* 提示条：低饱和淡彩底 + 同色描边，信息级别一眼可辨 */
+.el-alert--info,
+.el-alert--info.is-light {
+  background: var(--feige-info-bg);
+  border-color: #cfdcf9;
+}
+
+.el-alert--success,
+.el-alert--success.is-light {
+  background: var(--feige-success-bg);
+  border-color: #bce4d6;
+}
+
+.el-alert--warning,
+.el-alert--warning.is-light {
+  background: var(--feige-warning-bg);
+  border-color: #ead6a8;
+}
+
+.el-alert--error,
+.el-alert--error.is-light {
+  background: var(--feige-danger-bg);
+  border-color: #ecb8b5;
+}
+
+.el-alert .el-alert__icon {
+  color: var(--feige-text-primary);
+}
+
+.el-alert--success .el-alert__icon {
+  color: var(--feige-success);
+}
+
+.el-alert--warning .el-alert__icon {
+  color: var(--feige-warning);
+}
+
+.el-alert--error .el-alert__icon {
+  color: var(--feige-danger);
+}
+
+.el-alert--info .el-alert__title,
+.el-alert--info .el-alert__description {
+  color: var(--feige-text-regular);
+}
+
+.el-alert--info.is-light .el-alert__description {
+  color: var(--feige-text-regular);
+}
+
+.el-alert--info .el-alert__icon {
+  color: var(--feige-info);
+}
+
+.el-alert--error .el-alert__title,
+.el-alert--error .el-alert__description {
+  color: var(--feige-danger-text);
+}
+
+.el-alert--warning .el-alert__title,
+.el-alert--warning .el-alert__description {
+  color: var(--feige-warning-text);
+}
+
+.el-alert--success .el-alert__title,
+.el-alert--success .el-alert__description {
+  color: var(--feige-success-text);
+}
+
+.el-alert__title {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.el-alert__description {
+  font-size: 12.5px;
+  line-height: 1.6;
+  margin-top: 2px;
+}
+
+/* ─── 13. 导航 / 下拉 / 分页 / 其它 ───────────────────────── */
+.el-select-dropdown,
+.el-dropdown-menu,
+.el-popper.is-light {
+  border-radius: var(--feige-radius-lg) !important;
+  border: 1px solid var(--feige-border-color) !important;
+  box-shadow: var(--feige-shadow-lg) !important;
+  background: var(--feige-surface) !important;
+}
+
+.el-select-dropdown__list,
+.el-dropdown-menu {
+  padding: 6px !important;
+}
+
+.el-select-dropdown__item,
+.el-dropdown-menu__item {
+  border-radius: var(--feige-radius-sm);
+  margin: 2px 0;
+  padding: 0 10px;
+  font-size: 13.5px;
+  line-height: 32px;
+  transition: background-color var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.el-select-dropdown__item.is-hovering,
+.el-dropdown-menu__item:not(.is-disabled):hover,
+.el-dropdown-menu__item:not(.is-disabled):focus {
+  background: var(--feige-primary);
+  color: var(--feige-text-inverse);
+}
+
+.el-select-dropdown__item.is-selected {
+  color: var(--feige-primary-text);
+  font-weight: 600;
+}
+
+.el-popper.is-dark {
+  background: #101f35;
+  border: 1px solid #3b587c;
+  border-radius: var(--feige-radius-sm);
+  font-size: 12.5px;
+  color: #e8f1ff;
+}
+
 .el-pagination {
   --el-pagination-button-bg-color: transparent;
+  --el-pagination-hover-color: var(--feige-primary-text);
+  font-size: 13px;
+  padding: 4px 0;
+  gap: 2px;
 }
 
-.el-pagination .el-pager li {
+.el-pagination .el-pager li,
+.el-pagination button {
   border-radius: var(--feige-radius-sm);
   font-weight: 500;
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+  transition:
+    background-color var(--feige-duration-fast) var(--feige-ease-default),
+    color var(--feige-duration-fast) var(--feige-ease-default),
+    box-shadow var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.el-pagination .el-pager li:hover,
+.el-pagination button:hover:not(:disabled) {
+  background: var(--feige-primary);
+  color: var(--feige-text-inverse);
 }
 
 .el-pagination .el-pager li.is-active {
   background: var(--feige-primary);
-  box-shadow: 0 2px 8px rgba(var(--feige-primary-rgb), 0.30);
+  color: var(--feige-text-inverse);
+  box-shadow: none;
 }
 
-/* Statistic */
+.el-descriptions {
+  --el-descriptions-table-border: 1px solid var(--feige-border-color);
+  font-size: 13px;
+}
+
+.el-descriptions__label.el-descriptions__cell.is-bordered-label {
+  background: var(--feige-surface-2) !important;
+  color: var(--feige-text-secondary) !important;
+  font-weight: 500;
+  font-size: 12.5px;
+  padding: 10px 14px;
+}
+
+.el-descriptions__content.el-descriptions__cell.is-bordered-content {
+  padding: 10px 14px;
+  color: var(--feige-text-primary);
+}
+
 .el-statistic__number {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  letter-spacing: -0.02em;
 }
 
-/* Message — 毛玻璃 */
-.el-message {
-  border-radius: var(--feige-radius-lg) !important;
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid var(--feige-glass-border-subtle);
-  box-shadow: var(--feige-shadow-lg);
+.el-statistic__head {
+  font-size: 12.5px;
+  color: var(--feige-text-secondary);
 }
 
-/* Select Dropdown */
-.el-select-dropdown {
-  border-radius: var(--feige-radius-lg) !important;
-  box-shadow: var(--feige-shadow-lg);
-  border: 1px solid var(--feige-border-color);
+.el-tabs__item {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--feige-text-secondary);
 }
 
-.el-select-dropdown__item.is-selected {
+.el-tabs__item.is-active {
+  color: var(--feige-primary-text);
   font-weight: 600;
 }
 
-/* Dropdown Menu */
-.el-dropdown-menu {
-  border-radius: var(--feige-radius-lg) !important;
-  box-shadow: var(--feige-shadow-lg);
-  border: 1px solid var(--feige-border-color);
+.el-tabs__active-bar {
+  background-color: var(--feige-primary);
+  height: 2px;
 }
 
-/* Menu (sidebar) — 精细化 */
-.el-menu {
-  transition: all var(--feige-duration-normal) var(--feige-ease-default);
+.el-tabs__nav-wrap::after {
+  height: 1px;
+  background-color: var(--feige-border-color);
 }
 
-/* Loading */
+/* 空状态：EP 自带的 3D 纸箱是位图，暗色下发灰发糊，尺寸也过大。
+   换成同尺寸的矢量"空托盘"线稿，用 border-strong 做 mask 着色——
+   亮暗两套自动跟随主题，不会出现一块灰图。 */
+.el-empty {
+  padding: 36px 0;
+}
+
+.el-empty__image {
+  position: relative;
+  /* EP 的图靠内联 svg 撑高，svg 隐藏后高度会塌成 0，用宽高比补回来 */
+  aspect-ratio: 1 / 1;
+}
+
+.el-empty__image img,
+.el-empty__image > svg {
+  display: none;
+}
+
+.el-empty__image::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--feige-primary);
+  -webkit-mask: var(--feige-empty-illustration) center / contain no-repeat;
+  mask: var(--feige-empty-illustration) center / contain no-repeat;
+  opacity: 1;
+}
+
+html.dark .el-empty__image::after {
+  background-color: var(--feige-primary-light);
+  opacity: 1;
+}
+
+/* 整卡空态统一到 96：默认 125 在宽卡片里显得过大，和表格内 96 的空托盘不成比例；
+   抽屉里显式传 48/60 的小空态不受影响。 */
+.el-empty__image {
+  max-width: 96px;
+  max-height: 96px;
+}
+
+.el-empty__description {
+  margin-top: 8px;
+}
+
+.el-empty__description p {
+  color: var(--feige-text-secondary);
+  font-size: 13px;
+}
+
+/* 没有自定义 #empty 的表格：默认「暂无数据」也补同一只空托盘，
+   避免一半页面是插画空态、另一半只剩一行灰字。 */
+.el-table__empty-text {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--feige-text-secondary);
+  font-size: 13px;
+}
+
+.el-table__empty-text::before {
+  content: '';
+  width: 56px;
+  height: 56px;
+  background-color: var(--feige-primary);
+  -webkit-mask: var(--feige-empty-illustration) center / contain no-repeat;
+  mask: var(--feige-empty-illustration) center / contain no-repeat;
+}
+
+html.dark .el-table__empty-text::before {
+  background-color: var(--feige-primary-light);
+}
+
+.el-divider {
+  border-color: var(--feige-divider-color);
+}
+
+.el-avatar {
+  border-radius: var(--feige-radius-md);
+  font-weight: 600;
+  background: var(--feige-surface-sunken);
+  color: var(--feige-text-primary);
+}
+
 .el-loading-spinner .circular .path {
   stroke: var(--feige-primary) !important;
 }
 
-/* Scrollbar in el-scrollbar */
+/* Loading 遮罩：用半透明表面罩住内容，保留页面轮廓；暗色同步换夜蓝 */
+.el-loading-mask {
+  background-color: rgba(255, 255, 255, 0.82);
+  transition: opacity 0.18s var(--feige-ease-default);
+}
+
+/* 输入框字数计数器 */
+.el-input__count,
+.el-input__count-inner {
+  color: var(--feige-text-secondary) !important;
+}
+
+/* 低代码模板卡里的模板 ID 徽标 */
+.pe3__template-card code {
+  color: var(--feige-text-secondary) !important;
+}
+
+/* 滚动条容器（EP 自己的细条） */
 .el-scrollbar__bar.is-vertical {
-  width: 4px;
+  width: 8px;
 }
 
 .el-scrollbar__bar.is-horizontal {
-  height: 4px;
+  height: 8px;
 }
 
 .el-scrollbar__thumb {
-  background: rgba(0, 0, 0, 0.10) !important;
-  border-radius: 2px !important;
+  background: #b9cde6 !important;
+  border-radius: 999px !important;
 }
 
 .el-scrollbar__thumb:hover {
-  background: rgba(0, 0, 0, 0.18) !important;
+  background: var(--feige-primary-light) !important;
 }
 
-/* Avatar */
-.el-avatar {
-  border-radius: var(--feige-radius-md);
-  font-weight: 600;
+/* 暗色下 EP 细滚动条 thumb 不能太深，否则表格横向滚动几乎看不见。 */
+html.dark .el-scrollbar__thumb {
+  background: #3b587c !important;
 }
 
-/* Switch */
-.el-switch {
-  --el-switch-on-color: var(--feige-primary);
+html.dark .el-scrollbar__thumb:hover {
+  background: var(--feige-primary-light) !important;
 }
 
-/* ─── 8. Dark Mode — 暗色主题 ───────────────────────────── */
+/* 下拉里的破坏性/终态动作（强制删除、驳回）必须能一眼区分，不能和普通项同色。
+   下拉是 teleport 到 body 的，页面 scoped 样式不一定盖得住，放全局并压过 EP 默认色。 */
+.el-dropdown-menu__item.v2-feedback__dropdown-danger,
+.el-dropdown-menu__item.v2-content-review__dropdown-danger,
+.el-dropdown-menu__item.v2-comp__dropdown-danger {
+  color: var(--feige-danger-text);
+}
 
+/* 表单/页面上出现过的写死错误色，统一到危险文字档 */
+.v2-cross-tenant__phase--error,
+.v2-roles__phase--error {
+  color: var(--feige-danger-text) !important;
+}
+
+/* ─── 14. 键盘可达性 ───────────────────────────────────────── */
+/* EP 默认只给输入框描边，按钮/菜单/分页/标签页用键盘走查时几乎看不出焦点。
+   用 :where() 把特异性压到 0，页面自有样式需要时仍可覆盖。 */
+:where(
+  .el-button,
+  .el-link,
+  .el-menu-item,
+  .el-sub-menu__title,
+  .el-pagination button,
+  .el-pager li,
+  .el-tabs__item,
+  .el-checkbox,
+  .el-radio,
+  .el-switch,
+  .el-radio-button
+):focus-visible {
+  outline: 2px solid var(--feige-primary);
+  outline-offset: 2px;
+  border-radius: var(--feige-radius-sm);
+}
+
+/* 系统开启"减少动态效果"时，动画与过渡全部退化为瞬时。
+   这对前庭功能敏感用户是硬性需求，也让低配设备上的弹窗/抽屉不再卡顿。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ─── 15. 暗色 ─────────────────────────────────────────────── */
 html.dark {
-  /* 品牌色保持不变 */
+  color-scheme: dark;
 
-  /* 布局 — 暗色毛玻璃 */
-  --feige-sidebar-bg: rgba(15, 15, 26, 0.72);
-  --feige-header-bg: rgba(15, 15, 26, 0.65);
-  --feige-main-bg: #0c0c16;
-  --feige-content-max-width: 1600px;
+  --feige-bg: #0b1424;
+  --feige-main-bg: var(--feige-bg);
+  --feige-surface: #121f33;
+  --feige-surface-2: #172840;
+  --feige-surface-sunken: #0e192b;
+  --feige-surface-hover: #1b3050;
 
-  /* 文字 — 暗色背景下的浅色 */
-  --feige-text-primary: #f0f1f3;
-  --feige-text-regular: #d0d5dd;
-  --feige-text-secondary: #8b95a5;
-  --feige-text-placeholder: #5a6478;
-  --feige-text-inverse: #0f172a;
+  --feige-sidebar-bg: #0e1b2e;
+  --feige-sidebar-text: #c9d8ee;
+  --feige-sidebar-text-muted: #8fa5c0;
+  --feige-sidebar-hover-text: #e8f1ff;
+  --feige-sidebar-active-text: #0b1424;
+  --feige-sidebar-hover-bg: #1a2c47;
+  --feige-sidebar-active-bg: #7ea8ff;
+  --feige-sidebar-border: #223650;
+  --feige-header-bg: rgba(11, 20, 36, 0.88);
+  --feige-logo-bg: #7ea8ff;
+  --feige-logo-glyph: #0b1424;
+  --feige-logo-border: #7ea8ff;
 
-  /* 边框 — 暗色半透明 */
-  --feige-border-color: rgba(255, 255, 255, 0.06);
-  --feige-border-color-strong: rgba(255, 255, 255, 0.12);
-  --feige-divider-color: rgba(255, 255, 255, 0.04);
+  --feige-success: #5fd3a6;
+  --feige-success-rgb: 95, 211, 166;
+  --feige-warning: #f2c66d;
+  --feige-warning-rgb: 242, 198, 109;
+  --feige-danger: #ff928a;
+  --feige-danger-rgb: 255, 146, 138;
+  --feige-info: #8fb6ff;
+  --feige-info-rgb: 143, 182, 255;
+  --feige-success-bg: #10291f;
+  --feige-warning-bg: #2a2112;
+  --feige-danger-bg: #2b1719;
+  --feige-info-bg: #132441;
 
-  /* 毛玻璃 — 暗色（卡片面略亮于底色，保证可辨识边界） */
-  --feige-glass-bg: rgba(30, 30, 50, 0.72);
-  --feige-glass-bg-heavy: rgba(30, 30, 50, 0.85);
-  --feige-glass-bg-light: rgba(30, 30, 50, 0.48);
-  --feige-glass-border: rgba(255, 255, 255, 0.10);
-  --feige-glass-border-subtle: rgba(255, 255, 255, 0.08);
+  --feige-text-primary: #e8f1ff;
+  --feige-text-regular: #c9d8ee;
+  --feige-text-secondary: #93a8c4;
+  --feige-text-placeholder: #6c809b;
+  --feige-text-inverse: #0b1424;
+  --feige-primary: #7ea8ff;
+  --feige-primary-light: #a3c2ff;
+  --feige-primary-lighter: #1c3152;
+  --feige-primary-dark: #5b85d6;
+  --feige-primary-darker: #466bb5;
+  --feige-primary-rgb: 126, 168, 255;
+  --feige-primary-text: #8fb6ff;
+  --feige-chart-1: #7ea8ff;
+  --feige-chart-2: #a9c8ff;
+  --feige-chart-3: #5fd3a6;
+  --feige-chart-4: #ff928a;
+  --feige-chart-5: #f2c66d;
+  --feige-success-text: #6fe0b4;
+  --feige-warning-text: #f4cf85;
+  --feige-danger-text: #ffa39c;
+  --feige-info-text: #9fc2ff;
 
-  /* 阴影 — 暗色更强 */
-  --feige-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.20);
-  --feige-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.20), 0 1px 2px rgba(0, 0, 0, 0.30);
-  --feige-shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.20), 0 2px 4px -2px rgba(0, 0, 0, 0.30);
-  --feige-shadow-lg: 0 12px 16px -4px rgba(0, 0, 0, 0.30), 0 4px 6px -2px rgba(0, 0, 0, 0.20);
-  --feige-shadow-xl: 0 20px 24px -4px rgba(0, 0, 0, 0.30), 0 8px 8px -4px rgba(0, 0, 0, 0.20);
-  --feige-shadow-hover: 0 16px 24px -4px rgba(0, 0, 0, 0.35), 0 4px 6px -2px rgba(0, 0, 0, 0.20);
+  --feige-primary-5: rgba(126, 168, 255, 0.05);
+  --feige-primary-8: rgba(126, 168, 255, 0.08);
+  --feige-primary-10: rgba(126, 168, 255, 0.1);
+  --feige-primary-15: rgba(126, 168, 255, 0.15);
+  --feige-primary-20: rgba(126, 168, 255, 0.2);
+  --feige-primary-25: rgba(126, 168, 255, 0.25);
+  --feige-primary-50: rgba(126, 168, 255, 0.5);
+  --feige-primary-80: rgba(126, 168, 255, 0.8);
 
-  /* Glow — 暗色下更亮 */
-  --feige-glow-sm: 0 0 12px rgba(var(--feige-primary-rgb), 0.25);
-  --feige-glow-md: 0 0 24px rgba(var(--feige-primary-rgb), 0.35);
-  --feige-glow-lg: 0 0 40px rgba(var(--feige-primary-rgb), 0.45);
+  --feige-border-color: #243a57;
+  --feige-border-color-strong: #3b587c;
+  --feige-divider-color: #1c304a;
+  --feige-hairline: #182a42;
 
-  /* Element Plus 暗色覆盖 */
-  --el-fill-color: rgba(255, 255, 255, 0.06);
-  --el-fill-color-light: rgba(255, 255, 255, 0.04);
-  --el-fill-color-lighter: rgba(255, 255, 255, 0.02);
-  --el-fill-color-blank: rgba(255, 255, 255, 0.03);
-  --el-fill-color-extra-light: rgba(255, 255, 255, 0.01);
+  --feige-glass-bg: rgba(18, 31, 51, 0.82);
+  --feige-glass-bg-heavy: rgba(18, 31, 51, 0.94);
+  --feige-glass-bg-light: rgba(18, 31, 51, 0.68);
+  --feige-glass-border: rgba(59, 88, 124, 0.72);
+  --feige-glass-border-subtle: rgba(59, 88, 124, 0.45);
 
-  --el-border-color: rgba(255, 255, 255, 0.12);
-  --el-border-color-light: rgba(255, 255, 255, 0.08);
-  --el-border-color-lighter: rgba(255, 255, 255, 0.04);
-  --el-border-color-extra-light: rgba(255, 255, 255, 0.02);
+  --feige-shadow-xs: 0 2px 6px rgba(0, 0, 0, 0.22);
+  --feige-shadow-sm: 0 6px 18px rgba(0, 0, 0, 0.28);
+  --feige-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.34);
+  --feige-shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.42);
+  --feige-shadow-xl: 0 26px 68px rgba(0, 0, 0, 0.48);
+  --feige-shadow-hover: 0 12px 30px rgba(126, 168, 255, 0.2);
 
-  --el-table-border-color: rgba(255, 255, 255, 0.06);
-  --el-table-header-bg-color: rgba(255, 255, 255, 0.03);
-  --el-table-header-text-color: #8b95a5;
-  --el-table-row-hover-bg-color: rgba(var(--feige-primary-rgb), 0.08);
+  --feige-glow-sm: 0 0 0 1px rgba(126, 168, 255, 0.4);
+  --feige-glow-md: 0 0 0 2px rgba(126, 168, 255, 0.45);
+  --feige-glow-lg: 0 0 0 3px rgba(126, 168, 255, 0.3);
 
-  --el-box-shadow: var(--feige-shadow-sm);
-  --el-box-shadow-light: var(--feige-shadow-xs);
-  --el-box-shadow-lighter: var(--feige-shadow-xs);
-  --el-box-shadow-dark: var(--feige-shadow-md);
+  --feige-focus-ring: 0 0 0 2px var(--feige-surface), 0 0 0 4px rgba(126, 168, 255, 0.45);
+
+  /* EP 暗色变量包会把 --el-color-primary 重置成默认蓝，与品牌主色同屏会出现
+     两套主色（焦点边框、分页、开关是蓝的，链接、选中态是另一个色）。这里整体接管。 */
+  --el-color-primary: #7ea8ff;
+  --el-color-primary-light-3: #97b9ff;
+  --el-color-primary-light-5: #add0ff;
+  --el-color-primary-light-7: #c6dfff;
+  --el-color-primary-light-8: #d4e6ff;
+  --el-color-primary-light-9: #1b2f4d;
+  --el-color-primary-dark-2: #5b85d6;
+
+  --el-color-success: #5fd3a6;
+  --el-color-success-light-3: #78dbb4;
+  --el-color-success-light-5: #91e3c2;
+  --el-color-success-light-7: #abeacc;
+  --el-color-success-light-8: #b8eed6;
+  --el-color-success-light-9: #152f26;
+  --el-color-success-dark-2: #3fa982;
+
+  --el-color-warning: #f2c66d;
+  --el-color-warning-light-3: #f4d087;
+  --el-color-warning-light-5: #f6da9f;
+  --el-color-warning-light-7: #f8e4b7;
+  --el-color-warning-light-8: #f9e8c2;
+  --el-color-warning-light-9: #2c2416;
+  --el-color-warning-dark-2: #c99a43;
+
+  --el-color-danger: #ff928a;
+  --el-color-danger-light-3: #ffa59e;
+  --el-color-danger-light-5: #ffb8b2;
+  --el-color-danger-light-7: #ffcac6;
+  --el-color-danger-light-8: #ffd3d0;
+  --el-color-danger-light-9: #2f1b1e;
+  --el-color-danger-dark-2: #d96b64;
+
+  --el-color-error: #ff928a;
+  --el-color-error-light-3: #ffa59e;
+  --el-color-error-light-5: #ffb8b2;
+  --el-color-error-light-7: #ffcac6;
+  --el-color-error-light-8: #ffd3d0;
+  --el-color-error-light-9: #2f1b1e;
+  --el-color-error-dark-2: #d96b64;
+
+  --el-color-info: #8fb6ff;
+  --el-color-info-light-3: #a3c4ff;
+  --el-color-info-light-5: #b7d2ff;
+  --el-color-info-light-7: #cce0ff;
+  --el-color-info-light-8: #d6e7ff;
+  --el-color-info-light-9: #162844;
+  --el-color-info-dark-2: #6a91d6;
+
+  --el-bg-color: var(--feige-surface);
+  --el-bg-color-page: var(--feige-bg);
+  --el-bg-color-overlay: var(--feige-surface-2);
+  --el-text-color-primary: var(--feige-text-primary);
+  --el-text-color-regular: var(--feige-text-regular);
+  --el-text-color-secondary: var(--feige-text-secondary);
+  --el-text-color-placeholder: var(--feige-text-placeholder);
+  --el-text-color-disabled: #6c809b;
+
+  --el-fill-color: #172840;
+  --el-fill-color-light: #1b3050;
+  --el-fill-color-lighter: #15263d;
+  --el-fill-color-extra-light: #122033;
+  --el-fill-color-blank: var(--feige-surface);
+
+  --el-border-color: var(--feige-border-color-strong);
+  --el-border-color-light: var(--feige-border-color);
+  --el-border-color-lighter: var(--feige-hairline);
+  --el-border-color-extra-light: #182a42;
+  --el-border-color-dark: #4c6b91;
+  --el-border-color-darker: #5d7ea7;
+
+  /* 禁用态：夜蓝底 + 雾蓝虚线，不再是白胶囊 */
+  --el-button-disabled-bg-color: #15263d;
+  --el-button-disabled-border-color: #2e4768;
+  --el-button-disabled-text-color: #6c809b;
+  --el-disabled-bg-color: #15263d;
+  --el-disabled-border-color: #2e4768;
+  --el-disabled-text-color: #6c809b;
+  --el-disabled-fill-color: #15263d;
+
+  --el-table-border-color: #243a57;
+  --el-table-header-bg-color: transparent;
+  --el-table-header-text-color: #c9d8ee;
+  --el-table-row-hover-bg-color: #1b3050;
+
+  --el-mask-color: rgba(4, 10, 20, 0.68);
+  --el-mask-color-extra-light: rgba(4, 10, 20, 0.48);
 }
 
-/* 暗色模式滚动条 */
+html.dark body {
+  background-color: var(--feige-bg);
+}
+
 html.dark ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: #3b587c;
+  background-clip: content-box;
 }
 
 html.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.20);
+  background: var(--feige-primary-light);
+  background-clip: content-box;
 }
 
-html.dark ::-webkit-scrollbar-track {
-  background: transparent;
+/* 暗色主按钮：雾蓝实底 + 夜间深字，悬浮提亮而不是翻白 */
+html.dark .el-button--primary {
+  --el-button-text-color: #0b1424;
+  --el-button-bg-color: #7ea8ff;
+  --el-button-border-color: #7ea8ff;
+  --el-button-hover-text-color: #0b1424;
+  --el-button-hover-bg-color: #a3c2ff;
+  --el-button-hover-border-color: #a3c2ff;
+  --el-button-active-text-color: #0b1424;
+  --el-button-active-bg-color: #6a94e8;
+  --el-button-active-border-color: #6a94e8;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 
-/* 暗色模式全局背景 */
-html.dark body {
-  background-color: var(--feige-main-bg);
+html.dark .el-button--primary:hover {
+  background-color: #a3c2ff;
+  color: #0b1424;
+  border-color: #a3c2ff;
+  box-shadow: 0 8px 22px rgba(126, 168, 255, 0.2);
 }
 
-/* 暗色模式 — Element Plus 组件精细化 */
-
-/* 暗色 Input */
-html.dark .el-input__wrapper {
-  background: rgba(255, 255, 255, 0.05) !important;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10) !important;
+html.dark .el-button--primary:active {
+  background-color: #6a94e8;
+  color: #0b1424;
+  border-color: #6a94e8;
 }
 
-html.dark .el-input__wrapper:hover {
-  box-shadow: 0 0 0 1px rgba(var(--feige-primary-rgb), 0.40) !important;
+html.dark .el-button--primary.is-plain {
+  --el-button-text-color: #a3c2ff;
+  --el-button-bg-color: #162844;
+  --el-button-border-color: #3b587c;
+  --el-button-hover-bg-color: #1b3050;
+  --el-button-hover-text-color: #d4e6ff;
+  --el-button-hover-border-color: #7ea8ff;
 }
 
-html.dark .el-input__wrapper.is-focus {
-  box-shadow: 0 0 0 1px var(--feige-primary), 0 0 0 3px rgba(var(--feige-primary-rgb), 0.15) !important;
+/* 暗色主色偏亮，主色底上的“勾/点/数字”必须用夜蓝，否则会糊成一片 */
+html.dark .el-checkbox__input.is-checked .el-checkbox__inner::after {
+  border-color: #0b1424;
+}
+html.dark .el-radio__input.is-checked .el-radio__inner::after {
+  background-color: #0b1424;
+}
+html.dark .el-pagination .el-pager li.is-active {
+  color: #0b1424;
+}
+html.dark .el-switch.is-checked .el-switch__core .el-switch__action {
+  background-color: #0b1424;
+}
+html.dark .el-switch:not(.is-checked) .el-switch__core .el-switch__action {
+  background-color: #e8f1ff;
+}
+html.dark .el-switch {
+  --el-switch-off-color: #1b3050;
+}
+html.dark .el-badge__content--primary {
+  color: #0b1424;
 }
 
-/* 暗色 Select — 与上方 .el-input__wrapper 暗色块同口径（含同底色 0.05 白，避免输入框与下拉框底色差一层）。 */
-html.dark .el-select__wrapper {
-  background-color: rgba(255, 255, 255, 0.05);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10) inset !important;
+html.dark .el-button--primary.is-disabled,
+html.dark .el-button--primary.is-disabled:hover {
+  background: #15263d;
+  border: 1px dashed #2e4768;
+  color: #6c809b;
+  opacity: 1;
 }
 
-html.dark .el-select__wrapper.is-hovering:not(.is-focused) {
-  box-shadow: 0 0 0 1px rgba(var(--feige-primary-rgb), 0.40) inset !important;
-}
-
-html.dark .el-select__wrapper.is-focused {
-  box-shadow: 0 0 0 1px var(--feige-primary) inset, 0 0 0 3px rgba(var(--feige-primary-rgb), 0.15) !important;
-}
-
-/* 暗色 Card */
 html.dark .el-card {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.09);
+  background: var(--feige-surface);
+  border-color: var(--feige-border-color);
+  box-shadow: var(--feige-shadow-xs);
 }
 
-html.dark .el-card__header {
-  border-bottom-color: rgba(255, 255, 255, 0.06);
-  color: #f0f1f3;
+/* Element Plus 的暗色变量包会在 html.dark 上重置一层黑色柔光投影，
+   这里显式接管成夜蓝柔光，保证弹层和卡片仍能分层。 */
+html.dark {
+  --el-box-shadow: var(--feige-shadow-md);
+  --el-box-shadow-light: var(--feige-shadow-sm);
+  --el-box-shadow-lighter: var(--feige-shadow-xs);
+  --el-box-shadow-dark: var(--feige-shadow-lg);
 }
 
-/* 暗色 Dialog */
-html.dark .el-dialog {
-  background: rgba(20, 20, 32, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+.el-card {
+  box-shadow: var(--feige-shadow-xs);
 }
 
-/* 暗色 Dropdown */
+.el-dialog,
+.el-drawer,
+.el-message-box,
+.el-popper {
+  box-shadow: var(--feige-shadow-xl);
+}
+
+html.dark .el-table {
+  background: transparent;
+  /* 固定列不再用半透明黑影/亮边叠出中间灰，直接用 EP 的 1px 实线分界。 */
+  --el-table-fixed-right-column: none;
+  --el-table-fixed-left-column: none;
+}
+
+html.dark .el-table th.el-table__cell {
+  background: #182a44;
+  color: #c9d8ee;
+}
+
+html.dark .el-table .el-table__header-wrapper tr th.el-table-fixed-column--left,
+html.dark .el-table .el-table__header-wrapper tr th.el-table-fixed-column--right {
+  background-color: #182a44;
+  background-image: none;
+  color: #c9d8ee;
+}
+
+html.dark .el-table .el-table__body-wrapper tr td.el-table-fixed-column--left,
+html.dark .el-table .el-table__body-wrapper tr td.el-table-fixed-column--right {
+  background-color: var(--feige-surface);
+}
+
+html.dark .el-table .el-table__row:hover > td.el-table-fixed-column--left,
+html.dark .el-table .el-table__row:hover > td.el-table-fixed-column--right {
+  background-color: var(--feige-surface-hover);
+}
+
+html.dark .el-input__wrapper,
+html.dark .el-textarea__inner,
+html.dark .el-select__wrapper {
+  background-color: #121f33;
+  box-shadow: 0 0 0 1px #3b587c inset;
+}
+
+html.dark .el-input__wrapper:hover,
+html.dark .el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px #7ea8ff inset;
+}
+
+html.dark .el-input__wrapper.is-focus,
+html.dark .el-textarea__inner:focus,
+html.dark .el-select__wrapper.is-focused {
+  box-shadow:
+    0 0 0 1px #7ea8ff inset,
+    0 0 0 3px rgba(126, 168, 255, 0.18);
+}
+
+html.dark .el-radio-group {
+  background: #121f33;
+  border-color: #3b587c;
+}
+
+html.dark .el-radio-button__inner:hover {
+  background: #1b3050;
+  color: #d4e6ff;
+}
+
+html.dark .el-radio-button.is-active .el-radio-button__inner,
+html.dark .el-radio-button__original-radio:checked + .el-radio-button__inner {
+  background: #7ea8ff !important;
+  color: #0b1424 !important;
+  box-shadow: none !important;
+}
+
+html.dark .el-tag.el-tag--success {
+  background: #152f26 !important;
+  border-color: #2d5b47 !important;
+  color: #6fe0b4 !important;
+}
+
+html.dark .el-tag.el-tag--success .el-tag__content {
+  color: #6fe0b4 !important;
+}
+
+html.dark .el-tag.el-tag--warning {
+  background: #2c2416 !important;
+  border-color: #5a4724 !important;
+  color: #f4cf85 !important;
+}
+
+html.dark .el-tag.el-tag--warning .el-tag__content {
+  color: #f4cf85 !important;
+}
+
+html.dark .el-tag.el-tag--danger {
+  background: #2f1b1e !important;
+  border-color: #63322f !important;
+  color: #ffa39c !important;
+}
+
+html.dark .el-tag.el-tag--danger .el-tag__content {
+  color: #ffa39c !important;
+}
+
+html.dark .el-tag.el-tag--info,
+html.dark .el-tag.el-tag--primary,
+html.dark .el-tag:not(.el-tag--success):not(.el-tag--warning):not(.el-tag--danger) {
+  background: #162844 !important;
+  border-color: #2f4b70 !important;
+  color: #b7d2ff !important;
+}
+
+html.dark .el-tag.el-tag--info .el-tag__content,
+html.dark .el-tag.el-tag--primary .el-tag__content,
+html.dark .el-tag:not(.el-tag--success):not(.el-tag--warning):not(.el-tag--danger) .el-tag__content {
+  color: #b7d2ff !important;
+}
+
+html.dark .el-dialog,
+html.dark .el-message-box {
+  background: var(--feige-surface);
+  border-color: var(--feige-border-color);
+}
+
+html.dark .el-drawer {
+  background: var(--feige-surface);
+}
+
 html.dark .el-select-dropdown,
-html.dark .el-dropdown-menu {
-  background: rgba(20, 20, 32, 0.92);
-  border-color: rgba(255, 255, 255, 0.08);
+html.dark .el-dropdown-menu,
+html.dark .el-popper.is-light {
+  background: var(--feige-surface-2) !important;
 }
 
-/* 暗色 Shimmer */
+html.dark .el-message {
+  background: var(--feige-surface-2);
+}
+
+html.dark .el-loading-mask {
+  background-color: rgba(11, 20, 36, 0.82);
+}
+
+html.dark .el-descriptions__label.el-descriptions__cell.is-bordered-label {
+  background: #172840 !important;
+}
+
+html.dark .el-alert--info,
+html.dark .el-alert--info.is-light {
+  background: #132441 !important;
+  border-color: #2f4b70 !important;
+}
+
+html.dark .el-alert--success,
+html.dark .el-alert--success.is-light {
+  background: #10291f !important;
+  border-color: #2d5b47 !important;
+}
+
+html.dark .el-alert--warning,
+html.dark .el-alert--warning.is-light {
+  background: #2a2112 !important;
+  border-color: #5a4724 !important;
+}
+
+html.dark .el-alert--error,
+html.dark .el-alert--error.is-light {
+  background: #2b1719 !important;
+  border-color: #63322f !important;
+}
+
+html.dark .el-alert--info .el-alert__title,
+html.dark .el-alert--info .el-alert__description,
+html.dark .el-alert--info .el-alert__icon {
+  color: #b7d2ff !important;
+}
+
+html.dark .el-alert--success .el-alert__title,
+html.dark .el-alert--success .el-alert__description,
+html.dark .el-alert--success .el-alert__icon {
+  color: #6fe0b4 !important;
+}
+
+html.dark .el-alert--warning .el-alert__title,
+html.dark .el-alert--warning .el-alert__description,
+html.dark .el-alert--warning .el-alert__icon {
+  color: #f4cf85 !important;
+}
+
+html.dark .el-alert--error .el-alert__title,
+html.dark .el-alert--error .el-alert__description,
+html.dark .el-alert--error .el-alert__icon {
+  color: #ffa39c !important;
+}
+
 html.dark .feige-shimmer {
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.03) 25%,
-    rgba(255, 255, 255, 0.06) 50%,
-    rgba(255, 255, 255, 0.03) 75%
-  );
-  background-size: 200% 100%;
+  background: linear-gradient(90deg, #15263d 25%, #1e3452 37%, #15263d 63%);
+  background-size: 400% 100%;
+}
+
+/* 暗色下的文字型主色：视图里大量直接写 color: var(--feige-primary-text) */
+html.dark .el-button.is-link,
+html.dark .el-link,
+html.dark .el-button--text,
+html.dark a[href] {
+  --el-button-text-color: var(--feige-primary-text);
+  color: var(--feige-primary-text) !important;
+}
+
+html.dark .el-link:hover,
+html.dark .el-button.is-link:hover {
+  color: var(--feige-primary-text) !important;
+}
+
+html.dark .el-button.is-link.is-disabled {
+  color: var(--feige-text-placeholder) !important;
+}
+
+/* ─── 16. 窄屏兜底 ─────────────────────────────────────────── */
+/* 163 个视图里只有 4 处 @media，后台在 <1024px 基本是"能开但读不了"：
+   抽屉固定 640px、弹窗固定 520/600px，在 768px 或分屏窗口里直接顶到屏幕两边。 */
+@media (max-width: 900px) {
+  .el-drawer {
+    width: 100% !important;
+    border-radius: 0 !important;
+  }
+
+  .el-table {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .el-dialog:not(.is-fullscreen) {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+    margin: 12px auto !important;
+  }
+
+  .el-message-box {
+    max-width: calc(100vw - 32px);
+  }
+
+  .el-dialog__body,
+  .el-drawer__body {
+    padding-left: var(--feige-space-4);
+    padding-right: var(--feige-space-4);
+  }
 }

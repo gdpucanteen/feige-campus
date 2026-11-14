@@ -50,7 +50,6 @@
         "operationSuccess": "操作が完了しました",
         "operationFailed": "操作失敗",
         "deleteConfirm": "削除しますか？",
-        "confirmTitle": "確認",
-        "@review": "needs-native-review"
+        "confirmTitle": "確認"
     }
 }

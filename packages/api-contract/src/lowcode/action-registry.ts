@@ -6,6 +6,7 @@
  * config.params 为进阶字段（literal/item/route 参数映射），统一走 JSON 编辑，不计入 fields。
  */
 import type { ActionRule } from './page-schema-v3'
+import { LOWCODE_SETTINGS_OPERATION_KEYS } from './settings-operations'
 
 export type LowcodeActionFieldType = 'string' | 'enum' | 'route' | 'phone' | 'url' | 'action-ref' | 'field-mapping'
 
@@ -44,6 +45,14 @@ export const LOWCODE_ACTION_TYPES: readonly LowcodeActionTypeManifest[] = [
     ],
     defaultConfig: { target: 'internal-page', pageKey: '' },
     supportsParams: true,
+  },
+  {
+    actionType: 'back',
+    displayName: '返回上一页',
+    description: '关闭当前页返回上一页；无上一页时由宿主兜底回首页',
+    fields: [],
+    defaultConfig: {},
+    supportsParams: false,
   },
   {
     actionType: 'login-gate',
@@ -125,6 +134,16 @@ export const LOWCODE_ACTION_TYPES: readonly LowcodeActionTypeManifest[] = [
       { key: 'fieldMapping', label: '字段映射', type: 'field-mapping', required: true, description: '表单字段 → 原生页参数映射（面板逐行编辑）；字段值由用户输入实时收集；租户上下文字段被拒绝' },
     ],
     defaultConfig: { nativeActionKey: 'trade:errand:order-create', fieldMapping: {} },
+    supportsParams: false,
+  },
+  {
+    actionType: 'settings-save',
+    displayName: '保存设置',
+    description: '收集页面内设置控件（开关/单选/输入）的值，按登记操作写回服务端（如隐私设置）',
+    fields: [
+      { key: 'operationKey', label: '保存操作', type: 'enum', required: true, enumValues: [...LOWCODE_SETTINGS_OPERATION_KEYS], description: '只允许登记过的设置写操作；每个操作固定接口与字段表，不能自填 method/path' },
+    ],
+    defaultConfig: { operationKey: 'profile-privacy' },
     supportsParams: false,
   },
 ]

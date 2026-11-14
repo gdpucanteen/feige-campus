@@ -29,4 +29,28 @@ class JooqNotificationChannelConfigRepositoryTest {
                 "{\"inApp\":true}"))
                 .doesNotThrowAnyException();
     }
+
+    @Test
+    @DisplayName("跳转页面模板：含占位符拒绝（投递侧无 targetId，渲染出来是坏链接）")
+    void routeTemplateWithPlaceholderRejected() {
+        assertThatThrownBy(() -> JooqNotificationChannelConfigRepository.enforceNoPlaceholder(
+                "/pages/trade/order-detail?id={id}"))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("占位符");
+        assertThatThrownBy(() -> JooqNotificationChannelConfigRepository.enforceNoPlaceholder(
+                "/pages/notification/{kind}"))
+                .isInstanceOf(V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("跳转页面模板：固定页放行，空值放行（空 = 回落默认页）")
+    void routeTemplateWithoutPlaceholderAllowed() {
+        assertThatCode(() -> JooqNotificationChannelConfigRepository.enforceNoPlaceholder(
+                "/pages-trade/notifications/index"))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> JooqNotificationChannelConfigRepository.enforceNoPlaceholder(null))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> JooqNotificationChannelConfigRepository.enforceNoPlaceholder("  "))
+                .doesNotThrowAnyException();
+    }
 }

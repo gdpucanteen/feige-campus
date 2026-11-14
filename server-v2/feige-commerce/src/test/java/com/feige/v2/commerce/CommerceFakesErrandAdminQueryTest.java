@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason;
+import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
 import com.feige.v2.commerce.domain.errand.ErrandDisputeStatus;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
@@ -115,26 +116,100 @@ class CommerceFakesErrandAdminQueryTest {
                 ErrandAutoCompletionBlockReason.NONE));
 
         CursorPage<ErrandOrder> pending = orders.findAdminPage(TENANT,
-                new AdminFilter(null,null,null,null,true,T0), null, 10);
+                new AdminFilter(null,null,null,null,true,T0,null, null, null), null, 10);
         assertThat(pending.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("due-soon"));
 
         CursorPage<ErrandOrder> openDisputes = orders.findAdminPage(TENANT,
-                new AdminFilter(null,null,null,true,null,T0), null, 10);
+                new AdminFilter(null,null,null,true,null,T0,null, null, null), null, 10);
         assertThat(openDisputes.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("disputed"));
 
         CursorPage<ErrandOrder> byState = orders.findAdminPage(TENANT,
-                new AdminFilter(ErrandOrderState.COMPLETED_AUTO.name(), null, null, null, null, T0),
+                new AdminFilter(ErrandOrderState.COMPLETED_AUTO.name(), null, null, null, null, T0, null, null, null),
                 null, 10);
         assertThat(byState.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("completed"));
 
         CursorPage<ErrandOrder> blockedOnly = orders.findAdminPage(TENANT,
                 new AdminFilter(null,ErrandAutoCompletionBlockReason.USER_DISPUTE.name(), null, null,
-                        null, T0), null, 10);
+                        null, T0, null, null, null), null, 10);
         assertThat(blockedOnly.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("disputed"));
     }
 
-    // ------------------------------------------------------------------ 夹具
+    @Test
+    @DisplayName("后台筛选：sourceKind 只取该来源的订单，直接发单（无来源）不命中")
+    void adminPageFiltersBySourceKind() {
+        PublicId secondhandOrderId = PublicId.random();
+        ErrandOrder sourced = spoof(order("sourced", TENANT, ErrandOrderState.PAID, null,
+                ErrandAutoCompletionBlockReason.NONE), Map.of("source",
+                new ErrandOrder.ErrandSource(ErrandOrder.ErrandSource.SECONDHAND_ORDER,
+                        secondhandOrderId, PublicId.random())));
+        orders.put(sourced);
+        // 直接发单：source 为 null（历史单与"自己填一张跑腿单"都是这个形状）
+        orders.put(order("direct", TENANT, ErrandOrderState.PAID, null,
+                ErrandAutoCompletionBlockReason.NONE));
 
+        CursorPage<ErrandOrder> bySource = orders.findAdminPage(TENANT,
+                new AdminFilter(null, null, null, null, null, T0,
+                        ErrandOrder.ErrandSource.SECONDHAND_ORDER, null, null), null, 10);
+        assertThat(bySource.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("sourced"));
+
+        // 反查面：给一张来源单 ID 就能捞出它叫过的跑腿单（后台交易详情用的就是这个查询）
+        CursorPage<ErrandOrder> bySourceOrder = orders.findAdminPage(TENANT,
+                new AdminFilter(null, null, null, null, null, T0, null, secondhandOrderId, null), null, 10);
+        assertThat(bySourceOrder.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("sourced"));
+
+        // NONE = 只看直接发单：与"不过滤"是两件不同的事（前者把二手来的那批排除掉）
+        CursorPage<ErrandOrder> directOnly = orders.findAdminPage(TENANT,
+                new AdminFilter(null, null, null, null, null, T0, "NONE", null, null), null, 10);
+        assertThat(directOnly.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("direct"));
+
+        // 不过滤时两类都在：来源是新增的投影，不是新的准入条件
+        CursorPage<ErrandOrder> allStates = orders.findAdminPage(TENANT,
+                new AdminFilter(null, null, null, null, null, T0, null, null, null), null, 10);
+        assertThat(allStates.items()).extracting(ErrandOrder::orderId)
+                .containsExactlyInAnyOrder(idOf("sourced"), idOf("direct"));
+    }
+
+    @Test
+    @DisplayName("后台筛选：closeKind 只看这一种关法；不传关单方式时取消单与未取消单都在")
+    void adminPageFiltersByCloseKind() {
+        // 两张都是取消态，但一张是系统因来源退款关的、一张是用户自己关的——这正是客服要区分的那两类
+        ErrandOrder bySourceRefund = spoof(order("source-refunded", TENANT, ErrandOrderState.CANCELLED, null,
+                ErrandAutoCompletionBlockReason.NONE), Map.of(
+                "closeKind", ErrandCloseKind.SOURCE_INVALIDATED,
+                "source", new ErrandOrder.ErrandSource(ErrandOrder.ErrandSource.SECONDHAND_ORDER,
+                        PublicId.random(), PublicId.random())));
+        orders.put(bySourceRefund);
+        orders.put(spoof(order("user-cancel", TENANT, ErrandOrderState.CANCELLED, null,
+                ErrandAutoCompletionBlockReason.NONE),
+                Map.of("closeKind", ErrandCloseKind.USER_CANCEL)));
+        orders.put(order("still-running", TENANT, ErrandOrderState.PAID, null,
+                ErrandAutoCompletionBlockReason.NONE));
+
+        CursorPage<ErrandOrder> onlySourceRefund = orders.findAdminPage(TENANT,
+                new AdminFilter(null, null, null, null, null, T0, null, null,
+                        ErrandCloseKind.SOURCE_INVALIDATED.name()), null, 10);
+        assertThat(onlySourceRefund.items()).extracting(ErrandOrder::orderId)
+                .containsExactly(idOf("source-refunded"));
+
+        // 关单方式是"取消态的一格"：带上它，未取消的单自然不命中（这是正确行为，不是漏单）
+        CursorPage<ErrandOrder> onlyUserCancel = orders.findAdminPage(TENANT,
+                new AdminFilter(null, null, null, null, null, T0, null, null,
+                        ErrandCloseKind.USER_CANCEL.name()), null, 10);
+        assertThat(onlyUserCancel.items()).extracting(ErrandOrder::orderId)
+                .containsExactly(idOf("user-cancel"));
+
+        CursorPage<ErrandOrder> noCloseKind = orders.findAdminPage(TENANT,
+                new AdminFilter(null, null, null, null, null, T0, null, null, null), null, 10);
+        assertThat(noCloseKind.items()).extracting(ErrandOrder::orderId)
+                .containsExactlyInAnyOrder(idOf("source-refunded"), idOf("user-cancel"), idOf("still-running"));
+
+        // NONE 是"这单还没被关"的哨兵：只看没关的单，取消单被排除（与"不传"是两件事）
+        CursorPage<ErrandOrder> notClosed = orders.findAdminPage(TENANT,
+                new AdminFilter(null, null, null, null, null, T0, null, null, "NONE"), null, 10);
+        assertThat(notClosed.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("still-running"));
+    }
+
+    // ------------------------------------------------------------------ 夹具
     private ErrandOrder blocked(String key, Instant deadline, ErrandAutoCompletionBlockReason reason) {
         return blocked(key, deadline, reason, TENANT);
     }

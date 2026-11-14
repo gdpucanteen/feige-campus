@@ -18,9 +18,13 @@ export interface LowcodeNativeActionRegistration {
 export const LOWCODE_NATIVE_ACTIONS: readonly LowcodeNativeActionRegistration[] = [
   { key: 'auth:login:start', path: '/v2/pages/auth/index', requiresAuth: false, allowedParams: [] },
   { key: 'content:post:create', path: '/v2/pages/publish/index', requiresAuth: true, allowedParams: [] },
-  { key: 'trade:secondhand:order-create', path: '/v2/pages-trade/secondhand-order/index', requiresAuth: true, allowedParams: ['listingId', 'mode'] },
+  { key: 'trade:secondhand:order-create', path: '/v2/pages-trade/secondhand-order/index', requiresAuth: true, allowedParams: ['listingId'] },
   { key: 'trade:secondhand:contact-dm', path: '/v2/pages/chat/index', requiresAuth: true, allowedParams: ['targetUserId'] },
-  { key: 'trade:errand:order-create', path: '/v2/pages-trade/errand-publish/index', requiresAuth: true, allowedParams: ['pickupPoint', 'deliverToPoint', 'itemType', 'itemDescription', 'itemValueYuanText', 'tipYuanText'] },
+  /** 私信：从消息列表进入"发起新私信"原生页（选人后建会话）。 */
+  { key: 'social:dm:new', path: '/v2/pages-trade/dm-new/index', requiresAuth: true, allowedParams: [] },
+  /** 私信：进入某个对端的原生聊天页（低代码会话记录页只读展示，回复交回原生页完成）。 */
+  { key: 'social:dm:open', path: '/v2/pages/chat/index', requiresAuth: true, allowedParams: ['targetUserId'] },
+  { key: 'trade:errand:order-create', path: '/v2/pages-trade/errand-publish/index', requiresAuth: true, allowedParams: ['sourceOrderId', 'listingId', 'pickupPoint', 'deliverToPoint', 'itemType', 'itemDescription', 'itemValueYuanText', 'tipYuanText'] },
   /** 活动详情页的报名入口：带 activityId 落到原生校园页的活动卡（真实报名在原生页完成）。 */
   { key: 'activity:signup:open', path: '/v2/pages-trade/campus/index', requiresAuth: true, allowedParams: ['activityId'] },
 ]

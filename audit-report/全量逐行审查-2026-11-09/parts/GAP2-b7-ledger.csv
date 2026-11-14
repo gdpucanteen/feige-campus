@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/InMemoryRealtimeDelivery.java,380,完整读,380,无问题,,已读 1-380，无问题,GAP2@wave1
+GAP2-b7,admin,apps/admin/src/v2/views/settings/campuses.vue,507,完整读,507,无问题,,已读 1-507，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/TotpOtpAdapter.java,180,完整读,180,无问题,,已读 1-180，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/Totp.java,137,完整读,137,无问题,,已读 1-137，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/TokenRevocationStore.java,55,完整读,55,无问题,,已读 1-55，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/StudentIdentifierIndex.java,77,完整读,77,无问题,,已读 1-77，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatConnectionLimiter.java,75,完整读,75,有问题,GAP2-b7-P2-001,已读 1-75；行45-51 increment/expire 竞态,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/GaugeSnapshot.java,44,完整读,44,无问题,,已读 1-44，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqPageTemplateRepository.java,443,完整读,443,无问题,,已读 1-443，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationPreferenceGateway.java,244,完整读,244,无问题,,已读 1-244，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqEventBacklogProbe.java,232,完整读,232,无问题,,已读 1-232，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentReviewSlaGauges.java,54,完整读,54,无问题,,已读 1-54，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentScheduledPublishDispatcher.java,97,完整读,97,无问题,,已读 1-97，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandConfigScheduledPublishWorker.java,40,完整读,40,无问题,,已读 1-40，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandEvidenceReconciliationWorker.java,53,完整读,53,无问题,,已读 1-53，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqDurableJobRepository.java,280,完整读,280,无问题,,已读 1-280，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqCrossTenantReadGateway.java,81,完整读,81,无问题,,已读 1-81，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqCourseRatingRepository.java,260,完整读,260,无问题,,已读 1-260，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandEvidenceRetentionWorker.java,54,完整读,54,无问题,,已读 1-54，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqContentReportRepository.java,183,完整读,183,无问题,,已读 1-183，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqContentAccessGateway.java,276,完整读,276,无问题,,已读 1-276，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandLocationSweepWorker.java,47,完整读,47,无问题,,已读 1-47，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventBacklogGauges.java,197,完整读,197,无问题,,已读 1-197，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandSocialController.java,243,完整读,243,有问题,GAP2-b7-P3-005,已读 1-243；行155-159 wantChat 无事务边界,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventPayloads.java,73,完整读,73,有问题,GAP2-b7-P3-001,已读 1-73；行49 asLong 对字符串静默返回0,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentReviewNotificationHandler.java,104,完整读,104,无问题,,已读 1-104，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqFeedbackTicketRepository.java,258,完整读,258,无问题,,已读 1-258，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqForumSettingRepository.java,137,完整读,137,有问题,"GAP2-b7-P3-002,GAP2-b7-P3-003",已读 1-137；行80 Integer.class 读 Long 列；行66-97 两步 upsert 竞态,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentModerationNotificationHandler.java,122,完整读,122,无问题,,已读 1-122，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AiRecoveryDispatcher.java,53,完整读,53,无问题,,已读 1-53，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ApprovalReviewNotifier.java,190,完整读,190,有问题,GAP2-b7-P3-004,已读 1-190；行188 UTF-16 截断,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationMuteQueryAdapter.java,91,完整读,91,无问题,,已读 1-91，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/CommerceAnomalyGauges.java,120,完整读,120,无问题,,已读 1-120，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationFactGateway.java,365,完整读,365,无问题,,已读 1-365，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNotificationChannelConfigRepository.java,232,完整读,232,有问题,GAP2-b7-P3-003,已读 1-232；行92-114 两步 upsert 竞态,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNavConfigRepository.java,189,完整读,189,有问题,GAP2-b7-P3-003,已读 1-189；行70-101 两步 upsert 竞态,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqOperationAuditGateway.java,281,完整读,281,无问题,,已读 1-281，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqModerationQueueRepository.java,244,完整读,244,无问题,,已读 1-244，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/CommerceTimeoutDispatcher.java,274,完整读,274,无问题,,已读 1-274，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqMediaObjectRepository.java,347,完整读,347,无问题,,已读 1-347，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentIdempotencyPurgeWorker.java,46,完整读,46,无问题,,已读 1-46，无问题,GAP2@wave1
+GAP2-b7,admin,apps/admin/src/v2/views/settings/feed.vue,152,完整读,152,无问题,,已读 1-152，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqMediaIdempotencyLog.java,35,完整读,35,无问题,,已读 1-35，无问题,GAP2@wave1
+GAP2-b7,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqInboxRepository.java,169,完整读,169,无问题,,已读 1-169，无问题,GAP2@wave1
+GAP2-b7,admin,apps/admin/src/v2/views/settings/payment.vue,567,完整读,567,无问题,,已读 1-567，无问题,GAP2@wave1

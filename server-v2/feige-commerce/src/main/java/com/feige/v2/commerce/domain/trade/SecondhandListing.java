@@ -46,7 +46,16 @@ public record SecondhandListing(
         long version,
         String tradeLocation,
         Money originalPrice,
-        TradeMode tradeMode) {
+        TradeMode tradeMode,
+        /**
+         * 商品重量（克，V169）：卖家发布时填的**商品事实**，0 = 没填。
+         *
+         * <p>为什么它必须落库而不是"呼叫时再问"：跑腿费按公斤档位算价，买家在下单页就要看到
+         * "商品 ¥50 + 预估运费 ¥5 = ¥55"这一张合票；重量不落库，买家永远只能看到一个待定的钱数。
+         * 重量是卖家声明的，与"成交时临时称重"是两种口径，后者不该出现在二手交易里。
+         * <p>上限 1 吨与估算端点的 {@code MAX_WEIGHT_GRAMS} 同口径：超过就不会有价。
+         */
+        int weightGrams) {
 
     public static final String AGGREGATE_TYPE = "secondhand_listing";
 
@@ -54,6 +63,25 @@ public record SecondhandListing(
 
     /** 契约 {@code SecondhandListing.category} 与 V18 列宽同为 32。 */
     private static final int MAX_CATEGORY_CHARS = 32;
+
+    /** 重量上限（克）：与 {@code V2SecondhandErrandFeeController#MAX_WEIGHT_GRAMS} 同口径，超了就没有价。 */
+    public static final int MAX_WEIGHT_GRAMS = 1_000_000;
+
+    /**
+     * 老签名（19 参）：重量 0 = 未填。
+     *
+     * <p>存在的理由只有一条——商品聚合在仓储、测试夹具、读模型里有二十多处按位置构造，
+     * 每加一个字段就让它们全部改一遍，收益却是零。新代码请用全参构造器显式给重量。
+     */
+    public SecondhandListing(PublicId listingId, long tenantId, PublicId sellerId, String title,
+            String description, ConditionLevel conditionLevel, Money price, String category,
+            List<PublicId> mediaIds, ContactPolicy contactPolicy, boolean anonymous, State state,
+            long viewCount, Instant createdAt, Instant updatedAt, long version,
+            String tradeLocation, Money originalPrice, TradeMode tradeMode) {
+        this(listingId, tenantId, sellerId, title, description, conditionLevel, price, category, mediaIds,
+                contactPolicy, anonymous, state, viewCount, createdAt, updatedAt, version,
+                tradeLocation, originalPrice, tradeMode, 0);
+    }
 
     public SecondhandListing {
         listingId = Objects.requireNonNull(listingId, "listingId");
@@ -89,6 +117,9 @@ public record SecondhandListing(
         Invariant.check(mediaIds.size() <= MAX_MEDIA, ErrorCode.VALIDATION_FAILED,
                 "商品图片最多 " + MAX_MEDIA + " 张，收到 " + mediaIds.size());
         Invariant.check(viewCount >= 0, ErrorCode.VALIDATION_FAILED, "浏览次数不得为负: " + viewCount);
+        // 重量（V169）：0 表示"卖家没填"，不接受负数；上限与估算端点同为 1_000_000g。
+        Invariant.check(weightGrams >= 0 && weightGrams <= MAX_WEIGHT_GRAMS, ErrorCode.VALIDATION_FAILED,
+                "商品重量必须落在 0~" + MAX_WEIGHT_GRAMS + " 克，收到 " + weightGrams);
         Invariant.check(version >= 1, ErrorCode.VALIDATION_FAILED, "商品版本必须从 1 起: " + version);
     }
 
@@ -102,7 +133,7 @@ public record SecondhandListing(
         return new SecondhandListing(spec.listingId(), spec.tenantId(), spec.sellerId(), spec.title(),
                 spec.description(), spec.conditionLevel(), spec.price(), spec.category(), spec.mediaIds(),
                 spec.contactPolicy(), spec.anonymous(), initial, 0L, spec.createdAt(), spec.createdAt(), 1L,
-                spec.tradeLocation(), spec.originalPrice(), spec.tradeMode());
+                spec.tradeLocation(), spec.originalPrice(), spec.tradeMode(), spec.weightGrams());
     }
 
     public record NewListing(
@@ -121,11 +152,21 @@ public record SecondhandListing(
             Instant createdAt,
             String tradeLocation,
             Money originalPrice,
-            TradeMode tradeMode) {
+            TradeMode tradeMode,
+            int weightGrams) {
 
         /** 集合分量进聚合前一律复制：商品图片清单是调用方递进来的 ArrayList，不复制就是可被改写的聚合。 */
         public NewListing {
             mediaIds = mediaIds == null ? List.of() : List.copyOf(mediaIds);
+        }
+
+        /** 老签名（16 参）：重量 0 = 未填，见聚合上同款重载的说明。 */
+        public NewListing(PublicId listingId, long tenantId, PublicId sellerId, String title, String description,
+                ConditionLevel conditionLevel, Money price, String category, List<PublicId> mediaIds,
+                ContactPolicy contactPolicy, boolean anonymous, boolean reviewRequired, Instant createdAt,
+                String tradeLocation, Money originalPrice, TradeMode tradeMode) {
+            this(listingId, tenantId, sellerId, title, description, conditionLevel, price, category, mediaIds,
+                    contactPolicy, anonymous, reviewRequired, createdAt, tradeLocation, originalPrice, tradeMode, 0);
         }
     }
 
@@ -257,7 +298,8 @@ public record SecondhandListing(
                 // 原价/交易方式是"显式给值才改"：PATCH 传 null 不改，传值（含原价的清除语义由调用方
                 // 用约定表达）走构造器不变式；这里与其它字段同一套覆盖规则。
                 spec.originalPrice() != null ? spec.originalPrice() : originalPrice,
-                spec.tradeMode() != null ? spec.tradeMode() : tradeMode);
+                spec.tradeMode() != null ? spec.tradeMode() : tradeMode,
+                spec.weightGrams() != null ? spec.weightGrams() : weightGrams);
     }
 
     /**
@@ -267,7 +309,7 @@ public record SecondhandListing(
     public record EditSpec(String title, String description, ConditionLevel conditionLevel, Money price,
                            String category, List<PublicId> mediaIds, ContactPolicy contactPolicy,
                            Boolean anonymous, State nextState, String tradeLocation,
-                           Money originalPrice, TradeMode tradeMode) {
+                           Money originalPrice, TradeMode tradeMode, Integer weightGrams) {
 
         /** 集合分量进聚合前一律复制；null 语义是"不改图片"，与"清空图片"严格区分。 */
         public EditSpec {
@@ -278,7 +320,8 @@ public record SecondhandListing(
         public boolean changesNothing() {
             return title == null && description == null && conditionLevel == null && price == null
                     && category == null && mediaIds == null && contactPolicy == null && anonymous == null
-                    && tradeLocation == null && originalPrice == null && tradeMode == null;
+                    && tradeLocation == null && originalPrice == null && tradeMode == null
+                    && weightGrams == null;
         }
     }
 
@@ -298,7 +341,7 @@ public record SecondhandListing(
     private SecondhandListing with(State nextState, Instant at) {
         return new SecondhandListing(listingId, tenantId, sellerId, title, description, conditionLevel, price,
                 category, mediaIds, contactPolicy, anonymous, nextState, viewCount, createdAt,
-                at == null ? updatedAt : at, version + 1, tradeLocation, originalPrice, tradeMode);
+                at == null ? updatedAt : at, version + 1, tradeLocation, originalPrice, tradeMode, weightGrams);
     }
 
     private static String requireTitle(String title) {

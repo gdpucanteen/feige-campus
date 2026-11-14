@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const { taro, clipboard, lowcodeApi, apiClient } = vi.hoisted(() => ({
   taro: {
     navigateTo: vi.fn(),
+    navigateBack: vi.fn(),
     showToast: vi.fn(),
     getStorageSync: vi.fn(),
     showModal: vi.fn(),
@@ -24,6 +25,7 @@ const { taro, clipboard, lowcodeApi, apiClient } = vi.hoisted(() => ({
   },
   apiClient: {
     get: vi.fn(),
+    put: vi.fn(),
   },
 }))
 
@@ -217,5 +219,34 @@ describe('taroActionPlatform', () => {
     const platform = taroActionPlatform()
     platform.toast('已收藏')
     expect(taro.showToast).toHaveBeenCalledWith({ title: '已收藏', icon: 'none' })
+  })
+
+  it('saveSettings：按登记操作发 PUT；未登记操作不发请求', async () => {
+    const { taroActionPlatform } = await loadTransports()
+    const platform = taroActionPlatform()
+    apiClient.put.mockResolvedValue({ ok: true })
+    const saved = await platform.saveSettings!('profile-privacy', {
+      directMessagePolicy: 'EVERYONE',
+      showFollowingList: true,
+    })
+    expect(saved).toEqual({ ok: true })
+    expect(apiClient.put).toHaveBeenCalledWith('/api/v2/profile-privacy', {
+      directMessagePolicy: 'EVERYONE',
+      showFollowingList: true,
+    })
+
+    const unknown = await platform.saveSettings!('admin-tenant-config', {})
+    expect(unknown).toEqual(expect.objectContaining({ ok: false, code: 'SETTINGS_OPERATION_UNKNOWN' }))
+    expect(apiClient.put).toHaveBeenCalledTimes(1)
+  })
+
+  it('saveSettings：服务端异常转成可提示的失败结果，不抛出', async () => {
+    const { taroActionPlatform } = await loadTransports()
+    const platform = taroActionPlatform()
+    apiClient.put.mockRejectedValue(new Error('网络超时'))
+    const result = await platform.saveSettings!('profile-privacy', {})
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('SETTINGS_SAVE_FAILED')
+    expect(result.message).toContain('网络超时')
   })
 })

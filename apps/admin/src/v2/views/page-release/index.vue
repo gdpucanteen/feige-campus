@@ -51,7 +51,10 @@
             <div class="v2-pages__card-head">
               <div class="v2-pages__card-title">
                 <strong>{{ maskedOrDash(asRow(row).name) }}</strong>
-                <code>{{ maskedOrDash(asRow(row).key) }}</code>
+                <code data-test="page-key">{{ asRow(row).pageKey || asRow(row).key }}</code>
+                <span v-if="asRow(row).pageKey && asRow(row).pageKey !== asRow(row).key" class="v2-pages__scheme">
+                  {{ t('admin.v2.pageRelease.schemeLabel') }} <code>{{ asRow(row).key }}</code>
+                </span>
               </div>
               <div class="v2-pages__card-state">
                 <el-tag :type="releaseStateTag(asRow(row).state)">{{ releaseStateText(asRow(row).state) }}</el-tag>
@@ -70,6 +73,9 @@
               <el-button size="small" :disabled="list.busy.value" @click="openEditor(asRow(row))">
                 {{ t('admin.v2.pageRelease.edit') }}
               </el-button>
+              <el-button size="small" :disabled="list.busy.value" @click="cloneVariant(asRow(row))">
+                {{ t('admin.v2.pageRelease.cloneScheme') }}
+              </el-button>
               <el-button size="small" type="primary" :disabled="list.busy.value" @click="openAction(asRow(row), 'PUBLISH')">{{ t('admin.v2.pageRelease.publish') }}</el-button>
               <el-button size="small" type="warning" :disabled="list.busy.value" @click="openAction(asRow(row), 'ROLLBACK')">{{ t('admin.v2.pageRelease.rollback') }}</el-button>
               <el-button size="small" type="danger" :disabled="list.busy.value" @click="openAction(asRow(row), 'OFFLINE')">{{ t('admin.v2.pageRelease.offline') }}</el-button>
@@ -83,7 +89,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
+    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :title="dialogTitle" width="560px">
       <p class="v2-pages__dialog-fact">
         {{ t('admin.v2.pageRelease.dialogTemplate') }} {{ activeRow?.key }}（{{ activeRow?.id }}）· {{ t('admin.v2.ratings.dialogCurrent') }} v{{ activeRow?.publishedRevision ?? '—' }} ·
         {{ t('admin.v2.pageRelease.dialogLockNote') }}
@@ -168,12 +174,13 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { listPages, listPageRevisions, releasePage } from '../../api/admin'
+import { createPageDraft, getPageDraft, listPages, listPageRevisions, releasePage } from '../../api/admin'
 import { capabilityNotice, pageActionKey } from '../shared/capability'
 import { PAGE_STATE_DOMAIN, formatRfc3339, maskedOrDash, releaseReceiptStateText, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
+import { V2ApiError } from '../../api/client'
 import { useCursorList } from '../shared/useCursorList'
-import { LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
+import { LOWCODE_SHELL_TEMPLATES, LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -210,17 +217,65 @@ const summaryCounts = computed(() => {
   return counts
 })
 
-/** 从模板新建：模板目录与编辑器共用同一张契约表。 */
-const templateCatalogRows = LOWCODE_TEMPLATES
+/** 从模板新建：整页模板 + 原生页壳模板共用同一张契约表（壳模板发布后挂到原生页槽位）。 */
+const templateCatalogRows = [...LOWCODE_TEMPLATES, ...LOWCODE_SHELL_TEMPLATES]
 const createVisible = ref(false)
 
 function pickTemplate(templateKey: string): void {
   createVisible.value = false
-  void router.push({ path: '/v2/pages/page-editor-v3', query: { templateKey } })
+  void router.push({ path: '/v2/editor-v3', query: { templateKey } })
 }
 
 function openEditor(row: PageRow): void {
-  void router.push({ path: '/v2/pages/page-editor-v3', query: { pageId: row.id } })
+  void router.push({ path: '/v2/editor-v3', query: { pageId: row.id } })
+}
+
+/**
+ * 复制为新方案：同一逻辑页共用 pageKey，slug 只标识这一套方案。
+ * 取当前 head 草稿的完整 schema 原样复制，不改内容——运营在编辑器里改的是新方案，
+ * 旧方案的历史修订和线上状态都不受影响；新方案发布后服务端自动把兄弟方案置为未应用。
+ */
+async function cloneVariant(row: PageRow): Promise<void> {
+  const pageKey = row.pageKey || row.key
+  try {
+    const draft = await getPageDraft(row.id)
+    if (typeof draft.schema !== 'string' || draft.schema.length === 0) {
+      throw new Error(t('admin.v2.pageRelease.cloneNoSchema', { key: row.key }))
+    }
+    let created: Schemas['PageDraft'] | null = null
+    let createdSlug = ''
+    let conflict: V2ApiError | null = null
+    // slug 只靠时间戳后 6 位，同毫秒并发复制会撞 uk_page_slug。冲突时换一段随机后缀重试，
+    // 而不是把 409 丢给运营——复制方案本身不需要人介入。
+    for (let attempt = 0; attempt < 3 && created === null; attempt += 1) {
+      const suffix = Date.now().toString(36).slice(-6)
+        + Math.random().toString(36).slice(2, 6)
+        + (attempt === 0 ? '' : attempt.toString(36))
+      const slug = `${pageKey.slice(0, 48)}-s${suffix}`
+      try {
+        created = await createPageDraft({
+          slug,
+          name: `${row.name || pageKey} · ${t('admin.v2.pageRelease.schemeLabel')}`,
+          schema: draft.schema,
+        })
+        createdSlug = slug
+      } catch (cause) {
+        if (cause instanceof V2ApiError && cause.httpStatus === 409 && attempt < 2) {
+          conflict = cause
+          continue
+        }
+        throw cause
+      }
+    }
+    if (created === null) {
+      throw conflict ?? new Error(t('admin.v2.pageRelease.cloneSlugConflict'))
+    }
+    await list.reload()
+    ElMessage.success(t('admin.v2.pageRelease.cloneSchemeCreated', { key: createdSlug }))
+    void router.push({ path: '/v2/editor-v3', query: { pageId: created.pageId } })
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  }
 }
 
 const dialogVisible = ref(false)
@@ -367,6 +422,7 @@ defineExpose({
   prepare,
   confirm,
   receiptText,
+  cloneVariant,
 })
 
 onMounted(() => {
@@ -389,8 +445,15 @@ onMounted(() => {
 }
 .v2-pages__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
+}
+.v2-pages__scheme {
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+}
+.v2-pages__scheme code {
+  color: var(--feige-text-secondary);
 }
 .v2-pages__stats {
   display: flex;
@@ -400,25 +463,25 @@ onMounted(() => {
 }
 .v2-pages__stats-item {
   font-size: 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-pages__stats-item b {
-  color: #1d2433;
+  color: var(--feige-text-primary);
   font-size: 15px;
 }
 .v2-pages__stats-item--live b {
-  color: #20a05c;
+  color: var(--feige-success-text);
 }
 .v2-pages__stats-item--muted b {
-  color: #909399;
+  color: var(--feige-text-secondary);
 }
 .v2-pages__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-pages__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-pages__more {
   display: flex;
@@ -427,18 +490,18 @@ onMounted(() => {
 }
 .v2-pages__dialog-fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-pages__revlist { display: flex; flex-direction: column; gap: 6px; width: 100%; max-height: 220px; overflow: auto; }
 .v2-pages__revitem {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 7px 10px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff;
+  padding: 7px 10px; border: 1px solid var(--feige-border-color); border-radius: 8px; background: var(--feige-surface);
   font-size: 12px; cursor: pointer; text-align: left; transition: border-color 0.15s ease;
 }
-.v2-pages__revitem:hover { border-color: #4f46e5; }
-.v2-pages__revitem.is-active { border-color: #20a05c; background: #f0faf4; }
-.v2-pages__revitem span { color: #6b7280; }
+.v2-pages__revitem:hover { border-color: var(--feige-primary); }
+.v2-pages__revitem.is-active { border-color: var(--feige-success); background: var(--feige-surface); }
+.v2-pages__revitem span { color: var(--feige-text-secondary); }
 .v2-pages__grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -450,17 +513,17 @@ onMounted(() => {
   flex-direction: column;
   gap: 10px;
   padding: 16px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--feige-border-color);
   border-radius: 14px;
-  background: #fff;
+  background: var(--feige-surface);
   transition: border-color 0.18s ease, opacity 0.18s ease, transform 0.18s ease;
 }
 .v2-pages__card--live {
-  border-color: #20a05c;
-  box-shadow: 0 0 0 1px rgba(32, 160, 92, 0.18), 0 8px 20px rgba(32, 160, 92, 0.10);
+  border-color: var(--feige-success);
+  box-shadow: 0 0 0 1px var(--feige-border-color);
 }
 .v2-pages__card--muted {
-  opacity: 0.62;
+  border-style: dashed;
 }
 .v2-pages__card-head {
   display: flex;
@@ -476,14 +539,14 @@ onMounted(() => {
 }
 .v2-pages__card-title strong {
   font-size: 14px;
-  color: #1d2433;
+  color: var(--feige-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .v2-pages__card-title code {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--feige-text-secondary);
 }
 .v2-pages__card-state {
   display: flex;
@@ -498,7 +561,7 @@ onMounted(() => {
 .v2-pages__card-meta {
   margin: 0;
   font-size: 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-pages__card-actions {
   display: flex;
@@ -506,7 +569,7 @@ onMounted(() => {
   gap: 6px;
   margin-top: auto;
   padding-top: 10px;
-  border-top: 1px dashed #e5e7eb;
+  border-top: 1px dashed var(--feige-border-color);
 }
 .v2-pages__templates {
   display: grid;
@@ -520,27 +583,27 @@ onMounted(() => {
   flex-direction: column;
   gap: 6px;
   padding: 14px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--feige-border-color);
   border-radius: 12px;
-  background: #fff;
+  background: var(--feige-surface);
   cursor: pointer;
   transition: border-color 0.18s ease, transform 0.18s ease;
 }
 .v2-pages__template:hover {
-  border-color: #4f46e5;
+  border-color: var(--feige-primary);
   transform: translateY(-2px);
 }
 .v2-pages__template strong {
   font-size: 13px;
-  color: #1d2433;
+  color: var(--feige-text-primary);
 }
 .v2-pages__template code {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--feige-text-secondary);
 }
 .v2-pages__template span {
   font-size: 12px;
   line-height: 1.6;
-  color: #6b7280;
+  color: var(--feige-text-secondary);
 }
 </style>

@@ -97,7 +97,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="t('admin.v2.exportDrawer.rowCount')" prop="rowCount" width="70" />
+        <el-table-column align="right" :label="t('admin.v2.exportDrawer.rowCount')" prop="rowCount" width="70" />
         <el-table-column :label="t('admin.v2.exportDrawer.action')" width="80">
           <template #default="{ row }">
             <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">{{ t('admin.v2.fundsLedger.download') }}</el-button>
@@ -225,10 +225,10 @@ onMounted(() => {
 .v2-funds-ledger__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-funds-ledger__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-funds-ledger__more {
   display: flex;
@@ -241,6 +241,6 @@ onMounted(() => {
   word-break: break-all;
 }
 .v2-funds-ledger__reversal {
-  color: #e6a23c;
+  color: var(--feige-warning-text);
 }
 </style>

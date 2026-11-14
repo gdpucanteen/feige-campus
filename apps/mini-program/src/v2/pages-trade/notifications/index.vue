@@ -4,6 +4,10 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <!-- 独立通知页：仅补底部安全区；列表 UI 全部来自共享 NotificationsPanel（与消息 tab 同构） -->
   <view class="v2-notify-page">
+    <!-- 独立页需要自己的标题栏：此页在 H5 属底栏目的地（chromeless，全局栏退让），
+         此前进入后既无标题也无返回，错误态下看不出自己在哪一页（390 实测 y=0 贴顶）。
+         底栏是唯一出口，因此不出返回箭头，只补 46px 标题栏。 -->
+    <FeigeTopbar v-if="!feigeWeappRuntime" :title="t('mini.common.notificationsCenter')" :show-back="false" inset />
     <!-- ══════ 业务芯（硬编码） start ══════ -->
     <NotificationsPanel ref="panel" />
     <!-- ══════ 业务芯 end ══════ -->
@@ -23,13 +27,18 @@
 import { ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import NotificationsPanel from '../../pages/shared/NotificationsPanel.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 import type { Notification } from '../../services/api/content'
 import type { PagePhase } from '../../pages/shared/page-utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+const { t } = useMiniI18n()
+usePageTitle('mini.common.notificationsCenter')
 
 /** panel 的暴露形状（运行时经模板 ref 绑定；此处只做转发层的最小结构声明）。 */
 type PanelExposed = {

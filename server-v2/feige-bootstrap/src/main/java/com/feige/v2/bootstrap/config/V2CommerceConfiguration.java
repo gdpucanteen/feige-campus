@@ -36,6 +36,7 @@ import com.feige.v2.commerce.port.RiderProfileRepository;
 import com.feige.v2.commerce.port.SecondhandCreditRepository;
 import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
 import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
+import com.feige.v2.commerce.port.SecondhandPayoutHoldSettingsRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
@@ -116,6 +117,33 @@ public class V2CommerceConfiguration {
         return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandOfferRepository(dsl);
     }
 
+    /** 二手议价时限配置（V182）：一个租户一行，没配过回落领域默认 24h/2h。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandTradeTimingRepository commerceSecondhandTradeTiming(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandTradeTimingRepository(dsl);
+    }
+
+    /** 二手议价时限用例：读/存租户配置，供管理端卡片与议价用例共用。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandTradeTimingService secondhandTradeTiming(
+            com.feige.v2.commerce.port.SecondhandTradeTimingRepository settings) {
+        return new com.feige.v2.commerce.application.SecondhandTradeTimingService(settings);
+    }
+
+    /** 二手交易节点时限配置（V183）：兜底放款等待与举证窗，一个租户一行，没配过回落 7 天/48 小时。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandTradeNodeSettingsRepository commerceSecondhandTradeNodeSettings(
+            DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandTradeNodeSettingsRepository(dsl);
+    }
+
+    /** 二手交易节点时限用例：扫描、放款判定、仲裁立案与管理端卡片共用。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandTradeNodeSettingsService secondhandTradeNodeSettings(
+            com.feige.v2.commerce.port.SecondhandTradeNodeSettingsRepository settings) {
+        return new com.feige.v2.commerce.application.SecondhandTradeNodeSettingsService(settings);
+    }
+
     /** 二手议价用例（V131）：还价/接受/拒绝/撤销/查询。P0-2：接入认证闸与幂等键消费。 */
     @Bean
     com.feige.v2.commerce.application.SecondhandOfferApplicationService secondhandOfferApplicationService(
@@ -124,14 +152,61 @@ public class V2CommerceConfiguration {
             SecondhandListingApplicationService listingService,
             StudentVerificationSnapshotPort verifications,
             com.feige.v2.commerce.port.IdempotentCommandRepository idempotency,
-            com.feige.v2.kernel.tx.UnitOfWork unitOfWork, TimeProvider time) {
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork, TimeProvider time,
+            com.feige.v2.commerce.application.SecondhandTradeTimingService tradeTimings) {
         return new com.feige.v2.commerce.application.SecondhandOfferApplicationService(offers, listings,
-                listingService, verifications, idempotency, unitOfWork, time);
+                listingService, verifications, idempotency, unitOfWork, time, tradeTimings);
     }
 
     @Bean
     ErrandOrderRepository commerceErrandOrderRepository(DSLContext dsl) {
         return new JooqErrandOrderRepository(dsl);
+    }
+
+    /** 定向邀约（V175）：后台点名请某位骑手接单；只写邀约行，不碰接单状态机。 */
+    @Bean
+    com.feige.v2.commerce.port.ErrandRiderInviteRepository commerceErrandRiderInviteRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqErrandRiderInviteRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.commerce.application.ErrandRiderInviteService errandRiderInviteService(
+            com.feige.v2.commerce.port.ErrandOrderRepository orders,
+            com.feige.v2.commerce.port.ErrandRiderInviteRepository invites,
+            com.feige.v2.commerce.port.RiderProfileRepository riderProfiles,
+            OrderNumberGenerator identifiers, TimeProvider time,
+            com.feige.v2.commerce.port.DomainEventPublisher events) {
+        return new com.feige.v2.commerce.application.ErrandRiderInviteService(orders, invites, riderProfiles,
+                identifiers, time, events);
+    }
+
+    /** 二手闲置跑腿计价（V164）：设置行 + 档位表合成一个聚合根，读写都走这份仓储。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandErrandPricingRepository commerceSecondhandErrandPricingRepository(
+            DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandErrandPricingRepository(dsl);
+    }
+
+    /** 发布时选的跑腿费承担方（V166）：一条侧表，缺行 = 没选过 = 下单用后台默认承担方。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandListingErrandBearerRepository commerceSecondhandListingErrandBearerRepository(
+            DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingErrandBearerRepository(dsl);
+    }
+
+    /** 承担方读写用例（V166）：交付层只经此访问，不直接持有 Repository 端口（架构规则）。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandListingErrandBearerService secondhandListingErrandBearerService(
+            com.feige.v2.commerce.port.SecondhandListingErrandBearerRepository bearers) {
+        return new com.feige.v2.commerce.application.SecondhandListingErrandBearerService(bearers);
+    }
+
+    /** 二手闲置跑腿计价用例（V164）：后台读写 + 下单取价（唯一取价口径）。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandErrandPricingService secondhandErrandPricingService(
+            com.feige.v2.commerce.port.SecondhandErrandPricingRepository secondhandPricing,
+            TimeProvider time) {
+        return new com.feige.v2.commerce.application.SecondhandErrandPricingService(secondhandPricing, time);
     }
 
     /** 跑腿阶段证据（V37）：归属/策略校验在应用服务，这里只管隔离与落库。 */
@@ -328,6 +403,25 @@ public class V2CommerceConfiguration {
     // ------------------------------------------------------------------ 二手闲置 V2 批次（V41）
 
     /** 二手全局设置（单行/租户、版本化）：额度/会员/毕业季/IM 保留的唯一解释源。 */
+    @Bean
+    SecondhandPayoutHoldSettingsRepository commercePayoutHoldSettings(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandPayoutHoldSettingsRepository(dsl);
+    }
+
+    /** V173 冻结核销台账：一次放款一条，提现闸门按它汇总"看得见、提不走"的金额。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandPayoutHoldRepository commercePayoutHolds(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandPayoutHoldRepository(dsl);
+    }
+
+    /** V177 卖家售后欠款台账：钱已放给他、买家的仲裁退款却付不出（他提走了）。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandSellerDebtRepository commerceSellerDebts(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandSellerDebtRepository(dsl);
+    }
+
+
+
     @Bean
     SecondhandGlobalSettingRepository commerceSecondhandSettings(DSLContext dsl) {
         return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandGlobalSettingRepository(dsl);
@@ -533,8 +627,11 @@ public class V2CommerceConfiguration {
     @Bean
     com.feige.v2.commerce.application.SecondhandTransactionRatingApplicationService secondhandTransactionRatingService(
             com.feige.v2.commerce.port.SecondhandTransactionRatingRepository ratings,
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings,
             TimeProvider time) {
-        return new com.feige.v2.commerce.application.SecondhandTransactionRatingApplicationService(ratings, time);
+        // 评价窗口（2026-11-14）走与其余四枚时限同一条热供值口：每单判定都读当前设置，保存即生效
+        return new com.feige.v2.commerce.application.SecondhandTransactionRatingApplicationService(ratings, time,
+                tradeDeadlines(forumSettings));
     }
 
     /** 好评率聚合读仓储（V115）：跨校汇总 errand_rating + secondhand_transaction_rating 的被评人统计。 */
@@ -601,14 +698,21 @@ public class V2CommerceConfiguration {
                                                    SecondhandMembershipEntitlementRepository membershipEntitlements,
                                                    StudentVerificationSnapshotPort studentVerifications,
                                                    SecondhandCreditRepository creditStore,
-                                                   SecondhandFeeSnapshotRepository feeSnapshots) {
+                                                   SecondhandFeeSnapshotRepository feeSnapshots,
+                                                   com.feige.v2.commerce.port.SecondhandPayoutHoldSettingsRepository
+                                                           payoutHoldSettings,
+                                                   com.feige.v2.commerce.port.SecondhandPayoutHoldRepository
+                                                           payoutHolds,
+                                                   com.feige.v2.commerce.port.SecondhandSellerDebtRepository
+                                                           sellerDebts) {
         // events 由 V2InfrastructureConfiguration 的 commerceEvents（OutboxAppenders.ForCommerce）提供。
         return new CommerceConfiguration.PortBundle(secondhandOrders, secondhandListings, errandOrders,
                 errandEvidence, errandEvidenceMedia, errandLocations, errandReceiptCodes, receiptCodeCodec,
                 receiptDisplayCipher, errandDisputes, errandPhoneWindows,
                 reservations, settlements, payments, riderEligibility, riderProfiles, riderDocuments,
                 notifications, idempotency, events, audit, identifiers, time,
-                secondhandSettings, membershipEntitlements, studentVerifications, creditStore, feeSnapshots);
+                secondhandSettings, membershipEntitlements, studentVerifications, creditStore, feeSnapshots,
+                payoutHoldSettings, payoutHolds, sellerDebts);
     }
 
     /**
@@ -642,6 +746,11 @@ public class V2CommerceConfiguration {
                                                             ErrandCampusZoneService campusZones,
                                                             com.feige.v2.commerce.application.ErrandSlaTaskService errandSlaTasks,
                                                             com.feige.v2.commerce.application.ErrandFulfillmentConfigService errandFulfillmentConfigs,
+                                                            com.feige.v2.commerce.port.SecondhandListingRepository listings,
+                                                            com.feige.v2.commerce.port.SecondhandListingErrandBearerRepository bearers,
+                                                            com.feige.v2.commerce.application.SecondhandErrandPricingService pricing,
+                                                            V2MoneyConfiguration.PayoutHoldLookup payoutHolds,
+                                                            V2MoneyConfiguration.SellerDebtLookup sellerDebt,
                                                             @Value("${feige.v2.errand.rider-terms-version:"
                                                                     + CommerceConfiguration.DEFAULT_RIDER_TERMS_VERSION
                                                                     + "}") String riderTermsVersion) {
@@ -655,22 +764,82 @@ public class V2CommerceConfiguration {
         // SLA 救援任务服务（P1-15）后置注入：DELIVERY_TIMEOUT 靠它把"货在骑手手上、钱在担保户"的
         // 卡死单升成 CRITICAL 救援任务；不注入则该分支抛错（配置缺失必须吵，不能静默）。
         services.errands().setSlaTaskService(errandSlaTasks);
+        // V172 卖家包邮（包邮=我承担）：这一趟由平台先垫、二手结算从卖家净额扣回。
+        // 取价只认"承担方（V168 侧表）+ 商品重量（V169）+ 后台档位（V164）"；算不出价就不垫。
+        services.errands().setSellerAdvancePolicy(
+                new com.feige.v2.commerce.application.SecondhandSellerAdvancePolicy(
+                        (tenantId, listingId) -> listings.findByIdInTenant(listingId, tenantId)
+                                .map(listing -> listing.weightGrams()).orElse(0),
+                        bearers, pricing));
         // 运营参数（V147）后置注入：收货码锁定时长/重生成冷却、定位失联/跳点阈值按本校发布配置即时生效。
         services.receiptCodes().setOperations(errandFulfillmentConfigs::operationsOf);
         services.location().setOperations(errandFulfillmentConfigs::operationsOf);
+        // V173 售后冻结：把"这个账户被冻了多少"接到钱包提现闸门（同一上下文，不绕环）。
+        payoutHolds.bind((tenantId, wallet) -> services.payoutHolds().heldFor(tenantId, wallet));
+        // V177 卖家欠款：提现闸门的第二个减项（冻结是暂时扣着，欠款是要还给人家的）。
+        sellerDebt.bind((tenantId, wallet) -> services.sellerDebts()
+                .outstandingOfWallet(tenantId, wallet, com.feige.v2.kernel.money.Money.CNY));
         return services;
     }
 
     @Bean
     TradeApplicationService tradeApplicationService(CommerceConfiguration.CommerceServices services,
             com.feige.v2.kernel.growth.GrowthEventPort growthEventPort,
-            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings,
+            com.feige.v2.commerce.application.SecondhandTradeNodeSettingsService tradeNodeSettings) {
         TradeApplicationService trades = services.trades();
         trades.setGrowthEventPort(growthEventPort);
+        // 交易节点时限（V183，owner：节点都可以自己设置）：兜底放款等待与仲裁举证窗按租户读。
+        trades.setTradeNodeSettings(tradeNodeSettings);
         // 二手下单总开关（commerce.secondhandOrderEnabled）：热读 forum_setting，0=关闭下单。
         trades.setOrderEnabled(() -> intFlagOn(forumSettings,
                 com.feige.v2.platform.operation.ForumSettingRegistry.COMMERCE_SECONDHAND_ORDER_ENABLED));
+        // 交易时限热供值（2026-11-10）：发货/买家自动确认两类扫描每轮读当前设置，
+        // 0=不自动由 TradeDeadlinePolicy 返回 empty，扫描入口直接空页；不把 0 塞进 OrderTimeoutPolicy。
+        trades.setTradeDeadlines(tradeDeadlines(forumSettings));
         return trades;
+    }
+
+    /**
+     * 交易时限热供值（2026-11-10 引入，V186 起<b>二手与跑腿共用</b>）：每次判定读当前 forum_setting。
+     *
+     * <p>两个业务读同一枚键 {@code commerce.trade.paymentWindowMinutes}。以前只接到二手侧，
+     * 跑腿扫描仍读启动期 {@code CommercePolicy}——运营把 30 分钟改成 10 分钟后，二手 10 分钟关单、
+     * 跑腿还是 30 分钟，且无人看得出来。这里抽成一个入口，两边都拿它。
+     */
+    private static com.feige.v2.commerce.domain.support.TradeDeadlineSource tradeDeadlines(
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        return new com.feige.v2.commerce.domain.support.TradeDeadlineSource() {
+            @Override
+            public java.util.Optional<Duration> paymentWindow() {
+                return com.feige.v2.platform.operation.TradeDeadlinePolicy.of(forumSettings.current())
+                        .paymentWindow();
+            }
+
+            @Override
+            public java.util.Optional<Duration> shipmentWindow() {
+                return com.feige.v2.platform.operation.TradeDeadlinePolicy.of(forumSettings.current())
+                        .shipDeadlineWindow();
+            }
+
+            @Override
+            public java.util.Optional<Duration> buyerAutoConfirmWindow() {
+                return com.feige.v2.platform.operation.TradeDeadlinePolicy.of(forumSettings.current())
+                        .buyerAutoConfirmWindow();
+            }
+
+            @Override
+            public java.util.Optional<Duration> refundApproveWindow() {
+                return com.feige.v2.platform.operation.TradeDeadlinePolicy.of(forumSettings.current())
+                        .refundApproveWindow();
+            }
+
+            @Override
+            public java.util.Optional<Duration> ratingWindow() {
+                return com.feige.v2.platform.operation.TradeDeadlinePolicy.of(forumSettings.current())
+                        .ratingWindow();
+            }
+        };
     }
 
     @Bean
@@ -679,6 +848,8 @@ public class V2CommerceConfiguration {
             com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
         ErrandApplicationService errands = services.errands();
         errands.setGrowthEventPort(growthEventPort);
+        // 支付超时窗口（V186）：与二手扫描共用同一枚后台键，接线后运营改数字对跑腿 UNPAID 单立即生效。
+        errands.setTradeDeadlines(tradeDeadlines(forumSettings));
         // 跑腿发布/接单总开关（errand.publishEnabled / errand.acceptEnabled）：热读 forum_setting。
         errands.setFeatureFlags(
                 () -> intFlagOn(forumSettings,
@@ -786,11 +957,29 @@ public class V2CommerceConfiguration {
     @Bean
     SecondhandListingApplicationService secondhandListingApplicationService(
             CommerceConfiguration.CommerceServices services,
-            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings,
+            com.feige.v2.commerce.port.SecondhandListingWantRepository wants,
+            com.feige.v2.commerce.port.NotificationPort notifications,
+            TimeProvider time) {
         SecondhandListingApplicationService listings = services.listings();
         // 二手发布总开关（commerce.secondhandPublishEnabled）：热读 forum_setting，0=关闭发布。
         listings.setPublishEnabled(() -> intFlagOn(forumSettings,
                 com.feige.v2.platform.operation.ForumSettingRegistry.COMMERCE_SECONDHAND_PUBLISH_ENABLED));
+        // 降价通知想要者（2026-11-07）：改价后扇出给点过"想要"的人，尽力而为旁路。
+        listings.setPriceDropNotifier((listing, oldPrice, newPrice) -> {
+            java.util.Map<String, String> params = new java.util.HashMap<>();
+            params.put("title", listing.title());
+            params.put("priceLabel", "¥" + (newPrice.minor() / 100.0));
+            for (com.feige.v2.kernel.id.PublicId wantUser : wants.wantUserIds(listing.tenantId(),
+                    listing.listingId())) {
+                if (wantUser.equals(listing.sellerId())) {
+                    continue; // 卖家本人不会想要自己的货，防御性排除
+                }
+                notifications.notify(com.feige.v2.commerce.port.NotificationPort.Notice.listing(
+                        listing.tenantId(), wantUser, "secondhand.want.price_dropped",
+                        listing.listingId(), params, time.now()));
+            }
+        });
         return listings;
     }
 
@@ -850,12 +1039,28 @@ public class V2CommerceConfiguration {
         return new com.feige.v2.commerce.application.SecondhandSettingsApplicationService(settingsStore);
     }
 
-    /** IM 保留期销毁调度循环：固定延迟轮询，单租户失败不影响其它租户。 */
+    /**
+     * IM 保留策略来源：把"该校二手全局设置里的 imRetention 组"翻译成销毁循环能吃的策略。
+     * 未配置过设置的租户沿用文档默认（90 天 + 销毁）；读取失败原样上抛，由 worker 按租户隔离记录，
+     * 不回退默认——回退会让改小的保留期在故障窗口里静默不生效。
+     */
+    @Bean
+    com.feige.v2.social.port.ImRetentionPolicyPort imRetentionPolicyPort(
+            com.feige.v2.commerce.application.SecondhandSettingsApplicationService settingsService) {
+        return tenantId -> settingsService.find(tenantId)
+                .map(saved -> new com.feige.v2.social.port.ImRetentionPolicyPort.Policy(
+                        saved.settings().imRetention().retentionDays(),
+                        saved.settings().imRetention().destroyEnabled()))
+                .orElse(com.feige.v2.social.port.ImRetentionPolicyPort.Policy.DEFAULT);
+    }
+
+    /** IM 保留期销毁调度循环：逐租户读取当前生效策略，单租户失败不影响其它租户。 */
     @Bean
     com.feige.v2.bootstrap.event.ImRetentionDestroyWorker imRetentionDestroyWorker(
             com.feige.v2.social.port.ImRetentionPort retention,
+            com.feige.v2.social.port.ImRetentionPolicyPort imRetentionPolicyPort,
             CommerceConfiguration configuration) {
-        return new com.feige.v2.bootstrap.event.ImRetentionDestroyWorker(retention,
+        return new com.feige.v2.bootstrap.event.ImRetentionDestroyWorker(retention, imRetentionPolicyPort,
                 configuration.policy().systemOperatorId());
     }
 
@@ -883,6 +1088,51 @@ public class V2CommerceConfiguration {
             com.feige.v2.commerce.port.CommerceAnomalyProbe probe,
             io.micrometer.core.instrument.MeterRegistry registry) {
         return new com.feige.v2.bootstrap.event.CommerceAnomalyGauges(probe, registry);
+    }
+
+    /**
+     * 卖家售后欠款台账服务（V177）：退款回执冲销与提现/发布闸门共用同一个实例（同一份台账）。
+     * V179 起不再产生新行；风险准备金已于 V181 拆除。
+     */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandSellerDebtService secondhandSellerDebts(
+            CommerceConfiguration.CommerceServices commerce) {
+        return commerce.sellerDebts();
+    }
+
+    /** 售后冻结服务（V173）：后台设置接口与到期解冻共用同一个实例（读的是同一份租户配置）。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandPayoutHoldService secondhandPayoutHolds(
+            CommerceConfiguration.CommerceServices commerce) {
+        return commerce.payoutHolds();
+    }
+
+    /**
+     * 售后冻结到期解冻（V173）：每分钟把到点的货款打上 released_at，卖家随即可提。
+     *
+     * <p>独立 Bean 承载 @Scheduled，单测可直接调 {@code sweep()} 而不起调度；重复跑是幂等 UPDATE，
+     * 少跑一次只是晚一分钟解冻，不会把已解冻的再冻回去。
+     */
+    @Bean
+    SecondhandPayoutHoldReleaseWorker secondhandPayoutHoldReleaseWorker(
+            CommerceConfiguration.CommerceServices commerce) {
+        return new SecondhandPayoutHoldReleaseWorker(commerce.payoutHolds());
+    }
+
+    static final class SecondhandPayoutHoldReleaseWorker {
+
+        private final com.feige.v2.commerce.application.SecondhandPayoutHoldService payoutHolds;
+
+        SecondhandPayoutHoldReleaseWorker(
+                com.feige.v2.commerce.application.SecondhandPayoutHoldService payoutHolds) {
+            this.payoutHolds = java.util.Objects.requireNonNull(payoutHolds, "payoutHolds");
+        }
+
+        @org.springframework.scheduling.annotation.Scheduled(
+                fixedDelayString = "${feige.v2.commerce.payout-hold.poll-interval:60s}")
+        public void sweep() {
+            payoutHolds.releaseDue(java.time.Instant.now());
+        }
     }
 
     /** 独立 Bean 承载 @Scheduled，便于单测直接调 refresh 而不起调度（同 EventBacklogRefresher）。 */

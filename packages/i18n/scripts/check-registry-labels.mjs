@@ -79,7 +79,8 @@ function check(what, ok, detail) {
   const src = read(path.join(lowcodeDir, 'component-registry.ts'))
   const items = blocks(src, "componentType: '([^']+)'")
   for (const item of items) set(`componentNames.${item.id}`, field(item.text, 'displayName'))
-  check('组件 displayName', items.length === 46, `抽到 ${items.length} 条（期望 46）`)
+  // 2026-11-11 钱包账本/反馈会话/邀请阶梯/帮助 FAQ/跑腿订单卡片/二手订单卡片/骑手入驻卡片入册（52 → 59）。
+  check('组件 displayName', items.length === 59, `抽到 ${items.length} 条（期望 59）`)
 }
 
 // ---------- 2. 动作：actionNames.<type> / actionDescs.<type> / actionFieldLabels.<type>.<key> ----------
@@ -95,7 +96,8 @@ function check(what, ok, detail) {
       set(`actionFieldLabels.${item.id}.${fm[1]}`, fm[2])
     }
   }
-  check('动作 displayName/description/字段 label', items.length === 9, `抽到 ${items.length} 个动作（期望 9）`)
+  // 2026-11-10 设置写回动作 settings-save 入册（10 → 11）：页面内开关/单选/输入可经登记操作写回服务端。
+  check('动作 displayName/description/字段 label', items.length === 11, `抽到 ${items.length} 个动作（期望 11）`)
 }
 
 // ---------- 3. 数据源：dataSources.<sourceId> ----------
@@ -103,7 +105,9 @@ function check(what, ok, detail) {
   const src = read(path.join(lowcodeDir, 'data-source-registry.ts'))
   const items = blocks(src, "sourceId: '([^']+)'")
   for (const item of items) set(`dataSources.${item.id}`, field(item.text, 'displayName'))
-  check('数据源 displayName', items.length === 4, `抽到 ${items.length} 条（期望 4）`)
+  // 2026-11-10 新增 ds-profile-privacy（设置页读当前隐私值）；2026-11-11 钱包/邀请/反馈/
+  // 跑腿订单/二手订单/骑手三源入册：20 → 30；2026-11-12 提现能力开关入册：30 → 31。
+  check('数据源 displayName', items.length === 31, `抽到 ${items.length} 条（期望 31）`)
 }
 
 // ---------- 4. 模板：templateNames.<key> / templateDescs.<key> ----------
@@ -121,7 +125,9 @@ function check(what, ok, detail) {
     set(`templateDescs.${item.id}`, desc)
     counted += 1
   }
-  check('模板 displayName/description', counted === 9, `抽到 ${counted} 条（期望 9）`)
+  // 2026-11-10 七页补顶部运营位壳：28 → 35（23 整页 + 12 壳）；
+  // 2026-11-11 钱包/邀请/反馈/帮助/跑腿订单/二手订单/骑手入驻七套整页模板入册：28 → 42（30 整页 + 12 壳）。
+  check('模板 displayName/description', counted === 42, `抽到 ${counted} 条（期望 42）`)
 }
 
 // ---------- 5. 样式：styleLabels.<key> / styleHints.<key>（有 hint 的才要 hint 键） ----------

@@ -89,10 +89,28 @@ public interface SecondhandListingRepository {
         }
     }
 
-    /** 浏览列表排序口径（P1）。LATEST 为历史默认，其余三种启用复合键集游标。 */
+    /**
+     * 浏览列表排序口径（P1）。LATEST 为历史默认，其余启用复合键集游标。
+     *
+     * <p>V153（P2-3）：新增 {@link #CURATED}——管理员人工编排的顺序，键为 {@code rank} 列
+     * （NULL 视为排在所有已编排商品之后），同 rank 按 id 升序。管理员把一条商品拖到第 N 位，
+     * 写的就是 {@code rank}；其它三种排序不受影响（它们按价格/好评，与 rank 无关）。
+     */
     enum Sort {
-        LATEST, PRICE_ASC, PRICE_DESC, RATING_DESC
+        LATEST, PRICE_ASC, PRICE_DESC, RATING_DESC, CURATED
     }
+
+    /**
+     * 写入人工编排位（V153）：{@code orderedIds} 按先后顺序落 {@code rank = 步长×序号}。
+     *
+     * <p>步长留缝（10）而非 0/1/2 连号：管理员只想把一条插到第 2、3 位之间时，
+     * 只需要改一条的 rank，不必把后面几十条全部重写。整批重排仍由本方法一次覆盖。
+     *
+     * <p>只动本租户、未软删、且 {@code ON_SALE} 的行；不在列表里的商品保持原 rank，
+     * 因此"编排一部分"不会把未选中的商品清空成未编排。返回实际写入的行数——
+     * 传了不属于本租户/已下架的 id 时行数会小于入参个数，由调用方决定是否提示。
+     */
+    int writeCuratedRank(long tenantId, java.util.List<PublicId> orderedIds);
 
     /**
      * 用户主页在售橱窗（契约 {@code GET /users/{id}/listings}）：只出 {@code ON_SALE} 且

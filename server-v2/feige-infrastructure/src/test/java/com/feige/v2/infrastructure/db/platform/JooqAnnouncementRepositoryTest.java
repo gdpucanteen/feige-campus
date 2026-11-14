@@ -36,6 +36,7 @@ class JooqAnnouncementRepositoryTest {
     private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<String> TITLE = field(name("title"), String.class);
     private static final Field<byte[]> BODY = field(name("body_ciphertext"), byte[].class);
+    private static final Field<String> AUDIENCE = field(name("audience"), String.class);
     private static final Field<String> STATE = field(name("state"), String.class);
     private static final Field<LocalDateTime> PUBLISH_AT = field(name("publish_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> EXPIRE_AT = field(name("expire_at"), LocalDateTime.class);
@@ -44,7 +45,7 @@ class JooqAnnouncementRepositoryTest {
     private static final Field<Long> VERSION = field(name("version"), Long.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
 
-    private static final Field<?>[] ROW = {ID, TENANT_ID, TITLE, BODY, STATE, PUBLISH_AT, EXPIRE_AT,
+    private static final Field<?>[] ROW = {ID, TENANT_ID, TITLE, BODY, AUDIENCE, STATE, PUBLISH_AT, EXPIRE_AT,
             POLICY_VERSION, CREATED_BY, VERSION, CREATED_AT};
 
     private static final Function<String, byte[]> BYTES =
@@ -76,6 +77,7 @@ class JooqAnnouncementRepositoryTest {
         return new Object[] {BYTES.apply(announcement.id().value()), announcement.tenantId(),
                 announcement.title(),
                 announcement.body() == null ? null : cipher.encrypt(announcement.body(), aad),
+                announcement.audience(),
                 announcement.state(),
                 announcement.publishAt() == null ? null
                         : LocalDateTime.ofInstant(announcement.publishAt(), ZoneOffset.UTC),
@@ -124,7 +126,7 @@ class JooqAnnouncementRepositoryTest {
     @DisplayName("listLive：state=PUBLISHED + publish_at ≤ now + expire_at 未过 + 租户谓词")
     void listLivePredicates() {
         db.enqueueRows(ROW, row(draft().published(T0, null, 1L)));
-        var page = repository.listLive(7L, T0.plusSeconds(30), null, 10);
+        var page = repository.listLive(7L, T0.plusSeconds(30), false, null, 10);
 
         assertThat(db.wherePart()).contains("`tenant_id` = ?").contains("`state` = ?")
                 .contains("`publish_at`").contains("`expire_at`");

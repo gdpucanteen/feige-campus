@@ -44,6 +44,12 @@ public enum EventKind {
     /** 骑手资质驳回（管理端 deny 落库后投递；收件人=骑手本人，通知驳回原因并可补件重提）。 */
     ERRAND_RIDER_DENIED("errand.riderDenied", 1, "rider_profile", "commerce", Category.TRADE,
             Priority.HIGH),
+    /**
+     * 定向邀约（V175）：管理端点名请某位骑手接单，**不改订单状态**。
+     * 收件人=被邀骑手；聚合根是邀约行而不是订单，故 aggregateType 单列，避免与订单状态事件混读。
+     */
+    ERRAND_RIDER_INVITED("errand.riderInvited", 1, "errand_rider_invite", "commerce", Category.TRADE,
+            Priority.HIGH),
 
     // ---- 内容 / 访问策略 ----
     CONTENT_PUBLISHED("content.published", 1, "content", "content", Category.SEARCH, Priority.NORMAL),

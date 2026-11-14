@@ -29,6 +29,7 @@ import com.feige.v2.platform.port.AdminReadGateway.AdminField;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
 import com.feige.v2.platform.port.BlobStorageGateway;
 import com.feige.v2.platform.port.CrossTenantReadGateway;
+import com.feige.v2.platform.port.CrossTenantRollupGateway;
 import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.platform.port.V2PlatformTestFakes;
 
@@ -216,6 +217,12 @@ class AdminExportJobWorkerTest {
                 List.of(new AdminField("phone", phoneValue, masked), new AdminField("nickname", "阿肥", false)));
     }
 
+    /** 指定昵称的变体：用于验证用户可控字段进 CSV 前的公式中和。 */
+    private static AdminRow row(PublicId id, long tenantId, String phoneValue, String nickname, boolean masked) {
+        return new AdminRow("user", id, tenantId, "ACTIVE", T0,
+                List.of(new AdminField("phone", phoneValue, masked), new AdminField("nickname", nickname, false)));
+    }
+
     private String artifactOf(ExportJob job) {
         return jobs.rows.get(job.id()).artifactKey();
     }
@@ -244,6 +251,36 @@ class AdminExportJobWorkerTest {
     }
 
     @Test
+    @DisplayName("CSV 公式注入：以 = + - @ 或制表符开头的单元格前置单引号，避免被表格软件当公式执行")
+    void csvNeutralizesFormulaInjection() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "138****0000", "=cmd|' /C calc'!A0", false));
+        read.table.add(row(PublicId.random(), TENANT_A, "138****0001", "  +1+1", false));
+        read.table.add(row(PublicId.random(), TENANT_A, "138****0002", "@SUM(A1)", false));
+
+        worker.runDueBatch("w1", 10);
+
+        String csv = new String(storage.objects.get(artifactOf(job)), StandardCharsets.UTF_8);
+        // 危险前缀被中和成文本，且原始载荷不会以裸 "=" 开头出现在任何一列
+        assertThat(csv).contains("'=cmd|' /C calc'!A0");
+        assertThat(csv).contains("'  +1+1");
+        assertThat(csv).contains("'@SUM(A1)");
+        assertThat(csv).doesNotContain(",=cmd");
+    }
+
+    @Test
+    @DisplayName("公式中和只针对首字符，普通负号数值与普通文本不受影响")
+    void csvFormulaNeutralizationIsNarrow() {
+        assertThat(AdminExportJobWorker.neutralizeFormula("阿肥")).isEqualTo("阿肥");
+        assertThat(AdminExportJobWorker.neutralizeFormula("")).isEmpty();
+        assertThat(AdminExportJobWorker.neutralizeFormula(null)).isEmpty();
+        assertThat(AdminExportJobWorker.neutralizeFormula("   ")).isEqualTo("   ");
+        assertThat(AdminExportJobWorker.neutralizeFormula("=1+1")).isEqualTo("'=1+1");
+        assertThat(AdminExportJobWorker.neutralizeFormula(" -12")).isEqualTo("' -12");
+        assertThat(AdminExportJobWorker.neutralizeFormula("138****0000")).isEqualTo("138****0000");
+    }
+
+    @Test
     @DisplayName("超过单任务行数上限：worker 终态 FAILED 且不落产物（P2-35）")
     void rowLimitFailsWorkerJob() {
         AdminExportJobWorker capped = new AdminExportJobWorker(jobs,
@@ -263,7 +300,8 @@ class AdminExportJobWorkerTest {
     @DisplayName("创建导出时的预扫同样受行数上限约束（P2-35）")
     void preScanRowLimitRejectsCreation() {
         AdminQueryService service = new AdminQueryService(new CountingRead(AdminQueryService.EXPORT_ROW_LIMIT + 1),
-                mock(CrossTenantReadGateway.class), jobs, mock(OperationAuditGateway.class), time);
+                mock(CrossTenantReadGateway.class), mock(CrossTenantRollupGateway.class), jobs,
+                mock(OperationAuditGateway.class), time);
 
         assertThatThrownBy(() -> service.createExportJob(ActiveTenant.of(TENANT_A, PublicId.random()),
                 "user", "scope=all", "filter", List.of("phone"), "CSV"))

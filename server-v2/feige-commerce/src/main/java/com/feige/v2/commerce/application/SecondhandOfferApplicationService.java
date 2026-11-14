@@ -8,6 +8,7 @@ import java.util.Optional;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOffer;
+import com.feige.v2.commerce.domain.policy.SecondhandTradeTiming;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOfferRepository;
@@ -25,7 +26,7 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  * 二手议价用例（V131）：买家还价、卖家接受/拒绝、买家撤销、双方查询。
  *
  * <p>有效期采用惰性收敛：每次读写前把本租户到期的 PENDING/ACCEPTED 批量置 EXPIRED，
- * 不让过期报价出现在列表里；接受后的有效期重设为接受时刻 + 2h。
+ * 不让过期报价出现在列表里；接受后的有效期重设为接受时刻 + 接受窗口（默认 2h，V182 起按租户配置读）。
  *
  * <p>准入三闸（审查 P0-2，2026-11-06）：商品必须在售（{@code ON_SALE}）、买家必须已通过
  * 学生认证、写动作必须消费 {@code Idempotency-Key}（占键/业务/complete 同事务，
@@ -48,12 +49,23 @@ public class SecondhandOfferApplicationService {
     private final IdempotentCommandRepository idempotency;
     private final UnitOfWork unitOfWork;
     private final TimeProvider time;
+    /** 议价时限（V182）：可空 = 切片未装配时按领域默认 24h/2h，生产装配必接。 */
+    private final SecondhandTradeTimingService timings;
 
     public SecondhandOfferApplicationService(SecondhandOfferRepository offers, SecondhandListingRepository listings,
                                              SecondhandListingApplicationService listingService,
                                              StudentVerificationSnapshotPort verifications,
                                              IdempotentCommandRepository idempotency,
                                              UnitOfWork unitOfWork, TimeProvider time) {
+        this(offers, listings, listingService, verifications, idempotency, unitOfWork, time, null);
+    }
+
+    public SecondhandOfferApplicationService(SecondhandOfferRepository offers, SecondhandListingRepository listings,
+                                             SecondhandListingApplicationService listingService,
+                                             StudentVerificationSnapshotPort verifications,
+                                             IdempotentCommandRepository idempotency,
+                                             UnitOfWork unitOfWork, TimeProvider time,
+                                             SecondhandTradeTimingService timings) {
         this.offers = Objects.requireNonNull(offers, "offers");
         this.listings = Objects.requireNonNull(listings, "listings");
         this.listingService = Objects.requireNonNull(listingService, "listingService");
@@ -61,12 +73,23 @@ public class SecondhandOfferApplicationService {
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
+        this.timings = timings;
+    }
+
+    /** 该租户当前生效的议价时限；未装配配置服务时退回领域默认（24h/2h）。 */
+    private SecondhandTradeTiming timingOf(long tenantId) {
+        return timings == null ? SecondhandTradeTiming.DEFAULTS : timings.settings(tenantId);
     }
 
     public record OfferView(SecondhandOffer offer, String listingTitle, Money listingPrice) {
     }
 
     public record OfferPage(List<OfferView> items, String nextCursor, boolean hasMore) {
+        public OfferPage {
+            // 读模型出站：调用方拿到的是副本，页面之外再 add/clear 不影响这一页的快照
+            // （SpotBugs EI_EXPOSE_REP / EI_EXPOSE_REP2）。
+            items = List.copyOf(items);
+        }
     }
 
     /**
@@ -123,7 +146,8 @@ public class SecondhandOfferApplicationService {
                 throw ErrorCode.CONFLICT.of("同一幂等键的还价仍在执行中，请以同一键重试");
             }
             SecondhandOffer offer = SecondhandOffer.request(offerId, buyer.tenantId(), listingId,
-                    buyer.actorId(), listing.sellerId(), Money.ofMinor(amountMinor, normalizedCurrency), message, now);
+                    buyer.actorId(), listing.sellerId(), Money.ofMinor(amountMinor, normalizedCurrency), message,
+                    timingOf(buyer.tenantId()).offerTtl(), now);
             if (!offers.insert(offer)) {
                 throw ErrorCode.CONFLICT.of("你对该商品已有进行中的还价，请先撤销或等待过期");
             }
@@ -244,7 +268,17 @@ public class SecondhandOfferApplicationService {
                 return view(requireOffer(seller.tenantId(), replay.get().resultId()));
             }
             SecondhandOffer current = requireOffer(seller.tenantId(), offerId);
-            SecondhandOffer next = accept ? current.accept(seller.actorId(), now)
+            // 接受议价前校验商品仍在售（2026-11-07 联动缺口）：商品已被卖家下架/被其他买家锁单时，
+            // 接受一条悬空报价会让买家看到"还价被接受"却永远下不了单。拒绝路径不挡（拒绝一个已死报价是合法收尾）。
+            if (accept) {
+                SecondhandListing listing = listings
+                        .findByIdInTenant(current.listingId(), seller.tenantId())
+                        .orElseThrow(() -> ErrorCode.CONFLICT.of("商品已下架，无法接受还价"));
+                Invariant.check(listing.state() == SecondhandListing.State.ON_SALE, ErrorCode.CONFLICT,
+                        "商品当前状态 " + listing.state() + "，无法接受还价");
+            }
+            SecondhandOffer next = accept
+                    ? current.accept(seller.actorId(), now, timingOf(seller.tenantId()).acceptedTtl())
                     : current.reject(seller.actorId(), now);
             if (!offers.update(next, current.version(), SecondhandOffer.State.PENDING)) {
                 throw ErrorCode.CONFLICT.of("还价已被处理，请刷新后重试");

@@ -1,0 +1,4 @@
+id,severity,path,line,quote,note
+F-01,medium,W1-06-ledger.csv,1,"server-v2/feige-web/src/test/config/AdminIpWhitelistPropertiesTest.java","W1-06 ledger 的 100+ 测试文件路径系统性缺失 java/com/feige/v2/web/ 段；实际文件在 src/test/java/com/feige/v2/web/ 下。ledger 申报 lines_read 对这些文件无法对应到真实路径。"
+F-02,low,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java,233,"public static String statusOf(PaymentState state) {        if (state == null) {","方法开括号与首条 if 语句挤在同一行（8 空格缩进后直接跟 if），格式不一致，其余同类方法均换行。"
+F-03,info,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2WalletController.java,286,"case WITHDRAWAL -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(","按 category=WITHDRAWAL 筛选被显式拒绝并解释原因（提现出款腿记 SETTLEMENT/FREEZE）；这是有意设计，非缺陷，但说明契约 category 枚举与分录来源类型非一一映射，未来加筛选需补映射表。"

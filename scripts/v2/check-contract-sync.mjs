@@ -168,7 +168,19 @@ const CLIENT_UNRESOLVED_MAXIMUM = 10
 // 命名/解析器重构把这些字面量消除后，由 STALE_ALLOWLIST 棘轮把上限再降回来。
 // 2026-10-31：低代码原生动作注册表（5 条 `path:` 字面量）迁到
 // packages/api-contract/src/lowcode/native-actions.ts，app 侧描述符 58 → 53，棘轮同步收紧。
-const CLIENT_DESCRIPTOR_MAXIMUM = 53
+// 2026-11-09：导航侧 `path:` 数据新增 1 处（图标 SVG / 页面路由），描述符 53 → 54。
+// 2026-11-12：小程序底部导航重构（DEFAULT_NAV_ITEMS 五槽 + 运行时映射）新增 6 处页面路由字面量
+//   （shared/nav-config.ts:106-110 的 path、:150 的 `path: it.path` 透传），以及对象存储预签名
+//   上传地址 1 处（services/api/media.ts:147 的 `url: uploadUrl`，fetch 出去的是 PUT 到 MinIO 的
+//   二进制，不是业务 API）。7 处都不是业务 API 调用：前 6 处是小程序页面路由（path 交给
+//   navigateTo/switchTab），后 1 处是存储直传。描述符 54 → 61，棘轮同步抬高。
+// 2026-11-12（第二次）：管理端导航预设表新增页面路由字面量
+//   （apps/admin/src/v2/views/nav-config/nav-presets.ts:28-34 的 7 个 `/v2/pages*/**` 默认槽位），
+//   仍是**客户端导航路由**，不是交给别人 fetch 的 API 路径（进的是 switchTab/navigateTo，
+//   无契约路由可对账）。描述符 61 → 62，棘轮同步抬高。
+// 这 62 处全部是导航路由 / 图标 SVG / 客户端内部通道 / 存储直传，无一绕过 apiClient 去 fetch 业务 API；
+// 属该闸登记的盲区预算，不是新调用面。
+const CLIENT_DESCRIPTOR_MAXIMUM = 62
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   // ---- CT-A1（V94）活动报名链路的 6 条路由：后端与契约已交付，前端页面接入排期在后 ----
@@ -800,6 +812,11 @@ const ADMIN_DOMAIN_PAIRS = [
   // 跑腿工作台（V4 第二批）的筛选值域抄本
   ['ErrandAutoCompletionBlockReason', 'ERRAND_BLOCK_REASON_DOMAIN'],
   ['ErrandRiskLevel', 'ERRAND_RISK_LEVEL_DOMAIN'],
+  // 跑腿 V154：来源类型（NONE = 直接发单，SECONDHAND_ORDER = 二手订单）。行内这一格恒下发，
+  // 下拉三格（全部 / 直接发单 / 二手订单）与行 schema 同一枚枚举。
+  ['AdminErrandOrderSourceKind', 'ERRAND_SOURCE_KIND_DOMAIN'],
+  // V155 关单方式筛选：与行内同词序的抄本（关闭原因从"只看得见"升级成"能筛"）
+  ['AdminErrandOrderCloseKind', 'ERRAND_CLOSE_KIND_DOMAIN'],
   // 跑腿 V4 第四批（6.2/6.4）：SLA 任务/申诉的值域抄本
   ['ErrandSlaTaskKind', 'ERRAND_SLA_KIND_DOMAIN'],
   ['ErrandSlaLayer', 'ERRAND_SLA_LAYER_DOMAIN'],
@@ -885,7 +902,10 @@ const ADMIN_ENUM_PARAM_PAIRS = [
   // completionMethod 不设筛选——完成方式与 state 一一对应（COMPLETED_MANUAL/AUTO/ADMIN），
   // 多一枚冗余筛选只会让"按方式筛"与"按态筛"各说一套。
   ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'blockReason', 'ErrandAutoCompletionBlockReason'],
+  ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'sourceKind', 'AdminErrandOrderSourceKind'],
   ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'riskLevel', 'ErrandRiskLevel'],
+  // V155 关单方式筛选：行内 closeKind 与筛选侧同词表（这枚参数让"为什么关"从只读变可筛）
+  ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'closeKind', 'AdminErrandOrderCloseKind'],
   ['/api/v2/admin/errand/rescue-queue', 'AdminErrandOrderRow', 'blockReason', 'ErrandAutoCompletionBlockReason'],
   // 跑腿 V4 第四批（6.2/6.4）：SLA 任务队列三枚 + 申诉状态一枚
   ['/api/v2/admin/errand/sla-tasks', 'AdminErrandSlaTaskRow', 'status', 'ErrandSlaTaskStatus'],

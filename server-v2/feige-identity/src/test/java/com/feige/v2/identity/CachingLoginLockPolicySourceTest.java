@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import com.feige.v2.identity.application.CachingLoginLockPolicySource;
 import com.feige.v2.identity.domain.LoginLockPolicy;
+import com.feige.v2.identity.domain.PasswordComposition;
 import com.feige.v2.identity.port.SecurityPolicyPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -81,7 +82,7 @@ class CachingLoginLockPolicySourceTest {
     }
 
     @Test
-    @DisplayName("密码最小长度按配置解析，无快照返回 -1 由调用方回落")
+    @DisplayName("密码最小长度按配置解析：冷启动首次读取即生效（不再返回 -1）")
     void passwordMinLengthFromSnapshot() {
         SecurityPolicyPort.InMemory port = new SecurityPolicyPort.InMemory();
         port.saveAll(Map.of("password_min_length", "12"));
@@ -89,8 +90,9 @@ class CachingLoginLockPolicySourceTest {
         CachingLoginLockPolicySource source =
                 new CachingLoginLockPolicySource(port, fallback, 5_000L, clock::get);
 
-        // 未触发过任何 current()，快照为空 → -1。
-        assertThat(source.passwordMinLength()).isEqualTo(-1);
+        // 冷启动：先改密再登录的实例也要读到 12——旧实现只读空快照会返回 -1，
+        // 管理员调高的下限在第一次登录前不生效。
+        assertThat(source.passwordMinLength()).isEqualTo(12);
 
         source.current();
         assertThat(source.passwordMinLength()).isEqualTo(12);
@@ -101,5 +103,23 @@ class CachingLoginLockPolicySourceTest {
         clock.addAndGet(5_001L);
         source.current();
         assertThat(source.passwordMinLength()).isEqualTo(20);
+    }
+
+    @Test
+    @DisplayName("口令组成开关同样按快照解析：缺行回落缺省组合，改库后 TTL 生效")
+    void passwordCompositionFromSnapshot() {
+        SecurityPolicyPort.InMemory port = new SecurityPolicyPort.InMemory();
+        port.saveAll(Map.of("password_require_special_char", "true"));
+        AtomicLong clock = new AtomicLong(0L);
+        CachingLoginLockPolicySource source =
+                new CachingLoginLockPolicySource(port, fallback, 5_000L, clock::get);
+
+        assertThat(source.passwordComposition())
+                .isEqualTo(new PasswordComposition(true, true, true, true));
+        port.saveAll(Map.of("password_require_special_char", "false"));
+        assertThat(source.passwordComposition())
+                .as("TTL 内不重取").isEqualTo(new PasswordComposition(true, true, true, true));
+        clock.addAndGet(5_001L);
+        assertThat(source.passwordComposition().requireSpecialChar()).isFalse();
     }
 }

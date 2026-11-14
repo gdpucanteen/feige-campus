@@ -25,6 +25,7 @@ const { taro, trade, mediaApi, content } = vi.hoisted(() => ({
     // V41 起页面挂载即取发布资格：测试默认"已认证 + 额度内"，闸门相关用例单独覆写
     getPublishPolicy: vi.fn(),
     getListing: vi.fn(),
+    getSecondhandErrandFee: vi.fn(),
     updateListing: vi.fn(),
   },
   mediaApi: {
@@ -68,6 +69,7 @@ type LpVm = {
   description: string
   conditionLevel: string
   priceYuan: string
+  weightInput: string
   category: string
   contactPolicy: string
   tradeLocation: string
@@ -94,12 +96,42 @@ beforeEach(() => {
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
+  // 默认"本校开了二手跑腿、后台默认卖家承担"：估算块可见，价格由 mock 给
+  trade.getSecondhandErrandFee.mockResolvedValue({
+    enabled: true, priceable: true, feeMinor: 500, tierNo: 2, tierMaxWeightGrams: 3000,
+    requestedGrams: 0, defaultedWeight: true, overHeaviest: false, heaviestGrams: 5000,
+    defaultFeeBearer: 'SELLER', currency: 'CNY',
+  })
   trade.getPublishPolicy.mockResolvedValue({
     certification: 'VERIFIED',
     quota: { onlineCount: 0, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false,
       graduationSeasonActive: false },
     membership: null,
     canPublish: true,
+  })
+})
+
+describe('发布页跑腿运费（V164/V166）', () => {
+  it('按重量调估算端点，并把卖家选的承担方随发布提交', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm & {
+      weightInput: string
+      feeBearer: string
+      errandEstimateText: string
+    }
+    trade.getSecondhandErrandFee.mockResolvedValue({
+      enabled: true, priceable: true, feeMinor: 500, tierNo: 2, tierMaxWeightGrams: 3000,
+      requestedGrams: 2500, defaultedWeight: false, overHeaviest: false, heaviestGrams: 5000,
+      defaultFeeBearer: 'SELLER', currency: 'CNY',
+    })
+    vm.weightInput = '2500'
+    // 估算入口有 250ms 防抖：连续输入只在停手后打一次，这里等它落地
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await flushPromises()
+    vm.feeBearer = 'BUYER'
+    expect(trade.getSecondhandErrandFee).toHaveBeenCalledWith(2500)
+    expect(vm.errandEstimateText).toContain('5.00')
+    wrapper.unmount()
   })
 })
 
@@ -155,7 +187,7 @@ describe('v2 发布二手商品页', () => {
     wrapper.unmount()
   })
 
-  it('提交成功 → createListing 收到契约体（priceAmountMinor=1250、mediaIds）→ showToast + navigateBack', async () => {
+  it('提交成功 → createListing 收到契约体（priceAmountMinor=1250、mediaIds、weightGrams）→ showToast + navigateBack', async () => {
     trade.createListing.mockResolvedValue({ id: 'ls-9', state: 'ON_SALE' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as LpVm
@@ -168,6 +200,7 @@ describe('v2 发布二手商品页', () => {
     vm.anonymous = true
     vm.imageMediaIds = ['md-1']
     vm.tradeLocation = '东区教学楼一层大厅'
+    vm.weightInput = '2500'
 
     await vm.submit()
     await flushPromises()
@@ -182,6 +215,7 @@ describe('v2 发布二手商品页', () => {
       mediaIds: ['md-1'],
       anonymous: true,
       tradeLocation: '东区教学楼一层大厅',
+      weightGrams: 2500,
     }))
     expect(trade.createListing.mock.calls[0][0]).not.toHaveProperty('sellerId')
     expect(trade.createListing.mock.calls[0][0]).not.toHaveProperty('userId')

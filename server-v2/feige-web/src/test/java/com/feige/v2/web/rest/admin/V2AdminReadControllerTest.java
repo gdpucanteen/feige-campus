@@ -193,6 +193,23 @@ class V2AdminReadControllerTest {
     }
 
     @Test
+    @DisplayName("反馈列表直出结单结论：CLOSED 行带 outcome，管理员不必逐条拉详情")
+    void feedbackRowExposesCloseOutcome() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(rowWith("/feedback", "CLOSED", "outcome", "RESOLVED")), null, false));
+        mvc.perform(get("/api/v2/admin/feedback").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].state").value("CLOSED"))
+                .andExpect(jsonPath("$.items[0].outcome").value("RESOLVED"));
+
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(rowWith("/feedback", "HANDLING", null, null)), null, false));
+        mvc.perform(get("/api/v2/admin/feedback").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].outcome").doesNotExist());
+    }
+
+    @Test
     @DisplayName("租户谓词来自服务端上下文：调用服务的 ActiveTenant 恒为令牌租户，路径写不进 schoolId")
     void tenantPredicateComesFromServerContext() throws Exception {
         when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
@@ -630,6 +647,28 @@ class V2AdminReadControllerTest {
     }
 
     @Test
+    @DisplayName("GET /users?keyword 穿进查询；超过契约 64 字符 400，而不是发一条没用的 LIKE")
+    void usersKeywordReachesQueryAndRefusesOverlongValues() throws Exception {
+        stubEmpty();
+        mvc.perform(get(java.net.URI.create("/api/v2/admin/users?keyword=%E5%B0%8F%E6%98%8E"))
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+        AdminReadGateway.AdminFilter user = capturedFilter("user");
+        org.assertj.core.api.Assertions.assertThat(user.keyword()).isEqualTo("小明");
+        org.assertj.core.api.Assertions.assertThat(user.hasKeyword()).isTrue();
+
+        int beforeRefusals = org.mockito.Mockito.mockingDetails(adminQueries).getInvocations().size();
+        mvc.perform(get("/api/v2/admin/users?keyword=" + "x".repeat(65))
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        org.assertj.core.api.Assertions.assertThat(
+                        org.mockito.Mockito.mockingDetails(adminQueries).getInvocations())
+                .as("400 发生在打库之前：超长关键字不许进 SQL")
+                .hasSize(beforeRefusals);
+    }
+
+    @Test
     @DisplayName("GET /users 的行视图带出 verification：契约已把它列为必发项，页面靠它渲染那一列")
     void userRowCarriesTheDerivedVerification() throws Exception {
         AdminRow derived = new AdminRow("user", ROW_ID, V2AdminEndpointHarness.TENANT_A, "ACTIVE",
@@ -830,6 +869,74 @@ class V2AdminReadControllerTest {
                 .andExpect(jsonPath("$.items[0].author.authorId").value(authorId.value()))
                 .andExpect(jsonPath("$.items[0].author.handle").value("小明"))
                 .andExpect(jsonPath("$.items[0].author.verification").value("VERIFIED"));
+    }
+
+    /**
+     * 匿名行：真实 authorId 仍随治理列表下发（详情页要能跳用户档案追溯），但展示身份换成
+     * persona 三格；真实 handle/verification 不再随匿名行泄漏。V138 的两列是 persona 的事实源。
+     */
+    @Test
+    @DisplayName("匿名内容行：anonymous=true + 固化 persona 两格，真实 handle/verification 不出现")
+    void anonymousContentRowCarriesFrozenPersona() throws Exception {
+        PublicId authorId = PublicId.random();
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(anonymousContentRow(authorId.value(), null,
+                        "秋天的木", "fox")), null, false));
+
+        mvc.perform(get("/api/v2/admin/contents").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].author.authorId").value(authorId.value()))
+                .andExpect(jsonPath("$.items[0].author.handle").doesNotExist())
+                .andExpect(jsonPath("$.items[0].author.verification").doesNotExist())
+                .andExpect(jsonPath("$.items[0].author.anonymous").value(true))
+                .andExpect(jsonPath("$.items[0].author.anonymousName").value("秋天的木"))
+                .andExpect(jsonPath("$.items[0].author.anonymousAvatar").value("fox"));
+    }
+
+    /**
+     * 存量行（V138 之前发布）{@code anon_alias} 为 NULL：读侧按 {@code author_pseudonym_id}
+     * 确定性派生，同一行每次得到同一 persona；读侧不落库、不随机。
+     */
+    @Test
+    @DisplayName("匿名存量行：persona 列未分配时按 pseudonymId 确定性派生")
+    void anonymousLegacyRowDerivesPersonaFromPseudonym() throws Exception {
+        PublicId authorId = PublicId.random();
+        PublicId pseudonymId = PublicId.random();
+        var expected = com.feige.v2.kernel.anon.AnonymousPersonaGenerator.legacyDerive(seedOf(pseudonymId));
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(anonymousContentRow(authorId.value(), pseudonymId.value(),
+                        null, null)), null, false));
+
+        mvc.perform(get("/api/v2/admin/contents").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].author.anonymous").value(true))
+                .andExpect(jsonPath("$.items[0].author.anonymousName").value(expected.alias()))
+                .andExpect(jsonPath("$.items[0].author.anonymousAvatar").value(expected.avatarKey()));
+    }
+
+    private static AdminRow anonymousContentRow(String authorId, String pseudonymId,
+                                                String anonAlias, String anonAvatarKey) {
+        var fields = new java.util.ArrayList<>(contentRowWithAuthor(authorId).fields());
+        fields.add(new AdminField("anonymous", "true", false));
+        if (pseudonymId != null) {
+            fields.add(new AdminField("authorPseudonymId", pseudonymId, false));
+        }
+        if (anonAlias != null) {
+            fields.add(new AdminField("anonAlias", anonAlias, false));
+        }
+        if (anonAvatarKey != null) {
+            fields.add(new AdminField("anonAvatarKey", anonAvatarKey, false));
+        }
+        return new AdminRow("content", ROW_ID, V2AdminEndpointHarness.TENANT_A, "PUBLISHED",
+                V2AdminEndpointHarness.T0, fields);
+    }
+
+    private static byte[] seedOf(PublicId id) {
+        java.util.UUID uuid = id.uuid();
+        return java.nio.ByteBuffer.allocate(16)
+                .putLong(uuid.getMostSignificantBits())
+                .putLong(uuid.getLeastSignificantBits())
+                .array();
     }
 
     // ------------------------------------------------- §76：必发格的"值到场"闸

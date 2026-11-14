@@ -99,6 +99,22 @@ class CommerceContextWiringTest {
             return com.feige.v2.kernel.observability.V2Metrics.noop();
         }
 
+        /**
+         * V173/V177 资金侧的可变接线位：本类不起 {@code V2MoneyConfiguration}（那会连带拉起钱包/结算一整套），
+         * 但交易组合器要拿这两个持有者在 compose 之后 bind（提现闸门的减项）。持有者自身就是
+         * "未 bind 前恒为零"的空壳，与生产同名 @Bean 语义一致，不是替身。
+         */
+        @Bean
+        V2MoneyConfiguration.PayoutHoldLookup payoutHoldLookup() {
+            return new V2MoneyConfiguration.PayoutHoldLookup();
+        }
+
+        @Bean
+        V2MoneyConfiguration.SellerDebtLookup sellerDebtLookup() {
+            return new V2MoneyConfiguration.SellerDebtLookup();
+        }
+
+
         /** Search mirror substitute keeps this wiring test database-free. */
         @Bean
         com.feige.v2.platform.port.SearchMirrorStore searchMirrorStore() {

@@ -83,11 +83,13 @@ function onPress(): void {
 }
 .lowcode-button--primary {
   background: var(--feige-cta);
-  color: #ffffff;
+  color: var(--feige-on-cta);
 }
 .lowcode-button--secondary {
-  background: var(--feige-surface-muted);
-  color: var(--feige-text-secondary);
+  /* 次级按钮不再用 surface-muted 灰块：透明底 + 描边，深浅两套主题都与页面同语言。 */
+  background: transparent;
+  color: var(--feige-text);
+  border: 1rpx solid var(--feige-border-strong);
 }
 .lowcode-button--ghost {
   background: transparent;
@@ -96,7 +98,7 @@ function onPress(): void {
 }
 .lowcode-button--danger {
   background: var(--feige-danger);
-  color: #ffffff;
+  color: var(--feige-on-cta);
 }
 .lowcode-button--hover {
   opacity: 0.82;

@@ -86,7 +86,11 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // 本地敏感词库（V82）：词表直接决定发布链路本地过滤行为，单列一枚键，
             // 不搭 forum.contents 的车（管文字审核的人不一定该管过滤词表）。
             new Rule(null, "/api/v2/admin/sensitive-words**", "forum.sensitive-words"),
-            new Rule(null, "/api/v2/admin/forum/**", "forum.settings"),
+            // 论坛设置中心写的是 GLOBAL 单行 forum_setting（无 tenant_id，一行管全平台开关），
+            // 因此这一枚键不能靠在 SCHOOL 角色上（W3-F-P1-001）。规则挂 settings 单点及其子路径
+            // （变更历史 /forum/settings/history 是同一份数据的只读投影，必须同一枚键），
+            // 不用 /forum/** 前缀——将来论坛侧新增管理端点不该被"改全局开关"这枚键顺手挡住。
+            new Rule(null, "/api/v2/admin/forum/settings**", "forum.settings"),
 
             // ---- 人工审核推送（V82）：SSE 订阅与概况队列读同一权限域（收到推送后重拉的
             // 就是 stats/overview 的 queues）——能看概况的人才能订阅队列提醒。
@@ -102,7 +106,13 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/secondhand/listings**", "secondhand.review"),
             new Rule(null, "/api/v2/admin/secondhand/users/**", "secondhand.profile"),
             new Rule(null, "/api/v2/admin/secondhand/settings", "secondhand.settings"),
-            // 类目/成色是交易配置面：与交易设置同权（运营维护，不涉及审核判断）
+        // V173 售后冻结天数：与全局设置共用一枚权限，运营自己配
+        new Rule(null, "/api/v2/admin/secondhand/payout-hold", "secondhand.settings"),
+        // V182 议价时限（还价有效期 / 接受后下单窗口）：与全局设置同权
+        new Rule(null, "/api/v2/admin/secondhand/trade-timing", "secondhand.settings"),
+        // V183 交易节点时限（兜底放款等待 / 仲裁举证窗）：与全局设置同权
+        new Rule(null, "/api/v2/admin/secondhand/trade-nodes", "secondhand.settings"),
+                // 类目/成色是交易配置面：与交易设置同权（运营维护，不涉及审核判断）
             new Rule(null, "/api/v2/admin/secondhand/comments**", "secondhand.review"),
             new Rule(null, "/api/v2/admin/secondhand/categories**", "secondhand.settings"),
             new Rule(null, "/api/v2/admin/secondhand/conditions**", "secondhand.settings"),
@@ -144,6 +154,9 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // 底部导航配置（V107）：改的是全局底栏（items≤5 + 样式），单列一枚键，
             // 不搭 miniapp.pages 的车（页面发布是发布单流，导航配置是运营样式面）。
             new Rule(null, "/api/v2/admin/nav-config**", "miniapp.nav"),
+            // 原生页皮肤（V159）：改的是原生页页面级令牌，属于"页面外观"面——与装修编辑器
+            // 同岗（miniapp.editor），不另开权限键，避免运营被两套授权割裂。
+            new Rule(null, "/api/v2/admin/page-skins**", "miniapp.editor"),
             // 协议/政策文档（V109）：表是 GLOBAL，改写与正式发布必须分权——
             // 校级可起草/编辑（miniapp.agreements），发布/下线是平台级动作。
             new Rule(null, "/api/v2/admin/agreements/*/publish", "miniapp.agreements.publish"),

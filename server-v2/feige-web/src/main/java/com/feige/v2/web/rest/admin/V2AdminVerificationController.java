@@ -101,7 +101,8 @@ public class V2AdminVerificationController {
                                    String tenantId,
                                    Instant submittedAt, Instant reviewDeadlineAt, Instant reviewedAt,
                                    String reviewerId, String reviewNote,
-                                   String rejectReason, String revokeReason, long version, boolean hasEvidence) {
+                                   String rejectReason, String revokeReason, long version, boolean hasEvidence,
+                                   Instant expiresAt) {
     }
 
     /**
@@ -130,9 +131,12 @@ public class V2AdminVerificationController {
         ActiveTenant reviewer = V2AdminRequests.administrator(request);
         StudentVerification decided = verifications.review(reviewer, V2Requests.context(request),
                 new ReviewCommand(parseId(id), ReviewDecision.APPROVE, body.note(),
-                        requireVersion(body.expectedVersion()), body.otpCode()));
+                        requireVersion(body.expectedVersion()), body.otpCode(),
+                        AdminDateOnly.endOfDay(body.expiresAt())));
         adminAudit.record(reviewer, SensitiveAction.VERIFICATION_APPROVE, TARGET_VERIFICATION,
-                decided.verificationId(), body.note(), null, null, "认证状态 " + decided.status(),
+                decided.verificationId(), body.note(), null, null,
+                "认证状态 " + decided.status() + (decided.expiresAt() == null ? ""
+                        : "；有效期至 " + decided.expiresAt()),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return toView(decided);
     }
@@ -263,7 +267,7 @@ public class V2AdminVerificationController {
                         v.verificationType() == null ? null : v.verificationType().name()),
                 V2Wire.tenant(v.schoolId()), v.submittedAt(), v.reviewDeadlineAt(), v.reviewedAt(),
                 v.reviewerId() == null ? null : v.reviewerId().value(), v.reviewReason(), null,
-                v.revokeReason(), v.version(), v.evidenceRef() != null);
+                v.revokeReason(), v.version(), v.evidenceRef() != null, v.expiresAt());
     }
 
     private static AccessPolicyView toView(SchoolAccessPolicy policy) {

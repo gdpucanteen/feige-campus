@@ -106,6 +106,6 @@ function onTap(): void { emit('tap') }
 }
 .lowcode-banner-carousel__dot.is-active {
   width: 28rpx;
-  background: #ffffff;
+  background: var(--feige-on-cta);
 }
 </style>

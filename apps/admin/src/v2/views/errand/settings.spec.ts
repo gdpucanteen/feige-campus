@@ -17,6 +17,8 @@ vi.mock('../../api/admin', () => ({
   publishErrandConfig: vi.fn(),
   rollbackErrandConfig: vi.fn(),
   cancelScheduledErrandConfig: vi.fn(),
+  getSecondhandErrandPricing: vi.fn(),
+  saveSecondhandErrandPricing: vi.fn(),
   resetErrandReceiptCode: vi.fn(),
   viewAdminErrandContact: vi.fn(),
 }))
@@ -75,6 +77,17 @@ async function mountPage() {
 beforeEach(() => {
   vi.clearAllMocks()
   mockAdminApi.getErrandConfig.mockResolvedValue(board() as never)
+  // V164：缺行 = 缺省价目表（≤1kg ¥3 / ≤3kg ¥5 / ≤5kg ¥8、默认卖家承担、超重转人工、revision 0）
+  mockAdminApi.getSecondhandErrandPricing.mockResolvedValue({
+    tiers: [
+      { tierNo: 1, maxWeightGrams: 1000, feeMinor: 300 },
+      { tierNo: 2, maxWeightGrams: 3000, feeMinor: 500 },
+      { tierNo: 3, maxWeightGrams: 5000, feeMinor: 800 },
+    ],
+    enabled: true,
+    defaultFeeBearer: 'SELLER',
+    revision: 0,
+  } as never)
 })
 
 describe('跑腿配置中心（V2）', () => {
@@ -342,5 +355,78 @@ describe('跑腿配置中心（V2）', () => {
     wrapper.vm.openPublish(publishedView)
     expect(wrapper.vm.rollbackMode).toBe(false)
     expect(wrapper.vm.approvalReasonInput).toBe('')
+  })
+
+})
+
+// ---------------------------------------------------------------- V164 二手闲置跑腿价目表
+
+describe('二手闲置跑腿价目表（V164）', () => {
+  it('缺省读取：三档价目表按元渲染、默认卖家承担、revision 0（不显示成未启用）', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.shPricing?.revision).toBe(0)
+    expect(wrapper.vm.shPricingForm.enabled).toBe(true)
+    expect(wrapper.vm.shPricingForm.defaultFeeBearer).toBe('SELLER')
+    expect(wrapper.vm.shPricingForm.tiers).toHaveLength(3)
+    // 分 → 元：300 分必须显示 3 元，页面不允许把分当元渲染
+    expect(wrapper.vm.shPricingForm.tiers[0].feeYuan).toBe(3)
+    expect(wrapper.vm.shPricingError).toBe('')
+  })
+
+  it('保存：元换算成分发出，保存后重读服务端事实（不做本地乐观覆盖）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.shPricingForm.defaultFeeBearer = 'BUYER'
+    wrapper.vm.shPricingForm.tiers[2].feeYuan = 9
+    mockAdminApi.saveSecondhandErrandPricing.mockResolvedValue({ revision: 4 } as never)
+    mockAdminApi.getSecondhandErrandPricing.mockResolvedValue({
+      tiers: [
+        { tierNo: 1, maxWeightGrams: 1000, feeMinor: 300 },
+        { tierNo: 2, maxWeightGrams: 3000, feeMinor: 500 },
+        { tierNo: 3, maxWeightGrams: 5000, feeMinor: 900 },
+      ],
+      enabled: true,
+      defaultFeeBearer: 'BUYER',
+      revision: 4,
+    } as never)
+    await wrapper.vm.saveShPricing()
+
+    expect(mockAdminApi.saveSecondhandErrandPricing).toHaveBeenCalledWith({
+      tiers: [
+        { maxWeightGrams: 1000, feeMinor: 300 },
+        { maxWeightGrams: 3000, feeMinor: 500 },
+        { maxWeightGrams: 5000, feeMinor: 900 },
+      ],
+      enabled: true,
+      defaultFeeBearer: 'BUYER',
+    })
+    expect(wrapper.vm.shPricing?.revision).toBe(4)
+    expect(wrapper.vm.shPricingForm.tiers[2].feeYuan).toBe(9)
+  })
+
+  it('档位乱序不发请求：当场提示递增，不让服务端 400 变成一句看不懂的报错', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.shPricingForm.tiers = [
+      { maxWeightGrams: 3000, feeYuan: 5 },
+      { maxWeightGrams: 1000, feeYuan: 3 },
+    ]
+    await wrapper.vm.saveShPricing()
+
+    expect(mockAdminApi.saveSecondhandErrandPricing).not.toHaveBeenCalled()
+    expect(wrapper.vm.shPricingError).toBe('')
+  })
+
+  it('启用但一档都没有：不发请求，提示至少要一档', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.shPricingForm.tiers = []
+    await wrapper.vm.saveShPricing()
+
+    expect(mockAdminApi.saveSecondhandErrandPricing).not.toHaveBeenCalled()
+  })
+
+  it('读取失败不影响配置中心相位：错误只落在价目表卡片上', async () => {
+    mockAdminApi.getSecondhandErrandPricing.mockRejectedValue(new Error('V164 读失败'))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.phase).toBe('ready')
+    expect(wrapper.vm.shPricingError).toContain('V164 读失败')
   })
 })

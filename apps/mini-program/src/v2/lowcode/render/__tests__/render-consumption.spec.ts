@@ -56,9 +56,15 @@ describe('渲染消费矩阵：注册表每个字段都被渲染端消费（prop
     const styleFields = (manifest.styleSchema as { properties?: Record<string, unknown> })?.properties ?? {}
     for (const key of Object.keys(styleFields)) declaredStyleFields.add(key)
   }
+  // normalize 对四向边框走 BORDER_SIDES 表驱动（style[side.widthKey]/style[side.colorKey]），
+  // 字段名以字符串常量出现在表里；只看 style.<field> 会把表驱动误判成假能力。
+  const coveredByNormalize = (field: string): boolean =>
+    normalizeSource.includes(`style.${field}`)
+    || (normalizeSource.includes(`'${field}'`)
+      && (normalizeSource.includes('style[side.widthKey]') || normalizeSource.includes('style[side.colorKey]')))
   for (const field of [...declaredStyleFields].sort()) {
     styleVisited.push(field)
-    if (!normalizeSource.includes(`style.${field}`)) {
+    if (!coveredByNormalize(field)) {
       styleProblems.push(`${field}：注册表声明了该样式字段，但 normalize-style 统一层未消费（改了不生效）`)
     }
   }
@@ -102,7 +108,7 @@ describe('渲染消费矩阵：注册表每个字段都被渲染端消费（prop
   })
 
   it('normalize 统一层覆盖 LOWCODE_STYLE_FIELDS 全集（新样式字段必须进 normalize）', () => {
-    const uncovered = LOWCODE_STYLE_FIELDS.map((f) => f.key).filter((field) => !normalizeSource.includes(`style.${field}`))
+    const uncovered = LOWCODE_STYLE_FIELDS.map((f) => f.key).filter((field) => !coveredByNormalize(field))
     expect(uncovered, '以下样式字段声明进 LOWCODE_STYLE_FIELDS 但 normalize 未消费').toEqual([])
   })
 })

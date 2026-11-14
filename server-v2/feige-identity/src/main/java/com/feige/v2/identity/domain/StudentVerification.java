@@ -91,18 +91,29 @@ public record StudentVerification(
     /**
      * 审核通过。
      *
-     * <p>{@code validFor} 由 {@link IdentityPolicy#studentVerificationValidFor()} 决定，
-     * 审核人不得自由填写到期日，否则"随便延一年"没有审计边界。
+     * <p>{@code validFor} 由 {@link IdentityPolicy#studentVerificationValidFor()} 决定；管理员可以传入
+     * {@code requestedExpiresAt} 把有效期**缩短**到具体日期，但不得超过策略默认上限——否则"随便延一年"
+     * 没有审计边界。上限与"必须晚于通过时刻"的裁决在应用服务完成，领域只守住"到期必须晚于生效"。
      */
     public StudentVerification approve(PublicId reviewer, String reason, Instant now, IdentityPolicy policy) {
+        return approve(reviewer, reason, now, policy, null);
+    }
+
+    public StudentVerification approve(PublicId reviewer, String reason, Instant now, IdentityPolicy policy,
+                                       Instant requestedExpiresAt) {
         Objects.requireNonNull(policy, "policy");
         requireReviewerAndReason(reviewer, reason, "通过");
         requireTransition(VerificationStatus.VERIFIED, now, "审核通过");
         Instant verifiedAt = Objects.requireNonNull(now, "now");
+        Instant expiresAt = requestedExpiresAt == null
+                ? verifiedAt.plus(policy.studentVerificationValidFor()) : requestedExpiresAt;
+        if (!expiresAt.isAfter(verifiedAt)) {
+            throw ErrorCode.VALIDATION_FAILED.of("认证有效期必须晚于审核通过时刻");
+        }
         return new StudentVerification(verificationId, accountId, schoolId, VerificationStatus.VERIFIED,
                 verificationType, verificationSource, studentNumber, evidenceRef, policyVersionAtSubmit,
                 submittedAt, reviewDeadlineAt, verifiedAt, reviewer, reason.trim(), verifiedAt,
-                verifiedAt.plus(policy.studentVerificationValidFor()), null, null, null, version + 1);
+                expiresAt, null, null, null, version + 1);
     }
 
     public StudentVerification reject(PublicId reviewer, String reason, Instant now) {

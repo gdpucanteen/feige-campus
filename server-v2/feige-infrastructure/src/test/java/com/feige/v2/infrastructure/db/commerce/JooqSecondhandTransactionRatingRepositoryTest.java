@@ -25,6 +25,7 @@ class JooqSecondhandTransactionRatingRepositoryTest {
     private static final Field<byte[]> BUYER = DSL.field(DSL.name("buyer_id"), byte[].class);
     private static final Field<byte[]> SELLER = DSL.field(DSL.name("seller_id"), byte[].class);
     private static final Field<String> STATE = DSL.field(DSL.name("order_state"), String.class);
+    private static final Field<LocalDateTime> COMPLETED_AT = DSL.field(DSL.name("completed_at"), LocalDateTime.class);
     private static final Instant NOW = Instant.parse("2026-10-01T08:00:00Z");
 
     private static final com.feige.v2.infrastructure.security.AesGcmCipher CIPHER =
@@ -41,15 +42,18 @@ class JooqSecondhandTransactionRatingRepositoryTest {
         PublicId orderId = PublicId.random();
         PublicId buyerId = PublicId.random();
         PublicId sellerId = PublicId.random();
-        db.enqueueRows(new Field<?>[] {ID, TENANT, BUYER, SELLER, STATE},
+        db.enqueueRows(new Field<?>[] {ID, TENANT, BUYER, SELLER, STATE, COMPLETED_AT},
                 new Object[] {UuidBytes.toBytes(orderId.uuid()), 71L, UuidBytes.toBytes(buyerId.uuid()),
-                        UuidBytes.toBytes(sellerId.uuid()), "COMPLETED"});
+                        UuidBytes.toBytes(sellerId.uuid()), "COMPLETED",
+                        LocalDateTime.ofInstant(NOW.minusSeconds(172_800), ZoneOffset.UTC)});
 
         var facts = repository.findOrder(71L, orderId).orElseThrow();
 
         assertThat(facts.buyerId()).isEqualTo(buyerId);
         assertThat(facts.sellerId()).isEqualTo(sellerId);
         assertThat(facts.state().name()).isEqualTo("COMPLETED");
+        // completed_at 列回读（评价窗口按完结时刻起算的数据面）；未完结单该列为 NULL
+        assertThat(facts.completedAt()).isEqualTo(NOW.minusSeconds(172_800));
         String sql = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(sql).contains("from `secondhand_order`").contains("`tenant_id` = ?")
                 .contains("`id` = ?");

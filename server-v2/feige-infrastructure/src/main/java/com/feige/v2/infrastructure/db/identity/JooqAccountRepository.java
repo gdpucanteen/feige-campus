@@ -85,6 +85,8 @@ public final class JooqAccountRepository implements AccountRepository {
     private static final Field<byte[]> STATUS_CHANGED_BY =
             field(name("account", "status_changed_by"), byte[].class);
     private static final Field<String> STATUS_REASON = field(name("account", "status_reason"), String.class);
+    private static final Field<LocalDateTime> BANNED_UNTIL =
+            field(name("account", "banned_until"), LocalDateTime.class);
     private static final Field<LocalDateTime> RETENTION_UNTIL =
             field(name("account", "retention_until"), LocalDateTime.class);
     private static final Field<LocalDateTime> MUTED_UNTIL =
@@ -125,7 +127,8 @@ public final class JooqAccountRepository implements AccountRepository {
      */
     private static final Field<?>[] COLUMNS = {ID, HOME_SCHOOL_ID, STATUS, DISPLAY_NAME, MFA_ENABLED,
             MFA_SECRET_REF, MFA_BOUND_AT, CREATED_AT, UPDATED_AT, LAST_LOGIN_AT, STATUS_CHANGED_BY, STATUS_REASON,
-            RETENTION_UNTIL, MUTED_UNTIL, MUTE_REASON, DELETED_AT, VERSION, CREDENTIAL_ID_COLUMN.as(CREDENTIAL_ID)};
+            BANNED_UNTIL, RETENTION_UNTIL, MUTED_UNTIL, MUTE_REASON, DELETED_AT, VERSION,
+            CREDENTIAL_ID_COLUMN.as(CREDENTIAL_ID)};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -165,6 +168,7 @@ public final class JooqAccountRepository implements AccountRepository {
                     .set(LAST_LOGIN_AT, utc(account.lastLoginAt()))
                     .set(STATUS_CHANGED_BY, IdentityValues.bytes(account.statusChangedBy()))
                     .set(STATUS_REASON, truncate(account.statusReason(), STATUS_REASON_WIDTH))
+                    .set(BANNED_UNTIL, utc(account.bannedUntil()))
                     .set(RETENTION_UNTIL, utc(account.retentionUntil()))
                     .set(MUTED_UNTIL, utc(account.mutedUntil()))
                     .set(MUTE_REASON, truncate(account.muteReason(), MUTE_REASON_WIDTH))
@@ -196,6 +200,7 @@ public final class JooqAccountRepository implements AccountRepository {
                 .set(LAST_LOGIN_AT, utc(next.lastLoginAt()))
                 .set(STATUS_CHANGED_BY, IdentityValues.bytes(next.statusChangedBy()))
                 .set(STATUS_REASON, truncate(next.statusReason(), STATUS_REASON_WIDTH))
+                .set(BANNED_UNTIL, utc(next.bannedUntil()))
                 .set(RETENTION_UNTIL, utc(next.retentionUntil()))
                 .set(MUTED_UNTIL, utc(next.mutedUntil()))
                 .set(MUTE_REASON, truncate(next.muteReason(), MUTE_REASON_WIDTH))
@@ -225,6 +230,19 @@ public final class JooqAccountRepository implements AccountRepository {
                 .limit(pageSize + 1)
                 .fetch(this::map);
         return IdentityValues.<Account>pageOf(fetched, pageSize, account -> account.accountId().value());
+    }
+
+    @Override
+    public List<Account> findExpiredBans(Instant now, int limit) {
+        Objects.requireNonNull(now, "now");
+        int pageSize = Math.max(1, limit);
+        return accountJoin()
+                .where(STATUS.eq(AccountStatus.DISABLED.name()))
+                .and(BANNED_UNTIL.isNotNull())
+                .and(BANNED_UNTIL.le(utc(now)))
+                .orderBy(PROJECTED_ID.asc())
+                .limit(pageSize)
+                .fetch(this::map);
     }
 
     /** 包级可见：单测据此复核 AAD 绑定——换一行的 ID 就解不开这段密文。 */
@@ -272,6 +290,7 @@ public final class JooqAccountRepository implements AccountRepository {
                 IdentityValues.instant(row.get(LAST_LOGIN_AT)),
                 IdentityValues.id(row.get(STATUS_CHANGED_BY)),
                 row.get(STATUS_REASON),
+                IdentityValues.instant(row.get(BANNED_UNTIL)),
                 IdentityValues.instant(row.get(RETENTION_UNTIL)),
                 IdentityValues.instant(row.get(MUTED_UNTIL)),
                 row.get(MUTE_REASON),

@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecurityController.java,1,完整读,322,无问题,,清单start=322=文件末行，缺口为空；已回读315-322确认为类收尾，无新代码,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSensitiveWordController.java,1,完整读,163,无问题,,清单start=163=文件末行，缺口为空；已回读156-163确认,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminTopicController.java,1,完整读,141,无问题,,清单start=141=文件末行，缺口为空；已回读134-141确认,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminUserGrowthController.java,1,完整读,61,无问题,,清单start=61=文件末行，缺口为空；已回读54-61确认,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminVerificationController.java,39,完整读,292,无问题,,已读251-292；RevokeRequest record/toView/parseId/parseCursor 收尾,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminWithdrawalController.java,1,完整读,217,无问题,,清单start=217=文件末行，缺口为空,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/ai/V2AiController.java,1,完整读,624,无问题,,清单start=624=文件末行，缺口为空,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java,218,完整读,467,有问题,GAPC15-P3-002,已读251-467；DELETE /sessions/{id} 畸形ID未捕获→500,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/campus/ActivityTicketPaymentSupport.java,71,完整读,130,无问题,,已读61-130；ensureIntent/refund 事务内+幂等键+Money,无问题,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/campus/V2CampusController.java,405,完整读,484,无问题,,已读81-484；公开校区/公告/活动/报名/取消/反馈；事务边界与幂等键齐全,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/campus/V2CourseController.java,174,完整读,253,无问题,,已读81-253；评分提交校验5-50/1000字；学分BigDecimal转bps无金额路径,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/client/V2ClientErrorReportController.java,20,完整读,79,无问题,,已读61-79；纯DTO record,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2AddressBookController.java,15,完整读,164,无问题,,已读16-164；所有写操作强制幂等键；电话PhoneMask脱敏,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandFulfillmentController.java,140,完整读,339,无问题,,已读201-339；交接确认/取消/查询；participant校验,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandOrderController.java,308,完整读,657,无问题,,已读351-657；pickup/deliver/receipt-code/dispute/cancel；金额走Money.minor；广场隐去收件地址,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandRatingController.java,35,完整读,114,无问题,,已读81-114；participant视图+骑手聚合分,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandOrderController.java,738,完整读,987,无问题,,已读251-987；ship/confirm/return-goods/cancel/refund*/pay/arbitration/evidence；服务端ticketId；fail-closed 503,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2SecondhandPolicyController.java,199,完整读,248,无问题,,已读51-248；publish-policy/membership/购买会员/credit；价格取pending服务端值,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2ContentController.java,323,完整读,722,无问题,,已读401-722；视图映射/词表映射/默认SCHOOL_ONLY；匿名作者别名,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2ContentFeedController.java,181,完整读,280,有问题,"GAPC15-P2-001;GAPC15-P3-003",已读101-280；/search聚合端点未校验空q；recordSearch在search之后可能500,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2ContentReportController.java,18,完整读,137,无问题,,已读121-137；状态映射,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2MyReportController.java,10,完整读,89,无问题,,已读81-89；状态映射,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2PartyController.java,38,完整读,117,无问题,,已读81-117；组局DTO+commandContext,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/content/V2TopicController.java,45,完整读,104,无问题,,已读61-104；topic feed DTO,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2GrowthController.java,54,完整读,113,无问题,,已读61-113；积分流水/签到；签到靠DB唯一约束幂等,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2InviteController.java,58,完整读,157,无问题,,已读101-157；邀请/兑换/榜单DTO,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2RewardController.java,33,完整读,112,无问题,,已读81-112；奖励目录/兑换DTO,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2VerificationController.java,72,完整读,191,无问题,,已读121-191；证据重签/同源代写流；toView映射,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/media/V2MediaController.java,58,完整读,237,无问题,,已读181-237；媒体状态机映射,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2DirectMessageController.java,298,完整读,497,无问题,,已读201-497；会话/消息/转发/撤回；clientMessageId跨传输幂等；LISTING/ORDER/IMAGE卡片fail-closed,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2NotificationController.java,240,完整读,389,无问题,,已读151-389；已读/全部已读/平台通知；enrichActors失败降级,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2ProfilePrivacyController.java,29,完整读,88,无问题,,已读61-88；隐私设置DTO,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2UserNotificationSettingsController.java,29,完整读,88,无问题,,已读61-88；通知设置DTO,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/MigrationStatusSource.java,3,完整读,32,无问题,,已读31-32；类收尾,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java,80,完整读,299,无问题,,已读221-299；支付/退款状态映射；未装配字段显式503,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2WalletController.java,129,完整读,328,无问题,,已读201-328；钱包/分录映射；Money.minor()；category筛选严格逆映射,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2WithdrawalController.java,27,完整读,206,无问题,,已读181-206；提现状态映射,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2CommentController.java,89,完整读,288,无问题,,已读201-288；评论状态映射/作者别名,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2CommentReportController.java,25,完整读,124,无问题,,已读101-124；举报理由/状态映射,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2FavoriteController.java,156,完整读,275,无问题,,已读121-275；收藏夹/条目；COURSE收藏未装配显式503,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2FollowController.java,52,完整读,171,无问题,,已读121-171；关注DTO,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2ReactionController.java,81,完整读,180,无问题,,已读101-180；表态DTO,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserBlockController.java,48,完整读,127,无问题,,已读81-127；拉黑DTO,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserDirectoryController.java,71,完整读,150,无问题,,已读81-150；用户举报/理由映射,GAP@wave1
+GAPC15,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserRatingController.java,1,完整读,60,无问题,,清单start=60=文件末行，缺口为空,GAP@wave1

@@ -1,31 +1,36 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-history feige-page">
-    <view class="v2-history__bar">
-      <text class="v2-history__title">{{ t('mini.secondhandV2.browseHistory') }}</text>
-      <button v-if="rows.length > 0" class="v2-history__clear" :disabled="clearing" @tap="clearAll">
-        {{ clearing ? t('mini.common.processing') : t('mini.secondhandV2.clearHistory') }}
-      </button>
-    </view>
+    <!-- 公共页头（FeigeTopbar）：标题居中，右侧"清空"走 right 插槽，与管理员订单同一形制 -->
+    <FeigeTopbar :title="t('mini.secondhandV2.browseHistory')" inset>
+      <template #right>
+        <button v-if="rows.length > 0" class="v2-history__clear" :disabled="clearing" @tap="clearAll">
+          {{ clearing ? t('mini.common.processing') : t('mini.secondhandV2.clearHistory') }}
+        </button>
+      </template>
+    </FeigeTopbar>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
+    <FeigeSkeleton v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
-    <view v-else-if="rows.length === 0" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-time-indigo v2-history__glyph" /></view>
-      <text class="feige-empty__title">{{ t('mini.secondhandV2.noBrowseHistory') }}</text>
-    </view>
+    <FeigeEmpty
+      v-else-if="rows.length === 0"
+      icon="feige-i-time-indigo"
+      :title="t('mini.secondhandV2.noBrowseHistory')"
+    />
 
     <view v-else class="v2-history__list">
       <view v-for="row in rows" :key="row.listingId" class="v2-history__row feige-press" @tap="openListing(row.listingId)">
         <view class="v2-history__cover">
-          <image v-if="coverUrl(row)" class="v2-history__cover-img" :src="coverUrl(row)" mode="aspectFill" />
+          <FeigeImage v-if="coverUrl(row)" class="v2-history__cover-img" :src="coverUrl(row)" mode="aspectFill" />
           <view v-else class="v2-history__cover-ph">{{ (row.title || '?').slice(0, 1) }}</view>
         </view>
         <view class="v2-history__main">
-          <text class="v2-history__item-title">{{ row.title || row.listingId }}</text>
-          <text class="v2-history__price">¥{{ row.priceYuan }}</text>
+          <!-- 回查商品失败时（已删/不可见）服务端只给了 listingId：标题回落成"商品已删除"，
+              价格整段不渲染——否则屏幕上就是一串 ULID 加一个孤零零的「¥」（7.补.81 实拍）。 -->
+          <text class="v2-history__item-title">{{ row.title || t('mini.offers.listingGone') }}</text>
+          <text v-if="row.priceYuan" class="v2-history__price">¥{{ row.priceYuan }}</text>
           <text class="v2-history__meta">{{ t('mini.secondhandV2.viewedAt', { date: formatAt(row.lastAt) }) }}</text>
         </view>
       </view>
@@ -45,15 +50,22 @@
  */
 import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { listBrowseHistory, clearBrowseHistory, getListing } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 import { errorTextOf, describePageError, formatYuanMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
+import FeigeImage from '../../pages/shared/FeigeImage.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.secondhandV2.browseHistory')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 interface HistoryRow {
@@ -182,9 +194,9 @@ async function clearAll(): Promise<void> {
     nextCursor = null
     hasMore.value = false
     state.value = 'empty'
-    Taro.showToast({ title: t('mini.secondhandV2.historyCleared'), icon: 'none' })
+    feigeToast(t('mini.secondhandV2.historyCleared'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.operationFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
   } finally {
     clearing.value = false
   }
@@ -202,16 +214,12 @@ onMounted(() => void load())
   color: var(--feige-text);
   box-sizing: border-box;
   padding-bottom: calc(env(safe-area-inset-bottom) + 24rpx);
-  &__bar {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 20rpx 28rpx 12rpx;
-  }
-  &__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); }
+  /* 页头改走公共 FeigeTopbar（inset 由组件自带 28rpx），清空按钮放 right 插槽 */
   &__clear {
     margin: 0; padding: 0 24rpx; height: 56rpx; line-height: 56rpx;
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
@@ -220,7 +228,7 @@ onMounted(() => void load())
   &__row {
     display: flex; align-items: center; gap: 20rpx;
     padding: 20rpx 28rpx;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: 0; }
     &:active { background: var(--feige-surface-muted); }
   }
@@ -230,13 +238,13 @@ onMounted(() => void load())
     display: flex; align-items: center; justify-content: center;
   }
   &__cover-img { width: 100%; height: 100%; }
-  &__cover-ph { font-size: calc(40rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__cover-ph { font-size: calc(40rpx * var(--feige-font-scale, 1)); color: var(--feige-text-placeholder); }
   &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
   &__item-title {
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden;
   }
-  &__price { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger); }
-  &__meta { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__price { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger-text); }
+  &__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 }
 </style>

@@ -23,8 +23,8 @@
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.notificationChannels.empty')" />
 
       <template v-else>
-        <el-table :data="list.rows.value" class="v2-notification-channels__table">
-          <el-table-column :label="t('admin.v2.notificationChannels.colKind')" min-width="160">
+        <el-table :data="list.rows.value" class="v2-notification-channels__table" table-layout="fixed">
+          <el-table-column :label="t('admin.v2.notificationChannels.colKind')" min-width="140">
             <template #default="{ row }">
               <div class="v2-notification-channels__kind">
                 <span class="v2-notification-channels__kind-name">{{ kindText(asRow(row).kind) }}</span>
@@ -32,28 +32,25 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colSubscribeTemplate')" min-width="180">
+          <el-table-column :label="t('admin.v2.notificationChannels.colSubscribeTemplate')" min-width="145">
             <template #default="{ row }">
-              <span :class="{ 'v2-notification-channels__muted': !asRow(row).subscribeTemplateId }">
-                {{ asRow(row).subscribeTemplateId || t('admin.v2.notificationChannels.unspecified') }}
-              </span>
+              <code v-if="asRow(row).subscribeTemplateId" class="v2-notification-channels__code">{{ asRow(row).subscribeTemplateId }}</code>
+              <span v-else class="v2-notification-channels__muted">{{ t('admin.v2.notificationChannels.unspecified') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colOfficialTemplate')" min-width="180">
+          <el-table-column :label="t('admin.v2.notificationChannels.colOfficialTemplate')" min-width="145">
             <template #default="{ row }">
-              <span :class="{ 'v2-notification-channels__muted': !asRow(row).officialTemplateId }">
-                {{ asRow(row).officialTemplateId || t('admin.v2.notificationChannels.unspecified') }}
-              </span>
+              <code v-if="asRow(row).officialTemplateId" class="v2-notification-channels__code">{{ asRow(row).officialTemplateId }}</code>
+              <span v-else class="v2-notification-channels__muted">{{ t('admin.v2.notificationChannels.unspecified') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colRoute')" min-width="200">
+          <el-table-column :label="t('admin.v2.notificationChannels.colRoute')" min-width="150">
             <template #default="{ row }">
-              <span :class="{ 'v2-notification-channels__muted': !asRow(row).routeTemplate }">
-                {{ asRow(row).routeTemplate || t('admin.v2.notificationChannels.unspecified') }}
-              </span>
+              <code v-if="asRow(row).routeTemplate" class="v2-notification-channels__code v2-notification-channels__code--route">{{ asRow(row).routeTemplate }}</code>
+              <span v-else class="v2-notification-channels__muted">{{ t('admin.v2.notificationChannels.unspecified') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colChannels')" min-width="200">
+          <el-table-column :label="t('admin.v2.notificationChannels.colChannels')" min-width="180">
             <template #default="{ row }">
               <el-tag size="small" :type="asRow(row).subscribe ? 'success' : 'info'" class="v2-notification-channels__tag">
                 {{ t('admin.v2.notificationChannels.channelSubscribe') }}
@@ -66,13 +63,13 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colUpdatedAt')" min-width="160">
+          <el-table-column :label="t('admin.v2.notificationChannels.colUpdatedAt')" min-width="130">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).updatedAt ?? undefined) || '—' }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colUpdatedBy')" min-width="140">
+          <el-table-column :label="t('admin.v2.notificationChannels.colUpdatedBy')" min-width="100" show-overflow-tooltip>
             <template #default="{ row }">{{ asRow(row).updatedBy ?? '—' }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="120" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="90" fixed="right">
             <template #default="{ row }">
               <el-button size="small" :disabled="list.busy.value" @click="openEdit(asRow(row))">
                 {{ t('admin.v2.notificationChannels.actionEdit') }}
@@ -87,11 +84,11 @@
     <el-dialog
       v-model="editVisible"
       :title="t('admin.v2.notificationChannels.dialogTitle')"
-      width="640px"
+      width="720px"
       :close-on-click-modal="false"
       destroy-on-close
     >
-      <el-form label-width="140px">
+      <el-form label-width="128px">
         <el-form-item :label="t('admin.v2.notificationChannels.labelKind')">
           <el-input :model-value="editingKind" disabled />
         </el-form-item>
@@ -263,6 +260,12 @@ function openEdit(row: NotificationChannelConfig): void {
 
 async function save(): Promise<void> {
   if (!editingKind.value || saving.value) return
+  // 占位符闸（与服务端 JooqNotificationChannelConfigRepository#enforceNoPlaceholder 同口径）：
+  // 投递链路不携带 targetId，{id} 会被渲染成空串，保存成功等于生成坏链接，本地先拦住。
+  if (form.value.routeTemplate.includes('{') || form.value.routeTemplate.includes('}')) {
+    ElMessage.warning(t('admin.v2.notificationChannels.routePlaceholderRejected'))
+    return
+  }
   saving.value = true
   try {
     // 模板 ID 空串 = 清空（服务端语义）；JSON 串必须是对象形状，与 @Pattern(^{.*}$) 对齐。
@@ -306,8 +309,21 @@ onMounted(() => {
   &__table { width: 100%; }
   &__kind { display: flex; flex-direction: column; line-height: 1.3; }
   &__kind-name { font-weight: 600; }
-  &__kind-key { font-size: 12px; color: var(--el-text-color-secondary); font-family: monospace; }
+  &__kind-key { font-size: 12px; color: var(--el-text-color-secondary); font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   &__muted { color: var(--el-text-color-secondary); }
+  // 模板 ID / 路由很长，单行省略会把所有 ID 截成同一个前缀；改为等宽两行断词，整值可读。
+  &__code {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    white-space: normal;
+    word-break: break-all;
+    font-family: monospace;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  &__code--route { -webkit-line-clamp: 3; }
   &__tag { margin-right: 4px; }
   &__switches { display: flex; flex-direction: column; gap: 8px; }
   &__hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.4; margin-top: 4px; &--block { margin: 0 0 12px 140px; } }

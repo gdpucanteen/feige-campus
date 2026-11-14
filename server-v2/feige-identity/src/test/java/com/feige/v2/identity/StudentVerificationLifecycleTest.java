@@ -6,6 +6,7 @@ import static com.feige.v2.identity.V2Assertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.time.Instant;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,6 +25,7 @@ import com.feige.v2.identity.application.StudentVerificationApplicationService.A
 import com.feige.v2.identity.application.StudentVerificationApplicationService.ApplyCommand;
 import com.feige.v2.identity.application.StudentVerificationApplicationService.ChangePolicyCommand;
 import com.feige.v2.identity.application.StudentVerificationApplicationService.EvidenceQueryCommand;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.GrantCommand;
 import com.feige.v2.identity.application.StudentVerificationApplicationService.ReviewCommand;
 import com.feige.v2.identity.application.StudentVerificationApplicationService.ReviewDecision;
 import com.feige.v2.identity.application.StudentVerificationApplicationService.ReviewQueueQuery;
@@ -525,6 +527,118 @@ class StudentVerificationLifecycleTest {
                         .isEqualTo(com.feige.v2.identity.port.AuditTrailPort.Outcome.DENIED));
     }
 
+    @Test
+    @DisplayName("手动认证：从未提交过的账号线下核验后直接落 VERIFIED（OFFLINE_COUNTER），并留 verification.grant 审计")
+    void grantCreatesVerifiedOfflineCounterForNeverAppliedAccount() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        StudentVerification granted = harness.services.verifications().grant(dean.tenant(), dean.context(),
+                new GrantCommand(student.accountId(), StudentNumber.of(STUDENT_NUMBER),
+                        "本人持学生证到办公室当面核验", IdentityHarness.VALID_OTP));
+
+        assertThat(granted.status()).isEqualTo(VerificationStatus.VERIFIED);
+        assertThat(granted.verificationType()).isEqualTo(VerificationType.OFFLINE_COUNTER);
+        assertThat(granted.verificationSource()).isEqualTo(VerificationSource.MANUAL_REVIEW);
+        assertThat(granted.reviewerId()).isEqualTo(dean.tenant().actorId());
+        assertThat(granted.reviewReason()).contains("当面核验");
+        // 免材料通道：没有 evidenceRef，也就不排程清理
+        assertThat(granted.evidenceRef()).isNull();
+        assertThat(harness.evidence.purgeSchedule()).isEmpty();
+        assertThat(snapshot().status()).isEqualTo(VerificationStatus.VERIFIED);
+        // 一条 STUDENT_VERIFICATION_CHANGED（PENDING→VERIFIED 的落库动作）+ 一条本校策略事件（启用认证本身）
+        assertThat(harness.events.countOf(EventKind.STUDENT_VERIFICATION_CHANGED)).isEqualTo(1);
+        assertThat(harness.audit.withAction("verification.grant")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("手动认证：已有生效记录时按 409 语义拒绝，不覆盖既有结论")
+    void grantRejectedWhenAccountAlreadyVerified() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        review(receipt.verificationId(), ReviewDecision.APPROVE, 1L);
+
+        assertRejected(ErrorCode.STUDENT_VERIFICATION_DUPLICATE, () -> harness.services.verifications().grant(
+                dean.tenant(), dean.context(), new GrantCommand(student.accountId(),
+                        StudentNumber.of("202610107777"), "重复手动认证", IdentityHarness.VALID_OTP)));
+        assertThat(snapshot().verificationId()).isEqualTo(receipt.verificationId());
+    }
+
+    @Test
+    @DisplayName("手动认证：认证开关未开时拒绝（不替未启用认证的学校造生效记录）")
+    void grantRejectedWhenSchoolVerificationDisabled() {
+        assertRejected(ErrorCode.STUDENT_VERIFICATION_DISABLED, () -> harness.services.verifications().grant(
+                dean.tenant(), dean.context(), new GrantCommand(student.accountId(),
+                        StudentNumber.of(STUDENT_NUMBER), "开关未开", IdentityHarness.VALID_OTP)));
+        assertThat(harness.verificationStore.size()).isZero();
+    }
+
+    @Test
+    @DisplayName("手动认证：非校级管理员（版主/财务）无权执行")
+    void grantRequiresSchoolAdministrator() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        IdentityHarness.ManagedAdmin moderator = harness.managedAdmin("mod-grant", SCHOOL_A,
+                ActorRole.MODERATOR);
+        assertRejected(ErrorCode.ACCESS_DENIED, () -> harness.services.verifications().grant(
+                moderator.tenant(), moderator.context(), new GrantCommand(student.accountId(),
+                        StudentNumber.of(STUDENT_NUMBER), "版主越权", IdentityHarness.VALID_OTP)));
+    }
+
+    @Test
+    @DisplayName("认证有效期可缩短：管理员指定日期真落库，审计行回显同一值")
+    void approveHonoursShorterExpiry() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        Instant requested = harness.clock.now().plus(Duration.ofDays(30));
+
+        StudentVerification approved = review(receipt.verificationId(), ReviewDecision.APPROVE, 1L, requested);
+
+        assertThat(approved.status()).isEqualTo(VerificationStatus.VERIFIED);
+        assertThat(approved.expiresAt()).as("请求值必须真落库，而不是被默认有效期顶掉").isEqualTo(requested);
+        assertThat(harness.audit.withAction("verification.approve")).singleElement()
+                .satisfies(fact -> assertThat(((com.feige.v2.identity.port.AuditTrailPort.AuditFact) fact).reason())
+                        .as("审计行必须写明实际到期日，事后能解释为什么这条认证短于默认")
+                        .contains("有效期至 " + requested));
+    }
+
+    @Test
+    @DisplayName("认证有效期不得超过学校默认上限：超出的请求 400 拒绝，不静默改回默认值")
+    void approveRejectsExpiryBeyondDefaultPolicy() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        Instant tooFar = harness.clock.now().plus(Duration.ofDays(365)).plus(Duration.ofDays(2));
+
+        assertRejected(ErrorCode.VALIDATION_FAILED,
+                () -> review(receipt.verificationId(), ReviewDecision.APPROVE, 1L, tooFar));
+        assertThat(snapshot().status()).as("被拒绝的审核不得留下 VERIFIED 事实").isEqualTo(VerificationStatus.PENDING);
+    }
+
+    @Test
+    @DisplayName("认证有效期不得早于通过时刻：过去日期 400 拒绝")
+    void approveRejectsExpiryInThePast() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        Instant past = harness.clock.now().minusSeconds(60);
+
+        assertRejected(ErrorCode.VALIDATION_FAILED,
+                () -> review(receipt.verificationId(), ReviewDecision.APPROVE, 1L, past));
+        assertThat(snapshot().status()).isEqualTo(VerificationStatus.PENDING);
+    }
+
+    @Test
+    @DisplayName("手动认证同样接受缩短后的有效期，默认不传仍走 365 天")
+    void grantHonoursShorterExpiry() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        Instant requested = harness.clock.now().plus(Duration.ofDays(90));
+
+        StudentVerification granted = harness.services.verifications().grant(dean.tenant(), dean.context(),
+                new GrantCommand(student.accountId(), StudentNumber.of(STUDENT_NUMBER),
+                        "本人持学生证到办公室当面核验", IdentityHarness.VALID_OTP, requested));
+
+        assertThat(granted.expiresAt()).isEqualTo(requested);
+        assertThat(harness.audit.withAction("verification.grant")).singleElement()
+                .satisfies(fact -> assertThat(((com.feige.v2.identity.port.AuditTrailPort.AuditFact) fact).reason())
+                        .contains("有效期至 " + requested));
+    }
+
     private SchoolAccessPolicy enablePolicy(SchoolAccessPolicyMode mode) {
         return harness.services.verifications().changePolicy(dean.tenant(), dean.context(),
                 new ChangePolicyCommand(SCHOOL_A, mode, true, "开学季启用认证", IdentityHarness.VALID_OTP));
@@ -541,9 +655,14 @@ class StudentVerificationLifecycleTest {
     }
 
     private StudentVerification review(PublicId verificationId, ReviewDecision decision, long expectedVersion) {
+        return review(verificationId, decision, expectedVersion, null);
+    }
+
+    private StudentVerification review(PublicId verificationId, ReviewDecision decision, long expectedVersion,
+                                       Instant expiresAt) {
         return harness.services.verifications().review(dean.tenant(), dean.context(),
                 new ReviewCommand(verificationId, decision, "测试台审核结论 " + decision, expectedVersion,
-                        IdentityHarness.VALID_OTP));
+                        IdentityHarness.VALID_OTP, expiresAt));
     }
 
     private VerificationSnapshot snapshot() {

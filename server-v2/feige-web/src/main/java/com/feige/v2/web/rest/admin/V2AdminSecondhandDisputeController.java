@@ -39,7 +39,8 @@ import org.springframework.web.bind.annotation.RestController;
  * <ul>
  *   <li>judgement=BUYER → REFUND_FULL（支持买家，全额退款）</li>
  *   <li>judgement=SELLER → RELEASE_ESCROW（支持卖家，放款）</li>
- *   <li>judgement=PLATFORM → DISMISS_CLAIM（平台驳回）</li>
+ *   <li>judgement=MEDIATED → MEDIATED（双方已和解，平台不强制退款、不动资金、不扣信用分）</li>
+ *   <li>judgement=PLATFORM → DISMISS_CLAIM（驳回买家诉求）</li>
  * </ul>
  */
 @RestController
@@ -68,13 +69,15 @@ public class V2AdminSecondhandDisputeController {
         }
         CursorPage<SecondhandOrder> page =
                 disputes.pageWithArbitrations(actor.tenantId(), trimmed, Math.max(1, Math.min(limit, 100)));
+        // V179：一页一次批量取到账期截止，期外案件不能出退款裁决——让运营裁决前就看得到，而不是点了报错
+        java.util.Map<PublicId, java.time.Instant> holdUntil = trade.payoutHoldUntilOf(actor.tenantId(),
+                page.items().stream().map(SecondhandOrder::orderId).toList());
         List<DisputeItemView> items = page.items().stream()
                 .flatMap(order -> order.arbitrations().stream()
                         .filter(caseItem -> caseItem.state() == ArbitrationCase.State.FILED)
-                        .map(caseItem -> toItem(order, caseItem)))
+                        .map(caseItem -> toItem(order, caseItem, holdUntil.get(order.orderId()))))
                 .toList();
-        return new DisputeQueueView(items, page.nextCursor(), page.hasMore());
-    }
+        return new DisputeQueueView(items, page.nextCursor(), page.hasMore());    }
 
     /** 裁决：判买家/卖家/平台，reason 必填。 */
     @PostMapping("/{orderId}/ruling")
@@ -94,6 +97,7 @@ public class V2AdminSecondhandDisputeController {
         ArbitrationCase.Ruling ruling = switch (body.judgement()) {
             case BUYER -> ArbitrationCase.Ruling.REFUND_FULL;
             case SELLER -> ArbitrationCase.Ruling.RELEASE_ESCROW;
+            case MEDIATED -> ArbitrationCase.Ruling.MEDIATED;
             case PLATFORM -> ArbitrationCase.Ruling.DISMISS_CLAIM;
         };
         Money refund = ruling.requiresRefund() ? order.paidAmount() : null;
@@ -125,7 +129,23 @@ public class V2AdminSecondhandDisputeController {
                                   String buyerId, String sellerId, String caseId,
                                   String claim, String applicantId, String respondentId,
                                   String state, java.time.Instant filedAt,
-                                  java.time.Instant evidenceDeadline) {
+                                  java.time.Instant evidenceDeadline,
+                                  /**
+                                   * 货款到账期截止时刻（V179）：{@code null} = 没有到账期（未放款/已解冻/未启用），
+                                   * 也就是"平台已退出资金强制"，只能调解结案。非空且已过 = 同上；非空未到 = 期内可判退款。
+                                   */
+                                  java.time.Instant payoutHoldUntil,
+                                  /** 担保是否已放款：false = 钱还在担保户，退款随时可以判；true + 无到账期 = 期外只能调解。 */
+                                  boolean escrowReleased,
+                                  /** 买家实付（分）：judgement=BUYER 就是按这个金额全额退。 */
+                                  long paidAmountMinor,
+                                  /**
+                                   * 本单当前最多可退（分，V184）：已取货时 = 可退金额 − 冻结运费。
+                                   * 判买家全额退款超过它会被服务端 400 拒绝，运营应在点之前就看到。
+                                   */
+                                  long refundableCeilingMinor,
+                                  /** 上述两个金额的币种（与订单实付同源，Money 值对象伴生）。 */
+                                  String currency) {
     }
 
     public record DisputeQueueView(List<DisputeItemView> items, String nextCursor, boolean hasMore) {
@@ -136,7 +156,11 @@ public class V2AdminSecondhandDisputeController {
                                 String approvalRef) {
     }
 
-    public enum Judgement { BUYER, SELLER, PLATFORM }
+    /**
+     * 裁决档位。MEDIATED 与 PLATFORM 的区别是大白话里的"谈成了"和"买家输了"：
+     * 前者要运营把双方约定与履行情况写进 reason（必填），后者只表示诉求不成立。
+     */
+    public enum Judgement { BUYER, SELLER, PLATFORM, MEDIATED }
 
     public record RulingView(String orderId, String caseId, String state, String ruling,
                             java.time.Instant ruledAt) {
@@ -144,7 +168,8 @@ public class V2AdminSecondhandDisputeController {
 
     // ------------------------------------------------------------------ 内部
 
-    private static DisputeItemView toItem(SecondhandOrder order, ArbitrationCase caseItem) {
+    private DisputeItemView toItem(SecondhandOrder order, ArbitrationCase caseItem,
+                                   java.time.Instant payoutHoldUntil) {
         return new DisputeItemView(
                 order.orderId().value(),
                 order.orderNo(),
@@ -158,7 +183,12 @@ public class V2AdminSecondhandDisputeController {
                 AdminStateVocabulary.requireEmitted("DisputeQueueList.state", caseItem.state().name(),
                         caseItem.caseId()),
                 caseItem.filedAt(),
-                caseItem.evidenceDeadline());
+                caseItem.evidenceDeadline(),
+                payoutHoldUntil,
+                order.escrowState() == com.feige.v2.commerce.domain.trade.TradeEscrowState.RELEASED,
+                order.paidAmount().minor(),
+                trade.refundCeilingOf(order).minor(),
+                order.paidAmount().currency());
     }
 
     private static void requireAdmin(ActiveTenant actor) {

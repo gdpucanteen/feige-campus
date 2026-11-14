@@ -94,3 +94,107 @@ describe('我的还价页（V131）', () => {
     wrapper.unmount()
   })
 })
+
+describe('我的还价页 · 分支补齐', () => {
+  it('空列表 → 空态，不渲染列表容器', async () => {
+    trade.listMySecondhandOffers.mockResolvedValue(page([]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('暂无还价')
+    expect(wrapper.find('.v2-offers__list').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('商品已删除的还价：标题位给兜底文案，不留空白', async () => {
+    trade.listMySecondhandOffers.mockResolvedValue(page([offer({ listingTitle: null })]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('商品已删除')
+    wrapper.unmount()
+  })
+
+  it('重复点同一个页签不重复请求（避免每次点都白拉一次）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { switchTab: (tab: 'MINE' | 'RECEIVED') => void }
+    await vm.switchTab('MINE')
+    await flushPromises()
+    expect(trade.listMySecondhandOffers).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('操作进行中再次点击被拦住，只发一次请求', async () => {
+    let release: (() => void) | undefined
+    trade.acceptSecondhandOffer.mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve(offer({ state: 'ACCEPTED' }))
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      rows: Array<Record<string, unknown>>
+      accept: (row: Record<string, unknown>) => Promise<void>
+    }
+    const first = vm.accept(vm.rows[0])
+    await vm.accept(vm.rows[0])
+    expect(trade.acceptSecondhandOffer).toHaveBeenCalledTimes(1)
+    release?.()
+    await first
+    wrapper.unmount()
+  })
+
+  it('接受失败：toast 如实提示，行状态不被改成已接受', async () => {
+    trade.acceptSecondhandOffer.mockRejectedValueOnce(new Error('已被别人抢先用掉'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      rows: Array<Record<string, unknown>>
+      accept: (row: Record<string, unknown>) => Promise<void>
+    }
+    await vm.accept(vm.rows[0])
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '操作失败，请重试' }))
+    expect(vm.rows[0].state).toBe('PENDING')
+    wrapper.unmount()
+  })
+
+  it('时限（V182）：PENDING 播还价有效期、ACCEPTED 播下单截止、终态与已过点不播、坏时间不出 Invalid Date', async () => {
+    trade.listMySecondhandOffers.mockResolvedValue(page([
+      offer({ id: 'of-pending', expiresAt: '2099-01-01T10:00:00Z' }),
+      offer({ id: 'of-accepted', state: 'ACCEPTED', expiresAt: '2099-01-01T10:00:00Z' }),
+      offer({ id: 'of-expired', state: 'EXPIRED', expiresAt: '2099-01-01T10:00:00Z' }),
+      offer({ id: 'of-past', expiresAt: '2020-01-01T10:00:00Z' }),
+      offer({ id: 'of-bad', expiresAt: 'not-a-date' }),
+    ]))
+    const wrapper = await mountPage()
+    const text = wrapper.text()
+    expect(text.split('还价有效期至').length - 1, '只有待处理那张播还价有效期').toBe(1)
+    expect(text.split('前下单').length - 1, '只有已接受那张播下单截止').toBe(1)
+    expect(text).not.toContain('Invalid Date')
+    wrapper.unmount()
+  })
+
+  it('时限人称（V186 修正）：收到的还价 ACCEPTED 播"买家须在…"，不能播成"须在…前下单"', async () => {
+    trade.listReceivedSecondhandOffers.mockResolvedValue(page([
+      offer({ id: 'of-r-acc', state: 'ACCEPTED', buyerId: 'u-peer', expiresAt: '2099-01-01T10:00:00Z' }),
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { switchTab: (tab: string) => Promise<void> | void }
+    await vm.switchTab('RECEIVED')
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('买家须在')
+    // 买家视角那句的结尾是"（逾期报价失效）"；卖家这一侧出现它就说明人称串了
+    expect(text).not.toContain('（逾期报价失效）')
+    expect(text).not.toContain('Invalid Date')
+    wrapper.unmount()
+  })
+
+  it('跨页返回：首帧不重拉，之后每次 didShow 都静默刷新', async () => {
+    const wrapper = await mountPage()
+    // 页面把刷新钩子交给 Taro.useDidShow；桩里取页面注册的那个回调直接驱动
+    const didShow = taro.useDidShow.mock.calls[0]?.[0] as () => void
+    expect(trade.listMySecondhandOffers).toHaveBeenCalledTimes(1)
+    didShow()
+    await flushPromises()
+    expect(trade.listMySecondhandOffers).toHaveBeenCalledTimes(1)
+    didShow()
+    await flushPromises()
+    expect(trade.listMySecondhandOffers).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+})

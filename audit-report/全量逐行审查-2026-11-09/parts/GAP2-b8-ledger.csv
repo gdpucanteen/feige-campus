@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b8,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/CommerceSettlementWorker.java,1-267,完整读,267,有问题,GAP2-P3-006,先路由回执后标记顺序正确；default 分支未知 kind 仍按 fundsMoved 标记终态，缺硬拒,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/JpegMetadataStripper.java,1-125,完整读,125,无问题,已读 1-125，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/jobs/DurableJobRunner.java,1-121,完整读,121,无问题,已读 1-121，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaImageInspector.java,1-234,完整读,234,无问题,已读 1-234，无问题；五种格式头部宽高解析均有长度预检,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java,1-299,完整读,299,有问题,GAP2-P3-005,findForOwner 双重归属收敛正确；233 行方法体缺换行格式瑕疵,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushTaskWorker.java,1-265,完整读,265,有问题,GAP2-P3-003,租约/游标/三态正确；parseScopeList 手写 JSON 解析脆弱,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/CourseRating.java,1-101,完整读,101,无问题,已读 1-101；score 0.5~5.0 与 scale<=1 校验在 compact 构造器,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/QuestionBankItem.java,1-48,完整读,48,无问题,已读 1-48，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/RatingAggregate.java,1-138,完整读,138,无问题,已读 1-138；直方图派生无读改写,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2UserNotificationSettingsController.java,1-88,完整读,88,无问题,已读 1-88；quiet 时间格式校验在 NotificationApplicationService:382-391 显式 400,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/rating/RatingApplicationService.java,1-515,完整读,515,有问题,GAP2-P3-002,越权与租户校验齐全；questionsForPractice 逐题 findWithAnswer 为 N+1,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushTask.java,1-82,完整读,82,无问题,已读 1-82，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/Course.java,1-61,完整读,61,无问题,已读 1-61，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/CourseSession.java,1-73,完整读,73,无问题,已读 1-73，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/ScheduleApplicationService.java,1-357,完整读,357,无问题,已读 1-357；导入幂等/整体替换/租户校验齐全,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/Teacher.java,1-37,完整读,37,无问题,已读 1-37，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/TermWeek.java,1-81,完整读,81,无问题,已读 1-81；周推导无运行期猜测,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/IndexBuildRun.java,1-170,完整读,170,无问题,已读 1-170，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchApplicationService.java,1-304,完整读,304,有问题,GAP2-P3-001,策略下推+降级同 filter+出口脱敏正确；269-271 私有方法 sanitized 死代码,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchDocument.java,1-96,完整读,96,无问题,已读 1-96，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/schedule/CourseMaterial.java,1-34,完整读,34,无问题,已读 1-34，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/push/AdminPushApplicationService.java,1-219,完整读,219,无问题,已读 1-219；校级管理员收窄本校/平台 viewScope 校验齐全,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/VirusScanGateway.java,1-28,完整读,28,无问题,已读 1-28，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/StatsCounterGateway.java,1-38,完整读,38,无问题,已读 1-38，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationChannelGateway.java,1-70,完整读,70,无问题,已读 1-70，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/media/MediaApplicationService.java,1-1198,完整读,1198,有问题,GAP2-P3-004,安全基线齐全；enforceQuota 读-判存在并发过配额窗口,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/NotificationPreferenceGateway.java,1-155,完整读,155,无问题,已读 1-155；免打扰跨零点语义正确,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/OperationAuditGateway.java,1-157,完整读,157,无问题,已读 1-157，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/OutboxRepository.java,1-40,完整读,40,无问题,已读 1-40，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/PageTemplateRepository.java,1-70,完整读,70,无问题,已读 1-70，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/PolicyFilter.java,1-94,完整读,94,无问题,已读 1-94；noWiderThan 收窄断言正确,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/QuestionAccessGateway.java,1-24,完整读,24,无问题,已读 1-24，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/QuestionBankRepository.java,1-33,完整读,33,无问题,已读 1-33；listStems SQL 层不取答案列,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2WithdrawalController.java,1-206,完整读,206,无问题,已读 1-206；自助提现 fail-closed 503 与 capability=false 同源,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/RateLimitDecision.java,1-22,完整读,22,无问题,已读 1-22，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/RateLimitStore.java,1-35,完整读,35,无问题,已读 1-35，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ScheduleRepository.java,1-96,完整读,96,无问题,已读 1-96，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SearchBuildRunRepository.java,1-28,完整读,28,无问题,已读 1-28，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchMirrorStore.java,1-104,完整读,104,无问题,清单路径写 platform/search/，实际文件在 platform/port/（包已迁移），已按实际文件读完 1-104,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2WalletController.java,1-328,完整读,328,无问题,已读 1-328；渠道收窄/幂等键/回读订单正确,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/SettlementGateway.java,1-39,完整读,39,无问题,已读 1-39，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchHit.java,1-61,完整读,61,无问题,已读 1-61，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2CommentController.java,1-288,完整读,288,无问题,已读 1-288；可见性全交领域，交付层不重复判定,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/search/SearchPort.java,1-76,完整读,76,无问题,已读 1-76，无问题,GAP2@wave1
+GAP2-b8,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/AdminIpWhitelistProperties.java,1-152,完整读,152,无问题,已读 1-152；IPv6 启用白名单时拒绝，空配=不限,GAP2@wave1

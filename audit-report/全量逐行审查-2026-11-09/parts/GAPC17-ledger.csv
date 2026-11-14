@@ -1,0 +1,9 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/security/CachingAdminIpWhitelistMatcherTest.java,143,完整读,143,无问题,,已读 1-143，无问题,GAP@wave1
+GAPC17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/security/CallbackIpAllowlistFilterTest.java,126,完整读,126,无问题,,已读 1-126，无问题,GAP@wave1
+GAPC17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/security/GatewayGateAndTraceFilterTest.java,206,完整读,206,无问题,,已读 1-206，无问题,GAP@wave1
+GAPC17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/security/RateLimitFilterTest.java,292,完整读,292,有问题,GAPC17-P3-001,storeFailureFailsOpen 未断言 WARN 日志,GAP@wave1
+GAPC17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/security/WriteGateTest.java,112,完整读,112,无问题,,已读 1-112，无问题,GAP@wave1
+GAPC17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/sse/AdminReviewNotificationHubLimitTest.java,101,完整读,101,有问题,GAPC17-P2-001,配额回收只测 clearAll，未测单 emitter 摘除归还,GAP@wave1
+GAPC17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/sse/AdminReviewNotificationHubTest.java,145,完整读,145,有问题,GAPC17-P2-001,关联确认 complete() 不同步触发 onCompletion，真实摘除路径未测,GAP@wave1
+GAPC17,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java,263,完整读,512,有问题,GAPC17-P3-002,peer 未验证测试仅断言帧 type 未断言 code（本批次读 251-512 行）,GAP@wave1

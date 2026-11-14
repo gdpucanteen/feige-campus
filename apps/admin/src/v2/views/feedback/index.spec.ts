@@ -4,7 +4,8 @@
  * 核心是"页面文案必须与服务端落点一致"：
  * reply 文本必填且**自 V36 起有落点**（feedback_ticket.reply_ciphertext）→ 成功文案说
  *   "状态推进 + 说明已保存"（不再谎称"不落库"，那与同页渲染的 repliedAt 列自相矛盾）；
- * RESOLVED/REJECTED 在服务端收敛到同一个关单动作 → 页面只给一个结单按钮，且状态守卫按服务端语义。
+ * RESOLVED/REJECTED 自 V166 起分别落 feedback_ticket.outcome，页面给出两个按钮，
+ * 结单结论通过 Feedback.outcome 回显；状态守卫仍按服务端语义（OPEN/HANDLING 可结单）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -124,28 +125,48 @@ describe('反馈工单页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('状态守卫：受理只对 OPEN，结单对 OPEN/IN_PROGRESS', async () => {
-    mockAdminApi.listFeedback.mockResolvedValue(pageBody([row({ state: 'RESOLVED' })]))
+  it('状态守卫：受理只对 OPEN，结单/驳回对 OPEN/HANDLING', async () => {
+    mockAdminApi.listFeedback.mockResolvedValue(pageBody([row({ state: 'HANDLING' })]))
     const wrapper = await mountPage()
-    expect(wrapper.vm.closable(row({ state: 'RESOLVED' }))).toBe(false)
+    expect(wrapper.vm.closable(row({ state: 'HANDLING' }))).toBe(true)
+    expect(wrapper.vm.closable(row({ state: 'OPEN' }))).toBe(true)
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'IN_PROGRESS')
     expect(wrapper.vm.dialogVisible).toBe(false)
     expect(mockElMessage.warning).toHaveBeenCalledWith('当前状态下不可执行该操作')
     wrapper.unmount()
   })
 
-  it('结单：state=RESOLVED 走同一路由（已受理的工单也要按得动）', async () => {
+  it('结单：state=RESOLVED，结论落 outcome=RESOLVED（已受理的工单也要按得动）', async () => {
     // 以前这里种的是 IN_PROGRESS —— 那一格根本不会出现在行上，于是「结单」按钮对已受理工单永远不可点，
     // 用例还全绿：真正的行状态 HANDLING 从没被测过。
     mockAdminApi.listFeedback.mockResolvedValue(pageBody([row({ state: 'HANDLING' })]))
-    mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'CLOSED' }))
+    mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'CLOSED', outcome: 'RESOLVED' }))
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'RESOLVED')
     wrapper.vm.reply = '问题已修复并复核'
     await wrapper.vm.confirm()
     await flushPromises()
     expect(mockAdminApi.replyFeedback).toHaveBeenCalledWith({ feedbackId: ID, reply: '问题已修复并复核', state: 'RESOLVED' })
-    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('已结单'))
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('已解决'))
+    wrapper.unmount()
+  })
+
+  it('驳回：state=REJECTED 与结单走不同按钮，回显 outcome=REJECTED', async () => {
+    mockAdminApi.listFeedback.mockResolvedValue(pageBody([row({ state: 'HANDLING' })]))
+    mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'CLOSED', outcome: 'REJECTED' }))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'REJECTED')
+    wrapper.vm.reply = '证据不足，不予处理'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.replyFeedback).toHaveBeenCalledWith({
+      feedbackId: ID,
+      reply: '证据不足，不予处理',
+      state: 'REJECTED',
+    })
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('已驳回'))
+    expect(wrapper.vm.feedbackOutcomeText('REJECTED')).toBe('已驳回')
+    expect(wrapper.vm.feedbackOutcomeTag('REJECTED')).toBe('danger')
     wrapper.unmount()
   })
 
@@ -181,6 +202,26 @@ describe('反馈工单页（V2）', () => {
             '行由服务端筛；替身照样回两行时页面不许自己再筛一遍——那会掩盖"服务端根本没筛"这个事实')
       .toHaveLength(2)
     expect(wrapper.vm.shortId(undefined)).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('关闭/驳回走「更多操作」：未知命令不误开，两个终态命令仍走同一状态守卫', async () => {
+    mockAdminApi.listFeedback.mockResolvedValue(pageBody([row()]))
+    const wrapper = await mountPage()
+    const pending = wrapper.vm.list.rows.value[0]
+
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    wrapper.vm.rowCommand(pending)('UNKNOWN')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+
+    wrapper.vm.rowCommand(pending)('RESOLVED')
+    expect(wrapper.vm.activeState).toBe('RESOLVED')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+
+    wrapper.vm.dialogVisible = false
+    wrapper.vm.rowCommand(pending)('REJECTED')
+    expect(wrapper.vm.activeState).toBe('REJECTED')
+    expect(wrapper.vm.dialogVisible).toBe(true)
     wrapper.unmount()
   })
 })

@@ -1,0 +1,4 @@
+id,file,line,severity,category,title,detail,reviewer
+GAPB23-01,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java,32-33;42-43,P3,冗余代码,重复 import,PublicId 与 TimeProvider 在 32/33 行与 42/43 行各重复 import 一次；Java 合法但冗余，建议删除 42-43 行,GAP@wave1
+GAPB23-02,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminErrandControllerTest.java,746,P3,文案损坏,DisplayName 乱码,"@DisplayName(\"P3-29 时段：越界分钟 400４位置）不进用例、不落审计\") 中 \"400４位置）\" 为错码拼接，疑为 \"400（越界）\" 原意，影响测试报告可读性",GAP@wave1
+GAPB23-03,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminApprovalControllerTest.java,149-160,P3,测试覆盖,REJECT 回执形状零覆盖,decidesApproval 桩按 decide(REJECT,"证据不足") 精确匹配却返回 APPROVED 单+APPROVE 决策造的视图，断言 $.state=APPROVED/decision=APPROVE 只是回放桩假象；REJECT 真实回执形状未覆盖,GAP@wave1

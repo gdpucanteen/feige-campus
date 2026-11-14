@@ -134,6 +134,14 @@ public final class AdminAuditService {
         VERIFICATION_GRANT(false),
         /** 学校访问策略变更（影响全校学生的发布/浏览门槛） */
         SCHOOL_ACCESS_POLICY_CHANGE(false),
+        /**
+         * 全局论坛运行参数（{@code forum_setting} 单行）发生一次变更。
+         *
+         * <p>不设审批闸的理由：保存本身有乐观锁 + 必填理由 + 权限键（{@code forum.settings} 只属平台管理员），
+         * 一次保存影响的是"之后的请求"，可以再改回来；要双人复核的是资金动作。这里必须留的是
+         * **改之前是什么值**——行内 version/reason 只保留最新一份，改第二次就把上一份覆盖了（W2-T-P1-001）。
+         */
+        FORUM_SETTINGS_UPDATE(false),
         /** 内容审核通过 */
         CONTENT_APPROVE(false),
         /** 内容审核驳回 */
@@ -160,6 +168,8 @@ public final class AdminAuditService {
         COMMENT_DELETE(false),
         /** 平台级跨校读取 */
         CROSS_TENANT_READ(false),
+        /** 平台级跨校读模型派生重算（写 cross_tenant_analytics_view） */
+        CROSS_TENANT_REFRESH(false),
         /** 导出任务创建（明细行仍由各自的 subject 导出） */
         EXPORT_CREATE(false),
         /** 公告发布 */
@@ -198,8 +208,16 @@ public final class AdminAuditService {
         PAGE_ROLLBACK(false),
         /** 新建板块 */
         BOARD_CREATE(false),
+        /** 编辑板块（名称/描述/仅认证可发帖/排序/上下线；V157） */
+        BOARD_UPDATE(false),
         /** 新建活动 */
         ACTIVITY_CREATE(false),
+        /** 编辑活动文案三格（标题/正文/地点；V158） */
+        ACTIVITY_UPDATE(false),
+        /** 取消活动并作废全部有效报名（V159） */
+        ACTIVITY_CANCEL(false),
+        /** 结算封账：活动结束后把 SETTLED 与出勤/候补快照落定（V161） */
+        ACTIVITY_SETTLE(false),
         /** 管理员核验活动签到（扫码核销；重复扫码幂等不重复记账） */
         ACTIVITY_CHECK_IN(false),
         /** 管理员敏感查看跑腿订单联系方式（真实手机号；理由必填，响应不含收货码） */
@@ -225,6 +243,11 @@ public final class AdminAuditService {
         ERRAND_RISK_MARK(false),
         /** 管理员判定骑手违约回退（订单过期 + 用户全额退款 + 对骑手投递扣款；原因即审计理由，审批引用必带） */
         ERRAND_RIDER_DEFAULT(true),
+        /**
+         * 管理员定向邀约骑手接某张单（V175）：只写邀约行，不改订单接单状态，也不动钱，
+         * 因此不要求第二人审批（与 {@code ERRAND_RIDER_DEFAULT} 的"直接把单塞给他"不同）。
+         */
+        ERRAND_RIDER_INVITE(false),
         /** 管理员审批骑手资质（落 approved_at/approved_by，待审 → 可接单；重复审批 409，审批引用必带） */
         ERRAND_RIDER_APPROVE(false),
         /** 管理员停用 / 解除停用骑手（suspendedUntil 为空即解除；原因即审计理由，审批引用必带） */
@@ -406,6 +429,20 @@ public final class AdminAuditService {
 
     public Optional<OperationAuditGateway.OperationAuditEntry> entryOf(PublicId entryId) {
         return audit.findById(entryId);
+    }
+
+    /**
+     * 全局单行配置的变更历史（调用方必须已过权限键闸门；动作码是常量，不接受客户端传入）。
+     *
+     * <p>与 {@link #listForActor} 的分工写在这里免得将来有人"顺手复用"：那两条是"我做过什么"的自查，
+     * 这一条是"这一行被谁改过"的核查。前者按 actor 收窄是对的，后者按 actor 收窄就等于看不到别人的修改。
+     */
+    public CursorPage<OperationAuditGateway.OperationAuditEntry> listGlobalChanges(SensitiveAction action,
+                                                                                  String targetType,
+                                                                                  PublicId cursor, int limit) {
+        Objects.requireNonNull(action, "action");
+        requirePaging(limit);
+        return audit.listByActionAcrossTenants(action.actionCode(), targetType, cursor, limit);
     }
 
     /**

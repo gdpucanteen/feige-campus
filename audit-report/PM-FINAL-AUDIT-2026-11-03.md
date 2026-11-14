@@ -1,10 +1,13 @@
-# 肥哥校园 V2 全量功能与质量终审报告（PM 终审版 v1.1）
+# 肥哥校园 V2 全量功能与质量终审报告（PM 终审版 v1.2）
 
 **审查日期**：2026-11-03  
+**现状对账**：2026-11-06  
 **审查范围**：`server-v2`、`apps/mini-program`、`apps/admin`、`packages/*`、`docker-v2`、`k8s-v2`、`scripts/v2`  
 **审查方式**：代码逐链路阅读 + 契约/迁移/权限机械对账 + 静态门禁 + 类型检查 + 后端编译  
-**未执行**：Docker 集成测试、真实微信支付沙箱、真实回调、双副本 WS、微信真机、支付/提现并发压测  
-**最终结论**：**当前不是“功能完善版”，应判定为“有条件 NO-GO”**。功能广度已接近成熟平台，但存在 **5 个 P0 级逻辑/资金/合规缺陷**、**14 个 P1 级治理与联动缺口**、**10 个 P2/完善度缺口**。P0 修完并补齐运行时证据前，不应对外宣称“无 bug、功能完善、可上线”。
+**未执行**：真实微信支付沙箱、真实回调、双副本 WS、微信真机、支付/提现并发压测  
+**最终结论（2026-11-06 对账）**：**仍不是“功能完善/可上线”状态，但“5 个 P0 全开”的旧表述已过期**。当前是 **3/5 P0 已修（P0-01/04/05）、2/5 P0 为并行 WIP（P0-02/03）**；**12/14 P1 已修/复核，2/14 P1 为 WIP（P1-01/02）**；E3 外部证据（微信沙箱、双副本 WS、真机、告警送达）仍缺失。因此发布结论仍是 **NO-GO**，但理由从“P0 全开”更新为“2 个 P0 未落链 + 外部证据未齐”。
+
+> **执行状态以 [PM-EXEC-PROGRESS-2026-11-03.md](file:///C:/Users/Admin/Desktop/feige-campus/audit-report/PM-EXEC-PROGRESS-2026-11-03.md) 为准。** 本报告下方“缺陷登记册”保留原始发现与修复要求；已修项在状态表中标注 DONE，不再当作待修项。
 
 > **版本说明**：本版已把 v1.0 的勘误与补充合并进主报告。关键更正：
 > 1）`requiresApproval=true` 共 20 个，审批中心覆盖 7 个，未覆盖 13 个 = 12 个跑腿/履约动作 + 1 个 `BALANCE_ADJUST`，不是“13 个跑腿动作”；
@@ -12,7 +15,35 @@
 > 3）P1-02 的真正缺口是“退款命令进入队列后失败/回执丢失，订单没有失败回执消费者”，不是同步拒绝；
 > 4）P0-04 当前微信出款适配器只返回 `ACCEPTED_ASYNC`，同步成功路径是未来/其他网关的条件风险；
 > 5）P0-05 需要先拿到 B 校 `businessEventId`，不是可枚举漏洞，但一旦获得即可跨租户记账。
-> 结论方向不变。
+
+## 0.0 现状对账（2026-11-06，必须优先阅读）
+
+| 卡 | 状态 | 当前读数/证据 |
+|---|---|---|
+| P0-01 定时帖编辑绕过重审 | **DONE** | `ContentScheduledEditReviewTest` 5/5、content 模块 187/187、真库 IT 2/2；证据 `audit-evidence/20261103-pmx-p0-01/` |
+| P0-02 跑腿售后重复退款 | **DELEGATED WIP** | 并行 commerce WIP；只读复跑 `ErrandV4FulfillmentFlowTest + ErrandSettlementIdempotencyTest` **47/47**；未落链、无 P0-02 真库 IT，不能签收 |
+| P0-03 退款在途重投收益 | **DELEGATED WIP** | 同上 47/47；未落链、无真库 IT，不能签收 |
+| P0-04 真实出款双出 | **DONE** | money 134/134、真库 IT 2/2、契约 202/202；E3 微信沙箱未跑 |
+| P0-05 跨校资金红冲 | **DONE** | money 134/134、真库 IT 9/9、契约 202/202；Finance/Security 签字未完成 |
+| P1-01 强制退款审批号当工单号 | **DELEGATED WIP** | 当前 `V2AdminOrderController` 仍把 approvalId 传入 ticketId；WIP 未落链 |
+| P1-02 二手退款队列失败无重投 | **DELEGATED WIP** | 当前 `SETTLEMENT_SUBMIT` 仍只扫 completed 单；WIP 未落链 |
+| P1-03/04 审批覆盖与统一校验 | **DONE** | D2=9 个真资金审批 + 11 个假标记删除；platform 410/410、web 1079/1079、矩阵 2/2 |
+| P1-05 资金出口 MFA | **DONE** | web 24/24、admin 42/42；真实 TOTP 浏览器 E2E 未跑 |
+| P1-06/07/08 权限键漂移 | **DONE** | admin 41/41；真实登录态 E2E 未跑 |
+| P1-09 私信发起方自接受 | **DONE** | social 9/9 |
+| P1-10 注销后不能重注册 | **DONE** | HEAD 既有匿名化机制 + 真库 IT 1/1；释放有最长约 1 小时+批处理延迟 |
+| P1-11 通知类目死路 | **DONE** | 新增 2 例；mini 全量 1955/1955（后续 2020/2020） |
+| P1-12 举报结果通知无结论 | **VERIFIED-EXISTING** | HEAD 已有 outcome 回读+结果页；social 10/10 |
+| P1-13 媒体删除链 | **DONE** | 删除级联/回收在 HEAD 闭环；V142 隐私政策章节；迁移 142/142 |
+| P1-14 自助提现 capability/POST | **DONE（D1=关闭并隐藏）** | capability 恒 false、POST 503 同源；web 12/12、mini 40/40 |
+| P2-01～10 | **按 D7 处理** | 隐藏入口/删假权重/明确不承诺；详见进度台账与 `0e73380d` |
+
+**结论**：
+
+- 旧报告的“5 个 P0 全开”**已过期**；截至 2026-11-06 是 **3 个 DONE、2 个 WIP**。
+- 旧报告的“14 个 P1 全开”**已过期**；当前 **12 个 DONE/VERIFIED、2 个 WIP**。
+- **仍不能发布**：P0-02/03 未落链且无真库 IT；P1-01/02 未落链；E3 外部证据未齐；资金/安全签字未完成。
+- 本报告下方 P0/P1 详细章节保留“原始缺陷与修复要求”，状态以本节和进度台账为准。
 
 ---
 
@@ -23,25 +54,40 @@
 | 产品定位 | V2-only 校园社区 + 二手担保交易 + 校园跑腿 + 平台资金/运营后台 |
 | 功能广度 | 覆盖 455 个 API、49 个小程序页面、62 条后台路由、160 张表；广度强 |
 | 核心账务 | 双分录、担保、结算、四方对账、补偿设计强，是系统最扎实的部分 |
-| 逻辑正确性 | **不是零缺陷**：定时帖可绕过重审、跑腿可重复退款、退款在途仍可重投收益、出款可双出 |
-| 治理一致性 | 审批中心只覆盖 7 个订单动作；13 个 `requiresApproval` 动作未覆盖；资金出口漏 MFA |
-| 真实可用性 | 自助提现 503；钱包资金无消费出口；媒体删除链未闭环；广告位/C 端、课表/课件、骑手收益明细未闭环 |
-| 发布结论 | **P0 未修前 NO-GO；修完 P0 + 集成/E2E + 外部能力证据后，才可进入 RC** |
+| 逻辑正确性 | 原始发现 5 个 P0；截至 2026-11-06 **3 个 DONE、2 个 WIP**（P0-02/03 未落链） |
+| 治理一致性 | P1-03/04/05 已 DONE：D2 收敛为 9 个真资金审批、11 个假标记删除；资金出口已接 MFA |
+| 真实可用性 | P1-13/14 已按 D5/D1 处理；广告位/课表/骑手收益明细仍按 D7 隐藏/延后 |
+| 发布结论 | **仍 NO-GO**：P0-02/03、P1-01/02 未落链；E3 沙箱/双副本 WS/真机/告警未跑 |
 | PM 最该先拍板 | 自助提现是否首发；审批/MFA 覆盖范围；媒体删除承诺；账号注销后能否重注册；首发外部能力清单 |
 
-## 0.1 五个 P0
+## 0.1 五个 P0（含 2026-11-06 状态）
 
-| ID | 缺陷 | 影响 |
+| ID | 缺陷 | 影响 | 现状 |
+|---|---|---|---|
+| P0-01 | 定时发布帖编辑后绕过重审，到点直接发布 | 内容合规绕过，可发布违规内容 | **DONE**（单测 5/5、模块 187/187、IT 2/2） |
+| P0-02 | 跑腿售后期争议可重复裁决，派生两笔全额退款 | 同一单双退，资金损失 | **DELEGATED WIP**（只读 47/47，未落链/无 IT） |
+| P0-03 | 跑腿退款在途时，结算扫描仍重投骑手收益 | 买家退款 + 骑手收益两头出钱 | **DELEGATED WIP**（只读 47/47，未落链/无 IT） |
+| P0-04 | 真实出款“钱已出、余额又退回/可再提” | 渠道已打款，余额又解冻，可再次提现 | **DONE**（money 134/134、IT 2/2；E3 沙箱未跑） |
+| P0-05 | 跨校资金红冲未校验原分录租户 | 租户隔离缺口，可跨校冲账 | **DONE**（money 134/134、IT 9/9；签字未完成） |
+
+## 0.2 十四个 P1（含 2026-11-06 状态）
+
+| ID | 缺陷 | 现状 |
 |---|---|---|
-| P0-01 | 定时发布帖编辑后绕过重审，到点直接发布 | 内容合规绕过，可发布违规内容 |
-| P0-02 | 跑腿售后期争议可重复裁决，派生两笔全额退款 | 同一单双退，资金损失 |
-| P0-03 | 跑腿退款在途时，结算扫描仍重投骑手收益 | 买家退款 + 骑手收益两头出钱 |
-| P0-04 | 真实出款“钱已出、余额又退回/可再提” | 渠道已打款，余额又解冻，可再次提现 |
-| P0-05 | 跨校资金红冲未校验原分录租户 | 租户隔离缺口，可跨校冲账 |
-
-## 0.2 十四个 P1
-
-P1-01 强制退款把审批单号当退款工单号；P1-02 二手退款队列失败后无重投出口；P1-03 审批中心只覆盖 7 个动作；P1-04 13 个 `requiresApproval` 动作只校验 approvalId 非空；P1-05 强制退款/提现放款无 MFA；P1-06 页面发布权限键漂移；P1-07 安全策略页跨两个权限键；P1-08 积分商城核销 tab 跨键；P1-09 陌生私信发起方可自己接受；P1-10 注销后手机号/微信永久不能再注册；P1-11 通知类目空页 + hasMore 死路；P1-12 举报结果通知没有结论；P1-13 媒体删除链未闭环；P1-14 自助提现 capability 与 POST 不一致。
+| P1-01 | 强制退款把审批单号当退款工单号 | **DELEGATED WIP**（当前代码仍用 approvalId 当 ticketId） |
+| P1-02 | 二手退款队列失败后无重投出口 | **DELEGATED WIP**（当前扫描仍只覆盖 completed 单） |
+| P1-03 | 审批中心只覆盖 7 个动作 | **DONE**（D2：9 真审批 + 11 假标记删除） |
+| P1-04 | 13 个 `requiresApproval` 动作只校验 approvalId 非空 | **DONE**（统一校验/执行；矩阵 2/2） |
+| P1-05 | 强制退款/提现放款无 MFA | **DONE**（web 24/24、admin 42/42；TOTP E2E 未跑） |
+| P1-06 | 页面发布权限键漂移 | **DONE**（admin 41/41） |
+| P1-07 | 安全策略页跨两个权限键 | **DONE**（段级显隐） |
+| P1-08 | 积分商城核销 tab 跨键 | **DONE**（tab 级显隐） |
+| P1-09 | 陌生私信发起方可自己接受 | **DONE**（social 9/9） |
+| P1-10 | 注销后手机号/微信永久不能再注册 | **DONE**（HEAD 机制 + IT 1/1；释放有批处理延迟） |
+| P1-11 | 通知类目空页 + hasMore 死路 | **DONE**（mini 1955/1955） |
+| P1-12 | 举报结果通知没有结论 | **VERIFIED-EXISTING**（social 10/10） |
+| P1-13 | 媒体删除链未闭环 | **DONE**（HEAD 闭环 + V142 政策；迁移 142/142） |
+| P1-14 | 自助提现 capability 与 POST 不一致 | **DONE（D1=关闭并隐藏）**（web 12/12、mini 40/40） |
 
 ---
 
@@ -408,6 +454,8 @@ P1-01 强制退款把审批单号当退款工单号；P1-02 二手退款队列�
 
 ### P0-01 定时发布帖编辑后绕过重审，到点直接发布
 
+**现状（2026-11-06）：DONE。** `Content.editContent` 已对“过审持有”的 UNDER_REVIEW 帖清空 review/publishAt/机审结论并重置 SLA；`ContentScheduledEditReviewTest` 5/5、content 模块 187/187、真库 IT 2/2。证据见 `audit-evidence/20261103-pmx-p0-01/`。下列为原始缺陷与修复要求，保留用于审计追溯。
+
 **证据**：
 - 过审未到点：`Content.approve` 保持 `UNDER_REVIEW` 并记 `publishAt`。见 [Content.java:204](file:///C:/Users/Admin/Desktop/feige-campus/server-v2/feige-content/src/main/java/com/feige/v2/content/domain/Content.java#L204)。
 - 编辑：`editContent` 只在 `status == PUBLISHED` 时清空 `review`；`UNDER_REVIEW` 保留旧审核。见 [Content.java:378](file:///C:/Users/Admin/Desktop/feige-campus/server-v2/feige-content/src/main/java/com/feige/v2/content/domain/Content.java#L378)。
@@ -419,6 +467,8 @@ P1-01 强制退款把审批单号当退款工单号；P1-02 二手退款队列�
 **测试缺口**：`ContentScheduledPublishTest` 只有 hold/due/非法排期四个用例，无“编辑后不发布”。
 
 ### P0-02 跑腿售后期争议可重复裁决，派生两笔全额退款
+
+**现状（2026-11-06）：DELEGATED WIP，未签收。** 并行 commerce 泳道已在工作树加入“在途退款工单”守卫；本会话只读复跑 `ErrandV4FulfillmentFlowTest + ErrandSettlementIdempotencyTest` **47/47**，但代码未落链、无 P0-02 真库 IT，不能写成 DONE。下列为原始缺陷与修复要求。
 
 **证据**：
 - 第一次裁决支持用户：`settlementState == SETTLEMENT_FAILED` 允许进入退款分支，生成 T1。见 [ErrandOrder.java:824](file:///C:/Users/Admin/Desktop/feige-campus/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/errand/ErrandOrder.java#L824)。
@@ -434,6 +484,8 @@ P1-01 强制退款把审批单号当退款工单号；P1-02 二手退款队列�
 
 ### P0-03 跑腿退款在途时，结算扫描仍会重投骑手收益
 
+**现状（2026-11-06）：DELEGATED WIP，未签收。** 工作树已在 `SETTLEMENT_SUBMIT` completed 分支加入 `REFUND_REQUESTED` 跳过、`earningCommand` 加入退款在途 invariant；只读 47/47 绿，但未落链、无真库 IT。下列为原始缺陷与修复要求。
+
 **证据**：
 - `SETTLEMENT_SUBMIT` 的 completed 分支只判 `settlementState == SETTLED`，不判 `paymentState == REFUND_REQUESTED`。见 [ErrandCompletionService.java:419](file:///C:/Users/Admin/Desktop/feige-campus/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandCompletionService.java#L419)。
 - `replaySettlement` → `earningCommand` 无退款在途守卫。见 [ErrandOrder.java:472](file:///C:/Users/Admin/Desktop/feige-campus/server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/errand/ErrandOrder.java#L472)。
@@ -444,6 +496,8 @@ P1-01 强制退款把审批单号当退款工单号；P1-02 二手退款队列�
 **修复方向**：completed 分支在 `paymentState == REFUND_REQUESTED` 时跳过；补“退款在途 + 结算扫描”集成测试。
 
 ### P0-04 真实出款存在“钱已出、余额又退回/可再提”的双出路径
+
+**现状（2026-11-06）：DONE（E2），E3 未跑。** 已新增 V141 `channel_ref/channel_accepted_at`、`PAYOUT_ACCEPTED/STUCK` 状态；受理后禁止驳回/自动解冻；同步成功账本失败转 STUCK + 补偿工单；新增确认到账/失败端点与 UI。money 134/134、真库 IT 2/2、契约 202/202；微信沙箱未跑。下列为原始缺陷与修复要求。
 
 **证据**：
 - `completeWithdrawal` 先渠道出款，再落账本。见 [WalletApplicationService.java:282](file:///C:/Users/Admin/Desktop/feige-campus/server-v2/feige-money/src/main/java/com/feige/v2/money/application/WalletApplicationService.java#L282)。
@@ -457,6 +511,8 @@ P1-01 强制退款把审批单号当退款工单号；P1-02 二手退款队列�
 
 ### P0-05 跨校资金红冲：工单只校验本校，原分录没有校验归属
 
+**现状（2026-11-06）：DONE（E2）。** 已校验 `posting.tenantId == case.tenantId`、每腿 `sourceId == case.subjectId`；红冲即结单；新增候选原始事件查询端点 + 管理端下拉选择。money 134/134、真库 IT 9/9、契约 202/202；Finance/Security 签字未完成。下列为原始缺陷与修复要求。
+
 **证据**：
 - 控制器只校验工单属于本校：`requireCaseInTenant`。
 - `reverseAsCompensation` 只检查工单 OPEN，然后直接 `ledger.reverse(originalBusinessEventId, ...)`；不校验原分录属于该工单/本校，也不在红冲后关闭工单。见 [ReconciliationApplicationService.java:262](file:///C:/Users/Admin/Desktop/feige-campus/server-v2/feige-money/src/main/java/com/feige/v2/money/application/ReconciliationApplicationService.java#L262)。
@@ -467,6 +523,8 @@ P1-01 强制退款把审批单号当退款工单号；P1-02 二手退款队列�
 **修复方向**：校验 `posting.tenantId == case.tenantId`、原事件属于该工单差异；红冲成功后同事务推进/关闭工单。
 
 ## 7.2 P1（上线前应修或明确风险接受）
+
+> 当前状态见 §0.2：12 个 DONE/VERIFIED，2 个 DELEGATED WIP（P1-01/02）。下表保留原始缺陷与修复要求，不再代表全部未修。
 
 | ID | 缺陷 | 证据 | 影响 |
 |---|---|---|---|

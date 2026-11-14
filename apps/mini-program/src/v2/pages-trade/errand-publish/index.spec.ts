@@ -25,6 +25,8 @@ const { taro, trade } = vi.hoisted(() => ({
     createErrandOrder: vi.fn(),
     getErrandQuote: vi.fn(),
     getErrandCampus: vi.fn(),
+    getListing: vi.fn(),
+    getSecondhandErrandFee: vi.fn(),
   },
 }))
 
@@ -503,4 +505,82 @@ describe('发布跑腿单页', () => {
     wrapper2.unmount()
     wrapper.unmount()
   })
+
+/**
+ * 卖家「备好货 → 叫跑腿」（V172）：从二手订单进来时，价格由后台档位决定，
+ * 卖家没有输入框；确认弹窗必须出现；取不到价就停在原地并说明原因。
+ */
+describe('二手来源：智能估算运费与备货确认', () => {
+  async function mountFromOrder(sourceOrderId = 'ORDER-SH-1', listingId = 'LISTING-SH-1'): Promise<VueWrapper<unknown>> {
+    taro.useRouter.mockReturnValue({ params: { sourceOrderId, listingId } })
+    const mod = await import('./index.vue')
+    const wrapper = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })
+    await flushPromises()
+    return wrapper
+  }
+
+  async function fillRoute(wrapper: VueWrapper<unknown>): Promise<void> {
+    // 来源模式下没有"悬赏金额"输入框：地址 0/1、描述 2、价值声明 3
+    const inputs = wrapper.findAll('input')
+    await inputs[0]?.setValue('一号宿舍楼驿站')
+    await inputs[1]?.setValue('图书馆自习区')
+    const chips = wrapper.findAll('.v2-epub__chip')
+    await chips[0]!.trigger('tap')
+  }
+
+  it('按商品重量取档位价：提交的金额就是后台价，且带来源声明', async () => {
+    trade.getListing.mockResolvedValue({ weightGrams: 2_500 })
+    trade.getSecondhandErrandFee.mockResolvedValue({
+      enabled: true, priceable: true, feeMinor: 500, tierMaxWeightGrams: 3_000, requestedGrams: 2_500,
+    })
+    taro.showModal.mockResolvedValue({ confirm: true, cancel: false })
+    trade.createErrandOrder.mockResolvedValue({ id: 'order-epub-src-1', state: 'PAID' })
+
+    const wrapper = await mountFromOrder()
+    const vm = wrapper.vm as unknown as { secondhandFeeText: string; secondhandFeeBlocked: string }
+    expect(trade.getSecondhandErrandFee).toHaveBeenCalledWith(2_500)
+    expect(vm.secondhandFeeBlocked).toBe('')
+    expect(vm.secondhandFeeText).toContain('5')
+
+    await fillRoute(wrapper)
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+
+    // 确认弹窗先把"我先垫、结算扣"讲一遍；用户取消就什么都不发生
+    expect(taro.showModal).toHaveBeenCalledTimes(1)
+    const modal = taro.showModal.mock.calls[0]?.[0] as { content: string }
+    expect(modal.content).toContain('垫')
+    expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
+    const body = trade.createErrandOrder.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(body.feeAmountMinor).toBe(500)
+    expect(body.source).toEqual({ kind: 'SECONDHAND_ORDER', id: 'ORDER-SH-1' })
+    wrapper.unmount()
+  })
+
+  it('超最重档：停在原地并给出人工报价提示，不发起请求', async () => {
+    trade.getListing.mockResolvedValue({ weightGrams: 90_000 })
+    trade.getSecondhandErrandFee.mockResolvedValue({
+      enabled: true, priceable: false, overHeaviest: true, heaviestGrams: 5_000,
+    })
+    const wrapper = await mountFromOrder('ORDER-SH-2', 'LISTING-SH-2')
+    const vm = wrapper.vm as unknown as { secondhandFeeBlocked: string }
+    expect(vm.secondhandFeeBlocked).toContain('5')
+    expect(vm.secondhandFeeBlocked).toContain('人工')
+
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('商品没填重量：明确拦下，不让用户以为"填个价就行"', async () => {
+    trade.getListing.mockResolvedValue({ weightGrams: 0 })
+    const wrapper = await mountFromOrder('ORDER-SH-3', 'LISTING-SH-3')
+    const vm = wrapper.vm as unknown as { secondhandFeeBlocked: string }
+    expect(trade.getSecondhandErrandFee).not.toHaveBeenCalled()
+    expect(vm.secondhandFeeBlocked).toContain('重量')
+    wrapper.unmount()
+  })
+})
+
 })

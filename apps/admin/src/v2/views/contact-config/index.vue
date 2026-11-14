@@ -15,10 +15,21 @@
       <el-alert type="info" :closable="false" class="v2-contact-config__note"
                 :title="t('admin.v2.contactConfig.note')" />
 
+      <!-- 同 nav-config：加载失败要有可见错误块 + 重试，不能只留页头空壳 -->
+      <div v-if="!ready && loadError" class="v2-contact-config__loadfail" data-test="contact-config-loadfail">
+        <div>
+          <strong>{{ t('admin.v2.contactConfig.loadFailTitle') }}</strong>
+          <p class="v2-contact-config__hint">{{ t('admin.v2.contactConfig.loadFailHint') }}</p>
+          <p class="v2-contact-config__hint">{{ loadError }}</p>
+        </div>
+        <el-button type="primary" plain :loading="loading" @click="load">
+          {{ t('admin.v2.contactConfig.retry') }}
+        </el-button>
+      </div>
       <div v-if="ready" class="v2-contact-config__layout">
         <div class="v2-contact-config__section">
           <h4 class="v2-contact-config__group">{{ t('admin.v2.contactConfig.qrSection') }}</h4>
-          <el-form label-width="130px" class="v2-contact-config__form">
+          <el-form label-width="128px" class="v2-contact-config__form">
             <el-form-item :label="t('admin.v2.contactConfig.qrLabel')">
               <div class="v2-contact-config__row">
                 <el-image v-if="qrPreviewUrl" fit="contain" :src="qrPreviewUrl"
@@ -70,7 +81,8 @@
         </div>
       </div>
 
-      <template #footer>
+      <!-- 同 nav-config：加载失败时没有可保存内容，footer 不渲染 -->
+      <template v-if="ready" #footer>
         <el-button :disabled="saving" @click="load">{{ t('admin.v2.contactConfig.cancel') }}</el-button>
         <el-button type="primary" :disabled="loading || saving" @click="save">
           {{ saving ? t('admin.v2.contactConfig.saving') : t('admin.v2.contactConfig.save') }}
@@ -112,6 +124,8 @@ const loading = ref(false)
 const saving = ref(false)
 const uploading = ref(false)
 const ready = ref(false)
+/** 加载失败原因（可见错误块用；空串 = 无错误）。失败时不进 ready，避免在空草稿上误保存。 */
+const loadError = ref('')
 const version = ref(0)
 const loaded = ref<AdminContactConfig | null>(null)
 const draftServiceQrMediaId = ref<string | null>(null)
@@ -129,11 +143,16 @@ const summaryError = computed(() => {
 
 async function load(): Promise<void> {
   loading.value = true
+  loadError.value = ''
   try {
     const cfg = await getContactConfig()
     applyConfig(cfg)
     ready.value = true
-  } catch {
+  } catch (error) {
+    const rec = error as { httpStatus?: number; code?: string; message?: string }
+    loadError.value = rec.httpStatus
+      ? `HTTP ${rec.httpStatus}${rec.code ? ' · ' + rec.code : ''}`
+      : (rec.code || rec.message || 'network error')
     ElMessage.error(t('admin.v2.contactConfig.loadFailed'))
   } finally {
     loading.value = false
@@ -289,7 +308,7 @@ onMounted(() => {
   font-size: 15px;
 }
 .v2-contact-config__meta {
-  color: #909399;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-contact-config__note {
@@ -352,10 +371,10 @@ onMounted(() => {
   font-size: 12px;
 }
 .v2-contact-config__phone {
-  border: 1px solid var(--feige-border-color-strong, #dcdfe6);
+  border: 1px solid var(--feige-border-color-strong, #b9cde6);
   border-radius: 12px;
   padding: 14px;
-  background: #f7f8fa;
+  background: var(--feige-surface-2);
 }
 .v2-contact-config__phone-title {
   font-size: 13px;
@@ -363,7 +382,7 @@ onMounted(() => {
   margin-bottom: 10px;
 }
 .v2-contact-config__phone-card {
-  background: #fff;
+  background: var(--feige-surface);
   border-radius: 8px;
   padding: 14px;
   display: flex;
@@ -377,19 +396,37 @@ onMounted(() => {
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
-  background-color: #f5f5f7;
+  background-color: var(--feige-surface-sunken);
   border-radius: 6px;
 }
 .v2-contact-config__phone-hint,
 .v2-contact-config__phone-announcement {
   font-size: 12px;
-  color: #606266;
+  color: var(--feige-text-secondary);
   text-align: center;
   line-height: 1.5;
 }
 .v2-contact-config__phone-off {
   font-size: 12px;
-  color: #909399;
+  color: var(--feige-text-secondary);
   padding: 20px 0;
+}
+.v2-contact-config__loadfail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 18px;
+  border: 1px dashed var(--feige-danger);
+  border-radius: 10px;
+  background: var(--feige-danger-bg, #fdecea);
+  margin-bottom: 14px;
+}
+.v2-contact-config__loadfail strong {
+  font-size: 14px;
+  color: var(--feige-danger-text);
+}
+.v2-contact-config__loadfail p {
+  margin: 6px 0 0;
 }
 </style>

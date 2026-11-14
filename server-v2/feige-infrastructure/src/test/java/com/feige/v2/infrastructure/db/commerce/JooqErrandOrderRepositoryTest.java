@@ -45,7 +45,7 @@ import static org.jooq.impl.DSL.name;
 class JooqErrandOrderRepositoryTest {
 
     /**
-     * 与仓储投影一致的显式列清单（V74：36 基础列 + 25 履约列 + 8 完成事实列 = 69；物品三列随 V74 落库；
+     * 与仓储投影一致的显式列清单（V74 基础列 + 履约列 + 完成事实列，含 V168/V172 两列后共 71 列；物品三列随 V74 落库；
      * V147 快照五列在仓储投影与本清单里都追加在尾部——模拟结果集按位次对齐，追加不挪动既有夹具下标）。
      */
     private static final Field<?>[] ROW = {
@@ -70,6 +70,9 @@ class JooqErrandOrderRepositoryTest {
             field(name("refunded_minor"), Long.class),
             field(name("payer_account_id"), byte[].class),
             field(name("holding_account_id"), byte[].class),
+            // V168/V172 两列：covered_by_source_order（合票冻结）与 seller_payout_advance（卖家包邮垫付）
+            field(name("covered_by_source_order"), Byte.class),
+            field(name("seller_payout_advance"), Byte.class),
             field(name("rider_income_minor"), Long.class),
             field(name("rider_debit_minor"), Long.class),
             field(name("order_state"), String.class),
@@ -122,7 +125,11 @@ class JooqErrandOrderRepositoryTest {
             field(name("pickup_window_minutes"), Integer.class),
             field(name("delivery_window_minutes"), Integer.class),
             field(name("platform_commission_bps"), Integer.class),
-            field(name("rider_default_bps"), Integer.class)};
+            field(name("rider_default_bps"), Integer.class),
+            // V154 来源三列同样追加在投影尾部：历史/直接发单三列全 NULL，与聚合的"无来源"一一对应
+            field(name("source_kind"), String.class),
+            field(name("source_order_id"), byte[].class),
+            field(name("source_counterparty_id"), byte[].class)};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -151,7 +158,7 @@ class JooqErrandOrderRepositoryTest {
                 .contains("`deliver_to_point`").contains("`rider_debit_minor`")
                 .contains("`policy_version`").contains("`auto_complete_hours`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(64);
+        assertThat(bindings).hasSize(69);
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat(bindings[2]).isEqualTo("ER-1001-20260919-00000001");
         assertThat(bindings[5]).isEqualTo(UuidBytes.toBytes(CAMPUS.uuid()));
@@ -161,23 +168,27 @@ class JooqErrandOrderRepositoryTest {
         assertThat(bindings[12]).isEqualTo("CATERING");
         assertThat(bindings[13]).isEqualTo("一杯热奶茶");
         assertThat(bindings[14]).isEqualTo(1_200L);
-        assertThat(bindings[15]).isEqualTo("OTHER");
-        assertThat(bindings[16]).isEqualTo(300L);
-        assertThat(bindings[24]).isEqualTo("UNPAID");
-        assertThat(bindings[25]).isEqualTo("UNPAID");
-        assertThat(bindings[26]).isEqualTo("NOT_SETTLED");
-        assertThat((byte[]) bindings[35]).as("开单没有在途退款命令，工单列必须留 NULL 而不是零值字节")
+        // V154 来源三列紧跟物品三列（按 .set() 顺序绑定）：直接发单整组 NULL，不能写空串/零字节
+        assertThat(Arrays.copyOfRange(bindings, 15, 18))
+                .as("直接发单必须把来源三列写成 NULL，而不是 'NONE' 之类的哨兵值")
+                .containsOnlyNulls();
+        assertThat(bindings[18]).isEqualTo("OTHER");
+        assertThat(bindings[19]).isEqualTo(300L);
+        assertThat(bindings[29]).isEqualTo("UNPAID");
+        assertThat(bindings[30]).isEqualTo("UNPAID");
+        assertThat(bindings[31]).isEqualTo("NOT_SETTLED");
+        assertThat((byte[]) bindings[40]).as("开单没有在途退款命令，工单列必须留 NULL 而不是零值字节")
                 .isNull();
-        assertThat(bindings[36]).isEqualTo(1L);
-        assertThat(bindings[37]).isEqualTo(1);
-        assertThat(bindings[38]).isEqualTo("REQUIRED");
-        assertThat(bindings[45]).isEqualTo(48);
-        assertThat(bindings[49]).isEqualTo(false);
-        assertThat(bindings[52]).isEqualTo("LOW");
-        assertThat(bindings[53]).as("非取消态不带关闭原因").isNull();
-        assertThat(bindings[54]).isEqualTo("NONE");
+        assertThat(bindings[41]).isEqualTo(1L);
+        assertThat(bindings[42]).isEqualTo(1);
+        assertThat(bindings[43]).isEqualTo("REQUIRED");
+        assertThat(bindings[50]).isEqualTo(48);
+        assertThat(bindings[54]).isEqualTo(false);
+        assertThat(bindings[57]).isEqualTo("LOW");
+        assertThat(bindings[58]).as("非取消态不带关闭原因").isNull();
+        assertThat(bindings[59]).isEqualTo("NONE");
         // V147 快照五列追加在尾部：接单/取货/送达窗口 + 抽成 + 违约比例随开单冻结
-        assertThat(Arrays.copyOfRange(bindings, 59, 64)).containsExactly(120, 120, 240, 300, 100);
+        assertThat(Arrays.copyOfRange(bindings, 64, 69)).containsExactly(120, 120, 240, 300, 100);
     }
 
     @Test
@@ -209,16 +220,16 @@ class JooqErrandOrderRepositoryTest {
                 .contains("`accepted_at` = ?");
         assertThat(db.wherePart()).contains("`id` = ?").contains("`order_state` = ?").contains("`version` = ?");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(34);
+        assertThat(bindings).hasSize(36);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(riderId.uuid()));
-        assertThat(bindings[7]).isEqualTo("ACCEPTED");
-        assertThat(bindings[11]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC));
-        assertThat((byte[]) bindings[16]).as("CAS 必须把在途退款工单整列重写，否则重启后在途事实丢失")
+        assertThat(bindings[9]).isEqualTo("ACCEPTED");
+        assertThat(bindings[13]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC));
+        assertThat((byte[]) bindings[18]).as("CAS 必须把在途退款工单整列重写，否则重启后在途事实丢失")
                 .isNull();
-        assertThat(bindings[18]).isEqualTo(3L);
-        assertThat((byte[]) bindings[31]).isEqualTo(UuidBytes.toBytes(paid.orderId().uuid()));
-        assertThat(bindings[32]).isEqualTo("PAID");
-        assertThat(bindings[33]).isEqualTo(paid.version());
+        assertThat(bindings[20]).isEqualTo(3L);
+        assertThat((byte[]) bindings[33]).isEqualTo(UuidBytes.toBytes(paid.orderId().uuid()));
+        assertThat(bindings[34]).isEqualTo("PAID");
+        assertThat(bindings[35]).isEqualTo(paid.version());
 
         db.enqueueUpdateCount(0);
         assertThat(repository.compareAndSet(accepted, ErrandOrderState.PAID, paid.version()))
@@ -259,11 +270,11 @@ class JooqErrandOrderRepositoryTest {
         PublicId orderId = PublicId.random();
         PublicId ticket = PublicId.random();
         Object[] row = acceptedRow(orderId, PublicId.random(), PublicId.random(), PublicId.random());
-        row[23] = "CANCELLED";                                // order_state（V74 物品三列后移 3 位）
-        row[24] = "REFUND_REQUESTED";                         // payment_state（工单只在这个态下合法）
-        row[31] = LocalDateTime.ofInstant(T0.plusSeconds(100), ZoneOffset.UTC);  // cancelled_at（终止态必填）
-        row[35] = UuidBytes.toBytes(ticket.uuid());           // pending_refund_ticket（投影最后一列基础段）
-        row[52] = "USER_CANCEL";                              // close_kind（取消态必填）
+        row[25] = "CANCELLED";                                // order_state（V74 物品三列后移 3 位）
+        row[26] = "REFUND_REQUESTED";                         // payment_state（工单只在这个态下合法）
+        row[33] = LocalDateTime.ofInstant(T0.plusSeconds(100), ZoneOffset.UTC);  // cancelled_at（终止态必填）
+        row[37] = UuidBytes.toBytes(ticket.uuid());           // pending_refund_ticket（投影最后一列基础段）
+        row[54] = "USER_CANCEL";                              // close_kind（取消态必填）
         db.enqueueRows(ROW, row);
 
         ErrandOrder loaded = repository.findById(orderId).orElseThrow();
@@ -480,21 +491,21 @@ class JooqErrandOrderRepositoryTest {
         row[18] = 0L;
         row[19] = UuidBytes.toBytes(payer.uuid());
         row[20] = UuidBytes.toBytes(holding.uuid());
-        row[21] = null;
-        row[22] = null;
-        row[23] = "ACCEPTED";
-        row[24] = "PAID";
-        row[25] = "NOT_SETTLED";
-        row[26] = LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC);
-        row[27] = LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC);
-        row[28] = null;
-        row[29] = null;
+        row[23] = null;
+        row[24] = null;
+        row[25] = "ACCEPTED";
+        row[26] = "PAID";
+        row[27] = "NOT_SETTLED";
+        row[28] = LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC);
+        row[29] = LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC);
         row[30] = null;
         row[31] = null;
-        row[32] = UTC_T0;
-        row[33] = LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC);
-        row[34] = 3L;
-        row[35] = null;
+        row[32] = null;
+        row[33] = null;
+        row[34] = UTC_T0;
+        row[35] = LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC);
+        row[36] = 3L;
+        row[37] = null;
         fillV4Defaults(row);
         return row;
     }
@@ -523,52 +534,52 @@ class JooqErrandOrderRepositoryTest {
         row[18] = 0L;
         row[19] = UuidBytes.toBytes(PublicId.random().uuid());
         row[20] = UuidBytes.toBytes(PublicId.random().uuid());
-        row[21] = null;
-        row[22] = null;
-        row[23] = "PAID";
-        row[24] = "PAID";
-        row[25] = "NOT_SETTLED";
-        row[26] = LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC);
-        row[27] = null;
-        row[28] = null;
+        row[23] = null;
+        row[24] = null;
+        row[25] = "PAID";
+        row[26] = "PAID";
+        row[27] = "NOT_SETTLED";
+        row[28] = LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC);
         row[29] = null;
         row[30] = null;
         row[31] = null;
-        row[32] = UTC_T0;
-        row[33] = LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC);
-        row[34] = 2L;
-        row[35] = null;
+        row[32] = null;
+        row[33] = null;
+        row[34] = UTC_T0;
+        row[35] = LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC);
+        row[36] = 2L;
+        row[37] = null;
         fillV4Defaults(row);
         return row;
     }
 
     /** V4 履约列的缺省形状：策略快照 + 无完成事实 + 无争议。 */
     private static void fillV4Defaults(Object[] row) {
-        row[36] = V4_POLICY.policyVersion();
-        row[37] = "REQUIRED";
-        row[38] = 1;
-        row[39] = 3;
-        row[40] = "REQUIRED";
-        row[41] = 1;
-        row[42] = 3;
-        row[43] = 30;
-        row[44] = 48;
-        row[45] = 5;
-        row[46] = 180;
-        row[47] = 7;
-        row[48] = false;
-        row[49] = null;
-        row[50] = "NONE";
-        row[51] = "LOW";
-        row[52] = null;
-        row[53] = null;
-        row[54] = false;
-        row[55] = "NONE";
-        row[56] = null;
-        row[57] = null;
+        row[38] = V4_POLICY.policyVersion();
+        row[39] = "REQUIRED";
+        row[40] = 1;
+        row[41] = 3;
+        row[42] = "REQUIRED";
+        row[43] = 1;
+        row[44] = 3;
+        row[45] = 30;
+        row[46] = 48;
+        row[47] = 5;
+        row[48] = 180;
+        row[49] = 7;
+        row[50] = false;
+        row[51] = null;
+        row[52] = "NONE";
+        row[53] = "LOW";
+        row[54] = null;
+        row[55] = null;
+        row[56] = false;
+        row[57] = "NONE";
         row[58] = null;
         row[59] = null;
         row[60] = null;
+        row[61] = null;
+        row[62] = null;
         for (int index = 61; index < ROW.length; index++) {
             row[index] = null;
         }

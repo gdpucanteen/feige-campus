@@ -9,12 +9,16 @@
       "party-poll-unavailable": "Group meetups and polls cannot be posted anonymously (offline-safety and disclosure policy)"
     },
     "common": {
+      "notificationsCenter": "Notifications",
       "loading": "Loading…",
       "adminModeOn": "Admin view: long-press a post or comment to moderate",
       "read": "Read",
       "unread": "Unread",
       "confirm": "OK",
       "cancel": "Cancel",
+      "undo": "Undo",
+      "pending-work": "To handle",
+      "pending-work-hint": "Orders and reviews are waiting for you",
       "needLogin": "Sign-in required",
       "loadFailedTitle": "Failed to load",
       "reload": "Reload",
@@ -104,15 +108,22 @@
       "abnormalHandling": "Exception handling",
       "blacklistUser": "Block user",
       "muteUser": "Mute user",
-      "campusCircle": "Campus circle"
+      "campusCircle": "Campus circle",
+      "empty": "Nothing here yet"
     },
     "shared": {
+      "missingParamsTitle": "Incomplete link",
+      "forbiddenTitle": "No access",
+      "forbiddenCopy": "This content is limited to your own campus, or your account lacks this permission",
+      "verifyRequiredTitle": "Student verification required",
       "studentVerifyGuide": "Complete student verification to view",
       "studentVerifyAction": "Complete student verification",
       "signInAction": "Sign in",
       "networkUnstable": "Network is unstable, please check and retry",
       "loginToView": "Sign in to view this content",
       "requestFailed": "Request failed, please try again later",
+        "resourceGone": "This item doesn't exist, or it has been removed",
+        "goneTitle": "Item unavailable",
       "justNow": "Just now",
       "minutesAgo": "{count} min",
       "hoursAgo": "{count} h",
@@ -159,6 +170,20 @@
       "step3Title": "Call a runner",
       "step3Desc": "Get parcels and meals delivered to your dorm",
       "publishBubble": "Tap here to post your first moment"
+    },
+    "page": {
+      "agreement": "Agreements & policies",
+      "contentDetail": "Content detail",
+      "course": "Course detail",
+      "editorPreview": "Feige Campus page preview",
+      "feedback": "Feedback",
+      "follows": "Following & followers",
+      "listingPublish": "List an item",
+      "lowcode": "Low-code page",
+      "membership": "Membership",
+      "secondhandOrder": "Secondhand orders",
+      "settings": "Privacy settings",
+      "userProfile": "Profile"
     },
     "contentDetail": {
       "verifyCta": "Complete student verification",
@@ -293,6 +318,7 @@
       "ratingTagAccuracy": "As described",
       "ratingTagHandoff": "Smooth handoff",
       "sellerRefundHint": "Approve refund",
+      "sellerRefundDeadlineHint": "Respond within {minutes} min (approve or reject); after that the order is auto-refunded for the buyer's claimed amount",
       "sellerApproveConfirm": "After approval the order is refunded to the buyer. If you disagree, ask the buyer to file arbitration.",
       "refundApproved": "Refund approved; waiting for the payment channel",
       "refundApproveFailed": "Failed to approve refund",
@@ -322,18 +348,34 @@
       "youMayLike": "You may also like",
       "inPersonPickup": "Meet up / pickup",
       "viewerCountLine": "{count} viewed",
-      "newViewerCountLine": " · {count} new today"
+      "newViewerCountLine": " · {count} new today",
+      "payoutHoldUntil": "Payout arrival period ends {time} (withdrawable afterwards)",
+      "payoutHoldOver": "Arrival period ended; withdrawable once released",
+      "ordersEmpty": "No secondhand orders yet",
+      "openDetail": "View & handle",
+      "arbitrationOpen": "In arbitration",
+      "arbitrationResolved": "Arbitration resolved",
+      "arbitrationRejected": "Arbitration rejected",
+      "evidenceDeadline": "Evidence due {time} (later submissions are marked late)",
+      "paymentDeadline": "Pay before {time} (the order closes automatically after that)",
+      "shipmentDeadline": "Ship before {time} (auto-close and refund after that)",
+      "autoReleaseBefore": "Funds are released automatically by {time} at the latest",
+      "ratingDeadline": "You can leave a review until {time} (later submissions are rejected)"
     },
     "wallet": {
+      "paymentsCta": "Payments",
       "title": "Wallet",
       "available": "Available balance",
       "frozen": "Frozen",
+      "afterSaleHold": "After-sale hold",
+      "afterSaleHoldNote": "After a second-hand order is confirmed received, the payout stays held for a while. It is released automatically once the order is fully closed (including any open arbitration).",
       "topupPlaceholder": "Enter top-up amount (CNY)",
       "topupCta": "Top up",
       "notOpened": "Wallet not opened yet — it opens automatically on your first top-up",
       "ledgerTitle": "Transactions",
       "ledgerLoading": "Loading transactions…",
       "ledgerEmpty": "No transactions yet",
+      "balanceAfter": "Balance {amount}",
       "loadingMore": "Loading more…",
       "retrySuffix": "tap to retry",
       "exhausted": "No more transactions",
@@ -492,6 +534,7 @@
       "membership": "Membership",
       "publishSecondhand": "Sell secondhand",
       "riderOnboarding": "Become a rider",
+      "riderInvites": "Invitations",
       "errand": "Campus errands",
       "addressBook": "Address book",
       "feedback": "Send feedback",
@@ -514,6 +557,18 @@
       "verified": "Verified",
       "unverified": "Not verified",
       "pending": "Under review",
+      "board": {
+        "title": "Board",
+        "loading": "Loading board posts…",
+        "empty": "No posts in this board yet",
+        "emptyNote": "Be the first to post here.",
+        "loadingMore": "Loading…",
+        "retrySuffix": "Tap to retry",
+        "exhausted": "No more posts",
+        "loadFailed": "Failed to load board posts",
+        "loadMoreFailed": "Failed to load more",
+        "anonymous": "Anonymous"
+      },
       "verification": {
         "UNVERIFIED": "Not verified",
         "PENDING": "Under review",
@@ -544,8 +599,14 @@
       "labelPickup": "Pickup: ",
       "labelDropoff": "Dropoff: ",
       "labelItem": "Item: ",
+      "labelSource": "Source: ",
       "labelValue": "Declared value",
       "expectedDelivery": "by {time}",
+      "acceptanceDeadline": "If no rider accepts by {time}, the order expires and is fully refunded",
+      "pickupDeadline": "Pick up by {time} (late pickup counts as a rider default)",
+      "deliveryDeadline": "Deliver by {time} (the platform intervenes if overdue)",
+      "afterSaleDeadline": "After-sales window until {time} (no claims accepted after that)",
+      "paymentDeadline": "Please pay before {time} (the order closes automatically after that)",
       "expectedDeliveryPrefix": "Delivery ",
       "emptyPublisher": "No errand orders you published yet",
       "emptyRider": "No errand orders you accepted yet",
@@ -565,7 +626,8 @@
       "handoffWithdrawFailed": "Failed to withdraw the handoff; try again later",
       "handoffConfirmed": "Handoff accepted",
       "handoffConfirmFailed": "Failed to accept the handoff; try again later",
-      "handoffLoadFailed": "Failed to load the handoff state"
+      "handoffLoadFailed": "Failed to load the handoff state",
+      "openDetail": "View details"
     },
     "riderOnboarding": {
       "sectionQualification": "Rider qualification",
@@ -579,7 +641,9 @@
       "submittedDocsPrefix": "Submitted: ",
       "evaluatedAtPrefix": "Evaluated at: ",
       "termsVersionPrefix": "Rider terms version: ",
-      "noEvaluation": "No qualification evaluation yet; it will be generated after you submit materials"
+      "noEvaluation": "No qualification evaluation yet; it will be generated after you submit materials",
+      "noProfile": "You have no rider profile yet. Open the onboarding page to submit documents.",
+      "openEntry": "Open onboarding page"
     },
     "publish": {
       "composeTitle": "New post",
@@ -642,6 +706,15 @@
       "tradeModeMeetup": "Meetup",
       "tradeModeShippingBuyer": "Shipping · buyer pays",
       "tradeModeFreeShipping": "Free shipping",
+      "errandFeeTitle": "Errand fee",
+      "errandWeightPlaceholder": "Item weight",
+      "errandWeightUnit": "g",
+      "errandFeeBearerHint": "Charged only when you call a courier. The price comes from the campus weight table — you just pick who pays.",
+      "errandFeeBearerSeller": "Free shipping (I pay)",
+      "errandFeeBearerBuyer": "Buyer pays",
+      "errandFeeEstimate": "Estimated courier fee {fee} ({kg}kg)",
+      "errandFeeOverweight": "Over the campus service limit ({kg}kg max). Contact support for a manual quote.",
+      "errandFeeDisabled": "Secondhand errands are off on this campus",
       "followSeller": "Follow seller",
       "following": "Following",
       "followSuccess": "Seller followed",
@@ -713,7 +786,19 @@
       "suggestedFee": "Suggested CNY {amount} (estimated by distance; you make the final price)",
       "suggestedEta": "Estimated delivery within {minutes} min (reference)",
       "modeNative": "Native form",
-      "modePreview": "Low-code preview"
+      "modePreview": "Low-code preview",
+      "sourceSecondhandHint": "This errand delivers a secondhand order: enter the actual pickup and drop-off locations agreed with the buyer. The errand fee and the item payment are settled separately.",
+      "estimatePending": "Estimating…",
+      "estimateTier": "Priced by the up-to-{p1} kg tier",
+      "estimateNoListing": "Item info unavailable, so shipping cannot be estimated: reopen this from the order page",
+      "estimateNoWeight": "This item has no weight yet: ask the seller to fill in the weight before calling a runner",
+      "estimateDisabled": "Weight-based pricing is not enabled on this campus yet, so no runner can be called",
+      "estimateOverweight": "The item exceeds the heaviest tier ({p1} kg): contact support for a manual quote",
+      "estimateFailed": "Shipping estimate failed, please try again later",
+      "sellerBorneAdvanceHint": "Seller pays: the platform advances this fee and deducts it from your payout on settlement",
+      "confirmTitle": "Confirm the item is ready?",
+      "confirmContent": "Once confirmed a runner will come to collect it. The estimated {p1} is advanced by the platform and deducted from your payout on settlement.",
+      "sourceDuplicate": "This secondhand order already has an errand in progress. Complete or cancel it under Errand Orders first."
     },
     "settings": {
       "dmPermissionTitle": "Who can message me",
@@ -800,9 +885,110 @@
       "selfHint": "This is your profile",
       "showcaseTitle": "On sale",
       "noImage": "No image",
-      "emptyFeedCopy": "Posts will appear here after you publish or follow someone."
+      "emptyFeedCopy": "Posts will appear here after you publish or follow someone.",
+      "unavailableNotice": "This account is currently unavailable. Following and messaging are disabled."
+    },
+    "payments": {
+      "title": "Payments",
+      "hint": "Every payment and refund; open a row to track refund progress.",
+      "loading": "Loading…",
+      "empty": "No payments yet",
+      "loadFailed": "Could not load payments",
+      "loadMoreFailed": "Could not load more",
+      "loadingMore": "Loading more…",
+      "retrySuffix": "tap to retry",
+      "exhausted": "No more records",
+      "refunded": "Refunded {p1}",
+      "detailTitle": "Payment detail",
+      "bizLabel": "Business",
+      "channelLabel": "Channel",
+      "createdAt": "Created",
+      "paidAt": "Paid at",
+      "refundedLabel": "Refunded",
+      "refundTitle": "Refund",
+      "refundAmount": "Refund amount",
+      "refundReason": "Reason",
+      "refundCreatedAt": "Requested at",
+      "refundSettledAt": "Settled at",
+      "refreshRefund": "Refresh refund status",
+      "applyTitle": "Request a refund",
+      "applyHint": "Self-service refunds apply to non-escrow payments such as wallet top-ups. For secondhand, errand, or activity orders, use the order page.",
+      "amountLabel": "Refund amount (CNY)",
+      "amountPlaceholder": "At most the remaining amount",
+      "reasonLabel": "Reason",
+      "reasonPlaceholder": "Explain the reason (2–500 characters)",
+      "applyCta": "Submit refund request",
+      "notRefundable": "This payment cannot be refunded here; escrow transactions must be handled on their order page.",
+      "missingId": "Payment id is missing",
+      "amountInvalid": "Enter a valid refund amount",
+      "amountTooLarge": "Refund amount exceeds the remaining balance",
+      "reasonInvalid": "Reason must be 2–500 characters",
+      "applyFailed": "Could not submit the refund request, please retry",
+      "refundLoadFailed": "Could not refresh refund status",
+      "biz": {
+        "walletTopUp": "Wallet top-up",
+        "vip": "Membership",
+        "aiToken": "AI credits",
+        "scoreRedeem": "Points redemption",
+        "tip": "Tip",
+        "errand": "Errand",
+        "secondhand": "Secondhand",
+        "activity": "Activity"
+      },
+      "status": {
+        "created": "Created",
+        "paying": "Paying",
+        "succeeded": "Paid",
+        "failed": "Failed",
+        "closed": "Closed",
+        "refunded": "Fully refunded",
+        "partialRefunded": "Partially refunded"
+      },
+      "channel": {
+        "wechat": "WeChat Pay",
+        "tianque": "Tianque Pay",
+        "wallet": "Wallet balance",
+        "offline": "Offline"
+      },
+      "refundStatus": {
+        "requested": "Requested",
+        "processing": "Processing",
+        "succeeded": "Refunded",
+        "failed": "Failed"
+      }
     },
     "security": {
+      "permissionsTitle": "My permissions",
+      "permissionsHint": "Read-only view of your effective permissions at this school; enforcement still happens on the server.",
+      "permissionsLoading": "Loading permissions…",
+      "permissionsError": "Failed to load permissions",
+      "permissionsCustom": "Custom role: {p1}",
+      "permissionsBuiltin": "Built-in role permissions",
+      "permissionsEmpty": "No extra permissions",
+      "permissionsLoadFailed": "Could not load permissions, please retry later",
+      "mfaTitle": "Two-factor authentication",
+      "mfaHint": "After an admin binds a TOTP authenticator, high-risk actions such as refunds and grants require a one-time code.",
+      "mfaLoading": "Checking enrollment…",
+      "mfaLoadFailed": "Could not check two-factor status",
+      "mfaEnrolled": "A TOTP authenticator is bound. To move to a new device, ask a platform admin to revoke it first.",
+      "mfaStart": "Bind authenticator",
+      "mfaPasswordPlaceholder": "Enter current password",
+      "mfaPasswordHint": "Binding re-checks your current password so a stolen token cannot take over MFA.",
+      "mfaPasswordInvalid": "Current password must be 8–128 characters",
+      "mfaGenerate": "Generate binding key",
+      "mfaEnrollFailed": "Could not generate a binding key, please retry",
+      "mfaAlreadyEnrolled": "This account already has MFA; ask a platform admin to revoke it before rebinding",
+      "mfaAdminOnly": "Only admin accounts can bind two-factor authentication",
+      "mfaScanHint": "Add this key manually in Google Authenticator or Microsoft Authenticator.",
+      "mfaSecret": "TOTP secret",
+      "mfaCopySecret": "Copy secret",
+      "mfaExpires": "Binding ticket expires at {p1}",
+      "mfaCode": "One-time code",
+      "mfaCodePlaceholder": "Enter the 6-digit code",
+      "mfaCodeInvalid": "Invalid one-time code format",
+      "mfaConfirm": "Confirm binding",
+      "mfaVerifyFailed": "Code verification failed; check your device clock and retry",
+      "mfaSuccess": "Two-factor authentication is now bound",
       "changePassword": "Change password",
       "changePasswordHint": "Other devices will be signed out; the current device stays signed in",
       "currentPassword": "Current password",
@@ -1287,7 +1473,390 @@
       "errorCopy": "Please pull down to refresh and retry later",
       "staleNotice": "Failed to load the new version; showing the latest valid version"
     },
+    "lcTxt": {
+      "secondhand-order-page-title": "My secondhand orders",
+      "secondhand-order-empty": "No secondhand orders yet",
+      "secondhand-order-open": "View & handle",
+      "secondhand-order-buy": "Bought",
+      "secondhand-order-sell": "Sold",
+      "secondhand-order-discover": "Secondhand market",
+      "secondhand-order-mine": "My listings",
+      "errand-order-page-title": "My errands",
+      "errand-order-empty": "No errand orders yet",
+      "errand-order-open": "View & handle",
+      "errand-order-publish": "Post an errand",
+      "errand-order-published": "Posted by me",
+      "errand-order-accepted": "Accepted by me",
+      "errand-order-board": "Order board",
+      "help-page-title": "Help & Support",
+      "help-faq-title": "Frequently asked questions",
+      "help-search-placeholder": "Search questions",
+      "help-empty": "No matching questions",
+      "help-ask-this": "Ask about this question",
+      "invite-page-title": "Invite classmates",
+      "feedback-page-title": "My feedback",
+      "wallet-page-title": "Wallet",
+      "feedback-submit": "Submit feedback",
+      "invite-tier-title": "Invite tier rewards",
+      "feedback-reply-label": "Support reply",
+      "feedback-empty": "No feedback submitted yet",
+      "invite-load-failed": "Failed to load invite info",
+      "feedback-history-title": "My feedback",
+      "help-and-customer-service": "Help & support",
+      "wallet-ledger-title": "Ledger",
+      "feedback-no-reply": "No reply yet",
+      "wallet-ledger-empty": "No transactions yet",
+      "invite-redeem": "Redeem invite code",
+      "wallet-topup": "Top up",
+      "wallet-withdraw": "Withdraw",
+      "wallet-withdrawals": "Withdrawal records",
+      "wallet-payments": "Payment records",
+      "feige-campus": "Feige Campus",
+      "secondhand-errands-and-events-campus-life-in-one": "Secondhand, errands and events - campus life in one place",
+      "campus-events": "Campus events",
+      "club-recruitment": "Club recruitment",
+      "event-plaza": "Event plaza",
+      "campus-notices": "Campus notices",
+      "share-platform": "Share platform",
+      "latest-events": "Latest events",
+      "contact-support": "Contact support",
+      "create-post": "Create post",
+      "event-title-tap-to-edit": "Event title (tap to edit)",
+      "registration-open": "Registration open",
+      "time-left-to-register": "Time left to register",
+      "sign-in-to-register": "Sign in to register",
+      "register-now": "Register now",
+      "you-may-also-like": "You may also like",
+      "product-title-tap-to-edit": "Product title (tap to edit)",
+      "price-and-discounts-are-final-at-checkout": "Price and discounts are final at checkout",
+      "7-day-returns": "7-day returns",
+      "student-verification": "Student verification",
+      "more-for-you": "More for you",
+      "buy-now": "Buy now",
+      "list-title-tap-to-edit": "List title (tap to edit)",
+      "search": "Search",
+      "all": "All",
+      "popular": "Popular",
+      "no-content-yet-tap-the-button-below-to": "No content yet. Tap the button below to publish the first one.",
+      "load-more": "Load more",
+      "no-more": "No more",
+      "article-title-tap-to-edit": "Article title (tap to edit)",
+      "author": "Author",
+      "related": "Related",
+      "back-to-home": "Back to home",
+      "share": "Share",
+      "username-tap-to-edit": "Username (tap to edit)",
+      "verified": "Verified",
+      "publish": "Publish",
+      "followers": "Followers",
+      "likes": "Likes",
+      "my-orders": "My orders",
+      "my-favorites": "My favorites",
+      "my-wallet": "My wallet",
+      "address-book": "Address book",
+      "membership": "Membership",
+      "my-posts": "My posts",
+      "notifications": "Notifications",
+      "settings": "Settings",
+      "campus-forum": "Campus forum",
+      "trending-topics-peer-q-a-and-group-orders": "Trending topics, peer Q&A and group orders",
+      "help": "Help",
+      "secondhand": "Secondhand",
+      "group-up": "Group up",
+      "new-post": "New post",
+      "go-to-plaza": "Go to plaza",
+      "campus-errands": "Campus errands",
+      "campus-pickup-and-delivery-fully-trackable": "Campus pickup and delivery, fully trackable",
+      "order-details": "Order details",
+      "pickup-address": "Pickup address",
+      "select-pickup-address": "Select pickup address",
+      "delivery-address": "Delivery address",
+      "select-delivery-address": "Select delivery address",
+      "item-name-specs-optional": "Item name/specs (optional)",
+      "expected-delivery-fee-cny": "Expected delivery fee (CNY)",
+      "base-fee-the-final-amount-is-shown-on": "Base fee; the final amount is shown on the order page",
+      "place-order": "Place order",
+      "a-campus-rider-will-accept-and-deliver-after": "A campus rider will accept and deliver after posting",
+      "secondhand-marketplace": "Secondhand marketplace",
+      "electronics": "Electronics",
+      "books": "Books",
+      "lifestyle": "Lifestyle",
+      "no-listings-yet-tap-the-button-below-to": "No listings yet. Tap the button below to post the first item.",
+      "post-listing": "Post listing",
+      "for-you": "For you",
+      "latest": "Latest",
+      "same-school": "Same school",
+      "no-posts-yet-share-an-update-so-classmates": "No posts yet. Share an update so classmates can see you.",
+      "post-update": "Post update",
+      "write-something": "Write something",
+      "text-images-topics-polls-and-group-posts-support": "Text, images, topics, polls and group posts supported; drafts save automatically.",
+      "open-composer": "Open composer",
+      "post-details": "Post details",
+      "feed": "Feed",
+      "post-title": "Post title",
+      "comments": "Comments",
+      "no-comments-yet-be-the-first-to-say": "No comments yet. Be the first to say something.",
+      "load-more-comments": "Load more comments",
+      "no-more-comments": "No more comments",
+      "back-to-feed": "Back to feed",
+      "messages": "Messages",
+      "new-message": "New message",
+      "no-messages-yet-start-a-chat-from-a": "No messages yet. Start a chat from a profile or listing.",
+      "chat": "Chat",
+      "message-list": "Message list",
+      "no-messages-yet-open-the-chat-page-to": "No messages yet. Open the chat page to send the first one.",
+      "reply": "Reply",
+      "search-posts-and-topics-as-you-type": "Search posts and topics as you type",
+      "enter-a-keyword-to-search": "Enter a keyword to search",
+      "site-search": "Site search",
+      "search-posts-classmates-and-listings-as-you-type": "Search posts, classmates and listings as you type",
+      "posts": "Posts",
+      "no-matching-posts": "No matching posts",
+      "load-more-posts": "Load more posts",
+      "no-more-posts": "No more posts",
+      "classmates": "Classmates",
+      "no-matching-classmates": "No matching classmates",
+      "load-more-classmates": "Load more classmates",
+      "no-more-classmates": "No more classmates",
+      "no-matching-listings": "No matching listings",
+      "load-more-listings": "Load more listings",
+      "no-more-listings": "No more listings",
+      "notifications-2": "Notifications",
+      "no-notifications-yet-interactions-and-system-ale": "No notifications yet. Interactions and system alerts will appear here.",
+      "manage-in-notifications": "Manage in Notifications",
+      "notifications-and-messages": "Notifications and messages",
+      "master-switch-quiet-hours-and-per-type-opt": "Master switch, quiet hours and per-type opt-outs; changes apply immediately.",
+      "who-can-message-me": "Who can message me",
+      "users-who-do-not-meet-the-criteria-will": "Users who do not meet the criteria will not see the message button on your profile or posts.",
+      "everyone": "Everyone",
+      "any-campus-user-except-signed-out-visitors": "Any campus user except signed-out visitors",
+      "verified-users-only": "Verified users only",
+      "users-who-completed-campus-verification": "Users who completed campus verification",
+      "people-i-follow-only": "People I follow only",
+      "only-people-you-follow-can-start-a-conversation": "Only people you follow can start a conversation",
+      "messages-off": "Messages off",
+      "no-message-entry-is-shown-to-anyone": "No message entry is shown to anyone",
+      "show-my-following-list": "Show my following list",
+      "when-off-others-cannot-see-who-you-follow": "When off, others cannot see who you follow on your profile; your own following page is unaffected.",
+      "show-my-favorites": "Show my favorites",
+      "favorites-has-no-public-entry-yet-so-enabling": "Favorites has no public entry yet, so enabling this adds no new public surface; the switch stays to mirror the server fact.",
+      "show-wallet-entry-on-profile": "Show wallet entry on profile",
+      "when-off-the-wallet-entry-disappears-from-your": "When off, the wallet entry disappears from your public profile; your own wallet use is unaffected.",
+      "allow-search-by-nickname": "Allow search by nickname",
+      "when-off-you-can-still-search-others-by": "When off, you can still search others by nickname, but they cannot find you.",
+      "show-campus-verification-badge": "Show campus verification badge",
+      "when-off-the-badge-is-hidden-from-your": "When off, the badge is hidden from your profile; your verification status itself is unchanged.",
+      "save-privacy-settings": "Save privacy settings",
+      "changes-apply-immediately-and-sync-to-the-server": "Changes apply immediately and sync to the server; the same settings follow you on other devices.",
+      "appearance-and-language": "Appearance and language",
+      "language-theme-and-text-size-are-stored-on": "Language, theme and text size are stored on this device only and apply immediately.",
+      "consent-records": "Consent records",
+      "current-required-agreements-and-accepted-version": "Current required agreements and accepted versions; re-consent here after a version upgrade.",
+      "legal-and-account": "Legal and account",
+      "terms-privacy-policy-account-deletion-and-sign-o": "Terms, privacy policy, account deletion and sign-out. Destructive actions still require confirmation.",
+      "no-favorites-yet-create-the-first-one-in": "No favorites yet. Create the first one in the Favorites page.",
+      "manage-favorites": "Manage favorites",
+      "no-addresses-yet-add-one-to-use-errand": "No addresses yet. Add one to use errand delivery and secondhand pickup.",
+      "add-or-manage-addresses": "Add or manage addresses",
+      "topics": "Topics",
+      "no-topics-yet-topics-are-managed-by-the": "No topics yet. Topics are managed by the team; check back later.",
+      "topic-feed": "Topic feed",
+      "no-posts-in-this-topic-yet-include-the": "No posts in this topic yet. Include the topic when publishing.",
+      "profile": "Profile",
+      "campus-user": "Campus user",
+      "campus-profile": "Campus profile",
+      "posts-2": "Posts",
+      "this-user-has-no-posts-yet": "This user has no posts yet",
+      "listings-for-sale": "Listings for sale",
+      "this-user-has-no-listings-yet": "This user has no listings yet",
+      "notice-be-civil-and-kind": "Notice: Be civil and kind.",
+      "safety-tip-always-verify-identity-before-any-tra": "Safety tip: Always verify identity before any transfer.",
+      "search-covers-posts-users-and-listings-refine-fu": "Search covers posts, users and listings; refine further on the results page.",
+      "this-profile-is-maintained-by-the-user-report": "This profile is maintained by the user; report impersonation via the top-right menu.",
+      "from": " from",
+      "dormitory-a": "Dormitory A",
+      "dormitory-b": "Dormitory B",
+      "library": "Library",
+      "canteen-1": "Canteen 1",
+      "parcel-station": "Parcel Station",
+      "account-unavailable": "Account unavailable",
+      "rider-onboarding-page-title": "Rider onboarding",
+      "rider-onboarding-empty": "No rider profile yet",
+      "rider-onboarding-open": "Open onboarding page"
+    },
+    "lcTpl": {
+      "secondhandOrder": {
+        "title": "My secondhand orders"
+      },
+      "errandOrder": {
+        "title": "My errands"
+      },
+      "help": {
+        "title": "Help & Support"
+      },
+      "wallet": {
+        "title": "Wallet"
+      },
+      "invite": {
+        "title": "Invite classmates"
+      },
+      "feedback": {
+        "title": "Feedback"
+      },
+      "campusHome": {
+        "title": "Campus Home"
+      },
+      "activityDetail": {
+        "title": "Activity Details"
+      },
+      "productDetail": {
+        "title": "Product Details"
+      },
+      "genericList": {
+        "title": "List"
+      },
+      "contentArticle": {
+        "title": "Article"
+      },
+      "profile": {
+        "title": "My Center"
+      },
+      "forumHome": {
+        "title": "Forum"
+      },
+      "errandPublish": {
+        "title": "Errand Order"
+      },
+      "secondhandList": {
+        "title": "Secondhand"
+      },
+      "feed": {
+        "title": "Feed"
+      },
+      "publish": {
+        "title": "Create"
+      },
+      "contentDetail": {
+        "title": "Post Details"
+      },
+      "dmList": {
+        "title": "Messages"
+      },
+      "chat": {
+        "title": "Chat"
+      },
+      "search": {
+        "title": "Search"
+      },
+      "searchAll": {
+        "title": "Site Search"
+      },
+      "notifications": {
+        "title": "Notifications"
+      },
+      "settings": {
+        "title": "Settings"
+      },
+      "favorites": {
+        "title": "Favorites"
+      },
+      "addressBook": {
+        "title": "Address Book"
+      },
+      "topics": {
+        "title": "Topics"
+      },
+      "topicFeed": {
+        "title": "Topic Feed"
+      },
+      "userProfilePublic": {
+        "title": "Profile"
+      },
+      "riderOnboarding": {
+        "title": "Rider onboarding"
+      },
+      "contentDetailShell": {
+        "title": "Post detail notice slot"
+      },
+      "dmListShell": {
+        "title": "Message list header"
+      },
+      "chatShell": {
+        "title": "Chat notice slot"
+      },
+      "searchShell": {
+        "title": "Search notice slot"
+      },
+      "userProfileShell": {
+        "title": "Profile notice slot"
+      },
+      "walletShell": {
+        "title": "Wallet · top notice"
+      },
+      "inviteShell": {
+        "title": "Invite · top notice"
+      },
+      "feedbackShell": {
+        "title": "Feedback · top notice"
+      },
+      "helpShell": {
+        "title": "Help · top notice"
+      },
+      "errandOrderShell": {
+        "title": "Errand orders · top notice"
+      },
+      "secondhandOrderShell": {
+        "title": "Secondhand orders · top notice"
+      },
+      "riderOnboardingShell": {
+        "title": "Rider onboarding · top notice"
+      }
+    },
+    "lcShell": {
+      "walletNotice": "Wallet: if a top-up or withdrawal looks wrong, check the ledger first and do not resubmit; contact support from Help & Support.",
+      "inviteNotice": "Invite: rewards require the invitee to complete a first order; repeat sign-ups on the same device or account do not count.",
+      "feedbackNotice": "Feedback: track progress on this page after submitting; use Help & Support for urgent issues.",
+      "helpNotice": "Help: search keywords first; if unresolved, submit a ticket with screenshots to speed up handling.",
+      "errandOrderNotice": "Errand orders: status comes from the server; change the address or cancel from the order detail page.",
+      "secondhandOrderNotice": "Secondhand orders: pay through platform escrow; off-platform transfers or chats are not protected.",
+      "riderOnboardingNotice": "Rider onboarding: documents are used for review only; make sure ID photos are clear and unobstructed."
+    },
     "tpl": {
+      "holding-to-drag": "Press and hold any item, drag up or down to reorder, then tap Save",
+      "exit-sort": "Exit sorting",
+      "save-sort": "Save",
+      "save-sort-title": "Save listing order",
+      "save-sort-body": "The current {p1} on-sale listings will be saved in the new order. The reason is written to the audit log (leave empty for the default).",
+      "sort-saved": "{p1} listings saved in the new order",
+      "sort-partial": "{p1} saved; {p2} were no longer on sale and were skipped",
+      "no-listing-to-sort": "No on-sale listings to sort right now",
+      "no-permission": "No permission to manage listings",
+      "load-failed": "Failed to load, tap to retry",
+      "batch-select": "Select multiple",
+      "batch-selected": "{p1} selected",
+      "batch-exit": "Exit",
+      "batch-dispose": "Dispose",
+      "batch-delete": "Delete selected",
+      "batch-restore": "Restore selected",
+      "batch-pin": "Pin selected",
+      "batch-unpin": "Unpin selected",
+      "batch-confirm-title": "Batch moderation",
+      "batch-confirm-body": "This will moderate {p1} items. The reason is written to the audit log (leave empty to use the default).",
+      "batch-done": "{p1} items moderated",
+      "batch-partial": "{p1} succeeded, {p2} failed",
+      "user-record": "Account record",
+      "user-banned-yes": "Status: suspended",
+      "user-banned-no": "Status: normal",
+      "user-ban-reason": "Suspension reason",
+      "user-muted-until": "Muted until",
+      "user-not-muted": "Not muted",
+      "user-last-active": "Last active",
+      "user-unban": "Lift suspension",
+      "user-unmute": "Lift mute",
+      "user-unbanned": "Suspension lifted",
+      "user-unmuted": "Mute lifted",
+      "user-card-failed": "Failed to load the account record. Please retry later",
+      "user-card-no-action": "This account has no penalty to lift (or your permission does not cover acting on users)",
       "image-loading": "Image loading…",
       "pay": "Pay",
       "escrow-released": "Escrow released",
@@ -1314,6 +1883,9 @@
       "starting-payment": "Starting payment…",
       "confirm-receipt": "Confirm receipt",
       "confirm-shipment": "Confirm shipment",
+      "ask-errand-to-send": "Send by errand",
+      "ask-errand-hint": "You start the errand and pay the errand fee separately. Delivery does not confirm receipt by itself; the item payment still follows the escrow flow.",
+      "source-secondhand-order": "secondhand order",
       "release-payment": "Release payment",
       "mark-return-received": "Mark return received",
       "start-arbitration": "Start arbitration",
@@ -1337,6 +1909,8 @@
       "feeBreakdownTitle": "Fee breakdown",
       "feeItemAmount": "Item amount",
       "feeBuyerService": "Buyer service fee",
+      "feeErrandFee": "Errand fee (paid with the item)",
+      "feeErrandRefundNote": "The errand fee is not part of the item refund: before a rider picks up the goods it is returned with the item; after pickup it is no longer refundable.",
       "feeBuyerTotal": "Buyer total",
       "feeSellerCommission": "Seller commission",
       "feeSellerNet": "Seller net",
@@ -1671,6 +2245,27 @@
       "post-hidden": "Post hidden",
       "deleted-by-admin": "Deleted by admin",
       "featured": "Featured",
+      "unpin-post": "Unpin",
+      "unfeature-post": "Remove featured",
+      "unfold-post": "Unfold",
+      "restore-post": "Restore post",
+      "unpinned": "Unpinned",
+      "unfeatured": "Featured removed",
+      "unfolded": "Unfolded",
+      "restored": "Restored",
+      "admin-reason-fold": "Not suitable for public display; folded",
+      "admin-reason-unfold": "Restored after review; fold lifted",
+      "admin-reason-delete": "Policy violation; content removed",
+      "admin-reason-restore": "Restored after review; deletion reverted",
+      "admin-reason-pin": "Important campus notice; pinned",
+      "admin-reason-unpin": "Out of date; unpinned",
+      "admin-reason-feature": "Good quality; featured",
+      "admin-reason-unfeature": "Feature removed after review",
+      "admin-reason-comment": "Policy-violating comment removed",
+      "admin-reason-mute": "Repeated violations; user muted",
+      "admin-reason-ban": "Serious violation; account banned",
+      "admin-reason-unban": "Appeal accepted; ban lifted",
+      "admin-reason-editable-hint": "Add a reason (leave empty to use the default)",
       "delete-comment": "Delete comment",
       "send-after-saving-the-poster": "· Send after saving the poster",
       "feige-campus": "Feige Campus",
@@ -1733,6 +2328,7 @@
       "tenant-id": "Tenant ID: ",
       "saved-2": "Saved ·",
       "event-time": "Event time: ",
+      "event-location": "Location: ",
       "created": "Created: ",
       "contact-2": "Contact: ",
       "rider-location": "Rider location: ",
@@ -1767,6 +2363,11 @@
       "confirmed-at": "Confirmed: ",
       "completed-at": "Completed: ",
       "delivery-mode": "Delivery mode: ",
+      "ship-mode-errand": "Errand delivery",
+      "errand-delivery": "Campus errand: ",
+      "errand-phase-active": "in progress",
+      "errand-phase-done": "completed",
+      "errand-phase-cancelled": "cancelled",
       "tracking-no-2": "Tracking No.: ",
       "accepted": "Accepted",
       "order-board": "Order board",
@@ -2438,9 +3039,18 @@
       "partyRosterFailed": "Failed to load the roster",
       "partyMemberNo": "Member {no}",
       "viewersLine": "{count} viewed",
-      "newViewersLine": " · {count} new today"
+      "newViewersLine": " · {count} new today",
+      "trace-comment-author": "Trace comment author",
+      "trace-comment-not-found": "That comment is not on this page, try again later",
+      "trace-comment-failed": "Trace failed"
     },
     "errandRating": {
+      "detailTitle": "Ratings and reviews",
+      "avg": "Counterpart rating ★ {stars} · {count} reviews",
+      "summaryEmpty": "The counterpart has no ratings yet",
+      "mineTitle": "My review",
+      "counterpartTitle": "Their review of me",
+      "counterpartHidden": "Their review stays hidden until the mutual-visibility window closes",
       "title": "Rate this order (within 7 days of completion)",
       "ratedAs": "Rated {stars} stars",
       "commentPlaceholder": "Say something (optional, max 200 chars)",
@@ -2553,6 +3163,48 @@
         "submitFailed": "Withdrawal failed, please try again later"
       }
     },
+    "verification": {
+      "title": "Student verification",
+      "loading": "Loading verification records…",
+      "loadFailed": "Failed to load verification records",
+      "loadMoreFailed": "Failed to load more",
+      "historyTitle": "Verification history",
+      "historyNote": "Every submission and review result is kept here, including rejection reasons.",
+      "empty": "No verification submitted yet",
+      "emptyNote": "Verify your student status to unlock all campus features.",
+      "submittedAt": "Submitted {time}",
+      "reviewedAt": "Reviewed {time}",
+      "reviewDeadline": "Expected review by {time}",
+      "rejectReason": "Rejection reason",
+      "revokeReason": "Revocation reason",
+      "submit": "Submit verification",
+      "resubmit": "Submit again",
+      "viewHistory": "View verification history",
+      "loadingMore": "Loading…",
+      "retrySuffix": "Tap to retry",
+      "exhausted": "No more records",
+      "typeUnknown": "Student verification",
+      "noteUnverified": "You have not submitted student verification yet.",
+      "notePending": "Your documents are under review.",
+      "noteVerified": "Verification approved. All campus features are available.",
+      "noteRejected": "Verification rejected. Please fix the issue and submit again.",
+      "noteExpired": "Verification expired. Please submit new documents.",
+      "noteRevoked": "Verification was revoked. Contact an administrator if you have questions.",
+      "status": {
+        "UNVERIFIED": "Unverified",
+        "PENDING": "Under review",
+        "VERIFIED": "Verified",
+        "REJECTED": "Rejected",
+        "EXPIRED": "Expired",
+        "REVOKED": "Revoked"
+      },
+      "type": {
+        "STUDENT_CARD": "Student ID",
+        "CAMPUS_CARD": "Campus card",
+        "ENROLLMENT_PROOF": "Enrollment proof",
+        "ACADEMIC_NETWORK": "CHSI screenshot"
+      }
+    },
     "withdrawals": {
       "title": "Withdrawal history",
       "loading": "Loading withdrawals…",
@@ -2565,6 +3217,22 @@
       },
       "reviewNoteLabel": "Rejection reason",
       "paidAt": "Paid on {time}"
+    },
+    "riderInvites": {
+      "title": "Invitations",
+      "loading": "Loading invitations…",
+      "empty": "No invitations right now",
+      "emptyHint": "Orders the back office picked you for show up here; find open errands in the errand hall",
+      "lead": "These orders were sent to you by name. Whether to take them is up to you.",
+      "window": "Service window",
+      "pickup": "Pickup",
+      "deliver": "Drop-off",
+      "expires": "Valid until {time}",
+      "accept": "Take order",
+      "decline": "Not this time",
+      "declining": "Working…",
+      "declineFailed": "That didn't work, please try again",
+      "acceptHint": "Accepting still needs location consent plus your qualification and daily quota checks. This page only invites, it never decides for you."
     },
     "course": {
       "noAverage": "No ratings yet",
@@ -2586,7 +3254,8 @@
       "deleteFailed": "Failed to delete; try again later",
       "emptyRatings": "No reviews yet",
       "needScore": "Pick a score first",
-      "loadFailed": "Failed to load the course"
+      "loadFailed": "Failed to load the course",
+      "missingId": "Missing course code, cannot open the details"
     },
     "offers": {
       "title": "My offers",
@@ -2594,10 +3263,13 @@
       "tabReceived": "Received",
       "empty": "No offers yet",
       "loadFailed": "Failed to load",
-      "note": "Showing the latest 50; expired offers are closed automatically.",
+      "note": "Showing the latest 100; expired offers are closed automatically.",
       "listingGone": "Listing removed",
       "offerAmount": "Offer",
       "goOrder": "Go to order",
+      "offerValidUntil": "Your offer is valid until {time}",
+      "orderBefore": "Place the order before {time} (the offer expires after that)",
+      "orderBeforeBuyer": "The buyer must place the order before {time}; otherwise the offer expires",
       "state": {
         "PENDING": "Pending",
         "ACCEPTED": "Accepted",
@@ -2678,6 +3350,8 @@
       "claimSuccess": "+{points} points received",
       "claimFailed": "Could not claim; please try again later",
       "loadFailed": "Could not load tasks",
+      "emptyTitle": "No tasks right now",
+      "emptyCopy": "Tasks reset each day — check back tomorrow.",
       "note": "Tasks reset each Beijing-time day; progress is based on points awarded today.",
       "name": {
         "POST": "Publish a post",
@@ -2722,6 +3396,41 @@
       }
     },
     "adminOrders": {
+      "invite": {
+        "title": "Invite a rider",
+        "hint": "This only records \"I asked him\". Accepting is still the rider's own tap (location consent + qualification + daily quota). An invite is not an assignment.",
+        "pick": "Pick a rider to invite",
+        "pickTitle": "Pick a rider",
+        "pickHint": "Only riders who can accept are listed; tapping sends the invite, tapping the same rider again just refreshes its expiry",
+        "noRider": "No rider on this campus can accept orders yet",
+        "invite": "Invite",
+        "done": "Invitation sent",
+        "ttlLabel": "Valid for (how long they have to respond)",
+        "ttl": {
+          "m30": "30 min",
+          "h1": "1 hour",
+          "h2": "2 hours",
+          "h6": "6 hours",
+          "h12": "12 hours",
+          "h24": "24 hours"
+        },
+        "invitedTitle": "Invited so far",
+        "statePending": "Awaiting reply",
+        "stateDeclined": "Declined",
+        "stateExpired": "Expired",
+        "riderState": {
+          "PENDING": "Under review",
+          "ACTIVE": "Can accept",
+          "SUSPENDED": "Suspended",
+          "DENIED": "Rejected"
+        },
+        "level": {
+          "BASIC": "Basic",
+          "VERIFIED": "Verified",
+          "PRO": "Pro"
+        }
+      },
+      "sortListings": "Sort listings",
       "title": "Admin orders",
       "noAccessTitle": "No access",
       "noAccessBody": "This page is for admins only. Your account has no admin role; please handle orders from the PC admin console.",
@@ -2730,6 +3439,22 @@
       "empty": "No orders",
       "refundedLabel": "Refunded",
       "dispose": "Actions",
+      "daily": {
+        "open": "Details",
+        "title": "Order details",
+        "refundAsk": "Refund requested",
+        "timeline": "State history",
+        "approveRefund": "Approve refund",
+        "cancel": "Cancel order",
+        "complete": "Confirm completion",
+        "noDailyAction": "No daily action is available in this state. Use \"Dispose\" for forced money actions (requires approval).",
+        "errandHint": "Errand reassignment and cancellation stay on the PC workbench; the phone only shows facts and offers no dead buttons.",
+        "done": {
+          "APPROVE_REFUND": "Refund approved",
+          "CANCEL": "Order cancelled",
+          "COMPLETE": "Order completed"
+        }
+      },
       "action": {
         "FORCE_REFUND": "Force refund",
         "FORCE_RELEASE_ESCROW": "Release funds",
@@ -2738,6 +3463,8 @@
         "CLOSE": "Close order"
       },
       "form": {
+        "amountPreview": "About ¥{yuan}, subject to the server-side settlement amount",
+        "submitting": "Submitting…",
         "title": "Order action",
         "approvalLabel": "Approval ticket (required)",
         "approvalHint": "Forced actions require a reviewed approval ticket (four-eyes; the server answers 409 when it is missing). Pick one available for this order below, or paste an approval ticket ID.",
@@ -2756,7 +3483,7 @@
         "amountNotPositive": "The refund amount must be greater than 0",
         "amountExceedsOrder": "The refund amount must not exceed the order total {total}",
         "confirm": "Confirm",
-        "submitting": "Submitting…"
+        "vipNoAction": "Membership orders can't be handled here — use the membership center."
       },
       "receipt": {
         "applied": "Applied ({state})",
@@ -2781,6 +3508,28 @@
         "DISPUTED": "Dispute in progress",
         "POST_COMPLETION_DISPUTE": "Post-completion dispute"
       }
+    },
+    "board": {
+      "missingId": "Missing board ID, cannot open the board",
+      "title": "Board",
+      "loading": "Loading board posts…",
+      "empty": "No posts in this board yet",
+      "emptyNote": "Be the first to post here.",
+      "loadingMore": "Loading…",
+      "retrySuffix": "Tap to retry",
+      "exhausted": "No more posts",
+      "loadFailed": "Failed to load board posts",
+      "loadMoreFailed": "Failed to load more",
+      "anonymous": "Anonymous",
+      "statsViews": "views",
+      "statsComments": "comments"
+    },
+    "privacy": {
+      "sheetTitle": "Privacy Policy",
+      "sheetBody": "To provide the feature you just started, we need to process the related information under our Privacy Policy. You can read the full policy first, or decline and keep using the features that don't need it.",
+      "viewContract": "View the Privacy Policy",
+      "agree": "Agree and continue",
+      "disagree": "Not now"
     }
   }
 }

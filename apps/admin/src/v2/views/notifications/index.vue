@@ -60,7 +60,7 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="120">
+          <el-table-column fixed="right" :label="t('admin.v2.common.colActions')" width="120">
             <template #default="{ row }">
               <el-button
                 link
@@ -217,16 +217,16 @@ onMounted(() => {
 }
 .v2-notif__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-notif__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-notif__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-notif__more {
   display: flex;

@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminAgreementController.java,19,完整读,170,无问题,,已读 153-170，toView 私有方法，status null 防御性抛 500，无问题,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/course/index.vue,19,完整读,224,无问题,,已读 207-224，纯 SCSS 收尾，无逻辑,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/services/api/support.ts,19,完整读,19,无问题,,已读 1-19，contactSupport API 封装，fail-closed 注释完整，无问题,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/withdrawals/index.vue,18,完整读,150,无问题,,已读 134-150，纯 SCSS 收尾，无逻辑,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandProfileController.java,18,完整读,144,无问题,,已读 128-144，requireUserId/requireReason 校验完整（min+max），无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/error/RestErrorHandler.java,18,完整读,181,无问题,,已读 165-181，Retry-After 仅对 409/429/503 retryable 返回 1s，逻辑正确,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminAdSlotController.java,17,完整读,147,无问题,,已读 132-147，toView/parseId，UUID 解析异常转 404，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminDirectMessageController.java,17,完整读,133,有问题,GAP2-b4-P3-001,已读 118-133，requireReason 仅校验 min≥2 无上限，与兄弟 controller 不一致,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/DomainEventPublisher.java,15,完整读,14,无问题,,已读 1-14，端口接口，outbox 同事务契约明确，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPushTasksController.java,14,完整读,144,无问题,,已读 132-144，CreateRequest record 带 @Size 限制标题120/正文2000，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminCampusController.java,14,完整读,141,无问题,,已读 129-141，CampusUpdateRequest record 带经纬度范围校验+乐观锁+reason，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminClientErrorReportController.java,14,完整读,129,无问题,,已读 117-129，toView 枚举出参 requireEmitted 防域外值，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminActivitySignupController.java,13,完整读,104,无问题,,已读 93-104，parseCursor UUIDv7 校验，无问题,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/services/api/nav.ts,13,完整读,12,无问题,,已读 1-12，navConfig API 封装，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminContactConfigController.java,12,完整读,98,无问题,,已读 88-98，全量替换+乐观锁+reason，serviceQrMediaId/announcement 可空，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRequests.java,11,完整读,91,无问题,,已读 82-91，clientIp 取 getRemoteAddr，XFF 信任问题已在注释和运维文档记录,GAP2@wave1
+GAP2-b4,admin,apps/admin/src/v2/views/errand/index.vue,10,完整读,1216,无问题,,已读 1208-1216，纯 CSS 收尾，无逻辑,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminNotificationChannelsController.java,10,完整读,107,无问题,,已读 99-107，channelFlagsJson/fieldMappingJson 带 JSON 对象正则校验，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminForumSettingsController.java,10,完整读,75,只能静态判断,,已读 67-75，overrides 为 Map<String,Object>，service 层 key 白名单未能从尾部确认,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/notifications/index.vue,9,完整读,100,无问题,,已读 93-100，纯 SCSS 收尾，无逻辑,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandCommentController.java,9,完整读,61,无问题,,已读 54-61，requireId UUIDv7 校验，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2RateLimitProperties.java,8,完整读,61,无问题,,已读 55-61，switchedOn 返回 enabled，缺省视为开启（fail-closed），无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReviewNotificationController.java,7,完整读,43,无问题,,已读 38-43，SSE stream 按 actor.tenantId() 订阅，租户隔离正确，无问题,GAP2@wave1
+GAP2-b4,admin,apps/admin/src/v2/views/trade/compensation-cases.vue,7,完整读,449,无问题,,已读 444-449，纯 CSS 收尾，无逻辑,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2GatewayProperties.java,6,完整读,85,无问题,,已读 81-85，gateExemptPaths 缺省列表含 callbacks/health/actuator/ws，List.copyOf 不可变，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2ValueJsonModule.java,6,完整读,60,无问题,,已读 56-60，PublicId 自定义反序列化，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminModerationController.java,3,完整读,1081,无问题,,已读 1079-1081，toView 收尾与类闭合，无问题,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/rider-onboarding/index.config.ts,1,完整读,3,无问题,,文件共3行，start=3 即末行，GAP段为空；已读全文确认仅页面配置,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminExportJobRepository.java,1,完整读,212,无问题,,文件共212行，start=212 即末行，GAP段为空,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqActivitySignupRepository.java,1,完整读,293,无问题,,已读 268-293，keyset 分页+map 行映射，列均 requireColumn 防御，无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqActivityRepository.java,1,完整读,220,无问题,,已读 217-220，aad 辅助方法拼 Redis key，无问题,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/rider-earnings/index.config.ts,1,完整读,3,无问题,,文件共3行，start=3 即末行，GAP段为空；已读全文确认仅页面配置,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/notifications/index.config.ts,1,完整读,4,无问题,,已读 1-4，页面配置（标题+下拉刷新），无问题,GAP2@wave1
+GAP2-b4,admin,apps/admin/src/v2/views/settings/switches.vue,1,完整读,271,无问题,,文件共271行，start=271 即末行，GAP段为空,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/MoneyLockContentionGuard.java,1,完整读,156,无问题,,文件共156行，start=156 即末行，GAP段为空,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/LockContentions.java,1,完整读,67,无问题,,文件共67行，start=67 即末行，GAP段为空,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/membership/index.config.ts,1,完整读,3,无问题,,已读 1-3，页面配置（标题），无问题,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/invite/index.config.ts,1,完整读,3,无问题,,已读 1-3，页面配置（标题），无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqTenantAccountProvisioning.java,1,完整读,90,无问题,,文件共90行，start=90 即末行，GAP段为空,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/errand-publish/index.config.ts,1,完整读,3,无问题,,已读 1-3，页面配置（标题），无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqPaymentChannelConfigStore.java,1,完整读,102,无问题,,文件共102行，start=102 即末行，GAP段为空,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/security/index.config.ts,1,完整读,4,无问题,,已读 1-4，页面配置（标题+下拉刷新关），无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2VerificationController.java,1,完整读,191,无问题,,文件共191行，start=191 即末行，GAP段为空,GAP2@wave1
+GAP2-b4,mini-program,apps/mini-program/src/v2/pages-trade/wallet-withdraw/index.config.ts,1,完整读,4,无问题,,已读 1-4，页面配置（标题+下拉刷新关），无问题,GAP2@wave1
+GAP2-b4,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepository.java,1,完整读,284,无问题,,文件共284行，start=284 即末行，GAP段为空,GAP2@wave1

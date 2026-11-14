@@ -23,6 +23,8 @@ const { taro, identity, contentApi, tradeApi } = vi.hoisted(() => ({
   identity: { me: vi.fn() },
   contentApi: {
     userContentsPager: vi.fn(),
+    // 公开资料端点（GET /users/{id}/profile）：默认“查无资料”回落作者快照，旧用例预期不变
+    getPublicUserProfile: vi.fn((): Promise<unknown> => Promise.resolve(null)),
     setFollow: vi.fn(),
     createDmConversation: vi.fn(),
     // 关注/粉丝计数行进入 follows 页（2026-10-05）：主页 loadCounts 会调用，给默认空页避免未处理拒绝
@@ -102,6 +104,8 @@ beforeEach(() => {
   // 在售橱窗默认空页 + 封面直链就绪，橱窗相关用例单独覆写
   tradeApi.listUserListings.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
   contentApi.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.test/cover.jpg' })
+  // clearAllMocks 只清调用记录，不还原 mockResolvedValue；逐例复位“查无资料”默认
+  contentApi.getPublicUserProfile.mockImplementation(() => Promise.resolve(null))
 })
 
 describe('v2 用户主页', () => {
@@ -125,6 +129,41 @@ describe('v2 用户主页', () => {
 
     vm.openDetail('c-1')
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=c-1' })
+    wrapper.unmount()
+  })
+
+  it('公开资料 disabled：显示不可用提示，不渲染关注/私信按钮，也不冒充“这是你的主页”', async () => {
+    contentApi.userContentsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    contentApi.getPublicUserProfile.mockResolvedValue({
+      userId: 'u-9', handle: '停用同学', verification: 'UNVERIFIED', verified: false, disabled: true,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { isDisabled: boolean; state: string }
+    expect(vm.isDisabled).toBe(true)
+    expect(vm.state).toBe('empty')
+    expect(wrapper.find('.v2-user__disabled').text()).toContain('该账号当前不可用')
+    expect(wrapper.find('.v2-user__btnrow').exists()).toBe(false)
+    expect(wrapper.find('.v2-user__self-hint').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('公开资料端点：对方没有公开内容也能显示真实昵称/认证，不靠内容作者快照猜', async () => {
+    contentApi.userContentsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    contentApi.getPublicUserProfile.mockResolvedValue({
+      userId: 'u-9', handle: '公开昵称', verification: 'VERIFIED', verified: true, disabled: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      authorHandle: string
+      verificationLabel: string
+      avatarInitial: string
+    }
+    expect(contentApi.getPublicUserProfile).toHaveBeenCalledWith('u-9')
+    expect(vm.state).toBe('empty')
+    expect(vm.authorHandle).toBe('公开昵称')
+    expect(vm.verificationLabel).toBe('已认证')
+    expect(vm.avatarInitial).toBe('公')
     wrapper.unmount()
   })
 

@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqStatsCounterGateway.java,165,完整读,165,无问题,,已读 1-165，无问题，原子 upsert 无读改写窗口，tenant 收窄正确,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/PlatformValues.java,134,完整读,134,无问题,,已读 1-134，无问题，UTC 截断/UUID/LIKE 转义/翻页工具类,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqBlockVisibilityAdapter.java,65,完整读,65,无问题,,已读 1-65，无问题，双向拉黑 IN 查询带 tenant,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqCommentMediaAdapter.java,35,完整读,35,无问题,,已读 1-35，无问题，委托 MediaAccessPort,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqContentModerationAdapter.java,135,完整读,135,无问题,,已读 1-135，无问题，CAS 状态迁移+举报链路校验,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqContentSummaryQuery.java,111,完整读,111,无问题,,已读 1-111，无问题，访问判定+正文解密+AAD 约定,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqConversationListingLinkPort.java,160,完整读,160,有问题,GAPC6-P2-001,line77 用 Clock.systemUTC() 而非注入 TimeProvider,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqConversationParticipantPrefRepository.java,149,完整读,149,有问题,GAPC6-P2-002,line72/90 用 Instant.now() 而非注入 Clock,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqDirectMessageAdminReadPort.java,93,完整读,93,无问题,,已读 1-93，无问题，租户收窄+销毁/撤回处理,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqFavoriteFolderRepository.java,170,完整读,170,无问题,,已读 1-170，无问题，乐观锁+软删+条目清理,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqFollowRepository.java,281,完整读,281,无问题,,已读 1-281，无问题，幂等再关注+CAS 复活,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqImRetentionPort.java,144,完整读,144,无问题,,已读 1-144，无问题，销毁+审计同事务,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqProfilePrivacySettingsAdapter.java,173,完整读,173,无问题,,已读 1-173，无问题，全量 upsert+版本 CAS,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqReportRepository.java,303,完整读,303,无问题,,已读 1-303，无问题，幂等插入+CAS 更新,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqSecondhandListingVisibility.java,49,完整读,49,无问题,,已读 1-49，无问题，EXISTS 可见性闸,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqSocialActorQuery.java,208,完整读,208,有问题,GAPC6-P2-003,line125 LIKE 模式对单引号做 '' 双倍转义，prepared statement 下导致含撇号昵称搜不到,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqSocialContentAccessQuery.java,227,完整读,227,无问题,,已读 1-227，无问题，状态闸门+委托策略引擎,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqSocialIdempotentCommandRepository.java,184,完整读,184,无问题,,已读 1-184，无问题，三态幂等+AES-GCM 快照,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqUserBlockRepository.java,120,完整读,120,无问题,,已读 1-120，无问题，幂等拉黑,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqUserProfilePrivacyAdapter.java,188,完整读,188,无问题,,已读 1-188，无问题，跨校硬校验+fail-closed,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqUserRestrictRepository.java,130,完整读,130,无问题,,已读 1-130，无问题，与 Block 同构,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/event/JacksonEventCodec.java,139,完整读,139,无问题,,已读 1-139，无问题，密文负载+哈希自证,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/http/HttpTransport.java,51,完整读,51,无问题,,已读 1-51，无问题，接口+不可变记录,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/http/JdkHttpTransport.java,89,完整读,89,无问题,,已读 1-89，无问题，JDK HttpClient 封装,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/http/ResilientHttp.java,191,完整读,191,无问题,,已读 1-191，无问题，重试+退避+熔断统一执行器,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/identity/WxOfficialWechatGateway.java,183,完整读,183,有问题,GAPC6-P2-004,line129 access_token 不缓存，每次调用都重新取 token,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/mediascan/ClamAvVirusScanAdapter.java,146,完整读,146,无问题,,已读 1-146，无问题，fail-closed+熔断,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/HttpNotificationChannelAdapter.java,176,完整读,176,无问题,,已读 1-176，无问题，HTTP 通知骨架+Sms/Push 子类,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/RedisWsNotificationChannelAdapter.java,72,完整读,72,无问题,,已读 1-72，无问题，Redis pub/sub 扇出,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/RedisWsNotifySubscriber.java,70,完整读,70,无问题,,已读 1-70，无问题，订阅侧本地投递,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/WechatOfficialTemplateChannelAdapter.java,219,完整读,219,无问题,,已读 1-219，无问题，配置驱动+errcode 分类,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/notify/WechatSubscribeMessageChannelAdapter.java,275,完整读,275,无问题,,已读 1-275，无问题，DB 配置优先+legacy yml 兜底,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/observability/AdapterMetrics.java,18,完整读,18,无问题,,已读 1-18，无问题，指标接口,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/observability/TraceContext.java,116,完整读,116,无问题,,已读 1-116，无问题，W3C traceparent+日志注入防护,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/rabbit/RabbitAckProtocol.java,77,完整读,77,有问题,GAPC6-P1-001,line39 RETRY 映射为立即 nack(requeue=true)，与文档声明的 TTL wait queue 延迟重投协议矛盾,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/rabbit/RabbitDeadLetterRedrive.java,133,完整读,133,无问题,,已读 1-133，无问题，DLQ 扫描重驱+剥 x-death 头,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/ratelimit/HmacPrincipalHasher.java,55,完整读,55,无问题,,已读 1-55，无问题，HMAC-SHA256+域前缀,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/ratelimit/RedisRateLimitStore.java,148,完整读,148,无问题,,已读 1-148，无问题，Lua 令牌桶+故障回落 DB,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/InMemoryRealtimeDelivery.java,380,完整读,380,只能静态判断,,此前已读至末行(start=380=总行数)，本批无新增行，未重复审,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatConnectionLimiter.java,75,完整读,75,只能静态判断,,此前已读至末行(start=75=总行数)，本批无新增行,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatFanoutPublisher.java,137,完整读,137,只能静态判断,,此前已读至末行(start=137=总行数)，本批无新增行,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatFanoutSubscriber.java,93,完整读,93,只能静态判断,,此前已读至末行(start=93=总行数)，本批无新增行,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/search/ElasticsearchSearchAdapter.java,472,完整读,472,只能静态判断,,此前已读至末行(start=472=总行数)，本批无新增行,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/search/MySqlMirrorSearchIndexAdapter.java,92,完整读,92,只能静态判断,,此前已读至末行(start=92=总行数)，本批无新增行,GAP@wave1
+GAPC6,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/BcryptPasswordAdapter.java,107,完整读,107,只能静态判断,,此前已读至末行(start=107=总行数)，本批无新增行,GAP@wave1

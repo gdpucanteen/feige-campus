@@ -88,6 +88,18 @@ describe('运营报表页', () => {
     wrapper.unmount()
   })
 
+  it('留存响应缺 cohorts 数组：模板不再抛 TypeError（缺字段 ≠ 全部未到第 7 天）', async () => {
+    // 旧模板是 retention.cohorts.every(...)，少一个数组就在渲染期抛
+    // "Cannot read properties of undefined (reading 'every')" → 整页报错、重试仍然失败。
+    api.statsRetention.mockResolvedValueOnce({ generatedAt: '2026-10-27T00:00:00Z', scope: 'CURRENT_TENANT' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.find('.v2-reports').exists()).toBe(true)
+    // 没有 cohort 时不该显示"留存数据回暖中"（空数组的 every() 恒为 true，会把缺数据说成未到期）
+    expect(wrapper.find('.v2-reports__alert').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('Tab 切换只改展示：四个 Tab 均可激活', async () => {
     const wrapper = await mountPage()
     await flushPromises()

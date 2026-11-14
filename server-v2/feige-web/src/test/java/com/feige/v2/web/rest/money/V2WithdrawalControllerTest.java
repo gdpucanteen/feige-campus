@@ -235,6 +235,7 @@ class V2WithdrawalControllerTest {
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.disabled").value(true))
                 .andExpect(jsonPath("$.reason").value("SELF_WITHDRAWAL_DISABLED"));
     }
 }

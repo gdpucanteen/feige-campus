@@ -4,7 +4,6 @@
         "search": "AI 検索",
         "examine": "AI クイズ",
         "tokenInsufficient": "AI トークンが不足しています",
-        "serviceUnavailable": "AI サービスは一時利用できません",
-        "@review": "needs-native-review"
+        "serviceUnavailable": "AI サービスは一時利用できません"
     }
 }

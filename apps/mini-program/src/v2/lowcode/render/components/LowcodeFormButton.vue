@@ -33,7 +33,7 @@ const props = defineProps<{
 const buttonStyle = computed(() => {
   const style: Record<string, string> = {}
   style.background = props.bgColor || 'var(--feige-cta)'
-  style.color = props.textColor || '#ffffff'
+  style.color = props.textColor || 'var(--feige-on-cta)'
   style['border-radius'] = props.radius !== undefined ? `${props.radius}rpx` : 'var(--feige-radius-full)'
   if (props.height !== undefined) style.height = `${props.height}rpx`
   style['font-size'] = `calc(${props.fontSize ?? 30}rpx * var(--feige-font-scale, 1))`

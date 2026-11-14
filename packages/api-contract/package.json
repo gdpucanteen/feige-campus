@@ -20,10 +20,10 @@
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^22.20.5",
     "openapi-typescript": "^7.13.0",
     "typescript": "~5.9.3",
-    "vitest": "^4.1.11",
-    "yaml": "^2.9.0"
+    "vitest": "^5.1.0",
+    "yaml": "^2.9.1"
   }
 }

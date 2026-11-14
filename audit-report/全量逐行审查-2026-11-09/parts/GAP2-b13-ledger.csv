@@ -1,0 +1,38 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/events/DeadLetterReplayIT.java,380,完整读,341,有问题,GAP2-P3-001,DLQ 重放真库竖切；204-207 残留 [DIAG] println 调试输出；其余断言严密（毒消息留 DLQ、重放重置预算、收敛后 RESOLVED）,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/identity/V2AdminRbacVerticalIT.java,379,完整读,339,无问题,,管理端 RBAC 真库竖切；角色×数据范围双校验断言到位，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/MoneyTopUpBizChainIT.java,377,完整读,335,无问题,,充值业务链 E2E；Money long minor 入账、幂等与出金断言，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/MoneyTransactionAtomicityIT.java,373,完整读,334,无问题,,账务事务原子性；借贷平衡与回滚断言，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayGatewayTest.java,367,完整读,310,无问题,,微信支付网关端到端桩验签/金额/回调，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/security/RateLimitDeclarationCoverageTest.java,367,完整读,331,无问题,,限流声明覆盖静态门禁；断言每个敏感端点都有限流声明，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/identity/InviteTierVerticalSliceIT.java,365,完整读,313,无问题,,邀请等级真库竖切；晋升与回退断言，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandListingLifecycleTest.java,363,完整读,313,无问题,,二手商品上架/在售/锁定/售出状态机用例，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/AuthEndpointTest.java,361,完整读,319,无问题,,认证端点 MockMvc；401/403/令牌撤销断言，无问题,GAP2@wave1
+GAP2-b13,admin,apps/admin/src/v2/views/notifications/index.spec.ts,357,完整读,305,无问题,,管理端通知面板 vitest；未读角标/置读/空态，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/identity/IdentityVerticalSliceIT.java,353,完整读,310,无问题,,注册/登录/令牌真库竖切，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/SearchIndexMirrorHandlerTest.java,350,完整读,291,无问题,,搜索索引镜像事件处理器；失败不吞、幂等断言，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandOrderStateMachineTest.java,347,完整读,299,无问题,,跑腿订单状态机迁移矩阵用例，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/admin/ApprovalCenterIT.java,325,完整读,285,无问题,,审批中心真库 IT；金额审批/表决/留痕，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqLedgerRepositoryTest.java,321,完整读,273,无问题,,jOOQ 账务仓储；借贷平衡与并发写入，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/TradePaymentEventHandlerTest.java,321,完整读,271,无问题,,交易支付事件处理器；至少一次投递幂等断言，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/identity/InviteLeaderboardVerticalSliceIT.java,318,完整读,277,无问题,,邀请排行榜真库竖切，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/identity/RewardRedemptionVerticalSliceIT.java,315,完整读,271,无问题,,积分兑换真库竖切；扣减/库存/幂等，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandFulfillmentControllerTest.java,314,完整读,267,无问题,,跑腿履约端点 MockMvc；租户/角色校验，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/security/V2SecurityE2EIT.java,313,完整读,271,无问题,,安全过滤链 E2E；越权与未认证拒绝，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingCommentApplicationServiceTest.java,310,完整读,260,无问题,,二手评论应用服务；审核/匿名/权限，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingReviewApplicationServiceTest.java,307,完整读,259,无问题,,商品审核流；开关驱动初始态/恰好一次决策/额度撤回兜底/事务边界探针，无问题,GAP2@wave1
+GAP2-b13,mini-program,apps/mini-program/src/v2/services/realtime-notify.spec.ts,307,完整读,280,无问题,,实时通知帧消费端 vitest；帧识别/去重/多订阅者隔离/生命周期/退避，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2AdminRequiredCellPresenceE2EIT.java,303,完整读,276,无问题,,管理端必发格到场真库判据；契约派生分母+CRLF/LF 自证+空列表不空转，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/identity/LoginLockoutVerticalSliceIT.java,301,完整读,268,无问题,,登录锁定真库竖切；阈值锁定/窗口恢复/并发失败不外泄乐观锁，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2AdminAccountActionsE2EIT.java,301,完整读,269,无问题,,管理端账号动作 E2E；MFA 三挡/会话整族撤销/版主门禁/审计三态成对读回，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/identity/RegisterAtomicityVerticalSliceIT.java,298,完整读,264,无问题,,注册原子性真库竖切；提交前崩溃三表全回滚/并发注册恰好一胜，无问题,GAP2@wave1
+GAP2-b13,mini-program,apps/mini-program/src/v2/shared/nav-config.ts,293,完整读,340,无问题,,底部导航共享配置契约；防御性 parse/非法项剔除/换签失败回退内置图标/存储双写兜底，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingUpdateTest.java,281,完整读,238,无问题,,卖家编辑商品；owner 先于状态/非在售 409/LOCKED 不可改/降价才通知，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminRewardControllerTest.java,279,完整读,243,无问题,,积分商城管理端交付面；权限/幂等键/审计动作码/未登记状态 500 不静默，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminVerificationControllerTest.java,274,完整读,245,无问题,,认证审核与学校访问策略；跨校 403/失败不落审计行/动作码互不相同，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandListingRelistDeleteTest.java,273,完整读,236,无问题,,重新上架/软删/双键游标翻页不重不漏，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2CommerceEndpointHarness.java,270,完整读,246,无问题,,commerce 交付面公共台架；standalone MockMvc+真过滤器链+NON_NULL 序列化口径，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/ApprovalReviewNotifierTest.java,269,完整读,238,无问题,,审批复核提醒收件人谓词；排除申请人/已投票/他校/已撤销/金额不臆造货币符号/逐收件人隔离，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-money/src/test/java/com/feige/v2/money/PaymentCallbackWiringTest.java,268,部分读,347,无问题,,按清单读 81-347 行（start=80）：验签失败先于入账拒/金额不符入收件箱 REJECTED/重放 DUPLICATE/未登记商户门口拒/指标分桶；1-80 行不在本切片范围,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/ApprovalReminderNotificationIT.java,265,完整读,230,无问题,,审批提醒真库 IT；落库可被平台收件箱读到/真唯一键幂等/站内-only delivered_channels NULL/置读收敛，无问题,GAP2@wave1
+GAP2-b13,server-v2,server-v2/feige-money/src/test/java/com/feige/v2/money/WithdrawalPayoutReconcileTest.java,264,部分读,343,无问题,,按清单读 81-343 行（start=80）：受理≠到账冻结不动/超时转 STUCK+补偿工单绝不自动解冻/终态跳过/同步成功账本失败转 STUCK；1-80 行不在本切片范围,GAP2@wave1

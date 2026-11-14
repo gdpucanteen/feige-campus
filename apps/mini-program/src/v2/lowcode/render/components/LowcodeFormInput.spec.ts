@@ -18,7 +18,7 @@ describe('LowcodeFormInput', () => {
     expect((input.element as HTMLInputElement).value).toBe('你好')
     expect(input.attributes('placeholder')).toBe('请输入')
     const style = wrapper.find('.lowcode-form-input__control').attributes('style')
-    expect(style).toContain('background: var(--feige-surface)')
+    expect(style).toContain('background: var(--feige-field-bg)')
     expect(style).toContain('color: var(--feige-text)')
     expect(style).toContain('font-size: calc(28rpx * var(--feige-font-scale, 1))')
   })
@@ -40,6 +40,30 @@ describe('LowcodeFormInput', () => {
     ;(input.element as HTMLInputElement).value = 'abc'
     await input.trigger('input')
     expect(wrapper.emitted('input')).toEqual([['abc']])
+  })
+
+  it('textarea 同样上抛输入值（长文本字段不能被 form-submit 丢掉）', async () => {
+    const wrapper = mount(LowcodeFormInput, { props: { type: 'textarea', fieldKey: 'appealReason' } })
+    const area = wrapper.find('textarea')
+    ;(area.element as HTMLTextAreaElement).value = '第一行\n第二行'
+    await area.trigger('input')
+    expect(wrapper.emitted('input')).toEqual([['第一行\n第二行']])
+  })
+
+  it('本地输入态：父层不回写 value 时，输入内容不被重渲染冲回旧值', async () => {
+    const wrapper = mount(LowcodeFormInput, { props: { value: '初始' } })
+    const input = wrapper.find('input')
+    ;(input.element as HTMLInputElement).value = '用户刚输入'
+    await input.trigger('input')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('input')?.[0]).toEqual(['用户刚输入'])
+    expect((wrapper.find('input').element as HTMLInputElement).value).toBe('用户刚输入')
+  })
+
+  it('外部 value 真正变化时同步到本地输入态（数据绑定/程序赋值）', async () => {
+    const wrapper = mount(LowcodeFormInput, { props: { value: '旧值' } })
+    await wrapper.setProps({ value: '新值' })
+    expect((wrapper.find('input').element as HTMLInputElement).value).toBe('新值')
   })
 
   it('bgColor/textColor/radius/fontSize 显式覆盖', () => {

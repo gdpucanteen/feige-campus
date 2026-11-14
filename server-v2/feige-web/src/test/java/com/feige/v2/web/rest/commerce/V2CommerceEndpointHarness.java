@@ -181,6 +181,24 @@ final class V2CommerceEndpointHarness {
                 "completedAt", T0.plusSeconds(7_200)));
     }
 
+    /**
+     * 二手订单替身（管理端仲裁队列用）：带 orderNo 与已付款金额，担保状态由调用方给，
+     * 仲裁案用真实 {@code ArbitrationCase.file} 造的 FILED 案——队列读的是 {@code state()}，
+     * 用桩替身会把这个字段变成 null，判定就假了。
+     */
+    static SecondhandOrder disputedOrder(TradeEscrowState escrowState, ArbitrationCase caseItem) {
+        return facts(SecondhandOrder.class, factsOf("orderId", ORDER,
+                "orderNo", "SH-TEST-0001",
+                "listingId", LISTING,
+                "buyerId", STUDENT,
+                "sellerId", COUNTERPARTY,
+                "orderState", TradeOrderState.COMPLETED,
+                "paymentState", PaymentState.PAID,
+                "escrowState", escrowState,
+                "paidAmount", PRICE,
+                "arbitrations", List.of(caseItem)));
+    }
+
     /** 我买到的、已付款待发货的一单。 */
     static SecondhandOrder paidOrder() {
         return secondhandOrder(TradeOrderState.PAID, PaymentState.PAID, TradeEscrowState.HELD, STUDENT, COUNTERPARTY,
@@ -212,6 +230,12 @@ final class V2CommerceEndpointHarness {
     /** 跑腿订单替身：{@code earning} 为 null 表示"未固化骑手收益"（未完成）。 */
     static ErrandOrder errandOrder(ErrandOrderState orderState, PublicId publisherId, PublicId riderId,
                                    Instant acceptedAt) {
+        return errandOrder(orderState, publisherId, riderId, acceptedAt, java.util.Map.of());
+    }
+
+    /** 同上，{@code extraFacts} 按 <b>聚合 accessor 名</b> 追加事实（如 {@code "pickupDeadline"}）。 */
+    static ErrandOrder errandOrder(ErrandOrderState orderState, PublicId publisherId, PublicId riderId,
+                                   Instant acceptedAt, java.util.Map<String, Object> extraFacts) {
         // contact-events 一类动作会把订单快照写进 StateMove 审计（StateAxes），替身一并喂上，
         // 免得交付层测试里拿 null 聚合类型撞出 VALIDATION_FAILED。
         java.util.Map<String, String> axes = new java.util.LinkedHashMap<>();
@@ -219,7 +243,7 @@ final class V2CommerceEndpointHarness {
         axes.put(com.feige.v2.commerce.domain.support.StateAxes.AXIS_PAYMENT, PaymentState.PAID.name());
         axes.put(com.feige.v2.commerce.domain.support.StateAxes.AXIS_SETTLEMENT,
                 SettlementState.NOT_SETTLED.name());
-        return facts(ErrandOrder.class, factsOf("orderId", ORDER,
+        java.util.Map<String, Object> values = factsOf("orderId", ORDER,
                 "tenantId", TENANT_A,
                 "publisherId", publisherId,
                 "riderId", riderId,
@@ -245,7 +269,9 @@ final class V2CommerceEndpointHarness {
                 "acceptedAt", acceptedAt,
                 "deliveredAt", null,
                 "completedAt", null,
-                "cancelledAt", null));
+                "cancelledAt", null);
+        values.putAll(extraFacts);
+        return facts(ErrandOrder.class, values);
     }
 
     /**
@@ -262,8 +288,14 @@ final class V2CommerceEndpointHarness {
     /**
      * 仲裁案替身：视图映射只读"是否已执行"与"裁决内容"两项（未执行 → OPEN，已执行驳回 → REJECTED，
      * 其余已执行 → RESOLVED），{@code state()} 本身不进响应。
+     *
+     * <p>案号与举证截止（V183）也在事实表里：举证截止只在"未执行（OPEN）"时下发，
+     * 已结案一律缺席——桩替身不喂这两格的话，视图会如实返回 {@code null}，用例也就测不到东西。
      */
     static ArbitrationCase arbitration(boolean executed, ArbitrationCase.Ruling ruling) {
-        return facts(ArbitrationCase.class, factsOf("executed", executed, "ruling", ruling));
+        return facts(ArbitrationCase.class, factsOf("caseId", CASE_ID, "state",
+                executed ? ArbitrationCase.State.EXECUTED : ArbitrationCase.State.FILED,
+                "executed", executed, "ruling", ruling,
+                "evidenceDeadline", T0.plus(java.time.Duration.ofHours(48))));
     }
 }

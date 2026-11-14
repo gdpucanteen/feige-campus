@@ -1,0 +1,46 @@
+reviewer,slice,module,path,lines_total,read_from,read_to,status,note
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/CrossTenantReadGateway.java,24,1,24,read,跨租户读端口抽象
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DeadLetterRedrive.java,28,1,28,read,死信重投端口
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DeadLetterRepository.java,18,1,18,read,死信仓储端口
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DomainEventPublisher.java,17,1,17,read,事件发布端口
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/DurableJobRepository.java,22,1,22,read,持久化任务仓储
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/EventBacklogProbe.java,?,1,EOF,read,积压探测端口
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/EventTransport.java,?,1,EOF,read,事件传输端口
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/FeedbackTicketRepository.java,?,1,EOF,read,反馈工单仓储
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/InboxRepository.java,?,1,EOF,read,收件箱仓储
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaIdempotencyLog.java,?,1,EOF,read,媒体幂等日志
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/MediaMachineScanPort.java,?,1,EOF,read,媒体机审端口
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AnnouncementRepository.java,?,1,EOF,read,公告仓储
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/OperationApplicationService.java,379,1,379,read,运营应用服务
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2CommentReportController.java,?,1,EOF,read,评论举报控制器
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AiRecordStore.java,?,1,EOF,read,AI 记录存储端口
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PagePublisher.java,462,1,462,read,页面发布服务
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserRatingController.java,?,1,EOF,read,用户评分控制器
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserDirectoryController.java,?,1,EOF,read,用户目录控制器
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PlatformContactConfigService.java,?,1,EOF,read,联系方式配置服务
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/PlatformContactConfigStore.java,?,1,EOF,read,联系方式配置存储
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/XlsxArtifactWriter.java,?,1,EOF,read,XLSX 导出写入
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/ActivityRepository.java,?,1,EOF,read,活动仓储端口
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2FavoriteController.java,?,1,EOF,read,收藏控制器
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserBlockController.java,?,1,EOF,read,拉黑控制器
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminExportJobRepository.java,?,1,EOF,read,导出任务仓储
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminPushTargetGateway.java,?,1,EOF,read,推送目标网关
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminPushTaskRepository.java,?,1,EOF,read,推送任务仓储
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdminReadGateway.java,238,1,238,read,管理端读网关
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2FollowController.java,?,1,EOF,read,关注控制器
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2ReactionController.java,180,1,180,read,表态控制器
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-platform/src/main/java/com/feige/v2/platform/port/AdSlotRepository.java,23,1,23,read,广告位仓储
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-bootstrap/src/main/resources/application.yml,518,1,518,read,主配置
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-bootstrap/src/main/resources/db/migration/V159__errand_fee_sharing_settings.sql,33,1,33,read,跑腿费用共担迁移
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-bootstrap/src/main/resources/db/migration/V160__page_skin_config.sql,?,1,EOF,read,页面皮肤配置迁移
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-bootstrap/src/main/resources/db/migration/V161__activity_settlement.sql,?,1,EOF,read,活动结算迁移
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U159__errand_fee_sharing_settings.sql,?,1,EOF,read,V159 回滚
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U160__page_skin_config.sql,?,1,EOF,read,V160 回滚
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U161__activity_settlement.sql,?,1,EOF,read,V161 回滚
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-bootstrap/pom.xml,102,1,102,read,启动模块 pom
+GAP2@wave1,GAP2-b11,apps/admin,apps/admin/src/v2/views/page-editor-v3/index.spec.ts,2036,1,2036,read,页面编辑器前端测试
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminErrandControllerTest.java,1505,1,1505,read,跑腿后台控制器测试
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/admin/AdminReadModelIT.java,1256,1,1256,read,管理端读模型真库集成测试
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java,1250,1,1250,read,运营后台控制器测试
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-money/src/test/java/com/feige/v2/money/support/InMemoryPorts.java,1045,81,1045,read,内存端口测试替身(1-80 前批已读)
+GAP2@wave1,GAP2-b11,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandStateMachineTest.java,1026,1,1026,read,二手状态机穷举测试

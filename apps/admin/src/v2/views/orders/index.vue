@@ -4,12 +4,12 @@
       <template #header>
         <div class="v2-orders__bar">
           <span class="v2-orders__title">{{ t('admin.v2.orders.title') }}</span>
-          <el-select v-model="bizTypeFilter" class="v2-orders__select">
+          <el-select v-model="bizTypeFilter" class="v2-orders__select" :placeholder="t('admin.v2.orders.allBiz')">
             <el-option :label="t('admin.v2.orders.allBiz')" value="" />
             <el-option v-for="value in ORDER_BIZ_TYPE_DOMAIN" :key="value" :value="value"
                        :label="bizTypeText(value)" />
           </el-select>
-          <el-select v-model="stateFilter" class="v2-orders__state" filterable>
+          <el-select v-model="stateFilter" class="v2-orders__state" filterable :placeholder="t('admin.v2.common.allStates')">
             <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in ORDER_STATE_DOMAIN" :key="value" :value="value"
                        :label="`${orderStateText(value)}（${value}）`" />
@@ -35,67 +35,92 @@
 
       <template v-else>
         <el-table v-loading="list.phase.value === 'loading'" :data="list.rows.value" class="v2-orders__table">
-          <el-table-column :label="t('admin.v2.orders.colOrderId')" min-width="220">
-            <template #default="{ row }">{{ asRow(row).orderId }}</template>
+          <!-- 2026-11-13：9 列最小合计 1262 对 1082，1440 屏仍有约 180px 横滚；订单 ID 收敛为短值、
+               租户不再铺 36 位 UUID、创建时间拆两行，金额/已退/参与人同步收 20px，合计落到 1082。 -->
+          <el-table-column :label="t('admin.v2.orders.colOrderId')" width="168">
+            <template #default="{ row }">
+              <span class="v2-orders__id v2-orders__order-id" :title="asRow(row).orderId">
+                <span>{{ orderIdParts(asRow(row).orderId)[0] }}</span>
+                <span v-if="orderIdParts(asRow(row).orderId)[1]">{{ orderIdParts(asRow(row).orderId)[1] }}</span>
+              </span>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.orders.colBiz')" width="100">
+          <el-table-column :label="t('admin.v2.orders.colBiz')" width="92">
             <template #default="{ row }">{{ bizTypeText(asRow(row).bizType) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colState')" width="120">
+          <el-table-column :label="t('admin.v2.common.colState')" width="108">
             <template #default="{ row }">
               <el-tag :type="orderStateTag(asRow(row).state)">{{ orderStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.orders.colAmount')" width="120">
+          <el-table-column :label="t('admin.v2.orders.colAmount')" width="100" align="right">
             <template #default="{ row }">{{ formatMoneyMinor(asRow(row).amountMinor, asRow(row).currency) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.orders.colRefunded')" width="120">
+          <el-table-column :label="t('admin.v2.orders.colRefunded')" width="100" align="right">
             <template #default="{ row }">{{ refundedText(asRow(row)) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.orders.colParties')" min-width="150">
-            <!-- 双表联合行的参与人天然单边为空：缺的一方显示「—」而不是补一个假账号 -->
+          <el-table-column :label="t('admin.v2.orders.colPartiesShort')" width="108">
+            <!-- 120px 放不下「买家 / 卖家 / 骑手」整串表头（会折成两行并把“骑手”劈开），
+                 表头用「参与人」，行内仍用 买/卖/骑 三行标明角色，语义不丢。
+                 双表联合行的参与人天然单边为空：缺的一方显示「—」而不是补一个假账号；
+                 固定三行而不是斜杠串，行高不随内容长短参差。 -->
             <template #default="{ row }">
-              {{ shortId(asRow(row).buyerUserId) }} / {{ shortId(asRow(row).sellerUserId) }} / {{ shortId(asRow(row).riderUserId) }}
+              <div class="v2-orders__party">
+                <span><em>买</em>{{ shortId(asRow(row).buyerUserId) }}</span>
+                <span><em>卖</em>{{ shortId(asRow(row).sellerUserId) }}</span>
+                <span><em>骑</em>{{ shortId(asRow(row).riderUserId) }}</span>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="100">
-            <template #default="{ row }">{{ asRow(row).tenantId }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="700" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colTenant')" width="112">
             <template #default="{ row }">
-              <!-- 订单详情（M2）：五轴状态 + 费用快照 + trade_order_move 时间线；跑腿详情暂未建模 -->
-              <el-button
-                size="small"
-                plain
-                :disabled="list.busy.value || asRow(row).bizType !== 'SECONDHAND'"
-                @click="openDetail(asRow(row))"
-              >{{ t('admin.v2.orders.viewDetail') }}</el-button>
-              <!-- 沟通记录（IM 打磨 2026-10-24）：二手买卖家的私信会话（查看即审计，理由必填）。
-                   跑腿行没有买卖家对（沟通走手机号留痕），按住按钮不装样子。 -->
-              <el-button
-                size="small"
-                plain
-                :disabled="list.busy.value || asRow(row).bizType !== 'SECONDHAND'"
-                @click="openConversation(asRow(row))"
-              >{{ t('admin.v2.orders.viewConversation') }}</el-button>
-              <!-- 风险误判申诉（V4 6.4）：一单一申诉，已有 409；理由进审计，不改写风险等级 -->
-              <el-button
-                size="small"
-                plain
-                :disabled="list.busy.value || asRow(row).bizType !== 'ERRAND'"
-                @click="openAppeal(asRow(row))"
-              >{{ t('admin.v2.orders.fileRiskAppeal') }}</el-button>
-              <el-button
-                v-for="action in actions"
-                :key="action"
-                size="small"
-                :type="action === 'CLOSE' || action === 'FORCE_CANCEL' ? 'info' : 'danger'"
-                :disabled="list.busy.value || isOrderActionBlocked(action, asRow(row).bizType)"
-                @click="openAction(asRow(row), action)"
-                >{{ ACTION_LABEL[action] }}</el-button>
+              <span class="v2-orders__id" :title="asRow(row).tenantId">{{ shortId(asRow(row).tenantId) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" width="104">
+            <template #default="{ row }">
+              <span v-if="timeParts(asRow(row).createdAt)" class="v2-orders__time">
+                <span>{{ timeParts(asRow(row).createdAt)!.date }}</span>
+                <span class="v2-orders__time-sub">{{ timeParts(asRow(row).createdAt)!.time }}</span>
+              </span>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colActions')" width="190" fixed="right">
+            <template #default="{ row }">
+              <!-- 10 枚按钮平铺要 700px，固定列会吃掉大半张表：金额/参与人/创建时间全被压在下面。
+                   只把「详情」留在面上，其余收进「更多操作」菜单；危险动作也因此多一道点击，不易误触。 -->
+              <div class="v2-orders__actions">
+                <el-button
+                  v-if="asRow(row).bizType === 'SECONDHAND'"
+                  size="small"
+                  plain
+                  :disabled="list.busy.value"
+                  @click="openDetail(asRow(row))"
+                >{{ t('admin.v2.orders.viewDetail') }}</el-button>
+                <el-dropdown trigger="click" :disabled="list.busy.value" @command="rowCommand(asRow(row))">
+                  <el-button size="small" plain>{{ t('admin.v2.common.moreActions') }}</el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <!-- 沟通记录：二手买卖家的私信会话（查看即审计，理由必填）；跑腿行没有买卖家对 -->
+                      <el-dropdown-item command="CONVERSATION" :disabled="asRow(row).bizType !== 'SECONDHAND'">
+                        {{ t('admin.v2.orders.viewConversation') }}
+                      </el-dropdown-item>
+                      <!-- 风险误判申诉（V4 6.4）：一单一申诉，已有 409；理由进审计，不改写风险等级 -->
+                      <el-dropdown-item command="APPEAL" :disabled="asRow(row).bizType !== 'ERRAND'" divided>
+                        {{ t('admin.v2.orders.fileRiskAppeal') }}
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-for="action in actions"
+                        :key="action"
+                        :command="action"
+                        :disabled="isOrderActionBlocked(action, asRow(row).bizType)"
+                        :divided="action === actions[0]"
+                      >{{ ACTION_LABEL[action] }}</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
             </template>
           </el-table-column>
         </el-table>
@@ -119,7 +144,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="t('admin.v2.exportDrawer.rowCount')" prop="rowCount" width="70" />
+        <el-table-column align="right" :label="t('admin.v2.exportDrawer.rowCount')" prop="rowCount" width="70" />
         <el-table-column :label="t('admin.v2.exportDrawer.action')" width="80">
           <template #default="{ row }">
             <el-button v-if="row.state === 'SUCCEEDED'" size="small" @click="excel.pickUp(row.jobId)">{{ t('admin.v2.orders.download') }}</el-button>
@@ -163,6 +188,30 @@
           <el-descriptions-item :label="t('admin.v2.orders.detailPlatformRevenue')">{{ formatMoneyMinor(detail.fee.platformRevenueMinor, detail.fee.currency) }}</el-descriptions-item>
         </el-descriptions>
         <p v-else class="v2-orders__note">{{ t('admin.v2.orders.detailNoFee') }}</p>
+
+        <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailLinkedErrands') }}</h4>
+        <p v-if="linkedErrandLoading" class="v2-orders__note">{{ t('admin.v2.common.loading') }}</p>
+        <p v-else-if="linkedErrandError" class="v2-orders__phase--error">{{ linkedErrandError }}</p>
+        <p v-else-if="linkedErrands.length === 0" class="v2-orders__note">{{ t('admin.v2.orders.detailNoErrand') }}</p>
+        <el-table v-else :data="linkedErrands" size="small">
+          <el-table-column :label="t('admin.v2.errand.colOrderNo')" min-width="150">
+            <template #default="{ row }">{{ row.orderNo }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colState')" width="130">
+            <template #default="{ row }">
+              <el-tag :type="orderStateTag(row.state)">{{ orderStateText(row.state) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.errand.colSource')" width="120">
+            <template #default="{ row }">{{ errandSourceKindText(row.sourceKind) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.errand.colReward')" width="100" align="right">
+            <template #default="{ row }">{{ formatMoneyMinor(row.rewardAmountMinor, row.currency) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" width="150">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
+        </el-table>
 
         <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailTimeline') }}</h4>
         <el-table :data="detail.timeline" size="small" class="v2-orders__timeline">
@@ -244,7 +293,7 @@
     </el-dialog>
 
     <!-- 沟通记录（IM 打磨 2026-10-24）：买卖双方私信会话正文；理由闸先于任何请求（查看即审计） -->
-    <el-dialog v-model="conversationVisible" :title="t('admin.v2.orders.conversationTitle')" width="640px" append-to-body>
+    <el-dialog v-model="conversationVisible" :title="t('admin.v2.orders.conversationTitle')" width="720px" append-to-body>
       <div v-if="!conversationUnlocked" class="v2-orders__conv-gate">
         <p class="v2-orders__note">{{ t('admin.v2.orders.conversationGateNote') }}</p>
         <el-input v-model="conversationReason" type="textarea" :rows="2" maxlength="500"
@@ -283,7 +332,7 @@
     </el-dialog>
 
     <!-- 登记风险误判申诉（V4 6.4）：只记录申诉结论、不改写风险等级；一单一申诉 -->
-    <el-dialog v-model="appealVisible" :title="t('admin.v2.orders.fileRiskAppeal')" width="520px" append-to-body>
+    <el-dialog v-model="appealVisible" :title="t('admin.v2.orders.fileRiskAppeal')" width="560px" append-to-body>
       <p class="v2-orders__dialog-fact">{{ t('admin.v2.orders.riskAppealTarget', { orderId: appealRow?.orderId ?? '' }) }}</p>
       <el-input v-model="appealReason" type="textarea" :rows="3" maxlength="500" show-word-limit
                 :placeholder="t('admin.v2.orders.riskAppealReasonPlaceholder')" />
@@ -316,7 +365,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { actOnOrder, getAdminOrderDetail, listAdminOrders, listApprovals, listOrderConversation, fileErrandRiskAppeal, type AdminOrderConversationView, type AdminApproval, type AdminApprovalCreateRequest } from '../../api/admin'
+import { actOnOrder, getAdminOrderDetail, listAdminErrandOrders, listAdminOrders, listApprovals, listOrderConversation, fileErrandRiskAppeal, type AdminOrderConversationView, type AdminApproval, type AdminApprovalCreateRequest } from '../../api/admin'
 import { capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
 import {
   ORDER_BIZ_TYPE_DOMAIN,
@@ -326,6 +375,7 @@ import {
   formatRfc3339,
   orderStateTag,
   orderStateText,
+  errandSourceKindText,
 } from '../shared/format'
 import { describeActionFailure, presentError } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
@@ -367,14 +417,16 @@ type ArbitrationRuling = Schemas['ArbitrationRuling']
 const ARBITRATION_ACTIONS: readonly OrderAction[] = ['RULE_ARBITRATION', 'EXECUTE_ARBITRATION']
 
 /**
- * 契约 {@code ArbitrationRuling} 五值全量映射（与 {@code ArbitrationCase.Ruling} 逐字同序）：
- * 只有 REFUND_FULL / REFUND_PARTIAL 产生退款，其余三值携带 amountMinor 会被服务端 400 拒绝。
+ * 契约 {@code ArbitrationRuling} 六值全量映射（与 {@code ArbitrationCase.Ruling} 逐字同序）：
+ * 只有 REFUND_FULL / REFUND_PARTIAL 产生退款，其余四值携带 amountMinor 会被服务端 400 拒绝。
+ * MEDIATED（调解结案）是 2026-11-14 新增：双方已和解、平台不强制退款、不动资金。
  */
 const RULING_OPTIONS: readonly { value: ArbitrationRuling; label: string }[] = [
   { value: 'CONTINUE_PERFORMANCE', label: t('admin.v2.orders.rulingContinue') },
   { value: 'REFUND_FULL', label: t('admin.v2.orders.rulingRefundAll') },
   { value: 'REFUND_PARTIAL', label: t('admin.v2.orders.rulingRefundPart') },
   { value: 'RELEASE_ESCROW', label: t('admin.v2.orders.rulingReleaseAll') },
+  { value: 'MEDIATED', label: t('admin.v2.orders.rulingMediated') },
   { value: 'DISMISS_CLAIM', label: t('admin.v2.orders.rulingReject') },
 ]
 
@@ -409,12 +461,39 @@ const detailLoading = ref(false)
 const detailError = ref('')
 const detail = ref<Schemas['AdminOrderDetail'] | null>(null)
 
+/**
+ * 关联跑腿单（V154 来源联动）：这笔二手交易叫过的跑腿单。
+ *
+ * <p>查询走管理端跑腿列表的来源反查面（sourceOrderId），**不做任何金额推断**——跑腿费与商品款
+ * 是两笔互不驱动的钱，这里只是把两套单号摆在一起，方便客服判断"东西到底是谁在搬、搬到哪了"。
+ * 反查失败如实显示失败，不摆空表冒充"这单没叫跑腿"。
+ */
+const linkedErrands = ref<Schemas['AdminErrandOrderRow'][]>([])
+const linkedErrandLoading = ref(false)
+const linkedErrandError = ref('')
+
+async function loadLinkedErrands(secondhandOrderId: string): Promise<void> {
+  linkedErrandLoading.value = true
+  linkedErrandError.value = ''
+  linkedErrands.value = []
+  try {
+    const page = await listAdminErrandOrders({ sourceOrderId: secondhandOrderId, limit: 20 })
+    linkedErrands.value = page.items
+  } catch (cause) {
+    linkedErrandError.value = describeActionFailure(cause)
+  } finally {
+    linkedErrandLoading.value = false
+  }
+}
+
 async function openDetail(row: OrderRow): Promise<void> {
   if (row.bizType !== 'SECONDHAND') return
   detailVisible.value = true
   detail.value = null
   detailError.value = ''
   detailLoading.value = true
+  linkedErrands.value = []
+  linkedErrandError.value = ''
   try {
     detail.value = await getAdminOrderDetail(row.orderId)
   } catch (cause) {
@@ -422,6 +501,8 @@ async function openDetail(row: OrderRow): Promise<void> {
   } finally {
     detailLoading.value = false
   }
+  // 详情主体先落地再查关联跑腿：来源反查失败不该连带把订单详情也打成失败态
+  await loadLinkedErrands(row.orderId)
 }
 
 /**
@@ -435,7 +516,23 @@ function asRow(row: unknown): OrderRow {
 }
 
 function shortId(value: string | undefined): string {
-  return value ? `${value.slice(0, 8)}…` : '—'
+  if (!value) return '—'
+  // 租户号可能只有 3~5 位：短值原样返回，别给「101…」这种伪省略。
+  return value.length > 12 ? `${value.slice(0, 8)}…` : value
+}
+
+/** 参与人仍用前 8 位避免挤行；订单号在日期前缀后换行，整串两行展示，不截成同一前缀。 */
+function orderIdParts(value: string | undefined): [string, string] {
+  if (!value) return ['—', '']
+  return value.length > 16 ? [value.slice(0, 11), value.slice(11)] : [value, '']
+}
+
+/** 120px 列放不下完整时间戳：日期一行、时刻一行；完整值仍由 formatRfc3339 统一口径。 */
+function timeParts(value: string | null | undefined): { date: string; time: string } | null {
+  const text = formatRfc3339(value ?? undefined)
+  if (!text) return null
+  const [date, time = ''] = text.split(' ')
+  return { date, time }
 }
 
 /** 已退金额是可选事实：不下发就显示「未下发」，不能补 0（0 与"没退过款"在资金页是两件事）。 */
@@ -444,6 +541,11 @@ function refundedText(row: OrderRow): string {
 }
 
 function isOrderActionBlocked(action: OrderAction, bizType: string): boolean {
+  // bizType=VIP 是会员支付单，不是订单：契约 AdminOrderActionRequest 的 bizType 枚举刻意不含 VIP
+  // （退款走会员退款端点），服务端对这些动作只会 400，所以行上一律按住不放。
+  if (bizType === 'VIP') {
+    return true
+  }
   return isBlockedAction(orderActionKey(action, bizType))
 }
 
@@ -600,6 +702,22 @@ function openAction(row: OrderRow, action: OrderAction): void {
   void loadApprovalOptions(row, action)
 }
 
+/** 行内「更多操作」菜单命令分发：沟通记录/风险申诉先走各自闸门，其余按订单动作处理。 */
+function rowCommand(row: OrderRow) {
+  return (command: string | number | object): void => {
+    const cmd = String(command)
+    if (cmd === 'CONVERSATION') {
+      openConversation(row)
+      return
+    }
+    if (cmd === 'APPEAL') {
+      openAppeal(row)
+      return
+    }
+    if (actions.includes(cmd as OrderAction)) openAction(row, cmd as OrderAction)
+  }
+}
+
 /**
  * 整数分金额校验（强制退款与"退款类裁决"共用同一口径）：
  * 非整数分、非正数、超过订单额三类一律挡在本地，发出去只会换回 400。
@@ -625,6 +743,13 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
   const row = activeRow.value
   const action = activeAction.value
   if (!row || !action) return { ok: false as const, warning: t('admin.v2.orders.noSelection') }
+  // 会员支付单（bizType=VIP）不在 AdminOrderActionRequest 的 bizType 枚举里：行上按钮已经按住，
+  // 这里再挡一次，避免绕过按钮直接提交时把 VIP 塞进只接受两张订单表的请求体。
+  if (row.bizType === 'VIP') {
+    return { ok: false as const, warning: t('admin.v2.orders.vipNoAction') }
+  }
+  // 属性收窄在后续 `t()` 调用后不可靠：显式落到两枚字面量类型，保证请求体只可能是两张订单表。
+  const bizType: 'SECONDHAND' | 'ERRAND' = row.bizType === 'SECONDHAND' ? 'SECONDHAND' : 'ERRAND'
 
   const approval = approvalId.value.trim()
   if (approval === '') {
@@ -636,7 +761,7 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
 
   const body: Schemas['AdminOrderActionRequest'] = {
     orderId: row.orderId,
-    bizType: row.bizType,
+    bizType,
     action,
     reason: text,
     approvalId: approval,
@@ -841,6 +966,7 @@ defineExpose({
   refundedText,
   isOrderActionBlocked,
   openAction,
+  rowCommand,
   prepare,
   confirm,
   receiptText,
@@ -850,6 +976,9 @@ defineExpose({
   detailLoading,
   detailError,
   detail,
+  linkedErrands,
+  linkedErrandLoading,
+  linkedErrandError,
   openDetail,
   conversationVisible,
   conversationRow,
@@ -890,21 +1019,68 @@ onMounted(() => {
 .v2-orders__state {
   width: 200px;
 }
+/* 固定操作列收窄后只保留「详情 + 更多操作」两颗按钮，行高不因按钮换行而抖动。 */
+.v2-orders__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+/* 参与人三行定高：买卖骑各占一行，行高不再随「有没有骑手」跳动；行距压到 16px 避免把整行撑到 70px。 */
+.v2-orders__party {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--feige-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.v2-orders__id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* 订单号是全表唯一的定位键，不再截成相同前缀：日期前缀后换行，整串读全。 */
+.v2-orders__order-id {
+  display: block;
+  white-space: normal;
+  line-height: 1.35;
+}
+.v2-orders__order-id span {
+  display: block;
+}
+.v2-orders__time {
+  display: flex;
+  flex-direction: column;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.v2-orders__time-sub {
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+}
+.v2-orders__party em {
+  margin-right: 4px;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--feige-text-secondary);
+}
 .v2-orders__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-orders__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-orders__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-orders__absent {
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-orders__more {
@@ -914,12 +1090,12 @@ onMounted(() => {
 }
 .v2-orders__dialog-fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-orders__dialog-note {
   margin: 8px 0 0;
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-orders__alert {
@@ -931,7 +1107,7 @@ onMounted(() => {
 }
 .v2-orders__approval-hint {
   margin: 4px 0 0;
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-orders__approval-link {
@@ -959,18 +1135,18 @@ onMounted(() => {
   overflow-y: auto;
 }
 .v2-orders__conv-message {
-  border: 1px solid #e4e7ed;
+  border: 1px solid var(--feige-border-color);
   border-radius: 8px;
   padding: 8px 12px;
 }
 .v2-orders__conv-message--destroyed {
-  background: #f5f7fa;
+  background: var(--feige-surface-2);
 }
 .v2-orders__conv-message-meta {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-orders__conv-message-meta span:first-child {

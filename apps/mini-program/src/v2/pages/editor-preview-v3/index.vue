@@ -8,7 +8,7 @@
   >
     <header v-if="schema && !isEmbedded" class="preview-header">
       <span class="preview-eyebrow">FEIGE CAMPUS</span>
-      <strong>{{ schema.pageMeta.title || pageKey }}</strong>
+      <strong>{{ pageTitle }}</strong>
       <span class="preview-status">{{ t('mini.tpl.live-preview-v') }}{{ revision }}</span>
     </header>
 
@@ -74,15 +74,28 @@ import { resolveThemeTokens } from '../../lowcode/render/theme'
 import type { LowcodeThemeTokens } from '../../lowcode/render/tokens'
 import type { LowcodePageSchemaV3 } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 // P2-1 修复：H5 window 消息接收侧 origin/source 校验（BroadcastChannel 天然同源，不经过此 helper）。
 import { isTrustedPreviewWindowMessage } from './preview-message-guard'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.page.editorPreview')
 
 const isH5 = typeof window !== 'undefined' && typeof document !== 'undefined'
 const channel = isH5 ? createLowcodePreviewChannel() : null
 const schema = ref<LowcodePageSchemaV3 | null>(null)
 const pageKey = ref('')
+/** 预览页头标题：优先 titleI18nKey，缺词回退单语 title，再回退 pageKey。 */
+const pageTitle = computed(() => {
+  const meta = schema.value?.pageMeta
+  if (!meta) return pageKey.value
+  const key = meta.titleI18nKey
+  if (key) {
+    const resolved = t(key)
+    if (resolved && resolved !== key) return resolved
+  }
+  return meta.title || pageKey.value
+})
 const theme = ref<LowcodePreviewTheme>('light')
 const revision = ref(0)
 const globalTokens = ref<Record<string, unknown>>({})

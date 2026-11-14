@@ -29,6 +29,8 @@ import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.support.Supervision;
+import com.feige.v2.commerce.domain.trade.SecondhandOrder;
+import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.port.DomainEventPublisher;
 import com.feige.v2.commerce.port.ErrandDisputeRepository;
@@ -98,8 +100,16 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
                         : "价值声明超过本校上限 ¥" + itemValueCeiling / 100 + "（贵重物品请勿委托配送）");
             }
 
-            ErrandOrder result = unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
+            // 来源事实在进事务前解析：只读来源单，不进工作单元（失败时不会留下半张单）。
+            // V171：解析结果同时带上"这笔运费是否已随商品款收进担保户"，下单落库时一次登记到位。
+            SourceResolution resolution = resolveSource(command, actor);
+            ErrandOrder.ErrandSource source = resolution.source();
+            ErrandOrder result = unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey,
+                    resolution));
             owner.metrics.errandOrderCreate("success");
+            // 来源渗透率的分子与分母都在这一条上：成功发单才计数，NONE 也要发，
+            // 否则只能看到"二手来源叫了多少单"，看不到"占全部单的多少"。
+            owner.metrics.errandSourceOrder(source == null ? "NONE" : source.kind());
             return result;
         } catch (RuntimeException ex) {
             owner.metrics.errandOrderCreate("failure");
@@ -108,14 +118,120 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
     }
 
 
+    /**
+     * 来源事实解析（V154）：客户端只声明「类型 + 来源单号」，对手方与服务端事实全部由这里读出来。
+     *
+     * <p>不让客户端传对手方是刻意的：接单拦截依赖它，客户端可伪造的值等于没有拦截。
+     * 归属与状态也在这里判——不是"发布人自己在表单里说了算"，而是来源单的真实买卖双方。
+     */
+    private SourceResolution resolveSource(PlaceErrandOrder command, ActiveTenant actor) {
+        if (command.sourceKind() == null && command.sourceOrderId() == null) {
+            return SourceResolution.none();
+        }
+        Invariant.check(command.sourceKind() != null && command.sourceOrderId() != null,
+                ErrorCode.VALIDATION_FAILED, "来源类型与来源单号必须同时提供");
+        Invariant.check(ErrandOrder.ErrandSource.SECONDHAND_ORDER.equals(command.sourceKind()),
+                ErrorCode.VALIDATION_FAILED, "当前只支持「二手订单配送」来源");
+        SecondhandOrder trade = secondhandOrders.findByIdInTenant(command.sourceOrderId(), command.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("来源二手订单不存在"));
+        // 只认"已付款待发货"：未付款交易未成立，叫跑腿没有任何可配送的标的；已发货/已完结
+        // 说明交付已经发生，再叫一次就是把同一件商品搬第二遍。
+        Invariant.check(trade.orderState() == TradeOrderState.PAID, ErrorCode.VALIDATION_FAILED,
+                "只有「已付款待发货」的二手订单可以叫跑腿配送");
+        boolean buyer = actor.actorId().equals(trade.buyerId());
+        boolean seller = actor.actorId().equals(trade.sellerId());
+        Invariant.check(buyer || seller, ErrorCode.ACCESS_DENIED, "只有该笔二手交易的买卖双方可以发起配送跑腿");
+        // V164：不再有"买家入口开不开 / 自付封顶多少"这两道开关——谁付在发布商品时按商品选定，
+        // 金额由后台重量档位价目表统一取价，买家侧没有独立入口也没有自付上限这一说。
+        ErrandOrder.ErrandSource source = new ErrandOrder.ErrandSource(
+                ErrandOrder.ErrandSource.SECONDHAND_ORDER, trade.orderId(),
+                buyer ? trade.sellerId() : trade.buyerId());
+        return SourceResolution.of(source, coverageOf(command, trade));
+    }
+
+    /**
+     * 合票代收判定（V171）：来源单冻结的跑腿费 &gt; 0 且钱确实已经收进担保持有时，本单不再自己收款。
+     *
+     * <p>三条口径：
+     * <ul>
+     *   <li>冻结运费为 0（卖家包邮/本不该有运费）→ 不代收，本单照旧独立收款；</li>
+     *   <li>本次呼叫的金额与冻结金额不一致 → <b>拒绝</b>（409 同族）：冻结的那张票才是实收事实，
+     *       拿错价位的呼叫不能让跑腿单替它背；</li>
+     *   <li>来源单还没收到钱 → 拒绝（钱不在担保户，"已收妥"就是假的）。</li>
+     * </ul>
+     */
+    private SourceCoverage coverageOf(PlaceErrandOrder command, SecondhandOrder trade) {
+        if (owner.secondhandFeeSnapshots == null) {
+            return SourceCoverage.none();
+        }
+        java.util.Optional<com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot> snapshot =
+                owner.secondhandFeeSnapshots.find(trade.tenantId(), trade.orderId());
+        Money errandFee = snapshot.map(com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot::errandFee)
+                .orElse(Money.ZERO_CNY);
+        if (!errandFee.isPositive()) {
+            // 买家承担且没运费 → 没人收过钱。若卖家选了「包邮（我承担）」，这一趟由平台垫付、
+            // 结算时从卖家净额扣；取价只认"承担方 + 商品重量 + 后台档位"，算不出价就不垫。
+            if (owner.sellerAdvancePolicy == null) {
+                return SourceCoverage.none();
+            }
+            java.util.Optional<Money> advance =
+                    owner.sellerAdvancePolicy.advanceFeeFor(trade.tenantId(), trade);
+            if (advance.isEmpty()) {
+                return SourceCoverage.none();
+            }
+            Invariant.check(trade.paymentState().capturesFunds(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "来源二手订单还没收到商品款，不能先垫运费");
+            Invariant.check(advance.get().equals(command.fee()),
+                    com.feige.v2.kernel.error.ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH,
+                    "本趟「" + command.fee() + "」与后台档位价「" + advance.get()
+                            + "」不一致：包邮的运费按后台计费规则取价，请刷新后按档位价重新呼叫");
+            return new SourceCoverage(false, true, advance.get(), null, null);
+        }
+        Invariant.check(trade.paymentState().capturesFunds(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "来源二手订单还没收到商品款与运费，不能按「运费已收」发单");
+        Invariant.check(errandFee.equals(command.fee()),
+                com.feige.v2.kernel.error.ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH,
+                "本次呼叫的跑腿费 " + command.fee() + " 与这笔订单冻结的运费 " + errandFee
+                        + " 不一致：运费是可查的实收事实，请刷新后按冻结金额重新呼叫");
+        return new SourceCoverage(true, false, errandFee, trade.payerAccountId(), trade.holdingAccountId());
+    }
+
+    /** 一次下单解析出来的两件事：来源事实（谁的单）+ 这笔运费归谁收。 */
+    private record SourceResolution(ErrandOrder.ErrandSource source, SourceCoverage coverage) {
+
+        static SourceResolution none() {
+            return new SourceResolution(null, SourceCoverage.none());
+        }
+
+        static SourceResolution of(ErrandOrder.ErrandSource source, SourceCoverage coverage) {
+            return new SourceResolution(source, coverage);
+        }
+    }
+
+    /**
+     * 这笔运费归谁收：{@code covered} = 已随商品款代收（钱在担保户）；{@code advance} = 平台垫付、卖家结算扣回。
+     * 两者互斥且都可为假（= 本单自己收款）。
+     */
+    private record SourceCoverage(boolean covered, boolean advance, Money fee,
+                                  com.feige.v2.kernel.id.PublicId payerAccountId,
+                                  com.feige.v2.kernel.id.PublicId holdingAccountId) {
+
+        static SourceCoverage none() {
+            return new SourceCoverage(false, false, Money.ZERO_CNY, null, null);
+        }
+    }
+
     /** 下单整链（幂等占有 + 订单 + 两次 CAS + 审计）一个工作单元。 */
     private ErrandOrder placeOrderInTx(PlaceErrandOrder command, ActiveTenant actor,
-                                       IdempotencyKey idempotencyKey) {
+                                       IdempotencyKey idempotencyKey, SourceResolution resolution) {
+        ErrandOrder.ErrandSource source = resolution.source();
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PLACE);
         String fingerprint = RequestFingerprint.of(command.tenantId(), command.campusId(),
                 command.requiredRiderTier(), command.distanceMeters(), command.serviceWindowStart(),
                 command.serviceWindowEnd(), command.pickUpPoint(), command.deliverToPoint(), command.itemType(),
-                command.itemDescription(), command.itemValueMinor(), command.fee());
+                command.itemDescription(), command.itemValueMinor(), command.fee(),
+                // V154：来源进指纹——同一幂等键改来源重放必须被识别为 IDEMPOTENT_KEY_REUSED
+                command.sourceKind(), command.sourceOrderId());
         Instant now = time.now();
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
@@ -123,6 +239,22 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
                     "同一幂等键的下单仍在执行中，请稍后以同一键重试");
             RequestFingerprint.requireSame(existing.get(), fingerprint);
             return load(existing.get().tenantId(), existing.get().resultId());
+        }
+        // 来源去重（V154）：同一笔二手交易只允许一张在途跑腿单。终态/取消后可以再来一单
+        // （骑手放弃、无人接单退款都走 CANCELLED，不该把这件商品永久锁死）。
+        if (source != null) {
+            java.util.Optional<ErrandOrder> active =
+                    orders.findActiveBySource(command.tenantId(), source.kind(), source.sourceOrderId());
+            if (active.isPresent()) {
+                // 计数在抛错之前：被拦下的这一次请求是事实（拦截发生了），它随事务回滚消失才是错的。
+                owner.metrics.errandSourceDuplicateBlocked();
+                // 文案带上"是哪一张、卡在哪一步"：只回一句"你已经有单了"，用户下一步该做什么全靠猜，
+                // 客服也只能再查一遍——这正是这条去重读数持续非零的成因。
+                ErrandOrder blocker = active.get();
+                throw ErrorCode.CONFLICT.of(String.format(
+                        "该二手订单已有进行中的跑腿单（单号 %s，当前状态 %s），请先完成或取消后再发起",
+                        blocker.orderNo(), blocker.orderState().name()));
+            }
         }
         PublicId orderId = identifiers.nextPublicId();
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
@@ -134,7 +266,27 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
                 actor.actorId(), command.campusId(), command.requiredRiderTier(), command.distanceMeters(),
                 command.serviceWindowStart(), command.serviceWindowEnd(), command.pickUpPoint(),
                 command.deliverToPoint(), command.itemType(), command.itemDescription(), command.itemValueMinor(),
-                command.fee(), command.fulfillmentPolicy(), now));
+                command.fee(), command.fulfillmentPolicy(), now, source));
+        if (resolution.coverage().covered()) {
+            // V171：钱已经在担保户里（随商品款一起收的），落库前就把"已收妥"登记到本单，
+            // 骑手才有可能看到并抢这一单。审计单独一条，不与渠道支付的 errand.payment-consumed 混算。
+            Supervision system = Supervision.bySystem(policy.systemOperatorId(),
+                    "合票代收：跑腿费随商品款一并收取",
+                    // 审批引用用来源单 ID：这条迁移不是人工批的，但"凭哪张票收的钱"必须可追。
+                    "COVERED-BY-SOURCE:" + resolution.source().sourceOrderId().value(), now);
+            created = created.collectWithSource(resolution.coverage().fee(), resolution.coverage().payerAccountId(),
+                    resolution.coverage().holdingAccountId(), system, created.orderState(), created.version());
+            audit.record(StateMove.of(ACTION_COVERED_PAYMENT, created, created, system, command.traceId()));
+        } else if (resolution.coverage().advance()) {
+            // V172：卖家包邮，平台先垫给骑手；二手结算时从卖家净额扣回。payer/holding 刻意留空——
+            // 这里没有任何一笔真实收款，写上去就是伪造资金事实。
+            Supervision system = Supervision.bySystem(policy.systemOperatorId(),
+                    "卖家包邮：跑腿费由平台垫付，结算从卖家净额扣回",
+                    "ADVANCED-BY-PLATFORM:" + resolution.source().sourceOrderId().value(), now);
+            created = created.advanceForSeller(resolution.coverage().fee(), system,
+                    created.orderState(), created.version());
+            audit.record(StateMove.of(ACTION_ADVANCED_PAYMENT, created, created, system, command.traceId()));
+        }
         Supervision publisher = Supervision.byParty(actor.actorId(), actor.role(), "用户下单跑腿", now);
         if (!orders.insert(created)) {
             ErrandOrder concurrent = load(command.tenantId(), orderId);
@@ -260,6 +412,12 @@ final class ErrandLifecycleService extends ErrandServiceSupport {
         // 若先取 now 再评估，evaluatedAt 必然晚于 at，真实时钟下接单 100% 被拒（VC-157 实证）。
         Instant at = time.now();
         Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手接单", at);
+        // 来源对手方拦截的观测面（V155）：这里只是**预判打点**，判定与抛错仍由领域不变量
+        // （ErrandOrder#accept 的 source.counterpartyId 检查）负责——它才是唯一闸。
+        // 两处条件若某天漂移，最坏结果是少记一次读数，不会放过一次非法接单。
+        if (order.source() != null && actor.actorId().equals(order.source().counterpartyId())) {
+            owner.metrics.errandSourceCounterpartyRejected();
+        }
         ErrandOrder accepted = order.accept(new ErrandOrder.RiderAcceptance(actor.actorId(), at), eligibility,
                 command.locationConsent(), rider, order.orderState(), order.version());
         if (!orders.compareAndSet(accepted, ErrandOrderState.PAID, order.version())) {

@@ -25,7 +25,7 @@
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-announcements__table">
-          <el-table-column :label="t('admin.v2.announcements.colId')" min-width="200">
+          <el-table-column :label="t('admin.v2.announcements.colId')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colTitle')" min-width="180">
@@ -80,25 +80,20 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
-      <el-alert
-        class="v2-announcements__alert"
-        type="info"
-        :closable="false"
-        :title="AUDIENCE_NOTICE"
-      />
-      <el-alert
-        class="v2-announcements__alert"
-        type="warning"
-        :closable="false"
-        :title="DEDUPE_NOTICE"
-      />
+    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :title="dialogTitle" width="560px">
       <el-form>
         <el-form-item :label="t('admin.v2.announcements.labelTitle')">
           <el-input v-model="form.title" maxlength="120" show-word-limit />
         </el-form-item>
         <el-form-item :label="t('admin.v2.announcements.labelBody')">
           <el-input v-model="form.body" type="textarea" :rows="4" maxlength="4000" />
+        </el-form-item>
+        <el-form-item v-if="dialogMode === 'create'" :label="t('admin.v2.announcements.labelAudience')">
+          <el-select v-model="form.audience" class="v2-announcements__select">
+            <el-option :label="t('admin.v2.announcements.audienceAll')" value="ALL" />
+            <el-option :label="t('admin.v2.announcements.audienceVerifiedOnly')" value="VERIFIED_ONLY" />
+          </el-select>
+          <p class="v2-announcements__dialog-note">{{ t('admin.v2.announcements.audienceHint') }}</p>
         </el-form-item>
         <el-form-item v-if="dialogMode === 'create'" :label="t('admin.v2.announcements.labelOfflineAt')">
           <el-input v-model="form.offlineAt" :placeholder="t('admin.v2.announcements.offlinePlaceholder')" />
@@ -123,18 +118,19 @@
 /**
  * V2 平行实现：公告管理（Admin 端）。
  *
- * 服务端事实（`V2AdminOperationController#publishAnnouncement`，出处登记在 shared/capability.ts）：
- *  - 只有 title / body / publishImmediately / offlineAt 参与裁决；`audience` 与 `boardId`
- *    没有任何投递落点，所以本页**不提供受众下拉**，按契约缺省发 `ALL`——
- *    给管理员一个"能选定向推送"的错觉，比少一个功能更糟。
+ * 服务端事实（`V2AdminOperationController#publishAnnouncement`）：
+ *  - title / body / audience / publishImmediately / offlineAt 都真落库；`audience`
+ *    只提供 ALL / VERIFIED_ONLY（board 级成员关系没有事实源，故不给 BOARD_ONLY）。
  *  - 契约的 `version` 只在响应侧下发（乐观锁留给后续的编辑用例），列表行原样呈现。
  *  - 列表不返回正文（Admin 侧只按标题巡检），因此这里显示"列表不下发正文"而不是空白。
+ *  - 创建 / 编辑 / 撤回三条写路径都要求 `Idempotency-Key`：创建按同键同体重放返回首次公告，
+ *    同键不同体 409；本页对一次创建重试复用同一个键，避免超时重试落两条公告。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createAnnouncement, getAnnouncementDetail, listAnnouncements, updateAnnouncement, withdrawAnnouncement } from '../../api/admin'
-import { capabilityNotice } from '../shared/capability'
+import { generateIdempotencyKey } from '../../api/client'
 import { ANNOUNCEMENT_STATE_DOMAIN, formatRfc3339, isRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
@@ -145,10 +141,12 @@ type AnnouncementRow = Schemas['Announcement']
 
 const { t } = useI18n()
 
-const AUDIENCE_NOTICE = capabilityNotice('POST /api/v2/admin/announcements#audience') ?? ''
-const DEDUPE_NOTICE = capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? ''
-/** 真进程复现：服务端忽略 Idempotency-Key，所以"重复点击会不会多一条"只能由本页自己回答。 */
-const published = ref(0)
+/**
+ * 一次性创建只持有一个幂等键：请求超时/失败后管理员再点提交（甚至关窗重开）仍复用同一个键，
+ * 服务端同键同体重放返回首次公告，不会因为"重试一次"落两条。只有创建成功后才清空换新键。
+ */
+const createKey = ref('')
+const editKey = ref('')
 
 const stateFilter = ref<'' | Schemas['AdminAnnouncementState']>('')
 
@@ -169,7 +167,13 @@ const dialogVisible = ref(false)
 const dialogMode = ref<'create' | 'edit'>('create')
 const editingId = ref('')
 const editLoading = ref(false)
-const form = ref({ title: '', body: '', offlineAt: '', publishImmediately: true })
+const form = ref({
+  title: '',
+  body: '',
+  audience: 'ALL' as 'ALL' | 'VERIFIED_ONLY',
+  offlineAt: '',
+  publishImmediately: true,
+})
 
 const dialogTitle = computed(() => dialogMode.value === 'edit'
   ? t('admin.v2.announcements.editTitle')
@@ -178,7 +182,10 @@ const dialogTitle = computed(() => dialogMode.value === 'edit'
 function openCreate(): void {
   dialogMode.value = 'create'
   editingId.value = ''
-  form.value = { title: '', body: '', offlineAt: '', publishImmediately: true }
+  // 上次提交结果未知（超时/失败）时沿用同一个键：重开弹窗也不会把一次提交变成两条公告；
+  // 只有创建成功后才清空，下一次创建才换新键。
+  if (createKey.value === '') createKey.value = generateIdempotencyKey()
+  form.value = { title: '', body: '', audience: 'ALL', offlineAt: '', publishImmediately: true }
   dialogVisible.value = true
 }
 
@@ -190,7 +197,8 @@ async function openEdit(row: AnnouncementRow): Promise<void> {
   if (row.state !== 'DRAFT' && row.state !== 'WITHDRAWN') return
   dialogMode.value = 'edit'
   editingId.value = row.id
-  form.value = { title: row.title, body: '', offlineAt: '', publishImmediately: false }
+  editKey.value = generateIdempotencyKey()
+  form.value = { title: row.title, body: '', audience: row.audience ?? 'ALL', offlineAt: '', publishImmediately: false }
   dialogVisible.value = true
   editLoading.value = true
   try {
@@ -220,7 +228,7 @@ function prepare(): { ok: true; body: Schemas['AnnouncementCreateRequest'] } | {
     body: {
       title,
       body,
-      audience: 'ALL',
+      audience: form.value.audience,
       publishImmediately: form.value.publishImmediately,
       ...(offlineAt !== '' ? { offlineAt } : {}),
     },
@@ -239,7 +247,7 @@ async function confirm(): Promise<void> {
     const result = await list.runAction(() => updateAnnouncement(editingId.value, {
       title: prepared.body.title,
       body: prepared.body.body,
-    }))
+    }, { idempotencyKey: editKey.value }))
     if (!result.ok) {
       ElMessage.error(describeActionFailure(result.cause))
       return
@@ -249,18 +257,32 @@ async function confirm(): Promise<void> {
     await list.reload()
     return
   }
-  const result = await list.runAction(() => createAnnouncement(prepared.body))
+  // 发布即触达全校：受众与标题必须回显在二次确认里，避免"以为存草稿、其实已发全体"
+  // （W2-S-P1-001）。只有创建路径需要——编辑只改标题/正文，不重发。
+  if (form.value.publishImmediately) {
+    const audience = form.value.audience === 'ALL'
+      ? t('admin.v2.announcements.audienceAll')
+      : t('admin.v2.announcements.audienceVerifiedOnly')
+    let answer: unknown
+    try {
+      answer = await ElMessageBox.confirm(
+        t('admin.v2.announcements.publishConfirm', { audience, title: prepared.body.title }),
+        t('admin.v2.announcements.publishConfirmTitle'),
+        { type: 'warning' })
+    } catch {
+      return // 用户取消
+    }
+    if (answer !== 'confirm') return
+  }
+  const result = await list.runAction(() => createAnnouncement(prepared.body, {
+    idempotencyKey: createKey.value,
+  }))
   if (!result.ok) {
     ElMessage.error(describeActionFailure(result.cause))
     return
   }
   dialogVisible.value = false
-  published.value += 1
-  // 服务端不按 Idempotency-Key 去重（真进程复现：同键两次提交 = 列表两行），
-  // 所以同一会话里第二次之后的提交必须把条数说出来，管理员才知道自己发了几条。
-  const repeat = published.value > 1
-    ? t('admin.v2.announcements.repeatSuffix', { count: published.value })
-    : ''
+  createKey.value = ''
   // 生效口径按本页自己的开关说（不拿"按钮标题文案"当判据：那是展示文本，换成别的语言就判不中了）
   const effect = form.value.publishImmediately
     ? t('admin.v2.announcements.outboxEffect')
@@ -268,7 +290,6 @@ async function confirm(): Promise<void> {
   ElMessage.success(t('admin.v2.announcements.submitted', {
     state: releaseStateText(result.value.state),
     effect,
-    repeat,
   }))
   await list.reload()
 }
@@ -305,10 +326,9 @@ defineExpose({
   list,
   stateFilter,
   dialogVisible,
-  published,
+  createKey,
+  editKey,
   form,
-  AUDIENCE_NOTICE,
-  DEDUPE_NOTICE,
   openCreate,
   prepare,
   confirm,
@@ -333,19 +353,19 @@ onMounted(() => {
 }
 .v2-announcements__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-announcements__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-announcements__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-announcements__absent {
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-announcements__more {
@@ -353,12 +373,9 @@ onMounted(() => {
   justify-content: center;
   padding-top: 12px;
 }
-.v2-announcements__alert {
-  margin-bottom: 12px;
-}
 .v2-announcements__dialog-note {
   margin: 8px 0 0;
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 </style>

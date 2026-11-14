@@ -41,6 +41,7 @@ class CommerceSettlementWorkerTest {
     private ScriptedGateway gateway;
     private List<TradeApplicationService.SettlementReceipt> secondhandReceipts;
     private List<TradeApplicationService.RefundReceipt> secondhandRefunds;
+    private List<TradeApplicationService.RefundRejection> secondhandRejections;
     private List<ErrandApplicationService.SettlementReceipt> errandReceipts;
     private CommerceSettlementWorker worker;
 
@@ -50,6 +51,7 @@ class CommerceSettlementWorkerTest {
         gateway = new ScriptedGateway();
         secondhandReceipts = new ArrayList<>();
         secondhandRefunds = new ArrayList<>();
+        secondhandRejections = new ArrayList<>();
         errandReceipts = new ArrayList<>();
         worker = new CommerceSettlementWorker(queue, gateway,
                 new CommerceSettlementWorker.SecondhandSettlementReceipts() {
@@ -63,6 +65,12 @@ class CommerceSettlementWorkerTest {
                     @Override
                     public SecondhandOrder confirmRefund(TradeApplicationService.RefundReceipt receipt) {
                         secondhandRefunds.add(receipt);
+                        return null;
+                    }
+
+                    @Override
+                    public SecondhandOrder refundRejected(TradeApplicationService.RefundRejection rejection) {
+                        secondhandRejections.add(rejection);
                         return null;
                     }
                 },
@@ -137,6 +145,51 @@ class CommerceSettlementWorkerTest {
     }
 
     @Test
+    @DisplayName("二手退款被拒：队列置 REJECTED 且交易域收到退款被拒回执（V177 记欠款的入口）")
+    void rejectedSecondhandRefundReachesDebtRecorder() {
+        PublicId orderId = PublicId.random();
+        PublicId ticketId = PublicId.random();
+        Money amount = Money.ofCnyMinor(10_000L);
+        PublicId sellerWallet = PublicId.random();
+        SettlementCommand command = new SettlementCommand(
+                orderId.value() + ":ESCROW_REFUND:" + ticketId.value(),
+                SettlementCommand.SettlementKind.ESCROW_REFUND, orderId, "secondhand_order", TENANT,
+                sellerWallet, PublicId.random(), amount, T0, "trace-refund");
+        queue.enqueue(command);
+        gateway.answer(SettlementGateway.Status.REJECTED);
+
+        worker.dispatchPending();
+
+        assertThat(queue.state(command.businessEventId())).isEqualTo("REJECTED");
+        assertThat(secondhandRefunds).as("被拒不进「退款成交」通道").isEmpty();
+        assertThat(secondhandRejections).hasSize(1);
+        TradeApplicationService.RefundRejection rejection = secondhandRejections.get(0);
+        assertThat(rejection.orderId()).isEqualTo(orderId);
+        assertThat(rejection.payerAccountId()).as("付款方必须原样带到记账侧，担保户付不出不算卖家欠款")
+                .isEqualTo(sellerWallet);
+        assertThat(rejection.amount()).isEqualTo(amount);
+        assertThat(rejection.reason()).isEqualTo("settlement-REJECTED");
+    }
+
+    @Test
+    @DisplayName("跑腿退款被拒：只标队列，不进二手欠款通道")
+    void rejectedErrandRefundDoesNotTouchSecondhandDebt() {
+        PublicId orderId = PublicId.random();
+        PublicId ticketId = PublicId.random();
+        SettlementCommand command = new SettlementCommand(
+                orderId.value() + ":ESCROW_REFUND:" + ticketId.value(),
+                SettlementCommand.SettlementKind.ESCROW_REFUND, orderId, "errand_order", TENANT,
+                PublicId.random(), PublicId.random(), Money.ofCnyMinor(800L), T0, "trace-errand");
+        queue.enqueue(command);
+        gateway.answer(SettlementGateway.Status.REJECTED);
+
+        worker.dispatchPending();
+
+        assertThat(queue.state(command.businessEventId())).isEqualTo("REJECTED");
+        assertThat(secondhandRejections).isEmpty();
+    }
+
+    @Test
     @DisplayName("骑手收益命令路由到跑腿侧回执；跑腿退款命令按聚合类型路由")
     void routesErrandKinds() {
         SettlementCommand earning = new SettlementCommand(PublicId.random().value() + ":RIDER_EARNING",
@@ -190,6 +243,11 @@ class CommerceSettlementWorkerTest {
                     public SecondhandOrder confirmRefund(TradeApplicationService.RefundReceipt receipt) {
                         throw new UnsupportedOperationException("本用例不驱动");
                     }
+
+                    @Override
+                    public SecondhandOrder refundRejected(TradeApplicationService.RefundRejection rejection) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
                 }, new CommerceSettlementWorker.ErrandSettlementReceipts() {
                     @Override
                     public ErrandOrder recordSettlementResult(ErrandApplicationService.SettlementReceipt receipt) {
@@ -232,6 +290,11 @@ class CommerceSettlementWorkerTest {
 
                     @Override
                     public SecondhandOrder confirmRefund(TradeApplicationService.RefundReceipt receipt) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
+
+                    @Override
+                    public SecondhandOrder refundRejected(TradeApplicationService.RefundRejection rejection) {
                         throw new UnsupportedOperationException("本用例不驱动");
                     }
                 }, new CommerceSettlementWorker.ErrandSettlementReceipts() {

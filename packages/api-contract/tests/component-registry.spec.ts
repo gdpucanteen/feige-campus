@@ -45,17 +45,27 @@ function blockingCodes(schema: LowcodePageSchemaV3, registry?: readonly LowcodeC
 }
 
 describe('组件注册表自检', () => {
-  it('46 个组件全部通过注册表自检（首期 30 + 页面壳 6 + 业务展示族 7 + 表单族 2 + 地址选择器 1）', () => {
-    expect(LOWCODE_COMPONENTS).toHaveLength(46)
+  it('59 个组件全部通过注册表自检（首期 30 + 页面壳 6 + 业务展示族 7 + 表单族 2 + 地址选择器 1 + 设置控件 2 + 设置语义区块 4 + 钱包账本行 1 + 反馈会话列表 1 + 邀请阶梯 1 + 帮助 FAQ 1 + 跑腿订单卡片 1 + 二手订单卡片 1 + 骑手入驻卡片 1）', () => {
+    expect(LOWCODE_COMPONENTS).toHaveLength(59)
     expect(validateComponentRegistry(LOWCODE_COMPONENTS)).toEqual([])
   })
 
-  it('分层规模与手册 §4.2 一致：基础19/布局9/数据10/业务8（3.1 容器归入布局；3.3 页面壳 5 入基础、banner-carousel 入布局；3.4 业务展示族 7 入基础/数据；表单族 2 入基础；2026-10-24 新增地址选择器入基础）', () => {
+  it('分层规模与手册 §4.2 一致：基础25/布局9/数据17/业务8（3.1 容器归入布局；3.3 页面壳 5 入基础、banner-carousel 入布局；3.4 业务展示族 7 入基础/数据；表单族 2 入基础；2026-10-24 新增地址选择器入基础；2026-11-10 新增设置控件 2 与设置语义区块 4 入基础；2026-11-11 新增钱包账本行、反馈会话列表、邀请阶梯、帮助 FAQ 与骑手入驻卡片入数据）', () => {
     const byCategory = (c: string) => LOWCODE_COMPONENTS.filter((m) => m.category === c).length
-    expect(byCategory('basic')).toBe(19)
+    expect(byCategory('basic')).toBe(25)
     expect(byCategory('layout')).toBe(9)
-    expect(byCategory('data')).toBe(10)
+    expect(byCategory('data')).toBe(17)
     expect(byCategory('business')).toBe(8)
+  })
+
+  it('骑手入驻卡片恰好 32 字段，14 个绑定目标全部命中注册表', () => {
+    const manifest = manifestOf('rider-onboarding-card')
+    expect(Object.keys(manifest.propsSchema.properties!)).toHaveLength(32)
+    expect(manifest.dataBindingSchema!.fieldMappingTargets).toEqual([
+      'props.state', 'props.online', 'props.serviceAreas', 'props.completedCount', 'props.updatedAt',
+      'props.eligible', 'props.reasons', 'props.requiredDocuments', 'props.submittedDocuments',
+      'props.deniedReason', 'props.evaluatedAt', 'props.today', 'props.week', 'props.month',
+    ])
   })
 
   it('children 容器族：container + 布局四件套（stack/row/grid/card）声明 supportsChildren', () => {
@@ -160,6 +170,8 @@ describe('JSON Schema 子集校验器', () => {
     expect(Object.keys(properties).sort()).toEqual([
       'backgroundColor', 'borderColor', 'borderRadius', 'borderBottomLeftRadius',
       'borderBottomRightRadius', 'borderTopLeftRadius', 'borderTopRightRadius', 'borderWidth',
+      'borderBottomColor', 'borderBottomWidth', 'borderLeftColor', 'borderLeftWidth',
+      'borderRightColor', 'borderRightWidth', 'borderStyle', 'borderTopColor', 'borderTopWidth',
       'boxShadow', 'color', 'fontFamily', 'fontSize', 'fontWeight', 'height', 'left',
       'letterSpacing', 'lineHeight', 'margin', 'marginBottom', 'marginLeft', 'marginRight',
       'marginTop', 'opacity', 'overflow', 'padding', 'paddingBottom', 'paddingLeft',
@@ -173,6 +185,11 @@ describe('JSON Schema 子集校验器', () => {
       return !('left' in props) || !('top' in props)
     })
     expect(missing.map((m) => m.componentType), '以下组件缺 left/top，无法在 absolute 容器内自由定位').toEqual([])
+  })
+
+  it('form-input：styleSchema 放行 borderStyle（运行时读 style.borderStyle 画线型，后台必须能配）', () => {
+    const props = manifestOf('form-input').styleSchema.properties ?? {}
+    expect('borderStyle' in props).toBe(true)
   })
 
   it('关键字段注记运营描述（编辑器属性面板悬浮提示的数据源，不允许清空）', () => {
@@ -239,6 +256,39 @@ describe('Schema × 注册表交叉校验', () => {
     expect(codes2).toContain('COMPONENT_PROPS_INVALID')
   })
 
+  it('文案语言键（*I18nKey）在 props 上放行、值非法仍阻断', () => {
+    // 语言键与字面值成对：组件 propsSchema 不必逐组件登记后缀，校验器统一放行。
+    const valid = checkSchemaAgainstRegistry(schemaOf([
+      node('text', { props: { content: '设置', contentI18nKey: 'mini.tpl.settings.title' } }),
+    ]))
+    expect(valid.blocking).toEqual([])
+
+    const badValue = blockingCodes(schemaOf([node('text', { props: { content: '设置', contentI18nKey: 123 } })]))
+    expect(badValue).toContain('COMPONENT_PROPS_INVALID')
+
+    for (const bad of ['not a key!', 'mini..tpl', '.leading', 'mini.tpl.']) {
+      const badKey = blockingCodes(schemaOf([
+        node('text', { props: { content: '设置', contentI18nKey: bad } }),
+      ]))
+      expect(badKey, bad).toContain('COMPONENT_PROPS_INVALID')
+    }
+
+    // 空串 = 未配置（编辑器清空后不留校验红点），运行时回退字面值。
+    expect(checkSchemaAgainstRegistry(schemaOf([
+      node('text', { props: { content: '设置', contentI18nKey: '' } }),
+    ])).blocking).toEqual([])
+
+    // 语言键只在 props 放行；样式对象不接受 `<style>I18nKey`。
+    const styleBypass = blockingCodes(schemaOf([
+      node('icon', { props: { iconKey: 'star', size: 24 }, style: { colorI18nKey: 'mini.tpl.icon.color' } }),
+    ]))
+    expect(styleBypass).toContain('COMPONENT_STYLE_INVALID')
+
+    // 非语言键后缀仍按原有白名单阻断。
+    expect(blockingCodes(schemaOf([node('text', { props: { content: '设置', titleI18n: 'mini.tpl' } })])))
+      .toContain('COMPONENT_PROPS_INVALID')
+  })
+
   it('组件未声明的样式字段被阻断', () => {
     const codes = blockingCodes(schemaOf([node('icon', { props: { iconKey: 'star', size: 24 }, style: { fontSize: 30 } })]))
     expect(codes).toContain('COMPONENT_STYLE_INVALID')
@@ -275,10 +325,10 @@ describe('Schema × 注册表交叉校验', () => {
   })
 
   it('数据绑定：未声明绑定能力的组件被阻断，写入面之外的字段被阻断', () => {
-    const text = node('text', { props: { content: 'x' } })
+    const divider = node('divider', {})
     const list = node('data-list', { props: { itemLayout: 'card' } })
-    const codes = blockingCodes(schemaOf([text, list], {
-      dataBindings: [{ sourceId: 'ds-activity-list', targetNodeId: 'text-n', fieldMapping: [{ from: 'items', to: 'props.items' }] }],
+    const codes = blockingCodes(schemaOf([divider, list], {
+      dataBindings: [{ sourceId: 'ds-activity-list', targetNodeId: 'divider-n', fieldMapping: [{ from: 'items', to: 'props.items' }] }],
     }))
     expect(codes).toContain('DATA_BINDING_NOT_ALLOWED')
 

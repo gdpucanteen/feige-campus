@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/OutboxPurgeWorker.java,68,完整读,68,有问题,GAPC4-P2-001,已读 1-68；回收 worker 无指标面，仅日志,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/PlatformJobDispatcher.java,87,完整读,87,无问题,已读 1-87，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SearchIndexMirrorHandler.java,205,完整读,205,有问题,GAPC4-P3-002,已读 1-205；全限定名内联写法,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SecondhandCommentEncryptionBackfillWorker.java,134,完整读,134,无问题,已读 1-134，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SecondhandCommentPlaintextGauges.java,61,完整读,61,无问题,已读 1-61，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SecondhandCreditEventHandler.java,38,完整读,38,无问题,已读 1-38，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SecondhandQuotaGuardWorker.java,64,完整读,64,无问题,已读 1-64，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SocialNotificationEventHandler.java,181,完整读,181,无问题,已读 1-181，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/StatsCounterEventHandler.java,55,完整读,55,无问题,已读 1-55，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/TradeOrderNotificationHandler.java,197,完整读,197,无问题,已读 1-197，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/TradePaymentEventHandler.java,194,完整读,194,无问题,已读 1-194，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/observability/MicrometerV2Metrics.java,278,完整读,278,无问题,已读 1-278，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/realtime/WsChatSessionBridge.java,72,完整读,72,无问题,已读 1-72，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/AdminDailySeriesColumnGuardTest.java,461,完整读,461,无问题,已读 1-461，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/AiMessageUsageUniquenessMigrationTest.java,49,完整读,49,无问题,已读 1-49，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/FlywayBaselineTest.java,166,完整读,166,无问题,已读 1-166，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/RateLimitBucketSchemaTest.java,80,完整读,80,无问题,已读 1-80，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2CutoverRehearsalIT.java,154,完整读,154,无问题,已读 1-154，无问题（需 Docker 实跑验证）,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2MigrationRehearsalIT.java,204,完整读,204,无问题,已读 1-204，无问题（需 Docker 实跑验证）,GAP@wave1
+GAPC4,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2SchemaInstallIT.java,136,完整读,136,无问题,已读 1-136，无问题（需 Docker 实跑验证）,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/pom.xml,25,完整读,25,无问题,已读 1-25，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandListingWantApplicationServiceTest.java,29,完整读,188,无问题,补读 161-188，夹具方法，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandMembershipApplicationServiceTest.java,3,完整读,262,无问题,补读 261-262，类收尾括号，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandOfferApplicationServiceTest.java,6,完整读,185,无问题,补读 181-185，测试收尾，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandQuotaGuardApplicationServiceTest.java,207,完整读,396,无问题,补读 191-396，含 StaleReplicaListings 假仓储，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandTransactionRatingApplicationServiceTest.java,12,完整读,161,无问题,补读 151-161，假仓储收尾，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandWriteTransactionBoundaryTest.java,35,完整读,154,无问题,补读 121-154，事务边界测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/CommerceFakesErrandAdminQueryTest.java,107,完整读,281,无问题,补读 176-281，管理端查询过滤测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/policy/PublishDecisionTest.java,24,完整读,133,无问题,补读 111-133，毕业季窗口测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/domain/support/MinuteOfDayWindowTest.java,41,完整读,110,无问题,补读 71-110，时间窗口测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandCampusZoneServiceTest.java,56,完整读,265,无问题,补读 211-265，跨零点窗口测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandEvidenceReconciliationTest.java,79,完整读,398,无问题,补读 321-398，脚本化仓储，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandEvidenceRetentionTest.java,237,完整读,426,无问题,补读 191-426，证据保留期收窄测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandHandoffServiceTest.java,201,完整读,540,无问题,补读 341-540，骑手交接测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandMinimumFeeGateTest.java,65,完整读,224,无问题,补读 161-224，起送价契约对账测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandRiderQuotaServerSideTest.java,80,完整读,299,无问题,补读 221-299，骑手配额测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandSettlementIdempotencyTest.java,568,完整读,827,无问题,补读 261-827，结算幂等/退款重投/并发抢单测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandSlaTaskServiceTest.java,135,完整读,334,无问题,补读 201-334，SLA 任务/申诉测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandSourceLinkTest.java,334,完整读,555,无问题,补读 181-555，跑腿来源关联测试，无问题,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandV4FulfillmentFlowTest.java,1,完整读,1161,无问题,前序已读至末行（1161 行），本批次无新增行,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RatingPositiveThresholdTest.java,1,完整读,52,无问题,前序已读至末行（52 行），本批次无新增行,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RiderApprovalGuardTest.java,1,完整读,527,无问题,前序已读至末行（527 行），本批次无新增行,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RiderDenialGuardTest.java,1,完整读,175,无问题,前序已读至末行（175 行），本批次无新增行,GAP@wave1
+GAPC4,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/RiderSelfServiceGuardTest.java,1,完整读,322,无问题,前序已读至末行（322 行），本批次无新增行,GAP@wave1
+GAPC4,server-v2,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepository.java,285,完整读,284,有问题,GAPC4-P3-001,已读 1-284；created_at/updated_at 写成 runAfter,GAP@wave1

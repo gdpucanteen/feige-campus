@@ -20,6 +20,7 @@
 | [operations/V2-PRELAUNCH-INSPECTION-PLAN.md](./operations/V2-PRELAUNCH-INSPECTION-PLAN.md) | **上线前全面检查方案**：逐模块功能验收 + 缺陷清查 + 产品对标，与发布清单互补 | 每个模块检查按模板留证据；结论回填本文件与发布签核 |
 | [operations/V2-RELEASE-SMOKE-V77-V80.md](./operations/V2-RELEASE-SMOKE-V77-V80.md) | **V77–V80 迁移发布冒烟清单**（staging 一次性人工/脚本冒烟） | 每次 staging 迁移到新 head 后按步执行；不符即停并回填结果 |
 | [operations/V2-LOWCODE-REBUILD-PLAN.md](./operations/V2-LOWCODE-REBUILD-PLAN.md) | **全页面低代码改造方案**：28 个硬编码页面的改造范围、里程碑与验收口径 | 规划类；随改造进度更新里程碑，不把计划状态当已交付 |
+| [operations/V2-LOWCODE-PUBLISH-SYNC.md](./operations/V2-LOWCODE-PUBLISH-SYNC.md) | **低代码装修发布 → 运行时同步验收**：schema 直查库无缓存 vs 页面皮肤/导航 10s TTL 的两条生效语义、runtime 前后对照、端上 `didShow` 判据与失败分诊 | 每次改低代码发布链路或缓存 TTL 时同步；真机/H5 视觉验收另行归档 |
 | [论坛工程执行文档-2026-10-13.md](./论坛工程执行文档-2026-10-13.md) | **论坛专项执行文档**：论坛分阶段计划与整改台账（与跑腿工程执行文档同系列） | 每完成一项整改回填状态并附证据路径 |
 | [匿名功能PM审查与工程执行文档-2026-11-01.md](./匿名功能PM审查与工程执行文档-2026-11-01.md) | **匿名发帖/评论专项**：现状盘点（匿名骨架已落地）、PM 审查决策（D1–D15）、QQ 式随机昵称+预设头像 persona 方案、治理联动（揭示→禁言/拉黑真实账号）与 P0–P5 分阶段执行计划 | 每完成一阶段回填 §7 状态并附证据路径；词池/头像 key 变更须同步 §3.2/§3.3 与契约枚举 |
 | [operations/V2-EXTERNAL-BLOCKERS.md](./operations/V2-EXTERNAL-BLOCKERS.md) | **V2 外部阻断项人工执行手册**（R-01/R-02/R-03/R-04/R-05/R-09/R-13）：需真实外部凭据或人工介入才能关闭的阻断项与处置步骤 | 每关闭一项回填状态与证据路径；新增外部依赖阻断时登记 |
@@ -27,6 +28,7 @@
 | [operations/ERRAND-V4-RESCUE-RUNBOOK.md](./operations/ERRAND-V4-RESCUE-RUNBOOK.md) | **跑腿 V4 救援 Runbook**：后台人工处置手册（入口：管理后台「跑腿工作台」`/v2/errand`） | 处置入口或状态机变化时同步 |
 | [operations/ERRAND-V4-TRACEABILITY.md](./operations/ERRAND-V4-TRACEABILITY.md) | **跑腿 V4 需求覆盖矩阵**（E01–E12）：需求 → 实现/测试/证据映射 | 每关闭一条需求回填证据路径 |
 | [operations/ERRAND-V4-CODEBASE-INVENTORY.md](./operations/ERRAND-V4-CODEBASE-INVENTORY.md) | **跑腿 V4 代码盘点与变更地图**（Task 0.1）：端点/存储/契约/前端消费点位盘点 + R1–R10 风险登记 | 冻结时点快照；大重构后复核点位漂移 |
+| [operations/ERRAND-V4-FEE-SHARING-DESIGN.md](./operations/ERRAND-V4-FEE-SHARING-DESIGN.md) | **跑腿费用共担 · 资金模型设计**（草案 v1，2026-11-09）：三种出资模式、分摊算法、逐笔退款、后台 12 个旋钮的默认/范围/生效点/填错后果、V159 数据模型与 P0–P3 工期 | 待评审；评审通过后本文即 P0 实施依据，落地后回填"已生效"列 |
 | [FEIGE-CAMPUS-V2-MASTER-EXECUTION-PLAN.md](./FEIGE-CAMPUS-V2-MASTER-EXECUTION-PLAN.md) | **V2 全量重写主执行文档**（V2-MASTER-2026-09-18）：自述"唯一有效的工程执行基线"，收编架构评审/全量整改/P0 安全/页面构建器/发布门禁计划 | 2026-09-18 整理时点文档；分域现状以对应 V2 手册与执行文档为准，冲突时分域现行文档与代码优先 |
 | [operations/RELEASE-AND-ROLLBACK.md](./operations/RELEASE-AND-ROLLBACK.md) | **历史归档：旧应用发布手册**，不适用于 V2 | 不再维护；V2 只看上面三份 V2 手册 |
 | [operations/DATABASE-MIGRATIONS.md](./operations/DATABASE-MIGRATIONS.md) | **历史归档：旧应用迁移手册**，不适用于 V2 | V2 迁移以 `server-v2/feige-bootstrap/src/main/resources/db/migration/` 和 `check-v2-migrations.mjs` 为准 |
@@ -48,7 +50,9 @@
 | [DESIGN-LANGUAGE.md](./architecture-v2/DESIGN-LANGUAGE.md) | **V2 小程序设计语言**（Threads 基准） | 设计 token/规范变化时同步 |
 | [LOWCODE-EDITOR-REMAINING-WORK.md](./architecture-v2/LOWCODE-EDITOR-REMAINING-WORK.md) | **低代码编辑器 · 剩余工作执行文档** | 随编辑器整改进度回填；关闭项移出 |
 | [LOWCODE-PUBLISH-REVIEW-2026-10-24.md](./architecture-v2/LOWCODE-PUBLISH-REVIEW-2026-10-24.md) | **低代码发布链路 PM 审查与极致打磨执行总账**：字号混排/双标题栏/自定义假能力/跑腿模板四大缺陷根因、文件级改动清单、四语言 i18n 同步、实测验证数据与既有红项登记 | 后续低代码发布能力变更时同步回填 |
-| [MINI-ADMIN-REVIEW-2026-11-07.md](./architecture-v2/MINI-ADMIN-REVIEW-2026-11-07.md) | **小程序管理端深度审查与极致优化方案**（2026-11-07 审查稿，未开工）：权限错位（role 驱动 vs `/auth/permissions`）、处置不可逆、订单四眼只能执行、指派骑手/商品排序后端不存在；含性能结构性开销与 P0–P3 分期 | 拍板后按 §6 回填状态；开工前不得把方案写成已交付 |
+| [MINI-ADMIN-REVIEW-2026-11-07.md](./architecture-v2/MINI-ADMIN-REVIEW-2026-11-07.md) | **小程序管理端深度审查与极致优化方案**（2026-11-07 审查稿 → 已按 D1/D2/D3/D4 拍板落地 P0/P1/P2）：权限改为 `/auth/permissions` 驱动、长按处置 + 撤销、批量、评论匿名追溯、订单详情抽屉、二手商品排序（含 `rank` 迁移）、信息流与评论区性能（定高封面/视图模型/分批渲染/顶部等高回收） | 状态随 §10 进展表回填；**性能项真机未验**，验收走 `MINI-ADMIN-PERF-VERIFY-CHECKLIST.md` |
+| [MINI-ADMIN-PERF-VERIFY-CHECKLIST.md](./architecture-v2/MINI-ADMIN-PERF-VERIFY-CHECKLIST.md) | **小程序管理端真机验收清单**（2026-11-09）：只验自动化测不到的三件事——滑动手感、顶部回收位置稳定性、后台改权限后小程序是否立刻增删能力；含 A/B/C/D 四组用例、判定阈值、记录表与失败回退定位 | 每次真机验收后把读数填入 §6；未执行一律记"未执行" |
+| [ERRAND-RIDER-INVITE-2026-11-11.md](./architecture-v2/ERRAND-RIDER-INVITE-2026-11-11.md) | **跑腿「定向邀约」设计与落地（V175）**：为什么是邀约而不是指派、`errand_rider_invite` 表与读时推导过期、4 条路由与 7 个 schema、权限与审计、小程序后台抽屉与骑手待办页、验证读数与未验证项 | 邀约规则/契约/页面变化时同步；推送触达与 PC 端入口落地后回填 |
 | [MONITORING-VERSION-ALIGNMENT.md](./architecture-v2/MONITORING-VERSION-ALIGNMENT.md) | **监控校验镜像与运行镜像版本对齐**（R-18） | 镜像版本变化时同步 |
 | [notification-extension-design.md](./architecture-v2/notification-extension-design.md) | **通知扩展技术设计**：投票/正文事件通知（下一轮开工蓝图） | 规划类；开工后随实现回填 |
 | [ADR-001-modular-monolith.md](./architecture-v2/ADR-001-modular-monolith.md) | ADR-001：采用模块化单体，不拆微服务 | ADR 只追加不改写；推翻时新增 ADR 并标注 |

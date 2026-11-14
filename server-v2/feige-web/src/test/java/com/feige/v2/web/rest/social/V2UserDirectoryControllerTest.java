@@ -29,10 +29,12 @@ import com.feige.v2.social.domain.Report;
 import com.feige.v2.social.port.SocialActorQueryPort;
 
 /**
- * 用户目录读交付面：{@code GET /api/v2/users}（本校昵称前缀搜索）与
+ * 用户目录读交付面：{@code GET /api/v2/users}（本校昵称前缀搜索）、
+ * {@code GET /api/v2/users/{id}/profile}（公开主页资料）与
  * {@code POST /api/v2/users/{id}/reports}（用户举报）。
  *
  * <p>覆盖：搜索投影 + 游标透传；三档输入闸（缺参 400、空前缀/超长 400、非 UUIDv7 400）；
+ * 公开资料只回昵称/认证/可用状态，跨校与不存在统一 404；
  * 举报理由 → 领域理由映射（ADVERTISEMENT→SPAM）；缺 Idempotency-Key 400；未认证 401；
  * 读不到目标时领域 RESOURCE_NOT_FOUND 出 404。
  */
@@ -103,6 +105,54 @@ class V2UserDirectoryControllerTest {
         mvc.perform(get("/api/v2/users").header("Authorization", "Bearer student-token"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(actors);
+    }
+
+    // ------------------------------------------------------------------ 公开资料
+
+    @Test
+    @DisplayName("GET /users/{id}/profile：回昵称/认证态/可用状态，跨校与不存在统一 404")
+    void publicProfileReturnsOnlyPublicFacts() throws Exception {
+        when(actors.findActor(TARGET)).thenReturn(java.util.Optional.of(new AuthorSnapshot(TARGET, "小明",
+                V2SocialEndpointHarness.TENANT_A, VerificationStatus.VERIFIED, true)));
+
+        mvc.perform(get("/api/v2/users/{id}/profile", TARGET.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(TARGET.value()))
+                .andExpect(jsonPath("$.handle").value("小明"))
+                .andExpect(jsonPath("$.verification").value("VERIFIED"))
+                .andExpect(jsonPath("$.verified").value(true))
+                .andExpect(jsonPath("$.disabled").value(true))
+                .andExpect(jsonPath("$.avatarUrl").doesNotExist())
+                .andExpect(jsonPath("$.bio").doesNotExist())
+                .andExpect(jsonPath("$.phone").doesNotExist())
+                .andExpect(jsonPath("$.schoolId").doesNotExist());
+
+        when(actors.findActor(TARGET)).thenReturn(java.util.Optional.of(new AuthorSnapshot(TARGET, "别校用户",
+                V2SocialEndpointHarness.TENANT_A + 1, VerificationStatus.VERIFIED, false)));
+        mvc.perform(get("/api/v2/users/{id}/profile", TARGET.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+        when(actors.findActor(TARGET)).thenReturn(java.util.Optional.empty());
+        mvc.perform(get("/api/v2/users/{id}/profile", TARGET.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("GET /users/{id}/profile：非 UUIDv7 400；未认证 401")
+    void publicProfileRejectsBadIdAndAnonymous() throws Exception {
+        mvc.perform(get("/api/v2/users/{id}/profile", "not-a-uuid")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(get("/api/v2/users/{id}/profile", TARGET.value()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         verifyNoInteractions(actors);
     }
 

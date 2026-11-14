@@ -1,0 +1,8 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b31,packages,packages/i18n/scripts/check-translation-placeholders.mjs,131,完整读,131,无问题,,已读 1-131，三道占位探针逻辑闭合，无问题,GAP2@wave1
+GAP2-b31,packages,packages/i18n/scripts/check-params.mjs,108,完整读,108,无问题,,已读 1-108，参数集合比对逻辑正确，withParams 计数位置正确,GAP2@wave1
+GAP2-b31,packages,packages/i18n/scripts/check-modules.mjs,79,完整读,79,无问题,,已读 1-79，以 zh-CN 为基准逐模块比 key，逻辑正确；@review 警告仅提示,GAP2@wave1
+GAP2-b31,packages,packages/i18n/scripts/check-missing.mjs,62,完整读,62,有问题,GAP2-P3-001,基准取 readdir 首项（非确定且方向为 en-US），被 check-modules.mjs 兜底,GAP2@wave1
+GAP2-b31,packages,packages/i18n/package.json,35,完整读,35,无问题,,已读 1-35，scripts 注册完整，依赖版本无异常,GAP2@wave1
+GAP2-b31,packages,packages/i18n/tsconfig.json,16,完整读,16,无问题,,已读 1-16，strict+outDir+include 合理,GAP2@wave1
+GAP2-b31,packages,packages/i18n/turbo.json,10,完整读,10,无问题,,已读 1-10，extends // 继承根配置，仅覆写 test outputs,GAP2@wave1

@@ -2,10 +2,7 @@
   <!-- weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（与 settings / subscribe-manage 同接线） -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-notif-settings">
-    <view v-if="state === 'loading'" class="v2-notif-settings__phase">
-      <view class="feige-spinner" />
-      <text>{{ t('mini.tpl.loading-2') }}</text>
-    </view>
+    <feige-loading v-if="state === 'loading'" :text="t('mini.tpl.loading-2')" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -68,10 +65,13 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { getUserNotificationSettings, updateUserNotificationSettings } from '../../services/api/content'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeLoading from '../shared/FeigeLoading.vue'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.notif.entryTitle')
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
@@ -201,13 +201,12 @@ onMounted(() => {
   color: var(--feige-text);
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
 
-  &__phase { padding: 160rpx 0; text-align: center; color: var(--feige-text-secondary); }
   &__body { padding: 24rpx 28rpx 0; display: flex; flex-direction: column; gap: 32rpx; }
   &__card {
     // 真实卡片视觉：底色+圆角+边框全部走设计令牌（与 appeal/help 等页的 surface 卡同族），
     // 不再是"透明容器"——两组内容（总开关/免打扰时段）各自成卡
     background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
+    border: 1PX solid var(--feige-border);
     border-radius: var(--feige-radius-lg);
     padding: 8rpx 24rpx;
     display: flex;
@@ -218,13 +217,13 @@ onMounted(() => {
   &__card-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); margin-bottom: 8rpx; }
   &__option-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
   &__option-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-  &__option-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__option-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__switch-row {
     display: flex;
     align-items: center;
     gap: 16rpx;
     padding: 18rpx 0;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     &:last-child { border-bottom: none; }
   }
   &__switch {
@@ -242,7 +241,7 @@ onMounted(() => {
     width: 42rpx;
     height: 42rpx;
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--feige-switch-knob);
     box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, 0.2);
     transition: transform 180ms var(--feige-ease, ease);
   }
@@ -251,7 +250,7 @@ onMounted(() => {
   &__time-field {
     padding: 12rpx 24rpx;
     border-radius: var(--feige-radius-md);
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     color: var(--feige-text);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
   }
@@ -259,12 +258,12 @@ onMounted(() => {
   &__time-field--unset { color: var(--feige-text-tertiary); }
   &__time-sep { color: var(--feige-text-secondary); font-size: calc(28rpx * var(--feige-font-scale, 1)); }
   // 免打扰关闭说明：替代 00:00~00:00 的误导展示，说明如何开启
-  &__quiet-closed { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; padding: 4rpx 0 8rpx; }
+  &__quiet-closed { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; padding: 4rpx 0 8rpx; }
   &__save {
     height: 84rpx;
     line-height: 84rpx;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-on-cta);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
@@ -272,9 +271,9 @@ onMounted(() => {
     margin-top: 8rpx;
     &::after { border: 0; }
     &:active { transform: scale(0.98); background: var(--feige-cta-press); }
-    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   }
-  &__save-error { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__save-error { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
   &__saved { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 }
 </style>

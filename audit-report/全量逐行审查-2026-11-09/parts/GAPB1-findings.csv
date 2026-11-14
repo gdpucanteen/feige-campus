@@ -1,0 +1,5 @@
+id,severity,file,line,category,description,reviewer
+F1,minor,apps/admin/src/v2/views/nav-config/index.vue,386,dead-code,`_canSave` computed defined but never referenced in template or script; save() does its own validation inline,GAP@wave1
+F2,trivial,apps/admin/src/v2/views/page-editor-v3/index.spec.ts,1693-1696,stale-comment,Comment says registry has 45 components but assertion expects 46; comment not updated after registry grew,GAP@wave1
+F3,low,apps/admin/src/v2/views/nav-config/index.vue,748,http-client,MinIO presigned PUT fetch omits Content-Type header; if server signed URL with Content-Type the upload will fail with SignatureDoesNotMatch; test at index.spec.ts:1623 confirms no headers sent,GAP@wave1
+F4,trivial,apps/admin/src/v2/views/nav-config/index.vue,576,ux-edge,Library pagination appends items without dedup; if new uploads occur between page fetches, overlapping media IDs render as duplicate grid cells,GAP@wave1

@@ -32,6 +32,16 @@
           <el-option v-for="value in ERRAND_RISK_LEVEL_DOMAIN" :key="value" :value="value"
                      :label="riskLevelText(value)" />
         </el-select>
+        <el-select v-model="sourceFilter" class="v2-errand__select">
+          <el-option :label="t('admin.v2.errand.allSources')" value="" />
+          <el-option v-for="value in ERRAND_SOURCE_KIND_DOMAIN" :key="value" :value="value"
+                     :label="errandSourceKindText(value)" />
+        </el-select>
+        <el-select v-model="closeKindFilter" class="v2-errand__select">
+          <el-option :label="t('admin.v2.errand.allCloseKinds')" value="" />
+          <el-option v-for="value in ERRAND_CLOSE_KIND_DOMAIN" :key="value" :value="value"
+                     :label="`${closeKindText(value)}（${value}）`" />
+        </el-select>
         <span class="v2-errand__switch">
           <el-switch v-model="disputeOpenOnly" /> {{ t('admin.v2.errand.disputeOpenOnly') }}
         </span>
@@ -59,39 +69,60 @@
 
       <template v-else>
         <el-table :data="activeList.rows.value" class="v2-errand__table" @row-click="openDetail">
-          <el-table-column :label="t('admin.v2.errand.colOrderNo')" min-width="150">
-            <template #default="{ row }">{{ asRow(row).orderNo }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colState')" width="130">
+          <!-- 2026-11-13：订单页 10 列 1220、救援页 11 列 1330，对 1082 仍有 138/248px 横滚。
+               合并「状态 + 完成方式」「阻断原因 + 风险」两组同源事实，编号/来源/时间收成短值或双行；
+               全部改 min-width 让两页都恰好铺满 1082，不靠删列。 -->
+          <el-table-column :label="t('admin.v2.errand.colOrderNo')" min-width="140">
             <template #default="{ row }">
-              <el-tag :type="orderStateTag(asRow(row).state)">{{ orderStateText(asRow(row).state) }}</el-tag>
+              <span class="v2-errand__mono v2-errand__order-no" :title="asRow(row).orderNo">{{ asRow(row).orderNo }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.errand.colCompletionMethod')" width="130">
+          <el-table-column :label="t('admin.v2.errand.colSource')" min-width="130">
             <template #default="{ row }">
-              <el-tag v-if="asRow(row).completionMethod" :type="completionMethodTag(asRow(row).completionMethod)">
-                {{ completionMethodText(asRow(row).completionMethod) }}
-              </el-tag>
+              <!-- 来源是事实投影：NONE = 直接发单（含历史单），画成 — 而不是"未知" -->
+              <span v-if="asRow(row).sourceKind !== 'NONE'">
+                {{ errandSourceKindText(asRow(row).sourceKind) }}<br />
+                <span class="v2-errand__mono" :title="asRow(row).sourceOrderId">{{ shortSourceId(asRow(row).sourceOrderId) }}</span>
+              </span>
               <span v-else>—</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.errand.colBlockReason')" width="120">
+          <el-table-column :label="`${t('admin.v2.common.colState')} / ${t('admin.v2.errand.colCompletionMethod')}`" min-width="140">
             <template #default="{ row }">
-              <el-tag :type="blockReasonTag(asRow(row).blockReason)">{{ blockReasonText(asRow(row).blockReason) }}</el-tag>
+              <div class="v2-errand__stack">
+                <span><el-tag :type="orderStateTag(asRow(row).state)">{{ orderStateText(asRow(row).state) }}</el-tag></span>
+                <span class="v2-errand__stack-sub">
+                  <!-- 状态与完成方式文本相同时（如 COMPLETED_AUTO / 系统自动完结）只留上面那枚标签，
+                       不在同一格里把同一句话印两遍；方法仍然可见，不另造一个词。 -->
+                  <el-tag v-if="asRow(row).completionMethod && completionMethodText(asRow(row).completionMethod) !== orderStateText(asRow(row).state)"
+                          :type="completionMethodTag(asRow(row).completionMethod)">
+                    {{ completionMethodText(asRow(row).completionMethod) }}
+                  </el-tag>
+                  <template v-else-if="!asRow(row).completionMethod">{{ t('admin.v2.common.notIssued') }}</template>
+                </span>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.errand.colRisk')" width="90">
+          <el-table-column :label="`${t('admin.v2.errand.colRisk')} / ${t('admin.v2.errand.colBlockShort')}`" min-width="110">
             <template #default="{ row }">
-              <el-tag :type="riskLevelTag(asRow(row).riskLevel)">{{ riskLevelText(asRow(row).riskLevel) }}</el-tag>
+              <div class="v2-errand__stack">
+                <span><el-tag :type="riskLevelTag(asRow(row).riskLevel)">{{ riskLevelText(asRow(row).riskLevel) }}</el-tag></span>
+                <span class="v2-errand__stack-sub v2-errand__block"
+                      :title="asRow(row).blockReason === 'NONE' ? blockReasonText(asRow(row).blockReason) : `${t('admin.v2.errand.colBlockShort')} · ${blockReasonText(asRow(row).blockReason)}`">
+                  {{ asRow(row).blockReason === 'NONE'
+                    ? blockReasonText(asRow(row).blockReason)
+                    : `${t('admin.v2.errand.colBlockShort')} · ${blockReasonText(asRow(row).blockReason)}` }}
+                </span>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.errand.colDispute')" width="100">
+          <el-table-column :label="t('admin.v2.errand.colDispute')" min-width="100">
             <template #default="{ row }">{{ disputeStatusText(asRow(row).disputeStatus) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.errand.colReward')" width="100">
+          <el-table-column :label="t('admin.v2.errand.colReward')" min-width="100" align="right">
             <template #default="{ row }">{{ formatMoneyMinor(asRow(row).rewardAmountMinor, asRow(row).currency) }}</template>
           </el-table-column>
-          <el-table-column v-if="activeTab === 'rescue'" :label="t('admin.v2.errand.colWaited')" width="110">
+          <el-table-column v-if="activeTab === 'rescue'" :label="t('admin.v2.errand.colWaited')" min-width="110">
             <template #default="{ row }">{{ elapsedText(asRow(row).createdAt, nowTick) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.errand.colAutoCompleteCountdown')" min-width="130">
@@ -100,8 +131,14 @@
               <span v-else>—</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="130">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="120">
+            <template #default="{ row }">
+              <span v-if="timeParts(asRow(row).createdAt)" class="v2-errand__time">
+                <span>{{ timeParts(asRow(row).createdAt)!.date }}</span>
+                <span class="v2-errand__time-sub">{{ timeParts(asRow(row).createdAt)!.time }}</span>
+              </span>
+              <span v-else>—</span>
+            </template>
           </el-table-column>
         </el-table>
 
@@ -131,7 +168,9 @@
             <span v-else>{{ t('admin.v2.errand.notCompleted') }}</span>
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.errand.colCloseKind')">
-            {{ detail.closeKind ? closeKindText(detail.closeKind) : t('admin.v2.errand.closeKindOnlyCancelled') }}
+            <!-- 详情 schema 仍然"仅取消态携带"：没带就是没关；行上那格是恒下发（NONE 哨兵） -->
+            {{ detail.closeKind && detail.closeKind !== 'NONE'
+              ? closeKindText(detail.closeKind) : t('admin.v2.errand.closeKindOnlyCancelled') }}
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.errand.colBlockReason')">
             <el-tag :type="blockReasonTag(detail.blockReason)">{{ blockReasonText(detail.blockReason) }}</el-tag>
@@ -289,6 +328,53 @@
           </p>
         </el-alert>
 
+        <!-- 定向邀约（V175）：只在"已付款且还没人接"时出现。
+             邀约不是指派：后台只写"我请了他"，接单仍由骑手本人点（定位同意 + 资质 + 配额 + 并发裁决）。 -->
+        <template v-if="inviteOpenable">
+          <h4 class="v2-errand__section">{{ t('admin.v2.errand.invite.title') }}</h4>
+          <p class="v2-errand__note">{{ t('admin.v2.errand.invite.hint') }}</p>
+          <div class="v2-errand__invite-form">
+            <el-select v-model="inviteRiderId" filterable clearable
+                       :placeholder="t('admin.v2.errand.invite.pickRider')"
+                       :loading="inviteRidersLoading" class="v2-errand__invite-rider">
+              <el-option v-for="rider in inviteRiders" :key="rider.userId" :value="rider.userId"
+                         :label="riderLabel(rider)" />
+            </el-select>
+            <el-select v-model="inviteTtlMinutes" class="v2-errand__invite-ttl">
+              <el-option v-for="minutes in INVITE_TTL_OPTIONS" :key="minutes" :value="minutes"
+                         :label="t(`admin.v2.errand.invite.ttl${minutes}`)" />
+            </el-select>
+            <el-button type="primary" :loading="inviteSubmitting" :disabled="inviteRiderId === ''"
+                       @click="submitInvite">{{ t('admin.v2.errand.invite.submit') }}</el-button>
+          </div>
+          <p v-if="inviteRidersError" class="v2-errand__note v2-errand__note--error">
+            {{ inviteRidersError }}
+            <el-button size="small" text type="primary" @click="loadInviteRiders">{{ t('admin.v2.common.retry') }}</el-button>
+          </p>
+          <p v-else-if="!inviteRidersLoading && inviteRiders.length === 0" class="v2-errand__note">
+            {{ t('admin.v2.errand.invite.noRider') }}
+          </p>
+
+          <h4 class="v2-errand__section">{{ t('admin.v2.errand.invite.invitedTitle') }}</h4>
+          <p v-if="invites.length === 0" class="v2-errand__note">{{ t('admin.v2.errand.invite.invitedEmpty') }}</p>
+          <el-table v-else :data="invites" size="small" border>
+            <el-table-column :label="t('admin.v2.errand.invite.colRider')" min-width="180">
+              <template #default="{ row }">{{ invitedRiderLabel(row.riderId) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.errand.invite.colState')" width="120">
+              <template #default="{ row }">
+                <el-tag :type="inviteStateTag(row)">{{ inviteStateText(row) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.errand.invite.colExpiresAt')" min-width="170">
+              <template #default="{ row }">{{ formatRfc3339(row.expiresAt) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.errand.invite.colUpdatedAt')" min-width="170">
+              <template #default="{ row }">{{ formatRfc3339(row.updatedAt) }}</template>
+            </el-table-column>
+          </el-table>
+        </template>
+
         <div class="v2-errand__actions">
           <!-- 禁用条件必须是 `!detail.receipt` 而不是 `=== null`：服务端 no receipt 时是
                Java null，而全局 NON_NULL 序列化会**把整个键省略** ⇒ 前端拿到 undefined，
@@ -311,7 +397,7 @@
         </div>
       </template>
     <!-- 用户跑腿档案（E09）：敏感读取（reason 必填进审计），只含脱敏号 -->
-    <el-dialog v-model="profileVisible" :title="t('admin.v2.errand.profileTitle')" width="520px" append-to-body>
+    <el-dialog v-model="profileVisible" :title="t('admin.v2.errand.profileTitle')" width="560px" append-to-body>
       <div v-if="profileLoading">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="profileError" class="v2-errand__phase v2-errand-config__error">{{ profileError }}</div>
       <template v-else-if="profile">
@@ -335,7 +421,7 @@
     </el-dialog>
     </el-drawer>
 
-    <el-dialog v-model="resetDialogVisible" :title="t('admin.v2.errand.resetDialogTitle')" width="520px">
+    <el-dialog v-model="resetDialogVisible" :title="t('admin.v2.errand.resetDialogTitle')" width="560px">
       <p class="v2-errand__dialog-fact">
         {{ detail?.orderNo }} · {{ orderStateText(detail?.state) }} ·
         {{ t('admin.v2.errand.failedAttempts', { current: detail?.receipt?.attempts ?? '—', max: detail?.receipt?.maxAttempts ?? '—' }) }}
@@ -358,7 +444,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="contactDialogVisible" :title="t('admin.v2.errand.contactDialogTitle')" width="520px">
+    <el-dialog v-model="contactDialogVisible" :title="t('admin.v2.errand.contactDialogTitle')" width="560px">
       <p class="v2-errand__dialog-fact">{{ detail?.orderNo }} · {{ orderStateText(detail?.state) }}</p>
       <el-form>
         <el-form-item :label="t('admin.v2.errand.colViewParty')">
@@ -420,7 +506,7 @@
     </el-dialog>
 
     <!-- P0-2 登记风险等级 -->
-    <el-dialog v-model="riskDialogVisible" :title="t('admin.v2.errand.riskDialogTitle')" width="520px" :close-on-click-modal="false">
+    <el-dialog v-model="riskDialogVisible" :title="t('admin.v2.errand.riskDialogTitle')" width="560px" :close-on-click-modal="false">
       <p class="v2-errand__dialog-fact">
         {{ detail?.orderNo }} · {{ t('admin.v2.errand.currentRisk', { level: riskLevelText(detail?.riskLevel) }) }}
       </p>
@@ -449,7 +535,7 @@
     </el-dialog>
 
     <!-- P0-2 骑手违约回退（资金动作最重） -->
-    <el-dialog v-model="defaultDialogVisible" :title="t('admin.v2.errand.defaultDialogTitle')" width="520px" :close-on-click-modal="false">
+    <el-dialog v-model="defaultDialogVisible" :title="t('admin.v2.errand.defaultDialogTitle')" width="560px" :close-on-click-modal="false">
       <p class="v2-errand__dialog-fact">
         {{ detail?.orderNo }} · {{ t('admin.v2.errand.colRider') }} {{ detail?.riderId ?? '—' }} · {{ orderStateText(detail?.state) }}
       </p>
@@ -478,7 +564,8 @@
  * V2 跑腿工作台：订单筛选列表 + 救援队列 + 单单处置抽屉 + 两个敏感动作。
  *
  * 服务端事实（出处 server-v2/feige-web/.../admin/V2AdminErrandController.java，读码核对）：
- *  - 五枚订单筛选参数（state/blockReason/riskLevel/disputeOpen/pendingConfirmation；完成方式与 state 一一对应，不设冗余筛选）
+ *  - 八枚订单筛选参数（state/blockReason/riskLevel/disputeOpen/pendingConfirmation/sourceKind/sourceOrderId/closeKind；
+ *    完成方式与 state 一一对应，不设冗余筛选）
  *    全部被处理器读进 AdminListFilter，救援队列的 reason 同理 —— 所以本页只有服务端筛选，
  *    没有本地谓词，改条件必须重打服务端（useCursorList 的 server 模式）。
  *  - 救援队列行上恒有 blockReason != NONE；按 NONE 筛是一个必然空页，下拉不提供这个选项。
@@ -502,8 +589,11 @@ import {
   getAdminErrandOrder,
   getAdminErrandOrderRating,
   getAdminUserErrandProfile,
+  inviteErrandRider,
+  listAdminRiders,
   listAdminErrandOrders,
   listErrandRescueQueue,
+  listErrandRiderInvites,
   markErrandRisk,
   resetErrandReceiptCode,
   resolveErrandDispute,
@@ -512,10 +602,13 @@ import {
   type AdminErrandContactView,
   type AdminErrandOrderDetail,
   type AdminErrandOrderRow,
+  type AdminErrandRiderInviteRow,
 } from '../../api/admin'
 import {
   ERRAND_BLOCK_REASON_DOMAIN,
+  ERRAND_CLOSE_KIND_DOMAIN,
   ERRAND_RISK_LEVEL_DOMAIN,
+  ERRAND_SOURCE_KIND_DOMAIN,
   ERRAND_STATE_DOMAIN,
   actionReceiptStateText,
   blockReasonTag,
@@ -529,6 +622,7 @@ import {
   evidenceStatusTag,
   evidenceStatusText,
   errandItemTypeText,
+  errandSourceKindText,
   formatMoneyMinor,
   formatRfc3339,
   locationStatusTag,
@@ -548,10 +642,12 @@ type ErrandState = Extract<Schemas['AdminOrderState'], Schemas['ErrandOrderState
 type CompletionMethod = Schemas['ErrandCompletionMethod']
 type BlockReason = Schemas['ErrandAutoCompletionBlockReason']
 type RiskLevel = Schemas['ErrandRiskLevel']
+type SourceKind = Schemas['AdminErrandOrderSourceKind']
+type CloseKind = Schemas['AdminErrandOrderCloseKind']
 
 const { t } = useI18n()
 
-/** 订单表筛选：六枚参数全部服务端消费，缺省一律 undefined（不发空串）。 */
+/** 订单表筛选：八枚参数全部服务端消费，缺省一律 undefined（不发空串）。 */
 interface OrderFilters {
   state?: ErrandState
   completionMethod?: CompletionMethod
@@ -559,6 +655,8 @@ interface OrderFilters {
   riskLevel?: RiskLevel
   disputeOpen?: boolean
   pendingConfirmation?: boolean
+  sourceKind?: SourceKind
+  closeKind?: CloseKind
 }
 
 const activeTab = ref<'orders' | 'rescue'>('orders')
@@ -566,6 +664,8 @@ const activeTab = ref<'orders' | 'rescue'>('orders')
 const stateFilter = ref<'' | ErrandState>('')
 const blockReasonFilter = ref<'' | BlockReason>('')
 const riskLevelFilter = ref<'' | RiskLevel>('')
+const sourceFilter = ref<'' | SourceKind>('')
+const closeKindFilter = ref<'' | CloseKind>('')
 const disputeOpenOnly = ref(false)
 const pendingConfirmationOnly = ref(false)
 
@@ -575,6 +675,8 @@ const orders = useCursorList<AdminErrandOrderRow, OrderFilters>({
     state: stateFilter.value === '' ? undefined : stateFilter.value,
     blockReason: blockReasonFilter.value === '' ? undefined : blockReasonFilter.value,
     riskLevel: riskLevelFilter.value === '' ? undefined : riskLevelFilter.value,
+    sourceKind: sourceFilter.value === '' ? undefined : sourceFilter.value,
+    closeKind: closeKindFilter.value === '' ? undefined : closeKindFilter.value,
     disputeOpen: disputeOpenOnly.value || undefined,
     pendingConfirmation: pendingConfirmationOnly.value || undefined,
   }),
@@ -592,8 +694,8 @@ const queueReasonOptions = computed(() => ERRAND_BLOCK_REASON_DOMAIN.filter((val
 
 const activeList = computed<CursorList<AdminErrandOrderRow>>(() => (activeTab.value === 'rescue' ? queue : orders))
 
-/** 六枚筛选都进了 SQL ⇒ 改任何一枚都要重新打服务端（游标属于旧条件，本地续翻只会错页）。 */
-watch([stateFilter, blockReasonFilter, riskLevelFilter, disputeOpenOnly, pendingConfirmationOnly],
+/** 七枚筛选都进了 SQL ⇒ 改任何一枚都要重新打服务端（游标属于旧条件，本地续翻只会错页）。 */
+watch([stateFilter, blockReasonFilter, riskLevelFilter, sourceFilter, disputeOpenOnly, pendingConfirmationOnly],
   () => void orders.reload())
 watch(queueReason, () => void queue.reload())
 watch(activeTab, (tab) => {
@@ -609,6 +711,21 @@ function refreshActive(): void {
 
 function asRow(row: unknown): AdminErrandOrderRow {
   return row as AdminErrandOrderRow
+}
+
+/** 来源单号只显示末 8 位：表格宽度有限，完整 ID 交给详情与导出——但它必须能对上二手订单，
+ *  所以不做任何变形（小写、截断位置都原样），复制时仍取原文。 */
+function shortSourceId(sourceOrderId: string | undefined): string {
+  if (!sourceOrderId) return ''
+  return sourceOrderId.length <= 8 ? sourceOrderId : `…${sourceOrderId.slice(-8)}`
+}
+
+/** 120px 列放不下完整时间戳：日期一行、时刻一行；完整值仍由 formatRfc3339 统一口径。 */
+function timeParts(value: string | null | undefined): { date: string; time: string } | null {
+  const text = formatRfc3339(value ?? undefined)
+  if (!text) return null
+  const [date, time = ''] = text.split(' ')
+  return { date, time }
 }
 
 // ---------------------------------------------------------------- 倒计时（浏览器时钟，仅参考）
@@ -672,9 +789,93 @@ async function loadDetail(orderId: string): Promise<void> {
     // 评价（P0-1）非详情主链：失败不阻断抽屉，仅该段显示为空态
     orderRatings.value = await getAdminErrandOrderRating(orderId).catch(() => [])
     detailPhase.value = 'success'
+    // 邀约名单同样是"锦上添花"：取不到不挡详情，也不冒充"没请过"
+    invites.value = await listErrandRiderInvites(orderId).then((page) => page.items ?? []).catch(() => [])
+    if (inviteOpenable.value) void loadInviteRiders()
   } catch (cause) {
     detailErrorText.value = describeLoadFailure(cause)
     detailPhase.value = 'error'
+  }
+}
+
+// ---------------------------------------------------------------- 定向邀约（V175）
+//
+// 「邀约」不是「指派」：订单的 riderId / ACCEPTED 只能由骑手本人的接单动作写入。
+// 后台单方面塞单，一旦这位骑手没看手机、正在停用期或当日配额已满，这单就压在一个人身上，
+// 发布者还在等——比"暂时没人接"更难解释。所以这里只写"我请了他"，接单完全复用骑手端的 accept。
+
+const invites = ref<AdminErrandRiderInviteRow[]>([])
+const inviteRiders = ref<Schemas['AdminRiderRow'][]>([])
+const inviteRidersLoading = ref(false)
+const inviteRidersError = ref('')
+const inviteRiderId = ref('')
+const inviteSubmitting = ref(false)
+
+/** 有效期档位（分钟）：给"人话档位"而不是分钟输入框；缺省 120 与服务端缺省一致。 */
+const INVITE_TTL_OPTIONS = [30, 60, 120, 360, 720, 1440] as const
+const inviteTtlMinutes = ref<number>(120)
+
+/** 只有"可接单"态（已付款且还没有骑手）才挂邀约入口：别的状态请了也接不了。 */
+const inviteOpenable = computed(() => {
+  const current = detail.value
+  if (!current) return false
+  return current.state === 'PAID' && !current.riderId
+})
+
+async function loadInviteRiders(): Promise<void> {
+  inviteRidersLoading.value = true
+  inviteRidersError.value = ''
+  try {
+    // 只取"可接单"档：待审/停用/被拒的请了也接不了，列出来只会让管理员白点一次
+    const page = await listAdminRiders({ limit: 50, state: 'ACTIVE' })
+    inviteRiders.value = page.items ?? []
+  } catch (cause) {
+    inviteRidersError.value = describeLoadFailure(cause)
+  } finally {
+    inviteRidersLoading.value = false
+  }
+}
+
+function riderLabel(rider: Schemas['AdminRiderRow']): string {
+  const level = rider.qualificationLevel ? ` · ${rider.qualificationLevel}` : ''
+  return `${rider.handle ?? rider.userId}${level}`
+}
+
+/** 已请名单只带 riderId，能对上候选池就显示句柄，对不上（非本校 / 已停用）就退回 ID，别造空串。 */
+function invitedRiderLabel(riderId: string): string {
+  const hit = inviteRiders.value.find((rider) => rider.userId === riderId)
+  return hit ? (hit.handle ?? hit.userId) : riderId
+}
+
+function inviteStateText(row: AdminErrandRiderInviteRow): string {
+  if (row.expired) return t('admin.v2.errand.invite.stateExpired')
+  if (row.state === 'DECLINED') return t('admin.v2.errand.invite.stateDeclined')
+  return t('admin.v2.errand.invite.statePending')
+}
+
+function inviteStateTag(row: AdminErrandRiderInviteRow): 'warning' | 'info' | 'success' {
+  if (row.expired) return 'info'
+  if (row.state === 'DECLINED') return 'info'
+  return 'warning'
+}
+
+async function submitInvite(): Promise<void> {
+  const current = detail.value
+  if (!current || inviteRiderId.value === '' || inviteSubmitting.value) return
+  inviteSubmitting.value = true
+  try {
+    const created = await inviteErrandRider(current.id, {
+      riderId: inviteRiderId.value,
+      ttlMinutes: inviteTtlMinutes.value === 120 ? undefined : inviteTtlMinutes.value,
+    })
+    // 幂等重发只刷新有效期：就地替换该骑手那一行，不整表重拉
+    invites.value = [created, ...invites.value.filter((row) => row.riderId !== created.riderId)]
+    inviteRiderId.value = ''
+    ElMessage.success(t('admin.v2.errand.invite.done'))
+  } catch (cause) {
+    ElMessage.error(describeLoadFailure(cause))
+  } finally {
+    inviteSubmitting.value = false
   }
 }
 
@@ -1014,6 +1215,7 @@ defineExpose({
   stateFilter,
   blockReasonFilter,
   riskLevelFilter,
+  sourceFilter,
   disputeOpenOnly,
   pendingConfirmationOnly,
   queueReason,
@@ -1029,6 +1231,21 @@ defineExpose({
   evidenceGroups,
   openDetail,
   reopenDetail,
+  invites,
+  inviteOpenable,
+  inviteRiders,
+  inviteRidersLoading,
+  inviteRidersError,
+  inviteRiderId,
+  inviteSubmitting,
+  inviteTtlMinutes,
+  INVITE_TTL_OPTIONS,
+  loadInviteRiders,
+  riderLabel,
+  invitedRiderLabel,
+  inviteStateText,
+  inviteStateTag,
+  submitInvite,
   resetDialogVisible,
   resetApprovalId,
   resetReason,
@@ -1083,7 +1300,65 @@ defineExpose({
 }
 .v2-errand__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+}
+/* 定向邀约：骑手选择 + 有效期待选 + 提交，同一行放得下就不换行 */
+.v2-errand__invite-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px 0;
+}
+.v2-errand__invite-rider {
+  width: 240px;
+}
+.v2-errand__invite-ttl {
+  width: 130px;
+}
+.v2-errand__note--error {
+  color: var(--feige-danger-text);
+}
+.v2-errand__mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--feige-text-secondary);
+}
+.v2-errand__order-no {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--feige-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+/* 状态/完成方式、风险/阻断各两行：标签在上、补充事实在下，行高稳定 52，不再为两列各让 130px。 */
+.v2-errand__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 18px;
+}
+.v2-errand__stack-sub {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--feige-text-secondary);
+}
+.v2-errand__block {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-errand__time {
+  display: flex;
+  flex-direction: column;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.v2-errand__time-sub {
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-errand__filters {
@@ -1106,16 +1381,16 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-errand__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-errand__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-errand__more {
   display: flex;
@@ -1135,13 +1410,13 @@ defineExpose({
   gap: 8px;
   margin-top: 6px;
   padding: 6px 8px;
-  background: #f5f7fa;
+  background: var(--feige-surface-2);
   border-radius: 4px;
   font-size: 12px;
-  color: #303133;
+  color: var(--feige-text-primary);
 }
 .v2-errand__reject {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-errand__alert {
   margin-top: 12px;
@@ -1158,12 +1433,12 @@ defineExpose({
 }
 .v2-errand__dialog-fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-errand__dialog-note {
   margin: 8px 0 0;
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 </style>

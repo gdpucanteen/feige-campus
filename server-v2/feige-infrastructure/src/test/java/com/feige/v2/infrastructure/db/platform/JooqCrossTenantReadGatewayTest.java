@@ -64,11 +64,11 @@ class JooqCrossTenantReadGatewayTest {
     }
 
     @Test
-    @DisplayName("availableMetrics：只回视图登记过的指标字典（管理端下拉的唯一来源）")
+    @DisplayName("availableMetrics：字典来自常量登记表而不是视图 distinct——空视图时下拉也有值，且不发 SQL")
     void availableMetricsDictionary() {
-        db.enqueueRows(new Field<?>[] {METRIC}, new Object[] {"dau"});
-
-        assertThat(gateway.availableMetrics()).containsExactly("dau");
-        assertThat(db.last().normalised()).startsWith("select distinct");
+        assertThat(gateway.availableMetrics())
+                .containsExactlyInAnyOrder("content_created", "comment_created", "errand_order_created",
+                        "secondhand_order_created");
+        assertThat(db.executed()).as("字典不得依赖视图里已有行（新库/空视图时也要能列出指标）").isEmpty();
     }
 }

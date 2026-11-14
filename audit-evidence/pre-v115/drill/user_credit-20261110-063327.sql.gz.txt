@@ -1,0 +1,9 @@
+table: user_credit
+database: feige_credit_script_drill
+container: feige-v2-mysql
+taken_at: 2026-11-10T06:33:27.4578709+08:00
+dump_bytes: 742
+rows_before_dump: 3
+create_table_in_dump: 1
+sha256: 7b7b6ff5a1012d2906d27208363309096256cc18789467f14be0e106c526dbec
+verify_hint: zcat <file> | grep -c "CREATE TABLE" 应为 1；INSERT 行数应等于 rows_before_dump（窗口内漂移需人工确认）

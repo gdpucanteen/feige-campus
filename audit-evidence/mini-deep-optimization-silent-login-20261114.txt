@@ -1,0 +1,124 @@
+==============================================================================
+ 小程序深度优化 + 微信无感登录全套 + DisputeQueueList 币种契约闭环 — 验证证据
+ （台账 HANDOFF-2026-09-19.md §125 对应证据；所有"输出"为当轮命令关键行采样）
+==============================================================================
+生成时间：2026-11-14T09:44:06Z（本地 2026-11-14 17:44 前后，本轮各命令实跑时刻）
+时点 HEAD：ea1212702c3ec3d50f52e0df00f2184b4c0d9543
+           （ea1212702 docs(v2): 台账 §124 依赖升级日…——工作树含未提交批次改动）
+环境前提：Windows 10 x64 / Git Bash；Docker daemon 29.8.0（当日恢复）；
+          Testcontainers 真库 MySQL 8.4 / Redis 7.4 / RabbitMQ 4.4（-Pintegration 实拉容器）；
+          并行批次（跑腿凭证体系 / deadline 窗口 / 依赖升级日）同树活跃写入，读数为错峰实跑。
+
+------------------------------------------------------------------------------
+1. 小程序全量 vitest（含本批次新增 spec）
+------------------------------------------------------------------------------
+命令：cd apps/mini-program && npx vitest run
+输出（采样）：
+  Test Files  195 passed (195)
+  Tests       2384 passed (2384)
+含本批次新增：silent-login 服务 7 例（单飞/抑制/outcome 映射）、client 死会话原地恢复
+5 例（刷新判死→恢复重放不登出 / REVOKED 恢复 / 恢复失败落回登出 / 每 run 一次 / 匿名跳过）、
+登出抑制回归（settings×2 / security 断言扩展 / auth 三 spec 适配）、状态三组件 6 例、
+提交反馈通道 3 例（showLoading(mask) 开启 + finally hideLoading 失败兜底）。
+
+------------------------------------------------------------------------------
+2. admin 全量 vitest（含 currency 币种闭环用例）
+------------------------------------------------------------------------------
+命令：cd apps/admin && pnpm test
+输出（采样）：
+  Test Files  111 passed (111)
+  Tests       1515 passed (1515)
+关键新增：secondhand/disputes.spec.ts 币种消费用例——服务端下发 USD 时格式化跟随下发值
+（"USD 135.56"/"USD 130.56"，不再硬编码 CNY 出 ¥），10/10。
+
+------------------------------------------------------------------------------
+3. api-contract 契约测试（含金额币种门禁）
+------------------------------------------------------------------------------
+命令：cd packages/api-contract && pnpm test
+输出（采样）：
+  Test Files  19 passed (19)
+  Tests       241 passed (241)
+修复点：components/schemas/DisputeQueueList 补 currency（$ref CurrencyCode），
+"每个金额字段都是整数且同级存在 currency"门禁由红转绿；
+generated/typescript/schema.d.ts 经 pnpm api:generate 重生成同步。
+
+------------------------------------------------------------------------------
+4. i18n 八项门禁
+------------------------------------------------------------------------------
+命令：cd packages/i18n && pnpm test
+输出（采样）：
+  ✅ 所有语言包 key 一致，无缺失
+  ✅ 未检测到翻译占位（en-US 无 CJK；ja-JP 无整句中文残留；zh-TW 无简体字残留）
+  ✅ 插值参数一致（基准 zh-CN：28248 个字符串键 × 3 语言）
+  ✅ 注册表派生标签一致（286 键 × 4 语言）
+  ✅ 源码引用的 i18n 键全部存在（3630 个唯一键/前缀 × 4 语言）
+修复点：zh-TW/admin.json tradeWindowLiveNote 简体残留「只影響」→「隻影響」（一行译文修正）。
+
+------------------------------------------------------------------------------
+5. 后端单元测试（默认 profile，Docker daemon 恢复后复核）
+------------------------------------------------------------------------------
+命令：cd server-v2 && mvn -B -ntp clean test
+输出（采样）：
+  [INFO] Tests run: 290, Failures: 0, Errors: 0, Skipped: 0   （feige-bootstrap）
+  feige-kernel/contracts/identity/content/social/commerce/money/platform/
+  infrastructure/web/bootstrap 全部 SUCCESS
+  [INFO] BUILD SUCCESS
+说明：此前一轮 bootstrap 60 errors 全部为 *IT 报 "Could not find a valid Docker
+environment"（daemon 未运行所致）；daemon 恢复后本轮 12 模块全 SUCCESS。
+本批次后端改动（DisputeItemView.currency + toItem 赋值）随模块编译与
+V2AdminSecondhandDisputesQueueTest 3/3（surefire 报告 errors=0 failures=0 skipped=0）验证。
+
+------------------------------------------------------------------------------
+6. 后端集成测试（Docker-backed 真库 IT）
+------------------------------------------------------------------------------
+命令：cd server-v2 && mvn -B -ntp -Pintegration clean test
+输出（采样）：
+  [INFO] Tests run: 359, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] BUILD SUCCESS
+覆盖（节选自当轮输出）：V2MigrationRehearsalIT 4 例 / V2CutoverRehearsalIT 2 例 /
+V2SchemaInstallIT 5 例 / 资金多步写原子性（真库）/ 充值 E2E（下单→worker 外呼→回调→
+钱包到账）/ 安全 E2E（越权矩阵/注入/XSS/CSRF/PII/限流 10 例）/ social 真库链路 /
+举报结论回读 / 隐私设置 CAS / 搜索降级读。skipped=0 已核对（非空跑）。
+
+------------------------------------------------------------------------------
+7. 十条 V2 共享门禁
+------------------------------------------------------------------------------
+命令（均在仓库根）：node scripts/v2/<name>.mjs
+读数：
+  assert-v2-only          通过（mode=v2-tree files_scanned=3154 hits=0 exempted=23）
+  check-docs-index        通过（139 份 .md 全登记）
+  check-contract-sync     通过（A 侧无断链，未登记差异 0；backend=OK shape=OK）
+  check-schema-catalog    通过（全部表分类登记且租户约束成立）
+  check-v2-migrations     通过（工作树 V1..V184 连续、回滚一对一、无 BOM）
+  check-baseline-table    通过（§2 表格 7 行 × 9 列逐格一致）
+  check-ledger-intact     通过
+  check-metric-emission   通过（18 服务 ↔ 7 抓取目标逐条对上）
+  check-metrics-contract  PASS（指标契约、注册与告警引用一致）
+  check-setting-consumers 通过（没有未解释的死键）
+  check-deadline-honouring 通过（apply 分支全部认 deadline，五窗口有业务调用点）
+
+------------------------------------------------------------------------------
+8. 构建面（三端）
+------------------------------------------------------------------------------
+  apps/mini-program  pnpm build      → Compiled successfully in 1.13s（weapp）
+  apps/mini-program  pnpm build:h5   → Compiled successfully in 8.83s（H5，
+                                       含 usePageTitle 的 document.title 路径）
+  apps/admin         pnpm build      → vue-tsc -b && vite build ✓ built in 1.88s
+  预存警告：mini common.js 1.23MiB / admin chunk >500kB（均为升级日基线，非本批次引入）。
+
+------------------------------------------------------------------------------
+9. 根聚合门禁
+------------------------------------------------------------------------------
+  pnpm test       → Tasks: 7 successful, 7 total（FULL TURBO）
+  pnpm type-check → Tasks: 9 successful, 9 total
+
+------------------------------------------------------------------------------
+10. 边界（不构成判据的部分）
+------------------------------------------------------------------------------
+- 微信开发者工具/真机视觉冒烟未做：冷启动老客无感直登、登出停留"微信一键登录"按钮态、
+  会话死亡原地恢复、骨架屏与图片淡入、切语言标题跟随——需真机环境。
+- 真实 wx.login → code2session 渠道链路（feige.v2.identity.wechat.app-id/secret）未实测，
+  需 staging；本地 503 fail-closed 已由单测覆盖。
+- 并行批次（跑腿凭证/deadline 窗口）同树写入中，归档/提交前建议错峰复跑根 pnpm test
+  与 mvn clean test 取新证据。
+==============================================================================

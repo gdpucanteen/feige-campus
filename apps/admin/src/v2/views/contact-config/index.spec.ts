@@ -11,6 +11,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
+import { V2ApiError } from '../../api/client'
 import type { AdminContactConfig } from '../../api/admin'
 
 const mockAdminApi = {
@@ -170,6 +171,25 @@ describe('v2 平台客服联系方式管控页', () => {
     const vm = wrapper.vm as unknown as PageVm
     expect(mockElMessage.error).toHaveBeenCalled()
     expect(vm.draftServiceQrMediaId).toBeNull()
+    // 不能只弹一条 toast 就留页头空壳：要有可见错误块 + 重试
+    expect(wrapper.find('[data-test="contact-config-loadfail"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('读取失败（HTTP 502）：错误块显示状态码，重试成功后草稿就位', async () => {
+    mockAdminApi.getContactConfig.mockRejectedValueOnce(new V2ApiError({
+      code: 'UPSTREAM_UNAVAILABLE', number: 502, httpStatus: 502,
+      message: 'bad gateway', traceId: 'trace-2', retryable: true,
+      details: {}, envelope: false,
+    }))
+    const wrapper = await mountPage()
+    const text = wrapper.find('[data-test="contact-config-loadfail"]').text()
+    expect(text).toContain('502')
+    mockAdminApi.getContactConfig.mockResolvedValue(configBody())
+    const vm = wrapper.vm as unknown as PageVm & { load: () => Promise<void> }
+    await vm.load()
+    await flushPromises()
+    expect(wrapper.find('[data-test="contact-config-loadfail"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

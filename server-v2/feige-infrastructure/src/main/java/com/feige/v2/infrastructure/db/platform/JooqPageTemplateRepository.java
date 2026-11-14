@@ -57,6 +57,7 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
     private static final Field<byte[]> T_ID = field(name("id"), byte[].class);
     private static final Field<Long> T_TENANT = field(name("tenant_id"), Long.class);
     private static final Field<String> T_SLUG = field(name("slug"), String.class);
+    private static final Field<String> T_PAGE_KEY = field(name("page_key"), String.class);
     private static final Field<String> T_NAME = field(name("name"), String.class);
     private static final Field<String> T_STATE = field(name("state"), String.class);
     private static final Field<Integer> T_HEAD = field(name("head_revision"), Integer.class);
@@ -84,7 +85,7 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
     private static final Field<String> P_FAILURE = field(name("failure_reason"), String.class);
     private static final Field<byte[]> P_ROLLBACK_OF = field(name("rollback_of"), byte[].class);
 
-    private static final Field<?>[] TEMPLATE_COLUMNS = {T_ID, T_TENANT, T_SLUG, T_NAME, T_STATE, T_HEAD,
+    private static final Field<?>[] TEMPLATE_COLUMNS = {T_ID, T_TENANT, T_SLUG, T_PAGE_KEY, T_NAME, T_STATE, T_HEAD,
             T_PUBLISHED, T_VERSION, T_CREATED, T_UPDATED};
     private static final Field<?>[] REVISION_COLUMNS = {R_ID, R_TENANT, R_TEMPLATE, R_REVISION, R_SCHEMA,
             R_CHECKSUM, R_CREATED_BY, R_CREATED_AT};
@@ -128,6 +129,62 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
     }
 
     @Override
+    public Optional<PageModel.Template> findAppliedByPageKey(long tenantId, String pageKey) {
+        return dsl.select(TEMPLATE_COLUMNS)
+                .from(TEMPLATE)
+                .where(T_TENANT.eq(tenantId))
+                .and(T_PAGE_KEY.eq(pageKey))
+                .and(T_STATE.eq(PageModel.Template.PUBLISHED))
+                .and(T_PUBLISHED.isNotNull())
+                .orderBy(T_UPDATED.desc(), T_ID.desc())
+                .limit(1)
+                .fetch(this::mapTemplate)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public List<PageModel.ArchivedSibling> archivePublishedSiblings(long tenantId, String pageKey,
+                                                                    PublicId exceptTemplateId,
+                                                                    java.time.Instant at) {
+        // 先读出要收起的兄弟方案及其线上 release（事件需要 releaseId/revision），再回收状态。
+        List<PageModel.ArchivedSibling> archived = dsl.select(P_ID, P_TEMPLATE, P_REVISION)
+                .from(RELEASE)
+                .where(P_TENANT.eq(tenantId))
+                .and(P_STATE.eq(PageModel.Release.PUBLISHED))
+                .and(P_TEMPLATE.in(dsl.select(T_ID)
+                        .from(TEMPLATE)
+                        .where(T_TENANT.eq(tenantId))
+                        .and(T_PAGE_KEY.eq(pageKey))
+                        .and(T_ID.ne(bytes(exceptTemplateId)))
+                        .and(T_STATE.eq(PageModel.Template.PUBLISHED))))
+                .fetch(row -> {
+                    PublicId siblingTemplateId = id(row.get(P_TEMPLATE));
+                    PublicId siblingReleaseId = id(row.get(P_ID));
+                    return new PageModel.ArchivedSibling(siblingTemplateId, siblingReleaseId,
+                            row.get(P_REVISION));
+                });
+        if (archived.isEmpty()) {
+            return List.of();
+        }
+        // 明确按 release id 回收，避免同页其它 release 被误伤。
+        dsl.update(RELEASE)
+                .set(P_STATE, PageModel.Release.ROLLED_BACK)
+                .where(P_ID.in(archived.stream().map(item -> bytes(item.releaseId())).toList()))
+                .execute();
+        dsl.update(TEMPLATE)
+                .set(T_STATE, PageModel.Template.ARCHIVED)
+                .set(T_VERSION, T_VERSION.add(1))
+                .set(T_UPDATED, utc(at))
+                .where(T_TENANT.eq(tenantId))
+                .and(T_PAGE_KEY.eq(pageKey))
+                .and(T_ID.ne(bytes(exceptTemplateId)))
+                .and(T_STATE.eq(PageModel.Template.PUBLISHED))
+                .execute();
+        return archived;
+    }
+
+    @Override
     public boolean insertTemplate(PageModel.Template template) {
         Objects.requireNonNull(template, "template");
         try {
@@ -135,6 +192,7 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
                     .set(T_ID, bytes(template.id()))
                     .set(T_TENANT, template.tenantId())
                     .set(T_SLUG, template.slug())
+                    .set(T_PAGE_KEY, template.pageKey())
                     .set(T_NAME, template.name())
                     .set(T_STATE, template.state())
                     .set(T_HEAD, template.headRevision())
@@ -162,6 +220,7 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
         requireNextVersion(template.version(), expectedVersion + 1, "PageTemplate", template.id());
         return dsl.update(TEMPLATE)
                 .set(T_NAME, template.name())
+                .set(T_PAGE_KEY, template.pageKey())
                 .set(T_STATE, template.state())
                 .set(T_HEAD, template.headRevision())
                 .set(T_PUBLISHED, template.publishedRevision())
@@ -376,6 +435,7 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
         return new PageModel.Template(templateId,
                 requireColumn(row.get(T_TENANT), "tenant_id", "PageTemplate", templateId),
                 requireColumn(row.get(T_SLUG), "slug", "PageTemplate", templateId),
+                requireColumn(row.get(T_PAGE_KEY), "page_key", "PageTemplate", templateId),
                 requireColumn(row.get(T_NAME), "name", "PageTemplate", templateId),
                 requireColumn(row.get(T_STATE), "state", "PageTemplate", templateId),
                 requireColumn(row.get(T_HEAD), "head_revision", "PageTemplate", templateId),

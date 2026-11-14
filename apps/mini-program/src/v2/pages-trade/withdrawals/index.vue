@@ -1,19 +1,13 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-wds feige-page">
-    <view class="v2-wds__topbar">
-      <view class="v2-wds__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-wds__back-icon" /></view>
-      <text class="v2-wds__title">{{ t('mini.withdrawals.title') }}</text>
-      <view class="v2-wds__topbar-spacer" />
-    </view>
+    <FeigeTopbar :title="t('mini.withdrawals.title')" fallback="/v2/pages-trade/wallet/index" />
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.withdrawals.loading') }}</text></view>
+    <feige-loading v-if="state === 'loading'" :text="t('mini.withdrawals.loading')" />
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
-    <view v-else-if="state === 'empty'" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-receipt-indigo v2-wds__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ t('mini.withdrawals.empty') }}</text>
+    <FeigeEmpty v-else-if="state === 'empty'" icon="feige-i-receipt-indigo" :title="t('mini.withdrawals.empty')">
       <view class="v2-wds__new feige-press" @tap="goApply">{{ t('mini.withdrawals.reapply') }}</view>
-    </view>
+    </FeigeEmpty>
 
     <template v-else>
       <view v-for="item in items" :key="item.id" class="v2-wds__card">
@@ -51,11 +45,16 @@ import { useFontScale } from '../../shared/theme'
 import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { withdrawalsPager, type WithdrawalOrder } from '../../services/api/money'
-import { errorTextOf, formatDateTime, formatMoney, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { describePageError, errorTextOf, formatDateTime, formatMoney, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.withdrawals.title')
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
@@ -93,7 +92,10 @@ async function load(): Promise<void> {
     exhausted.value = !page?.hasMore
     state.value = items.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
-    errorText.value = errorTextOf(cause); errorKind.value = 'error'; state.value = 'error'
+    const info = describePageError(cause)
+    errorText.value = info.text
+    errorKind.value = info.kind
+    state.value = 'error'
   }
 }
 
@@ -112,9 +114,6 @@ async function loadMore(): Promise<void> {
   }
 }
 
-function goBack(): void {
-  Taro.navigateBack().catch(() => Taro.navigateTo({ url: '/v2/pages-trade/wallet/index' }))
-}
 function goApply(): void {
   Taro.navigateTo({ url: '/v2/pages-trade/wallet-withdraw/index' }).catch(() => undefined)
 }
@@ -125,26 +124,25 @@ onMounted(() => { void load() })
 
 <style lang="scss">
 .v2-wds { min-height: 100vh; background: var(--feige-bg); padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx); box-sizing: border-box; }
-.v2-wds__topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 0 12rpx; background: var(--feige-bg); }
-.v2-wds__back { display: flex; padding: 8rpx; }
-.v2-wds__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-wds__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-wds__topbar-spacer { flex-shrink: 0; width: 56rpx; height: 1rpx; }
+/* 顶栏改走公共 FeigeTopbar */
 
-.v2-wds__card { margin-top: 20rpx; padding: 28rpx; background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg); display: flex; flex-direction: column; gap: 14rpx; }
+/* 记录卡与全站列表统一：surface 底 + 1PX border-strong 描边 + radius-md + card-pad。
+   此前这里是 muted 底 + lg 圆角 + lg 内距，而 offers/course/invite/rewards 是白卡 md 圆角，
+   同一份"记录列表"在交易分包里出现两套形制（7.补.81 统一）。 */
+.v2-wds__card { margin-top: 20rpx; padding: var(--feige-card-pad); background: var(--feige-surface); border: 1PX solid var(--feige-border-strong); border-radius: var(--feige-radius-md); display: flex; flex-direction: column; gap: 14rpx; }
 .v2-wds__row { display: flex; align-items: center; justify-content: space-between; }
 .v2-wds__row--sub { margin-top: 2rpx; }
 .v2-wds__amount { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-wds__badge { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full); }
-.v2-wds__badge--pending { color: var(--feige-warning, #b26a00); background: rgba(178, 106, 0, 0.12); }
-.v2-wds__badge--paid { color: var(--feige-success); background: rgba(52, 168, 83, 0.12); }
-.v2-wds__badge--failed { color: var(--feige-danger); background: rgba(216, 65, 65, 0.12); }
-.v2-wds__time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-wds__paid { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
-.v2-wds__reason { display: flex; flex-direction: column; gap: 6rpx; padding-top: 12rpx; border-top: 1rpx solid var(--feige-hairline); }
-.v2-wds__reason-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-wds__reason-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); line-height: 1.5; }
+.v2-wds__badge { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full); }
+.v2-wds__badge--pending { color: var(--feige-warning, #b45309); background: var(--feige-warning-bg); }
+.v2-wds__badge--paid { color: var(--feige-success-text); background: var(--feige-success-bg); }
+.v2-wds__badge--failed { color: var(--feige-danger-text); background: var(--feige-danger-bg); }
+.v2-wds__time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-wds__paid { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); }
+.v2-wds__reason { display: flex; flex-direction: column; gap: 6rpx; padding-top: 12rpx; border-top: var(--feige-divider-width) solid var(--feige-divider-color); }
+.v2-wds__reason-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-wds__reason-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); line-height: 1.5; }
 
 .v2-wds__empty-glyph { width: 72rpx; height: 72rpx; }
-.v2-wds__new { margin: 36rpx auto 0; display: block; width: 320rpx; height: 76rpx; line-height: 76rpx; text-align: center; background: var(--feige-cta); color: #fff; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+.v2-wds__new { margin: 36rpx auto 0; display: block; width: 320rpx; height: 76rpx; line-height: 76rpx; text-align: center; background: var(--feige-cta); color: var(--feige-on-cta); border-radius: var(--feige-radius-full); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; }
 </style>

@@ -2,7 +2,7 @@
  * 内容审核与处置页（V2）交互测试。
  *
  * 重点是"八个动作都有真实领域入口"这件事在客户端的落法：
- * 按状态给按钮（DELETED 不给任何动作）、reason 长度先住、notifyAuthor 不给开关（本页恒发缺省 true，服务端可裁决）、
+ * 按状态给按钮（DELETED 不给任何动作）、reason 长度先住、notifyAuthor 只对通过/拒绝显示且默认通知、
  * 以及送审时间未记录时不把它显示成某个时刻。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -298,7 +298,7 @@ describe('内容审核与处置页（V2）', () => {
     // 置顶筛选（2026-10-17）是唯一仍在浏览器里筛的一枚：localNote 只许说置顶这一枚，不许提 state。
     expect(wrapper.vm.list.localNote.value).toContain('置顶')
     expect(wrapper.vm.list.localNote.value).not.toContain('state')
-    expect(wrapper.vm.NOTIFY_NOTICE).toContain('notifyAuthor')
+    expect(wrapper.vm.notifyAuthor).toBe(true)
     wrapper.unmount()
   })
 
@@ -329,6 +329,26 @@ describe('内容审核与处置页（V2）', () => {
     wrapper.unmount()
   })
 
+  it('操作列分频：面上只留非破坏性高频动作，删除/恢复与其余标志位动作进「更多操作」', async () => {
+    const wrapper = await mountPage()
+    const pending = wrapper.vm.list.rows.value[0]
+    expect([...wrapper.vm.inlineActions(pending)]).toEqual(['APPROVE', 'REJECT'])
+    expect([...wrapper.vm.overflowActions(pending)]).toEqual(['DELETE', 'FOLD', 'TOP'])
+
+    const published = row({ state: 'PUBLISHED' })
+    expect([...wrapper.vm.inlineActions(published)]).toEqual(['FOLD', 'TOP'])
+    expect([...wrapper.vm.overflowActions(published)]).toEqual(['DELETE'])
+
+    // 下拉命令只认登记过的动作：未知 command 不得误开处置弹窗
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    wrapper.vm.rowCommand(pending)('UNKNOWN_COMMAND')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    wrapper.vm.rowCommand(pending)('APPROVE')
+    expect(wrapper.vm.activeAction).toBe('APPROVE')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    wrapper.unmount()
+  })
+
   it('裁决原因模板（论坛 F5 §7.2）：空框直接填；已有内容只追加不覆盖', async () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.reasonTemplates.map((tpl: { key: string }) => tpl.key))
@@ -351,10 +371,11 @@ describe('内容审核与处置页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('治理动作：走同一 POST 入口，notifyAuthor 恒为契约缺省 true（本页不提供关闭开关）', async () => {
+  it('治理动作：非审核动作不展示开关，请求仍按契约必填发送缺省 true', async () => {
     mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ state: 'PUBLISHED' })]))
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'FOLD')
+    expect(wrapper.vm.isReviewAction(wrapper.vm.activeAction)).toBe(false)
     wrapper.vm.reason = '多图重复占位，按板块规范折叠'
     await wrapper.vm.confirm()
     await flushPromises()
@@ -364,6 +385,35 @@ describe('内容审核与处置页（V2）', () => {
       reason: '多图重复占位，按板块规范折叠',
       notifyAuthor: true,
     })
+    wrapper.unmount()
+  })
+
+  it('审核动作：notifyAuthor 默认 true，管理员关闭后真实下发 false', async () => {
+    mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ state: 'UNDER_REVIEW' })]))
+    const wrapper = await mountPage()
+    const target = wrapper.vm.list.rows.value[0]
+
+    wrapper.vm.openAction(target, 'APPROVE')
+    expect(wrapper.vm.isReviewAction('APPROVE')).toBe(true)
+    expect(wrapper.vm.notifyAuthor).toBe(true)
+    wrapper.vm.reason = '材料齐全，准予发布'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.moderateContent).toHaveBeenLastCalledWith(expect.objectContaining({
+      action: 'APPROVE',
+      notifyAuthor: true,
+    }))
+
+    mockAdminApi.moderateContent.mockClear()
+    wrapper.vm.openAction(target, 'REJECT')
+    wrapper.vm.notifyAuthor = false
+    wrapper.vm.reason = '含未经证实的个人信息'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.moderateContent).toHaveBeenLastCalledWith(expect.objectContaining({
+      action: 'REJECT',
+      notifyAuthor: false,
+    }))
     wrapper.unmount()
   })
 
@@ -454,14 +504,14 @@ describe('内容审核与处置页（V2）', () => {
 
   // ---------- V69：机审 / SLA / 可见性 / 作者联动 ----------
 
-  it('机审列：PASS/RISKY/ERROR/null 各自的文案与颜色（machineReason 只进 tooltip，不进列）', async () => {
+  it('机审列：PASS/REVIEW/BLOCK/null 各自的文案与颜色（machineReason 只进 tooltip，不进列）', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.vm.machineText('PASS')).toBe('机审通过')
+    expect(wrapper.vm.machineText('PASS')).toBe('机审自动结案')
     expect(wrapper.vm.machineTag('PASS')).toBe('success')
-    expect(wrapper.vm.machineText('RISKY')).toBe('机审转人工')
-    expect(wrapper.vm.machineTag('RISKY')).toBe('warning')
-    expect(wrapper.vm.machineText('ERROR')).toBe('机审降级')
-    expect(wrapper.vm.machineTag('ERROR')).toBe('info')
+    expect(wrapper.vm.machineText('REVIEW')).toBe('疑似待复核')
+    expect(wrapper.vm.machineTag('REVIEW')).toBe('warning')
+    expect(wrapper.vm.machineText('BLOCK')).toBe('机审命中')
+    expect(wrapper.vm.machineTag('BLOCK')).toBe('danger')
     // 机审未接入（null/缺席）＝一个事实，显示 — 不补值
     expect(wrapper.vm.machineText(undefined)).toBe('—')
     wrapper.unmount()

@@ -29,7 +29,7 @@
       <template v-else>
         <el-table :data="list.rows.value">
           <el-table-column prop="name" :label="t('admin.v2.topic.colName')" min-width="180" />
-          <el-table-column prop="contentCount" :label="t('admin.v2.topic.contentCount')" width="120" />
+          <el-table-column align="right" prop="contentCount" :label="t('admin.v2.topic.contentCount')" width="120" />
           <el-table-column prop="id" label="ID" min-width="260" />
           <el-table-column :label="t('admin.v2.common.colActions')" width="170" fixed="right">
             <template #default="{ row }">
@@ -49,7 +49,7 @@
     </el-card>
 
     <!-- 改名对话框：409（同名 ACTIVE 已存在）由 describeActionFailure 原样透出 -->
-    <el-dialog v-model="renameVisible" :title="t('admin.v2.topic.renameTitle')" width="480px">
+    <el-dialog v-model="renameVisible" :close-on-click-modal="false" :title="t('admin.v2.topic.renameTitle')" width="480px">
       <el-form @submit.prevent>
         <el-form-item :label="t('admin.v2.topic.colName')" required>
           <el-input v-model="renameName" maxlength="64" show-word-limit @keyup.enter="confirmRename" />

@@ -138,7 +138,7 @@ class ErrandSettlementIdempotencyTest {
     private final ErrandApplicationService service = new ErrandApplicationService(orders, settlements, payments,
             riders, notifications, idempotency, events, audit, identifiers, time, policy,
             UnitOfWork.passthrough(), evidenceService, locationService, receiptCodeService, disputes,
-            phoneWindows, new CommerceFakes.RiderProfiles());
+            phoneWindows, new CommerceFakes.RiderProfiles(), new CommerceFakes.SecondhandOrders());
 
     private final ActiveTenant publisher = tenant(publisherId, ActorRole.STUDENT);
     private final ActiveTenant rider = tenant(riderId, ActorRole.STUDENT);
@@ -697,6 +697,95 @@ class ErrandSettlementIdempotencyTest {
         assertDenied(() -> service.accept(new AcceptErrand(TENANT, expiredPaid.orderId(), consent(), "t"),
                 rider), ErrorCode.ERRAND_ALREADY_TAKEN);
         assertThat(service.applyTimeout(acceptedDue.items().get(0), "t")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("支付超时窗口读完后台热值：调短后跑腿 UNPAID 单按新窗口关单（不再吃启动期 30 分钟）")
+    void paymentTimeoutFollowsHotWindow() {
+        ErrandOrder unpaid = placed();
+        // 后台把 paymentWindowMinutes 改成 10 分钟；静态 CommercePolicy 仍是启动值 30 分钟
+        service.setTradeDeadlines(new com.feige.v2.commerce.domain.support.TradeDeadlineSource() {
+            @Override
+            public java.util.Optional<Duration> paymentWindow() {
+                return java.util.Optional.of(Duration.ofMinutes(10));
+            }
+
+            @Override
+            public java.util.Optional<Duration> shipmentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> buyerAutoConfirmWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> refundApproveWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> ratingWindow() {
+                return java.util.Optional.empty();
+            }
+        });
+
+        // 9 分钟：还在 10 分钟窗口内，扫描不得提前出任务（防"一接线就立刻关"的过度到期）
+        time.advance(Duration.ofMinutes(9));
+        assertThat(service.dueTimeouts(TimeoutKind.PAYMENT_TIMEOUT, new ScanQuery(null, 10)).items())
+                .as("9 分钟未到热值窗口，不该出任务").isEmpty();
+
+        time.advance(Duration.ofMinutes(6));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.PAYMENT_TIMEOUT, new ScanQuery(null, 10));
+        assertThat(due.items()).extracting(TimeoutTask::orderId).containsExactly(unpaid.orderId());
+        assertThat(due.items().get(0).deadline()).isEqualTo(T0.plus(Duration.ofMinutes(10)));
+        // 读侧与扫描同源：发布者看到的"请于 X 前支付"必须就是扫描真正动手的时刻
+        assertThat(service.paymentDeadline(unpaid)).contains(T0.plus(Duration.ofMinutes(10)));
+
+        ErrandOrder expired = service.applyTimeout(due.items().get(0), "t").orElseThrow();
+        assertThat(expired.orderState()).isEqualTo(ErrandOrderState.CANCELLED);
+        assertThat(expired.closeKind()).isEqualTo(ErrandCloseKind.EXPIRED_NO_PAYMENT);
+    }
+
+    @Test
+    @DisplayName("后台把支付超时设成 0（不自动关单）时，跑腿扫描不产生任务、单子继续挂着等付款")
+    void paymentTimeoutClosedMeansNoAutoClose() {
+        ErrandOrder unpaid = placed();
+        service.setTradeDeadlines(new com.feige.v2.commerce.domain.support.TradeDeadlineSource() {
+            @Override
+            public java.util.Optional<Duration> paymentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> shipmentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> buyerAutoConfirmWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> refundApproveWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> ratingWindow() {
+                return java.util.Optional.empty();
+            }
+        });
+
+        // 远超静态 30 分钟：窗口关闭就不能兜底成默认值，也不能偷偷沿用启动值
+        time.advance(Duration.ofHours(3));
+        assertThat(service.dueTimeouts(TimeoutKind.PAYMENT_TIMEOUT, new ScanQuery(null, 10)).items()).isEmpty();
+        // 关窗时读侧也不能给出截止：不给发布者播一个到点什么都不会发生的倒计时
+        assertThat(service.paymentDeadline(unpaid)).isEmpty();
+        assertThat(orders.findById(unpaid.orderId()).orElseThrow().orderState())
+                .isEqualTo(ErrandOrderState.UNPAID);
     }
 
     @Test

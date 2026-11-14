@@ -1,6 +1,6 @@
 <template>
   <view class="v2-notify">
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+    <FeigeSkeleton v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -27,6 +27,16 @@
         </view>
       </view>
 
+      <!-- 管理待办：后台授权后自动出现，无权限的人看不到；点进即处置页 -->
+      <view v-if="adminWorkVisible" class="v2-notify__work feige-press" @tap="openAdminWork">
+        <view class="feige-i feige-i-shield-gray v2-notify__work-icon" />
+        <view class="v2-notify__work-copy">
+          <text class="v2-notify__work-title">{{ t('mini.tpl.pending-work') }}</text>
+          <text class="v2-notify__work-hint">{{ t('mini.tpl.pending-work-hint') }}</text>
+        </view>
+        <view class="feige-i feige-i-chevron-grayLight v2-notify__work-arrow" />
+      </view>
+
       <!-- Threads /activity 顶部类目筛选胶囊（2026-10-08 实测：全部/关注/回复/提及/引用/转发 横滚） -->
       <scroll-view class="v2-notify__chips" scroll-x :show-scrollbar="false">
         <view class="v2-notify__chip-row">
@@ -50,11 +60,12 @@
         {{ platformLoadError }} {{ t('mini.tpl.tap-to-retry') }}
       </text>
 
-      <view v-if="state === 'empty'" class="feige-phase">
-        <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-notify__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ unreadOnly ? t('mini.tpl.no-unread-notifications-switch-back-to-see-all') : t('mini.tpl.no-notifications-yet') }}</text>
-        <text class="feige-empty__copy">{{ t('mini.notificationsPanel.emptyCopy') }}</text>
-      </view>
+      <FeigeEmpty
+        v-if="state === 'empty'"
+        icon="feige-i-bell-indigo"
+        :title="unreadOnly ? t('mini.tpl.no-unread-notifications-switch-back-to-see-all') : t('mini.tpl.no-notifications-yet')"
+        :copy="t('mini.notificationsPanel.emptyCopy')"
+      />
 
       <!-- Threads 活动页是"平面时间倒序列表"（无分组标题、无行分隔线）：
            行 = 头像堆叠 + 标题 + 行内灰色相对时间 + 内容摘要 + 行尾（关注按钮 | 缩略图 | 未读蓝点） -->
@@ -98,12 +109,11 @@
             >
               <text>{{ followTargetOf(item)!.following ? t('mini.tpl.following') : t('mini.tpl.follow') }}</text>
             </view>
-            <image
+            <FeigeImage
               v-else-if="thumbUrlOf(item)"
               class="v2-notify__thumb"
               :src="thumbUrlOf(item)"
               mode="aspectFill"
-              lazy-load
             />
             <view v-if="!item.read" class="v2-notify__dot v2-notify__dot--on" />
           </view>
@@ -137,6 +147,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { mapWithConcurrency } from '../../shared/concurrency'
 import {
   getMediaDownloadUrl,
@@ -152,9 +163,13 @@ import {
 } from '../../services/api/content'
 import { errorTextOf, relativeTimeCn as relativeTimeOf, describePageError, type PageErrorKind, type PagePhase } from './page-utils'
 import FeigeErrorPhase from './FeigeErrorPhase.vue'
+import FeigeEmpty from './FeigeEmpty.vue'
+import FeigeSkeleton from './FeigeSkeleton.vue'
+import FeigeImage from './FeigeImage.vue'
 import { contentDetailPath } from './content-status'
 import { onRealtimeNotification, startRealtimeNotifications } from '../../services/realtime-notify'
 import { useMiniI18n } from '../../i18n'
+import { can, refreshAbilities } from './abilities'
 
 const { t } = useMiniI18n()
 
@@ -493,7 +508,7 @@ function navigateSafely(url: string): void {
   // H5/部分宿主 navigateTo 可能同步抛错或返回 rejected promise
   Promise.resolve(result)
     .catch(() => {
-      Taro.showToast({ title: t('mini.misc.pageOpenFailed'), icon: 'none' })
+      feigeToast(t('mini.misc.pageOpenFailed'))
     })
 }
 
@@ -562,9 +577,9 @@ async function toggleFollow(item: Notification): Promise<void> {
     if (item.actors && item.actors[0]) {
       item.actors = [{ ...item.actors[0], following: result.following }, ...item.actors.slice(1)]
     }
-    Taro.showToast({ title: result.following ? t('mini.common.followed') : t('mini.common.unfollowed'), icon: 'none' })
+    feigeToast(result.following ? t('mini.common.followed') : t('mini.common.unfollowed'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.common.followFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.common.followFailed')))
   }
 }
 
@@ -599,9 +614,9 @@ async function markAll(): Promise<void> {
     platformItems.value = platformItems.value.map((item) => ({ ...item, read: true }))
     void refreshUnreadCounts()
     if (unreadOnly.value) await load()
-    Taro.showToast({ title: t('mini.tpl.p1-marked-read', { p1: marked }), icon: 'none' })
+    feigeToast(t('mini.tpl.p1-marked-read', { p1: marked }))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-mark-all-read')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tpl.failed-to-mark-all-read')))
   } finally {
     markingAll.value = false
   }
@@ -644,8 +659,22 @@ function scheduleRealtimeRefresh(): void {
   }, 800)
 }
 
+// ---------- 管理待办入口（D4：权限驱动，收在通知里，不在"我的"挂固定入口） ----------
+/**
+ * 只有后台授予订单/二手审核能力的人，才在通知页看到一行"待处理"。
+ * 这是"管理入口"与"不要昭示管理员身份"之间的折中：入口长在每个人都会打开的通知里，
+ * 没有权限的人完全看不到；有权限的人点进去直接进处置页。
+ */
+const adminWorkVisible = computed(() => can('trade.orders') || can('errand.orders') || can('secondhand.review'))
+
+function openAdminWork(): void {
+  void Taro.navigateTo({ url: '/v2/pages-trade/admin-orders/index' })
+}
+
 onMounted(() => {
   void load()
+  // 能力是管理待办入口的唯一依据：进通知页顺手刷新一次（60s 缓存，命中时零请求）。
+  void refreshAbilities()
   // #55：通知实时帧的消费端。服务端早就把 kind/title/body/route 扇进那条 socket，
   // 此前全仓没人读 ⇒ 面板只能等下一次进页或下拉才见新结论。帧到即回源，800ms 合并窗
   // 只防"连号通知打出一串请求"，不改变列表口径（回源走的还是原来那条 REST）。
@@ -676,8 +705,19 @@ onBeforeUnmount(() => {
     display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
   }
   &__toolbar-actions { display: flex; align-items: center; gap: 12rpx; }
+  &__work {
+    display: flex; align-items: center; gap: 18rpx;
+    padding: 24rpx 26rpx; border-radius: var(--feige-radius-md);
+    background: var(--feige-surface); border: 1rpx solid var(--feige-border);
+    transition: background-color 120ms ease;
+  }
+  &__work-icon { width: 36rpx; height: 36rpx; }
+  &__work-copy { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
+  &__work-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__work-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__work-arrow { width: 28rpx; height: 28rpx; }
   &__toggle--busy { opacity: 0.6; }
-  &__unread { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__unread { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__toggle {
     padding: 12rpx 26rpx; border-radius: var(--feige-radius-full); font-size: calc(24rpx * var(--feige-font-scale, 1));
     border: 1rpx solid var(--feige-border); color: var(--feige-text-secondary); background: var(--feige-surface);
@@ -687,11 +727,11 @@ onBeforeUnmount(() => {
   /* Threads /activity 筛选胶囊（2026-10-08 实测 390px 视口）：高 34px、左右内边距 16px、
      圆角 20px、激活反色；9 个业务类目比 Threads 6 个多，字号收到 28rpx 保横滚可读 */
   &__chips { flex: none; width: 100%; white-space: nowrap; }
-  &__platform-error { display: block; padding: 8rpx 0 16rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__platform-error { display: block; padding: 8rpx 0 16rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
   &__chip-row { display: inline-flex; gap: 16rpx; padding: 4rpx 4rpx 12rpx; }
   &__chip {
     display: flex; align-items: center;
-    height: 68rpx; padding: 0 32rpx; border-radius: 40rpx;
+    height: 68rpx; padding: 0 32rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted); border: 2rpx solid transparent;
     text { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
     &--on { background: var(--feige-text); border-color: var(--feige-text); text { color: var(--feige-bg); } }
@@ -700,8 +740,8 @@ onBeforeUnmount(() => {
   &__chip-badge {
     margin-left: 8rpx; padding: 0 10rpx; border-radius: var(--feige-radius-full);
     min-width: 30rpx; text-align: center;
-    font-size: calc(20rpx * var(--feige-font-scale, 1)); line-height: 32rpx; font-weight: 700;
-    color: #fff; background: var(--feige-danger);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 32rpx; font-weight: 700;
+    color: var(--feige-on-cta); background: var(--feige-danger);
   }
   &__list { display: flex; flex-direction: column; }
   &__item {
@@ -726,7 +766,7 @@ onBeforeUnmount(() => {
     margin-left: -16rpx;
     width: 56rpx; height: 56rpx; border-radius: 50%;
     background: var(--feige-surface-muted); border: 3rpx solid var(--feige-bg);
-    color: var(--feige-text-secondary); font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    color: var(--feige-text-secondary); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
     display: flex; align-items: center; justify-content: center;
     box-sizing: border-box;
   }
@@ -741,7 +781,7 @@ onBeforeUnmount(() => {
     display: block;
     margin-top: 4rpx;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: calc(25rpx * var(--feige-font-scale, 1));
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
   }
   /* 行内关注/已关注（Threads 口径）：小反色胶囊，已关注转灰底 */
@@ -750,7 +790,7 @@ onBeforeUnmount(() => {
     padding: 0 26rpx; height: 58rpx; line-height: 58rpx;
     border-radius: var(--feige-radius-full);
     background: var(--feige-text);
-    text { font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-bg); }
+    text { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-bg); }
     &--on {
       background: var(--feige-surface-muted);
       text { color: var(--feige-text-secondary); }
@@ -763,6 +803,6 @@ onBeforeUnmount(() => {
     background: var(--feige-surface-muted);
   }
   &__time { flex-shrink: 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-  &__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+  &__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 }
 </style>

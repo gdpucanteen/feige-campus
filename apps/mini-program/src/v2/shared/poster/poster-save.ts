@@ -8,6 +8,7 @@
  * <p>文案由调用方注入（各页 i18n 实例），本文件不 import i18n。
  */
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../toast'
 
 /** 保存流程文案（weapp 存相册三件套）。 */
 export interface PosterSaveTexts {
@@ -25,9 +26,9 @@ export interface PosterSaveTexts {
 export function saveWeappCanvasPoster(canvasNode: unknown, texts: PosterSaveTexts): Promise<void> {
   return Taro.canvasToTempFilePath({ canvas: canvasNode, fileType: 'png' } as never)
     .then((out) => Taro.saveImageToPhotosAlbum({ filePath: out.tempFilePath }))
-    .then(() => Taro.showToast({ title: texts.saved, icon: 'none' }))
+    .then(() => feigeToast(texts.saved))
     .then(() => undefined)
-    .catch(() => Taro.showToast({ title: texts.saveFailed, icon: 'none' }))
+    .catch(() => feigeToast(texts.saveFailed))
     .then(() => undefined)
 }
 
@@ -40,5 +41,5 @@ export function downloadH5Poster(dataUrl: string, filename: string, savedToast: 
   document.body.appendChild(a)
   a.click()
   a.remove()
-  Taro.showToast({ title: savedToast, icon: 'none' })
+  feigeToast(savedToast)
 }

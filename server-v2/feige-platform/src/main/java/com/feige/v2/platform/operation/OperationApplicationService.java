@@ -61,11 +61,24 @@ public final class OperationApplicationService {
     // ------------------------------------------------------------------ 公告
 
     public Announcement createAnnouncement(ActiveTenant tenant, String title, String body) {
+        return createAnnouncement(tenant, title, body, Announcement.AUDIENCE_ALL);
+    }
+
+    /**
+     * 创建公告并按受众落库。audience 缺省/空白 = ALL；只接受 ALL 与 VERIFIED_ONLY，
+     * 其它值一律 400 —— 没有投递落点的 BOARD_ONLY 不给管理员选。
+     */
+    public Announcement createAnnouncement(ActiveTenant tenant, String title, String body, String audience) {
         requireAdmin(tenant, "创建公告");
         require(title != null && !title.isBlank(), ErrorCode.VALIDATION_FAILED, "公告标题缺失");
         require(body != null && !body.isBlank(), ErrorCode.VALIDATION_FAILED, "公告正文缺失");
+        String normalizedAudience = audience == null || audience.isBlank()
+                ? Announcement.AUDIENCE_ALL : audience.trim();
+        require(Announcement.AUDIENCE_ALL.equals(normalizedAudience)
+                || Announcement.AUDIENCE_VERIFIED_ONLY.equals(normalizedAudience),
+                ErrorCode.VALIDATION_FAILED, "公告受众必须是 ALL 或 VERIFIED_ONLY");
         Announcement draft = Announcement.draft(PublicId.random(), tenant.tenantId(), title.trim(), body.trim(),
-                tenant.actorId(), time.now());
+                normalizedAudience, tenant.actorId(), time.now());
         if (!announcements.insert(draft)) {
             throw ErrorCode.CONFLICT.of("公告写入失败，请重试");
         }
@@ -136,7 +149,10 @@ public final class OperationApplicationService {
         if (!viewer.administrative() && !canReadSchool(viewer, schoolId)) {
             throw ErrorCode.TENANT_MISMATCH.of("无权读取学校 " + schoolId + " 的公告");
         }
-        CursorPage<Announcement> page = announcements.listLive(schoolId, time.now(), cursor, limit);
+        // 受众是读路径的真实闸：未认证读者只拿 ALL，已认证/管理员才拿 VERIFIED_ONLY；
+        // 放在 SQL 谓词里而不是取回后再过滤，是为了不让分页条数被过滤成"空页但有 hasMore"。
+        boolean verifiedViewer = viewer.verified() || viewer.administrative();
+        CursorPage<Announcement> page = announcements.listLive(schoolId, time.now(), verifiedViewer, cursor, limit);
         return new CursorPage<>(page.items(), page.nextCursor(), page.hasMore());
     }
 
@@ -281,21 +297,33 @@ public final class OperationApplicationService {
     }
 
     /**
-     * 结单反馈（HANDLING → CLOSED），可选补充回复文本。空白回复保留受理阶段已写下的答复。
+     * 结单反馈（HANDLING → CLOSED；OPEN 也可直接结单，应用层先补一次受理），可选补充回复文本与结单结论。
+     * 空白回复保留受理阶段已写下的答复；结单结论（RESOLVED/REJECTED）写入
+     * {@code feedback_ticket.outcome}，并原样进操作审计的 reason，用户侧读得回。
      */
-    public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id, String reply) {
+    public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id, String reply, String outcome) {
         requireAdmin(tenant, "结单反馈");
         FeedbackTicket current = loadFeedback(tenant, id);
-        FeedbackTicket closed = current.close(tenant.actorId(), time.now(), reply);
+        // 页面允许对 OPEN 工单直接结单/驳回：领域状态机仍要求 HANDLING → CLOSED，
+        // 因此这里先在应用层补一次受理，同一个事务内再落结论；终态一次写回，审计 before 记 OPEN。
+        FeedbackTicket working = FeedbackTicket.OPEN.equals(current.state())
+                ? current.startHandling(tenant.actorId(), time.now())
+                : current;
+        FeedbackTicket closed = working.close(tenant.actorId(), time.now(), reply, outcome);
         if (!feedback.update(closed, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
         }
-        audit(AdminAuditService.SensitiveAction.FEEDBACK_CLOSE, "feedback_ticket", tenant, closed.id(), current.state(), closed.state(), null);
+        audit(AdminAuditService.SensitiveAction.FEEDBACK_CLOSE, "feedback_ticket", tenant, closed.id(),
+                current.state(), closed.state(), "结单结论 " + closed.outcome());
         return closed;
     }
 
+    public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id, String reply) {
+        return closeFeedback(tenant, id, reply, null);
+    }
+
     public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id) {
-        return closeFeedback(tenant, id, null);
+        return closeFeedback(tenant, id, null, null);
     }
 
     public Optional<FeedbackTicket> feedbackOf(ActiveTenant tenant, PublicId id) {

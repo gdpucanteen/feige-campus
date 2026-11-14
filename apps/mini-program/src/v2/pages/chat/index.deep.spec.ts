@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
+import { resetToastDedupeForTest } from '../../shared/toast'
 
 const { taro, identity, contentApi, sockets } = vi.hoisted(() => ({
   sockets: { created: [] as Array<{ handlers: Record<string, (p?: unknown) => void>; task: Record<string, unknown> }> },
@@ -108,6 +109,8 @@ type ChatVm = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
+  resetToastDedupeForTest()
   taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'c-1' } } })
   taro.getStorageSync.mockReturnValue('')
   taro.showModal.mockResolvedValue({ confirm: true })

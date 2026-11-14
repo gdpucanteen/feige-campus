@@ -33,7 +33,7 @@
         <span class="v2-security__title">{{ t('admin.v2.security.passwordTitle') }}</span>
       </template>
       <p class="v2-security__note">{{ t('admin.v2.security.passwordNote') }}</p>
-      <el-form label-width="220px" class="v2-security__form">
+      <el-form label-width="208px" class="v2-security__form">
         <el-form-item :label="t('admin.v2.security.labelCurrentPassword')">
           <el-input
             v-model="currentPassword"
@@ -77,7 +77,7 @@
       <p class="v2-security__note">{{ t('admin.v2.security.mfaNote') }}</p>
 
       <template v-if="mfaChallenge === null">
-        <el-form label-width="120px" class="v2-security__form">
+        <el-form label-width="128px" class="v2-security__form">
           <el-form-item :label="t('admin.v2.security.mfaPasswordLabel')">
             <el-input
               v-model="mfaPassword"
@@ -107,7 +107,7 @@
         </el-descriptions>
         <p class="v2-security__note">{{ t('admin.v2.security.mfaProvisioningNote') }}</p>
 
-        <el-form label-width="220px" class="v2-security__form">
+        <el-form label-width="208px" class="v2-security__form">
           <el-form-item :label="t('admin.v2.security.mfaCodeLabel')">
             <el-input
               v-model="mfaCode"
@@ -169,7 +169,7 @@
         >{{ t('admin.v2.security.sqIncompleteTag') }}</el-tag>
       </p>
 
-      <el-form label-width="220px" class="v2-security__form">
+      <el-form label-width="208px" class="v2-security__form">
         <el-form-item :label="t('admin.v2.security.labelCurrentPassword')">
           <el-input
             v-model="sqCurrentPassword"
@@ -607,12 +607,12 @@ onMounted(() => {
 }
 .v2-security__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-security__error {
   margin: 8px 0 0;
-  color: #d03050;
+  color: var(--feige-danger-text);
   font-size: 12px;
 }
 .v2-security__form {
@@ -633,22 +633,22 @@ onMounted(() => {
 .v2-security__recovery {
   margin: 4px 0 0;
   padding-left: 20px;
-  color: #1f2329;
+  color: var(--feige-border-color);
   font-size: 13px;
 }
 .v2-security__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-security__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-security__table {
   width: 100%;
 }
 .v2-security__absent {
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-security__more {

@@ -61,4 +61,21 @@ public interface ActivitySignupRepository {
 
     /** 某活动的报名名单（管理端核验签到用），按报名先后排序。 */
     CursorPage<ActivitySignup> listOfActivity(long tenantId, PublicId activityId, PublicId cursor, int limit);
+
+    /**
+     * 封账快照（V161）：按状态聚合某活动的报名行数。
+     *
+     * <p>结算写入口必须能回答"这场活动到底来了多少人、候补多少、取消多少、失效多少、还有几笔钱没付"。
+     * 用一次 {@code GROUP BY state} 取全量计数，而不是在服务层翻页遍历名单——
+     * 翻页既慢又会在并发取消时漏行；聚合读的是同一时刻的单表快照。
+     */
+    SignupCounts countsOf(long tenantId, PublicId activityId);
+
+    /** 报名状态计数；{@code total()} 是全部行数（含已取消/已失效）。 */
+    record SignupCounts(int signedUp, int waitlisted, int checkedIn, int cancelled, int expired,
+                        int pendingPayment) {
+        public int total() {
+            return signedUp + waitlisted + checkedIn + cancelled + expired + pendingPayment;
+        }
+    }
 }

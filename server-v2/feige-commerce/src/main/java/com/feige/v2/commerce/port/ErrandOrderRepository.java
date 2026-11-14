@@ -93,6 +93,32 @@ public interface ErrandOrderRepository {
      */
     CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor, int pageSize);
 
+    /**
+     * 同一来源"进行中"的那张跑腿单（V154 来源联动去重）。
+     *
+     * <p>"进行中" = 非终态（终态只有三种完成态与 {@code CANCELLED}）：待支付/待接单/履约中/
+     * 待确认/争议都算。同一笔二手交易只允许一张在途跑腿单，避免同一件商品被两次搬运、
+     * 两次收费、两次理赔。
+     *
+     * <p><b>返回那张单而不是布尔</b>：被挡的人第一句话一定是"哪一张？我还要等多久？"，
+     * 只有布尔就只能回一句"你已经有单了"，把一次可解释的拒绝变成一次客服工单。
+     * 因此这里把挡住它的单连同单号与状态一起交出来，由应用层写进 409 文案。
+     *
+     * <p>租户谓词必进 {@code WHERE}：跨校同 ID 的来源单不得互相顶掉去重闸。
+     */
+    Optional<ErrandOrder> findActiveBySource(long tenantId, String sourceKind, PublicId sourceOrderId);
+
+    /**
+     * 按来源单取"最新一张"跑腿单（V155 用户侧来源反查）。
+     *
+     * <p>「最新」= 主键降序（ULID 单调），因此"取消后再发一张"拿到的是新单而不是历史那张；
+     * 这条查询<b>不判状态</b>——已取消的单同样是事实（"这笔交易叫过跑腿"），
+     * 由视图层决定展示成进行中/已完成/已取消。
+     *
+     * <p>租户谓词必进 {@code WHERE}：跨校同 ID 的来源单不得把别校的跑腿单读出来。
+     */
+    Optional<ErrandOrder> findLatestBySource(long tenantId, String sourceKind, PublicId sourceOrderId);
+
     /** 列表的角色视角：同一条订单在下单人与骑手两侧的时间线不同。 */
     enum PartyRole {
         PUBLISHER, RIDER
@@ -190,9 +216,16 @@ public interface ErrandOrderRepository {
      *
      * @param pendingConfirmation true 时只取 24 小时内到期自动完结的待确认单；false/null 不筛选
      * @param now                 服务端当前时刻（{@code pendingConfirmation} 的"24 小时内"基准）
+     * @param sourceKind          V154 来源类型（当前只有 SECONDHAND_ORDER）；null 不筛选，
+     *                            非 null 时只取该来源的订单（直接发单的历史单天然不命中）
+     * @param sourceOrderId       V154 来源单号反查：给一张二手订单 ID 即"这笔交易叫过哪几张跑腿单"；
+     *                            null 不筛选
+     * @param closeKind           V155 关单方式（{@link com.feige.v2.commerce.domain.errand.ErrandCloseKind}）；
+     *                            null 不筛选。只对 CANCELLED 态有值，带上它会把非取消单排除（符合预期）
      */
     record AdminFilter(String state, String blockReason, String riskLevel,
-                       Boolean disputeOpen, Boolean pendingConfirmation, Instant now) {
+                       Boolean disputeOpen, Boolean pendingConfirmation, Instant now,
+                       String sourceKind, PublicId sourceOrderId, String closeKind) {
     }
 
     /**

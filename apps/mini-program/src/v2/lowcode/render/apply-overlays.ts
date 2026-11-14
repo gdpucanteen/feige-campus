@@ -7,7 +7,8 @@
  * （静默失效）。同一判据在契约侧也做过一次同源修复（`page-schema-v3.ts` 的 `collectNodeIds`）。
  *
  * 三条语义与顶层实现逐条对齐（勿改）：
- * 1. **无 overlay 不判 visibleWhen**：fail-open——数据未达（加载中/绑定失败/未绑定）不放大成内容缺失；
+ * 1. **无 overlay 默认不判 visibleWhen**：fail-open——数据未达（加载中/绑定失败/未绑定）不放大成内容缺失；
+ *    唯一例外是节点显式声明 `visibleWhen.onMissing: 'hide'`：能力门等入口取不到能力位就不渲染（fail-closed）。
  * 2. 有 overlay 则合并 props 后判 visibleWhen，不成立即**连同子树**一起剔除；
  * 3. 无变化时**返回原对象/原数组元素**（保留引用身份：编辑器 shell 的 diff 与 `v-for` key 依赖它）。
  * 4. **交易关键组件不参与 visibleWhen 剔除**：条件不成立也保留，入口必须始终可见（后端兜底兜不住的存量脏文档）。
@@ -84,10 +85,15 @@ export function applyOverlayToNode(
   const overlay = overlays.get(String(node.id))
   const baseProps = (node.props && typeof node.props === 'object' ? node.props : {}) as Record<string, unknown>
   const merged = overlay ? { ...node, props: { ...baseProps, ...overlay } } : node
-  if (overlay) {
+  if (overlay !== undefined) {
     const condition = merged.visibleWhen as LowcodeVisibleWhenCondition | null | undefined
     if (condition && !TRANSACTION_CRITICAL.has(String(merged.componentType))
       && !isConditionMet(condition, merged.props as Record<string, unknown>)) return null
+  } else {
+    // 能力门 opt-in：取数失败/尚未返回 ⇒ 直接不渲染，和原生“能力未开就隐藏入口”同口径。
+    // 未声明 onMissing 的节点保持既有 fail-open，不把普通数据故障放大成内容缺失。
+    const condition = node.visibleWhen as LowcodeVisibleWhenCondition | null | undefined
+    if (condition?.onMissing === 'hide' && !TRANSACTION_CRITICAL.has(String(node.componentType))) return null
   }
   const children = merged.nodes
   if (!Array.isArray(children)) return merged

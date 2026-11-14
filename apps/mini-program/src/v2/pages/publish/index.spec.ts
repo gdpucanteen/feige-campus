@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+import { resetToastDedupeForTest } from '../../shared/toast'
 
 const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
   taro: {
@@ -99,6 +100,8 @@ interface PublishVm {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
+  resetToastDedupeForTest()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
   // 话题选择（话题系统 v1）：默认空页，话题用例自行覆盖

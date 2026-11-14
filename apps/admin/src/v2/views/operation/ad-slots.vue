@@ -152,6 +152,10 @@ onMounted(() => {
     <el-alert type="info" :closable="false" class="v2-adslots__intro"
       :title="t('admin.v2.adSlots.introTitle')"
       :description="t('admin.v2.adSlots.introDesc')" />
+    <!-- 口径诚实：小程序侧没有投放位读取端点，建了也投不出去；impressionsCap 也没有计数消费方。 -->
+    <el-alert type="warning" :closable="false" class="v2-adslots__intro" data-test="ad-slots-client-gap"
+      :title="t('admin.v2.adSlots.clientGapTitle')"
+      :description="t('admin.v2.adSlots.clientGapNote')" />
     <div class="v2-adslots__bar">
       <el-button type="primary" @click="createVisible = true">
         {{ t('admin.v2.adSlots.newButton') }}
@@ -209,7 +213,7 @@ onMounted(() => {
           :label="t('admin.v2.adSlots.labelImpressionsCap')"
           width="120"
         />
-        <el-table-column :label="t('admin.v2.adSlots.colAction')" width="150">
+        <el-table-column fixed="right" :label="t('admin.v2.adSlots.colAction')" width="150">
           <template #default="{ row }">
             <el-button v-if="asSlot(row).state !== 'ACTIVE'" link type="success"
               @click="changeState(asSlot(row), 'activate')">
@@ -231,7 +235,7 @@ onMounted(() => {
 
     <el-dialog v-model="createVisible" :title="t('admin.v2.adSlots.dialogTitle')" width="560px"
       :close-on-click-modal="false">
-      <el-form label-width="100px">
+      <el-form label-width="96px">
         <el-form-item :label="t('admin.v2.adSlots.labelPlacement')" required>
           <el-input v-model="form.placement" maxlength="64"
             :placeholder="t('admin.v2.adSlots.placementPlaceholder')" />
@@ -269,7 +273,7 @@ onMounted(() => {
 <style scoped>
 .v2-adslots__intro { margin-bottom: 16px; }
 .v2-adslots__bar { display: flex; gap: 12px; margin-bottom: 12px; }
-.v2-adslots__phase { padding: 48px 0; text-align: center; color: #646a73; }
-.v2-adslots__phase--error { color: #d03050; }
+.v2-adslots__phase { padding: 48px 0; text-align: center; color: var(--feige-text-secondary); }
+.v2-adslots__phase--error { color: var(--feige-danger-text); }
 .v2-adslots__more { display: flex; justify-content: center; padding-top: 12px; }
 </style>

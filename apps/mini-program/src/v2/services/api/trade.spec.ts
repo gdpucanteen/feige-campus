@@ -66,6 +66,7 @@ import {
   getMyRiderEarnings,
   urgeErrandOrder,
   getErrandQuote,
+  getSecondhandErrandFee,
   submitErrandRating,
   getErrandOrderRating,
   getErrandRatingSummary,
@@ -440,6 +441,18 @@ describe('trade 模块补面：跑腿评价/收益/地址簿/定位与收货码�
     const request = taro.request.mock.calls[0][0] as RequestOptions
     expect(request.url).toContain(TRADE_PATHS.errandQuote)
     expect(request.url).toContain('distanceMeters=1200')
+  })
+
+  it('getSecondhandErrandFee：智能估算运费带重量，缺省不带参数', async () => {
+    taro.request.mockImplementation(() => ok({ priceable: true, feeMinor: 500 }))
+    await getSecondhandErrandFee(2500)
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toContain(TRADE_PATHS.secondhandErrandFee)
+    expect(request.url).toContain('weightGrams=2500')
+
+    await getSecondhandErrandFee()
+    const bare = taro.request.mock.calls[1][0] as RequestOptions
+    expect(bare.url).toBe(`http://localhost:8092${TRADE_PATHS.secondhandErrandFee}`)
   })
 
   it('评价三件套：提交/本人+对方读/聚合分', async () => {

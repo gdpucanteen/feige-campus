@@ -2,12 +2,12 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-epub">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
-    <!-- Threads 顶栏三段式：取消 | 居中标题 | 占位；发布键沉到底栏 -->
-    <view class="v2-epub__topbar">
-      <text class="v2-epub__cancel" @tap="cancelCompose">{{ t('mini.common.cancel') }}</text>
-      <text class="v2-epub__title">{{ t('mini.common.publishErrand') }}</text>
-      <view class="v2-epub__topbar-spacer" />
-    </view>
+    <!-- 公共页头：H5 全局返回栏对这页退让，否则上下两行标题；发布键沉到底栏，取消放右槽 -->
+    <FeigeTopbar :title="t('mini.common.publishErrand')" fallback="/v2/pages/feed/index">
+      <template #right>
+        <text class="v2-epub__cancel" @tap="cancelCompose">{{ t('mini.common.cancel') }}</text>
+      </template>
+    </FeigeTopbar>
     <!-- 预览开关：原生表单 ⇄ 低代码模板预览（预览态只做展示与提交预填，真实下单仍回原生表单） -->
     <view class="v2-epub__mode-switch">
       <text class="v2-epub__mode-label" :class="{ 'is-active': !previewLowcode }" @tap="previewLowcode = false">{{ t('mini.errandPublish.modeNative') }}</text>
@@ -44,6 +44,8 @@
     <view class="v2-epub__notice">
       <text class="v2-epub__hint">{{ t('mini.errandPublish.introHint') }}</text>
       <text v-if="campusName" class="v2-epub__hint">{{ t('mini.errandPublish.currentCampus') }}{{ campusName }}</text>
+      <!-- 来源联动（V154）：从二手订单"叫跑腿送"进来时明示来源，避免用户以为是普通发单 -->
+      <text v-if="sourceOrderId" class="v2-epub__hint">{{ t('mini.errandPublish.sourceSecondhandHint') }}</text>
     </view>
 
     <view class="v2-epub__panel">
@@ -113,10 +115,19 @@
 
       <!-- 价格 -->
       <view class="v2-epub__section-head"><text class="v2-epub__label">{{ t('mini.errandPublish.feeLabel') }}<i class="v2-epub__req">*</i></text></view>
-      <input v-model="feeYuanText" class="v2-epub__input v2-epub__price-input" type="digit" :placeholder="t('mini.errandPublish.feePlaceholder')" />
-      <text class="v2-epub__hint">{{ feeHint }}</text>
-      <text class="v2-epub__hint">{{ suggestedFeeText }}</text>
-      <text v-if="suggestedEtaText" class="v2-epub__hint">{{ suggestedEtaText }}</text>
+      <!-- 二手来源（V172）：运费不再由卖家自报，一律取后台按重量配好的档位价 -->
+      <template v-if="sourceOrderId">
+        <text class="v2-epub__price-input v2-epub__price-input--locked">{{ secondhandFeeText }}</text>
+        <text v-if="secondhandFeeEstimate" class="v2-epub__hint">{{ estimateTierText }}</text>
+        <text v-if="secondhandFeeEstimate" class="v2-epub__hint">{{ t('mini.errandPublish.sellerBorneAdvanceHint') }}</text>
+        <text v-if="secondhandFeeBlocked" class="v2-epub__error">{{ secondhandFeeBlocked }}</text>
+      </template>
+      <template v-else>
+        <input v-model="feeYuanText" class="v2-epub__input v2-epub__price-input" type="digit" :placeholder="t('mini.errandPublish.feePlaceholder')" />
+        <text class="v2-epub__hint">{{ feeHint }}</text>
+        <text class="v2-epub__hint">{{ suggestedFeeText }}</text>
+        <text v-if="suggestedEtaText" class="v2-epub__hint">{{ suggestedEtaText }}</text>
+      </template>
     </view>
 
     <text v-if="submitError" class="v2-epub__error">{{ submitError }}</text>
@@ -139,14 +150,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
-import { createErrandOrder, getErrandCampus, getErrandQuote } from '../../services/api/trade'
-import type { AddressBookEntry, ErrandOrder } from '../../services/api/trade'
+import { createErrandOrder, getErrandCampus, getErrandQuote, getListing, getSecondhandErrandFee } from '../../services/api/trade'
+import type { AddressBookEntry, ErrandOrder, SecondhandErrandFeeEstimate } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatMoney, formatYuanMinor, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { requestSubscribe } from '../../shared/subscribe'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
 import { resolveThemeTokens } from '../../lowcode/render/theme'
 import { regionStyle } from '../../lowcode/render/region-style'
@@ -164,13 +178,24 @@ import { instantiateTemplate } from '../../../../../../packages/api-contract/src
  */
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.common.publishErrand')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 /* H5 端全局底栏（61PX）避让标记：weapp 无全局底栏不启用 */
 const h5Runtime = process.env.TARO_ENV === 'h5'
 
-/** 顶栏"取消"：直接退出发单器（表单已防抖落草稿，下次进入可恢复）。 */
+/** 顶栏"取消"：直接退出发单器（表单已防抖落草稿，下次进入可恢复）。
+ *  H5 优先交给外壳的 routeStack（`__feigeBack`），栈空兜底回广场——否则 hash 直跳进来点了没反应。 */
 function cancelCompose(): void {
-  void Promise.resolve(Taro.navigateBack?.()).catch(() => undefined)
+  if (process.env.TARO_ENV === 'h5') {
+    const shellBack = (globalThis as { __feigeBack?: () => void }).__feigeBack
+    if (typeof shellBack === 'function') {
+      shellBack()
+      return
+    }
+  }
+  void Promise.resolve(Taro.navigateBack()).catch(() => {
+    void Promise.resolve(Taro.switchTab({ url: '/v2/pages/feed/index' })).catch(() => undefined)
+  })
 }
 
 /** 起送价（与后端 ErrandApplicationService.MIN_FEE_MINOR 同一口径，¥2）。 */
@@ -230,6 +255,17 @@ const distanceMeters = ref<number>(1000)
 const feeYuanText = ref('')
 const submitting = ref(false)
 const submitError = ref('')
+/**
+ * 来源事实（V154，只读）：从二手订单页"叫跑腿送"带过来的来源单号。
+ * 只传「类型 + 来源单号」——归属（买卖双方）、时机（已付款待发货）、对手方全部由服务端按来源单
+ * 事实裁决，客户端不参与，也不提供任何可编辑入口。
+ */
+const sourceOrderId = ref('')
+/** 来源商品（V172）：只为拿到卖家"记死的重量"，再去后台档位表取价——定价权不在本页。 */
+const sourceListingId = ref('')
+const secondhandFeeEstimate = ref<SecondhandErrandFeeEstimate | null>(null)
+/** 取不到价的原因（没填重量 / 未开启计价 / 超最重档）：非空即禁止提交，绝不退回手填价。 */
+const secondhandFeeBlocked = ref('')
 /** 同一表单快照的幂等键：超时/失败重试复用，改了表单才换新键（避免"服务端已建单、客户端重试又建一单"）。 */
 let pendingOrderKey: string | null = null
 let pendingOrderSignature = ''
@@ -259,6 +295,17 @@ const prefilledFromQuery = new Set<string>()
   itemDescription.value = prefill('itemDescription')
   itemValueYuanText.value = prefill('itemValueYuanText')
   feeYuanText.value = prefill('tipYuanText')
+  // 来源单号：不截断到 120 以外的语义约束，只按"非空字符串"采信（合法性由服务端裁决）
+  const rawSource = params.sourceOrderId
+  const sourceValue = typeof rawSource === 'string' ? rawSource.trim() : ''
+  if (/^[A-Za-z0-9_-]{8,64}$/.test(sourceValue)) {
+    sourceOrderId.value = sourceValue
+  }
+  const rawListing = params.listingId
+  const listingValue = typeof rawListing === 'string' ? rawListing.trim() : ''
+  if (/^[A-Za-z0-9_-]{8,64}$/.test(listingValue)) {
+    sourceListingId.value = listingValue
+  }
 }
 
 // ---------- 低代码版预览（顶部开关切换；提交经 form-submit 预填回本页原生表单） ----------
@@ -270,6 +317,7 @@ const previewRegions = computed(() => previewSchema.value.regions)
 const previewFormValues = ref<Record<string, string>>({})
 const previewRunner = computed(() => createActionRunner(previewSchema.value, {
   navigateTo: (path) => { void Taro.navigateTo({ url: path }) },
+  navigateBack: () => { void Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' })) },
   currentPath: () => '/v2/pages-trade/errand-publish/index',
   navigateToLogin: () => { /* 预览态提交目标即本页原生表单，鉴权由原生下单链路负责 */ },
   isAuthenticated: () => true,
@@ -279,7 +327,7 @@ const previewRunner = computed(() => createActionRunner(previewSchema.value, {
   openExternal: (url) => { void Taro.navigateTo({ url }) },
   sharePage: () => { /* 预览态不触发分享面板 */ },
   track: (eventKey, params) => { void Taro.reportAnalytics(eventKey, params ?? {}) },
-  toast: (message) => { void Taro.showToast({ title: message, icon: 'none' }) },
+  toast: (message) => { feigeToast(message) },
   getFormValues: () => previewFormValues.value,
 }))
 
@@ -383,8 +431,44 @@ watch([pickUpPoint, deliverToPoint, itemType, itemDescription, itemValueYuanText
 // 都以这个冻结值为基准——用户停留越久，展示的截止时间不会提前漂移，提交也不会按当下重算。
 const issuedAtMs = ref(0)
 
+/**
+ * 卖家「备好货 → 叫跑腿」（V172）：这一趟多少钱不看卖家填多少，看商品重量落进后台哪一档。
+ * 取不到价（没填重量 / 本校未开计价 / 超最重档）就停在原地并说明原因，
+ * 绝不退回手填价——手填价会和服务端的档位价对不上，呼叫必然被拒。
+ */
+async function loadSecondhandFee(): Promise<void> {
+  if (!sourceOrderId.value) return
+  if (!sourceListingId.value) {
+    secondhandFeeBlocked.value = t('mini.errandPublish.estimateNoListing')
+    return
+  }
+  try {
+    const listing = await getListing(sourceListingId.value)
+    const weightGrams = typeof listing.weightGrams === 'number' ? listing.weightGrams : 0
+    if (weightGrams <= 0) {
+      secondhandFeeBlocked.value = t('mini.errandPublish.estimateNoWeight')
+      return
+    }
+    const estimate = await getSecondhandErrandFee(weightGrams)
+    if (!estimate.enabled) {
+      secondhandFeeBlocked.value = t('mini.errandPublish.estimateDisabled')
+      return
+    }
+    if (!estimate.priceable) {
+      const heaviestKg = Math.round((estimate.heaviestGrams ?? 0) / 100) / 10
+      secondhandFeeBlocked.value = t('mini.errandPublish.estimateOverweight', { p1: String(heaviestKg) })
+      return
+    }
+    secondhandFeeEstimate.value = estimate
+    secondhandFeeBlocked.value = ''
+  } catch (cause) {
+    secondhandFeeBlocked.value = errorTextOf(cause, t('mini.errandPublish.estimateFailed'))
+  }
+}
+
 onMounted(() => {
   issuedAtMs.value = Date.now()
+  void loadSecondhandFee()
   restoreDraft()
   void refreshSuggestedFee()
   // 校区名是展示事实：拉不到就不显示，发单本身仍由服务端解析 campusId。
@@ -418,7 +502,23 @@ const itemValueMinor = computed<number | null>(() => {
   if (!matched) return null
   return Number(matched[1]) * 100 + Number((matched[2] ?? '0').padEnd(2, '0'))
 })
-const feeMinor = computed<number | null>(() => parseYuanToMinor(feeYuanText.value))
+const feeMinorFromInput = computed<number | null>(() => parseYuanToMinor(feeYuanText.value))
+/**
+ * 本单应交跑腿费：来源单一律由后台档位价决定，自定价只在"没有来源"的普通发单里使用。
+ */
+const feeMinor = computed<number | null>(() => (sourceOrderId.value
+  ? (secondhandFeeEstimate.value?.feeMinor ?? null)
+  : feeMinorFromInput.value))
+/** 智能估算运费：来源模式下展示的唯一价格，卖家没有输入框。 */
+const secondhandFeeText = computed(() => (secondhandFeeEstimate.value
+  ? formatMoney(secondhandFeeEstimate.value.feeMinor ?? 0)
+  : t('mini.errandPublish.estimatePending')))
+const estimateTierText = computed(() => {
+  const estimate = secondhandFeeEstimate.value
+  if (!estimate) return ''
+  const maxKg = Math.round((estimate.tierMaxWeightGrams ?? 0) / 100) / 10
+  return t('mini.errandPublish.estimateTier', { p1: String(maxKg) })
+})
 
 const feeHint = computed(() => {
   if (feeMinor.value === null) return t('mini.tpl.amount-must-be-0-minimum-p1-up-to-2-decimals', { p1: (MIN_FEE_YUAN) })
@@ -458,6 +558,7 @@ async function refreshSuggestedFee(): Promise<void> {
 watch(distanceMeters, () => { void refreshSuggestedFee() })
 
 function validate(): string {
+  if (sourceOrderId.value && secondhandFeeBlocked.value) return secondhandFeeBlocked.value
   if (!pickUpPoint.value.trim()) return t('mini.errandPublish.pickupRequired')
   if (!deliverToPoint.value.trim()) return t('mini.errandPublish.dropoffRequired')
   if (!itemType.value) return t('mini.errandPublish.itemTypeRequired')
@@ -482,6 +583,17 @@ async function submit(): Promise<void> {
     submitError.value = invalid
     return
   }
+  if (sourceOrderId.value) {
+    // 卖家点这一下等于承诺"货已备好、在家等人上门取"——确认弹窗不可省：
+    // 按下之后骑手就会真的上门，同时把"这钱我先垫着、结算从你货款里扣"再讲一遍。
+    const estimateText = secondhandFeeEstimate.value
+      ? formatMoney(secondhandFeeEstimate.value.feeMinor ?? 0) : ''
+    const confirmed = await Taro.showModal({
+      get title() { return t('mini.errandPublish.confirmTitle') },
+      content: t('mini.errandPublish.confirmContent', { p1: estimateText }),
+    })
+    if (!confirmed.confirm) return
+  }
   submitting.value = true
   submitError.value = ''
   // 与展示同基准：serviceWindowStart 也用冻结的发单时刻，不用提交当下重算
@@ -503,6 +615,10 @@ async function submit(): Promise<void> {
       distanceMeters: distanceMeters.value,
       requiredRiderTier: 1,
       currency: 'CNY' as const,
+      // V154 来源声明：只带类型 + 来源单号（直接发单时不带，与历史请求同形）
+      ...(sourceOrderId.value
+        ? { source: { kind: 'SECONDHAND_ORDER' as const, id: sourceOrderId.value } }
+        : {}),
     }
     const signature = JSON.stringify(body)
     if (!pendingOrderKey || pendingOrderSignature !== signature) {
@@ -513,7 +629,7 @@ async function submit(): Promise<void> {
     pendingOrderKey = null
     pendingOrderSignature = ''
     created = true
-    void Taro.showToast({ title: t('mini.common.published'), icon: 'success' })
+    feigeToast(t('mini.common.published'), { icon: 'success' })
     clearDraft()
     // 发单成功后静默请求"跑腿订单/接单提醒"订阅授权（骑手接单后通知发布者；拒绝/失败不阻塞）
     void requestSubscribe(['ERRAND_ACCEPTED'])
@@ -526,6 +642,9 @@ async function submit(): Promise<void> {
       submitError.value = t('mini.tpl.errand-publishing-is-not-enabled-for-this-campus')
     } else if (cause instanceof V2ApiError && cause.code === 'VALIDATION_FAILED') {
       submitError.value = cause.message || t('mini.tpl.validation-failed-check-the-form-and-retry')
+    } else if (cause instanceof V2ApiError && cause.httpStatus === 409) {
+      // 来源去重（V154）：同一笔二手订单在途只能有一张跑腿单
+      submitError.value = cause.message || t('mini.errandPublish.sourceDuplicate')
     } else if (cause instanceof V2ApiError && cause.httpStatus === 401) {
       submitError.value = t('mini.tpl.session-expired-sign-in-again-before-publishing')
     } else {
@@ -545,27 +664,24 @@ async function submit(): Promise<void> {
   padding: 0 28rpx calc(140rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  /* ── Threads 顶栏三段式：取消 | 居中标题 | 占位 ── */
-  &__topbar {
-    display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
-    padding: 20rpx 0 8rpx;
-  }
-  &__cancel { flex-shrink: 0; font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
-  &__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__topbar-spacer { flex-shrink: 0; width: 68rpx; height: 1rpx; }
+  /* 顶栏已换成公共页头 FeigeTopbar，这里只剩右槽的"取消"文字 */
+  &__cancel { flex-shrink: 0; font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
 
-  /* 预览开关：原生表单 ⇄ 低代码版预览（胶囊分段，切换即时生效） */
+  /* 预览开关：原生表单 ⇄ 低代码版预览（贴左的分段控件，弱化到不抢表单视觉） */
   &__mode-switch {
-    display: flex; align-items: center; justify-content: center; gap: 20rpx;
-    padding: 16rpx 0 4rpx;
+    display: inline-flex; align-items: center; gap: 0;
+    margin: 12rpx 0 0; padding: 4rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
   }
   &__mode-label {
-    font-size: calc(26rpx * var(--feige-font-scale, 1));
-    color: var(--feige-text-tertiary);
-    padding: 6rpx 4rpx;
-    &.is-active { color: var(--feige-cta); font-weight: 600; }
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+    padding: 8rpx 22rpx;
+    border-radius: var(--feige-radius-full);
+    &.is-active { color: var(--feige-text); background: var(--feige-surface); font-weight: 600; }
   }
-  &__mode-divider { color: var(--feige-border); }
+  &__mode-divider { display: none; }
 
   /* 低代码模板预览区：与运行时宿主同款平铺流 */
   &__preview { padding-top: 12rpx; }
@@ -585,26 +701,29 @@ async function submit(): Promise<void> {
     display: flex; align-items: baseline; gap: 16rpx;
     margin-top: 8rpx;
   }
-  &__label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
-  &__req { font-style: normal; color: var(--feige-danger); margin-left: 4rpx; }
+  &__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__req { font-style: normal; color: var(--feige-danger-text); margin-left: 4rpx; }
 
-  /* 透明底、无边框输入：与正文同排版风格（Threads composer 口径） */
+  /* 输入框：与全站表单同一口径（84rpx 高、28rpx 内边距、28rpx 字号、field-bg 底、md 圆角） */
   &__input {
-    width: 100%; padding: 14rpx 0;
-    background: transparent; border: 0;
-    font-size: calc(30rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    width: 100%; height: 84rpx; padding: 0 24rpx; box-sizing: border-box;
+    background: var(--feige-field-bg); border: 0; border-radius: var(--feige-radius-md);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
     &::placeholder { color: var(--feige-text-tertiary); }
   }
   &__input--addr { flex: 1; min-width: 0; }
+  /* 费用：整行输入框 + 大号等宽金额 */
   &__price-input {
-    padding: 8rpx 0;
-    font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700;
-    &::placeholder { font-weight: 400; }
+    height: 96rpx; padding: 0 24rpx; box-sizing: border-box;
+    background: var(--feige-field-bg); border-radius: var(--feige-radius-md);
+    font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::placeholder { font-weight: 400; color: var(--feige-text-tertiary); }
+    &--locked { display: flex; align-items: center; color: var(--feige-text); }
   }
 
   /* 地址行 */
   &__addr-row { display: flex; align-items: center; gap: 14rpx; }
-  &__link { flex-shrink: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__link { flex-shrink: 0; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
 
   /* 交换取/送 */
   &__swap { display: flex; align-items: center; gap: 10rpx; align-self: flex-start; padding: 4rpx 6rpx; }
@@ -614,7 +733,7 @@ async function submit(): Promise<void> {
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
     border-radius: 50%; font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
   }
-  &__swap-text { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__swap-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 
   /* 胶囊选择器：选中主色高亮，无描边 */
   &__chips { display: flex; flex-wrap: wrap; gap: 14rpx; }
@@ -622,32 +741,35 @@ async function submit(): Promise<void> {
     padding: 12rpx 28rpx;
     background: var(--feige-surface-muted);
     border-radius: var(--feige-radius-full);
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
     transition: color 120ms ease, background-color 120ms ease;
     &--active { background: var(--feige-primary-soft); color: var(--feige-primary); font-weight: 600; }
   }
 
-  &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
-  &__error { display: block; margin-top: 16rpx; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); line-height: 1.5; }
+  &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-placeholder); line-height: 1.5; }
+  &__error { display: block; margin-top: 16rpx; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); line-height: 1.5; }
 
   /* ── Threads 式底部固定创作栏：右侧全圆角胶囊 CTA ── */
   &__bottombar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
     background: var(--feige-bg);
-    border-top: 1rpx solid var(--feige-border);
+    border-top: 1PX solid var(--feige-border);
     padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
-    display: flex; justify-content: flex-end;
-    &--h5nav { bottom: 61PX; }
+    display: flex;
+
+    &--h5nav { bottom: var(--h5-bottomnav-h, 61PX); }
   }
   &__submit {
-    margin: 0; padding: 0 56rpx; height: 76rpx; line-height: 76rpx;
-    background: var(--feige-cta); color: #ffffff;
+    /* 全站主 CTA 口径：底部全宽 88rpx（7.补.68 归位，此前是 Threads 式右侧 76rpx 胶囊） */
+    box-sizing: border-box; width: 100%;
+    margin: 0; padding: 0; height: 88rpx; line-height: 88rpx;
+    background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     transition: transform 120ms ease;
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
-    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); transform: none; }
   }
 }
 </style>

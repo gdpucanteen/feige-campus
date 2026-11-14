@@ -1,15 +1,25 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-tasks">
+    <!-- 公共页头（FeigeTopbar）：与钱包 / 我的帖子 / 骑手收益同一套 88rpx 高 + 32rpx 居中标题 -->
+    <FeigeTopbar :title="t('mini.tasks.title')" />
     <view class="v2-tasks__hero">
-      <text class="v2-tasks__title">{{ t('mini.tasks.title') }}</text>
       <text class="v2-tasks__intro">{{ t('mini.tasks.intro') }}</text>
       <text v-if="today" class="v2-tasks__date">{{ today }}</text>
     </view>
 
-    <view v-if="phase === 'loading'" class="v2-tasks__phase">{{ t('mini.common.loading') }}</view>
-    <view v-else-if="phase === 'error'" class="v2-tasks__phase" @tap="load">
-      {{ t('mini.tasks.loadFailed') }} · {{ t('mini.common.retry') }}
-    </view>
+    <FeigeSkeleton v-if="phase === 'loading'" />
+    <FeigeErrorPhase
+      v-else-if="phase === 'error'"
+      :text="t('mini.tasks.loadFailed')"
+      @retry="load"
+    />
+    <FeigeEmpty
+      v-else-if="tasks.length === 0"
+      icon="feige-i-check-green"
+      :title="t('mini.tasks.emptyTitle')"
+      :copy="t('mini.tasks.emptyCopy')"
+    />
     <view v-else class="v2-tasks__list">
       <view v-for="task in tasks" :key="task.code" class="v2-tasks__card">
         <view class="v2-tasks__main">
@@ -44,9 +54,15 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
 import { onMounted, ref } from 'vue'
-import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../shared/FeigeSkeleton.vue'
+import FeigeTopbar from '../shared/FeigeTopbar.vue'
 import {
   claimGrowthTaskReward,
   getTodayGrowthTasks,
@@ -55,6 +71,7 @@ import {
 import { errorTextOf } from '../../pages/shared/page-utils'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.tasks.title')
 
 const phase = ref<'loading' | 'success' | 'error'>('loading')
 const today = ref('')
@@ -98,9 +115,9 @@ async function claim(task: GrowthTaskItem): Promise<void> {
     const result = await claimGrowthTaskReward(task.code)
     tasks.value = tasks.value.map((item) => item.code === task.code
       ? { ...item, claimed: true } : item)
-    Taro.showToast({ title: t('mini.tasks.claimSuccess', { points: result.rewardPoints }), icon: 'none' })
+    feigeToast(t('mini.tasks.claimSuccess', { points: result.rewardPoints }))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.tasks.claimFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.tasks.claimFailed')))
   } finally {
     busyCode.value = ''
   }
@@ -109,26 +126,26 @@ async function claim(task: GrowthTaskItem): Promise<void> {
 onMounted(() => { void load() })
 
 defineExpose({ phase, today, tasks, busyCode, load, claim, taskName, progressWidth })
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 </script>
 
 <style scoped>
-.v2-tasks { min-height: 100vh; padding: 24rpx; background: var(--feige-bg); box-sizing: border-box; }
+.v2-tasks { min-height: 100vh; padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom)); background: var(--feige-bg); box-sizing: border-box; }
 .v2-tasks__hero { padding: 8rpx 4rpx 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
-.v2-tasks__title { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-tasks__intro { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
-.v2-tasks__date { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-tasks__phase { padding: 80rpx 0; text-align: center; color: var(--feige-text-tertiary); }
+.v2-tasks__intro { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
+.v2-tasks__date { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-tasks__list { display: flex; flex-direction: column; gap: 16rpx; }
-.v2-tasks__card { padding: 24rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; align-items: center; gap: 20rpx; }
+.v2-tasks__card { padding: var(--feige-card-pad); border-radius: var(--feige-radius-md); background: var(--feige-surface); border: 1PX solid var(--feige-border-strong); display: flex; align-items: center; gap: 20rpx; }
 .v2-tasks__main { flex: 1; display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
 .v2-tasks__name { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-.v2-tasks__progress { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-tasks__progress { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-tasks__bar { height: 8rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); overflow: hidden; }
 .v2-tasks__bar-fill { height: 100%; border-radius: var(--feige-radius-full); background: var(--feige-primary); }
 .v2-tasks__side { display: flex; flex-direction: column; align-items: flex-end; gap: 8rpx; }
-.v2-tasks__reward { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
-.v2-tasks__btn { font-size: calc(22rpx * var(--feige-font-scale, 1)); line-height: 56rpx; padding: 0 24rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
-.v2-tasks__btn--primary { color: #fff; background: var(--feige-primary); }
+.v2-tasks__reward { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+.v2-tasks__btn { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 64rpx; padding: 0 28rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); color: var(--feige-text-tertiary); text-align: center; }
+.v2-tasks__btn--primary { color: var(--feige-primary-contrast); background: var(--feige-primary); }
 .v2-tasks__btn--done { color: var(--feige-text-tertiary); background: var(--feige-surface-muted); }
-.v2-tasks__note { display: block; margin-top: 24rpx; color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1)); text-align: center; line-height: 1.5; }
+.v2-tasks__note { display: block; margin-top: 24rpx; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); text-align: center; line-height: 1.5; }
 </style>

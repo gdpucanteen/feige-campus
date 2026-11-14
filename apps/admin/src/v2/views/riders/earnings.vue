@@ -70,7 +70,7 @@
         <h4 class="v2-rider-earnings__section">{{ t('admin.v2.riderEarnings.recentWithdrawals') }}</h4>
         <el-table v-if="earnings.withdrawals.length" :data="earnings.withdrawals" size="small">
           <el-table-column prop="withdrawalId" :label="t('admin.v2.riderEarnings.colWithdrawalId')" min-width="260" show-overflow-tooltip />
-          <el-table-column :label="t('admin.v2.riderEarnings.colAmount')" width="140">
+          <el-table-column :label="t('admin.v2.riderEarnings.colAmount')" width="140" align="right">
             <template #default="{ row }">{{ formatMoneyMinor(row.amountMinor, row.currency) }}</template>
           </el-table-column>
           <el-table-column prop="state" :label="t('admin.v2.riderEarnings.colState')" width="110" />
@@ -201,12 +201,12 @@ defineExpose({ backendReady, riderOptions, selectedRiderId, earnings, ridersTrun
 }
 .v2-rider-earnings__stat {
   padding: 16px;
-  border: 1px solid var(--feige-glass-border-subtle, #e5e7eb);
+  border: 1px solid var(--feige-glass-border-subtle, #d9e4f2);
   border-radius: 8px;
 }
 .v2-rider-earnings__stat-label {
   font-size: 12px;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
   margin-bottom: 8px;
 }
 .v2-rider-earnings__stat-value {

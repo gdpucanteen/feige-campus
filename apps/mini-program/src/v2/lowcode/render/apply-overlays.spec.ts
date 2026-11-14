@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { components } from '@api-schema'
+import { LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
 import { applyOverlayToNode, applyOverlaysToNodes, type OverlayMap } from './apply-overlays'
 
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
@@ -126,6 +127,35 @@ describe('applyOverlayToNode · visibleWhen 语义', () => {
     // 普通展示组件行为不受影响（红线只收交易关键组件）
     const plain = node({ id: 'plain', visibleWhen: { fieldPath: 'state', operator: 'eq', value: 'OPEN' } })
     expect(applyOverlayToNode(plain, overlaysOf({ plain: { state: 'CLOSED' } }))).toBeNull()
+  })
+
+  it('能力开关按钮：取数失败也隐藏，能力关闭隐藏、能力开启才显形', () => {
+    const button = node({
+      id: 'wallet-withdraw', componentType: 'button',
+      props: { label: '提现', disabled: true },
+      visibleWhen: { fieldPath: 'disabled', operator: 'eq', value: false, onMissing: 'hide' },
+    })
+    // 能力接口失败/未返回 ⇒ 无 overlay，onMissing:'hide' 让入口直接不渲染（与原生 catch 分支同口径）
+    expect(applyOverlayToNode(button, overlaysOf({}))).toBeNull()
+    // 能力返回 disabled=true ⇒ 条件不成立，入口隐藏
+    expect(applyOverlayToNode(button, overlaysOf({ 'wallet-withdraw': { disabled: true } }))).toBeNull()
+    // 能力返回 disabled=false ⇒ 条件成立，入口显示并解除禁用
+    const opened = applyOverlayToNode(button, overlaysOf({ 'wallet-withdraw': { disabled: false } }))
+    expect(opened).not.toBeNull()
+    expect(opened!.props).toEqual({ label: '提现', disabled: false })
+  })
+
+  it('真实 wallet-v1 模板：能力取数失败/关闭都剔除提现节点，能力开启保留', () => {
+    const wallet = LOWCODE_TEMPLATES.find((t) => t.templateKey === 'wallet-v1')
+    expect(wallet).toBeTruthy()
+    const nodes = wallet!.schema.regions.flatMap((r) => r.nodes ?? [])
+    const renderedMissing = applyOverlaysToNodes(nodes, overlaysOf({}))
+    expect(renderedMissing.some((n) => n.id === 'wallet-withdraw')).toBe(false)
+    const renderedOff = applyOverlaysToNodes(nodes, overlaysOf({ 'wallet-withdraw': { disabled: true } }))
+    expect(renderedOff.some((n) => n.id === 'wallet-withdraw')).toBe(false)
+    const renderedOn = applyOverlaysToNodes(nodes, overlaysOf({ 'wallet-withdraw': { disabled: false } }))
+    const withdraw = renderedOn.find((n) => n.id === 'wallet-withdraw')
+    expect(withdraw?.props).toMatchObject({ disabled: false })
   })
 })
 

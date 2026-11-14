@@ -70,6 +70,27 @@ public record CommercePolicy(
         return netOf(fee, commissionBasisPoints);
     }
 
+    /** 终止补偿下限：2 元（200 分）。人力已经付出，一单再小也不该拿 0。 */
+    public static final long RIDER_COMPENSATION_FLOOR_MINOR = 200L;
+
+    /**
+     * 已取货后终止给骑手的补偿（owner 2026-11-14）：按该单骑手应得收入的 50% 计，
+     * 不足 2 元按 2 元，但一律不超过本单跑腿费全款。
+     *
+     * <p>是"补一半的活已经干了"，不是"赔整单"：骑手取货后跑了半程，50% 是这一趟
+     * 已发生劳动的作价；下限 2 元兜住"小额单补偿四舍五入成 0"；上限压在全单，
+     * 避免补偿高于这一单本身的收入。
+     */
+    public Money riderCompensation(Money fee, Money earning) {
+        if (fee == null || !fee.isPositive()) {
+            return Money.ZERO_CNY;
+        }
+        long half = earning == null ? 0L : Math.multiplyExact(earning.minor(), 5_000L) / BASIS_POINTS_MAX;
+        long floor = Math.min(RIDER_COMPENSATION_FLOOR_MINOR, fee.minor());
+        long minor = Math.min(Math.max(half, floor), fee.minor());
+        return Money.ofMinor(minor, fee.currency());
+    }
+
     /** 违约扣款：比例取订单快照（V147），0 = 本单不扣；向上取整到分，风控口径宁可多扣一分。 */
     public Money riderBreachPenalty(Money fee, int penaltyBasisPoints) {
         if (fee == null || fee.isZero() || penaltyBasisPoints == 0) {

@@ -51,8 +51,11 @@ export const ADMIN_PATHS = {
   adminComment: (commentId: string) => `/api/v2/admin/comments/${commentId}`,
   // 2026-10-02 论坛设置中心（B5）：13 键运行参数管理端读写
   forumSettings: '/api/v2/admin/forum/settings',
+  forumSettingsHistory: '/api/v2/admin/forum/settings/history',
   // V107 底部导航配置：全局底栏（items≤5 + 全局样式）管控页读写（乐观锁 + 理由）
   navConfig: '/api/v2/admin/nav-config',
+  // V159 原生页皮肤：页面级 CSS 令牌覆盖（pageKey → tokens），乐观锁 + 理由
+  pageSkins: '/api/v2/admin/page-skins',
   // V137 平台客服联系方式：微信客服二维码（媒体对象）+ 客服公告，GLOBAL 单行读写
   contactConfig: '/api/v2/admin/contact-config',
   users: '/api/v2/admin/users',
@@ -89,6 +92,7 @@ export const ADMIN_PATHS = {
   activities: '/api/v2/admin/activities',
   // V94 活动报名名单 + 现场签到（名单含取消/候补行，签到只对 SIGNED_UP 生效且幂等）
   activitySignups: (activityId: string) => `/api/v2/admin/activities/${activityId}/signups`,
+  activitySettle: (activityId: string) => `/api/v2/admin/activities/${activityId}/settle`,
   activitySignupCheckIn: (signupId: string) => `/api/v2/admin/activity-signups/${signupId}/check-in`,
   courses: '/api/v2/admin/courses',
   ratings: '/api/v2/admin/ratings',
@@ -98,6 +102,9 @@ export const ADMIN_PATHS = {
   exports: '/api/v2/admin/exports',
   statsOverview: '/api/v2/admin/stats/overview',
   statsRetention: '/api/v2/admin/stats/retention',
+  crossTenantMetrics: '/api/v2/admin/stats/cross-tenant/metrics',
+  crossTenantStats: '/api/v2/admin/stats/cross-tenant',
+  crossTenantRefresh: '/api/v2/admin/stats/cross-tenant/refresh',
   verifications: '/api/v2/admin/verifications',
   verificationApprove: (id: string) => `/api/v2/admin/verifications/${id}/approve`,
   verificationReject: (id: string) => `/api/v2/admin/verifications/${id}/reject`,
@@ -109,8 +116,16 @@ export const ADMIN_PATHS = {
   errandConfig: '/api/v2/admin/errand/config',
   // 2026-09-30 二手闲置 V2 批次：全局设置（额度/会员/毕业季/IM 保留）
   secondhandSettings: '/api/v2/admin/secondhand/settings',
+  // 2026-11-11 售后冻结（V173）：确认收货后货款冻多久才能提现，运营自己配
+  secondhandPayoutHold: '/api/v2/admin/secondhand/payout-hold',
+  // 2026-11-12 议价时限（V182）：还价有效期与接受后下单窗口，运营自己配
+  secondhandTradeTiming: '/api/v2/admin/secondhand/trade-timing',
+  // 2026-11-12 交易节点时限（V183）：兜底放款等待与仲裁举证窗，运营自己配
+  secondhandTradeNodes: '/api/v2/admin/secondhand/trade-nodes',
   // 2026-09-30 二手闲置审核流（V43）：待审核队列 + 审核决策
   secondhandListings: '/api/v2/admin/secondhand/listings',
+  // 2026-11-07 治理闭环：单条商品详情（全字段 + 当前留言首屏）
+  secondhandListingDetail: (id: string) => `/api/v2/admin/secondhand/listings/${id}`,
   secondhandListingReview: (id: string) => `/api/v2/admin/secondhand/listings/${id}/review`,
   // 2026-10-25 PM 审查 C：管理员违规下架 + 佣金对账
   secondhandListingTakedown: (id: string) => `/api/v2/admin/secondhand/listings/${id}/takedown`,
@@ -130,6 +145,9 @@ export const ADMIN_PATHS = {
   errandConfigPublish: (draftId: string) => `/api/v2/admin/errand/config/drafts/${draftId}/publish`,
   errandConfigRollback: '/api/v2/admin/errand/config/rollback',
   errandConfigScheduledCancel: (id: string) => `/api/v2/admin/errand/config/scheduled/${id}/cancel`,
+  // V159 费用共担运营开关（一租户一行，无版本链）
+  // V164 二手闲置跑腿价目表（按重量档位定价 + 谁承担）
+  secondhandErrandPricing: '/api/v2/admin/errand/secondhand-pricing',
   errandUserProfile: (userId: string) => `/api/v2/admin/users/${userId}/errand-profile`,
   userGrowth: (userId: string) => `/api/v2/admin/users/${userId}/growth`,
   // 好评率是用户域只读聚合（非管理端专属）：成长画像/二手档案都按它展示信誉口径。
@@ -145,6 +163,7 @@ export const ADMIN_PATHS = {
     `/api/v2/admin/errand/orders/${orderId}/post-completion-dispute/resolve`,
   errandRisk: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/risk`,
   errandRiderDefault: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/rider-default`,
+  errandOrderRiderInvites: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/rider-invites`,
   // P0-1：骑手审批 / 停用（供给侧断链的最后一环：此前骑手永远停在 PENDING）
   errandRiderApprove: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/approve`,
   errandRiderSuspend: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/suspend`,
@@ -319,6 +338,15 @@ export function adminDeleteComment(commentId: string, reason: string,
 /** 论坛设置读取（B5）：values 键集 = 注册表，整数语义；version 乐观锁依据。 */
 export type AdminForumSettings = Schemas['AdminForumSettings']
 
+/** W2-T-P1-001：论坛设置变更历史（append-only 审计行，跨管理员可见）。 */
+export function getForumSettingChanges(params?: { cursor?: string; limit?: number },
+                                       options?: RequestOptions): Promise<AdminForumSettingChangeList> {
+  return apiClient.get<AdminForumSettingChangeList>(ADMIN_PATHS.forumSettingsHistory, params,
+    { skipCache: true, ...options })
+}
+export type AdminForumSettingChange = Schemas['AdminForumSettingChange']
+export type AdminForumSettingChangeList = Schemas['AdminForumSettingChangeList']
+
 export function getForumSettings(options?: RequestOptions): Promise<AdminForumSettings> {
   return apiClient.get<AdminForumSettings>(ADMIN_PATHS.forumSettings, undefined,
     { skipCache: true, ...options })
@@ -343,6 +371,24 @@ export function getNavConfig(options?: RequestOptions): Promise<AdminNavConfig> 
 export function updateNavConfig(body: Schemas['AdminNavConfigUpdateRequest'],
                                 options?: RequestOptions): Promise<AdminNavConfig> {
   return apiClient.put<AdminNavConfig>(ADMIN_PATHS.navConfig, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+// V159 原生页皮肤：原生 Vue 页面的页面级令牌覆盖（不改页面结构也能让装修编辑器生效）
+export type AdminPageSkinCatalog = Schemas['AdminPageSkinCatalog']
+export type AdminPageSkinUpdateRequest = Schemas['AdminPageSkinUpdateRequest']
+export type PageSkinTokens = Schemas['PageSkinTokens']
+
+/** 读取全量皮肤目录（未配置时 skins 为空对象 + version 0）。 */
+export function getPageSkins(options?: RequestOptions): Promise<AdminPageSkinCatalog> {
+  return apiClient.get<AdminPageSkinCatalog>(ADMIN_PATHS.pageSkins, undefined,
+    { skipCache: true, ...options })
+}
+
+/** 保存全量皮肤目录：expectedVersion 乐观锁 + 理由必填（逐 token 服务端校验）。 */
+export function updatePageSkins(body: Schemas['AdminPageSkinUpdateRequest'],
+                                options?: RequestOptions): Promise<AdminPageSkinCatalog> {
+  return apiClient.put<AdminPageSkinCatalog>(ADMIN_PATHS.pageSkins, body,
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
@@ -467,6 +513,15 @@ export function cancelRewardRedemption(id: string, body: AdminRewardCancelReques
  */
 export type SecondhandGlobalSettings = Schemas['SecondhandGlobalSettings']
 export type SecondhandGlobalSettingsUpdateRequest = Schemas['SecondhandGlobalSettingsUpdateRequest']
+/** 售后冻结天数（V173）：holdDays 0~30，configured=false 表示当前是系统默认 1 天。 */
+export type SecondhandPayoutHoldSettings = Schemas['SecondhandPayoutHoldSettings']
+export type SecondhandPayoutHoldSettingsUpdateRequest = Schemas['SecondhandPayoutHoldSettingsUpdateRequest']
+/** 议价时限（V182）：还价有效期 1~72 小时、接受后下单 1~24 小时，configured=false 表示当前是系统默认 24/2。 */
+export type SecondhandTradeTiming = Schemas['SecondhandTradeTiming']
+export type SecondhandTradeTimingUpdateRequest = Schemas['SecondhandTradeTimingUpdateRequest']
+/** 交易节点时限（V183）：兜底放款等待 1~30 天、举证窗 1~168 小时，configured=false 表示系统默认 7/48。 */
+export type SecondhandTradeNodeSettings = Schemas['SecondhandTradeNodeSettings']
+export type SecondhandTradeNodeSettingsUpdateRequest = Schemas['SecondhandTradeNodeSettingsUpdateRequest']
 
 /**
  * 二手闲置全局设置（GET）：租户从未配置时返回 version=0 的文档默认口径；
@@ -480,6 +535,39 @@ export function getSecondhandGlobalSettings(options?: RequestOptions): Promise<S
 export function updateSecondhandGlobalSettings(body: SecondhandGlobalSettingsUpdateRequest,
                                                options?: RequestOptions): Promise<SecondhandGlobalSettings> {
   return apiClient.put<SecondhandGlobalSettings>(ADMIN_PATHS.secondhandSettings, body, options)
+}
+
+/** 读售后冻结天数（GET /api/v2/admin/secondhand/payout-hold）。 */
+export function getSecondhandPayoutHoldSettings(options?: RequestOptions): Promise<SecondhandPayoutHoldSettings> {
+  return apiClient.get<SecondhandPayoutHoldSettings>(ADMIN_PATHS.secondhandPayoutHold, undefined, options)
+}
+
+/** 改售后冻结天数（PUT）：只影响之后确认收货的单，已冻着的按各自解冻时刻走完。 */
+export function updateSecondhandPayoutHoldSettings(body: SecondhandPayoutHoldSettingsUpdateRequest,
+                                                   options?: RequestOptions): Promise<SecondhandPayoutHoldSettings> {
+  return apiClient.put<SecondhandPayoutHoldSettings>(ADMIN_PATHS.secondhandPayoutHold, body, options)
+}
+
+/** 读议价时限（GET /api/v2/admin/secondhand/trade-timing）。 */
+export function getSecondhandTradeTiming(options?: RequestOptions): Promise<SecondhandTradeTiming> {
+  return apiClient.get<SecondhandTradeTiming>(ADMIN_PATHS.secondhandTradeTiming, undefined, options)
+}
+
+/** 改议价时限（PUT）：只影响之后发出的报价，已发出/已接受的按各自到期时刻走完。 */
+export function updateSecondhandTradeTiming(body: SecondhandTradeTimingUpdateRequest,
+                                            options?: RequestOptions): Promise<SecondhandTradeTiming> {
+  return apiClient.put<SecondhandTradeTiming>(ADMIN_PATHS.secondhandTradeTiming, body, options)
+}
+
+/** 读交易节点时限（GET /api/v2/admin/secondhand/trade-nodes）。 */
+export function getSecondhandTradeNodes(options?: RequestOptions): Promise<SecondhandTradeNodeSettings> {
+  return apiClient.get<SecondhandTradeNodeSettings>(ADMIN_PATHS.secondhandTradeNodes, undefined, options)
+}
+
+/** 改交易节点时限（PUT）：兜底等待按当前值判定；举证窗只用于之后新立的仲裁案。 */
+export function updateSecondhandTradeNodes(body: SecondhandTradeNodeSettingsUpdateRequest,
+                                           options?: RequestOptions): Promise<SecondhandTradeNodeSettings> {
+  return apiClient.put<SecondhandTradeNodeSettings>(ADMIN_PATHS.secondhandTradeNodes, body, options)
 }
 
 export type SecondhandUserProfile = Schemas['SecondhandUserProfile']
@@ -505,8 +593,30 @@ export function listAdminRiders(query: ListQuery<'adminListRiders'> = {}): Promi
   return apiClient.page<Schemas['AdminRiderRow']>(ADMIN_PATHS.adminRiders, query as QueryParams)
 }
 
-/** 单个骑手收益看板（GET /admin/errand/riders/{id}/earnings）：累计结算收入 + 余额 + 最近提现记录。 */
-export function getAdminRiderEarnings(riderId: string, options?: RequestOptions): Promise<Schemas['AdminRiderEarningsView']> {
+/**
+ * 定向邀约（V175）：后台点名请某位骑手接这一单。
+ *
+ * 口径（owner 2026-11-11 拍板）：**邀约 ≠ 指派**。这里只写"我请了他"，订单的 riderId / ACCEPTED
+ * 仍只能由骑手本人的接单动作写入（定位同意 + 资质 + 当日配额 + 并发 CAS 一个不少）。
+ * 同一单对同一骑手重复邀约是幂等的（刷新有效期、作废上次的"不接"）。
+ */
+export type AdminErrandRiderInviteRow = Schemas['AdminErrandRiderInviteRow']
+export type AdminErrandRiderInviteRequest = Schemas['AdminErrandRiderInviteRequest']
+
+export function inviteErrandRider(orderId: string, body: AdminErrandRiderInviteRequest,
+                                  options?: RequestOptions): Promise<AdminErrandRiderInviteRow> {
+  return apiClient.post<AdminErrandRiderInviteRow>(ADMIN_PATHS.errandOrderRiderInvites(orderId), body,
+    { skipRetry: true, ...options })
+}
+
+/** 这一单请过谁（含已拒绝、已过期）：GET /admin/errand/orders/{orderId}/rider-invites。 */
+export function listErrandRiderInvites(orderId: string,
+                                       options?: RequestOptions): Promise<Schemas['AdminErrandRiderInvites']> {
+  return apiClient.get<Schemas['AdminErrandRiderInvites']>(ADMIN_PATHS.errandOrderRiderInvites(orderId),
+    undefined, { skipCache: true, ...options })
+}
+
+/** 单个骑手收益看板（GET /admin/errand/riders/{id}/earnings）：累计结算收入 + 余额 + 最近提现记录。 */export function getAdminRiderEarnings(riderId: string, options?: RequestOptions): Promise<Schemas['AdminRiderEarningsView']> {
   return apiClient.get<Schemas['AdminRiderEarningsView']>(ADMIN_PATHS.adminRiderEarnings(riderId), undefined, { skipCache: true, ...options })
 }
 
@@ -525,6 +635,22 @@ export function listSecondhandReviewQueue(query: ListQuery<'adminListSecondhandL
   return apiClient.page<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListings, query as QueryParams, options)
 }
 
+/** 管理端商品详情（GET /admin/secondhand/listings/{id}，2026-11-07）：单条全字段 + 留言首屏。 */
+export type AdminSecondhandListingDetail = Schemas['AdminSecondhandListingDetailResponse']
+
+/**
+ * 读取单条商品详情。cursor/limit 只作用于内嵌留言分页（留言按 ID 升序）。
+ * skipCache：详情要看到刚删过的留言状态，缓存会给出上一次的留言列表。
+ */
+export function getAdminSecondhandListingDetail(
+  id: string,
+  query: { cursor?: string; limit?: number } = {},
+  options?: RequestOptions,
+): Promise<AdminSecondhandListingDetail> {
+  return apiClient.get<AdminSecondhandListingDetail>(ADMIN_PATHS.secondhandListingDetail(id),
+    query as QueryParams, { skipCache: true, ...options })
+}
+
 /** 审核决策（POST）：恰好一次由服务端状态 CAS 裁决，重放 409。 */
 export function reviewSecondhandListing(id: string, body: SecondhandListingReviewRequest,
                                         options?: RequestOptions): Promise<Schemas['SecondhandListing']> {
@@ -538,9 +664,13 @@ export function takedownSecondhandListing(id: string, body: Schemas['SecondhandL
 }
 
 /** 删除商品留言（P0-5 治理闭环，2026-11-06）：软删 + 理由必填 + 幂等 204。 */
+/**
+ * 删除二手商品留言（治理动作）：与其它写出口同口径——跳过自动重试 + 幂等键，
+ * 否则弱网重放可能把"已删"当失败再打一次（或撞上服务端的重复提交判定）。
+ */
 export function adminDeleteListingComment(id: string, reason: string, options?: RequestOptions): Promise<void> {
   return apiClient.post<void>(`/api/v2/admin/secondhand/comments/${encodeURIComponent(id)}/delete`,
-    { reason }, options)
+    { reason }, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
 /** 佣金对账列表（GET /fee-snapshots，V2 PM 审查 C 新增）：分页明细 + 平台收入合计。 */
@@ -619,11 +749,12 @@ export type DisputeQueueItem = DisputeQueueList['items'][number]
 export type DisputeRuling = Schemas['DisputeRuling']
 
 /**
- * 裁决请求体（契约未显式声明 requestBody，按后端 controller RulingRequest record 对齐）：
- * judgement=BUYER → 全额退款给买家；SELLER → 放款给卖家；PLATFORM → 驳回申请。reason 必填。
+ * 裁决请求体（契约 {@code POST /admin/secondhand/disputes/{orderId}/ruling} 的 requestBody）：
+ * judgement=BUYER → 全额退款；SELLER → 放款；MEDIATED → 调解结案（双方已和解、不动资金、不扣信用分）；
+ * PLATFORM → 驳回买家诉求。reason 必填；MEDIATED 时 reason 必须写明双方约定与履行情况。
  */
 export interface DisputeRulingRequest {
-  judgement: 'BUYER' | 'SELLER' | 'PLATFORM'
+  judgement: 'BUYER' | 'SELLER' | 'PLATFORM' | 'MEDIATED'
   reason: string
   approvalRef?: string
 }
@@ -799,6 +930,26 @@ export function cancelScheduledErrandConfig(id: string,
     { skipRetry: true, ...options })
 }
 
+/**
+ * V164 二手闲置跑腿价目表读取：缺行按缺省价目表返回（≤1kg ¥3 / ≤3kg ¥5 / ≤5kg ¥8、
+ * 默认卖家承担、超重转人工，revision 0），页面不要把 revision=0 渲染成"未启用"。
+ */
+export function getSecondhandErrandPricing(
+    options?: RequestOptions): Promise<Schemas['AdminSecondhandErrandPricingConfig']> {
+  return apiClient.get<Schemas['AdminSecondhandErrandPricingConfig']>(ADMIN_PATHS.secondhandErrandPricing,
+    undefined, { skipCache: true, ...options })
+}
+
+/**
+ * V164 价目表保存：整份覆盖（档位全量替换），revision +1。
+ * 档位重量必须递增、单档 ≤¥200、最多 8 档，越界 400——页面不做本地截断，让运营看见失败。
+ */
+export function saveSecondhandErrandPricing(body: Schemas['SecondhandErrandPricingRequest'],
+                                            options?: RequestOptions): Promise<Schemas['AdminSecondhandErrandPricingConfig']> {
+  return apiClient.post<Schemas['AdminSecondhandErrandPricingConfig']>(ADMIN_PATHS.secondhandErrandPricing, body,
+    { skipRetry: true, ...options })
+}
+
 export function listBoards(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['Board']>> {
   return apiClient.page<Schemas['Board']>(ADMIN_PATHS.boards, query)
 }
@@ -925,6 +1076,33 @@ export function statsRetention(query: ListQuery<'adminStatsRetention'> = {}, opt
   return apiClient.get<AdminRetentionReport>(ADMIN_PATHS.statsRetention, query as QueryParams, { skipCache: true, ...options })
 }
 
+// ---------- 跨校统计 / 读模型派生（W2-P-P1-001） ----------
+
+export type AdminCrossTenantMetric = Schemas['AdminCrossTenantMetric']
+export type AdminCrossTenantStats = Schemas['AdminCrossTenantStats']
+export type AdminCrossTenantRefresh = Schemas['AdminCrossTenantRefresh']
+export type AdminCrossTenantRefreshRequest = Schemas['AdminCrossTenantRefreshRequest']
+
+/** 指标字典：空视图时也有值（字典先于数据存在，否则派生第一条数据会被"未登记"校验挡住）。 */
+export function crossTenantMetrics(options?: RequestOptions): Promise<string[]> {
+  return apiClient.get<string[]>(ADMIN_PATHS.crossTenantMetrics, undefined, { skipCache: true, ...options })
+}
+
+/** 跨校明细：schools 必填且必须落在当前账号 viewScope 内；空白名单一律 400。 */
+export function crossTenantStats(schools: number[], metric: string, from: string, to: string,
+                                 options?: RequestOptions): Promise<AdminCrossTenantStats> {
+  return apiClient.get<AdminCrossTenantStats>(ADMIN_PATHS.crossTenantStats,
+    { schools: schools.join(','), metric, from, to } as unknown as QueryParams,
+    { skipCache: true, ...options })
+}
+
+/** 派生重算（幂等）：按事实表重算窗口内授权学校的按天计数。 */
+export function refreshCrossTenantStats(body: AdminCrossTenantRefreshRequest,
+                                        options?: RequestOptions): Promise<AdminCrossTenantRefresh> {
+  return apiClient.post<AdminCrossTenantRefresh>(ADMIN_PATHS.crossTenantRefresh, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
 // ---------- 治理动作 ----------
 
 export function moderateContent(body: Schemas['AdminContentModerationRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
@@ -956,8 +1134,8 @@ export function unmuteUser(userId: string, body: { reason: string; otpCode?: str
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
-/** 拉黑（复用 DISABLED 状态机）。真实路径为 /ban。 */
-export function blacklistUser(userId: string, body: { reason: string; otpCode?: string },
+/** 拉黑（复用 DISABLED 状态机）：durationMinutes 缺省/0 = 永久，>0 = 限时封禁且到期自动解封。 */
+export function blacklistUser(userId: string, body: { durationMinutes?: number | null; reason: string; otpCode?: string },
                              options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
   return apiClient.post<Schemas['AdminActionReceipt']>(`/api/v2/admin/users/${userId}/ban`, body,
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
@@ -982,6 +1160,8 @@ export interface AdminUserDetailView {
   displayName: string
   banned: boolean
   banReason: string | null
+  /** 限时封禁到期时刻（ISO）；缺省 = 永久封禁或未封禁。banned=true 且此格为空即永久。 */
+  bannedUntil?: string | null
   mutedUntil: string | null
   muteReason: string | null
   registeredAt: string
@@ -1009,7 +1189,7 @@ export type AdminVerificationGrantResult = Schemas['AdminVerificationGrantResult
 
 /** 手动认证：学号只随请求上行，响应回掩码；成功后刷新档案详情即可看到新状态。 */
 export function grantAdminUserVerification(userId: string,
-                                           body: { studentNumber: string; reason: string; otpCode?: string },
+                                           body: { studentNumber: string; reason: string; otpCode?: string; expiresAt?: string },
                                            options?: RequestOptions): Promise<AdminVerificationGrantResult> {
   return apiClient.post<AdminVerificationGrantResult>(`/api/v2/admin/users/${userId}/verification/grant`, body,
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
@@ -1057,13 +1237,28 @@ export function createBoard(body: Schemas['BoardCreateRequest'], options?: Reque
   return apiClient.post<Schemas['Board']>(ADMIN_PATHS.boards, body, options)
 }
 
+/** V157：编辑板块（名称/描述/认证门槛/排序/上下线）；slug 与 kind 是板块身份不可改。 */
+export function updateBoard(boardId: string, body: Schemas['BoardUpdateRequest'],
+                            options?: RequestOptions): Promise<Schemas['Board']> {
+  return apiClient.put<Schemas['Board']>(`/api/v2/admin/boards/${boardId}`, body, options)
+}
+
+/** 创建公告：契约要求 Idempotency-Key；同键同体重放由服务端返回首次公告。 */
 export function createAnnouncement(body: Schemas['AnnouncementCreateRequest'], options?: RequestOptions): Promise<Schemas['Announcement']> {
-  return apiClient.post<Schemas['Announcement']>(ADMIN_PATHS.announcements, body, options)
+  return apiClient.post<Schemas['Announcement']>(ADMIN_PATHS.announcements, body, {
+    skipRetry: true,
+    idempotencyKey: generateIdempotencyKey(),
+    ...options,
+  })
 }
 
 /** 撤回已发布公告（POST /admin/announcements/{id}/withdraw）：读者列表立即不再返回。 */
 export function withdrawAnnouncement(id: string, options?: RequestOptions): Promise<Schemas['Announcement']> {
-  return apiClient.post<Schemas['Announcement']>(ADMIN_PATHS.announcementWithdraw(id), undefined, options)
+  return apiClient.post<Schemas['Announcement']>(ADMIN_PATHS.announcementWithdraw(id), undefined, {
+    skipRetry: true,
+    idempotencyKey: generateIdempotencyKey(),
+    ...options,
+  })
 }
 
 /** 公告详情（GET /admin/announcements/{id}）：列表不解密正文，编辑弹窗按 id 取一次。 */
@@ -1074,7 +1269,11 @@ export function getAnnouncementDetail(id: string, options?: RequestOptions): Pro
 /** 编辑草稿/已撤回公告（PUT /admin/announcements/{id}）：标题与正文整体替换。 */
 export function updateAnnouncement(id: string, body: Schemas['AnnouncementUpdateRequest'],
                                    options?: RequestOptions): Promise<Schemas['Announcement']> {
-  return apiClient.put<Schemas['Announcement']>(ADMIN_PATHS.announcementDetail(id), body, options)
+  return apiClient.put<Schemas['Announcement']>(ADMIN_PATHS.announcementDetail(id), body, {
+    skipRetry: true,
+    idempotencyKey: generateIdempotencyKey(),
+    ...options,
+  })
 }
 
 /**
@@ -1087,6 +1286,31 @@ export function releasePage(body: Schemas['PageReleaseRequest'], options?: Reque
 
 export function createActivity(body: Schemas['ActivityCreateRequest'], options?: RequestOptions): Promise<Schemas['Activity']> {
   return apiClient.post<Schemas['Activity']>(ADMIN_PATHS.activities, body, options)
+}
+
+/** V158：活动详情。列表的正文是加密列投影，编辑回填必须走这里。 */
+export function getActivity(activityId: string, options?: RequestOptions): Promise<Schemas['Activity']> {
+  return apiClient.get<Schemas['Activity']>(`/api/v2/admin/activities/${activityId}`, undefined, options)
+}
+
+/** V158：编辑活动文案三格（标题/正文/地点）；时间/容量/票价不在编辑语义内。 */
+export function updateActivityCopy(activityId: string, body: Schemas['ActivityUpdateCopyRequest'],
+                                   options?: RequestOptions): Promise<Schemas['Activity']> {
+  return apiClient.put<Schemas['Activity']>(`/api/v2/admin/activities/${activityId}`, body, options)
+}
+
+/** V159：取消活动。服务端同事务作废全部有效报名、释放座位并登记已支付票的原路退款。 */
+export function cancelActivity(activityId: string,
+                               options?: RequestOptions): Promise<Schemas['ActivityCancelResponse']> {
+  return apiClient.post<Schemas['ActivityCancelResponse']>(
+    `/api/v2/admin/activities/${activityId}/cancel`, undefined, options)
+}
+
+/** V161：活动结束后结算封账。返回结算时刻的报名计数快照；已结算重放幂等。 */
+export function settleActivity(activityId: string,
+                               options?: RequestOptions): Promise<Schemas['ActivitySettlementResponse']> {
+  return apiClient.post<Schemas['ActivitySettlementResponse']>(
+    ADMIN_PATHS.activitySettle(activityId), undefined, { skipRetry: true, ...options })
 }
 
 export function importCourses(body: Schemas['CourseImportRequest'], options?: RequestOptions): Promise<Schemas['CourseImportReceipt']> {

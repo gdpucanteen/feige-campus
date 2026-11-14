@@ -23,6 +23,7 @@ export type PaymentOrder = Schemas['PaymentOrder']
 export type ErrandOrder = Schemas['ErrandOrder']
 /** 悬赏建议价（V100）：发布页参考价引导，结果已夹在本校费用区间内，币种恒 CNY。 */
 export type ErrandQuoteView = Schemas['ErrandQuoteView']
+export type SecondhandErrandFeeEstimate = Schemas['SecondhandErrandFeeEstimate']
 export type ErrandRatingSubmitRequest = Schemas['ErrandRatingSubmitRequest']
 export type ErrandRatingSideView = Schemas['ErrandRatingSideView']
 export type ErrandRatingOrderView = Schemas['ErrandRatingOrderView']
@@ -83,11 +84,16 @@ export type BrowseHistoryList = Schemas['BrowseHistoryList']
 export type WantChatResponse = Schemas['WantChatResponse']
 /** 公开类目/成色目录（P2-5）：只回 enabled=1；code 为枚举/编码，name 为展示名。 */
 export type CatalogList = Schemas['CatalogList']
-/** 列表排序（P1）：LATEST 默认最新、PRICE_ASC/DESC 价格、RATING_DESC 卖家好评率。 */
-export type SecondhandSort = 'LATEST' | 'PRICE_ASC' | 'PRICE_DESC' | 'RATING_DESC'
+/**
+ * 列表排序（P1）：LATEST 默认最新、PRICE_ASC/DESC 价格、RATING_DESC 卖家好评率。
+ * CURATED（P2-3，V153）：管理员在小程序里拖拽出来的人工次序，未编排的排在已编排之后。
+ */
+export type SecondhandSort = 'LATEST' | 'PRICE_ASC' | 'PRICE_DESC' | 'RATING_DESC' | 'CURATED'
 
 export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
+  // P2-3：人工编排在售商品次序（管理员拖拽排序落库，V153）。读侧仍是 listings?sort=CURATED。
+  adminListingOrder: '/api/v2/admin/secondhand/listings/order',
   // 2026-09-30 二手闲置 V2 批次：发布资格策略 / 会员（服务端统一解释，前端只渲染）；
   // 注意：V115 下线的是 user_credit（通用信用分）；二手交易信用分 secondhand_credit_* 独立保留，
   // 由交易完成 +2 / 仲裁败诉 -10 驱动，GET /secondhand/credit-score 仍可用。
@@ -149,6 +155,7 @@ export const TRADE_PATHS = {
   errandOrders: '/api/v2/errand/orders',
   errandCampus: '/api/v2/errand/campus',
   errandQuote: '/api/v2/errand/quote',
+  secondhandErrandFee: '/api/v2/errand/secondhand-fee',
   errandOrder: (id: string) => `/api/v2/errand/orders/${id}`,
   errandOrderRating: (id: string) => `/api/v2/errand/orders/${id}/rating`,
   errandOrderUrge: (id: string) => `/api/v2/errand/orders/${id}/urge`,
@@ -163,6 +170,9 @@ export const TRADE_PATHS = {
   errandHandoffConfirm: (id: string) => `/api/v2/errand/orders/${id}/handoff/confirm`,
   errandHandoffCancel: (id: string) => `/api/v2/errand/orders/${id}/handoff/cancel`,
   errandIncomingHandoffs: '/api/v2/errand/handoffs/incoming',
+  // V175 定向邀约：骑手端的"待我回应"列表与"这次不接"。接单仍在 errandAccept。
+  errandRiderInvites: '/api/v2/errand/rider-invites',
+  errandRiderInviteDecline: (id: string) => `/api/v2/errand/rider-invites/${id}/decline`,
   errandLocation: (id: string) => `/api/v2/errand/orders/${id}/location`,
   errandPickup: (id: string) => `/api/v2/errand/orders/${id}/pickup`,
   errandDeliver: (id: string) => `/api/v2/errand/orders/${id}/deliver`,
@@ -248,6 +258,19 @@ export function listingsPager(query: { cursor?: string; limit?: number; keyword?
   category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
   minPriceMinor?: number; maxPriceMinor?: number; sort?: SecondhandSort } = {}): CursorPager<SecondhandListing> {
   return apiClient.pager<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
+}
+
+/**
+ * 人工编排在售商品次序（P2-3，V153）：`orderedIds` 是**最终次序**（不是相对移动），
+ * 服务端按步长生成 rank；只影响本校 ON_SALE 且未软删的商品，因此 `applied` 可能小于 `requested`。
+ * 失败不重试：拖拽是一次性交互，重试会把「用户已经看到的那次失败」变成另一次无声的重排。
+ */
+export type AdminListingOrderResponse = Schemas['AdminSecondhandListingOrderResponse']
+
+export function adminReorderListings(orderedIds: string[], reason: string,
+  options?: RequestOptions): Promise<AdminListingOrderResponse> {
+  return apiClient.post<AdminListingOrderResponse>(TRADE_PATHS.adminListingOrder,
+    { orderedIds, reason }, { ...options, skipRetry: true })
 }
 
 export function listSecondhandOrders(query: { cursor?: string; limit?: number; role?: 'BUYER' | 'SELLER'; state?: Schemas['SecondhandOrderListState'] } = {}): Promise<CursorPage<SecondhandOrder>> {
@@ -572,6 +595,18 @@ export function getErrandQuote(distanceMeters: number, options?: RequestOptions)
     { skipCache: true, ...options })
 }
 
+
+/**
+ * 二手闲置智能估算运费（GET /errand/secondhand-fee，V164）：发布商品时按后台价目表投影"这一趟多少钱"。
+ * 卖家只需要选"包邮（我承担）/ 买家承担"，价格不手填。超重/未开启都是 200 + priceable=false，
+ * 页面照着显示"超出可服务重量、联系客服人工报价"，不要当错误处理；priceable=false 时 feeMinor 缺席。
+ */
+export function getSecondhandErrandFee(weightGrams?: number,
+                                       options?: RequestOptions): Promise<SecondhandErrandFeeEstimate> {
+  const query = weightGrams === undefined ? undefined : ({ weightGrams } as QueryParams)
+  return apiClient.get<SecondhandErrandFeeEstimate>(TRADE_PATHS.secondhandErrandFee, query,
+    { skipCache: true, ...options })
+}
 /**
  * 本校跑腿校区事实（GET /errand/campus，M2-2）：校区 ID 由服务端按租户派生，
  * 发单页只用于显示校区名；发单请求省略 campusId 由服务端回填。
@@ -927,4 +962,27 @@ export function pinAddress(id: string, options?: RequestOptions): Promise<Addres
  */
 export function useAddress(id: string, options?: RequestOptions): Promise<AddressBookEntry> {
   return apiClient.post<AddressBookEntry>(TRADE_PATHS.addressUse(id), undefined, { skipRetry: true, ...options })
+}
+
+/**
+ * 待我回应的跑腿定向邀约（GET /errand/rider-invites，V175）。
+ *
+ * 只有"还没被别人接走"的邀约在这里：订单一旦有骑手，邀约就从收件箱消失——接单事实只写在订单上。
+ * 返回面**不含手机号与详细地址**，那两样仍走下单后的联系方式窗口。
+ */
+export type RiderInviteRow = Schemas['RiderInviteRow']
+export type RiderInvitePage = Schemas['RiderInvitePage']
+export type RiderInviteDeclined = Schemas['RiderInviteDeclined']
+
+export function listMyErrandRiderInvites(options?: RequestOptions): Promise<RiderInvitePage> {
+  return apiClient.get<RiderInvitePage>(TRADE_PATHS.errandRiderInvites, undefined, options)
+}
+
+/**
+ * 这次不接（POST /errand/rider-invites/{id}/decline）：只改邀约状态，不动订单、不动钱。
+ * 已过期/已被接走 → 409 ERRAND_INVITE_CLOSED；不是自己的邀约 → 404（不区分"没有"与"不是你的"）。
+ */
+export function declineErrandRiderInvite(inviteId: string, options?: RequestOptions): Promise<RiderInviteDeclined> {
+  return apiClient.post<RiderInviteDeclined>(TRADE_PATHS.errandRiderInviteDecline(inviteId), undefined,
+    { skipRetry: true, ...options })
 }

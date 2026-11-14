@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeUserCard.vue,144,完整读,144,无问题,,已读 8-144，presentational 卡片，按钮仅 emit follow-tap，无金额/越权逻辑,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeTopicChip.vue,57,完整读,57,无问题,,已读 8-57，纯展示,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeStatsRow.vue,78,完整读,78,无问题,,已读 8-78，normalizedStats 用 computed，响应式正确,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeRichText.vue,58,完整读,58,无问题,,已读 8-58，受限 Markdown，纯文本渲染无注入面,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodePostCard.vue,148,完整读,148,无问题,,已读 8-148，点赞/评论为静态文本不可点，presentational,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/action/action-token-matrix.spec.ts,67,完整读,67,无问题,,已读 8-67，守护测试（路径注册+token 完整性），正则仅扫 v2 页符合 V2-only 口径,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeNoticeBar.vue,71,完整读,71,无问题,,已读 8-71，跑马灯动画，presentational,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/services/api/campus.spec.ts,56,完整读,56,无问题,,已读 8-56，mock apiClient 验证 pager/page/post 与幂等键透传,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeOrderCard.vue,97,完整读,97,有问题,GAP2-P3-001,¥{{ price }} number 原样渲染无格式,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeOperationSlot.vue,62,完整读,62,有问题,GAP2-P3-002,link prop 声明未消费,GAP2@wave1
+GAP2-b20,mini-infra,apps/mini-program/src/build/client-version.spec.ts,45,完整读,45,无问题,,已读 7-45，版本闸门测试（非纯数字构建号不加第四段）,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/i18n/packs.h5.ts,26,完整读,26,无问题,,已读 7-26，H5 仅静态 zh-CN，其余三语动态 import,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/i18n/packs.h5.spec.ts,27,完整读,27,无问题,,已读 7-27，契约测试钉住 H5 静态包只有中文,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/a11y-font-scale.spec.ts,54,完整读,54,有问题,GAP2-P3-003,scanner 对内联对象写法 font-size 漏扫（见 Icon.vue）,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeStatsRow.spec.ts,68,完整读,68,无问题,,已读 7-68，组件 mount 测试,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeDataCard.spec.ts,43,完整读,43,无问题,,已读 7-43,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/transports.ts,111,完整读,111,无问题,,已读 7-111（清单写 103 已过期）；isAuthenticated 直读 storage key 已有 R-15 注释登记；openExternal 降级复制链接不伪装成功,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/node-view.ts,89,完整读,89,有问题,GAP2-P3-005,not-implemented 节点仍带 rootTapActionId，待 L2 核 LowcodeNode 渲染,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/__tests__/render-consumption.spec.ts,114,完整读,114,无问题,,已读 7-114（清单写 103 已过期）；消费矩阵守护测试,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodePriceTag.vue,71,完整读,71,有问题,GAP2-P3-001,price/originalPrice number 原样渲染,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeButton.spec.ts,36,完整读,36,无问题,,已读 6-36,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeButton.vue,103,完整读,103,无问题,,已读 6-103，disabled 不抛事件，@tap.stop 防冒泡重复,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeContainer.vue,45,完整读,45,无问题,,已读 6-45,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeControlledEntry.vue,47,完整读,47,无问题,,已读 6-47,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeDivider.vue,54,完整读,54,无问题,,已读 6-54，inset 覆盖 margin 为已知小行为,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeFormButton.spec.ts,51,完整读,51,无问题,,已读 6-51,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeFormButton.vue,61,完整读,61,无问题,,已读 6-61，无 disabled/loading，提交幂等由 action executor 承担,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeIcon.vue,21,完整读,21,有问题,GAP2-P3-003,glyph font-size 未走 font-scale calc,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeBadge.vue,47,完整读,47,无问题,,已读 6-47,GAP2@wave1
+GAP2-b20,mini-infra,apps/mini-program/src/build/h5-routes.spec.ts,28,完整读,28,无问题,,已读 6-28,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeText.vue,25,完整读,25,无问题,,已读 5-25，clamp 用 computed,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeText.spec.ts,25,完整读,25,无问题,,已读 5-25,GAP2@wave1
+GAP2-b20,mini-infra,apps/mini-program/src/custom-tab-bar/index.js,278,完整读,290,有问题,GAP2-P3-004,发布槽 actionSheet 无防连点；active/tabBar 路由分流正确，storage 解析 fail-closed,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/i18n/packs.ts,24,完整读,24,无问题,,已读 5-24，weapp 四语全静态，loadPack 返回 null,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/tokens.ts,23,完整读,23,无问题,,已读 5-23，token 未定义返回 issue 不静默兜色,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/region-style.ts,20,完整读,20,无问题,,已读 4-20，grid 以 flex-wrap 近似，列数属组件级,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeDataCard.vue,24,完整读,27,无问题,,已读 4-27（实际 27 行含尾部空行），title/subtitle/meta 均 computed,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeProductInfo.vue,41,完整读,43,无问题,,已读 4-43,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeSwiperBanner.vue,35,完整读,38,有问题,GAP2-P2-001,slides/autoplay/intervalMs/height 用 const 捕获未 computed，异步数据不更新,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/services/api/content.media.spec.ts,25,完整读,27,无问题,,已读 4-27，验证媒体完成接口带 longRunning+幂等键,GAP2@wave1
+GAP2-b20,mini-infra,apps/mini-program/src/env.d.ts,13,完整读,15,无问题,,已读 4-15,vue/png 模块声明,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeSpacer.vue,6,完整读,7,无问题,,已读 3-7，占位空组件,GAP2@wave1
+GAP2-b20,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeBadge.spec.ts,13,完整读,15,无问题,,已读 3-15,GAP2@wave1
+GAP2-b20,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/RecordingDatabase.java,144,完整读,168,有问题,GAP2-P3-006,清单写 168 实际 144（清单过期）；Mock provider 用前 6 字符判 select，CTE 会被当 DML,GAP2@wave1
+GAP2-b20,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/UnconfiguredNotificationChannelAdapterTest.java,66,完整读,77,无问题,,清单写 77 实际 66（清单过期）；fail-closed 断言完整（CAPABILITY_NOT_CONFIGURED、retryable=false、externallyWired=false）,GAP2@wave1

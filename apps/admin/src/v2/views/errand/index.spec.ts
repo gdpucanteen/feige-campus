@@ -32,6 +32,10 @@ const mockAdminApi = {
   resolveErrandPostCompletionDispute: vi.fn(),
   markErrandRisk: vi.fn(),
   declareErrandRiderDefault: vi.fn(),
+  // V175 定向邀约：详情打开时会并行拉「已请名单」，可接单态还会拉骑手候选池
+  listErrandRiderInvites: vi.fn(),
+  listAdminRiders: vi.fn(),
+  inviteErrandRider: vi.fn(),
 }
 
 function appliedReceipt(action: string): Schemas['AdminActionReceipt'] {
@@ -131,6 +135,8 @@ beforeEach(() => {
   mockAdminApi.listErrandRescueQueue.mockResolvedValue(pageBody([]))
   mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail())
   mockAdminApi.getAdminErrandOrderRating.mockResolvedValue([])
+  mockAdminApi.listErrandRiderInvites.mockResolvedValue({ items: [] })
+  mockAdminApi.listAdminRiders.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
   mockAdminApi.resetErrandReceiptCode.mockResolvedValue({
     receiptId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00aa',
     action: 'RECEIPT_CODE_RESET',
@@ -605,6 +611,63 @@ describe('跑腿工作台（V2）', () => {
     expect(mockAdminApi.declareErrandRiderDefault).toHaveBeenCalledWith(ORDER_ID, {
       approvalId: APPROVAL,
       reason: '骑手失联未送达',
+    })
+    wrapper.unmount()
+  })
+
+  it('定向邀约：只有"已付款且没人接"才挂入口；选了 6 小时档就按 360 分钟提交，名单就地插入不整表重拉', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'PAID', riderId: undefined }))
+    mockAdminApi.listAdminRiders.mockResolvedValue({
+      items: [{ userId: RIDER_ID, handle: '骑手小李', state: 'ACTIVE', qualificationLevel: 'VERIFIED' }],
+      nextCursor: null, hasMore: false,
+    })
+    mockAdminApi.inviteErrandRider.mockResolvedValue({
+      inviteId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00i1', riderId: RIDER_ID, state: 'PENDING',
+      expired: false, expiresAt: '2026-09-18T12:00:00Z', updatedAt: '2026-09-18T06:00:00Z',
+    })
+
+    wrapper.vm.openDetail(row({ state: 'PAID', riderId: undefined }))
+    await flushPromises()
+    expect(wrapper.vm.detailPhase).toBe('success')
+    // 入口只在"待接单"出现；有骑手的那一刻就不该再出现
+    expect(wrapper.vm.inviteOpenable).toBe(true)
+    expect(mockAdminApi.listErrandRiderInvites).toHaveBeenCalledWith(ORDER_ID)
+    expect(mockAdminApi.listAdminRiders).toHaveBeenCalledWith({ limit: 50, state: 'ACTIVE' })
+
+    wrapper.vm.inviteRiderId = RIDER_ID
+    wrapper.vm.inviteTtlMinutes = 360
+    await wrapper.vm.submitInvite()
+    await flushPromises()
+    expect(mockAdminApi.inviteErrandRider).toHaveBeenCalledWith(ORDER_ID, {
+      riderId: RIDER_ID, ttlMinutes: 360,
+    })
+    expect(wrapper.vm.invites.map((invite) => invite.riderId)).toEqual([RIDER_ID])
+    expect(wrapper.vm.inviteRiderId).toBe('')
+    expect(mockElMessage.success).toHaveBeenCalled()
+
+    // 有骑手 → 入口消失（请了也接不了）
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail())
+    wrapper.vm.reopenDetail()
+    await flushPromises()
+    expect(wrapper.vm.inviteOpenable).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('定向邀约：缺省 2 小时不显式传 ttlMinutes（走服务端缺省，避免契约与默认值两处漂移）', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'PAID', riderId: undefined }))
+    mockAdminApi.inviteErrandRider.mockResolvedValue({
+      inviteId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00i2', riderId: RIDER_ID, state: 'PENDING',
+      expired: false, expiresAt: '2026-09-18T10:00:00Z', updatedAt: '2026-09-18T08:00:00Z',
+    })
+    wrapper.vm.openDetail(row({ state: 'PAID', riderId: undefined }))
+    await flushPromises()
+    wrapper.vm.inviteRiderId = RIDER_ID
+    await wrapper.vm.submitInvite()
+    await flushPromises()
+    expect(mockAdminApi.inviteErrandRider).toHaveBeenCalledWith(ORDER_ID, {
+      riderId: RIDER_ID, ttlMinutes: undefined,
     })
     wrapper.unmount()
   })

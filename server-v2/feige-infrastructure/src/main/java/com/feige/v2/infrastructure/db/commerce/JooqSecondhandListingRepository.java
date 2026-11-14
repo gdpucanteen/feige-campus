@@ -77,12 +77,17 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
             field(name("secondhand_listing", "anonymous"), Boolean.class);
     private static final Field<Long> VIEW_COUNT = field(name("secondhand_listing", "view_count"), Long.class);
     private static final Field<Long> PRICE_MINOR = field(name("secondhand_listing", "price_minor"), Long.class);
+    /** V153：人工编排位。NULL = 未编排，排序时 COALESCE 到 Integer.MAX_VALUE 排在最后。 */
+    private static final Field<Integer> RANK = field(name("secondhand_listing", "rank"), Integer.class);
     /** V116：原价（划线价，分，可空）；非空时必须大于 price_minor（构造器不变式）。 */
     private static final Field<Long> ORIGINAL_PRICE_MINOR =
             field(name("secondhand_listing", "original_price_minor"), Long.class);
     /** V116：交易方式 F2F/EXPRESS/EXPRESS_PAID，历史行 NULL=未指定。 */
     private static final Field<String> TRADE_MODE =
             field(name("secondhand_listing", "trade_mode"), String.class);
+    /** V169：商品重量（克），0 = 卖家没填；跑腿费按这一列取档。 */
+    private static final Field<Integer> WEIGHT_GRAMS =
+            field(name("secondhand_listing", "weight_grams"), Integer.class);
     private static final Field<String> CURRENCY = field(name("secondhand_listing", "currency"), String.class);
     private static final Field<String> STATE = field(name("secondhand_listing", "state"), String.class);
     private static final Field<java.time.LocalDateTime> CREATED_AT =
@@ -95,7 +100,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, SELLER_ID, TITLE, DESCRIPTION, CONDITION_LEVEL, CATEGORY,
             MEDIA_IDS, CONTACT_POLICY, ANONYMOUS, VIEW_COUNT, PRICE_MINOR, ORIGINAL_PRICE_MINOR, TRADE_MODE,
-            CURRENCY, STATE, CREATED_AT, UPDATED_AT, VERSION, TRADE_LOCATION};
+            CURRENCY, STATE, CREATED_AT, UPDATED_AT, VERSION, TRADE_LOCATION, WEIGHT_GRAMS};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -157,6 +162,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                     .set(PRICE_MINOR, listing.price().minor())
                     .set(ORIGINAL_PRICE_MINOR, listing.originalPrice() == null ? null : listing.originalPrice().minor())
                     .set(TRADE_MODE, listing.tradeMode() == null ? null : listing.tradeMode().name())
+                    .set(WEIGHT_GRAMS, listing.weightGrams())
                     .set(CURRENCY, listing.price().currency())
                     .set(STATE, listing.state().name())
                     .set(CREATED_AT, utc(listing.createdAt()))
@@ -198,6 +204,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .set(CONTACT_POLICY, next.contactPolicy().name())
                 .set(ORIGINAL_PRICE_MINOR, next.originalPrice() == null ? null : next.originalPrice().minor())
                 .set(TRADE_MODE, next.tradeMode() == null ? null : next.tradeMode().name())
+                .set(WEIGHT_GRAMS, next.weightGrams())
                 .set(STATE, next.state().name())
                 .set(UPDATED_AT, utc(next.updatedAt()))
                 .set(VERSION, expectVersion + 1)
@@ -307,10 +314,13 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private CursorPage<SecondhandListing> compositeScan(long tenantId, Condition predicate,
                                                         SecondhandListingRepository.Sort sort, String cursor,
                                                         int limit) {
-        boolean ascending = sort == SecondhandListingRepository.Sort.PRICE_ASC;
+        boolean ascending = sort == SecondhandListingRepository.Sort.PRICE_ASC
+                || sort == SecondhandListingRepository.Sort.CURATED;
         CompositeCursor decoded = cursor == null || cursor.isBlank() ? null : decodeCompositeCursor(cursor);
         boolean byRating = sort == SecondhandListingRepository.Sort.RATING_DESC;
-        // 排序键表达式：价格排序即 price_minor 列；好评排序是 LEFT JOIN 派生表后的卖家平均分（无评分 COALESCE 0）。
+        boolean byRank = sort == SecondhandListingRepository.Sort.CURATED;
+        // 排序键表达式：价格排序即 price_minor 列；好评排序是 LEFT JOIN 派生表后的卖家平均分（无评分 COALESCE 0）；
+        // 人工编排（V153）是 rank 列，未编排的 NULL 视为排在所有已编排商品之后（键取 Integer.MAX_VALUE）。
         Field<Long> sortKeyExpr;
         org.jooq.SelectJoinStep<?> query;
         if (byRating) {
@@ -330,6 +340,12 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
             sortKeyExpr = org.jooq.impl.DSL.coalesce(sellerScore.cast(Long.class), org.jooq.impl.DSL.inline(0L));
             query = dsl.select(appendColumn(sortKeyExpr)).from(LISTINGS)
                     .leftJoin(sellerScores).on(SELLER_ID.eq(rateeId));
+        } else if (byRank) {
+            // 人工编排：rank 升序，NULL（未编排）统一压到 Integer.MAX_VALUE 之后，同键按 id 升序。
+            // 键必须是数值表达式而不是 rank 原列，否则 NULL 在 MySQL 升序里会排到最前，把没编排的商品顶到首页。
+            sortKeyExpr = org.jooq.impl.DSL
+                    .coalesce(RANK, org.jooq.impl.DSL.inline(Integer.MAX_VALUE)).cast(Long.class);
+            query = dsl.select(appendColumn(sortKeyExpr)).from(LISTINGS);
         } else {
             sortKeyExpr = PRICE_MINOR;
             query = dsl.select(appendColumn(sortKeyExpr)).from(LISTINGS);
@@ -432,6 +448,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .set(ANONYMOUS, next.anonymous())
                 .set(ORIGINAL_PRICE_MINOR, next.originalPrice() == null ? null : next.originalPrice().minor())
                 .set(TRADE_MODE, next.tradeMode() == null ? null : next.tradeMode().name())
+                .set(WEIGHT_GRAMS, next.weightGrams())
                 .set(STATE, next.state().name())
                 .set(UPDATED_AT, utc(next.updatedAt()))
                 .set(VERSION, expectVersion + 1)
@@ -707,7 +724,9 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 originalPriceMinor == null ? null
                         : Money.ofMinor(originalPriceMinor,
                                 requireColumn(row.get(CURRENCY), "currency", "二手商品", listingId)),
-                tradeModeOf(row.get(TRADE_MODE), listingId));
+                tradeModeOf(row.get(TRADE_MODE), listingId),
+                // V169：列是 NOT NULL DEFAULT 0，历史行读回 0 = 没填；不编造"默认 1kg"这种假事实。
+                row.get(WEIGHT_GRAMS) == null ? 0 : row.get(WEIGHT_GRAMS));
     }
 
     /** 交易方式枚举读侧：NULL=历史行未指定（合法）；非空但不在枚举内 = 数据漂移，报错而不是静默放行。 */
@@ -759,5 +778,39 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
 
     static String aad(PublicId listingId) {
         return "secondhand-listing:" + listingId.value() + ":description";
+    }
+
+    /** 编排位步长：留缝便于"只插一条"的局部调整，不必整批重写。 */
+    private static final int RANK_STEP = 10;
+
+    /**
+     * 人工编排位写入（V153）：按入参顺序落 {@code rank = 10×序号}，整批在一个事务里。
+     *
+     * <p>只写本租户、{@code ON_SALE}、未软删的行：管理员只能编排当前在售的商品，
+     * 已下架/已售出的行即使传入也不会被改（返回行数小于入参个数，由调用方决定是否提示）。
+     * 未出现在 {@code orderedIds} 里的商品保持原 rank —— 只编排一部分不会把其余商品清空成"未编排"。
+     */
+    @Override
+    public int writeCuratedRank(long tenantId, java.util.List<PublicId> orderedIds) {
+        if (orderedIds == null || orderedIds.isEmpty()) {
+            return 0;
+        }
+        java.util.List<PublicId> ids = List.copyOf(orderedIds);
+        Integer written = dsl.transactionResult(cfg -> {
+            org.jooq.DSLContext tx = cfg.dsl();
+            int rows = 0;
+            for (int i = 0; i < ids.size(); i++) {
+                PublicId listingId = ids.get(i);
+                rows += tx.update(LISTINGS)
+                        .set(RANK, i * RANK_STEP)
+                        .where(TENANT_ID.eq(tenantId))
+                        .and(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                        .and(STATE.eq(SecondhandListing.State.ON_SALE.name()))
+                        .and(DELETED_AT.isNull())
+                        .execute();
+            }
+            return rows;
+        });
+        return written == null ? 0 : written;
     }
 }

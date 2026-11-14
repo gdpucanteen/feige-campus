@@ -235,21 +235,17 @@ describe('v2 个人中心', () => {
     wrapper.unmount()
   })
 
-  it('管理员订单入口（2026-11-01）：管理角色可见且可跳转；普通学生不渲染该入口', async () => {
+  it('我的页不再挂管理入口（2026-11-07 改造）：管理员与普通学生看到的功能菜单完全同形', async () => {
+    // 管理能力改由后台授权 + 长按触发；个人页不再有"管理员订单"这类长期昭示身份的格子，
+    // 也不再有"管理模式"黄条。这里锁死回归：两种身份的功能菜单都不出现该文案。
     identityApi.me.mockResolvedValueOnce({
       userId: 'u-9', nickname: '管理员', role: 'PLATFORM_ADMIN', verification: 'VERIFIED', tenantId: '101',
     })
     const admin = await mountPage()
-    expect(admin.text()).toContain('管理员订单')
-    const adminCells = admin.findAll('.feige-cell')
-    // 入口是功能菜单第一格，图标与相邻 cell 同风格（单色 shield 线性图标）
-    expect(adminCells[0].text()).toContain('管理员订单')
-    expect(adminCells[0].find('.feige-i-shield-gray').exists()).toBe(true)
-    await adminCells[0].trigger('tap')
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/admin-orders/index' })
+    expect(admin.text()).not.toContain('管理员订单')
+    expect(admin.text()).not.toContain('管理模式')
     admin.unmount()
 
-    // beforeEach 缺省是 STUDENT：入口不渲染（页面其余功能不受影响）
     const student = await mountPage()
     expect(student.text()).not.toContain('管理员订单')
     student.unmount()

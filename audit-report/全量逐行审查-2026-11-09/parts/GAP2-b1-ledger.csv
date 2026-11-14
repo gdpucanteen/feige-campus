@@ -1,0 +1,11 @@
+file_path,module,inventory_lines,actual_lines,start_line,read_to_line,status,finding_count,reviewer,notes
+apps/admin/src/v2/views/page-editor-v3/index.vue,admin,4435,4435,0,4435,complete,0,GAP2@wave1,逐行读完；iframe token 残留风险已在353-374行自带注释标注，非新发现
+apps/mini-program/src/v2/services/api/trade.ts,mini-program,949,967,0,967,complete,1,GAP2@wave1,补缺至末行；F5 duplicate pay endpoint
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2CommerceConfiguration.java,server-v2,1116,1144,0,1144,complete,1,GAP2@wave1,F2 float money display at 830
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2PlatformConfiguration.java,server-v2,1100,1127,0,1127,complete,1,GAP2@wave1,F6 stray comment at 1105
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2MoneyConfiguration.java,server-v2,922,921,0,921,complete,1,GAP2@wave1,F4 dead static helpers at 369-385
+apps/admin/src/v2/views/login/index.vue,admin,763,762,0,762,complete,0,GAP2@wave1,逐行读完；无新发现
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2IdentityConfiguration.java,server-v2,654,653,0,653,complete,1,GAP2@wave1,F3 unchecked Number cast at 507
+apps/mini-program/src/v2/services/api/content.ts,mini-program,628,628,0,628,complete,0,GAP2@wave1,逐行读完；无新发现
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2ContentConfiguration.java,server-v2,603,602,0,602,complete,1,GAP2@wave1,F1 party join rejoin dedup key at 594-595
+server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2SocialConfiguration.java,server-v2,573,572,0,572,complete,0,GAP2@wave1,逐行读完；JooqAuditTrail 双实例已自带注释说明

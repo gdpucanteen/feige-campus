@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+// 登录优化批次：服务模块级抑制/单飞状态跨用例残留（登出用例 markLoggedOut 后需要复位）
+import { resetSilentLoginForTest } from '../../services/auth/silent-login'
 // R-15 收尾：登录成功用 me() 回填 session.viewer（同一请求，不额外发 profile）
 import { useSessionStore } from '../../stores/session'
 
@@ -355,12 +357,19 @@ describe('v2 登录/学生认证页', () => {
       { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
     ])
     const wrapper = await mountPage()
+    // 无感登录收口进 silent-login 服务：挂载保持 H5 语境（onMounted 不自动登录），
+    // 服务在调用时判 TARO_ENV，仅在服务调用期间 stub；同文件登出用例会 markLoggedOut
+    // 污染服务模块级抑制标志，必须先复位。
+    vi.stubEnv('TARO_ENV', 'weapp')
+    // 同文件登出用例会 markLoggedOut 污染服务模块级抑制标志，先复位
+    resetSilentLoginForTest()
     const vm = wrapper.vm as unknown as {
       silentWechatLogin: () => Promise<void>
       onWechatPhone: (e: { detail?: { code?: string } }) => Promise<void>
       wechatNeedPhone: boolean
       errorText: string
     }
+
     await vm.silentWechatLogin()
     await flushPromises()
     expect(vm.wechatNeedPhone).toBe(true)
@@ -372,6 +381,7 @@ describe('v2 登录/学生认证页', () => {
     expect(identity.wechatSession).toHaveBeenCalledTimes(1)
     expect(vm.errorText).toBe('请先阅读并勾选同意全部协议，再提交注册')
     wrapper.unmount()
+    vi.unstubAllEnvs()
   })
 
   it('微信新客勾选全部协议 → session 请求携带服务端下发的 consents（V-20）', async () => {
@@ -388,9 +398,13 @@ describe('v2 登录/学生认证页', () => {
       { docKey: 'PRIVACY_POLICY', version: 'v2.1', name: '隐私政策', url: '/v2/pages/agreement/index?docKey=PRIVACY_POLICY' },
     ])
     const wrapper = await mountPage()
+    // 无感登录收口进 silent-login 服务：挂载保持 H5 语境，服务调用期间 stub；
+    // 同文件登出用例会 markLoggedOut 污染抑制标志，先复位
+    vi.stubEnv('TARO_ENV', 'weapp')
+    resetSilentLoginForTest()
     const vm = wrapper.vm as unknown as {
       silentWechatLogin: () => Promise<void>
-      onWechatPhone: (e: { detail?: { code?: string } }) => Promise<void>
+      onWechatPhone: (e: { detail?: { code?: string } }) => void
       toggleConsent: (docKey: string) => void
     }
     await vm.silentWechatLogin()
@@ -400,11 +414,12 @@ describe('v2 登录/学生认证页', () => {
     await vm.onWechatPhone({ detail: { code: 'phone-code-1' } })
     await flushPromises()
 
-    expect(identity.wechatSession).toHaveBeenLastCalledWith('wx-code-1', 'phone-code-1', expect.anything(), [
+    expect(identity.wechatSession).toHaveBeenLastCalledWith('wx-code-1', 'phone-code-1', { skipRetry: true }, [
       { docKey: 'USER_AGREEMENT', version: 'v3.0' },
       { docKey: 'PRIVACY_POLICY', version: 'v2.1' },
     ])
     wrapper.unmount()
+    vi.unstubAllEnvs()
   })
 
   it('注册失败（手机号冲突 409）→ 错误文案留在注册模式，不预填登录', async () => {

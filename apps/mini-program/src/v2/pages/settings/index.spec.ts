@@ -7,7 +7,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { locale, setLocale } from '../../i18n'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
-const { taro, identityApi, contentApi } = vi.hoisted(() => ({
+const { taro, identityApi, contentApi, silentAuth } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -15,6 +15,10 @@ const { taro, identityApi, contentApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    reLaunch: vi.fn(() => Promise.resolve()),
+    showModal: vi.fn(),
+    showLoading: vi.fn(),
+    hideLoading: vi.fn(),
   },
   identityApi: {
     getProfilePrivacy: vi.fn(),
@@ -22,16 +26,23 @@ const { taro, identityApi, contentApi } = vi.hoisted(() => ({
     listConsentsRequired: vi.fn(),
     listMyConsents: vi.fn(),
     recordConsent: vi.fn(),
+    logout: vi.fn(),
+    deleteAccount: vi.fn(),
   },
   contentApi: {
     getNotificationPreferences: vi.fn(),
     updateNotificationPreferences: vi.fn(),
+  },
+  silentAuth: {
+    markLoggedOut: vi.fn(),
   },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/identity', () => identityApi)
 vi.mock('../../services/api/content', () => contentApi)
+// 登录优化批次：登出抑制收口——settings 登出必须经 markLoggedOut 抑制无感重登。
+vi.mock('../../services/auth/silent-login', () => silentAuth)
 
 function serverPrivacy(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -106,6 +117,19 @@ describe('v2 隐私设置页', () => {
     expect(vm.saveError).toBe('')
     expect(vm.savedAt).toBe('2026-09-20T09:30:00Z')
     expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('保存期间 showLoading(mask) 且失败路径也 hideLoading 兜底（提交反馈统一通道）', async () => {
+    identityApi.updateProfilePrivacy.mockRejectedValueOnce(new NetworkError('弱网'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { save: () => Promise<void> }
+    await vm.save()
+    await flushPromises()
+    // withSubmitFeedback：showLoading(mask) 开启、finally hideLoading 兜底（失败路径同样收口）
+    expect(taro.showLoading).toHaveBeenCalledTimes(1)
+    expect(taro.showLoading).toHaveBeenCalledWith({ title: '', mask: true })
+    expect(taro.hideLoading).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
@@ -285,6 +309,36 @@ describe('v2 隐私设置页', () => {
     const vm = wrapper.vm as unknown as { fontScale: string }
     expect(vm.fontScale).toBe('xxl')
     expect(wrapper.text()).toContain('超大')
+    wrapper.unmount()
+  })
+})
+
+describe('退出登录抑制（登录优化批次）', () => {
+  it('handleLogout 必须调用 markLoggedOut：防止登出后被无感自动签回（缺陷回归防线）', async () => {
+    taro.showModal.mockResolvedValue({ confirm: true })
+    // logout API 返回 promise，否则页面 `.catch` 链在测试环境抛 TypeError
+    identityApi.logout.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { handleLogout: () => Promise<void> }
+    await vm.handleLogout()
+    await flushPromises()
+    expect(silentAuth.markLoggedOut).toHaveBeenCalledTimes(1)
+    expect(identityApi.logout).toHaveBeenCalledWith({ scope: 'CURRENT_SESSION' }, { skipRetry: true })
+    expect(taro.reLaunch).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+    wrapper.unmount()
+  })
+
+  it('注销账号同样抑制：deleteAccount 成功后 markLoggedOut（防自动签回新账号）', async () => {
+    taro.showModal.mockResolvedValue({ confirm: true })
+    identityApi.deleteAccount.mockResolvedValue({})
+    // showToast 返回 promise，否则页面 `.catch` 链在测试环境抛 TypeError
+    taro.showToast.mockResolvedValue({})
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { handleDeleteAccount: () => Promise<void> }
+    await vm.handleDeleteAccount()
+    await flushPromises()
+    expect(silentAuth.markLoggedOut).toHaveBeenCalledTimes(1)
+    expect(taro.reLaunch).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
     wrapper.unmount()
   })
 })

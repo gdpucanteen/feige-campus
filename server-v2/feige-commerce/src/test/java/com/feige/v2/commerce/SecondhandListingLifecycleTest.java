@@ -77,6 +77,31 @@ class SecondhandListingLifecycleTest {
     private int keySequence;
 
     @Test
+    @DisplayName("有未清偿售后欠款时不许再发布新商品（V177 欠款闸门）")
+    void outstandingSellerDebtBlocksPublishing() {
+        var debts = new com.feige.v2.commerce.fakes.SellerDebtFakes.Debts();
+        var sellerDebts = new com.feige.v2.commerce.application.SecondhandSellerDebtService(debts);
+        service.setSellerDebts(sellerDebts);
+        PublicId owedOrder = PublicId.random();
+        PublicId sellerWallet = PublicId.random();
+        sellerDebts.recordShortfall(TENANT, owedOrder, seller, sellerWallet,
+                com.feige.v2.kernel.money.Money.ofCnyMinor(3_000L), PublicId.random(), "t", time.now());
+
+        var thrown = catchThrowable(() -> service.publish(sellerTenant(), command("欠款未清还想再卖"),
+                IdempotencyKey.of("publish-with-debt")));
+        assertThat(thrown).isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        // 被拒的这次连幂等键都没占：结清后同一键可直接重试成功。
+        sellerDebts.settleOnRefundSuccess(TENANT, owedOrder,
+                com.feige.v2.kernel.money.Money.ofCnyMinor(3_000L), time.now());
+        SecondhandListing published = service.publish(sellerTenant(), command("结清后再卖"),
+                IdempotencyKey.of("publish-with-debt"));
+        assertThat(published.state()).isEqualTo(SecondhandListing.State.ON_SALE);
+    }
+
+    @Test
     @DisplayName("发布即 ON_SALE/v1，卖家取自签名态而不是命令")
     void publishTakesSellerFromSignedContext() {
         SecondhandListing published = publish(sellerTenant(), "全新考研英语真题", PRICE);
@@ -87,6 +112,30 @@ class SecondhandListingLifecycleTest {
         assertThat(published.viewCount()).isZero();
         assertThat(published.conditionLevel()).isEqualTo(ConditionLevel.NEW);
         assertThat(published.contactPolicy()).isEqualTo(ContactPolicy.DM_ONLY);
+    }
+
+    @Test
+    @DisplayName("V169 商品重量是商品事实：发布带的重量原样进聚合；0=没填；负数/超 1 吨直接拒")
+    void weightIsAProductFact() {
+        PublishListing heavy = new PublishListing(TENANT, "十斤教材一套", "描述正文", ConditionLevel.GOOD, PRICE,
+                null, List.of(), ContactPolicy.DM_ONLY, false, null, null, null, 5000);
+        SecondhandListing published = service.publish(sellerTenant(), heavy,
+                IdempotencyKey.of("publish-key-weight-1"));
+        org.assertj.core.api.Assertions.assertThat(published.weightGrams()).isEqualTo(5000);
+
+        // 没填 = 0（不是 null）：买家侧据此知道"这件商品没有可展示的预估运费"
+        org.assertj.core.api.Assertions.assertThat(service.publish(sellerTenant(), command("没填重量"),
+                IdempotencyKey.of("publish-key-weight-2")).weightGrams()).isZero();
+
+        // 负数与超上限在构造期就拒：负重量能算出负价，超上限的档位根本不存在
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new SecondhandListing(PublicId.random(), TENANT,
+                seller, "负数重量", "描述", ConditionLevel.GOOD, PRICE, null, List.of(), ContactPolicy.DM_ONLY,
+                false, State.ON_SALE, 0L, T0, T0, 1L, null, null, null, -1))
+                .hasMessageContaining("商品重量");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new SecondhandListing(PublicId.random(), TENANT,
+                seller, "超上限重量", "描述", ConditionLevel.GOOD, PRICE, null, List.of(), ContactPolicy.DM_ONLY,
+                false, State.ON_SALE, 0L, T0, T0, 1L, null, null, null, SecondhandListing.MAX_WEIGHT_GRAMS + 1))
+                .hasMessageContaining("商品重量");
     }
 
     @Test

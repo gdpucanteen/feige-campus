@@ -1,0 +1,4 @@
+# 审计后改动清单（T3 起算）
+# 自 2026-11-09T17:16:12+08:00 起，A 类文件 sha256/mtime 漂移登记于此；当前为空（T3 刚冻结）。
+# T2→T3 的既有漂移已在 基线冻结说明.md 《T3 与 universe 修正》节列清，不重复登记。
+path,mtime_before,mtime_after,sha256_before,sha256_after,affected_findings,risk_note

@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b6,platform,server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiChargePolicy.java,75,完整读,75,只能静态判断,GAP2-b6-P3-002,已读1-75，Money值对象+向上取整方向保守；差额退款链路在本切片外,GAP2@wave1
+GAP2-b6,web,server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatWebSocketHandler.java,411,完整读,411,只能静态判断,,已读1-411，握手鉴权后从session attributes取身份，不从消息体取,GAP2@wave1
+GAP2-b6,platform,server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiCitation.java,35,完整读,35,无问题,,已读1-35，纯记录类,GAP2@wave1
+GAP2-b6,mini-app,apps/mini-program/src/v2/pages-trade/course/index.config.ts,3,完整读,3,无问题,,已读1-3，页面窗口配置,GAP2@wave1
+GAP2-b6,platform,server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiConversation.java,61,完整读,61,无问题,,已读1-61，领域记录,GAP2@wave1
+GAP2-b6,web,server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatSessionGateway.java,40,完整读,40,无问题,,已读1-40，WebSocket网关配置,GAP2@wave1
+GAP2-b6,platform,server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiMessage.java,34,完整读,34,无问题,,已读1-34，领域记录,GAP2@wave1
+GAP2-b6,web,server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatHandshakeInterceptor.java,113,完整读,113,只能静态判断,,已读1-113，握手提取JWT并校验，身份存入attributes,GAP2@wave1
+GAP2-b6,platform,server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiTurnSession.java,167,完整读,167,无问题,,已读1-167，回合状态领域对象,GAP2@wave1
+GAP2-b6,platform,server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiUsageRecord.java,219,完整读,219,无问题,,已读1-219，用量记录含token计数与币种,GAP2@wave1
+GAP2-b6,platform,server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/CallbackInboxRecord.java,172,完整读,172,无问题,,已读1-172，回调收件箱领域记录,GAP2@wave1
+GAP2-b6,platform,server-v2/feige-platform/src/main/java/com/feige/v2/platform/event/DeadLetterEntry.java,178,完整读,178,无问题,,已读1-178，死信领域记录,GAP2@wave1
+GAP2-b6,platform,server-v2/feige-platform/src/main/java/com/feige/v2/platform/ai/AiGatewayPort.java,151,完整读,151,无问题,,已读1-151，AI网关端口接口定义,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqBoardRepository.java,155,完整读,155,无问题,,已读1-155，jOOQ查询带school scope,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqClientErrorReportRepository.java,150,完整读,150,无问题,,已读1-155，客户端错误报告写入,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqCallbackInboxRepository.java,222,完整读,222,无问题,,已读1-222，按唯一键幂等写入,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/search/MySqlMirrorSearchIndexAdapter.java,92,完整读,92,无问题,,已读1-92，MySQL降级搜索,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/search/ElasticsearchSearchAdapter.java,472,完整读,472,只能静态判断,,已读1-472，ES搜索适配器，降级路径有日志,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqSettlementGateway.java,95,完整读,95,只能静态判断,,已读1-95，结算网关接口实现,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqSearchMirrorStore.java,389,完整读,389,无问题,,已读1-389，搜索镜像upsert基于唯一键冲突,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqSearchBuildRunRepository.java,167,完整读,167,无问题,,已读1-167，搜索构建运行记录,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqScheduleRepository.java,451,完整读,451,只能静态判断,,已读1-451，排课仓库查询带tenant scope,GAP2@wave1
+GAP2-b6,admin,apps/admin/src/v2/views/overview/index.vue,2054,完整读,2054,有问题,GAP2-b6-P3-001,已读1-2054（分3段）；队列allSettled隔离+显式未下发态+单飞刷新设计优秀；P3-001为indexOf写法,GAP2@wave1
+GAP2-b6,bootstrap,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccessPolicyChangeHandler.java,83,完整读,83,无问题,,已读1-83，访问策略变更事件处理器,GAP2@wave1
+GAP2-b6,bootstrap,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccountAnonymizationGauges.java,60,完整读,60,无问题,,已读1-60，Micrometer指标暴露,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqQuestionBankRepository.java,186,完整读,186,无问题,,已读1-186，题库仓库带school scope,GAP2@wave1
+GAP2-b6,bootstrap,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorker.java,172,完整读,172,无问题,,已读1-172，账号匿名化批处理,GAP2@wave1
+GAP2-b6,bootstrap,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AdminExportJobDispatcher.java,67,完整读,67,无问题,,已读1-67，导出任务分发,GAP2@wave1
+GAP2-b6,bootstrap,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AdminPushTaskDispatcher.java,56,完整读,56,无问题,,已读1-56，推送任务分发,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqQuestionAccessGateway.java,116,完整读,116,无问题,,已读1-116，题目访问权限网关,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqPlatformContactConfigRepository.java,111,完整读,111,无问题,,已读1-111，平台联系配置,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/BcryptPasswordAdapter.java,107,完整读,107,无问题,,已读1-107，BCrypt密码哈希,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/HmacIndexer.java,73,完整读,73,无问题,,已读1-73，HMAC索引计算,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/JwtTokenAdapter.java,169,完整读,169,有问题,GAP2-b6-P2-002,已读1-169；JWT签名+RefreshToken SHA-256哈希；P2-002空输入返回空串,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/MfaTicketStore.java,150,完整读,150,有问题,GAP2-b6-P3-003,已读1-150；MFA票据存储过期清理为被动触发,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/UnconfiguredVerificationEvidenceAdapter.java,64,完整读,64,无问题,,已读1-64，未配置时显式拒绝不伪装,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/UnconfiguredMediaAccessAdapter.java,79,完整读,79,无问题,,已读1-79，未配置时显式拒绝,GAP2@wave1
+GAP2-b6,admin,apps/admin/src/v2/views/approvals/index.vue,575,完整读,575,无问题,,已读1-575，审批列表页,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/S3VerificationEvidenceAdapter.java,154,完整读,154,只能静态判断,,已读1-154，S3存储实现,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/storage/JooqMediaAccessAdapter.java,227,完整读,227,无问题,,已读1-227，媒体访问DB适配,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatFanoutSubscriber.java,93,完整读,93,无问题,,已读1-93，Redis订阅监听WebSocket会话,GAP2@wave1
+GAP2-b6,infra,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/realtime/RedisChatFanoutPublisher.java,137,完整读,137,有问题,GAP2-b6-P2-001,已读1-137；Pub/Sub fire-and-forget无持久化,GAP2@wave1
+GAP2-b6,bootstrap,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AdminSecurityAlertNotifier.java,116,完整读,116,无问题,,已读1-116，安全告警通知,GAP2@wave1
+GAP2-b6,admin,apps/admin/src/v2/views/rewards/index.vue,574,完整读,574,无问题,,已读1-574，奖励管理页,GAP2@wave1
+GAP2-b6,admin,apps/admin/src/v2/views/operational-reports/index.vue,462,完整读,462,无问题,,已读1-462，运营报告页series补0逻辑正确,GAP2@wave1

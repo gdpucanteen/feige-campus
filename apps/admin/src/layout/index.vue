@@ -8,8 +8,8 @@
       <div class="sider-logo">
         <div class="logo-icon">
           <el-icon
-            size="26"
-            color="#fff"
+            size="24"
+            color="var(--feige-logo-glyph)"
           >
             <HomeFilled />
           </el-icon>
@@ -83,6 +83,7 @@
         <div class="header-left">
           <button
             class="collapse-btn"
+            :class="{ 'is-collapsed': isCollapse }"
             @click="appStore.toggleSidebar()"
           >
             <el-icon size="18">
@@ -90,6 +91,10 @@
               <Expand v-else />
             </el-icon>
           </button>
+          <span
+            class="header-divider"
+            aria-hidden="true"
+          />
           <!-- 校区切换（左上角）：列表来自 /admin/campuses（首次打开才拉）；非平台管理员拿不到列表 → 整体隐藏。
                V2 铁律：租户上下文只由服务端签发的 access token 决定，切校走 switchSchool 重签后整页 reload，
                不在请求里带 schoolId（客户端 assertNoTenantField 直接拒绝）。 -->
@@ -130,8 +135,10 @@
         <div class="header-right">
           <!-- 暗色/亮色模式切换：auto → dark → light 循环 -->
           <button
+            type="button"
             class="collapse-btn"
             :title="themeToggleTitle"
+            :aria-label="themeToggleTitle"
             @click="appStore.toggleDarkMode()"
           >
             <el-icon size="18">
@@ -455,19 +462,22 @@ onUnmounted(() => {
 <style scoped>
 .layout-container {
   height: 100vh;
-  background: var(--feige-main-bg);
+  background: var(--feige-bg);
 }
 
-/* ─── 毛玻璃侧边栏 ────────────────────────────────── */
+/* ─── 侧边栏 ─────────────────────────────────────────
+   亮色下也用墨色栏位：整片白色侧栏 + 白色卡片是"后台显得平"的根因，
+   墨色把内容区托起来，层级一次就清楚了。侧栏背后是纯色底，
+   不做 backdrop-filter（对纯色模糊零变化，却常驻一个全高合成层）。 */
 .layout-sider {
-  background: var(--feige-glass-bg);
-  backdrop-filter: var(--feige-glass-blur);
-  -webkit-backdrop-filter: var(--feige-glass-blur);
-  border-right: 1px solid var(--feige-glass-border-subtle);
-  transition: width 0.35s var(--feige-ease-default);
+  background: linear-gradient(180deg, #fcfdff 0%, #f5f9ff 100%);
+  border-right: 1px solid var(--feige-sidebar-border);
+  transition: width 0.24s var(--feige-ease-emphasized);
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  position: relative;
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.7) inset;
 }
 
 /* Logo */
@@ -475,149 +485,230 @@ onUnmounted(() => {
   height: var(--feige-header-height);
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--feige-space-3);
-  padding: 0 var(--feige-space-4);
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 20px;
   flex-shrink: 0;
+  border-bottom: 1px solid var(--feige-sidebar-border);
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .logo-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: var(--feige-radius-lg);
-  background: linear-gradient(135deg, var(--feige-primary) 0%, var(--feige-primary-light) 100%);
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--feige-logo-bg, #3b6fe0);
+  border: 1px solid var(--feige-logo-border, #3b6fe0);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(var(--feige-primary-rgb), 0.30);
   flex-shrink: 0;
 }
 
 .logo-text {
-  font-size: 17px;
-  font-weight: 700;
-  background: linear-gradient(135deg, var(--feige-text-primary) 0%, var(--feige-text-regular) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--feige-text-primary);
   white-space: nowrap;
-  letter-spacing: -0.3px;
+  letter-spacing: 0.01em;
 }
 
 .sider-scrollbar {
   flex: 1;
+  background: transparent;
 }
 
 /* 菜单 */
 .sider-menu {
   border-right: none;
   background: transparent;
-  padding: var(--feige-space-2) var(--feige-space-3);
+  padding: 10px 12px 8px;
   --el-menu-bg-color: transparent;
+  --el-menu-text-color: var(--feige-sidebar-text);
   --el-menu-hover-bg-color: transparent;
+  --el-menu-active-color: var(--feige-sidebar-active-text);
   --el-menu-collapse-width: 48px;
 }
 
-/* 折叠态弹出子菜单 — 圆角毛玻璃 */
+/* 折叠态弹出子菜单 — 圆角、和暗色栏位同色 */
 :global(.el-menu--popup) {
   border-radius: var(--feige-radius-lg);
+  background: var(--feige-surface);
+  border: 1px solid var(--feige-border-color-strong);
+  padding: 6px;
+  box-shadow: var(--feige-shadow-xl);
+}
+
+:global(.el-menu--popup .el-menu-item) {
+  height: 36px;
+  line-height: 36px;
+  border-radius: 6px;
+  color: var(--feige-sidebar-text);
+}
+
+:global(.el-menu--popup .el-menu-item:hover) {
+  background: var(--feige-primary);
+  color: var(--feige-text-inverse);
+}
+
+:global(.el-menu--popup .el-menu-item.is-active) {
+  background: var(--feige-primary);
+  color: var(--feige-text-inverse);
 }
 
 .sider-menu__badge {
   margin-left: auto;
 }
 
+.sider-menu__badge :global(.el-badge__content) {
+  background: var(--feige-primary);
+  color: var(--feige-text-inverse);
+  border: none;
+  font-size: 11px;
+  height: 16px;
+  line-height: 16px;
+  padding: 0 5px;
+}
+
 .sider-menu :deep(.el-menu-item) {
   margin: 2px 0;
+  padding-left: 12px !important;
   border-radius: var(--feige-radius-md);
   height: 40px;
   line-height: 40px;
-  color: var(--feige-text-regular);
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+  color: var(--feige-sidebar-text);
+  font-size: 13.5px;
+  transition:
+    color var(--feige-duration-fast) var(--feige-ease-default),
+    background-color var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.sider-menu :deep(.el-menu-item .el-icon) {
+  color: var(--feige-sidebar-text-muted);
+  transition: color var(--feige-duration-fast) var(--feige-ease-default);
 }
 
 .sider-menu :deep(.el-menu-item:hover) {
-  background: var(--feige-primary-8);
-  color: var(--feige-primary);
+  background: var(--feige-sidebar-hover-bg);
+  color: var(--feige-sidebar-hover-text);
+}
+
+.sider-menu :deep(.el-menu-item:hover .el-icon) {
+  color: var(--feige-sidebar-hover-text);
 }
 
 .sider-menu :deep(.el-menu-item.is-active) {
-  background: var(--feige-primary-15);
-  color: var(--feige-primary);
+  background: var(--feige-sidebar-active-bg);
+  color: var(--feige-sidebar-active-text);
   font-weight: 600;
-  box-shadow: inset 3px 0 0 var(--feige-primary);
-  border-radius: var(--feige-radius-md);
+  box-shadow: inset 2px 0 0 rgba(255, 255, 255, 0.55);
 }
 
-/* 一级直达项（运营概况）：略强一档的字重，与分组项区分 */
+.sider-menu :deep(.el-menu-item.is-active .el-icon) {
+  color: var(--feige-sidebar-active-text);
+}
+
+/* 一级直达项（运营概况）：与分组项区分一档字重 */
 .sider-menu :deep(.sider-menu__root-item) {
   font-weight: 600;
-  margin-bottom: var(--feige-space-2);
+  margin-bottom: 4px;
 }
 
 .sider-menu :deep(.el-sub-menu__title) {
   margin: 2px 0;
+  padding-left: 12px !important;
   border-radius: var(--feige-radius-md);
-  height: 40px;
-  line-height: 40px;
-  color: var(--feige-text-secondary);
-  font-size: 13px;
+  height: 38px;
+  line-height: 38px;
+  color: var(--feige-sidebar-text-muted);
+  font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.2px;
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+  letter-spacing: 0.03em;
+  transition:
+    color var(--feige-duration-fast) var(--feige-ease-default),
+    background-color var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.sider-menu :deep(.el-sub-menu__title .el-icon) {
+  color: var(--feige-sidebar-text-muted);
+  transition: color var(--feige-duration-fast) var(--feige-ease-default);
 }
 
 .sider-menu :deep(.el-sub-menu__title:hover) {
-  background: var(--feige-primary-8);
-  color: var(--feige-primary);
+  background: var(--feige-sidebar-hover-bg);
+  color: var(--feige-sidebar-hover-text);
 }
 
+.sider-menu :deep(.el-sub-menu__title:hover .el-icon) {
+  color: var(--feige-sidebar-hover-text);
+}
+
+/* 父级只表示“组已展开/含当前页”，不抢叶子菜单的选中黑块：加粗 + 透明底即可。 */
 .sider-menu :deep(.el-sub-menu.is-active > .el-sub-menu__title) {
-  color: var(--feige-primary);
+  background: transparent;
+  color: var(--feige-text-primary);
+  font-weight: 600;
+}
+
+.sider-menu :deep(.el-sub-menu.is-active > .el-sub-menu__title .el-icon) {
+  color: var(--feige-text-primary);
 }
 
 .sider-menu :deep(.el-sub-menu .el-menu-item) {
-  padding-left: 52px !important;
+  padding-left: 44px !important;
   min-width: auto;
   font-size: 13px;
-  height: 38px;
-  line-height: 38px;
+  height: 36px;
+  line-height: 36px;
 }
 
 /* 侧边栏底部标识 */
 .sider-footer {
   flex-shrink: 0;
-  padding: var(--feige-space-3) var(--feige-space-4);
-  border-top: 1px solid var(--feige-glass-border-subtle);
-  font-size: 12px;
-  color: var(--feige-text-secondary);
-  text-align: center;
-  letter-spacing: 0.3px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--feige-sidebar-border);
+  font-size: 11.5px;
+  color: var(--feige-sidebar-text-muted);
+  letter-spacing: 0.08em;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
-/* ─── 毛玻璃头部 ──────────────────────────────────── */
+/* ─── 顶栏 ─────────────────────────────────────────── */
 .layout-header {
   height: var(--feige-header-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 var(--feige-space-6);
-  background: var(--feige-glass-bg);
+  padding: 0 20px;
+  background: var(--feige-header-bg);
+  border-bottom: 1px solid var(--feige-border-color);
+  box-shadow: 0 6px 20px rgba(24, 40, 66, 0.04);
   backdrop-filter: var(--feige-glass-blur);
-  -webkit-backdrop-filter: var(--feige-glass-blur);
-  border-bottom: 1px solid var(--feige-glass-border-subtle);
+  gap: 12px;
 }
 
 .header-left {
   display: flex;
   align-items: center;
-  gap: var(--feige-space-4);
+  gap: 10px;
+  /* 窄屏（701px 实测）标题会折成两行、"管理员"被压成竖排：让左区可收缩、标题单行省略 */
+  min-width: 0;
+}
+
+.header-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--feige-border-color);
+  flex: none;
 }
 
 .collapse-btn {
-  width: 36px;
-  height: 36px;
-  border: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
   background: transparent;
   border-radius: var(--feige-radius-md);
   display: flex;
@@ -625,40 +716,97 @@ onUnmounted(() => {
   justify-content: center;
   cursor: pointer;
   color: var(--feige-text-regular);
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+  transition:
+    color var(--feige-duration-fast) var(--feige-ease-default),
+    background-color var(--feige-duration-fast) var(--feige-ease-default),
+    border-color var(--feige-duration-fast) var(--feige-ease-default),
+    transform var(--feige-duration-fast) var(--feige-ease-spring);
 }
 
 .collapse-btn:hover {
-  background: var(--feige-primary-8);
-  color: var(--feige-primary);
+  background: var(--feige-surface-2);
+  border-color: var(--feige-border-color);
+  color: var(--feige-primary-text);
+}
+
+.collapse-btn:active {
+  transform: scale(0.96);
+}
+
+.collapse-btn :deep(.el-icon) {
+  transition: transform 0.24s var(--feige-ease-spring);
+}
+
+.collapse-btn.is-collapsed :deep(.el-icon) {
+  transform: rotate(180deg);
 }
 
 .header-title {
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--feige-text-primary);
-  letter-spacing: -0.2px;
+  letter-spacing: -0.01em;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 窄屏头部：内边距收紧、右上角用户信息只留头像（文字会挤成竖排） */
+@media (max-width: 900px) {
+  .layout-header {
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .header-left {
+    gap: 6px;
+  }
+
+  .header-divider {
+    display: none;
+  }
+
+  .school-switcher__trigger {
+    max-width: 132px;
+  }
+
+  .header-right {
+    flex: none;
+  }
+
+  .username {
+    display: none;
+  }
 }
 
 /* 校区切换触发按钮：宽随文案，超长省略 */
 .school-switcher__trigger {
   max-width: 220px;
-  height: 36px;
-  border: none;
+  height: 32px;
+  border: 1px solid transparent;
   background: transparent;
   border-radius: var(--feige-radius-md);
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px;
+  padding: 0 9px;
   cursor: pointer;
   color: var(--feige-text-regular);
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+  transition:
+    color var(--feige-duration-fast) var(--feige-ease-default),
+    background-color var(--feige-duration-fast) var(--feige-ease-default),
+    border-color var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.school-switcher__trigger :deep(.el-icon) {
+  color: var(--feige-text-secondary);
 }
 
 .school-switcher__trigger:hover {
-  background: var(--feige-primary-8);
-  color: var(--feige-primary);
+  background: var(--feige-surface-2);
+  border-color: var(--feige-border-color);
+  color: var(--feige-primary-text);
 }
 
 .school-switcher__label {
@@ -671,34 +819,41 @@ onUnmounted(() => {
 
 .school-switcher__trigger:focus-visible {
   outline: none;
-  background: var(--feige-primary-8);
-  color: var(--feige-primary);
+  box-shadow: var(--feige-focus-ring);
+  color: var(--feige-primary-text);
 }
 
 :global(.school-switcher__current) {
-  color: var(--feige-primary);
+  color: var(--feige-primary-text);
   font-weight: 600;
 }
 
 .header-right {
   display: flex;
   align-items: center;
-  gap: var(--feige-space-3);
+  gap: 8px;
+  flex: none;
 }
 
-/* 用户头像区域 */
+/* 用户区：胶囊 + hover 描边，比裸头像更"有边界" */
 .user-info {
   display: flex;
   align-items: center;
-  gap: var(--feige-space-2);
+  gap: 8px;
   cursor: pointer;
-  padding: 4px 10px 4px 4px;
-  border-radius: var(--feige-radius-2xl);
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+  height: 36px;
+  padding: 0 9px 0 4px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  transition:
+    color var(--feige-duration-fast) var(--feige-ease-default),
+    background-color var(--feige-duration-fast) var(--feige-ease-default),
+    border-color var(--feige-duration-fast) var(--feige-ease-default);
 }
 
 .user-info:hover {
-  background: var(--feige-primary-5);
+  background: var(--feige-surface-2);
+  border-color: var(--feige-border-color);
 }
 
 .user-avatar {
@@ -706,14 +861,27 @@ onUnmounted(() => {
 }
 
 .user-avatar :deep(.el-avatar) {
-  background: linear-gradient(135deg, var(--feige-primary) 0%, var(--feige-primary-light) 100%);
-  font-size: 14px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--feige-primary);
+  color: var(--feige-text-inverse);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 30px;
+  box-shadow: none;
 }
 
 .username {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--feige-text-primary);
+  white-space: nowrap;
+}
+
+.user-info :deep(.el-icon) {
+  color: var(--feige-text-secondary);
+  transition: transform var(--feige-duration-fast) var(--feige-ease-default);
 }
 
 /* ─── 主内容区 ─────────────────────────────────────── */
@@ -722,9 +890,14 @@ onUnmounted(() => {
 }
 
 .layout-main {
-  background: var(--feige-main-bg);
-  padding: var(--feige-space-6);
+  background:
+    radial-gradient(1200px 520px at 8% -8%, rgba(59, 111, 224, 0.09), transparent 60%),
+    linear-gradient(180deg, #f7faff 0%, var(--feige-bg) 320px);
+  padding: 20px 24px;
   overflow-y: auto;
+  scroll-behavior: smooth;
+  /* 长短页切换时预留滚动条槽位：否则内容会横向"弹"8px，看起来像闪了一下 */
+  scrollbar-gutter: stable;
 }
 
 .layout-content-wrapper {
@@ -733,70 +906,28 @@ onUnmounted(() => {
   margin: 0 auto;
 }
 
-/* ─── 暗色模式覆盖 ─────────────────────────────────── */
-
-/* 暗色侧边栏 */
-html.dark .sider-logo {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+/* ─── 暗色 ───────────────────────────────────────────
+   侧栏/顶栏的颜色都走令牌，这里只补两处与侧栏直接相关的边界。 */
+html.dark .layout-sider {
+  background: linear-gradient(180deg, #0f1d31 0%, #0b1626 100%);
+  border-right-color: var(--feige-sidebar-border);
+  box-shadow: 1px 0 0 rgba(126, 168, 255, 0.06) inset;
 }
 
+html.dark .sider-logo,
 html.dark .sider-footer {
-  border-top: 1px solid rgba(255, 255, 255, 0.04);
+  border-color: var(--feige-sidebar-border);
 }
 
-html.dark .logo-text {
-  background: linear-gradient(135deg, #f0f1f3 0%, #d0d5dd 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-html.dark .sider-menu :deep(.el-menu-item) {
-  color: #a1a9b8;
-}
-
-html.dark .sider-menu :deep(.el-menu-item:hover) {
-  background: rgba(var(--feige-primary-rgb), 0.12);
-  color: var(--feige-primary-lighter);
-}
-
-html.dark .sider-menu :deep(.el-menu-item.is-active) {
-  background: rgba(var(--feige-primary-rgb), 0.18);
-  color: var(--feige-primary-lighter);
-}
-
-html.dark .sider-menu :deep(.el-sub-menu__title) {
-  color: #8b95a5;
-}
-
-html.dark .sider-menu :deep(.el-sub-menu__title:hover) {
-  background: rgba(var(--feige-primary-rgb), 0.12);
-  color: var(--feige-primary-lighter);
-}
-
-html.dark .sider-menu :deep(.el-sub-menu.is-active > .el-sub-menu__title) {
-  color: var(--feige-primary-lighter);
-}
-
-/* 暗色头部 */
-html.dark .header-title {
-  color: #f0f1f3;
-}
-
-html.dark .collapse-btn {
-  color: #8b95a5;
-}
-
+html.dark .user-info:hover,
 html.dark .collapse-btn:hover {
-  background: rgba(var(--feige-primary-rgb), 0.12);
-  color: var(--feige-primary-lighter);
+  background: var(--feige-surface-hover);
+  border-color: var(--feige-border-color-strong);
 }
 
-html.dark .username {
-  color: #f0f1f3;
-}
-
-html.dark .user-info:hover {
-  background: rgba(var(--feige-primary-rgb), 0.08);
+html.dark .layout-main {
+  background:
+    radial-gradient(1200px 560px at 8% -10%, rgba(126, 168, 255, 0.12), transparent 62%),
+    linear-gradient(180deg, #0d192b 0%, var(--feige-bg) 360px);
 }
 </style>

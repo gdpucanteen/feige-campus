@@ -288,6 +288,47 @@ describe('审计日志页（V2）', () => {
   })
 
 
+  /* 7.补.63：操作人从手输 UUID 改成「从本次结果里选 + 手输兜底」，三条用例钉住它的边界。 */
+  it('操作人下拉只列本次结果里出现过的人，按角色 + 完整 ID 去重', async () => {
+    mockAdminApi.listAuditLogs.mockResolvedValue(pageBody([
+      row({ id: 'a-1', actorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', actorRole: 'SCHOOL_ADMIN' }),
+      row({ id: 'a-2', actorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', actorRole: 'SCHOOL_ADMIN' }),
+      row({ id: 'a-3', actorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00c2', actorRole: 'PLATFORM_ADMIN' }),
+    ]))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.actorOptions.map((item: { id: string }) => item.id)).toEqual(['0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', '0197dddd-7bbb-7ccc-8ddd-eeeeffff00c2'])
+    /* 短 ID 在筛选框里不可辨（两个同前缀的人等于没选），标签必须是完整 UUID */
+    expect(wrapper.vm.actorOptions[0].label).toContain('0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1')
+    wrapper.unmount()
+  })
+
+  it('操作人形状当场校验：空值不报错，非 UUIDv7 标红且提交前拦下', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.actorBad).toBe(false)
+    wrapper.vm.actorId = 'not-a-uuid'
+    await flushPromises()
+    expect(wrapper.vm.actorBad).toBe(true)
+    mockAdminApi.listAuditLogs.mockClear()
+    await wrapper.vm.runQuery()
+    expect(mockAdminApi.listAuditLogs).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('UUIDv7'))
+    wrapper.vm.actorId = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1'
+    await flushPromises()
+    expect(wrapper.vm.actorBad).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('选中的人原样作为 actorId 下发（不是昵称、不是短 ID）；清空后回到只查本人', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.actorId = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00c2'
+    await wrapper.vm.runQuery()
+    expect(mockAdminApi.listAuditLogs).toHaveBeenLastCalledWith(expect.objectContaining({ actorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00c2' }))
+    wrapper.vm.actorId = ''
+    await wrapper.vm.runQuery()
+    expect(mockAdminApi.listAuditLogs).toHaveBeenLastCalledWith(expect.objectContaining({ actorId: undefined }))
+    wrapper.unmount()
+  })
+
   it('读审计失败进 error 态：安全排查不能把"查不到"读成"没发生"', async () => {
     mockAdminApi.listAuditLogs.mockRejectedValueOnce(new V2ApiError({
       code: 'ACCESS_DENIED', number: 40_300, httpStatus: 403, message: '需要管理端角色',

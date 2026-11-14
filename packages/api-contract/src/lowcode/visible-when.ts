@@ -7,12 +7,19 @@
  *  - 求值上下文缺失（字段不存在）时 eq/ne 判 false、exists 判 false、not_exists 判 true——
  *    唯 not_exists 的"缺席即真"是条件本身的语义，其余缺失一律按条件不成立处理：
  *    数据未达（加载中/绑定失败）不隐藏内容，避免把数据故障放大成整页空白（失败可见哲学的显示面）。
+ *  - 节点级 `onMissing: 'hide'` 由渲染层在"完全没有 overlay"时先行处理；本函数只负责有数据后的算子求值。
  * 本函数不做白名单校验（fieldPath 形态/operator 枚举由 Page Schema 校验器与编辑器入口负责）。
  */
 
 export interface LowcodeVisibleWhenCondition {
   fieldPath: string
   operator: 'eq' | 'ne' | 'exists' | 'not_exists'
+  /**
+   * 数据绑定取数失败/尚未返回时的显隐策略。
+   * 缺省 show：保持既有 fail-open（数据未达不把内容隐藏）。
+   * hide：能力门等必须 fail-closed 的入口使用——取不到能力位就不显示入口。
+   */
+  onMissing?: 'show' | 'hide'
   value?: string | number | boolean
 }
 

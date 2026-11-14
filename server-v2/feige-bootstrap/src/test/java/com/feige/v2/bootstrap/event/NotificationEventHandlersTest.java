@@ -444,6 +444,60 @@ class NotificationEventHandlersTest {
     }
 
     @Test
+    @DisplayName("errand.riderInvited：被邀骑手收「有人点名请你接单」，操作者记 system（同一单一骑手只提醒一次）")
+    void errandRiderInvitedNotifiesRider() {
+        PublicId orderId = PublicId.random();
+        PublicId rider = PublicId.random();
+        PublicId inviteId = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.ERRAND_RIDER_INVITED,
+                PublicId.random().value(), TENANT, orderId, Map.of(
+                        "orderId", orderId.value(),
+                        "riderId", rider.value(),
+                        "inviteId", inviteId.value(),
+                        "orderNo", "E202611110001",
+                        "ttlMinutes", "360",
+                        "tenantId", TENANT));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.trade.queue", "errand.riderInvited",
+                trade::onErrandRiderInvited, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        NotificationFact fact = wiring.facts.rows.values().iterator().next();
+        assertThat(fact.recipientId()).isEqualTo(rider);
+        // actor 为空 → system 段：换哪个管理员来邀，同一单同一骑手都只留一条事实（不重复打扰）
+        assertThat(fact.dedupeKey())
+                .isEqualTo("system:ERRAND_RIDER_INVITED:errand_order:" + orderId.value());
+        assertThat(fact.kind()).isEqualTo(TradeOrderNotificationHandler.KIND_ERRAND_RIDER_INVITE);
+        assertThat(fact.title()).isEqualTo("有人点名请你接单");
+        assertThat(fact.body()).contains("E202611110001").contains("360");
+        assertThat(fact.route()).isEqualTo("/v2/pages-trade/rider-invites/index");
+        // 接通知：同一份事实必须真的扇到 WS（App 红点/实时帧），不是只落库——
+        // 渠道载荷要带 notificationId 与 route，小程序 realtime-notify 靠 notificationId 认帧、靠 route 跳页。
+        assertThat(wiring.websocket.sent).hasSize(1);
+        com.feige.v2.platform.notification.NotificationDelivery ws = wiring.websocket.sent.get(0);
+        assertThat(ws.notificationId()).isEqualTo(fact.id());
+        assertThat(ws.recipientId()).isEqualTo(rider);
+        assertThat(ws.kind()).isEqualTo(TradeOrderNotificationHandler.KIND_ERRAND_RIDER_INVITE);
+        assertThat(ws.route()).isEqualTo("/v2/pages-trade/rider-invites/index");
+    }
+
+    @Test
+    @DisplayName("errand.riderInvited 缺 riderId：死信，不落半条事实")
+    void errandRiderInvitedMissingRiderGoesDead() {
+        PublicId orderId = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.ERRAND_RIDER_INVITED,
+                PublicId.random().value(), TENANT, orderId, Map.of(
+                        "orderId", orderId.value(),
+                        "tenantId", TENANT));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.trade.queue", "errand.riderInvited",
+                trade::onErrandRiderInvited, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+        assertThat(wiring.facts.rows).isEmpty();
+    }
+
+    @Test
     @DisplayName("secondhand.shipped 缺 buyerId：死信，不落半条事实")
     void shippedMissingBuyerGoesDead() {
         PublicId orderId = PublicId.random();
@@ -558,7 +612,7 @@ class NotificationEventHandlersTest {
                 "payment.succeeded", "refund.succeeded");
         assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
                 "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted",
-                "errand.riderApproved", "errand.riderDenied");
+                "errand.riderApproved", "errand.riderDenied", "errand.riderInvited");
         // accessPolicy.changed（策略版本变更 → 内容侧失效/重索引）登记后 search 队列共 5 种事件
         assertThat(registry.registeredEventTypes("feige.v2.search.queue")).containsExactly(
                 "search.indexUpsert", "search.indexDelete", "content.published", "content.stateChanged",

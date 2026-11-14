@@ -4,7 +4,7 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-mv">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
+    <feige-loading v-if="state === 'loading'" :text="t('mini.tpl.loading-2')" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -30,9 +30,9 @@
         </text>
         <template v-else>
           <text class="v2-mv__meta">
-            {{ t('mini.tpl.after-expiry-items-are-delisted-oldest-first') }} {{ expiryPreview.affected.length }} {{ t('mini.tpl.items-items-in-active-trades-excluded') }}
+            {{ t('mini.tpl.after-expiry-items-are-delisted-oldest-first') }} {{ expiryAffected.length }} {{ t('mini.tpl.items-items-in-active-trades-excluded') }}
           </text>
-          <text v-for="item in expiryPreview.affected" :key="item.id" class="v2-mv__meta">
+          <text v-for="item in expiryAffected" :key="item.id" class="v2-mv__meta">
             · {{ item.title }}
           </text>
         </template>
@@ -88,6 +88,7 @@
 
 <script setup lang="ts">
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -107,10 +108,12 @@ import { runPaymentFlow } from '../../payments/payment-flow'
 import type { SecondhandCreditScore, SecondhandExpiryPreview, SecondhandMembershipView, UserRatingSummary } from '../../services/api/trade'
 import { errorTextOf, describePageError, type PageErrorKind } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+usePageTitle('mini.page.membership')
 const isH5 = process.env.TARO_ENV === 'h5'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
@@ -137,6 +140,12 @@ const errorLines = ref<string[]>([])
 const purchasablePlans = computed(() => (view.value?.plans ?? []).filter((plan) => plan.enabled))
 /** 当前生效权益：到期后服务端不再返回，前端不自行判断会员状态。 */
 const entitlement = computed(() => view.value?.entitlement ?? null)
+/**
+ * 到期影响清单（7.补.81）：模板直接吃 `expiryPreview.affected.length`，
+ * 只要响应里少了这个数组（老服务端 / 灰度期 / 部分字段缺失），渲染就抛 TypeError，
+ * 整页被 app.ts 的崩溃遮罩盖住。这里统一兜底成空数组，最坏也只是不显示清单。
+ */
+const expiryAffected = computed(() => expiryPreview.value?.affected ?? [])
 
 async function load(): Promise<void> {
   state.value = 'loading'
@@ -248,7 +257,7 @@ async function purchase(): Promise<void> {
 
 void load()
 
-defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryPreview, selectedPlan, purchasablePlans, load, purchase, formatYuan, formatDate })
+defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryPreview, expiryAffected, selectedPlan, purchasablePlans, load, purchase, formatYuan, formatDate })
 </script>
 
 <style lang="scss">
@@ -268,7 +277,7 @@ defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryP
     background: transparent;
     padding: 28rpx 0;
     margin-bottom: 0;
-    border-bottom: 1rpx solid var(--feige-hairline);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
     display: flex;
     flex-direction: column;
     gap: 10rpx;
@@ -288,7 +297,9 @@ defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryP
 
     &--selected {
       background: var(--feige-surface-muted);
-      box-shadow: none;
+      /* 只换底色时，"选中"和"禁用"长得一模一样（灰底无边框）。
+         用 inset 描边标出选中，且不引起 2rpx 的高度跳动。 */
+      box-shadow: inset 0 0 0 2rpx var(--feige-text);
       transform: none;
     }
 
@@ -296,7 +307,7 @@ defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryP
   }
 
   &__title {
-    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-size: calc(32rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     color: var(--feige-text);
   }
@@ -309,14 +320,16 @@ defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryP
   }
 
   &__plan-name {
-    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-size: calc(32rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     color: var(--feige-text);
   }
 
   &__price {
     font-size: calc(36rpx * var(--feige-font-scale, 1));
-    color: var(--feige-danger);
+    /* 价格是中性读数，不承载"危险/失败"语义：此前用 --feige-danger-text，
+       与钱包/提现记录里的金额（正文色）不一致，也把整屏染成红色（7.补.81）。 */
+    color: var(--feige-text);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
@@ -324,7 +337,7 @@ defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryP
   &__score {
     font-size: calc(48rpx * var(--feige-font-scale, 1));
     font-weight: 700;
-    color: var(--feige-success);
+    color: var(--feige-success-text);
     font-variant-numeric: tabular-nums;
   }
 
@@ -336,7 +349,7 @@ defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryP
 
   &__error {
     font-size: calc(24rpx * var(--feige-font-scale, 1));
-    color: var(--feige-danger);
+    color: var(--feige-danger-text);
     margin-top: 8rpx;
   }
 
@@ -345,14 +358,14 @@ defineExpose({ state, errorText, view, entitlement, rating, creditScore, expiryP
     height: 84rpx;
     line-height: 84rpx;
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-on-cta);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     &::after { border: 0; }
     &:active { transform: scale(0.98); background: var(--feige-cta-press); }
-    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   }
 }
 </style>

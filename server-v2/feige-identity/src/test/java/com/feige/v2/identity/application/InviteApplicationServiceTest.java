@@ -724,7 +724,7 @@ class InviteApplicationServiceTest {
 
         void register(PublicId accountId, long tenantId, String displayName) {
             rows.put(accountId, new Account(accountId, PublicId.random(), tenantId, displayName,
-                    AccountStatus.ACTIVE, null, null, T0, T0, null, null, null, null, null, null, 1L));
+                    AccountStatus.ACTIVE, null, null, T0, T0, null, null, null, null, null, null, null, 1L));
         }
 
         @Override
@@ -750,6 +750,15 @@ class InviteApplicationServiceTest {
         @Override
         public CursorPage<Account> listByTenant(long tenantId, PublicId afterAccountId, int limit) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<Account> findExpiredBans(Instant now, int limit) {
+            return rows.values().stream()
+                    .filter(a -> a.status() == AccountStatus.DISABLED)
+                    .filter(a -> a.bannedUntil() != null && !a.bannedUntil().isAfter(now))
+                    .limit(Math.max(1, limit))
+                    .toList();
         }
     }
 

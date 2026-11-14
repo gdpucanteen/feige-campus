@@ -144,6 +144,23 @@ describe('editor-preview-v3', () => {
     wrapper.unmount()
   })
 
+  it('页头标题优先 titleI18nKey；无 key 时回退单语 title', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-1')
+    pushDocument('editor-1', 1)
+    await flushPromises()
+    expect(wrapper.find('.preview-header strong').text()).toBe('校园首页')
+
+    const literal = instantiateTemplate('campus-home-v1')
+    delete literal.pageMeta.titleI18nKey
+    literal.pageMeta.title = '单语标题'
+    pageChannel().emit(createLowcodePreviewMessage({
+      schema: literal, theme: 'light', sourceId: 'editor-1', revision: 2,
+    }))
+    await flushPromises()
+    expect(wrapper.find('.preview-header strong').text()).toBe('单语标题')
+    wrapper.unmount()
+  })
+
   it('点击节点壳回传 tap 消息（携带会话 sourceId 与节点/区域）；无会话时不回传', async () => {
     const wrapper = await mountPreview('?sourceId=editor-9')
     pushDocument('editor-9', 1)

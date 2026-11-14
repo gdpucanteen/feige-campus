@@ -40,7 +40,7 @@ const nameStyle = computed<CSSProperties>(() => ({
 }))
 /** 计数行内：随主字号等比小一档；颜色继承容器（textColor 已注入 chipStyle）。 */
 const countStyle = computed<CSSProperties>(() => ({
-  fontSize: props.fontSize !== undefined ? `calc(${Math.max(16, Math.round(props.fontSize * 0.9))}rpx * var(--feige-font-scale, 1))` : 'calc(22rpx * var(--feige-font-scale, 1))',
+  fontSize: props.fontSize !== undefined ? `calc(${Math.max(16, Math.round(props.fontSize * 0.9))}rpx * var(--feige-font-scale, 1))` : 'calc(24rpx * var(--feige-font-scale, 1))',
 }))
 
 function onTap(): void { emit('tap') }

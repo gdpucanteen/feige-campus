@@ -113,7 +113,7 @@ onUnmounted(stopBackspaceRepeat)
   display: flex;
   flex-direction: column;
   background: var(--feige-bg);
-  border-top: 1rpx solid var(--feige-border);
+  border-top: var(--feige-divider-width) solid var(--feige-divider-color);
   position: relative;
   /* 面板入场（统一 bottom-sheet 口径）：自底部上滑 300ms */
   animation: feige-emoji-rise 300ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -132,7 +132,8 @@ onUnmounted(stopBackspaceRepeat)
   flex: 1;
   text-align: center;
   font-size: calc(38rpx * var(--feige-font-scale, 1));
-  padding: 8rpx 0 12rpx;
+  /* 分类 tab 原 8/12rpx 留白时整行约 66rpx(33px)，抬到 14/16 后约 76rpx(38px) 并保持文字基线稳定 */
+  padding: 14rpx 0 16rpx;
   opacity: 0.45;
   position: relative;
   transition: opacity 120ms ease, transform 120ms ease;
@@ -173,7 +174,8 @@ onUnmounted(stopBackspaceRepeat)
   width: 12.5%; /* 每行 8 个 */
   text-align: center;
   font-size: calc(48rpx * var(--feige-font-scale, 1));
-  padding: 8rpx 0;
+  /* 8rpx 上下留白时单格约 78rpx(39px)，低于 44px 触控基线；加到 14rpx 后约 90rpx(45px) */
+  padding: 14rpx 0;
   line-height: 1.3;
   /* 选中弹跳：scale 1→1.3→1，150ms 弹簧曲线（按压放大、松手回弹） */
   transition: transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -183,8 +185,9 @@ onUnmounted(stopBackspaceRepeat)
   position: absolute;
   right: 20rpx;
   bottom: calc(20rpx + env(safe-area-inset-bottom));
-  width: 72rpx;
-  height: 72rpx;
+  /* 72rpx=36px，浮在面板右下角的手指目标，抬到 88rpx(44px) 才算合格热区 */
+  width: 88rpx;
+  height: 88rpx;
   border-radius: 50%;
   background: var(--feige-surface-muted);
   display: flex;

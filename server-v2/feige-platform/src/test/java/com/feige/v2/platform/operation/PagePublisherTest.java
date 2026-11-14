@@ -73,6 +73,10 @@ class PagePublisherTest {
         return publisher.submitRevision(tenant, templateId, schema, pages.template(templateId).orElseThrow().version());
     }
 
+    private PageModel.Revision submit(PublicId id, String schema) {
+        return publisher.submitRevision(tenant, id, schema, pages.template(id).orElseThrow().version());
+    }
+
     /** 发布即激活（v1 语义）：publish() 同步推进到 PUBLISHED 并移动指针。 */
     private PageModel.Release publishAndFinalize(String schema) {
         PageModel.Revision revision = submit(schema);
@@ -94,6 +98,36 @@ class PagePublisherTest {
     }
 
     @Test
+    @DisplayName("同逻辑页多方案：发布新方案后兄弟方案自动归档，运行时仍按 pageKey 取到唯一应用方案")
+    void publishingVariantArchivesSiblingAndKeepsOneAppliedScheme() {
+        PublicId variantId = V2PlatformTestFakes.id();
+        pages.insertTemplate(PageModel.Template.create(variantId, V2PlatformTestFakes.SCHOOL_A,
+                "freshman-guide-b", "freshman-guide", "新生攻略 · 方案B", T0));
+
+        publishAndFinalize(VALID_V3_PAGE);
+        PageModel.Revision variantRevision = submit(variantId, VALID_V3_PAGE);
+        PageModel.Release variantRelease = publisher.publish(tenant, variantId, variantRevision.revision(),
+                pages.template(variantId).orElseThrow().version());
+
+        assertThat(pages.template(templateId).orElseThrow().state()).isEqualTo(PageModel.Template.ARCHIVED);
+        assertThat(pages.template(templateId).orElseThrow().publishedRevision())
+                .as("归档只改状态，历史发布事实保留").isNotNull();
+        assertThat(pages.template(variantId).orElseThrow().state()).isEqualTo(PageModel.Template.PUBLISHED);
+
+        PagePublisher.RuntimePage view = publisher.publishedRuntimePage(tenant, "freshman-guide");
+        assertThat(view.pageKey()).isEqualTo("freshman-guide");
+        assertThat(view.releaseId()).isEqualTo(variantRelease.id().value());
+
+        // 归档不是静默改库：被收起的兄弟方案要投一条 offline 回收事件，渲染 worker 才能删旧产物。
+        assertThat(events.countOf(EventKind.PAGE_RELEASE_REQUESTED)).isEqualTo(3);
+        PagePublisher.PageReleaseRequested archivedEvent =
+                (PagePublisher.PageReleaseRequested) events.ofKind(EventKind.PAGE_RELEASE_REQUESTED).get(2).payload();
+        assertThat(archivedEvent.offline()).isTrue();
+        assertThat(archivedEvent.templateId()).isEqualTo(templateId.value());
+        assertThat(archivedEvent.revision()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("运行时读取：没有 PUBLISHED 版本按 404，不用草稿冒充线上")
     void runtimePageWithoutPublishedReleaseIs404() {
         submit("{\"blocks\":[]}");
@@ -111,6 +145,73 @@ class PagePublisherTest {
                 java.util.Set.of());
         assertThatThrownBy(() -> publisher.publishedRuntimePage(outsider, "freshman-guide"))
                 .isInstanceOf(V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("下线：线上 release 标 ROLLED_BACK、模板转 ARCHIVED，并投 offline 回收事件")
+    void offlineArchivesPublishedPageAndEmitsOfflineEvent() {
+        PageModel.Release published = publishAndFinalize(VALID_V3_PAGE);
+        PageModel.Template before = pages.template(templateId).orElseThrow();
+
+        PageModel.Release offline = publisher.offline(tenant, templateId, before.version());
+
+        assertThat(offline.id()).isEqualTo(published.id());
+        assertThat(offline.state()).isEqualTo(PageModel.Release.ROLLED_BACK);
+        assertThat(pages.template(templateId).orElseThrow().state()).isEqualTo(PageModel.Template.ARCHIVED);
+        assertThatThrownBy(() -> publisher.publishedRuntimePage(tenant, "freshman-guide"))
+                .as("下线后运行时必须 404，不能继续读旧 release")
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+        assertThat(events.countOf(EventKind.PAGE_RELEASE_REQUESTED)).isEqualTo(2);
+        PagePublisher.PageReleaseRequested event =
+                (PagePublisher.PageReleaseRequested) events.ofKind(EventKind.PAGE_RELEASE_REQUESTED).get(1).payload();
+        assertThat(event.offline()).isTrue();
+        assertThat(event.templateId()).isEqualTo(templateId.value());
+        assertThat(event.revision()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("下线：草稿或已归档页面没有线上版本，按 CONTENT_STATE_TRANSITION_DENIED 拒绝")
+    void offlineRejectsTemplateWithoutPublishedVersion() {
+        PageModel.Template draft = pages.template(templateId).orElseThrow();
+        assertThatThrownBy(() -> publisher.offline(tenant, templateId, draft.version()))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.CONTENT_STATE_TRANSITION_DENIED));
+
+        publishAndFinalize(VALID_V3_PAGE);
+        PageModel.Template published = pages.template(templateId).orElseThrow();
+        publisher.offline(tenant, templateId, published.version());
+        PageModel.Template archived = pages.template(templateId).orElseThrow();
+        assertThatThrownBy(() -> publisher.offline(tenant, templateId, archived.version()))
+                .as("ARCHIVED 不是可再次下线的线上态")
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.CONTENT_STATE_TRANSITION_DENIED));
+    }
+
+    @Test
+    @DisplayName("下线：模板版本不是期望值按 OPTIMISTIC_LOCK_CONFLICT 拒绝")
+    void offlineRejectsStaleTemplateVersion() {
+        publishAndFinalize(VALID_V3_PAGE);
+        PageModel.Template current = pages.template(templateId).orElseThrow();
+        assertThatThrownBy(() -> publisher.offline(tenant, templateId, current.version() + 1))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT));
+    }
+
+    @Test
+    @DisplayName("下线后可重新发布历史 revision：ARCHIVED 不是不可逆终态")
+    void archivedTemplateCanBeRepublished() {
+        publishAndFinalize(VALID_V3_PAGE);
+        PageModel.Template published = pages.template(templateId).orElseThrow();
+        publisher.offline(tenant, templateId, published.version());
+
+        PageModel.Template archived = pages.template(templateId).orElseThrow();
+        PageModel.Release republished = publisher.publish(tenant, templateId, 1, archived.version());
+
+        assertThat(republished.state()).isEqualTo(PageModel.Release.PUBLISHED);
+        assertThat(pages.template(templateId).orElseThrow().state()).isEqualTo(PageModel.Template.PUBLISHED);
+        assertThat(publisher.publishedRuntimePage(tenant, "freshman-guide").revision()).isEqualTo(1);
+        assertThat(events.countOf(EventKind.PAGE_RELEASE_REQUESTED)).isEqualTo(3);
     }
 
     @Test
@@ -369,6 +470,45 @@ class PagePublisherTest {
         public Optional<PageModel.Template> findBySlug(long tenantId, String slug) {
             return templates.values().stream()
                     .filter(row -> row.tenantId() == tenantId && row.slug().equals(slug)).findFirst();
+        }
+
+        @Override
+        public Optional<PageModel.Template> findAppliedByPageKey(long tenantId, String pageKey) {
+            return templates.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && row.pageKey().equals(pageKey)
+                            && PageModel.Template.PUBLISHED.equals(row.state())
+                            && row.publishedRevision() != null)
+                    .findFirst();
+        }
+
+        @Override
+        public List<PageModel.ArchivedSibling> archivePublishedSiblings(long tenantId, String pageKey,
+                                                                       PublicId exceptTemplateId,
+                                                                       java.time.Instant at) {
+            List<PageModel.ArchivedSibling> archived = new ArrayList<>();
+            for (PageModel.Template row : List.copyOf(templates.values())) {
+                if (row.tenantId() != tenantId || !row.pageKey().equals(pageKey)
+                        || row.id().equals(exceptTemplateId)
+                        || !PageModel.Template.PUBLISHED.equals(row.state())) {
+                    continue;
+                }
+                for (PageModel.Release release : List.copyOf(releases.values())) {
+                    if (release.templateId().equals(row.id())
+                            && PageModel.Release.PUBLISHED.equals(release.state())) {
+                        archived.add(new PageModel.ArchivedSibling(row.id(), release.id(), release.revision()));
+                    }
+                }
+                templates.put(row.id(), new PageModel.Template(row.id(), row.tenantId(), row.slug(), row.pageKey(),
+                        row.name(), PageModel.Template.ARCHIVED, row.headRevision(), row.publishedRevision(),
+                        row.version() + 1, row.createdAt(), at));
+                for (PageModel.Release release : List.copyOf(releases.values())) {
+                    if (release.templateId().equals(row.id())
+                            && PageModel.Release.PUBLISHED.equals(release.state())) {
+                        releases.put(release.id(), release.rolledBack());
+                    }
+                }
+            }
+            return archived;
         }
 
         @Override

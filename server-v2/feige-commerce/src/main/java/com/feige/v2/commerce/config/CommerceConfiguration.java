@@ -3,6 +3,9 @@ package com.feige.v2.commerce.config;
 import java.time.Duration;
 import java.util.Objects;
 
+import com.feige.v2.commerce.application.SecondhandOrderOpenCaseAdapter;
+import com.feige.v2.commerce.application.SecondhandPayoutHoldService;
+import com.feige.v2.commerce.application.SecondhandSellerDebtService;
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandEvidenceService;
 import com.feige.v2.commerce.application.ErrandLocationService;
@@ -121,8 +124,11 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.settlements(), ports.payments(), ports.riderEligibility(), ports.notifications(),
                 ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy,
                 unitOfWork, evidenceService, locationService, receiptCodes, ports.errandDisputes(),
-                ports.errandPhoneWindows(), ports.riderProfiles());
+                ports.errandPhoneWindows(), ports.riderProfiles(), ports.secondhandOrders());
         errands.setMetrics(metrics);
+        // V171 合票代收：下单时要读来源二手订单冻结的运费，才能判定"这笔钱已经随商品款收妥"。
+        // 不注入的后果是这一功能静默关闭（跑腿单永远停在 UNPAID、骑手抢不到单），所以生产装配必须显式给。
+        errands.setSecondhandFeeSnapshots(ports.feeSnapshots());
         // 商品与骑手自助是"同一批事实的第二批入口"：商品发布要复用同一套幂等表与发号器，
         // 否则两条入口各自 claim 同一把 Idempotency-Key，重试就会造出两条在架商品/两次建档。
         // 库存行初值也由发布落（ensureStock 幂等），否则预占侧缺行等同售罄，所有下单必失败。
@@ -148,12 +154,29 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.time());
         // P1-S8：仲裁裁决同事务落败诉扣分；credit 晚于 trades 构造，setter 补线。
         trades.setCreditService(credit);
+        // V155：二手全额退款 ⇒ 收口"还没开始跑"的跑腿单（同一笔钱不再驱动两次履约）。
+        trades.setErrandInvalidation(errands::invalidateSource);
+        // V172 卖家包邮：平台垫付的那一趟，二手结算放款时从卖家净额扣回。
+        // compose 内部闭环（两个对象都在这里），不注入的后果是垫付永远收不回来。
+        trades.setErrandAdvances(errands);
+        // V173 售后冻结：确认收货后货款先冻、到期解冻；天数(0..30)由运营在后台配，代码不写死。
+        SecondhandPayoutHoldService payoutHolds = new SecondhandPayoutHoldService(
+                ports.payoutHoldSettings(), ports.payoutHolds(),
+                new SecondhandOrderOpenCaseAdapter(ports.secondhandOrders()));
+        trades.setPayoutHolds(payoutHolds);
+        // V177 卖家欠款台账（§12.2 第二层；V179 起不再产生新行）：提现/发布两处闸门、
+        // 退款成交即冲销。风险准备金（V177 第三层）已于 V181 整体拆除，这里只剩台账。
+        SecondhandSellerDebtService sellerDebts = new SecondhandSellerDebtService(ports.sellerDebts());
+        trades.setSellerDebts(sellerDebts);
+        listings.setSellerDebts(sellerDebts);
+        trades.setErrandPickup(new com.feige.v2.commerce.application.SecondhandErrandPickupAdapter(
+                ports.errandOrders()));
         RiderApplicationService riders = new RiderApplicationService(ports.riderProfiles(), ports.riderDocuments(),
                 ports.riderEligibility(), ports.errandOrders(), ports.errandEvidenceMedia(), ports.events(),
                 ports.identifiers(), ports.time(), riderTermsVersion);
         riders.setMetrics(metrics);
         return new CommerceServices(trades, errands, evidenceService, locationService, receiptCodes,
-                listings, riders, policy, membership, credit);
+                listings, riders, policy, membership, credit, payoutHolds, sellerDebts);
     }
 
     /** 端口清单：由基础设施层（feige-infrastructure/db/commerce）提供实现。 */
@@ -184,7 +207,10 @@ public record CommerceConfiguration(CommercePolicy policy) {
                              SecondhandMembershipEntitlementRepository membershipEntitlements,
                              StudentVerificationSnapshotPort studentVerifications,
                              SecondhandCreditRepository creditStore,
-                             SecondhandFeeSnapshotRepository feeSnapshots) {
+                             SecondhandFeeSnapshotRepository feeSnapshots,
+                             com.feige.v2.commerce.port.SecondhandPayoutHoldSettingsRepository payoutHoldSettings,
+                             com.feige.v2.commerce.port.SecondhandPayoutHoldRepository payoutHolds,
+                             com.feige.v2.commerce.port.SecondhandSellerDebtRepository sellerDebts) {
 
         /** 收货码展示密文端口的应用侧别名（实现由基础设施用 AesGcmCipher 提供）。 */
         public interface ErrandReceiptServiceCipher extends
@@ -220,6 +246,9 @@ public record CommerceConfiguration(CommercePolicy policy) {
             Objects.requireNonNull(studentVerifications, "studentVerifications");
             Objects.requireNonNull(creditStore, "creditStore");
             Objects.requireNonNull(feeSnapshots, "feeSnapshots");
+            Objects.requireNonNull(payoutHoldSettings, "payoutHoldSettings");
+            Objects.requireNonNull(payoutHolds, "payoutHolds");
+            Objects.requireNonNull(sellerDebts, "sellerDebts");
         }
     }
 
@@ -233,7 +262,9 @@ public record CommerceConfiguration(CommercePolicy policy) {
                                    RiderApplicationService riders,
                                    SecondhandPolicyApplicationService policy,
                                    SecondhandMembershipApplicationService membership,
-                                   SecondhandCreditApplicationService credit) {
+                                   SecondhandCreditApplicationService credit,
+                                   SecondhandPayoutHoldService payoutHolds,
+                                   SecondhandSellerDebtService sellerDebts) {
 
         public CommerceServices {
             Objects.requireNonNull(trades, "trades");
@@ -246,6 +277,8 @@ public record CommerceConfiguration(CommercePolicy policy) {
             Objects.requireNonNull(policy, "policy");
             Objects.requireNonNull(membership, "membership");
             Objects.requireNonNull(credit, "credit");
+            Objects.requireNonNull(payoutHolds, "payoutHolds");
+            Objects.requireNonNull(sellerDebts, "sellerDebts");
         }
     }
 }

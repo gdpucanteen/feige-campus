@@ -76,6 +76,54 @@ class SecondhandFeeSnapshotApplicationTest {
     }
 
     @Test
+    void placeOrderMergesBuyerPaidErrandFeeIntoOneTicket() {
+        TimeProvider.MutableTimeProvider time = TimeProvider.mutable(T0);
+        CommerceFakes.SecondhandOrders orders = new CommerceFakes.SecondhandOrders();
+        CommerceFakes.Reservations reservations = new CommerceFakes.Reservations();
+        CommerceFakes.Settlements settlements = new CommerceFakes.Settlements();
+        CommerceFakes.Payments payments = new CommerceFakes.Payments();
+        CommerceFakes.Notifications notifications = new CommerceFakes.Notifications();
+        CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
+        CommerceFakes.Events events = new CommerceFakes.Events();
+        CommerceFakes.Audit audit = new CommerceFakes.Audit();
+        CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
+        CommerceFakes.SecondhandSettings settings = new CommerceFakes.SecondhandSettings();
+        CommerceFakes.MembershipEntitlements memberships = new CommerceFakes.MembershipEntitlements();
+        RecordingFeeSnapshots snapshots = new RecordingFeeSnapshots();
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        PublicId listing = PublicId.random();
+        reservations.stock(listing, 1);
+        SecondhandGlobalSettings defaults = SecondhandGlobalSettings.defaults();
+        settings.put(1, new SecondhandGlobalSettings(defaults.quota(), defaults.membership(),
+                defaults.graduationSeason(), defaults.imRetention(), defaults.moderation(), defaults.expiryHandling(),
+                defaults.notificationTemplates(), new SecondhandGlobalSettings.FeePolicy(500, 1_000, 0, 0)));
+
+        TradeApplicationService service = new TradeApplicationService(orders, reservations, settlements, payments,
+                notifications, idempotency, events, audit, identifiers, time, commercePolicy(), UnitOfWork.passthrough(),
+                verified(), settings, memberships, snapshots);
+
+        // 商品 100 元 + 买家服务费 5 元 + 跑腿费 3 元 = 一次付 108 元（owner 口述的"五十块 + 五块运费一起付"）
+        TradeApplicationService.PlaceSecondhandOrder command = new TradeApplicationService.PlaceSecondhandOrder(
+                TENANT, listing, seller, buyer, "二手教材", Money.ofCnyMinor(10_000), 1, "merge-pay", null, null,
+                Money.ofCnyMinor(300));
+        var placed = service.placeOrder(command, tenant(buyer), IdempotencyKey.of("merge-pay-key"));
+
+        assertThat(placed.price())
+                .as("订单价就是支付意图金额 = 商品款 + 买家服务费 + 跑腿费")
+                .isEqualTo(Money.ofCnyMinor(10_800));
+        SecondhandFeeSnapshot snapshot = snapshots.find(TENANT, placed.orderId()).orElseThrow();
+        assertThat(snapshot.errandFee()).isEqualTo(Money.ofCnyMinor(300));
+        assertThat(snapshot.buyerTotal()).isEqualTo(Money.ofCnyMinor(10_800));
+        assertThat(snapshot.sellerNet())
+                .as("跑腿费一分都不进卖家结算款")
+                .isEqualTo(Money.ofCnyMinor(9_000));
+        assertThat(snapshot.platformRevenue())
+                .as("跑腿费是代收不是平台佣金：平台收入仍只是买家服务费 + 卖家佣金")
+                .isEqualTo(Money.ofCnyMinor(1_500));
+    }
+
+    @Test
     void placeOrderAsActiveMemberFreezesDiscountedFeeSnapshot() {
         TimeProvider.MutableTimeProvider time = TimeProvider.mutable(T0);
         CommerceFakes.SecondhandOrders orders = new CommerceFakes.SecondhandOrders();

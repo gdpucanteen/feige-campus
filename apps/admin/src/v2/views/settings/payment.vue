@@ -202,7 +202,7 @@
     <el-dialog
       v-model="uploadVisible"
       :title="t('admin.v2.paymentVault.dialogTitle', { channel: uploadChannelLabel })"
-      width="640px"
+      width="720px"
       :close-on-click-modal="false"
     >
       <el-alert
@@ -212,7 +212,7 @@
         class="v2-payment-settings__alert"
         :title="t('admin.v2.paymentVault.dialogNote')"
       />
-      <el-form label-width="180px">
+      <el-form label-width="208px">
         <template v-if="uploadChannel === 'WECHAT'">
           <el-form-item label="AppID"><el-input v-model="uploadForm.appId" /></el-form-item>
           <el-form-item :label="t('admin.v2.paymentVault.f.merchantId')"><el-input v-model="uploadForm.merchantId" /></el-form-item>
@@ -468,11 +468,11 @@ onMounted(() => {
 .v2-payment-settings__phase {
   padding: 48px 0;
   text-align: center;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
 }
 
 .v2-payment-settings__phase--error {
-  color: var(--el-color-danger, #d03050);
+  color: var(--el-color-danger, #c2413b);
 }
 
 .v2-payment-settings__channel {
@@ -502,7 +502,8 @@ onMounted(() => {
 .v2-payment-settings__code {
   font-family: var(--el-font-family-mono, 'SFMono-Regular', Consolas, monospace);
   font-size: 12px;
-  background: var(--feige-primary-5, rgba(79, 70, 229, 0.05));
+  background: var(--feige-surface);
+  border: 1px solid var(--feige-border-color);
   border-radius: 4px;
   padding: 2px 6px;
   word-break: break-all;
@@ -514,7 +515,7 @@ onMounted(() => {
 }
 
 .v2-payment-settings__absent {
-  color: var(--feige-text-secondary, #a8abb2);
+  color: var(--feige-text-secondary, #5a6e8a);
 }
 
 .v2-payment-settings__collapse {
@@ -527,7 +528,8 @@ onMounted(() => {
   font-family: var(--el-font-family-mono, 'SFMono-Regular', Consolas, monospace);
   font-size: 12px;
   line-height: 1.7;
-  background: var(--feige-primary-5, rgba(79, 70, 229, 0.05));
+  background: var(--feige-surface);
+  border: 1px solid var(--feige-border-color);
   border-radius: 6px;
   white-space: pre-wrap;
   word-break: break-all;

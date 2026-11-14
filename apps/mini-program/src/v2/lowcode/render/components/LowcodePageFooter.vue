@@ -65,7 +65,7 @@ function onPress(btn: FooterButton): void {
   align-items: center;
   gap: 20rpx;
   padding: 20rpx 24rpx;
-  border-top: 1rpx solid var(--feige-hairline);
+  border-top: var(--feige-divider-width) solid var(--feige-divider-color);
 }
 .lowcode-page-footer--safe {
   padding-bottom: calc(20rpx + env(safe-area-inset-bottom));
@@ -87,7 +87,7 @@ function onPress(btn: FooterButton): void {
 }
 .lowcode-page-footer__button--primary {
   background: var(--feige-cta);
-  color: #ffffff;
+  color: var(--feige-on-cta);
 }
 .lowcode-page-footer__button--secondary {
   background: var(--feige-surface-muted);

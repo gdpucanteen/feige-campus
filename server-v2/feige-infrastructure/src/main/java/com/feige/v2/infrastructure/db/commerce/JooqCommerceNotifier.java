@@ -52,8 +52,9 @@ public final class JooqCommerceNotifier implements NotificationPort {
             field(name("notification", "created_at"), java.time.LocalDateTime.class);
 
     private static final int KIND_WIDTH = 32;
-    private static final int DEDUPE_WIDTH = 160;
+    private static final int DEDUPE_WIDTH = 191;
     private static final String TARGET_TYPE_ORDER = "order";
+    private static final String TARGET_TYPE_LISTING = "listing";
 
     /**
      * 模板键 → 展示文案（标题 / 正文模板）。
@@ -70,6 +71,8 @@ public final class JooqCommerceNotifier implements NotificationPort {
             java.util.Map.entry("secondhand.order.completed", new String[]{"交易已完成", "订单 {orderNo} 已完成"}),
             java.util.Map.entry("secondhand.order.closed", new String[]{"订单已关闭", "订单 {orderNo} 已关闭"}),
             java.util.Map.entry("secondhand.price.dropped", new String[]{"商品已降价", "订单 {orderNo} 的商品已降价"}),
+            java.util.Map.entry("secondhand.want.price_dropped",
+                    new String[]{"你想要的商品降价了", "《{title}》现在售价 {priceLabel}，快来看看"}),
             java.util.Map.entry("secondhand.refund.requested",
                     new String[]{"买家申请退款", "订单 {orderNo} 有新的退款申请，请尽快处理"}),
             java.util.Map.entry("secondhand.refund.approved",
@@ -96,10 +99,21 @@ public final class JooqCommerceNotifier implements NotificationPort {
             java.util.Map.entry("errand.dispute.opened", new String[]{"争议已开启", "订单 {orderNo} 已开启争议"}),
             java.util.Map.entry("errand.auto-completed", new String[]{"订单已自动完成", "订单 {orderNo} 已到期自动完成"}),
             java.util.Map.entry("errand.auto-completion.blocked",
-                    new String[]{"自动完成被阻断", "订单 {orderNo} 自动完成被阻断，请查看详情"}));
+                    new String[]{"自动完成被阻断", "订单 {orderNo} 自动完成被阻断，请查看详情"}),
+            // V155 来源失效补偿：第二句刻意写清"钱怎么办"，避免用户以为要自己去找客服要钱。
+            java.util.Map.entry("errand.source-invalidated",
+                    new String[]{"跑腿订单已关闭", "订单 {orderNo} 因来源交易退款已关闭，跑腿费将原路退回"}),
+            java.util.Map.entry("errand.source-refunded-pending",
+                    new String[]{"来源交易已退款，配送待处置",
+                            "订单 {orderNo} 的来源交易已退款；你已在履约，请联系客服处理补偿"}));
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
+
+    /** 本适配器认识的全部模板键；供 {@code JooqCommerceNotifierKeysTest} 与领域清单对账。 */
+    static java.util.Set<String> copyKeys() {
+        return COPY.keySet();
+    }
 
     public JooqCommerceNotifier(DSLContext dsl, AesGcmCipher cipher) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
@@ -112,7 +126,10 @@ public final class JooqCommerceNotifier implements NotificationPort {
         if (notice.templateKey().length() > KIND_WIDTH) {
             throw ErrorCode.VALIDATION_FAILED.of("模板键超过 " + KIND_WIDTH + " 字符列宽: " + notice.templateKey());
         }
-        String dedupeKey = notice.templateKey() + ":" + notice.relatedOrderId().value();
+        // dedupe key 带目标维度：订单通知与商品通知（如降价）即便 relatedId 碰巧同值也不会互相抑制。
+        // 降价通知的去重粒度：调用方把"新价"拼进 params 不合适（params 不进 key），
+        // 改价应用服务靠 CAS 版本天然幂等（重放要么 409 要么无价差），这里 key=template:target:listingId 已足够。
+        String dedupeKey = notice.templateKey() + ":" + notice.targetType() + ":" + notice.relatedId().value();
         if (dedupeKey.length() > DEDUPE_WIDTH) {
             throw ErrorCode.VALIDATION_FAILED.of("通知去重键超过 " + DEDUPE_WIDTH + " 字符列宽: " + dedupeKey);
         }
@@ -122,6 +139,8 @@ public final class JooqCommerceNotifier implements NotificationPort {
         String body = copy == null
                 ? new String(Json.params(notice.params()), java.nio.charset.StandardCharsets.UTF_8)
                 : render(copy[1], notice.params());
+        String targetType = NotificationPort.TARGET_LISTING.equals(notice.targetType())
+                ? TARGET_TYPE_LISTING : TARGET_TYPE_ORDER;
         try {
             dsl.insertInto(NOTIFICATIONS)
                     .set(ID, UuidBytes.toBytes(noticeId))
@@ -132,8 +151,8 @@ public final class JooqCommerceNotifier implements NotificationPort {
                     .set(TITLE_CIPHERTEXT, cipher.encrypt(title, aad(noticeId, "title")))
                     .set(BODY_CIPHERTEXT, cipher.encrypt(body, aad(noticeId, "body")))
                     .set(MASKED, 0)
-                    .set(TARGET_TYPE, TARGET_TYPE_ORDER)
-                    .set(TARGET_ID, UuidBytes.toBytes(notice.relatedOrderId().uuid()))
+                    .set(TARGET_TYPE, targetType)
+                    .set(TARGET_ID, UuidBytes.toBytes(notice.relatedId().uuid()))
                     .set(CREATED_AT, CommerceValues.utc(notice.at()))
                     .execute();
         } catch (RuntimeException ex) {

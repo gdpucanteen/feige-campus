@@ -1,0 +1,40 @@
+file,total_lines,read_to_line,read_mode,notes
+packages/api-contract/openapi.yaml,19935,19935,分段通读,1-2000/2053-3253/3253-4453/4453-5653/5653-6853/6853-8053/8053-9253/9253-10453/10453-11653/11653-12853/12853-14153/14153-15453/15453-16753/16753-18013/18000-18060/18880-19935；paths 全量 grep 390 条
+packages/api-contract/generated/typescript/schema.d.ts,34689,34694,头+尾+抽样,头1-80；抽样 12183-12272(SecondhandListing)/15616-15656(AdminTimelineItem)/21904-21963(createSecondhandListing)/34601-34694(尾)；grep 全量 any/never/TODO；保真由 tests/generated-sync.spec.ts 逐字节重生成比对保证
+packages/api-contract/package.json,24,24,全读,
+packages/api-contract/tsconfig.json,18,18,全读,
+packages/api-contract/turbo.json,12,12,全读,
+packages/api-contract/vitest.config.ts,20,20,全读,
+packages/api-contract/src/index.ts,12,12,全读,
+packages/api-contract/src/lowcode/native-actions.ts,31,31,全读,
+packages/api-contract/src/lowcode/visible-when.ts,48,48,全读,
+packages/api-contract/src/lowcode/style-spec.ts,105,105,全读,
+packages/api-contract/src/lowcode/action-registry.ts,148,148,全读,
+packages/api-contract/src/lowcode/data-source-registry.ts,168,168,全读,
+packages/api-contract/src/lowcode/route-registry.ts,268,268,全读,
+packages/api-contract/src/lowcode/theme-registry.ts,211,211,全读,
+packages/api-contract/src/lowcode/preview-channel-v3.ts,337,337,全读,
+packages/api-contract/src/lowcode/page-schema-v3.ts,1015,1015,全读,
+packages/api-contract/src/lowcode/templates.ts,884,884,全读,
+packages/api-contract/src/lowcode/component-registry.ts,1139,1139,全读,
+packages/api-contract/events/envelope.yaml,90,90,全读,
+packages/api-contract/events/platform.yaml,120,120,全读,
+packages/api-contract/events/content-access.yaml,150,150,全读,
+packages/api-contract/events/money.yaml,180,180,全读,
+packages/api-contract/events/notification.yaml,220,220,全读,
+packages/api-contract/events/trade.yaml,260,260,全读,
+packages/api-contract/tests/contract.spec.ts,1840,200,头200+ROUTE_TABLE结构,手抄路由表42-200；规则(i)-(vii)见头注释1-14；未逐行读完1840行
+packages/api-contract/tests/contract-consistency.spec.ts,73,73,全读,
+packages/api-contract/tests/generated-sync.spec.ts,139,139,全读,
+packages/api-contract/tests/action-registry.spec.ts,—,—,未逐行,由 contract-consistency/generated-sync 覆盖其一致性；grep 确认无 HTTP 调用
+packages/api-contract/tests/visible-when.spec.ts,—,—,未逐行,同上
+packages/api-contract/tests/preview-channel-v3.spec.ts,—,—,未逐行,同上
+packages/api-contract/tests/data-source-registry.spec.ts,—,—,未逐行,同上
+packages/api-contract/tests/templates-valid.spec.ts,—,—,未逐行,同上
+packages/api-contract/tests/theme-registry.spec.ts,—,—,未逐行,同上
+packages/api-contract/tests/content-state-sync.spec.ts,—,—,未逐行,同上
+packages/api-contract/tests/native-actions-sync.spec.ts,—,—,未逐行,同上
+packages/api-contract/tests/route-registry.spec.ts,—,—,未逐行,grep 命中 http://feige.com 为夹具
+packages/api-contract/tests/templates.spec.ts,—,—,未逐行,同上
+packages/api-contract/tests/component-registry.spec.ts,—,—,未逐行,同上
+packages/api-contract/tests/page-schema-v3.spec.ts,796,—,抽样,grep 命中 external-link 夹具；结构与 page-schema-v3.ts 对齐

@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.Optional;
 import java.util.Set;
 
@@ -93,6 +94,64 @@ public class WalletApplicationService {
     private java.util.function.IntSupplier withdrawalMinAmountMinor = () -> 0;
 
     /** 提现总开关注入（2026-10-28 backlog）：热读 forum_setting。 */
+    /**
+     * 售后冻结合计（V173）：按 (租户, 钱包账户) 返回"看得见、提不走"的金额。
+     * 缺省 null = 不冻结，行为与旧版完全一致；由二手交易的组合器注入。
+     */
+    private volatile BiFunction<Long, PublicId, Money> payoutHolds;
+    /** 售后欠款查询（V177）：可提现 = 可用 − 售后冻结 − 欠款。 */
+    private volatile BiFunction<Long, PublicId, Money> sellerDebts;
+
+    /** 注入售后冻结查询；传 null 等于关闭（用于没有二手交易的部署或测试）。 */
+    /**
+     * 售后冻结合计（只读展示用）：与提现闸门同一个 lambda，不另起一份口径。
+     * 未接线（部署里没有二手交易）时恒为零。
+     */
+    public Money afterSaleHold(long tenantId, PublicId walletAccountId) {
+        return payoutHolds == null ? Money.ZERO_CNY : payoutHolds.apply(tenantId, walletAccountId);
+    }
+
+    public void setPayoutHolds(BiFunction<Long, PublicId, Money> payoutHolds) {
+        this.payoutHolds = payoutHolds;
+    }
+
+    /**
+     * 卖家售后欠款查询（V177）：(tenantId, walletAccountId) → 未清偿欠款合计。
+     *
+     * <p>传 null 等于没有欠款（没有二手交易的部署或测试）。这笔钱不是冻结、也不是平台收入——
+     * 是"卖家的货款已经放给他、而买家的仲裁退款还没付出去"，所以先从可提额里扣掉，
+     * 等他别的订单进账、退款重投成交后自动消失。
+     */
+    public void setSellerDebts(BiFunction<Long, PublicId, Money> sellerDebts) {
+        this.sellerDebts = sellerDebts;
+    }
+
+    private Money sellerDebtOf(long tenantId, PublicId walletAccountId) {
+        if (sellerDebts == null) {
+            return Money.ZERO_CNY;
+        }
+        Money owed = sellerDebts.apply(tenantId, walletAccountId);
+        if (owed.isNegative()) {
+            throw ErrorCode.INTERNAL_ERROR.of("售后欠款额异常为负：" + owed);
+        }
+        return owed;
+    }
+
+    /** 提现被拒时把"为什么不是全额"说清楚：冻结是暂时扣着，欠款是要还给人家的。 */
+    private static String describeLocks(Money held, Money owed) {
+        StringBuilder text = new StringBuilder();
+        if (!held.isZero()) {
+            text.append(held).append(" 为二手订单售后冻结，订单结案/冻结期满后自动解冻");
+        }
+        if (!owed.isZero()) {
+            if (text.length() > 0) {
+                text.append("；");
+            }
+            text.append(owed).append(" 为二手售后欠款（买家退款尚未付清），补齐后自动解除");
+        }
+        return text.toString();
+    }
+
     public void setWithdrawalEnabled(java.util.function.BooleanSupplier withdrawalEnabled) {
         this.withdrawalEnabled = Objects.requireNonNull(withdrawalEnabled, "withdrawalEnabled");
     }
@@ -246,9 +305,24 @@ public class WalletApplicationService {
         WalletAccount view = wallets.find(walletAccountId)
                 .orElseGet(() -> WalletAccount.open(walletAccountId, wallet.tenantId(), wallet.ownerId(),
                         wallet.currency(), now));
-        if (view.available().isLessThan(amount)) {
-            throw ErrorCode.WITHDRAW_INSUFFICIENT_BALANCE
-                    .of("钱包 " + walletAccountId + " 可提现余额 " + view.available() + " 不足 " + amount);
+        // 售后冻结（V173）："可提现"不是账面可用，还要扣掉仍在售后窗口里的货款。
+        // 这笔钱在卖家页面上看得见，但确认收货后要等冻结期满（或仲裁结案）才能提。
+        Money held = payoutHolds == null ? Money.ZERO_CNY : payoutHolds.apply(tenantId, walletAccountId);
+        if (held.isNegative()) {
+            throw ErrorCode.INTERNAL_ERROR.of("售后冻结额异常为负：" + held);
+        }
+        // 售后欠款（V177）：货款已放给他、买家的仲裁退款却还没付出去（他提走钱了）。
+        // 这笔债先从可提额里扣掉——不扣的话，"提现跑路"就永远是逃债的最优解。
+        Money owed = sellerDebtOf(tenantId, walletAccountId);
+        Money locked = held.add(owed);
+        Money withdrawable = locked.isZero() ? view.available()
+                : view.available().isLessThan(locked) ? Money.ZERO_CNY
+                : view.available().subtract(locked);
+        if (withdrawable.isLessThan(amount)) {
+            throw ErrorCode.WITHDRAW_INSUFFICIENT_BALANCE.of(held.isZero() && owed.isZero()
+                    ? "钱包 " + walletAccountId + " 可提现余额 " + view.available() + " 不足 " + amount
+                    : "钱包 " + walletAccountId + " 可提现余额 " + withdrawable + " 不足 " + amount + "（其中 "
+                            + describeLocks(held, owed) + "）");
         }
         PublicId withdrawalId = ids.next();
         SettlementCommand payout = withdrawalCommand(tenantId, withdrawalId, walletAccountId, amount, now, traceId);

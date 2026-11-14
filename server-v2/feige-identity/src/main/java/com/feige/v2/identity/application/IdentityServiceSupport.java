@@ -100,6 +100,11 @@ final class IdentityServiceSupport {
     /** 动态密码最小长度源（V88）：-1 表示无配置、回落 {@link IdentityPolicy#minPasswordLength()}。 */
     volatile IntSupplier passwordMinLengthSource = () -> -1;
 
+    /** 动态口令组成策略源（V88 四个 password_require_* 开关）：未注入时按缺省组合。 */
+    volatile java.util.function.Supplier<com.feige.v2.identity.domain.PasswordComposition>
+            passwordCompositionSource =
+            () -> com.feige.v2.identity.domain.PasswordComposition.DEFAULTS;
+
     /** 登录结果埋点（method=wechat/password, result=success/failure）：默认 noop。 */
     volatile V2Metrics metrics = V2Metrics.noop();
 
@@ -177,6 +182,11 @@ final class IdentityServiceSupport {
         this.passwordMinLengthSource = Objects.requireNonNull(source, "source");
     }
 
+    void setPasswordCompositionSource(
+            java.util.function.Supplier<com.feige.v2.identity.domain.PasswordComposition> source) {
+        this.passwordCompositionSource = Objects.requireNonNull(source, "source");
+    }
+
     void setMetrics(V2Metrics metrics) {
         this.metrics = metrics == null ? V2Metrics.noop() : metrics;
     }
@@ -209,6 +219,7 @@ final class IdentityServiceSupport {
     /** 口令边界：BCrypt 只吃前 72 字节，超长的"长口令"实际强度会被截断，因此上限收在 64。 */
     void requireAcceptablePassword(String raw, String identifier) {
         int configuredMin = passwordMinLengthSource.getAsInt();
-        PasswordAcceptance.requireAcceptable(policy, configuredMin, raw, identifier);
+        PasswordAcceptance.requireAcceptable(policy, configuredMin, passwordCompositionSource.get(), raw,
+                identifier);
     }
 }

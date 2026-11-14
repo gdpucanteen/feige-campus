@@ -9,13 +9,14 @@ import { createActionRunner, findNativeAction, type ActionPlatform } from './act
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 
-function schemaWithActions(actions: unknown): LowcodePageSchemaV3 {
-  return { actions } as unknown as LowcodePageSchemaV3
+function schemaWithActions(actions: unknown, pageKey?: string): LowcodePageSchemaV3 {
+  return { actions, ...(pageKey === undefined ? {} : { pageKey }) } as unknown as LowcodePageSchemaV3
 }
 
 function fakePlatform(overrides: Partial<ActionPlatform> = {}): ActionPlatform & Record<string, ReturnType<typeof vi.fn>> {
   const platform = {
     navigateTo: vi.fn(),
+    navigateBack: vi.fn(),
     currentPath: vi.fn(() => '/v2/pages/home/index'),
     navigateToLogin: vi.fn(),
     isAuthenticated: vi.fn(() => true),
@@ -41,6 +42,33 @@ describe('createActionRunner', () => {
     const result = runner.run('go')
     expect(result.ok).toBe(true)
     expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages/lowcode/index?pageKey=activity-detail&activityId=abc123')
+  })
+
+  it('整页低代码回原生写：自动带 __lc=native，避免宿主二次接管成死循环', () => {
+    const platform = fakePlatform()
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'open-native-feedback', actionType: 'navigate', config: { target: 'mini-program-route', route: '/v2/pages/feedback/index' } },
+    ], 'feedback-lowcode'), platform)
+    expect(runner.run('open-native-feedback').ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages/feedback/index?__lc=native')
+  })
+
+  it('整页低代码带业务参数回原生：业务参数保留且追加旁路，不互相顶掉', () => {
+    const platform = fakePlatform()
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'open-native-board', actionType: 'navigate', config: { target: 'mini-program-route', route: '/v2/pages-trade/errand-order/index', params: { tab: { type: 'literal', value: 'OPEN' } } } },
+    ], 'errand-order-lowcode'), platform)
+    expect(runner.run('open-native-board').ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages-trade/errand-order/index?tab=OPEN&__lc=native')
+  })
+
+  it('非整页低代码跳同一原生路由不加旁路（正常入口仍可被已发布方案接管）', () => {
+    const platform = fakePlatform()
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'open-feedback', actionType: 'navigate', config: { target: 'mini-program-route', route: '/v2/pages/feedback/index' } },
+    ], 'help-shell'), platform)
+    expect(runner.run('open-feedback').ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages/feedback/index')
   })
 
   it('未知 pageKey / 未登记路由 / 白名单外参数均拒绝且上报', () => {
@@ -337,5 +365,124 @@ describe('createActionRunner', () => {
     ]), platform)
     expect(runner.run('fs6').code).toBe('LOGIN_REQUIRED')
     expect(platform.navigateTo).not.toHaveBeenCalled()
+  })
+
+  it('back：调用平台返回，不走导航；无 config 也放行', () => {
+    const platform = fakePlatform()
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'b1', actionType: 'back', config: {} },
+    ]), platform)
+    expect(runner.run('b1').ok).toBe(true)
+    expect(platform.navigateBack).toHaveBeenCalledTimes(1)
+    expect(platform.navigateTo).not.toHaveBeenCalled()
+  })
+
+  it('settings-save：未登记 operationKey 拒绝；缺必填项整单失败，不提交半个 body', async () => {
+    const platform = fakePlatform({ getFormValues: vi.fn(() => ({ directMessagePolicy: 'EVERYONE' })), saveSettings: vi.fn(async () => ({ ok: true })) })
+    const runner = createActionRunner(schemaWithActions([
+      { id: 's1', actionType: 'settings-save', config: { operationKey: 'nope' } },
+      { id: 's2', actionType: 'settings-save', config: { operationKey: 'profile-privacy' } },
+    ]), platform)
+    expect((await runner.run('s1')).code).toBe('SETTINGS_OPERATION_UNKNOWN')
+    expect((await runner.run('s2')).code).toBe('SETTINGS_FIELD_MISSING')
+    expect(platform.saveSettings).not.toHaveBeenCalled()
+  })
+
+  it('settings-save：布尔只认 true/false 字符串，收到 "1" 显式拒绝', async () => {
+    const platform = fakePlatform({
+      getFormValues: vi.fn(() => ({
+        directMessagePolicy: 'FOLLOWERS_ONLY',
+        showFollowingList: '1',
+        showFavoritesList: 'false',
+        showWalletEntry: 'false',
+        allowSearchIndexing: 'false',
+        showCampusBadge: 'false',
+      })),
+      saveSettings: vi.fn(async () => ({ ok: true })),
+    })
+    const runner = createActionRunner(schemaWithActions([
+      { id: 's3', actionType: 'settings-save', config: { operationKey: 'profile-privacy' } },
+    ]), platform)
+    expect((await runner.run('s3')).code).toBe('SETTINGS_FIELD_INVALID')
+    expect(platform.saveSettings).not.toHaveBeenCalled()
+  })
+
+  it('settings-save：全部字段齐备 → 布尔转真值、按登记接口写回并提示成功', async () => {
+    const saveSettings = vi.fn(async () => ({ ok: true }))
+    const platform = fakePlatform({
+      getFormValues: vi.fn(() => ({
+        directMessagePolicy: 'VERIFIED_ONLY',
+        showFollowingList: 'true',
+        showFavoritesList: 'false',
+        showWalletEntry: 'true',
+        allowSearchIndexing: 'false',
+        showCampusBadge: 'true',
+      })),
+      saveSettings,
+    })
+    const runner = createActionRunner(schemaWithActions([
+      { id: 's4', actionType: 'settings-save', config: { operationKey: 'profile-privacy' } },
+    ]), platform)
+    const result = await runner.run('s4')
+    expect(result.ok).toBe(true)
+    expect(saveSettings).toHaveBeenCalledWith('profile-privacy', {
+      directMessagePolicy: 'VERIFIED_ONLY',
+      showFollowingList: true,
+      showFavoritesList: false,
+      showWalletEntry: true,
+      allowSearchIndexing: false,
+      showCampusBadge: true,
+    })
+    await saveSettings.mock.results[0].value
+    expect(platform.toast).toHaveBeenCalledWith('隐私设置已保存')
+    expect(platform.track).toHaveBeenCalledWith('lowcode.settings.saved', { operationKey: 'profile-privacy' })
+  })
+
+  it('settings-save：服务端失败弹失败提示，不弹成功提示、不上报成功埋点', async () => {
+    const saveSettings = vi.fn(async () => ({ ok: false, code: 'HTTP_403', message: '无权限' }))
+    const platform = fakePlatform({
+      getFormValues: vi.fn(() => ({
+        directMessagePolicy: 'EVERYONE',
+        showFollowingList: 'false',
+        showFavoritesList: 'false',
+        showWalletEntry: 'false',
+        allowSearchIndexing: 'false',
+        showCampusBadge: 'false',
+      })),
+      saveSettings,
+    })
+    const runner = createActionRunner(schemaWithActions([
+      { id: 's5', actionType: 'settings-save', config: { operationKey: 'profile-privacy' } },
+    ]), platform)
+    const result = await runner.run('s5')
+    expect(result.ok).toBe(true)
+    await saveSettings.mock.results[0].value
+    expect(platform.toast).toHaveBeenCalledWith('无权限')
+    expect(platform.toast).not.toHaveBeenCalledWith('隐私设置已保存')
+    expect(platform.track).not.toHaveBeenCalledWith('lowcode.settings.saved', expect.anything())
+  })
+
+  it('settings-save：连点保存不并发，第二次返回进行中且不再发请求', async () => {
+    let resolveSave: ((value: { ok: boolean }) => void) | undefined
+    const saveSettings = vi.fn(() => new Promise<{ ok: boolean }>((resolve) => { resolveSave = resolve }))
+    const platform = fakePlatform({
+      getFormValues: vi.fn(() => ({
+        directMessagePolicy: 'EVERYONE',
+        showFollowingList: 'false',
+        showFavoritesList: 'false',
+        showWalletEntry: 'false',
+        allowSearchIndexing: 'false',
+        showCampusBadge: 'false',
+      })),
+      saveSettings,
+    })
+    const runner = createActionRunner(schemaWithActions([
+      { id: 's6', actionType: 'settings-save', config: { operationKey: 'profile-privacy' } },
+    ]), platform)
+    expect((await runner.run('s6')).ok).toBe(true)
+    expect((await runner.run('s6')).code).toBe('SETTINGS_SAVE_IN_FLIGHT')
+    expect(saveSettings).toHaveBeenCalledTimes(1)
+    resolveSave?.({ ok: true })
+    await Promise.resolve()
   })
 })

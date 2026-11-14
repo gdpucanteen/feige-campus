@@ -389,7 +389,7 @@ describe('useLowcodeDocument', () => {
     editor.undo()
     const find = (id: string) => editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => n.id === id)!
     // 回退 home-title 编辑：早前 badge 的修改仍在（快照未被 COW 就地修改污染）
-    expect(find('home-title').props).toEqual({ content: '飞鸽校园', lines: 1 })
+    expect(find('home-title').props).toEqual({ content: '飞鸽校园', contentI18nKey: 'mini.lcTxt.feige-campus', lines: 1 })
     expect(find('badge').props).toEqual({ text: '徽标A' })
 
     editor.undo()
@@ -858,10 +858,10 @@ describe('useLowcodeDocument · 可绑定节点候选（任意深度）', () => 
     const editor = freshEditor()
     editor.instantiateFromTemplate('campus-home-v1')
 
-    // 模板自带的区域顶层 data-list 在候选内；text 未声明绑定能力 ⇒ 不入列
+    // 模板自带的区域顶层 data-list 在候选内；text 已声明 dataBindingSchema（2026-11-09）⇒ 也入列
     const topIds = editor.dataBindableNodes.value.map((n) => n.id)
     expect(topIds).toContain('activity-list')
-    expect(topIds).not.toContain('home-title')
+    expect(topIds).toContain('home-title')
 
     editor.addNode('container')
     const containerId = editor.selectedNodeId.value!
@@ -873,6 +873,8 @@ describe('useLowcodeDocument · 可绑定节点候选（任意深度）', () => 
     // 嵌套节点必须入列（回归：候选曾只遍历区域顶层）
     expect(ids).toContain(childId)
     expect(ids).toContain('activity-list')
+    // 容器本身没有 dataBindingSchema，不能入列
+    expect(ids).not.toContain(containerId)
     // 恰好多出 1 个（容器本身不支持绑定，不入列）——防"整棵树无差别入列"的过度包含
     expect(ids).toHaveLength(topIds.length + 1)
 

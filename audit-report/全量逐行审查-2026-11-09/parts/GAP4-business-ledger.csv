@@ -1,0 +1,9 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP4-business,mini-program,pages/publish/index.spec.ts,1422,read,1422,clean,,"全 expect 真断言；无快照；仅 P3 格式瑕疵",GAP4@wave1
+GAP4-business,mini-program,pages/feed/index.spec.ts,1392,read,1392,clean,,"全 expect 真断言；无快照；仅 P3 格式瑕疵",GAP4@wave1
+GAP4-business,bootstrap-config,V2ContentConfiguration.java,602,read,602,clean,,缓存/对象存储/机审缺省均 fail-closed 或显式降级",GAP4@wave1
+GAP4-business,commerce,ErrandFulfillmentConfigService.java,511,read,511,finding,GAP4-P2-001,operationsOf 无发布行回 DEFAULTS 与策略/费用 fail-closed 不对称",GAP4@wave1
+GAP4-business,commerce,ErrandCompletionService.java,493,read,493,finding,GAP4-P3-003,locationHealthy 在 status==null 时 fail-open 判健康",GAP4@wave1
+GAP4-business,commerce,ErrandServiceSupport.java,458,read,458,finding,GAP4-P2-002,revalidateRiderBeforeSettlement 抛异常回滚与注释所述保持 SETTLEMENT_REQUESTED 不符；重投无死信",GAP4@wave1
+GAP4-business,mini-program,pages/help/index.vue,418,read,418,clean,,客服二维码 fail-closed 换签；无外链；跳转参数已转义",GAP4@wave1
+GAP4-business,bootstrap-e2e,V2EndToEndFixture.java,787,read,787,clean,,测试台架；memory transport/摘 rabbit readiness 均注释明示",GAP4@wave1

@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC3,packages,packages/ui/src/EmptyState.vue,54,完整读,58,无问题,,已读 6-58，无问题,GAP@wave1
+GAPC3,packages,packages/ui/src/ErrorBoundary.vue,64,完整读,69,无问题,,已读 7-69，无问题,GAP@wave1
+GAPC3,packages,packages/ui/src/index.spec.ts,61,完整读,73,无问题,,已读 13-73，无问题,GAP@wave1
+GAPC3,packages,packages/ui/src/index.ts,20,完整读,22,有问题,GAPC3-P3-001,注释列 ConfirmDialog 但未导出 line12/15-19,GAP@wave1
+GAPC3,packages,packages/ui/src/LanguageSwitcher.vue,232,完整读,254,无问题,,已读 24-254，无问题,GAP@wave1
+GAPC3,packages,packages/ui/src/LoadingButton.vue,71,完整读,78,有问题,GAPC3-P3-002,.btn-default 类名冲突 type/size line56/60,GAP@wave1
+GAPC3,packages,packages/ui/src/Skeleton.vue,59,完整读,62,无问题,,已读 5-62，无问题,GAP@wave1
+GAPC3,packages,packages/ui/src/types.ts,33,完整读,36,无问题,,已读 5-36，无问题,GAP@wave1
+GAPC3,packages,packages/ui/tsconfig.json,18,完整读,18,无问题,,已读 2-18，无问题,GAP@wave1
+GAPC3,packages,packages/ui/vitest.config.ts,30,完整读,31,无问题,,已读 3-31，无问题,GAP@wave1
+GAPC3,repo,docker-v2/alertbridge/app.mjs,183,完整读,182,有问题,GAPC3-P2-001,/health 与 /ready 同逻辑 line152-154,GAP@wave1
+GAPC3,repo,docker-v2/alertbridge/server.mjs,7,完整读,6,无问题,,已读 1-6，无问题,GAP@wave1
+GAPC3,repo,docker-v2/alertbridge/server.test.mjs,121,完整读,120,无问题,,已读 1-120，无问题,GAP@wave1
+GAPC3,repo,scripts/v2/fixtures/import-parity-bad-sample.json,40,完整读,39,无问题,,已读 1-39，测试夹具,GAP@wave1
+GAPC3,repo,scripts/v2/fixtures/import-parity-sample.json,43,完整读,42,无问题,,已读 1-42，测试夹具,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/pom.xml,78,完整读,102,无问题,,已读 26-102，依赖配置无问题,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccessPolicyChangeHandler.java,84,完整读,83,无问题,,已读 1-83，分页重索引设计正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccountAnonymizationGauges.java,61,完整读,60,无问题,,已读 1-60，Gauge 桥接纪律正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorker.java,173,完整读,172,无问题,,已读 1-172，单账号失败隔离+跳过表正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AdminExportJobDispatcher.java,68,完整读,67,无问题,,已读 1-67，薄壳调度正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AdminPushTaskDispatcher.java,57,完整读,56,无问题,,已读 1-56，薄壳调度正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AdminSecurityAlertNotifier.java,117,完整读,116,无问题,,已读 1-116，PII 最小化+角色过滤正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AiRecoveryDispatcher.java,54,完整读,53,无问题,,已读 1-53，薄壳调度正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ApprovalReviewNotifier.java,191,完整读,190,无问题,,已读 1-190，收件人过滤+幂等键正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/CommerceAnomalyGauges.java,121,完整读,120,无问题,,已读 1-120，四组探针独立失败隔离正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/CommerceSettlementWorker.java,268,完整读,267,无问题,,已读 1-267，先路由后标记崩溃窗口可收敛,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/CommerceTimeoutDispatcher.java,275,完整读,274,无问题,,已读 1-274，失败账+退避+死信设计正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentIdempotencyPurgeWorker.java,47,完整读,46,有问题,GAPC3-P3-003,直接用 Instant.now() 未注入 TimeProvider line38,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentModerationNotificationHandler.java,123,完整读,122,无问题,,已读 1-122，租户错位校验正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentReviewNotificationHandler.java,105,完整读,104,无问题,,已读 1-104，租户错位校验正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentReviewSlaGauges.java,55,完整读,54,无问题,,已读 1-54，Gauge 桥接正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ContentScheduledPublishDispatcher.java,98,完整读,97,无问题,,已读 1-97，薄壳调度正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandConfigScheduledPublishWorker.java,41,完整读,40,无问题,,已读 1-40，薄壳调度正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandEvidenceReconciliationWorker.java,54,完整读,53,无问题,,已读 1-53，薄壳调度正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandEvidenceRetentionWorker.java,55,完整读,54,无问题,,已读 1-54，薄壳调度正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ErrandLocationSweepWorker.java,48,完整读,47,无问题,,已读 1-47，两条扫尾独立失败隔离正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventBacklogGauges.java,198,完整读,197,无问题,,已读 1-197，消失 key 归零纪律正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventPayloads.java,74,完整读,73,有问题,GAPC3-P3-004,requireLong 未校验 isNumber line44-50,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/GaugeSnapshot.java,45,完整读,44,无问题,,已读 1-44，分组 Gauge 归零工具正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/ImRetentionDestroyWorker.java,80,完整读,79,有问题,GAPC3-P3-003,直接用 Instant.now() 未注入 TimeProvider line43,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/LoginAuditRetentionWorker.java,102,完整读,101,无问题,,已读 1-101，批量删除+上限保护正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/MediaReclaimWorker.java,98,完整读,97,无问题,,已读 1-97，续批+孤儿清扫正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/MicrometerEventBusMetrics.java,73,完整读,72,无问题,,已读 1-72，Counter 钩子正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/MoneyConvergenceSweeper.java,77,完整读,76,无问题,,已读 1-76，退款/关单收敛扫描正确,GAP@wave1
+GAPC3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/MoneyJobDispatcher.java,220,完整读,219,无问题,,已读 1-219，日切标记+逐商户 catch 正确,GAP@wave1

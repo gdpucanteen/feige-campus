@@ -132,6 +132,64 @@ class V2ErrandOrderControllerTest {
     }
 
     @Test
+    @DisplayName("跑腿待付款单的支付截止（V186）：与二手同一枚后台键，服务端给了才下发；关窗不下发")
+    void errandPaymentDeadlineProjection() throws Exception {
+        java.time.Instant payBy = V2CommerceEndpointHarness.T0.plusSeconds(600);
+        when(errands.listMine(any(), any())).thenReturn(new CursorPage<>(
+                List.of(V2CommerceEndpointHarness.publishedErrand()), null, false));
+        when(errands.paymentDeadline(any())).thenReturn(java.util.Optional.of(payBy));
+        mvc.perform(get("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].paymentDeadlineAt").exists());
+
+        // 后台设成"不自动关单" → 读侧返回空 → 一格都不下发
+        when(errands.paymentDeadline(any())).thenReturn(java.util.Optional.empty());
+        mvc.perform(get("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].paymentDeadlineAt").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("跑腿四个节点时限（V185）：接单/取货/送达/售后期截止按订单事实原样下发；未发生的缺席")
+    void errandNodeDeadlineProjection() throws Exception {
+        java.time.Instant acceptance = V2CommerceEndpointHarness.T0.plusSeconds(1_200);
+        java.time.Instant pickup = V2CommerceEndpointHarness.T0.plusSeconds(3_600);
+        java.time.Instant delivery = V2CommerceEndpointHarness.T0.plusSeconds(7_200);
+        java.time.Instant postSale = V2CommerceEndpointHarness.T0.plusSeconds(604_800);
+        java.util.Map<String, Object> deadlines = new java.util.HashMap<>();
+        deadlines.put("acceptanceDeadline", acceptance);
+        deadlines.put("pickupDeadline", pickup);
+        deadlines.put("deliveryDeadline", delivery);
+        deadlines.put("postSaleDeadline", postSale);
+        com.feige.v2.commerce.domain.errand.ErrandOrder accepted = V2CommerceEndpointHarness.errandOrder(
+                com.feige.v2.commerce.domain.errand.ErrandOrderState.ACCEPTED,
+                V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.RIDER,
+                V2CommerceEndpointHarness.T0.plusSeconds(600), deadlines);
+        when(errands.listMine(any(), any())).thenReturn(new CursorPage<>(List.of(accepted), null, false));
+
+        mvc.perform(get("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].acceptanceDeadlineAt").exists())
+                .andExpect(jsonPath("$.items[0].pickupDeadlineAt").exists())
+                .andExpect(jsonPath("$.items[0].deliveryDeadlineAt").exists())
+                .andExpect(jsonPath("$.items[0].postSaleDeadlineAt").exists());
+
+        // 还没付款的单：没有接单窗口 → 一格都不下发，客户端不该兜默认倒计时
+        when(errands.listMine(any(), any())).thenReturn(new CursorPage<>(
+                List.of(V2CommerceEndpointHarness.publishedErrand()), null, false));
+        mvc.perform(get("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].acceptanceDeadlineAt").doesNotExist())
+                .andExpect(jsonPath("$.items[0].pickupDeadlineAt").doesNotExist())
+                .andExpect(jsonPath("$.items[0].deliveryDeadlineAt").doesNotExist())
+                .andExpect(jsonPath("$.items[0].postSaleDeadlineAt").doesNotExist());
+    }
+
+    @Test
     @DisplayName("GET /errand/orders?role=RIDER：骑手视角换谓词列，租户与当事人仍取自 token")
     void listRiderOrders() throws Exception {
         when(errands.listMine(any(), any())).thenReturn(new CursorPage<>(

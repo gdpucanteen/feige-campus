@@ -78,11 +78,24 @@ export function createDataSourceFetcher(
       }
 
       let path = registration.provider.path
+      const query: Record<string, string | number | undefined> = {
+        cursor: opts.cursor,
+        limit: opts.limit,
+      }
       for (const contextParam of registration.contextParams ?? []) {
         const value = opts.context?.[contextParam.key]
+        // 可选 query 参数（如搜索 q）为空时整条数据源不发请求：空关键词不是错误，
+        // 也不该拿一个必然 400 的请求去撞服务端。
+        if (contextParam.required === false && (typeof value !== 'string' || value.trim() === '')) {
+          return { items: [], nextCursor: null, hasMore: false }
+        }
         const shape = new RegExp(contextParam.pattern)
         if (typeof value !== 'string' || !shape.test(value)) {
           throw new LowcodeDataSourceError('CONTEXT_PARAM_INVALID', `数据源 ${sourceId} 缺少合法上下文参数 ${contextParam.key}`)
+        }
+        if (contextParam.in === 'query') {
+          query[contextParam.queryParam ?? contextParam.key] = value
+          continue
         }
         // 路径占位符按 pathParam（缺省=key）替换：契约参数名与前端 query 名解耦，
         // 改任一侧不互相打断（见 data-source-registry 的 pathParam 注释）。
@@ -92,7 +105,13 @@ export function createDataSourceFetcher(
 
       // 缓存键必须把**整条查询串**算进去：limit 不同就是不同的一页，
       // 否则同一数据源先取 10 条再取 20 条会命中前者的旧页（页面拿到少一截的数据）。
-      const cacheKey = sourceId + '|' + path + '|' + (opts.cursor ?? '') + '|' + (opts.limit ?? '')
+      // 搜索 q 也必须进键，否则换关键词会命中上一次的结果。
+      const queryKey = Object.entries(query)
+        .filter(([, value]) => value !== undefined)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, value]) => `${key}=${String(value)}`)
+        .join('&')
+      const cacheKey = sourceId + '|' + path + '|' + queryKey
       const cached = cache.get(cacheKey)
       if (cached && now() - cached.at < registration.cacheSeconds * 1000) {
         return cached.page
@@ -100,10 +119,6 @@ export function createDataSourceFetcher(
       const inflight = pending.get(cacheKey)
       if (inflight) return inflight
 
-      const query: Record<string, string | number | undefined> = {
-        cursor: opts.cursor,
-        limit: opts.limit,
-      }
       const request = (async () => {
         try {
           const raw = await transport.get(path, query)

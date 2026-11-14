@@ -2,7 +2,7 @@ import { t } from '../../i18n'
 /**
  * 低代码动作执行器（阶段四，工程手册 §6.1）。
  *
- * - 只执行 Schema 动作白名单内的 9 类动作；平台能力全部注入（weapp/H5 适配器由宿主提供）；
+ * - 只执行 Schema 动作白名单内的 10 类动作；平台能力全部注入（weapp/H5 适配器由宿主提供）；
  * - 站内导航只走登记路由；导航参数键双保险（Schema 层 + 此处运行时）过滤；
  * - 登录闸门：未登录跳登录页并回跳"当前页"（回跳目标取自运行时真实路径，
  *   结构上杜绝开放重定向）；登录后继续链若指向外链，运行时二次拒绝；
@@ -15,11 +15,15 @@ import {
   LOWCODE_NATIVE_ACTIONS,
   type LowcodeNativeActionRegistration,
 } from '../../../../../../packages/api-contract/src/lowcode/native-actions'
+import { findSettingsOperation } from '../../../../../../packages/api-contract/src/lowcode/settings-operations'
+import { NATIVE_BYPASS_PARAM, NATIVE_BYPASS_VALUE } from '../native-bypass'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 
 export interface ActionPlatform {
   navigateTo(path: string): void
+  /** 返回上一页；无历史栈时由宿主兜底（例如回首页）。 */
+  navigateBack(): void
   /** 运行时真实当前页路径（登录回跳目标，永不接受外部传入的回跳地址） */
   currentPath(): string
   navigateToLogin(returnPath: string): void
@@ -31,8 +35,10 @@ export interface ActionPlatform {
   sharePage(title: string): void
   track(eventKey: string, params?: Record<string, string>): void
   toast(message: string): void
-  /** 页面内表单字段收集值（form-submit 动作读取；宿主用 use-lowcode-page 的 formValues 提供） */
+  /** 页面内表单字段收集值（form-submit / settings-save 动作读取；宿主用 use-lowcode-page 的 formValues 提供） */
   getFormValues(): Record<string, string>
+  /** 按登记操作写回设置（settings-save）；只允许注册表内 operationKey，平台不接收任意 path。 */
+  saveSettings?(operationKey: string, payload: Record<string, unknown>): Promise<{ ok: boolean; code?: string; message?: string }>
 }
 
 /** 动作参数绑定的运行时上下文：item=数据列表被点击的行，routeContext=当前页面路由参数。 */
@@ -58,6 +64,27 @@ export interface ActionResult {
 const FORBIDDEN_NAV_PARAM_KEYS: readonly string[] = ['tenantId', 'schoolId', 'school_id', 'targetSchoolId']
 const MAX_LOGIN_CHAIN_DEPTH = 4
 const MAX_RESOLVED_PARAM_LENGTH = 256
+const LOWCODE_HOST_PATH = '/v2/pages/lowcode/index'
+
+/**
+ * 整页低代码模板的“回原生写”旁路。
+ *
+ * 七个 P2 原生页外层都挂了 `<LowcodeShell page-key="*-lowcode">`。如果模板里的
+ * “打开原生页”只跳同一个原生路由，发布后会被宿主再次接管，形成死循环。
+ * 这里只在“当前方案是整页低代码（pageKey 以 -lowcode 结尾）且目标是已登记的原生页”
+ * 时补一个 `__lc=native`；普通低代码页/普通跳转不受影响。
+ * 该参数不进入业务参数白名单，只关闭低代码渲染。
+ */
+function appendNativeBypass(pageKey: string | undefined, path: string): string {
+  if (!pageKey?.endsWith('-lowcode')) return path
+  const basePath = path.split('?')[0] ?? path
+  const isNativeHost = LOWCODE_PAGE_ROUTES.some((route) =>
+    route.miniProgram !== LOWCODE_HOST_PATH
+    && (route.miniProgram === basePath || route.h5 === basePath))
+  if (!isNativeHost) return path
+  const separator = path.includes('?') ? '&' : '?'
+  return `${path}${separator}${NATIVE_BYPASS_PARAM}=${NATIVE_BYPASS_VALUE}`
+}
 
 /** 行字段读取：只走自有属性、只接受标量；对象/数组/空串一律视为不可用。 */
 function readItemField(item: Record<string, unknown>, fieldPath: string): string | null {
@@ -82,6 +109,8 @@ type ActionView = components['schemas']['LowcodeAction']
 
 export function createActionRunner(schema: LowcodePageSchemaV3, platform: ActionPlatform) {
   const actions = schema.actions ?? []
+  /** 设置写回是网络请求；同一页面连点保存时不并发，避免旧响应覆盖新结果。 */
+  let settingsSaveInFlight = false
 
   function reject(code: string, message: string): ActionResult {
     platform.toast(message)
@@ -180,7 +209,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         ? `?pageKey=${encodeURIComponent(registration.pageKey)}`
         : ''
       const path = basePath + pageKeyQuery + (query === '' ? '' : (basePath.includes('?') || pageKeyQuery !== '' ? '&' : '?') + query.slice(1))
-      platform.navigateTo(path)
+      platform.navigateTo(appendNativeBypass(schema.pageKey, path))
       return { ok: true }
     }
     if (config.target === 'mini-program-route' || config.target === 'h5-route') {
@@ -193,7 +222,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
       const { query, error } = buildQuery(resolved.params, registration.allowedParams)
       if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
       if (!requireAuthOrLogin(registration.requiresAuth === true)) return { ok: true, code: 'LOGIN_REQUIRED' }
-      platform.navigateTo(route + query)
+      platform.navigateTo(appendNativeBypass(schema.pageKey, route + query))
       return { ok: true }
     }
     if (config.target === 'external-link') {
@@ -215,6 +244,9 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
     switch (action.actionType) {
       case 'navigate':
         return runNavigate(action, context)
+      case 'back':
+        platform.navigateBack()
+        return { ok: true }
       case 'login-gate': {
         const continueId = String(action.config.continueActionId ?? '')
         const next = findAction(continueId)
@@ -262,7 +294,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         const { query, error } = buildQuery(resolved.params, registration.allowedParams)
         if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
         if (!requireAuthOrLogin(registration.requiresAuth)) return { ok: true, code: 'LOGIN_REQUIRED' }
-        platform.navigateTo(registration.path + query)
+        platform.navigateTo(appendNativeBypass(schema.pageKey, registration.path + query))
         return { ok: true }
       }
       case 'form-submit': {
@@ -291,7 +323,60 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         const { query, error } = buildQuery(resolved.params, registration.allowedParams)
         if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
         if (!requireAuthOrLogin(registration.requiresAuth)) return { ok: true, code: 'LOGIN_REQUIRED' }
-        platform.navigateTo(registration.path + query)
+        platform.navigateTo(appendNativeBypass(schema.pageKey, registration.path + query))
+        return { ok: true }
+      }
+      case 'settings-save': {
+        // 设置写回：操作表固定接口与字段。只收登记字段，缺必填就整单失败——
+        // 隐私接口是全量 upsert，半个 body 会把未提交的字段写成默认值（静默改用户设置）。
+        const operationKey = String(action.config.operationKey ?? '')
+        const operation = findSettingsOperation(operationKey)
+        if (!operation) {
+          return reject('SETTINGS_OPERATION_UNKNOWN', `设置操作 ${operationKey} 未登记`)
+        }
+        const formValues = platform.getFormValues()
+        const payload: Record<string, unknown> = {}
+        for (const field of operation.fields) {
+          const raw = formValues[field.formKey]
+          if (raw === undefined || raw === '') {
+            if (field.required) {
+              return reject('SETTINGS_FIELD_MISSING', `设置项「${field.label}」缺少取值（字段 ${field.formKey}）`)
+            }
+            continue
+          }
+          if (field.type === 'boolean') {
+            if (raw !== 'true' && raw !== 'false') {
+              return reject('SETTINGS_FIELD_INVALID', `设置项「${field.label}」必须是 true/false（收到 ${raw}）`)
+            }
+            payload[field.payloadKey] = raw === 'true'
+          } else {
+            payload[field.payloadKey] = raw
+          }
+        }
+        if (typeof platform.saveSettings !== 'function') {
+          return reject('SETTINGS_PLATFORM_UNAVAILABLE', '当前宿主未提供设置写回能力')
+        }
+        if (settingsSaveInFlight) {
+          platform.toast('正在保存，请稍候')
+          return { ok: true, code: 'SETTINGS_SAVE_IN_FLIGHT' }
+        }
+        settingsSaveInFlight = true
+        // 执行器对外是同步契约（事件系统只拿 actionId、同步返回接受/拒绝），
+        // 网络写回不能在这里 await——校验全过后把请求发出去，结果用 toast 告知，
+        // 失败既不改本地状态也不吞掉（catch 兜住宿主异常）。
+        void platform.saveSettings(operation.operationKey, payload)
+          .then((result) => {
+            if (!result.ok) {
+              platform.toast(result.message ?? '设置保存失败')
+              return
+            }
+            platform.toast(operation.successMessage)
+            platform.track('lowcode.settings.saved', { operationKey: operation.operationKey })
+          })
+          .catch(() => platform.toast('设置保存失败，请稍后重试'))
+          .finally(() => {
+            settingsSaveInFlight = false
+          })
         return { ok: true }
       }
       default:

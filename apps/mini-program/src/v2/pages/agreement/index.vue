@@ -1,4 +1,5 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-agreement">
     <!-- 加载态 -->
     <view v-if="state === 'loading'" class="v2-agreement__phase">
@@ -6,16 +7,20 @@
       <text class="v2-agreement__phase-text">{{ t('mini.agreement.loading') }}</text>
     </view>
 
-    <!-- 错误态（网络/非 404） -->
-    <view v-else-if="state === 'error'" class="v2-agreement__phase">
-      <text class="v2-agreement__phase-text v2-agreement__phase-text--error">{{ errorText }}</text>
-      <button class="v2-agreement__retry feige-press" @tap="load">{{ t('mini.agreement.retry') }}</button>
-    </view>
+    <!-- 错误态（网络/非 404）：与全站统一的错误相位（图标 + 标题 + 说明 + 软底重试） -->
+    <FeigeErrorPhase
+      v-else-if="state === 'error'"
+      :text="errorText"
+      :retry-label="t('mini.agreement.retry')"
+      @retry="load"
+    />
 
-    <!-- 空态（404 = 未发布） -->
-    <view v-else-if="state === 'empty'" class="v2-agreement__phase">
-      <text class="v2-agreement__phase-text">{{ t('mini.agreement.notPublished') }}</text>
-    </view>
+    <!-- 空态（404 = 未发布）：与全站空态同一套（圆底图标 + 标题 + 说明） -->
+    <FeigeEmpty
+      v-else-if="state === 'empty'"
+      icon="feige-i-receipt-gray"
+      :title="t('mini.agreement.notPublished')"
+    />
 
     <!-- 正文 -->
     <view v-else-if="doc" class="v2-agreement__body">
@@ -33,6 +38,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
 /**
  * V109 协议/政策文档展示页（小程序端）。
  *
@@ -49,9 +55,13 @@ import Taro, { useRouter } from '@tarojs/taro'
 import { getPublicAgreement, type PublicAgreement } from '../../services/api/campus'
 import { V2ApiError } from '../../services/api/client'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { formatDateTime, describePageError, type PageErrorKind } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.page.agreement')
 const router = useRouter()
 
 const docKey = computed(() => String(router.params.docKey ?? ''))
@@ -73,8 +83,12 @@ async function load(): Promise<void> {
     const result = await getPublicAgreement(docKey.value)
     doc.value = result
     state.value = 'ready'
-    // 标题回写导航栏
+    // 标题回写导航栏：weapp 走 setNavigationBarTitle；H5 该 API 是空实现，
+    // 必须同时写 document.title——H5 全局返回栏与浏览器标题都取自它（config 里留了兜底标题）。
     void Taro.setNavigationBarTitle({ title: result.title }).catch(() => undefined)
+    if (process.env.TARO_ENV === 'h5' && typeof document !== 'undefined') {
+      document.title = result.title
+    }
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 404) {
       state.value = 'empty'
@@ -90,6 +104,8 @@ async function load(): Promise<void> {
 onMounted(() => {
   void load()
 })
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 </script>
 
 <style lang="scss">
@@ -97,16 +113,16 @@ onMounted(() => {
   min-height: 100vh;
   background: var(--feige-bg);
   color: var(--feige-text);
-  padding: 24rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
+  padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
 
+  /* 只剩加载态用这一段（错误/空态已交给全站统一的 feige-phase / feige-empty） */
   &__phase { padding: 160rpx 0; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 24rpx; }
-  &__phase-text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); &--error { color: var(--feige-danger); } }
-  &__retry { width: 240rpx; height: 72rpx; line-height: 72rpx; background: var(--feige-cta); color: #fff; border: 0; border-radius: 999rpx; font-size: calc(26rpx * var(--feige-font-scale, 1)); &::after { border: 0; } }
+  &__phase-text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 
-  &__head { padding: 16rpx 0 24rpx; border-bottom: 1rpx solid var(--feige-hairline); margin-bottom: 24rpx; }
+  &__head { padding: 16rpx 0 24rpx; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); margin-bottom: 24rpx; }
   &__title { display: block; font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); margin-bottom: 12rpx; }
   &__meta { display: flex; gap: 24rpx; flex-wrap: wrap; }
-  &__meta-item { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__meta-item { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__content { display: block; font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.75; color: var(--feige-text); word-break: break-word; }
 }
 </style>

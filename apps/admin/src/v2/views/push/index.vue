@@ -13,7 +13,7 @@
         :title="t('admin.v2.push.noticeTitle')"
       />
 
-      <el-form label-width="110px" class="v2-push__form">
+      <el-form label-width="128px" class="v2-push__form">
         <el-form-item :label="t('admin.v2.push.labelTitle')" required>
           <el-input v-model="form.title" maxlength="120" show-word-limit :placeholder="t('admin.v2.push.titlePlaceholder')" />
         </el-form-item>
@@ -319,7 +319,7 @@ onMounted(() => {
   &__phase { padding: 48px 0; text-align: center; color: var(--el-text-color-secondary); &--error { color: var(--el-color-danger); } }
   &__table { width: 100%; }
   &__muted { color: var(--el-text-color-secondary); font-size: 12px; margin-left: 6px; }
-  &__delivered { color: var(--el-color-success); }
+  &__delivered { color: var(--feige-success-text); }
   &__failed { color: var(--el-color-danger); }
 }
 </style>

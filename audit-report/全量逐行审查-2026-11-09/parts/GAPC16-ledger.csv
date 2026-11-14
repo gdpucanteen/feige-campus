@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/social/V2UserRestrictController.java,127,完整读,127,无问题,,已读 61-127，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2ListingController.java,563,完整读,563,无问题,,已读 2-563，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2RiderProfileController.java,268,完整读,268,有问题,GAPC16-P3-002,已读 2-268；earnings 桶硬编码 CNY,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionController.java,292,完整读,292,无问题,,已读 2-292，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandListingReportController.java,126,完整读,126,无问题,,已读 2-126，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandOfferController.java,151,完整读,151,无问题,,已读 2-151，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandSocialController.java,243,完整读,243,有问题,GAPC16-P3-001,已读 2-243；socialContext 幂等键兜底分支不可达,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2AccountRecoveryController.java,175,完整读,175,无问题,,已读 55-175，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2AgreementPublicController.java,81,完整读,81,无问题,,已读 23-81，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2NavConfigClientController.java,64,完整读,64,无问题,,已读 12-64，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2ReadinessController.java,91,完整读,91,无问题,,已读 43-91，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2Wire.java,70,完整读,70,无问题,,已读 32-70，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/AdminIpWhitelistFilter.java,126,完整读,126,无问题,,已读 18-126，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/AdminPermissionInterceptor.java,465,完整读,465,无问题,,已读 284-465；canonicalize/路径匹配自实现扎实,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/CallbackIpAllowlistFilter.java,222,完整读,222,无问题,,已读 124-222；CIDR 解析 v4/v6 隔离正确,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2GatewayGateFilter.java,126,完整读,126,无问题,,已读 28-126，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2Principal.java,93,完整读,93,无问题,,已读 35-93，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2RateLimitFilter.java,215,完整读,215,有问题,GAPC16-P2-001,已读 67-215；限流存储不可用时 fail-open,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/sse/AdminReviewNotificationHub.java,260,完整读,260,无问题,,已读 2-260；有界队列+订阅上限+心跳齐全,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatHandshakeInterceptor.java,113,完整读,113,无问题,,已读 2-113，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatSessionGateway.java,40,完整读,40,无问题,,已读 2-40，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatWebSocketHandler.java,411,完整读,411,无问题,,已读 2-411；帧级复验+连接上限+跨副本限制,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/ws/V2WebSocketConfiguration.java,39,完整读,39,无问题,,已读 2-39，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/config/FlywayEndpointMigrationStatusSourceTest.java,254,完整读,254,无问题,,已读 136-254，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/config/V2ReleasePropertiesBindingTest.java,122,完整读,122,无问题,,已读 34-122，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/config/V2WebConfigurationWiringTest.java,138,完整读,138,无问题,,已读 40-138，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/error/RestErrorHandlerTest.java,214,完整读,214,无问题,,已读 16-214，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/observability/V2MetricExpositionTest.java,135,完整读,135,无问题,,已读 57-135，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminApprovalActionCoverageTest.java,63,完整读,63,无问题,,已读 1-63，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateContractVocabularyTest.java,415,完整读,415,无问题,,已读 1-415；契约⇄值域双向上对账扎实,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateVocabularyTest.java,295,完整读,295,无问题,,已读 1-295；反射核对领域枚举,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/InMemoryErrandAppealStore.java,69,完整读,69,无问题,,已读 1-69，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionControllerTest.java,323,完整读,323,无问题,,已读 1-323，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandListingReportControllerTest.java,164,完整读,164,无问题,,已读 1-164，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandPolicyControllerTest.java,236,完整读,236,无问题,,已读 1-236，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2TradeEndpointHarness.java,109,完整读,109,无问题,,已读 1-109，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ContactSupportClientControllerTest.java,91,完整读,91,无问题,,已读 33-91，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ForumSettingsClientControllerTest.java,106,完整读,106,无问题,,已读 48-106，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2HealthProbeReachabilityTest.java,130,完整读,130,无问题,,已读 82-130，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2NavConfigClientControllerTest.java,98,完整读,98,无问题,,已读 40-98，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/V2ReadinessControllerTest.java,158,完整读,158,无问题,,已读 110-158，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/security/AdminIpWhitelistFilterTest.java,111,完整读,111,无问题,,已读 1-111，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/security/AdminPermissionCoverageTest.java,149,完整读,149,无问题,,已读 1-149，无问题,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/security/AdminPermissionEnforcementTest.java,369,完整读,369,无问题,,已读 1-369；编码绕过测试覆盖到位,GAP@wave1
+GAPC16,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/security/AdminPermissionRegistryTest.java,207,完整读,207,无问题,,已读 1-207，无问题,GAP@wave1

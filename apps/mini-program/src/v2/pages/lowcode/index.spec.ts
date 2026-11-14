@@ -263,6 +263,35 @@ describe('lowcode page host', () => {
     wrapper.unmount()
   })
 
+  /** 页面外壳语言键：分享标题按当前语言取词，缺键回退字面值。 */
+  it('页面外壳语言键：分享标题按语言键取词，缺键回退字面值', async () => {
+    const schema = ref<Record<string, unknown> | null>({
+      pageMeta: {
+        title: '页面标题',
+        share: { title: '分享标题', titleI18nKey: 'mini.onboarding.title' },
+      },
+    })
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('loaded'),
+      theme: ref({}),
+      regions: ref([]),
+      dataErrors: ref([]),
+      page: schema,
+      refresh: vi.fn(),
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+    })
+
+    const wrapper = await mountHost()
+    expect(mocks.shareFactory!().title).toBe('欢迎使用肥哥校园')
+
+    schema.value = { pageMeta: { title: '页面标题', share: { title: '分享标题', titleI18nKey: 'mini.missing.key' } } }
+    await flushPromises()
+    // 缺键不能被显示成 key 字符串：回退原始标题字面值
+    expect(mocks.shareFactory!().title).toBe('分享标题')
+    wrapper.unmount()
+  })
+
   /** 导航栏：H5 下 TARO_ENV 非 weapp 直接返回（API 无实现会 reject，导航栏是锦上添花不打断渲染）。 */
   it('导航栏：非 weapp 环境不调用平台配色 API（H5 分支）', async () => {
     const schema = ref<Record<string, unknown> | null>({

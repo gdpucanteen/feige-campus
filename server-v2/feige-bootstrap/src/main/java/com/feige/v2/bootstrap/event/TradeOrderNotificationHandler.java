@@ -42,6 +42,8 @@ public final class TradeOrderNotificationHandler {
     public static final String KIND_TRADE_ORDER = "TRADE_ORDER";
     public static final String KIND_ERRAND_ACCEPTED = "ERRAND_ACCEPTED";
     public static final String KIND_RIDER_CERT = "RIDER_CERT";
+    /** 定向邀约（V175）：被邀骑手收到"有人点名请你接单"，与接单成功（ERRAND_ACCEPTED）分开两个 kind。 */
+    public static final String KIND_ERRAND_RIDER_INVITE = "ERRAND_RIDER_INVITE";
 
     private static final String SECONDHAND_ORDER = "secondhand_order";
     private static final String ERRAND_ORDER = "errand_order";
@@ -55,6 +57,8 @@ public final class TradeOrderNotificationHandler {
     private static final String ROUTE_SECONDHAND_SELLER = "/v2/pages-trade/secondhand-order/index?tab=SELLER";
     private static final String ROUTE_ERRAND_ORDER = "/v2/pages-trade/errand-order/index?id=";
     private static final String ROUTE_RIDER_CERT = "/v2/pages-trade/rider-onboarding/index";
+    /** 骑手待办页（V175 注册页）：邀约通知点进去直达"待我回应"，而不是先落到订单详情再自己找。 */
+    private static final String ROUTE_RIDER_INVITES = "/v2/pages-trade/rider-invites/index";
 
     private final NotificationApplicationService notifications;
     /** 后台模板覆盖（阶段 5.10）；null = 未装配，全部走内置文案。 */
@@ -173,6 +177,23 @@ public final class TradeOrderNotificationHandler {
                 : "骑手认证未通过：" + reason;
         return notify(envelope, riderId, null, KIND_RIDER_CERT, "ERRAND_RIDER_DENIED", "rider_profile",
                 riderId, ROUTE_RIDER_CERT, "骑手认证未通过", body);
+    }
+
+    /** errand.riderInvited：后台指名请某位骑手接单 → 通知骑手本人（点进去落"定向邀约"待办）。 */
+    public String onErrandRiderInvited(DomainEventEnvelope<?> envelope) {
+        JsonNode payload = EventPayloads.payloadOf(envelope);
+        PublicId orderId = EventPayloads.requirePublicId(payload, "orderId");
+        PublicId riderId = EventPayloads.requirePublicId(payload, "riderId");
+        String orderNo = EventPayloads.optionalText(payload, "orderNo");
+        String ttlMinutes = EventPayloads.optionalText(payload, "ttlMinutes");
+        String body = orderNo == null
+                ? "后台点名请你接单，打开「定向邀约」看看"
+                : "订单 " + orderNo + " 邀你接单，请在 " + (ttlMinutes == null ? "有效期内" : ttlMinutes + " 分钟内")
+                        + "回应";
+        // actor 传 null（系统动作）：事实唯一键退化为 system:ERRAND_RIDER_INVITED:errand_order:<orderId>，
+        // 于是"同一单同一骑手只提醒一次"对所有管理员一致——不再按操作者拆成多条。
+        return notify(envelope, riderId, null, KIND_ERRAND_RIDER_INVITE, "ERRAND_RIDER_INVITED", ERRAND_ORDER,
+                orderId, ROUTE_RIDER_INVITES, "有人点名请你接单", body);
     }
 
     private String notify(DomainEventEnvelope<?> envelope, PublicId recipientId, PublicId actorId,

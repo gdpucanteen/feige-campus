@@ -109,7 +109,6 @@
     "accepter": "受注者",
     "complete": "完了",
     "cancelConfirm": "この注文をキャンセルしますか？",
-    "cancelSuccess": "キャンセル済み",
-    "@review": "needs-native-review"
+    "cancelSuccess": "キャンセル済み"
   }
 }

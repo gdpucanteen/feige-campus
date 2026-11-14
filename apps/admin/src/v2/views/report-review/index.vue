@@ -28,12 +28,12 @@
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-report-review__table">
-          <el-table-column :label="t('admin.v2.reportReview.colId')" min-width="200">
+          <el-table-column :label="t('admin.v2.reportReview.colId')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.reportReview.colTarget')" min-width="140">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openTarget(asRow(row))">{{ targetText(asRow(row)) }}</el-button>
+              <el-button link type="primary" :disabled="!asRow(row).targetId" :title="asRow(row).targetId ? '' : t('admin.v2.reportReview.noTarget')" @click="openTarget(asRow(row))">{{ targetText(asRow(row)) }}</el-button>
             </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.reportReview.colReporter')" min-width="150">
@@ -69,7 +69,13 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
+    <el-dialog
+    v-model="dialogVisible"
+    :close-on-click-modal="false"
+    :title="dialogTitle"
+    width="560px"
+    @closed="dialogFocus.restore()"
+  >
       <p class="v2-report-review__dialog-fact">
         {{ t('admin.v2.reportReview.dialogReport') }} {{ activeRow?.id }} ·
         {{ STATUS_LABEL[activeRow?.status ?? 'PENDING'] }} ·
@@ -145,6 +151,7 @@
  *  - 跨校举报在服务端 404（TENANT_MISMATCH 前置），本页不传任何租户参数。
  */
 import { computed, onMounted, ref } from 'vue'
+import { useDialogFocusReturn } from '../../shared/dialog-focus'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -226,6 +233,8 @@ const list = useCursorList<ReportRow, Record<string, never>>({
 })
 
 const dialogVisible = ref(false)
+/** 决策弹窗关闭后把焦点还给「处置」按钮（7.补.65 口径：改完一行要能回到下一行）。 */
+const dialogFocus = useDialogFocusReturn()
 const activeRow = ref<ReportRow | null>(null)
 const activeOutcome = ref<DecisionOutcome | null>(null)
 const reason = ref('')
@@ -292,6 +301,7 @@ function openDecision(row: ReportRow, outcome: DecisionOutcome): void {
   activeRow.value = row
   activeOutcome.value = outcome
   reason.value = ''
+  dialogFocus.remember()
   dialogVisible.value = true
 }
 
@@ -360,7 +370,7 @@ onMounted(() => {
 }
 .v2-report-review__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-report-review__alert {
@@ -369,10 +379,10 @@ onMounted(() => {
 .v2-report-review__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-report-review__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-report-review__more {
   display: flex;
@@ -381,12 +391,12 @@ onMounted(() => {
 }
 .v2-report-review__dialog-fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-report-review__dialog-warn {
   margin: 0 0 12px;
-  color: #d03050;
+  color: var(--feige-danger-text);
   font-size: 13px;
 }
 .v2-report-review__target-body {

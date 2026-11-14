@@ -1,0 +1,91 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP5-b6,i18n,packages/i18n/src/index.ts,230,read,230,reviewed,P2-001,fallbackLocale zh-CN 回退链 fail-soft 但 line140 静默跳过,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2MigrationRehearsalIT.java,203,read,203,clean,,Docker IT 迁移排练,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/commerce/RecordingDatabase.java,202,read,202,clean,,测试替身 RecordingDatabase,GAP5@wave1
+GAP5-b6,server-v2/java,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/TradeOrderNotificationHandler.java,196,read,196,reviewed,P2-002;P2-003,硬编码中文通知标题+模板异常静默吞,GAP5@wave1
+GAP5-b6,server-v2/java,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/SocialNotificationEventHandler.java,180,read,180,reviewed,P2-003,titleOf() 硬编码中文通知文案,GAP5@wave1
+GAP5-b6,server-v2/root,server-v2/v2-spotbugs-excludes.xml,175,read,175,clean,,所有 Match 有日期戳理由注释逐类点名,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/FlywayBaselineTest.java,165,read,165,clean,,迁移结构不变量测试,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2CutoverRehearsalIT.java,153,read,153,clean,,快照恢复真库证据 IT,GAP5@wave1
+GAP5-b6,scripts/v2,scripts/v2/i18n-check.cjs,144,read,144,clean,,i18n  key 对齐门禁脚本,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2SchemaInstallIT.java,135,read,135,clean,,空库安装+重复执行 no-op IT,GAP5@wave1
+GAP5-b6,server-v2/java,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/MoneyValues.java,133,read,133,clean,,requireColumn 对 NULL 非空列抛 INTERNAL_ERROR,GAP5@wave1
+GAP5-b6,api-contract,packages/api-contract/tests/templates.spec.ts,328,read,328,clean,,低代码模板契约测试 tail,GAP5@wave1
+GAP5-b6,server-v2/java,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/PlatformJobDispatcher.java,86,read,86,clean,,平台作业调度器,GAP5@wave1
+GAP5-b6,docker-v2,docker-v2/logs/mysql/slow.log,85,read,85,reviewed,P3-002,开发测试 DROP DATABASE 日志进 VCS,GAP5@wave1
+GAP5-b6,api-contract,packages/api-contract/README.md,83,read,83,clean,,契约包文档,GAP5@wave1
+GAP5-b6,mini-program,apps/mini-program/src/v2/lowcode/render/LowcodeShell.vue,81,read,81,clean,,低代码壳组件 fail-soft 默认插槽,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/RateLimitBucketSchemaTest.java,79,read,79,clean,,限流桶列集与 DDL 对账测试,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-money/src/test/java/com/feige/v2/money/MoneyDurableJobWorkerTest.java,311,read,311,clean,,持久化作业 worker 测试 tail,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-money/src/test/java/com/feige/v2/money/ReconciliationTest.java,319,read,319,clean,,对账红冲测试 tail,GAP5@wave1
+GAP5-b6,mini-program,apps/mini-program/src/v2/i18n/remaining-hardcoded.md,72,read,72,clean,,已知硬编码残留清单文档,GAP5@wave1
+GAP5-b6,server-v2/java,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/realtime/WsChatSessionBridge.java,71,read,71,clean,,WebSocket 聊天桥接,GAP5@wave1
+GAP5-b6,server-v2/java,server-v2/feige-money/src/main/java/com/feige/v2/money/config/TradeFundsPolicy.java,67,read,67,clean,,normalize() 未知值默认 MATCH_ONLY fail-closed,GAP5@wave1
+GAP5-b6,mini-program,apps/mini-program/src/v2/shared/button-variant-tokens.spec.ts,60,read,60,clean,,按钮变体令牌门禁测试,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-money/src/test/java/com/feige/v2/money/TradeFundsPolicyTest.java,59,read,59,clean,,资金模式策略测试,GAP5@wave1
+GAP5-b6,docker-v2,docker-v2/backend/Dockerfile,58,read,58,reviewed,P3-005,硬编码 TZ/JAVA_OPTS/SERVER_PORT ENV 默认,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/SearchIndexMirrorHandlerTest.java,349,read,349,clean,,搜索索引镜像事件测试 tail,GAP5@wave1
+GAP5-b6,server-v2/java,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/AccountBanExpiryWorker.java,56,read,56,clean,,封禁到期 worker catch 后 log.error,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayGatewayTest.java,366,read,366,clean,,微信支付网关测试 tail,GAP5@wave1
+GAP5-b6,mini-program,apps/mini-program/src/v2/pages/feed/index.vue,2687,read,2687,clean,,信息流页面样式 tail,GAP5@wave1
+GAP5-b6,server-v2/java,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/StatsCounterEventHandler.java,54,read,54,clean,,统计计数增量投影 delta=0 死信,GAP5@wave1
+GAP5-b6,docker-v2,docker-v2/backup/Dockerfile,49,read,49,clean,,备份镜像 rclone 凭据走环境变量,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/AiMessageUsageUniquenessMigrationTest.java,48,read,48,clean,,迁移唯一性索引测试,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/JooqLedgerRepositoryTest.java,320,read,320,clean,,jOOQ 账本仓储测试 tail 租户隔离,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-platform/src/test/java/com/feige/v2/platform/lowcode/LowcodeSchemaPrecheckTest.java,540,read,540,clean,,低代码 schema 预检测试 tail,GAP5@wave1
+GAP5-b6,i18n,packages/i18n/scripts/aggregate-locales.cjs,45,read,45,reviewed,P3-001,modules 列表含 common/mini 但 MODULE_NAMES 不含,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AccountBanExpiryWorkerTest.java,45,read,45,clean,,封禁到期 worker 测试,GAP5@wave1
+GAP5-b6,mini-program,apps/mini-program/src/v2/pages/publish/index.vue,1988,read,1988,clean,,发布页面样式 tail,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/MoneyTopUpBizChainIT.java,376,read,376,clean,,充值业务链 IT 替身 tail,GAP5@wave1
+GAP5-b6,docker-v2,docker-v2/nginx/includes/write-gate.inc,38,read,38,clean,,写闸门 fail-closed 503 WRITE_FROZEN,GAP5@wave1
+GAP5-b6,scripts/v2,scripts/v2/fixtures/sql-shape/NoSelfRef.java,38,read,38,clean,,门禁夹具对照好例,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/events/DeadLetterReplayIT.java,379,read,379,clean,,死信重放 IT tail,GAP5@wave1
+GAP5-b6,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/MoneyTransactionAtomicityIT.java,372,read,372,clean,,资金事务原子性 IT 替身 tail,GAP5@wave1
+GAP5-b6,docker-v2,docker-v2/backend/Dockerfile.prebuilt,37,read,37,reviewed,P3-005,预构建镜像同 TZ/JAVA_OPTS 硬编码,GAP5@wave1
+GAP5-b6,scripts/v2,scripts/v2/fixtures/sql-shape/BadSelfRef.java,36,read,36,clean,,门禁夹具坏例未限定表名自引用,GAP5@wave1
+GAP5-b6,scripts/v2,scripts/v2/fixtures/sql-shape/QualifiedSelfRef.java,36,read,36,clean,,门禁夹具好例表名限定自引用,GAP5@wave1
+GAP5-b7,server-v2/root,server-v2/dependency-check-suppressions.xml,36,read,36,clean,,仅压 2 条 CVE 均有 notes 审查理由和 until 日期,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/shared/design-tokens.scss,626,read,626,reviewed,P3-003,line623 .feige-price 硬编码 #ef4444,GAP5@wave1
+GAP5-b7,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/ApprovalReminderNotificationIT.java,264,read,264,clean,,审批提醒通知 IT tail,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/mysql/conf.d/my.cnf,32,read,32,reviewed,P3-004,default-time-zone=+08:00 与 UTC 约定不一致,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/mysql/replica/conf.d/my.cnf,31,read,31,reviewed,P3-004,副本 default-time-zone=+08:00,GAP5@wave1
+GAP5-b7,server-v2/java-test,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/ApprovalReviewNotifierTest.java,268,read,268,clean,,审批通知测试单条失败不拖垮批,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/pages/feedback/index.vue,353,read,353,clean,,反馈页面样式 tail,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/nginx/ssl/privkey.pem,28,read,28,reviewed,P1-001,RSA 2048 私钥明文提交 VCS,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/lowcode/shell-slots.spec.ts,27,read,27,clean,,壳槽位接线护栏测试,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/services/realtime-notify.spec.ts,306,read,306,clean,,实时通知服务测试 tail,GAP5@wave1
+GAP5-b7,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/FeedbackTicket.java,126,read,126,clean,,反馈工单聚合根 redacted() 抹联系方式,GAP5@wave1
+GAP5-b7,scripts/v2,scripts/v2/fixtures/sql-shape/BadKeyClassify.java,25,read,25,clean,,重复键分类坏例夹具,GAP5@wave1
+GAP5-b7,scripts/v2,scripts/v2/fixtures/sql-shape/GoodKeyClassify.java,25,read,25,clean,,重复键分类好例夹具,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/i18n/index.ts,191,read,191,clean,,小程序 i18n 入口 tail,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/nginx/includes/api-gate.inc,24,read,24,clean,,API 网关公共前置限流+写闸门,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/nginx/includes/csp-report-only.inc,24,read,24,clean,,CSP Report-Only 观察期非强制,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/alertbridge/README.md,23,read,23,clean,,告警桥文档凭据走环境变量,GAP5@wave1
+GAP5-b7,server-v2/java-test,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqFeedbackTicketRepositoryTest.java,260,read,260,clean,,反馈工单仓储测试 tail,GAP5@wave1
+GAP5-b7,server-v2/java-test,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2CommerceEndpointHarness.java,269,read,269,clean,,商业端点测试替身 tail,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/nginx/includes/h5-api-loopback.inc,22,read,22,clean,,H5 回环到 443 复用闸门,GAP5@wave1
+GAP5-b7,server-v2/java-test,server-v2/feige-platform/src/test/java/com/feige/v2/platform/operation/AnnouncementTest.java,75,read,75,clean,,公告受众封闭枚举测试,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/lowcode/render/normalize-style.spec.ts,191,read,191,clean,,样式归一化测试 tail,GAP5@wave1
+GAP5-b7,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AgreementDocument.java,102,read,102,clean,,协议文档聚合根 toSummary 瘦身,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/nginx/ssl/fullchain.pem,19,read,19,reviewed,P1-001,自签证书 feige-v2-local 有效期内,GAP5@wave1
+GAP5-b7,server-v2/java-test,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqActivityRepositoryTest.java,148,read,148,clean,,活动仓储测试 tail,GAP5@wave1
+GAP5-b7,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/lowcode/LowcodeSchemaPrecheck.java,769,read,769,clean,,低代码预检扫 dangerous content XSS 防护,GAP5@wave1
+GAP5-b7,i18n,packages/i18n/scripts/check-registry-labels.mjs,221,read,221,clean,,注册标签门禁 tail,GAP5@wave1
+GAP5-b7,i18n,packages/i18n/scripts/check-validation-msgs.mjs,292,read,292,clean,,校验消息门禁 tail,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/pages-trade/search/index.vue,1025,read,1025,clean,,搜索页样式 tail,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/pages/help/index.vue,418,read,418,clean,,帮助页样式 tail,GAP5@wave1
+GAP5-b7,api-contract,packages/api-contract/src/lowcode/route-registry.ts,283,read,283,clean,,低代码路由注册校验,GAP5@wave1
+GAP5-b7,scripts/v2,scripts/v2/ui-color-literal-baseline.json,15,read,15,clean,,UI 颜色字面量基线计数,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/pages/dm-list/index.vue,716,read,716,clean,,私信列表样式 tail,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/mysql/Dockerfile,14,read,14,clean,,烘 my.cnf 入镜像避免 Windows bind mount 权限问题,GAP5@wave1
+GAP5-b7,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/OperationApplicationService.java,407,read,407,clean,,运营应用服务分页校验 tail,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/lowcode/render/__tests__/transports.spec.ts,247,read,247,clean,,低代码传输测试 tail,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/lowcode/render/normalize-style.ts,140,read,140,clean,,样式归一化器 tail,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/nginx/includes/callback-ip.inc,11,read,11,clean,,回调 IP 白名单默认 deny all fail-closed,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/nginx/includes/proxy.inc,11,read,11,clean,,反代公共头覆写 X-Forwarded-For,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/lowcode/action/action-executor.spec.ts,352,read,352,clean,,动作执行器测试 tail,GAP5@wave1
+GAP5-b7,mini-program,apps/mini-program/src/v2/pages/chat/index.vue,1773,read,1773,clean,,聊天页样式 tail,GAP5@wave1
+GAP5-b7,docker-v2,docker-v2/alertbridge/Dockerfile,10,read,10,clean,,告警桥 Node 镜像健康检查 /ready,GAP5@wave1
+GAP5-b7,api-contract,packages/api-contract/src/lowcode/style-spec.ts,115,read,115,clean,,低代码样式字段规格注册,GAP5@wave1
+GAP5-b7,server-v2/java,server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqNavConfigRepository.java,198,read,198,clean,,导航配置仓储 toInstant UTC,GAP5@wave1
+GAP5-b7,server-v2/java,server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AgreementService.java,169,read,169,clean,,协议服务长度校验 tail,GAP5@wave1

@@ -4,7 +4,8 @@
       <template #header>
         <div class="v2-feedback__bar">
           <span class="v2-feedback__title">{{ t('admin.v2.feedback.title') }}</span>
-          <el-select v-model="stateFilter" class="v2-feedback__select">
+          <el-select v-model="stateFilter" class="v2-feedback__select"
+                     :placeholder="t('admin.v2.common.allStates')">
             <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in FEEDBACK_STATE_DOMAIN" :key="value" :value="value"
                        :label="feedbackStateText(value)" />
@@ -23,8 +24,8 @@
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.feedback.empty')" />
 
       <template v-else>
-        <el-table :data="list.rows.value" class="v2-feedback__table">
-          <el-table-column :label="t('admin.v2.feedback.colId')" min-width="200">
+        <el-table :data="list.rows.value" :fit="false" scrollbar-always-on class="v2-feedback__table">
+          <el-table-column :label="t('admin.v2.feedback.colId')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.feedback.colCategory')" width="110">
@@ -35,16 +36,26 @@
               <el-tag :type="feedbackStateTag(asRow(row).state)">{{ feedbackStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.feedback.colContent')" min-width="180">
+          <el-table-column :label="t('admin.v2.feedback.colOutcome')" width="110">
+            <template #default="{ row }">
+              <el-tag v-if="asRow(row).outcome" :type="feedbackOutcomeTag(asRow(row).outcome)">
+                {{ feedbackOutcomeText(asRow(row).outcome) }}
+              </el-tag>
+              <span v-else class="v2-feedback__absent">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.feedback.colContent')" min-width="140"
+                           show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="asRow(row).content">{{ asRow(row).content }}</span>
               <span v-else class="v2-feedback__absent">{{ t('admin.v2.feedback.contentAbsent') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.feedback.colSubmitter')" min-width="120">
+          <el-table-column :label="t('admin.v2.feedback.colSubmitter')" min-width="90"
+                           show-overflow-tooltip>
             <template #default="{ row }">{{ shortId(asRow(row).submitterUserId) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="100">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="120">
             <template #default="{ row }">{{ asRow(row).tenantId }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
@@ -53,7 +64,8 @@
           <el-table-column :label="t('admin.v2.feedback.colRepliedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).repliedAt) || t('admin.v2.feedback.notReplied') }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="300" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="210" fixed="right"
+                           class-name="v2-feedback__actions-col">
             <template #default="{ row }">
               <el-button
                 size="small"
@@ -65,12 +77,22 @@
                 :disabled="list.busy.value || asRow(row).state !== 'OPEN'"
                 @click="openAction(asRow(row), 'IN_PROGRESS')"
               >{{ t('admin.v2.feedback.accept') }}</el-button>
-              <el-button
-                size="small"
-                type="success"
-                :disabled="list.busy.value || !closable(asRow(row))"
-                @click="openAction(asRow(row), 'RESOLVED')"
-              >{{ t('admin.v2.feedback.close') }}</el-button>
+              <!-- 关闭/驳回是终态，收进下拉：一是 360px 固定列会盖住创建/回复时间，
+                   二是终态动作多一步确认，避免误点。 -->
+              <el-dropdown trigger="click" :disabled="list.busy.value" @command="rowCommand(asRow(row))">
+                <el-button size="small">{{ t('admin.v2.common.moreActions') }}</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="RESOLVED" :disabled="!closable(asRow(row))">
+                      {{ t('admin.v2.feedback.close') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item command="REJECTED" class="v2-feedback__dropdown-danger"
+                                      :disabled="!closable(asRow(row))">
+                      {{ t('admin.v2.feedback.reject') }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </template>
           </el-table-column>
         </el-table>
@@ -89,6 +111,9 @@
         <p class="v2-feedback__dialog-fact">
           {{ detailRow.id }} · {{ feedbackCategoryText(detailRow.category) }} ·
           {{ feedbackStateText(detailRow.state) }} · {{ formatRfc3339(detailRow.createdAt) }}
+          <template v-if="detailRow.outcome">
+            · {{ t('admin.v2.feedback.colOutcome') }} {{ feedbackOutcomeText(detailRow.outcome) }}
+          </template>
         </p>
         <el-descriptions :column="1" border>
           <el-descriptions-item :label="t('admin.v2.feedback.colContent')">
@@ -106,13 +131,12 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
+    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :title="dialogTitle" width="560px">
       <p class="v2-feedback__dialog-fact">
         {{ t('admin.v2.feedback.dialogTicket') }} {{ activeRow?.id }} · {{ feedbackCategoryText(activeRow?.category) }} ·
         {{ t('admin.v2.ratings.dialogCurrent') }} {{ feedbackStateText(activeRow?.state) }} · {{ t('admin.v2.feedback.dialogSubmittedAt') }} {{ formatRfc3339(activeRow?.createdAt) }}
       </p>
       <el-alert v-if="REPLY_NOTICE" class="v2-feedback__alert" type="warning" :closable="false" :title="REPLY_NOTICE" />
-      <el-alert v-if="STATE_NOTICE" class="v2-feedback__alert" type="info" :closable="false" :title="STATE_NOTICE" />
       <el-form>
         <el-form-item :label="t('admin.v2.feedback.labelReply')">
           <el-input v-model="reply" type="textarea" :rows="4" maxlength="4000" :placeholder="t('admin.v2.feedback.replyPlaceholder')" />
@@ -137,9 +161,10 @@
  *    「回复时间」列（`repliedAt`）就是它的可见证据。所以文案按"回复已保存"说。
  *    （2026-10-12 全维度审查修正：此前本页一直写着"处置说明当前不落库"，与
  *    同页渲染的 repliedAt 列自相矛盾，会诱导管理员敷衍填写回复。）
- *  - `state=RESOLVED` 与 `REJECTED` 在服务端收敛到同一个 `closeFeedback`，
- *    因此本页只提供一个「结单」动作，不做"已解决/已驳回"两个看起来不同的按钮。
- * 受理只对 OPEN 工单开放；结单对 OPEN 与 HANDLING 开放（服务端终审）。
+ *  - `state=RESOLVED` 与 `REJECTED` 不再被服务端收敛到同一个无差别 CLOSED：V166
+ *    给 feedback_ticket 补了 outcome 列，两个动作分别落 RESOLVED / REJECTED，并通过
+ *    Feedback.outcome 回显。因此本页给出「结单（已解决）」与「驳回」两个按钮。
+ * 受理只对 OPEN 工单开放；结单/驳回对 OPEN 与 HANDLING 开放（服务端终审）。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -160,14 +185,13 @@ import type { components } from '@api-schema'
 type Schemas = components['schemas']
 type FeedbackRow = Schemas['Feedback']
 type FeedbackState = Schemas['FeedbackReplyRequest']['state']
+type FeedbackOutcome = NonNullable<Schemas['Feedback']['outcome']>
 
 const { t } = useI18n()
 
 const REPLY_NOTICE = capabilityNotice('POST /api/v2/admin/feedback#reply') ?? ''
-const STATE_NOTICE = capabilityNotice('POST /api/v2/admin/feedback#state') ?? ''
-// REPLY_NOTICE 摘除登记后即为 ''：两个 alert 都由 v-if 把守，登记复活才会重新出现，
-// 不会出现"空警告条"。保留这行是为了让"回复是否有落点"这件事仍然只有 capability.ts
-// 一个事实源，页面不自带第二套判断。
+// feedback#reply / #state 两条登记都已摘除（V36 回复落库、V166 结单结论落库），
+// 这里保留唯一事实源查询：登记若复活，警告条才重新出现。
 
 const stateFilter = ref<'' | Schemas['Feedback']['state']>('')
 
@@ -187,8 +211,19 @@ function shortId(value: string | undefined): string {
   return value ? `${value.slice(0, 8)}…` : '—'
 }
 
+/** 结单结论是 V166 的新事实：只有 CLOSED 行有值，未结单/历史行显示 — 而不是编一个默认值。 */
+function feedbackOutcomeText(value: FeedbackOutcome | null | undefined): string {
+  if (value === 'RESOLVED') return t('admin.v2.feedback.outcomeResolved')
+  if (value === 'REJECTED') return t('admin.v2.feedback.outcomeRejected')
+  return '—'
+}
+
+function feedbackOutcomeTag(value: FeedbackOutcome | null | undefined): 'success' | 'danger' {
+  return value === 'REJECTED' ? 'danger' : 'success'
+}
+
 function closable(row: FeedbackRow): boolean {
-  // 未受理（OPEN）与已受理（HANDLING）都能直接结单：FeedbackTicket#close 只要求不是 CLOSED
+  // 未受理（OPEN）与已受理（HANDLING）都能直接结单：服务层对 OPEN 先补受理再落结论
   return row.state === 'OPEN' || row.state === 'HANDLING'
 }
 
@@ -217,7 +252,11 @@ async function openDetail(row: FeedbackRow): Promise<void> {
   }
 }
 
-const dialogTitle = computed(() => (activeState.value === 'IN_PROGRESS' ? t('admin.v2.feedback.acceptTicket') : t('admin.v2.feedback.closeTicket')))
+const dialogTitle = computed(() => {
+  if (activeState.value === 'IN_PROGRESS') return t('admin.v2.feedback.acceptTicket')
+  if (activeState.value === 'REJECTED') return t('admin.v2.feedback.rejectTicket')
+  return t('admin.v2.feedback.closeTicket')
+})
 
 function openAction(row: FeedbackRow, state: FeedbackState): void {
   const allowed = state === 'IN_PROGRESS' ? row.state === 'OPEN' : closable(row)
@@ -229,6 +268,14 @@ function openAction(row: FeedbackRow, state: FeedbackState): void {
   activeState.value = state
   reply.value = ''
   dialogVisible.value = true
+}
+
+/** 下拉只接受两个终态命令，未知 command 不误开处置弹窗。 */
+function rowCommand(row: FeedbackRow): (command: string) => void {
+  return (command: string) => {
+    if (command !== 'RESOLVED' && command !== 'REJECTED') return
+    openAction(row, command)
+  }
 }
 
 async function confirm(): Promise<void> {
@@ -254,8 +301,11 @@ async function confirm(): Promise<void> {
   activeRow.value = null
   activeState.value = null
   // 回复正文自 V36 起落 feedback_ticket.reply_ciphertext（列表的「回复时间」列即证据），
-  // 因此这里如实说"已保存并随状态推进"；旧文案"（处置说明当前不落库）"是假事实。
-  ElMessage.success(t('admin.v2.feedback.advanced', { state: feedbackStateText(result.value.state) }))
+  // 结单结论自 V166 起落 outcome；因此这里如实说"已保存并随状态推进"。
+  const label = state === 'IN_PROGRESS'
+    ? feedbackStateText(result.value.state)
+    : feedbackOutcomeText(result.value.outcome)
+  ElMessage.success(t('admin.v2.feedback.advanced', { state: label }))
   await list.reload()
 }
 
@@ -268,7 +318,10 @@ defineExpose({
   reply,
   closable,
   shortId,
+  feedbackOutcomeText,
+  feedbackOutcomeTag,
   openAction,
+  rowCommand,
   confirm,
   detailVisible,
   detailRow,
@@ -296,19 +349,19 @@ onMounted(() => {
 }
 .v2-feedback__note {
   margin: 0 0 8px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-feedback__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-feedback__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-feedback__absent {
-  color: #a8abb2;
+  color: var(--feige-text-secondary);
   font-size: 12px;
 }
 .v2-feedback__more {
@@ -318,10 +371,26 @@ onMounted(() => {
 }
 .v2-feedback__dialog-fact {
   margin: 0 0 12px;
-  color: #646a73;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-feedback__alert {
   margin-bottom: 12px;
+}
+/* 操作列 210px 单行：查看/受理留面上，关闭/驳回进「更多操作」。
+   360px 时代它固定盖住创建时间与回复时间两列。 */
+.v2-feedback__table :deep(.v2-feedback__actions-col .cell) {
+  white-space: nowrap;
+  padding: 6px 8px;
+}
+.v2-feedback__table :deep(.v2-feedback__actions-col .cell .el-button) {
+  margin: 0 0 0 6px;
+  padding: 5px 9px;
+}
+.v2-feedback__table :deep(.v2-feedback__actions-col .cell .el-button:first-child) {
+  margin-left: 0;
+}
+.v2-feedback__dropdown-danger {
+  color: var(--feige-danger-text);
 }
 </style>

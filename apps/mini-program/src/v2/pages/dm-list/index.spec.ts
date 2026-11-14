@@ -32,7 +32,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
     // 未读总览（R-3）：load() 静默拉取请求角标，默认零未读
     getDmUnreadSummary: vi.fn(() => Promise.resolve({ totalUnread: 0, pendingRequests: 0 })),
     // 搜人开聊（R-6b）+ V125 置顶/免打扰
-    searchUsers: vi.fn(() => Promise.resolve({ items: [] })),
+    searchUsers: vi.fn(() => Promise.resolve({ items: [] as { userId: string; handle: string }[] })),
     createDmConversation: vi.fn(() => Promise.resolve({ id: 'c-new' })),
     pinDmConversation: vi.fn(() => Promise.resolve()),
     unpinDmConversation: vi.fn(() => Promise.resolve()),
@@ -362,6 +362,48 @@ describe('v2 私信会话列表', () => {
     expect(vm.pendingRequests).toBe(5)
     vm.openDmNew()
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/dm-new/index' })
+    wrapper.unmount()
+  })
+})
+
+
+describe('v2 私信会话列表 · 分支补齐', () => {
+  it('陌生消息请求角标：>99 显示 99+（避免长数字挤坏子页签）', async () => {
+    contentApi.getDmUnreadSummary.mockResolvedValue({ totalUnread: 0, pendingRequests: 150 })
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [conversation('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const badge = wrapper.find('.v2-dm-list__scope-badge')
+    expect(badge.exists()).toBe(true)
+    expect(badge.text()).toBe('99+')
+    wrapper.unmount()
+  })
+
+  it('搜人结果：句柄为空不炸头像（用 ?）且落回"同学"占位，点击直接开聊', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [conversation('c-1')], hasMore: false }]))
+    contentApi.searchUsers.mockResolvedValue({ items: [{ userId: 'u-1', handle: '' }, { userId: 'u-2', handle: '阿花' }] })
+    contentApi.createDmConversation.mockResolvedValue({ id: 'c-new' })
+    const wrapper = await mountPage()
+    const input = wrapper.find('.v2-dm-list__search-input')
+    await input.setValue('a')
+    await flushPromises()
+    const people = wrapper.findAll('.v2-dm-list__people .v2-dm-list__item')
+    expect(people.length).toBe(2)
+    expect(people[0].text()).toContain('?')
+    expect(people[0].text()).toContain('同学')
+    await people[0].trigger('tap')
+    await flushPromises()
+    expect(contentApi.createDmConversation).toHaveBeenCalledWith({ peerUserId: 'u-1', source: 'SEARCH' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=c-new' })
+    wrapper.unmount()
+  })
+
+  it('商品咨询会话：带 listingId 才钉标签，句柄为空落回"同学"', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([
+      { items: [conversation('c-l', { peerHandle: '', listingId: 'listing-1' })], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-dm-list__listing-tag').exists()).toBe(true)
+    expect(wrapper.text()).toContain('同学')
     wrapper.unmount()
   })
 })

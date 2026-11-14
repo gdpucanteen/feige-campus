@@ -14,8 +14,9 @@
       </div>
     </div>
 
+    <!-- cohorts 缺失时不能直接 .every()：解包少一个数组就是 TypeError + 整页报错 -->
     <el-alert
-      v-if="retention && retention.cohorts.every(c => c.retainedDay7 === null)"
+      v-if="retention && Array.isArray(retention.cohorts) && retention.cohorts.length > 0 && retention.cohorts.every(c => c.retainedDay7 === null)"
       class="v2-reports__alert"
       type="info"
       :closable="false"
@@ -125,13 +126,13 @@
       <el-tab-pane :label="t('admin.v2.operationalReports.tabRetention')" name="retention">
         <div class="v2-reports__tab-head">
           <span class="v2-reports__note">{{ t('admin.v2.operationalReports.retentionNote') }}</span>
-          <el-button size="small" :disabled="!retention || !retention.cohorts.length" @click="exportRetentionCsv">
+          <el-button size="small" :disabled="!retention?.cohorts?.length" @click="exportRetentionCsv">
             {{ t('admin.v2.operationalReports.exportCsv') }}
           </el-button>
         </div>
-        <el-table v-if="retention && retention.cohorts.length" :data="retention.cohorts" size="small" class="v2-reports__table">
+        <el-table v-if="retention?.cohorts?.length" :data="retention.cohorts" size="small" class="v2-reports__table">
           <el-table-column prop="cohortDate" :label="t('admin.v2.operationalReports.colCohortDate')" min-width="110" />
-          <el-table-column prop="cohortSize" :label="t('admin.v2.operationalReports.colCohortSize')" min-width="90" />
+          <el-table-column align="right" prop="cohortSize" :label="t('admin.v2.operationalReports.colCohortSize')" min-width="90" />
           <el-table-column :label="t('admin.v2.operationalReports.colNextDayRate')" min-width="110">
             <template #default="{ row }">{{ nextDayRate(row) }}</template>
           </el-table-column>
@@ -354,10 +355,12 @@ function exportTradeCsv(): void {
     seriesRows.value.map(r => [r.date, r.errandOrderCount, r.errandGmvAmountMinor, r.secondhandOrderCount, r.secondhandGmvAmountMinor]))
 }
 function exportRetentionCsv(): void {
-  if (!retention.value) return
+  // cohorts 缺失时导出空表头，不要让 .map 抛 TypeError
+  const cohorts = retention.value?.cohorts
+  if (!Array.isArray(cohorts) || cohorts.length === 0) return
   downloadCsv(`retention-${days.value}d.csv`,
     ['cohortDate', 'cohortSize', 'retainedNextDay', 'retainedDay7'],
-    retention.value.cohorts.map(c => [c.cohortDate, c.cohortSize, c.retainedNextDay, c.retainedDay7 ?? '']))
+    cohorts.map(c => [c.cohortDate, c.cohortSize, c.retainedNextDay, c.retainedDay7 ?? '']))
 }
 </script>
 
@@ -422,9 +425,9 @@ function exportRetentionCsv(): void {
   height: 220px;
 }
 .v2-reports__line { stroke-width: 2; }
-.v2-reports__line--primary { stroke: var(--feige-primary, #4f46e5); }
-.v2-reports__line--accent { stroke: #10b981; }
-.v2-reports__dot--primary { fill: var(--feige-primary, #4f46e5); }
+.v2-reports__line--primary { stroke: var(--feige-primary, #3b6fe0); }
+.v2-reports__line--accent { stroke: var(--feige-info, #3b6fe0); }
+.v2-reports__dot--primary { fill: var(--feige-primary, #3b6fe0); }
 .v2-reports__axis {
   font-size: 9px;
   fill: var(--feige-text-secondary);
@@ -447,8 +450,8 @@ function exportRetentionCsv(): void {
   height: 3px;
   border-radius: 2px;
 }
-.v2-reports__swatch--primary { background: var(--feige-primary, #4f46e5); }
-.v2-reports__swatch--accent { background: #10b981; }
+.v2-reports__swatch--primary { background: var(--feige-primary, #3b6fe0); }
+.v2-reports__swatch--accent { background: var(--feige-info, #3b6fe0); }
 .v2-reports__grid-2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
@@ -456,7 +459,7 @@ function exportRetentionCsv(): void {
 }
 .v2-reports__table { width: 100%; }
 html.dark .v2-reports__chart-card {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: rgba(255, 255, 255, 0.06);
+  background: var(--feige-surface-2);
+  border-color: var(--feige-border-color);
 }
 </style>

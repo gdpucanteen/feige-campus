@@ -1,0 +1,9 @@
+id,severity,file,line,category,description
+F01,P2,packages/i18n/src/locales/ja-JP.json,3386,chinese-leftover,"admin.v2.users.disable 値为中文「停用」；日语应作「無効」「停止」。兄弟键 common.disable=「無効」(行115付近)、admin.v2.paymentVault.disable=「受取を停止」均为日语，唯独此键残留中文"
+F02,P2,packages/i18n/src/locales/ja-JP.json,5957,chinese-leftover,"admin.v2.switches.signInBasePoints 値为「签到ベース点」；「签到」是中文，日语应为「チェックイン」。同层 signInCta 等已用「チェックイン」"
+F03,P2,packages/i18n/src/locales/ja-JP.json,5959,chinese-leftover,"admin.v2.switches.signInMaxPoints 値为「签到上限点」；同样残留中文「签到」，应为「チェックイン上限点」"
+F04,P3,packages/i18n/src/locales/ja-JP.json,976,empty-value,"admin.pageBuilder.blocks.samples.participantPrefix 値为空字符串 \"\"；样例预览前缀缺失，运行时渲染为空"
+F05,P3,packages/i18n/src/locales/ja-JP.json,2245,untranslated-english,"admin.v2.activities 标签整组未翻译为英语：labelTitle=Activity title(2245)、labelCapacity=Capacity(2259)、labelTicket=Ticket fee (minor units)(2260)、feeUnit=0 = free(2261)、labelStartsAt=Starts at(2262)、labelEndsAt=Ends at(2263)；管理台日语用户看到英文"
+F06,P3,packages/i18n/src/locales/ja-JP.json,2511,untranslated-english,"admin.v2.boards 标签未翻译：labelName=Board name(2511)、labelSlug=Slug (unique key)(2512)、slugHint=The slug is the unique board key...(2513，长句)、labelSortIndex=Sort weight (0~10000)(2524)"
+F07,P3,packages/i18n/src/locales/ja-JP.json,6046,untranslated-english-aggregate,"mini 命名空间约1827个纯ASCII未翻译值：mini.tpl=1009(自动生成模板键，与en-US同构)、mini.enums=187、mini.common=84、mini.chat=75、mini.profile=44、mini.secondhandV2=39 等。11个顶层命名空间均带 @review: needs-native-review 标记，属已知WIP；但 mini.common 等高频文案(Loading…/Cancel/Delete/Failed to load...)仍为英文"
+F08,P4,packages/i18n/src/locales/ja-JP.json,8498,language-label-not-localized,"mini.tpl.text/text-2/text-3 = Simplified Chinese / Traditional Chinese / Japanese；日语UI中应作 簡体字中国語/繁体字中国語/日本語。en-US 同样如此，属共享缺陷，影响小"

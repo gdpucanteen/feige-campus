@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 /**
  * 底部导航配置（V107）：全局单行 {@code nav_config} 的解析、校验与带理由的 CAS 保存。
  *
- * <p>读取 60s TTL 缓存、保存后本实例即时失效——多实例部署 60s 内自然收敛（与
+ * <p>读取 10s TTL 缓存、保存后本实例即时失效——多实例部署 10s 内自然收敛（与
  * {@link ForumSettingsService} 同一口径，不引事件总线）。小程序两端（weapp 自定义
  * 底栏 / H5 外壳）在启动时拉取 C 端接口并各自回落本地默认，服务端不依赖端上状态。
  *
@@ -38,7 +38,7 @@ public final class NavConfigService {
     private record Cached(NavConfig config, long version, Instant updatedAt, Instant fetchedAt) {
     }
 
-    private static final long CACHE_TTL_MILLIS = 60_000L;
+    private static final long CACHE_TTL_MILLIS = 10_000L;
 
     // ---------------- 约束常量 ----------------
 
@@ -56,6 +56,11 @@ public final class NavConfigService {
     /** 上边框/分隔线样式：black=深色分隔线（浅色底栏默认）、white=浅色分隔线、none=无分隔线（对标微信 tabBar borderStyle）。 */
     public static final String DEFAULT_BORDER_STYLE = "black";
     public static final Set<String> BORDER_STYLES = Set.of("black", "white", "none");
+    /** 上边框粗细（rpx）：0=无边框，缺省 1；与 borderStyle=none 双保险。 */
+    public static final int DEFAULT_BORDER_WIDTH = 1;
+    public static final int MAX_BORDER_WIDTH = 16;
+    public static final String DEFAULT_BORDER_LINE_STYLE = "solid";
+    public static final Set<String> BORDER_LINE_STYLES = Set.of("solid", "dashed", "dotted");
 
     /** 内置图标键白名单：与 weapp custom-tab-bar / H5 app.ts 的 ICON_PATHS 逐项对齐。 */
     public static final List<String> BUILTIN_ICONS = List.of(
@@ -89,7 +94,8 @@ public final class NavConfigService {
 
     /** 全局底栏配置体：样式 + 槽位列表（全局样式已归一填默认值；槽位色 null=继承全局，视图层再补）。 */
     public record NavConfig(List<NavItem> items, String backgroundColor, String color,
-                            String selectedColor, int height, String borderStyle) {
+                            String selectedColor, int height, String borderStyle,
+                            Integer borderWidth, String borderColor, String borderLineStyle) {
 
         public NavConfig {
             items = List.copyOf(items);
@@ -97,12 +103,25 @@ public final class NavConfigService {
             Objects.requireNonNull(color, "color");
             Objects.requireNonNull(selectedColor, "selectedColor");
             Objects.requireNonNull(borderStyle, "borderStyle");
+            // null 补缺省：两支都保持 Integer，避免"先拆箱再装箱"（SpotBugs BX_UNBOXING_IMMEDIATELY_REBOXED；
+            // DEFAULT_BORDER_WIDTH 是 int 常量，写成 `borderWidth == null ? DEFAULT_BORDER_WIDTH : borderWidth`
+            // 会让编译器对 null 分支拆箱、对另一分支再装箱）。
+            borderWidth = borderWidth != null ? borderWidth : Integer.valueOf(DEFAULT_BORDER_WIDTH);
+            borderLineStyle = borderLineStyle == null ? DEFAULT_BORDER_LINE_STYLE : borderLineStyle;
+        }
+
+        /** 兼容旧装配点（控制器/测试）：未带逐边框字段时按缺省值补齐。 */
+        public NavConfig(List<NavItem> items, String backgroundColor, String color,
+                         String selectedColor, int height, String borderStyle) {
+            this(items, backgroundColor, color, selectedColor, height, borderStyle,
+                    DEFAULT_BORDER_WIDTH, null, DEFAULT_BORDER_LINE_STYLE);
         }
 
         public static NavConfig copyOf(NavConfig config) {
             return new NavConfig(config.items().stream().map(NavItem::copyOf).toList(),
                     config.backgroundColor(), config.color(), config.selectedColor(), config.height(),
-                    config.borderStyle());
+                    config.borderStyle(), config.borderWidth(), config.borderColor(),
+                    config.borderLineStyle());
         }
     }
 
@@ -187,6 +206,10 @@ public final class NavConfigService {
         String selectedColor = hexOrDefault(config.selectedColor(), DEFAULT_SELECTED_COLOR, "选中图标色");
         int height = intRange(config.height(), MIN_HEIGHT, MAX_HEIGHT, DEFAULT_HEIGHT, "底栏高度(rpx)");
         String borderStyle = borderStyleOr(config.borderStyle());
+        Integer borderWidth = intRangeNullable(config.borderWidth(), 0, MAX_BORDER_WIDTH,
+                DEFAULT_BORDER_WIDTH, "上边框粗细(rpx)");
+        String borderColor = hexOrNull(config.borderColor(), "上边框颜色");
+        String borderLineStyle = borderLineStyleOr(config.borderLineStyle());
 
         Set<String> seenKeys = new HashSet<>();
         List<NavItem> normalized = new java.util.ArrayList<>(items.size());
@@ -225,7 +248,18 @@ public final class NavConfigService {
                     itemSelectedColor,
                     path, raw.raised(), badge));
         }
-        return new NavConfig(normalized, background, color, selectedColor, height, borderStyle);
+        return new NavConfig(normalized, background, color, selectedColor, height, borderStyle,
+                borderWidth, borderColor, borderLineStyle);
+    }
+
+    private static String borderLineStyleOr(String value) {
+        if (value == null || value.isBlank()) {
+            return DEFAULT_BORDER_LINE_STYLE;
+        }
+        if (!BORDER_LINE_STYLES.contains(value)) {
+            throw ErrorCode.VALIDATION_FAILED.of("上边框线型仅支持 solid/dashed/dotted，当前：" + value);
+        }
+        return value;
     }
 
     private static String borderStyleOr(String value) {

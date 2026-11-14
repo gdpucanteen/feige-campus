@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b14,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/MoneyLockContentionGuardTest.java,258,完整读,258,无问题,,已读 1-258，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/content/TopicGovernancePersistenceIT.java,253,完整读,253,无问题,,已读 1-253，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/load/V2LoadHarness.java,250,完整读,250,无问题,,已读 1-250，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/CommerceReadPathsIT.java,243,完整读,243,无问题,,已读 1-243，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/ai/V2AiControllerTest.java,242,完整读,242,无问题,,已读 1-242，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/PaymentChannelConfigManagerImplTest.java,242,完整读,242,无问题,,已读 1-242，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/PlatformRevenueSeedIT.java,241,完整读,241,无问题,,已读 1-241，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-money/src/test/java/com/feige/v2/money/ReconciliationTest.java,240,完整读,240,无问题,,已读 81-240（按清单 start=80 分配），无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/search/SearchDegradedReadIT.java,240,完整读,240,无问题,,已读 1-240，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/config/V2DeadLetterTopologyTest.java,237,完整读,237,无问题,,已读 1-237，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2VerifiedAuthorE2EIT.java,237,完整读,237,无问题,,已读 1-237，无问题,GAP2@wave1
+GAP2-b14,mini-program,apps/mini-program/src/v2/services/api/media.upload.spec.ts,235,完整读,235,无问题,,已读 1-235，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/social/FavoriteFolderMoveIT.java,234,完整读,234,无问题,,已读 1-234，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandRefundNegotiationTest.java,233,完整读,233,无问题,,已读 1-233，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-money/src/test/java/com/feige/v2/money/MoneyDurableJobWorkerTest.java,232,完整读,232,无问题,,已读 81-232（按清单 start=80 分配），无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecurityControllerTest.java,230,完整读,230,无问题,,已读 1-230，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/config/ContentContextWiringTest.java,228,完整读,228,无问题,,已读 1-228，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/social/SocialFeaturesIT.java,226,完整读,226,无问题,,已读 1-226，无问题,GAP2@wave1
+GAP2-b14,mini-program,apps/mini-program/src/v2/services/api/content.spec.ts,226,完整读,226,无问题,,已读 1-226，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/TianqueChannelWiringTest.java,225,完整读,225,无问题,,已读 1-225，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/media/MediaRetirementReclaimIT.java,224,完整读,224,无问题,,已读 1-224，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/SecondhandArbitrationCreditTest.java,221,完整读,221,无问题,,已读 1-221，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/AddressBookPersistenceIT.java,220,完整读,220,无问题,,已读 1-220，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/ErrandRefundTicketIT.java,219,完整读,219,无问题,,已读 1-219，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/EventBacklogGaugesTest.java,216,完整读,216,无问题,,已读 1-216，无问题,GAP2@wave1
+GAP2-b14,mini-program,apps/mini-program/src/v2/shared/error-reporter.ts,213,完整读,213,有问题,GAP2-P3-002,已读 1-213，flushPendingReports 并发无锁，行 134/141-153,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/ErrandContactServiceTest.java,211,完整读,211,无问题,,已读 1-211，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/lowcode/PageLowcodeAdaptersIT.java,210,完整读,210,无问题,,已读 1-210，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/config/WechatIdentityChannelBindingTest.java,208,完整读,208,无问题,,已读 1-208，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/social/ProfilePrivacyReadPathsIT.java,207,完整读,207,无问题,,已读 1-207，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/security/RateLimitShippedRulesTest.java,206,完整读,206,无问题,,已读 1-206，无问题,GAP2@wave1
+GAP2-b14,mini-program,apps/mini-program/src/v2/shared/pull-refresh-gesture.ts,205,完整读,205,有问题,GAP2-P3-001,已读 1-205，多回调包装不 await，行 86-90,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/config/CommerceContextWiringTest.java,205,完整读,205,无问题,,已读 1-205，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/ErrandLocationSweepWorkerTest.java,203,完整读,203,无问题,,已读 1-203，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminErrandProfileControllerTest.java,202,完整读,202,无问题,,已读 1-202，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/money/RecordingDatabase.java,200,完整读,200,有问题,GAP2-P3-003,已读 1-200，SELECT 检测漏 CTE 开头，行 57,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminApprovalControllerTest.java,200,完整读,200,无问题,,已读 1-200，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2AddressBookControllerTest.java,199,完整读,199,无问题,,已读 1-199，无问题,GAP2@wave1
+GAP2-b14,mini-program,apps/mini-program/src/v2/services/api/identity-trade.spec.ts,198,完整读,198,无问题,,已读 1-198，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/CommerceAnomalyGaugesTest.java,198,完整读,198,无问题,,已读 1-198，无问题,GAP2@wave1
+GAP2-b14,mini-program,apps/mini-program/src/v2/shared/offline-banner.spec.ts,198,完整读,198,无问题,,已读 1-198，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/commerce/V2ErrandHandoffEndpointTest.java,197,完整读,197,无问题,,已读 1-197，无问题,GAP2@wave1
+GAP2-b14,mini-program,apps/mini-program/src/v2/shared/pull-refresh-gesture.spec.ts,197,完整读,197,无问题,,已读 1-197，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/MoneyReadPathsIT.java,191,完整读,191,无问题,,已读 1-191，无问题,GAP2@wave1
+GAP2-b14,server-v2,server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/infra/ElasticsearchAdapterIT.java,190,完整读,190,无问题,,已读 1-190，无问题,GAP2@wave1

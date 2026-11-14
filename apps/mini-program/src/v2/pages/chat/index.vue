@@ -2,8 +2,14 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-chat feige-page" :class="{ 'v2-chat--h5nav': !feigeWeappRuntime }">
   <!-- ═══════════════════════════════════════════════════════════
-       顶部壳（低代码可配区 / top shell slot）：聊天栏
-       —— 返回 + 对方昵称 + ⋯ 菜单入口；后续低代码化可整体替换
+       顶部运营壳（低代码可配区 / top shell slot）
+       —— 默认不渲染；发布 chat-shell 后在原生聊天栏上方插入公告/运营位
+       —— 原生聊天栏保留返回/搜索/更多，避免把导航能力搬进低代码后出现缺口
+       ═══════════════════════════════════════════════════════════ -->
+  <LowcodeShell page-key="chat-shell" />
+  <!-- ═══════════════════════════════════════════════════════════
+       原生聊天栏（壳槽位不替换它）
+       —— 返回 + 对方昵称 + 搜索/⋯ 菜单入口
        ═══════════════════════════════════════════════════════════ -->
   <!-- Threads 会话页头（统一顶栏口径）：左返回箭头 + 中间对方昵称(32rpx/700) + 右搜索/⋯ 操作钮 -->
   <view class="v2-chat__header">
@@ -12,10 +18,10 @@
     </view>
     <text class="v2-chat__header-name">{{ peerHandle || t('mini.chat.defaultTitle') }}</text>
     <view class="v2-chat__icon-btn feige-press" :aria-label="t('mini.chat.ariaSearch')" @tap="searchOpen = true">
-      <view class="feige-i feige-i-search-gray v2-chat__icon-btn-icon" />
+      <view class="feige-i feige-i-search-strong v2-chat__icon-btn-icon" />
     </view>
     <view class="v2-chat__more feige-press" :aria-label="t('mini.chat.ariaMenu')" @tap="menuOpen = true">
-      <view class="feige-i feige-i-more-gray v2-chat__more-icon" />
+      <view class="feige-i feige-i-more-strong v2-chat__more-icon" />
     </view>
   </view>
   <!-- ═══════════════════════════════════════════════════════════
@@ -30,15 +36,7 @@
   <!-- 商品上下文（IM 打磨 2026-10-24；PM 审查 B 2026-10-25 升级为带封面/价格/去购买的闲鱼式商品卡）：
        二手咨询会话钉住"聊的是哪个商品"，点击回商品页；价格/封面由 getListing 异步补全。 -->
   <view v-if="listingContext" class="v2-chat__listing" @tap="openListing">
-    <image
-      v-if="listingContext.coverUrl"
-      class="v2-chat__listing-cover"
-      :src="listingContext.coverUrl"
-      mode="aspectFill"
-    />
-    <view v-else class="v2-chat__listing-cover v2-chat__listing-cover--ph">
-      <view class="feige-i feige-i-image-gray" />
-    </view>
+    <FeigeImage class="v2-chat__listing-cover" :src="listingContext.coverUrl" mode="aspectFill" />
     <view class="v2-chat__listing-main">
       <text class="v2-chat__listing-text">{{ listingContext.title || t('mini.chat.listingTag') }}</text>
       <text v-if="listingContext.priceMinor !== undefined" class="v2-chat__listing-price feige-price">¥{{ priceYuanOfMinor(listingContext.priceMinor) }}</text>
@@ -48,7 +46,7 @@
     </view>
   </view>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
+    <feige-loading v-if="state === 'loading'" />
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -158,7 +156,10 @@
         <view class="v2-chat__composer">
           <view class="feige-i feige-i-smile-gray v2-chat__emoji-toggle feige-press" @tap="emojiOpen = !emojiOpen" />
           <!-- maxlength 2000 与服务端领域口径一致（2026-10-24 P1-6）：本地先挡，不再打出"必被 400 拒"的长文 -->
-          <input v-model="draft" class="v2-chat__input" :placeholder="t('mini.chat.inputPlaceholder')" :disabled="state === 'submitting'" maxlength="2000" confirm-type="send" @confirm="handleSend" />
+          <view class="v2-chat__input-wrap">
+      <input v-model="draft" class="v2-chat__input" :placeholder="t('mini.chat.inputPlaceholder')" :disabled="state === 'submitting'" maxlength="2000" confirm-type="send" @confirm="handleSend" />
+      <text v-if="!draft" class="v2-chat__ph">{{ t('mini.chat.inputPlaceholder') }}</text>
+    </view>
           <!-- IG DM 同款红心快捷键：一键把 ❤️ 作为真实消息发出（未输入时生效；不打断已输入草稿） -->
           <view
             v-if="!draft.trim()"
@@ -260,6 +261,7 @@
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 
 /**
  * V2 平行实现：私聊会话。
@@ -273,6 +275,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Taro, { usePullDownRefresh } from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import { V2ApiError } from '../../services/api/client'
 import type { components } from '@api-schema'
 type Schemas = components['schemas']
@@ -287,6 +290,8 @@ import { me } from '../../services/api/identity'
 import { errorTextOf, uuidV7, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeImage from '../shared/FeigeImage.vue'
+import FeigeLoading from '../shared/FeigeLoading.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 import { useMiniI18n } from '../../i18n'
@@ -690,9 +695,9 @@ async function toggleFollowPeer(): Promise<void> {
   try {
     const result = await setFollow({ targetUserId: peerUserId.value, follow: !followingPeer.value })
     followingPeer.value = result.following
-    Taro.showToast({ title: result.following ? t('mini.chat.toastFollowed') : t('mini.chat.toastUnfollowed'), icon: 'none' })
+    feigeToast(result.following ? t('mini.chat.toastFollowed') : t('mini.chat.toastUnfollowed'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.followFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.chat.followFailed')))
   } finally {
     followSubmitting.value = false
   }
@@ -747,9 +752,9 @@ async function toggleMute(): Promise<void> {
       ? await unmuteDmConversation(conversationId.value)
       : await muteDmConversation(conversationId.value)
     muted.value = Boolean(updated.muted)
-    Taro.showToast({ title: updated.muted ? t('mini.chat.toastMuted') : t('mini.chat.toastUnmuted'), icon: 'none' })
+    feigeToast(updated.muted ? t('mini.chat.toastMuted') : t('mini.chat.toastUnmuted'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.muteFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.chat.muteFailed')))
   }
 }
 
@@ -768,7 +773,7 @@ async function showReadState(): Promise<void> {
       showCancel: false,
     })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.readStateFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.chat.readStateFailed')))
   }
 }
 
@@ -819,9 +824,9 @@ async function toggleRestrictPeer(restrict: boolean): Promise<void> {
   try {
     const result = await setUserRestricted({ targetUserId: peerUserId.value, restricted: restrict })
     peerRestricted.value = result.restricted
-    Taro.showToast({ title: result.restricted ? t('mini.chat.toastRestricted') : t('mini.chat.toastUnrestricted'), icon: 'none' })
+    feigeToast(result.restricted ? t('mini.chat.toastRestricted') : t('mini.chat.toastUnrestricted'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, restrict ? t('mini.chat.restrictFailed') : t('mini.chat.unrestrictFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, restrict ? t('mini.chat.restrictFailed') : t('mini.chat.unrestrictFailed')))
   } finally {
     restrictSubmitting.value = false
   }
@@ -834,9 +839,9 @@ async function submitReport(reason: ReportReasonCode): Promise<void> {
   reportSubmitting.value = true
   try {
     await reportUser(peerUserId.value, { reason })
-    Taro.showToast({ title: t('mini.chat.reportSubmitted'), icon: 'none' })
+    feigeToast(t('mini.chat.reportSubmitted'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.reportFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.chat.reportFailed')))
   } finally {
     reportSubmitting.value = false
   }
@@ -857,9 +862,9 @@ async function toggleBlockPeer(block: boolean): Promise<void> {
   try {
     await setUserBlocked({ targetUserId: peerUserId.value, blocked: block })
     peerBlocked.value = block
-    Taro.showToast({ title: block ? t('mini.chat.toastBlocked') : t('mini.chat.toastUnblocked'), icon: 'none' })
+    feigeToast(block ? t('mini.chat.toastBlocked') : t('mini.chat.toastUnblocked'))
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, block ? t('mini.chat.blockFailed') : t('mini.chat.unblockFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, block ? t('mini.chat.blockFailed') : t('mini.chat.unblockFailed')))
   } finally {
     blockSubmitting.value = false
   }
@@ -1092,7 +1097,7 @@ async function openConversationFor(targetUserId: string): Promise<void> {
     }
   } catch (cause) {
     // errorText 只在 state='error' 整页错误态渲染，成功态下写进去等于没有任何反馈。
-    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.loadEarlierFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.chat.loadEarlierFailed')))
   } finally {
     loadingEarlier.value = false
     void nextTick(() => { suppressAutoScroll = false })
@@ -1135,7 +1140,7 @@ async function onRecall(message: LocalDmMessage): Promise<void> {
     const index = messages.value.findIndex((item) => item.id === message.id)
     if (index >= 0) messages.value.splice(index, 1, recalled)
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.recallFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.chat.recallFailed')))
   }
 }
 
@@ -1257,9 +1262,9 @@ async function copyMessage(message: LocalDmMessage): Promise<void> {
   if (!message.body) return
   try {
     await Taro.setClipboardData({ data: message.body })
-    Taro.showToast({ title: t('mini.chat.copied'), icon: 'none' })
+    feigeToast(t('mini.chat.copied'))
   } catch {
-    Taro.showToast({ title: t('mini.chat.copyFailed'), icon: 'none' })
+    feigeToast(t('mini.chat.copyFailed'))
   }
 }
 
@@ -1270,12 +1275,12 @@ async function openForwardPicker(message: LocalDmMessage): Promise<void> {
     const page = await listDmConversations({ limit: 50 })
     forwardTargets.value = (page.items ?? []).filter((c) => c.id !== conversationId.value)
     if (forwardTargets.value.length === 0) {
-      Taro.showToast({ title: t('mini.chat.forwardNoTarget'), icon: 'none' })
+      feigeToast(t('mini.chat.forwardNoTarget'))
       return
     }
     forwardSheetOpen.value = true
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.forwardFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.chat.forwardFailed')))
   }
 }
 
@@ -1296,9 +1301,9 @@ async function onForwardTargetSelect(targetConversationId: string): Promise<void
       messageId: msg.id,
       targetConversationIds: [targetConversationId],
     })
-    Taro.showToast({ title: t('mini.chat.forwarded'), icon: 'success' })
+    feigeToast(t('mini.chat.forwarded'), { icon: 'success' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.forwardFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.chat.forwardFailed')))
   }
 }
 
@@ -1486,7 +1491,11 @@ usePullDownRefresh(() => {
      weapp 无全局底栏不启用，保持整页滚动 + 原生下拉刷新 */
   &--h5nav {
     min-height: 0;
-    height: calc(100% - 61PX);
+    /* 父级 pull-to-refresh 包装（rmc-pull-to-refresh-content）是 inline 自适应高，百分比拿不到
+       视口高（实测只解析出内容高 251PX，输入栏因此浮在页面中部）——改为按视口扣底栏真实高度定高。
+       底栏高度由 app.ts 量好写进 --feige-nav-height（含安全区）。 */
+    height: calc(100vh - var(--feige-nav-height, 75PX));
+    height: calc(100dvh - var(--feige-nav-height, 75PX));
     .v2-chat__panel { min-height: 0; }
     .v2-chat__messages { min-height: 0; overflow-y: auto; }
   }
@@ -1494,7 +1503,7 @@ usePullDownRefresh(() => {
   &__offline {
     background: var(--feige-warning-bg);
     color: var(--feige-warning);
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     padding: 12rpx 28rpx;
     text-align: center;
   }
@@ -1511,7 +1520,6 @@ usePullDownRefresh(() => {
     width: 96rpx; height: 96rpx; flex-shrink: 0;
     border-radius: 12rpx; background: var(--feige-surface);
     display: flex; align-items: center; justify-content: center;
-    &--ph { .feige-i { width: 40rpx; height: 40rpx; opacity: 0.4; } }
   }
   &__listing-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
   &__listing-text {
@@ -1522,7 +1530,7 @@ usePullDownRefresh(() => {
   &__listing-buy {
     flex-shrink: 0; padding: 10rpx 20rpx;
     border-radius: var(--feige-radius-full);
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-primary-contrast);
     font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   }
   &__panel { flex: 1; display: flex; flex-direction: column; }
@@ -1564,19 +1572,19 @@ usePullDownRefresh(() => {
     display: flex; flex-direction: column; align-items: center; gap: 10rpx;
     padding: 28rpx 24rpx 24rpx;
   }
-  &__card-avatar { width: 160rpx; height: 160rpx; font-size: calc(56rpx * var(--feige-font-scale, 1)); }
-  &__card-name { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); margin-top: 6rpx; }
+  &__card-avatar { width: 160rpx; height: 160rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+  &__card-name { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); margin-top: 6rpx; }
   &__card-meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__card-actions { display: flex; gap: 96rpx; margin-top: 20rpx; }
   &__card-action {
     display: flex; flex-direction: column; align-items: center; gap: 10rpx;
-    text { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+    text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   }
   &__card-action-icon { width: 40rpx; height: 40rpx; }
   &__time {
     align-self: center;
     margin: 16rpx 0 8rpx;
-    text { color: var(--feige-text-tertiary); font-size: calc(22rpx * var(--feige-font-scale, 1)); }
+    text { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   }
   &__bubble-row {
     display: flex;
@@ -1605,8 +1613,8 @@ usePullDownRefresh(() => {
     gap: 10rpx;
     padding: 0 6rpx;
   }
-  &__time-mini { color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
-  &__read { color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1)); }
+  &__time-mini { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
+  &__read { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   &__read--on { color: var(--feige-primary); }
   /* 未读小红点（自己发出、对方未读）：替代旧"未读"灰字 */
   &__unread-dot {
@@ -1620,15 +1628,15 @@ usePullDownRefresh(() => {
   &__failed-mark {
     width: 26rpx; height: 26rpx; border-radius: 50%;
     background: var(--feige-danger);
-    color: #ffffff;
-    font-size: calc(18rpx * var(--feige-font-scale, 1));
+    color: var(--feige-primary-contrast);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     line-height: 26rpx;
     text-align: center;
   }
   &__failed-text {
-    color: var(--feige-danger);
-    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    color: var(--feige-danger-text);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
   }
   &__bubble {
     background: var(--feige-surface-muted);
@@ -1637,13 +1645,13 @@ usePullDownRefresh(() => {
        对方(左)左上小角，自己(右)右上小角 */
     border-radius: 4rpx 16rpx 16rpx 16rpx;
     padding: 16rpx 24rpx;
-    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-size: calc(32rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
     line-height: 1.5;
     word-break: break-word;
     &--self {
       background: var(--feige-cta);
-      color: #ffffff;
+      color: var(--feige-primary-contrast);
       border-radius: 16rpx 4rpx 16rpx 16rpx;
     }
     &--recalled { background: transparent; color: var(--feige-text-tertiary); border: 0; box-shadow: none; }
@@ -1670,13 +1678,21 @@ usePullDownRefresh(() => {
   &__request-banner {
     text-align: center;
     padding: 12rpx 24rpx 0;
-    text { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+    text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   }
   // 底部输入区（Threads 会话页，2026-10-08 实测）：整条"悬浮胶囊"容器（灰底大圆角、无通栏边线），
   // 表情钮与输入在胶囊内，发送是胶囊尾部的圆形反色钮；安全区补底防 Home Indicator 遮挡
+  &__input-wrap { flex: 1; min-width: 0; position: relative; display: flex; }
+  &__ph {
+    position: absolute; left: 8rpx; right: 8rpx; top: 0; bottom: 0;
+    display: flex; align-items: center;
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-placeholder); pointer-events: none;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   &__composer {
     display: flex; gap: 10rpx; align-items: center;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border: 0;
     border-radius: var(--feige-radius-full);
     margin: 16rpx 24rpx 0;
@@ -1686,18 +1702,28 @@ usePullDownRefresh(() => {
   }
   &__input {
     flex: 1; height: 72rpx; padding: 0 8rpx;
+    /* min-width:0：flex 子项的自动最小尺寸就是内容宽度，长 placeholder/长草稿会把
+       输入框撑住不放，把发送键顶出胶囊（390 宽实测横向溢出 64px） */
+    min-width: 0;
     background: transparent;
     border: 0;
-    font-size: calc(30rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    font-size: calc(32rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__send {
     display: flex; align-items: center; justify-content: center;
     height: 64rpx; padding: 0 30rpx; flex-shrink: 0;
+    /* Taro H5 的原生 button 默认 width:100%，会吃满整条胶囊并把输入框挤成 0 */
+    width: auto;
     margin: 0;
-    background: var(--feige-cta); color: #ffffff;
+    background: var(--feige-cta); color: var(--feige-primary-contrast);
     border: 0; border-radius: var(--feige-radius-full);
     &::after { border: 0; }
-    &[disabled] { opacity: 0.35; }
+    /* 空输入时按钮常驻禁用：不压整颗蓝底，换灰面 + 次级字，避免"白字褪成浅蓝"不可读 */
+    &[disabled] {
+      opacity: 1;
+      background: var(--feige-surface-muted);
+      color: var(--feige-text-secondary);
+    }
     &:active { transform: scale(0.98); }
   }
   &__send-icon { width: 30rpx; height: 30rpx; }
@@ -1715,7 +1741,7 @@ usePullDownRefresh(() => {
     font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
   }
-  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); padding: 0 28rpx 16rpx; }
+  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); padding: 0 28rpx 16rpx; }
 
   /* 会话内搜索浮层（V113）：半透明遮罩 + 顶部面板 */
   &__search-overlay {
@@ -1732,21 +1758,21 @@ usePullDownRefresh(() => {
   &__search-bar { display: flex; align-items: center; gap: 16rpx; }
   &__search-input {
     flex: 1; height: 72rpx; padding: 0 20rpx;
-    background: var(--feige-surface-muted);
+    background: var(--feige-field-bg);
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
   }
   &__search-cancel { flex-shrink: 0; text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); } }
   &__search-status { padding: 32rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); }
-  &__search-error { color: var(--feige-danger); }
+  &__search-error { color: var(--feige-danger-text); }
   &__search-results { flex: 1; max-height: 50vh; margin-top: 16rpx; }
   &__search-item {
     display: flex; flex-direction: column; gap: 6rpx;
     padding: 20rpx 12rpx;
-    border-bottom: 1rpx solid var(--feige-border);
+    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
   }
-  &__search-item-time { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__search-item-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__search-item-body { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; }
 }
 </style>

@@ -1,16 +1,15 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- 整页低代码宿主：wallet-lowcode 已发布 → 渲染整页；未发布/失败 → 原生兜底 -->
+  <LowcodeShell page-key="wallet-lowcode">
   <view class="v2-wallet feige-page">
     <!-- ═══════════════════════════════════════════════════════════
          顶部壳（低代码可配区 / top shell slot）：顶栏 + 余额卡
          —— 返回/标题 + 可用余额大号展示；后续低代码化可整体替换
          ═══════════════════════════════════════════════════════════ -->
-    <!-- Threads 顶栏三段式：返回 | 居中标题 | 占位 -->
-    <view class="v2-wallet__topbar">
-      <view class="v2-wallet__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-wallet__back-icon" /></view>
-      <text class="v2-wallet__title">{{ t('mini.wallet.title') }}</text>
-      <view class="v2-wallet__topbar-spacer" />
-    </view>
+    <!-- 公共页头（FeigeTopbar）：全站同一套 88rpx/32rpx/64rpx 口径，返回走外壳 routeStack -->
+    <LowcodeShell page-key="wallet-shell" />
+    <FeigeTopbar :title="t('mini.wallet.title')" />
 
     <!-- 余额头：未开户（404）是合法状态——首笔充值时自动开户；可用余额大号突出 -->
     <view class="v2-wallet__balance">
@@ -19,9 +18,11 @@
         <text class="v2-wallet__balance-value feige-num">{{ formatMoney(wallet.availableAmountMinor, wallet.currency) }}</text>
         <view class="v2-wallet__amount-row">
           <view class="v2-wallet__amount"><text class="v2-wallet__amount-value feige-num">{{ formatMoney(wallet.frozenAmountMinor, wallet.currency) }}</text><text class="v2-wallet__amount-label">{{ t('mini.wallet.frozen') }}</text></view>
+          <view v-if="wallet.afterSaleHoldMinor" class="v2-wallet__amount"><text class="v2-wallet__amount-value feige-num">{{ formatMoney(wallet.afterSaleHoldMinor, wallet.currency) }}</text><text class="v2-wallet__amount-label">{{ t('mini.wallet.afterSaleHold') }}</text></view>
         </view>
+        <text v-if="wallet.afterSaleHoldMinor" class="v2-wallet__balance-note">{{ t('mini.wallet.afterSaleHoldNote') }}</text>
       </template>
-      <view v-else-if="walletLoading" class="feige-phase"><view class="feige-spinner" /></view>
+      <feige-loading v-else-if="walletLoading" text="" />
       <view v-else-if="walletError" class="v2-wallet__balance-error">{{ walletError }}</view>
       <view v-else class="v2-wallet__balance-empty">{{ t('mini.wallet.notOpened') }}</view>
     </view>
@@ -35,6 +36,10 @@
       <view class="v2-wallet__action feige-press" @tap="goWithdrawals">
         <view class="feige-i feige-i-receipt-gray v2-wallet__action-icon" />
         <text class="v2-wallet__action-label">{{ t('mini.wallet.recordsCta') }}</text>
+      </view>
+      <view class="v2-wallet__action feige-press" @tap="goPayments">
+        <view class="feige-i feige-i-receipt-gray v2-wallet__action-icon" />
+        <text class="v2-wallet__action-label">{{ t('mini.wallet.paymentsCta') }}</text>
       </view>
     </view>
     <text v-if="withdrawState === 'disabled'" class="v2-wallet__action-note">{{ withdrawNotice }}</text>
@@ -50,7 +55,9 @@
          ═══════════════════════════════════════════════════════════ -->
     <!-- 充值：渠道未开通（503）时如实提示——绝不假装成功；大胶囊 CTA -->
     <view class="v2-wallet__topup">
-      <input v-model="topupYuan" class="v2-wallet__topup-input" type="digit" :placeholder="t('mini.wallet.topupPlaceholder')" />
+      <view class="v2-wallet__topup-field">
+        <input v-model="topupYuan" class="v2-wallet__topup-input" type="digit" :placeholder="t('mini.wallet.topupPlaceholder')" />
+      </view>
       <button class="v2-wallet__topup-btn feige-press" :disabled="!topupYuan || topupBusy" @tap="submitTopUp">{{ t('mini.wallet.topupCta') }}</button>
     </view>
     <text v-if="topupHint" class="v2-wallet__topup-hint" :class="{ 'v2-wallet__topup-hint--error': topupHintError }">{{ topupHint }}</text>
@@ -86,12 +93,13 @@
           @tap="onRangeChange(opt.value)"
         >{{ opt.label }}</view>
       </view>
-      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.wallet.ledgerLoading') }}</text></view>
+      <feige-loading v-if="state === 'loading'" :text="t('mini.wallet.ledgerLoading')" />
       <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadLedger" />
-      <view v-else-if="state === 'empty'" class="feige-phase">
-        <view class="feige-empty__icon"><view class="feige-i feige-i-receipt-indigo v2-wallet__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ t('mini.wallet.ledgerEmpty') }}</text>
-      </view>
+      <FeigeEmpty
+        v-else-if="state === 'empty'"
+        icon="feige-i-receipt-indigo"
+        :title="t('mini.wallet.ledgerEmpty')"
+      />
       <template v-else>
         <view v-for="entry in displayedLedger" :key="entry.entryId" class="v2-wallet__ledger-row">
           <view class="v2-wallet__ledger-main">
@@ -111,6 +119,7 @@
          业务芯 end
          ═══════════════════════════════════════════════════════════ -->
   </view>
+  </LowcodeShell>
 </template>
 
 <script setup lang="ts">
@@ -122,14 +131,20 @@ import { useFontScale } from '../../shared/theme'
  * "支付渠道未开通"（对应 Runbook：填入商户凭据后此入口即通）；成功后刷新余额与账单。
  */
 import { computed, onMounted, ref } from 'vue'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { getWallet, getWithdrawalCapability, ledgerPager, topUp, type LedgerEntry, type WalletAccount } from '../../services/api/money'
 import { runPaymentFlow } from '../../payments/payment-flow'
 import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
+import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
+import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 
 const { t } = useMiniI18n()
+usePageTitle('mini.wallet.title')
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const isH5 = process.env.TARO_ENV === 'h5'
@@ -263,6 +278,10 @@ function goWithdrawals(): void {
   Taro.navigateTo({ url: '/v2/pages-trade/withdrawals/index' }).catch(() => undefined)
 }
 
+function goPayments(): void {
+  Taro.navigateTo({ url: '/v2/pages-trade/payments/index' }).catch(() => undefined)
+}
+
 function describeKind(cause: unknown): PageErrorKind {
   const message = errorTextOf(cause)
   if (message.includes(t('mini.tpl.verification')) || message.includes(t('mini.common.signIn'))) return 'auth'
@@ -335,10 +354,6 @@ async function submitTopUp(): Promise<void> {
   }
 }
 
-function goBack(): void {
-  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/profile/index' }))
-}
-
 useReachBottom(() => { void loadMore() })
 
 onMounted(() => {
@@ -358,16 +373,7 @@ onMounted(() => {
 }
 
 /* ── Threads 顶栏三段式：返回 | 居中标题 | 占位 ── */
-.v2-wallet__topbar {
-  position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
-  padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 0 12rpx;
-  background: var(--feige-bg);
-}
-.v2-wallet__back { display: flex; padding: 8rpx; }
-.v2-wallet__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-wallet__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-wallet__topbar-spacer { flex-shrink: 0; width: 56rpx; height: 1rpx; }
+/* 顶栏改走公共 FeigeTopbar（样式见 pages/shared/FeigeTopbar.vue） */
 
 /* 余额卡：浅灰底通栏，可用余额大号突出，无渐变无阴影 */
 .v2-wallet__balance {
@@ -388,27 +394,28 @@ onMounted(() => {
 }
 .v2-wallet__amount-row { display: flex; gap: 48rpx; margin-top: 12rpx; }
 .v2-wallet__amount { display: flex; flex-direction: column; gap: 4rpx; }
-.v2-wallet__amount-value { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
-.v2-wallet__amount-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-wallet__amount-value { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
+.v2-wallet__amount-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-wallet__balance-error, .v2-wallet__balance-empty { color: var(--feige-text-secondary); font-size: calc(26rpx * var(--feige-font-scale, 1)); }
 
 /* 充值行：输入框柔底圆角，按钮 CTA 蓝大胶囊 */
 .v2-wallet__topup { display: flex; align-items: center; gap: 16rpx; margin-top: 28rpx; }
+.v2-wallet__topup-field { position: relative; flex: 1; display: flex; }
 .v2-wallet__topup-input {
   flex: 1; height: 84rpx; padding: 0 28rpx;
-  background: var(--feige-surface-muted); border: 0; border-radius: var(--feige-radius-md);
+  background: var(--feige-field-bg); border: 0; border-radius: var(--feige-radius-md);
   font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); box-sizing: border-box;
   &::placeholder { color: var(--feige-text-tertiary); }
 }
 .v2-wallet__topup-btn {
   flex-shrink: 0; width: 180rpx; height: 84rpx; line-height: 84rpx; padding: 0;
-  background: var(--feige-cta); color: #ffffff; border: 0;
+  background: var(--feige-cta); color: var(--feige-on-cta); border: 0;
   border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
   &::after { border: 0; }
   &[disabled] { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
 }
-.v2-wallet__topup-hint { display: block; margin: 14rpx 8rpx 0; font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-wallet__topup-hint--error { color: var(--feige-danger); }
+.v2-wallet__topup-hint { display: block; margin: 14rpx 8rpx 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-wallet__topup-hint--error { color: var(--feige-danger-text); }
 
 /* 提现/记录次级操作：余额卡下方两个等宽入口 */
 .v2-wallet__actions { display: flex; gap: 16rpx; margin-top: 24rpx; }
@@ -419,7 +426,7 @@ onMounted(() => {
 .v2-wallet__action-icon { width: 32rpx; height: 32rpx; }
 .v2-wallet__action-label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .v2-wallet__action--disabled { opacity: 0.45; }
-.v2-wallet__action-note { display: block; margin-top: 12rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+.v2-wallet__action-note { display: block; margin-top: 12rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 
 /* 账单分类标签：横向滚动胶囊 */
 .v2-wallet__filters { margin-top: 18rpx; white-space: nowrap; }
@@ -429,12 +436,12 @@ onMounted(() => {
   background: var(--feige-surface-muted); color: var(--feige-text-secondary);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
-.v2-wallet__filter--active { background: var(--feige-cta); color: #fff; font-weight: 600; }
+.v2-wallet__filter--active { background: var(--feige-cta); color: var(--feige-on-cta); font-weight: 600; }
 .v2-wallet__range-row { display: flex; gap: 12rpx; margin-top: 12rpx; }
 .v2-wallet__range {
   padding: 6rpx 20rpx; border-radius: var(--feige-radius-full);
   background: transparent; color: var(--feige-text-tertiary);
-  font-size: calc(22rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 .v2-wallet__range--active { color: var(--feige-cta); font-weight: 600; }
 
@@ -443,13 +450,16 @@ onMounted(() => {
 .v2-wallet__ledger-title { display: block; font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); margin-bottom: 4rpx; }
 .v2-wallet__ledger-row {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 26rpx 0; border-bottom: 1rpx solid var(--feige-hairline);
+  padding: 26rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
 }
 .v2-wallet__ledger-main { display: flex; flex-direction: column; gap: 6rpx; }
 .v2-wallet__ledger-cat { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 600; }
-.v2-wallet__ledger-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-wallet__ledger-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-wallet__ledger-amount { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
-.v2-wallet__ledger-amount--in { color: var(--feige-success); }
+.v2-wallet__ledger-amount--in { color: var(--feige-success-text); }
 .v2-wallet__ledger-amount--out { color: var(--feige-text); }
 .v2-wallet__empty-glyph { width: 72rpx; height: 72rpx; }
+/* H5 下 Taro 不渲染原生 button，text-align 缺省是 start：只给 height+line-height 的胶囊
+   会把「充值」顶到左边缘并被圆角切掉（390 实测 padding=0、ta=start） */
+.v2-wallet__topup-btn { text-align: center; }
 </style>

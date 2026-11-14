@@ -50,6 +50,31 @@ public interface V2Metrics {
     /** 跑腿下单结果（result：success / failure）。 */
     void errandOrderCreate(String result);
 
+    /**
+     * 跑腿单成功创建时的来源类型（sourceKind：NONE / SECONDHAND_ORDER）。
+     *
+     * <p>只在下单成功时计数，所以它同时是**分子和分母**：来源渗透率 =
+     * {@code SECONDHAND_ORDER} 的增量 / 全部增量。NONE 不能省——省掉它就只能看到
+     * "二手来源叫了多少单"，看不到"占全部单的多少"。
+     */
+    void errandSourceOrder(String sourceKind);
+
+    /**
+     * 同源去重命中：同一笔来源交易已有在途跑腿单，本次发单被 409 拦下（V154）。
+     *
+     * <p>它是"发单人以为能再叫一单"的可见面：命中率高说明入口没有把"已有在途单"
+     * 说清楚，而不是用户在乱点。
+     */
+    void errandSourceDuplicateBlocked();
+
+    /**
+     * 对手方接单拦截命中：来源交易的买卖双方之一，去接同一笔交易产生的跑腿单被拒（V154）。
+     *
+     * <p>与"自己接自己发布的单"（自买自送）同族，但这一条是来源联动特有的伪装形态：
+     * 买家接卖家叫的单，钱在他自己兜里转一圈。命中即有人在尝试，值得有读数。
+     */
+    void errandSourceCounterpartyRejected();
+
     /** 登录结果（method：wechat / password；result：success / failure）。 */
     void authLogin(String method, String result);
 
@@ -152,6 +177,9 @@ public interface V2Metrics {
             @Override public void secondhandProfileAccessed() { }
             @Override public void contentPublish(String result, boolean anonymous) { }
             @Override public void errandOrderCreate(String result) { }
+            @Override public void errandSourceOrder(String sourceKind) { }
+            @Override public void errandSourceDuplicateBlocked() { }
+            @Override public void errandSourceCounterpartyRejected() { }
             @Override public void authLogin(String method, String result) { }
             @Override public void riderApproval(String result) { }
             @Override public void paymentCallbackResult(String channel, String result) { }

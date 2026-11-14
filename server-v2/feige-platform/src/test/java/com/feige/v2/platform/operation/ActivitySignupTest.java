@@ -26,6 +26,7 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.platform.port.ActivityRepository;
 import com.feige.v2.platform.port.ActivitySignupRepository;
+import com.feige.v2.platform.port.ActivitySignupRepository.SignupCounts;
 import com.feige.v2.platform.port.V2PlatformTestFakes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -396,6 +397,27 @@ class ActivitySignupTest {
     }
 
     @Test
+    @DisplayName("V161 已结算活动：未签到报名不能再核销，封账快照不被事后改写")
+    void checkInAfterSettlementIsConflict() {
+        PublicId activityId = givenActivity(1, T0.plusSeconds(86_400));
+        ActivitySignup row = service.signup(student(), activityId).signup();
+        Activity current = activities.rows.get(activityId);
+        activities.rows.put(activityId, new Activity(current.id(), current.tenantId(), current.title(),
+                current.description(), current.location(), current.kind(), current.capacity(),
+                current.waitlistCapacity(), current.signedUpCount(), current.fee(), current.startsAt(),
+                current.endsAt(), current.signupDeadlineAt(), Activity.STATE_SETTLED, current.version() + 1,
+                current.coverMediaId(), T0));
+
+        assertThatThrownBy(() -> service.checkIn(admin, row.id()))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .satisfies(ex -> assertThat(((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
+                        .isEqualTo(ErrorCode.CONFLICT))
+                .hasMessageContaining("已结算");
+        assertThat(signups.rows.get(row.id()).state()).as("报名行保持 SIGNED_UP，封账不改写名单")
+                .isEqualTo(ActivitySignup.SIGNED_UP);
+    }
+
+    @Test
     @DisplayName("已签到不可取消：409 并点名原因，占座数不动")
     void cancelAfterCheckInIsConflict() {
         PublicId activityId = givenActivity(2, T0.plusSeconds(86_400));
@@ -556,6 +578,42 @@ class ActivitySignupTest {
                         .isEqualTo(ErrorCode.CONFLICT));
     }
 
+    @Test
+    @DisplayName("V159 整场取消：有效报名全部作废、座位归零，已支付票逐笔产出退款指令")
+    void cancelAllForActivityVoidsSignupsAndCollectsRefunds() {
+        PublicId paidId = givenPaidActivity(2, 2000L);
+        ActivitySignup paid = signupAndPay(student(), paidId, 2000L);
+        PublicId freeId = givenActivity(1, T0.plusSeconds(7200));
+        ActivitySignup seated = service.signup(student(), freeId).signup();
+        ActivitySignup waitlisted = service.signup(student(), freeId).signup();
+        assertThat(seated.state()).isEqualTo(ActivitySignup.SIGNED_UP);
+        assertThat(waitlisted.state()).isEqualTo(ActivitySignup.WAITLISTED);
+
+        cancelActivityInFake(paidId);
+        cancelActivityInFake(freeId);
+
+        ActivitySignupApplicationService.ActivityCancelReceipt paidReceipt =
+                service.cancelAllForActivity(admin, paidId);
+        assertThat(paidReceipt.cancelled()).hasSize(1);
+        assertThat(paidReceipt.cancelled().get(0).state()).isEqualTo(ActivitySignup.CANCELLED);
+        assertThat(paidReceipt.refundInstructions()).hasSize(1);
+        assertThat(paidReceipt.refundInstructions().get(0).paymentOrderId()).isEqualTo(paid.paymentOrderId());
+        assertThat(activities.rows.get(paidId).signedUpCount()).as("座位随报名作废归零").isZero();
+
+        ActivitySignupApplicationService.ActivityCancelReceipt freeReceipt =
+                service.cancelAllForActivity(admin, freeId);
+        assertThat(freeReceipt.cancelled()).hasSize(2);
+        assertThat(freeReceipt.cancelled())
+                .allSatisfy(row -> assertThat(row.state()).isEqualTo(ActivitySignup.CANCELLED));
+        assertThat(freeReceipt.refundInstructions()).isEmpty();
+        assertThat(activities.rows.get(freeId).signedUpCount()).isZero();
+    }
+
+    private void cancelActivityInFake(PublicId activityId) {
+        Activity current = activities.rows.get(activityId);
+        activities.rows.put(activityId, current.cancelled().withVersion(current.version() + 1));
+    }
+
     // ------------------------------------------------------------------ 台架
 
     private ActiveTenant student() {
@@ -569,9 +627,9 @@ class ActivitySignupTest {
 
     private PublicId givenPaidActivity(int capacity, long feeMinor) {
         PublicId id = V2PlatformTestFakes.id();
-        activities.rows.put(id, new Activity(id, SCHOOL, "付费音乐会", null, Activity.KIND_SIGNUP, capacity, 0, 0,
+        activities.rows.put(id, new Activity(id, SCHOOL, "付费音乐会", null, null, Activity.KIND_SIGNUP, capacity, 0, 0,
                 Money.ofMinor(feeMinor, "CNY"), T0.plusSeconds(7200), T0.plusSeconds(86_400),
-                T0.plusSeconds(86_400), Activity.STATE_OPEN, 1L));
+                T0.plusSeconds(86_400), Activity.STATE_OPEN, 1L, null, null));
         return id;
     }
 
@@ -598,9 +656,9 @@ class ActivitySignupTest {
 
     private PublicId insertActivity(long tenantId, int capacity, Instant closesAt, String state, int signedUp) {
         PublicId id = V2PlatformTestFakes.id();
-        activities.rows.put(id, new Activity(id, tenantId, "校园歌手大赛", null, Activity.KIND_SIGNUP, capacity, 0,
+        activities.rows.put(id, new Activity(id, tenantId, "校园歌手大赛", null, null, Activity.KIND_SIGNUP, capacity, 0,
                 signedUp, Money.ofMinor(0, "CNY"), T0.plusSeconds(7200), T0.plusSeconds(86_400), closesAt, state,
-                1L));
+                1L, null, null));
         return id;
     }
 
@@ -619,6 +677,26 @@ class ActivitySignupTest {
         @Override
         public Optional<Activity> findById(PublicId id) {
             return Optional.ofNullable(rows.get(id));
+        }
+
+        @Override
+        public boolean updateCopy(Activity activity, long expectedVersion) {
+            Activity current = rows.get(activity.id());
+            if (current == null || current.version() != expectedVersion) {
+                return false;
+            }
+            rows.put(activity.id(), activity.withVersion(expectedVersion + 1));
+            return true;
+        }
+
+        @Override
+        public boolean updateState(Activity activity, long expectedVersion) {
+            Activity current = rows.get(activity.id());
+            if (current == null || current.version() != expectedVersion) {
+                return false;
+            }
+            rows.put(activity.id(), activity.withVersion(expectedVersion + 1));
+            return true;
         }
 
         @Override
@@ -669,6 +747,29 @@ class ActivitySignupTest {
 
         FakeSignups(FakeActivities activities) {
             this.activities = Objects.requireNonNull(activities, "activities");
+        }
+
+        @Override
+        public synchronized SignupCounts countsOf(long tenantId, PublicId activityId) {
+            int signedUp = 0;
+            int waitlisted = 0;
+            int checkedIn = 0;
+            int cancelled = 0;
+            int expired = 0;
+            int pendingPayment = 0;
+            for (ActivitySignup row : rows.values()) {
+                if (row.tenantId() != tenantId || !row.activityId().equals(activityId)) continue;
+                switch (row.state()) {
+                    case ActivitySignup.SIGNED_UP -> signedUp++;
+                    case ActivitySignup.WAITLISTED -> waitlisted++;
+                    case ActivitySignup.CHECKED_IN -> checkedIn++;
+                    case ActivitySignup.CANCELLED -> cancelled++;
+                    case ActivitySignup.EXPIRED -> expired++;
+                    case ActivitySignup.PENDING_PAYMENT -> pendingPayment++;
+                    default -> { }
+                }
+            }
+            return new SignupCounts(signedUp, waitlisted, checkedIn, cancelled, expired, pendingPayment);
         }
 
         @Override
@@ -775,9 +876,10 @@ class ActivitySignupTest {
         /** 复刻 SQL 的"加一后按事实收敛状态"：满员置 FULL，未满回 OPEN。 */
         private static Activity withCount(Activity activity, int count) {
             Activity bumped = new Activity(activity.id(), activity.tenantId(), activity.title(),
-                    activity.description(), activity.kind(), activity.capacity(), activity.waitlistCapacity(),
+                    activity.description(), activity.location(), activity.kind(), activity.capacity(),
+                    activity.waitlistCapacity(),
                     count, activity.fee(), activity.startsAt(), activity.endsAt(), activity.signupDeadlineAt(),
-                    activity.state(), activity.version() + 1);
+                    activity.state(), activity.version() + 1, activity.coverMediaId(), activity.settledAt());
             return bumped.reconciled();
         }
     }

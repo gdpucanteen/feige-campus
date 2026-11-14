@@ -59,6 +59,15 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '运营报表', icon: 'TrendCharts', i18nKey: 'admin.menu.operationalReports' },
       },
       {
+        // W2-P-P1-001：跨校报表（读派生读模型 + 显式重算）。服务端只认平台管理员，
+        // 菜单键沿用 stats 域的 overview.read（AdminPermissionInterceptor 对 /admin/stats/** 的登记），
+        // 校级管理员即便点到也会被服务端 403——页面把这句话如实上屏。
+        path: 'cross-tenant',
+        name: 'V2CrossTenant',
+        component: () => import('@/v2/views/cross-tenant/index.vue'),
+        meta: { title: '跨校报表', icon: 'Histogram', i18nKey: 'admin.menu.crossTenant', permission: 'overview.read' },
+      },
+      {
         path: 'security',
         name: 'V2Security',
         component: () => import('@/v2/views/security/index.vue'),
@@ -282,6 +291,13 @@ export const routes: RouteRecordRaw[] = [
         name: 'V2NavConfig',
         component: () => import('@/v2/views/nav-config/index.vue'),
         meta: { title: '底部导航', icon: 'Operation', permission: 'miniapp.nav' },
+      },
+      {
+        // V159 原生页皮肤：pageKey → 页面级 CSS 令牌覆盖（保存即生效）
+        path: 'page-skin',
+        name: 'V2PageSkin',
+        component: () => import('@/v2/views/page-skin/index.vue'),
+        meta: { title: '原生页皮肤', icon: 'Brush', permission: 'miniapp.editor' },
       },
       {
         // V137 平台客服联系方式：微信客服二维码（媒体对象）+ 客服公告，GLOBAL 单行读写

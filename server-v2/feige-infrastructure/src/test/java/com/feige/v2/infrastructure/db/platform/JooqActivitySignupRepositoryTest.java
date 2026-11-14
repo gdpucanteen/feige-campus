@@ -183,6 +183,16 @@ class JooqActivitySignupRepositoryTest {
         assertThat(db.last().normalised()).contains("order by `updated_at`, `id`").contains("limit ?");
     }
 
+    @Test
+    @DisplayName("countsOf：按 state 聚合，租户与活动谓词固定（结算快照不能跨校/跨活动混算）")
+    void countsOfGroupsByStateWithinTenantAndActivity() {
+        signups.countsOf(101L, PublicId.random());
+
+        assertThat(db.last().normalised()).contains("group by `state`")
+                .contains("`tenant_id` = ?").contains("`activity_id` = ?");
+        assertThat(db.lastBindings()).contains(101L);
+    }
+
     private static ActivitySignup waitlisted() {
         return ActivitySignup.waitlisted(PublicId.random(), 101L, PublicId.random(), PublicId.random(), T0);
     }

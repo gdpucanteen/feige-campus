@@ -1,0 +1,7 @@
+id,sev,file,line,evidence,impact,fix
+F6-001,P3,v2/services/api/trade.ts,153,"pay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,","与:148 secondhandOrderPay 同路径;全src grep TRADE_PATHS.pay 0引用;死常量","删除未用的 pay 键"
+F6-002,P3,v2/services/api/trade.ts,56-57,"注：openapi 把 rate 注释成 0~1 是文档误差；后端...实际按 positive/total*100 计算","契约文档与实现不符;新消费方若信 openapi 会误缩放","回写 openapi 把 rate 标注 0~100"
+F6-003,P3,v2/payments/payment-flow.ts,100-101,"await request(params); return { outcome: 'paid', ... }","requestPayment resolve 即判 paid,未回查 GET /payments/{id};渠道回调异步,订单页可能短暂仍 PAYING","paid 后再 lookup 一次确认终态"
+F6-004,P3,v2/payments/payment-flow.ts,48+app.ts:64-71,"const intents = new Map<string, string>()","模块级 bizKey->paymentId 缓存登出时未清;resetPaymentFlowCache 仅在 spec 调用;跨用户靠403自愈","token-lifecycle cleared 分支调 resetPaymentFlowCache()"
+F6-005,P3,src/custom-tab-bar/index.js,286,"wx.navigateTo({ url: item.path })","app.ts:296 注释称 weapp 非 tab 槽走 redirectTo,实际压栈;注释漂移","改注释或统一导航 API"
+F6-006,P3,v2/shared/poster/poster-shared.ts,127,"const yuan = Math.floor(priceMinor / 100)","minor->元格式化第三份拷贝(另两份 goodsPriceOf/priceYuanOf 在切片外);展示侧已测但有漂移风险","抽公共 formatMinorYuan 并三处复用"

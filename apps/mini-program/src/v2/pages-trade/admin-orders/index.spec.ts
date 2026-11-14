@@ -10,8 +10,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+import { resetAbilities } from '../../pages/shared/abilities'
 
-const { taro, adminApi, identityApi } = vi.hoisted(() => ({
+const { taro, adminApi, identityApi, tradeApi } = vi.hoisted(() => ({
   taro: {
     navigateBack: vi.fn(),
     navigateTo: vi.fn(),
@@ -25,15 +26,29 @@ const { taro, adminApi, identityApi } = vi.hoisted(() => ({
     adminOrdersPager: vi.fn(),
     listAdminOrderApprovals: vi.fn(),
     adminActOnOrder: vi.fn(),
+    // V175 定向邀约
+    adminListErrandRiders: vi.fn(),
+    adminInviteErrandRider: vi.fn(),
+    adminListErrandRiderInvites: vi.fn(),
   },
   identityApi: {
     me: vi.fn(),
+    myPermissions: vi.fn(),
+  },
+  tradeApi: {
+    getSecondhandOrder: vi.fn(),
+    getSecondhandOrderTimeline: vi.fn(),
+    approveSecondhandRefund: vi.fn(),
+    cancelSecondhandOrder: vi.fn(),
+    completeSecondhandOrder: vi.fn(),
+    getErrandOrder: vi.fn(),
   },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: vi.fn() }))
 vi.mock('../../services/api/admin', () => adminApi)
 vi.mock('../../services/api/identity', () => identityApi)
+vi.mock('../../services/api/trade', () => tradeApi)
 
 /** 契约信封错误（errorTextOf 对 envelope 原样透出 message）。 */
 function apiError(code: string, httpStatus: number, message: string): V2ApiError {
@@ -109,21 +124,47 @@ interface PageVm {
   receiptText: (receipt: Record<string, unknown>) => string
   switchTab: (biz: 'SECONDHAND' | 'ERRAND') => Promise<void>
   stateLabel: (value: string) => string
+  // P1 订单详情抽屉 + 日常一键动作
+  dailyVisible: boolean
+  dailyLoading: boolean
+  dailyError: string
+  dailyOrder: Record<string, unknown> | null
+  dailyTimeline: Array<Record<string, unknown>>
+  dailyActions: Array<{ key: string; label: string }>
+  openDaily: (row: Record<string, unknown>) => Promise<void>
+  runDailyAction: (key: 'APPROVE_REFUND' | 'CANCEL' | 'COMPLETE') => Promise<void>
+  // V175 定向邀约
+  dailyErrand: Record<string, unknown> | null
+  inviteOpenable: boolean
+  invites: Array<Record<string, unknown>>
+  invitePickerVisible: boolean
+  inviteRiders: Array<Record<string, unknown>>
+  inviteStateText: (row: Record<string, unknown>) => string
+  inviteTtlMinutes: number
+  openInvitePicker: () => Promise<void>
+  inviteRider: (rider: Record<string, unknown>) => Promise<void>
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetAbilities()
   taro.getStorageSync.mockReturnValue('')
   identityApi.me.mockResolvedValue({
     userId: 'u-1', nickname: '管理员', role: 'PLATFORM_ADMIN', tenantId: '101',
   })
+  identityApi.myPermissions.mockResolvedValue({
+    keys: ['trade.orders', 'errand.orders'], permissions: [], source: 'BUILTIN',
+  })
   mockPager([[]])
   adminApi.listAdminOrderApprovals.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  adminApi.adminListErrandRiderInvites.mockResolvedValue({ items: [] })
+  adminApi.adminListErrandRiders.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
 })
 
 describe('v2 管理员订单处置页', () => {
-  it('非管理员 → 渲染"无权访问"，不伪造空列表，也不发任何订单/审批请求', async () => {
+  it('无订单权限 → 渲染"无权访问"，不伪造空列表，也不发任何订单/审批请求', async () => {
     identityApi.me.mockResolvedValueOnce({ userId: 'u-2', nickname: '小明', role: 'STUDENT', tenantId: '101' })
+    identityApi.myPermissions.mockResolvedValueOnce({ keys: [], permissions: [], source: 'BUILTIN' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PageVm
     expect(vm.accessChecked).toBe(true)
@@ -315,6 +356,207 @@ describe('v2 管理员订单处置页', () => {
     expect(vm.receiptText({ state: 'NO_OP' })).toContain('无需变更')
     expect(vm.receiptText({ state: 'REJECTED', message: '结算通道拒绝' })).toBe('资金侧拒绝：结算通道拒绝')
     expect(vm.receiptText({ state: 'APPLIED' })).toContain('APPLIED')
+    wrapper.unmount()
+  })
+})
+
+/**
+ * P1 订单详情抽屉（4 用例）。口径：日常业务（同意退款/取消/完成）在手机上一键执行，
+ * 管理员可代当事人操作，不需要第二人复核（D3）；只有 FORCE_* 走审批单四眼。
+ * 动作由**详情聚合的 state** 决定，列表行状态不当判据，所以不会挂出点了必然 409 的按钮。
+ */
+describe('v2 管理员订单详情抽屉（日常一键动作）', () => {
+  function secondhandOrder(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: '018f0000-0000-7000-8000-000000000001',
+      listingId: '018f0000-0000-7000-8000-0000000000l1',
+      orderNo: 'SO20261107001',
+      listingTitle: '九成新台灯',
+      state: 'REFUND_REQUESTED',
+      amountMinor: 1800,
+      refundAmountMinor: 1800,
+      currency: 'CNY',
+      createdAt: '2026-11-05T08:00:00Z',
+      ...overrides,
+    }
+  }
+
+  it('待审批退款 → 抽屉只挂「同意退款」，点击即调退款通过接口并回源刷新，不经过审批单', async () => {
+    const row = orderRow()
+    mockPager([[row], [row]])
+    tradeApi.getSecondhandOrder.mockResolvedValue(secondhandOrder())
+    tradeApi.getSecondhandOrderTimeline.mockResolvedValue({ items: [] })
+    tradeApi.approveSecondhandRefund.mockResolvedValue(secondhandOrder({ state: 'REFUNDED' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+
+    await vm.openDaily(row)
+    await flushPromises()
+    expect(vm.dailyVisible).toBe(true)
+    expect(vm.dailyOrder?.state).toBe('REFUND_REQUESTED')
+    expect(tradeApi.getSecondhandOrder).toHaveBeenCalledWith(row.orderId)
+    expect(vm.dailyActions.map((a) => a.key)).toEqual(['APPROVE_REFUND'])
+    expect(adminApi.listAdminOrderApprovals).not.toHaveBeenCalled()
+
+    await vm.runDailyAction('APPROVE_REFUND')
+    await flushPromises()
+    expect(tradeApi.approveSecondhandRefund).toHaveBeenCalledWith(row.orderId)
+    expect(taro.showToast).toHaveBeenCalled()
+    expect(vm.dailyVisible).toBe(false)
+    // 不就地猜状态：列表重拉了一次（openDaily 之前那次 + 动作后这次）
+    expect(adminApi.adminOrdersPager).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('待支付订单 → 只挂「取消订单」，点击调取消接口；完成按钮不在该状态出现', async () => {
+    const row = orderRow({ state: 'AWAITING_PAYMENT' })
+    mockPager([[row], [row]])
+    tradeApi.getSecondhandOrder.mockResolvedValue(secondhandOrder({ state: 'AWAITING_PAYMENT', refundAmountMinor: undefined }))
+    tradeApi.getSecondhandOrderTimeline.mockResolvedValue({ items: [] })
+    tradeApi.cancelSecondhandOrder.mockResolvedValue(secondhandOrder({ state: 'CLOSED' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+
+    await vm.openDaily(row)
+    await flushPromises()
+    expect(vm.dailyActions.map((a) => a.key)).toEqual(['CANCEL'])
+
+    await vm.runDailyAction('CANCEL')
+    await flushPromises()
+    expect(tradeApi.cancelSecondhandOrder).toHaveBeenCalledWith(row.orderId)
+    wrapper.unmount()
+  })
+
+  it('已发货 → 只挂「确认完成」，完成走完成接口', async () => {
+    const row = orderRow({ state: 'SHIPPED' })
+    mockPager([[row], [row]])
+    tradeApi.getSecondhandOrder.mockResolvedValue(secondhandOrder({ state: 'SHIPPED', refundAmountMinor: undefined }))
+    tradeApi.getSecondhandOrderTimeline.mockResolvedValue({ items: [] })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+
+    await vm.openDaily(row)
+    await flushPromises()
+    expect(vm.dailyActions.map((a) => a.key)).toEqual(['COMPLETE'])
+    await vm.runDailyAction('COMPLETE')
+    await flushPromises()
+    expect(tradeApi.completeSecondhandOrder).toHaveBeenCalledWith(row.orderId)
+    wrapper.unmount()
+  })
+
+  it('详情取不到 → 抽屉错误态原样透出，且不挂任何动作按钮（不造假按钮）', async () => {
+    const row = orderRow()
+    mockPager([[row]])
+    tradeApi.getSecondhandOrder.mockRejectedValue(apiError('ORDER_NOT_FOUND', 404, '订单不存在'))
+    tradeApi.getSecondhandOrderTimeline.mockResolvedValue({ items: [] })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+
+    await vm.openDaily(row)
+    await flushPromises()
+    expect(vm.dailyError).toBe('订单不存在')
+    expect(vm.dailyActions).toEqual([])
+    expect(tradeApi.approveSecondhandRefund).not.toHaveBeenCalled()
+    expect(tradeApi.cancelSecondhandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+/**
+ * V175 定向邀约（3 用例）：邀约 ≠ 指派。
+ *  - 只有"已付款且还没人接"才挂入口：别的状态请了也接不了；
+ *  - 已请名单随详情并行加载，失败不挡详情（不冒充"没请过"）；
+ *  - 选人即发邀约（同一个人重复点由服务端幂等刷新有效期），就地插入名单不整表重拉。
+ */
+describe('v2 管理员订单详情抽屉（定向邀约）', () => {
+  function errandOrder(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: '018f0000-0000-7000-8000-000000000001',
+      state: 'PAID',
+      rewardAmountMinor: 800,
+      currency: 'CNY',
+      ...overrides,
+    }
+  }
+
+  function errandRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return { ...orderRow(), orderId: '018f0000-0000-7000-8000-000000000001', bizType: 'ERRAND', ...overrides }
+  }
+
+  function rider(userId: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return { userId, handle: '骑手' + userId.slice(-1), state: 'ACTIVE', qualificationLevel: 'VERIFIED', ...overrides }
+  }
+
+  it('已付款且没人接 → 挂邀约入口并加载已请名单；订单已有骑手 → 不挂入口', async () => {
+    const row = errandRow()
+    mockPager([[row], [row]])
+    tradeApi.getErrandOrder.mockResolvedValue(errandOrder())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    // tab 是每个挂载实例自己的状态：换到跑腿 tab 再开抽屉，才走 getErrandOrder 分支
+    await vm.switchTab('ERRAND')
+
+    await vm.openDaily(row)
+    await flushPromises()
+    expect(vm.inviteOpenable).toBe(true)
+    expect(adminApi.adminListErrandRiderInvites).toHaveBeenCalledWith(row.orderId)
+
+    vm.dailyErrand = errandOrder({ rider: { userId: 'r-9', nickname: '已接单骑手' } })
+    expect(vm.inviteOpenable).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('点选人 → 只列可接单骑手；点一位就发邀约并把该行就地插入已请名单', async () => {
+    const row = errandRow()
+    mockPager([[row], [row]])
+    tradeApi.getErrandOrder.mockResolvedValue(errandOrder())
+    adminApi.adminListErrandRiders.mockResolvedValue({ items: [rider('r-1')], nextCursor: null, hasMore: false })
+    adminApi.adminInviteErrandRider.mockResolvedValue({
+      inviteId: 'i-1', riderId: 'r-1', state: 'PENDING', expired: false,
+      expiresAt: '2026-11-11T14:00:00Z', updatedAt: '2026-11-11T12:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    await vm.switchTab('ERRAND')
+
+    await vm.openDaily(row)
+    await flushPromises()
+    await vm.openInvitePicker()
+    await flushPromises()
+    expect(adminApi.adminListErrandRiders).toHaveBeenCalledWith({ limit: 30, state: 'ACTIVE' })
+    expect(vm.inviteRiders).toHaveLength(1)
+
+    await vm.inviteRider(vm.inviteRiders[0]!)
+    await flushPromises()
+    expect(adminApi.adminInviteErrandRider).toHaveBeenCalledWith(row.orderId, 'r-1', undefined)
+    expect(vm.invites.map((iv) => iv.riderId)).toEqual(['r-1'])
+    expect(vm.invitePickerVisible).toBe(false)
+    // 不做整表重拉：只把这一行就地放进去
+    expect(adminApi.adminListErrandRiderInvites).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('选了"6 小时"档 → 邀约带上 ttlMinutes=360，而不是悄悄用缺省值', async () => {
+    const row = errandRow()
+    mockPager([[row], [row]])
+    tradeApi.getErrandOrder.mockResolvedValue(errandOrder())
+    adminApi.adminListErrandRiders.mockResolvedValue({ items: [rider('r-2')], nextCursor: null, hasMore: false })
+    adminApi.adminInviteErrandRider.mockResolvedValue({
+      inviteId: 'i-2', riderId: 'r-2', state: 'PENDING', expired: false,
+      expiresAt: '2026-11-11T10:00:00Z', updatedAt: '2026-11-11T04:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    await vm.switchTab('ERRAND')
+    await vm.openDaily(row)
+    await flushPromises()
+    await vm.openInvitePicker()
+    await flushPromises()
+
+    vm.inviteTtlMinutes = 360
+    await vm.inviteRider(vm.inviteRiders[0]!)
+    await flushPromises()
+    expect(adminApi.adminInviteErrandRider).toHaveBeenCalledWith(row.orderId, 'r-2', 360)
     wrapper.unmount()
   })
 })

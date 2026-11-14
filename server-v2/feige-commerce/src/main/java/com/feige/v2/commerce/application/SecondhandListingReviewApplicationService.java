@@ -83,6 +83,24 @@ public class SecondhandListingReviewApplicationService {
         return listings.findPageByState(tenantId, state, cursor, pageSize);
     }
 
+    /**
+     * 管理端商品详情（2026-11-07）：按主键读单条，租户不符一律 404。
+     *
+     * <p>与队列同一租户口径，但<b>不按状态收窄</b>：管理员要能回看已下架（REMOVED）、
+     * 已驳回（REJECTED）与已售（SOLD）商品，否则时间线里点开只剩一个空壳。
+     * 跨校读取按 404 处理而不是 403——不向调用方确认"别校存在这件商品"。
+     */
+    public SecondhandListing detail(ActiveTenant admin, PublicId listingId) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(listingId, "listingId");
+        SecondhandListing listing = listings.findById(listingId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("商品不存在: " + listingId));
+        if (listing.tenantId() != admin.tenantId()) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("商品不存在: " + listingId);
+        }
+        return listing;
+    }
+
     /** 审核决策命令（reason 契约已限 4~200 字，领域再校验一次非空白）。 */
     public record ReviewCommand(long tenantId, PublicId listingId,
                                 SecondhandListingReviewRepository.ReviewRecord.Decision decision, String reason) {
@@ -171,6 +189,27 @@ public class SecondhandListingReviewApplicationService {
 
     /** 管理员违规下架命令（reason 契约 4~200 字，领域再校验非空白）。 */
     public record AdminDelistCommand(long tenantId, PublicId listingId, String reason) {
+    }
+
+    /** 单次编排的最大条数：小程序一屏最多几十条，200 已经远超一次手势拖拽的合理批量。 */
+    private static final int MAX_PROMOTE = 200;
+
+    /**
+     * 人工编排位写入（P2-3，V153）：把 {@code orderedIds} 按先后顺序落成 {@code rank}。
+     *
+     * <p>只编排当前在售的商品（仓储侧固定过滤 {@code ON_SALE} 且未软删）：
+     * 已下架/已售出的商品即使被前端误传也不会被改，返回的实际写入行数可能小于入参个数。
+     * 未出现在入参里的商品保持原 rank，"只挪几条"不会把其余商品打回未编排。
+     */
+    public int promoteOrder(long tenantId, java.util.List<PublicId> orderedIds) {
+        Invariant.check(orderedIds != null && !orderedIds.isEmpty(), ErrorCode.VALIDATION_FAILED,
+                "人工排序至少要包含一条商品");
+        // 上一条 check 已保证非空：这里不再写 `orderedIds == null ? 0 : ...`。
+        // 那句三元让静态分析看到"先解引用、后又判空"（SpotBugs RCN，p1），也掩盖了非空不变量。
+        int count = orderedIds.size();
+        Invariant.check(count <= MAX_PROMOTE, ErrorCode.VALIDATION_FAILED,
+                "人工排序一次最多 " + MAX_PROMOTE + " 条，收到 " + count);
+        return listings.writeCuratedRank(tenantId, orderedIds);
     }
 
     /** 审核落库段（CAS + 决策记录）：整段在一个工作单元里，失败即整体回滚。 */

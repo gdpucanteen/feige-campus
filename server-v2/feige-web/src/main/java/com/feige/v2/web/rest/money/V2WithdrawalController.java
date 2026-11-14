@@ -102,7 +102,7 @@ public class V2WithdrawalController {
         V2Requests.tenant(request);
         // D1（PM 2026-11-03）：自助提现首发关闭——即使出款渠道已配置也不面向用户开放。
         // capability 与 POST 同源：enabled=false 时申请端点必然 503（同一条产品口径，两种表象）。
-        return new WithdrawalCapabilityView(false, "SELF_WITHDRAWAL_DISABLED");
+        return new WithdrawalCapabilityView(false, true, "SELF_WITHDRAWAL_DISABLED");
     }
 
     /**
@@ -141,8 +141,8 @@ public class V2WithdrawalController {
         REQUESTED, PAID, FAILED
     }
 
-    /** 契约 {@code WithdrawalCapability}：enabled=false 时 reason 给出机器可读原因。 */
-    public record WithdrawalCapabilityView(boolean enabled, String reason) {
+    /** 契约 {@code WithdrawalCapability}：enabled=false 时 reason 给出机器可读原因；disabled 供低代码条件显隐。 */
+    public record WithdrawalCapabilityView(boolean enabled, boolean disabled, String reason) {
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）

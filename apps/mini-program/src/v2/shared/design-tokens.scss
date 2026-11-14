@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   飞鸽校园 V2 — 设计令牌（与管理后台同一品牌语言：靛蓝 Indigo）
+   飞鸽校园 V2 — 设计令牌（与管理后台同一品牌语言：Threads 黑白）
    所有页面只消费这里的变量与 .feige-* 基础类，不再各自硬编码色值。
    深色模式双通道：H5 由 data-theme 显式指定；weapp 无 DOM，
    走 prefers-color-scheme 媒体查询跟随系统（theme.json 的原生
@@ -16,22 +16,39 @@ page {
   --feige-surface-muted: #efefef;
   --feige-bg-muted: #efefef;
   --feige-text: #000000;
-  --feige-text-secondary: #737373;
-  --feige-text-tertiary: #999999;
+  /* 文字灰阶按对比度定档（2026-11-11 实测，白底 / #efefef 灰面 / #f2f2f2 输入底）：
+     secondary #666666 = 5.70 / 4.93 / 5.00，正文级说明文字全过 4.5:1；
+     tertiary  #767676 = 4.54 / 3.95 / 4.06，只用于 12.48px 起的元信息（时间戳、计数、弱提示），
+     旧的 #8c8c8c 只有 3.36:1，#999 只有 2.8:1（24rpx 字号下实测偏难读）。 */
+  --feige-text-secondary: #666666;
+  --feige-text-tertiary: #767676;
+  /* 占位文字单独一档：它只落在输入底 #f2f2f2 上，用 tertiary 只有 4.06:1，
+     取 #6b6b6b 后 4.60:1，且仍明显浅于正式值（正文 #000）。 */
+  --feige-text-placeholder: #6b6b6b;
   --feige-border: #efefef;
   --feige-border-strong: #dbdbdb;
   /* 帖子/列表分隔发丝线（2026-10-09 实测 threads.com：每帖 border-top 0.667px；
      深色实测值 rgba(243,245,247,0.15)，浅色取同构反相 rgba(0,0,0,0.1)） */
   --feige-hairline: rgba(0, 0, 0, 0.1);
+  /* 表单/搜索/输入框专用面：不再复用 surface-muted。
+     surface-muted 在深色下是 #262626，直接贴在 #101010 页面底上会浮出一整块灰，
+     与纯黑页面"搭不上边"（论坛 composer / 搜索框实测）。输入框改用近底色 +
+     一档描边界定区域：浅色仍一眼可辨，深色与页面融为一体，边界靠线而不是靠灰块。 */
+  --feige-field-bg: #f2f2f2;
+  --feige-field-border: #e3e3e3;
 
-  /* 品牌靛蓝仅保留在品牌瞬间（logo/主按钮），不做全局主题色 */
-  --feige-primary: #4f46e5;
-  --feige-primary-strong: #4338ca;
-  --feige-primary-light: #6366f1;
-  --feige-primary-lighter: #818cf8;
-  --feige-primary-soft: #eef2ff;
-  --feige-primary-grad: linear-gradient(135deg, #6366f1 0%, #4f46e5 55%, #4338ca 100%);
-  --feige-avatar-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  /* 品牌主色 = Threads 黑白：浅色黑、深色白。靛蓝已退场——主按钮/链接/
+     选中态一律黑白，强调只靠字重与反色，不让页面再冒出彩色。 */
+  --feige-primary: #000000;
+  --feige-primary-strong: #1f1f1f;
+  --feige-primary-light: #262626;
+  --feige-primary-lighter: #404040;
+  --feige-primary-soft: #efefef;
+  /* 主色底上的文字：浅色黑底白字；深色白底黑字。所有"主色底 + 文字"的按钮
+     都该消费这个令牌，不要各自写 #fff。 */
+  --feige-primary-contrast: #ffffff;
+  --feige-primary-grad: linear-gradient(135deg, #262626 0%, #000000 60%, #000000 100%);
+  --feige-avatar-grad: linear-gradient(135deg, #262626 0%, #4d4d4d 100%);
 
   /* 兼容旧名：accent 即品牌主色 */
   --feige-accent: #000000;
@@ -40,10 +57,20 @@ page {
 
   /* 语义色：文字用深阶保证可读，底色用浅阶 */
   --feige-success: #059669;
+  /* 成功色也分两档：#059669 在纯白上只有 3.79:1、压在自己的 #ecfdf5 浅底上 3.59:1，
+     只够做图标/描边/底；文字（状态标签、金额入账、评分通过）用 --feige-success-text #047857 = 5.52 / 5.24。 */
+  --feige-success-text: #047857;
   --feige-success-bg: #ecfdf5;
   --feige-warning: #b45309;
   --feige-warning-bg: #fffbeb;
   --feige-danger: #ed4956;
+  /* 危险色分两档：--feige-danger 管图标填充/描边/底（#ed4956 在纯白上只有 3.69:1，只适合做非文字）；
+     文字（错误说明、涨价数字、删除键）用 --feige-danger-text #c22f3c = 5.58:1 / #fef2f2 上 5.10:1 / #efefef 上 4.85:1。 */
+  --feige-danger-text: #c22f3c;
+  /* 用法铁律（2026-11-11 立）：--feige-danger / --feige-success 是**非文字**档，
+     只用于图标填充、描边、背景；任何正文、状态文字、金额数字一律走对应的 -text 档。
+     --feige-warning (#b45309) 例外：白底 5.05 / 自家浅底 4.87 已达标，不拆档。
+     判据不能只看令牌值——同一色压在白底与浅灰 tint 上能差 0.6 个点（#767676 白底 4.54 / #efefef 上 3.98）。 */
   --feige-danger-bg: #fef2f2;
   --feige-info: #0284c7;
   --feige-info-bg: #f0f9ff;
@@ -52,60 +79,143 @@ page {
   /* 未读蓝（Threads/IG 未读点与未读徽标口径，深浅色同值；2026-10-08 实测 threads.com） */
   --feige-unread: #0095f6;
 
-  /* CTA 蓝：Threads composer 发布键/主行动键口径（IG 同源蓝，深浅色同值；
-     信息流图标保持单色，只有"发布/回复提交"这一类主行动用蓝） */
-  --feige-cta: #0095f6;
-  --feige-cta-press: #0088e0;
+  /* CTA 主行动键：2026-11-11 起与品牌主色统一（原为 IG 同源蓝 #0095f6）。
+     全站 64 处消费 --feige-cta 的按钮（发布/充值/提交等）不再另起一套蓝，
+     与 97 处 --feige-primary 同色；要改主色只改 --feige-primary 一处。 */
+  --feige-cta: var(--feige-primary);
+  --feige-cta-press: var(--feige-primary-strong);
+  /* CTA/图片上压白的文字与指示点：深浅同值，避免各处再写 #fff（深色下与卡面同色会糊） */
+  --feige-on-cta: #ffffff;
+  /* 开关旋钮（settings/notification-settings 的 switch knob）：浅深同值恒白。
+     旋钮压在 --feige-border-strong 轨道上，深色若随 surface/primary-contrast 翻黑
+     会与轨道同灰失去可见性——iOS/Threads 深色开关旋钮同样保持浅色。 */
+  --feige-switch-knob: #ffffff;
 
   /* 正文字号缩放：settings 五档（0.9/1/1.1/1.2/1.3），全部 font-size 以 calc 消费；
      weapp 由 page-meta page-style 注入页面级覆盖，H5 由 theme.ts 写 documentElement */
   --feige-font-scale: 1;
 
   /* 圆角 */
+  --feige-radius-xs: 8rpx;
   --feige-radius-sm: 14rpx;
   --feige-radius-md: 20rpx;
   --feige-radius-lg: 28rpx;
   --feige-radius-xl: 36rpx;
   --feige-radius-full: 999rpx;
 
+  /* 组件级别名（V159 原生页皮肤）：页面皮肤可以只覆盖这几个，而不必拆基础令牌。
+     缺省值全部指向既有令牌，行为与改造前完全一致。 */
+  --feige-btn-bg: var(--feige-text);
+  --feige-btn-text: var(--feige-bg);
+  --feige-btn-radius: var(--feige-radius-full);
+  --feige-btn-border-width: 0rpx;
+  --feige-btn-border-color: transparent;
+  /* 按钮变体（V159 补齐）：五类次级/危险按钮同样走令牌，页面皮肤可逐项覆盖。
+     缺省值全部指向基础令牌，外观与改造前一致。 */
+  --feige-btn-soft-bg: var(--feige-surface-muted);
+  --feige-btn-soft-text: var(--feige-text-secondary);
+  --feige-btn-plain-bg: var(--feige-surface-muted);
+  --feige-btn-plain-text: var(--feige-text-secondary);
+  --feige-btn-ghost-bg: transparent;
+  --feige-btn-ghost-text: var(--feige-primary);
+  --feige-btn-ghost-border-color: var(--feige-primary);
+  --feige-btn-ghost-border-width: 2rpx;
+  --feige-btn-danger-bg: var(--feige-danger-bg);
+  --feige-btn-danger-text: var(--feige-danger-text);
+  --feige-btn-danger-border-width: 0rpx;
+  --feige-btn-ghost-danger-bg: var(--feige-surface);
+  --feige-btn-ghost-danger-text: var(--feige-danger-text);
+  --feige-btn-ghost-danger-border-color: var(--feige-danger-text);
+  --feige-btn-ghost-danger-border-width: 2rpx;
+  --feige-card-bg: var(--feige-surface);
+  --feige-card-border-width: 0rpx;
+  --feige-card-border-color: var(--feige-border);
+  --feige-card-radius: 0rpx;
+  /* 卡片内边距两档（2026-11-12 收敛）：列表卡 24rpx / 主卡(汇总·详情头部) 28rpx。
+     26rpx 与 20rpx 是历史写法，2x 屏上是 13px / 10px，与 24(12px)/28(14px) 并排会看出松紧不一。 */
+  --feige-card-pad: 24rpx;
+  --feige-card-pad-lg: 28rpx;
+  --feige-divider-color: var(--feige-hairline);
+  /* 细线用 1PX（物理像素）而不是 1rpx：390 屏 @2x 下 1rpx = 0.5 物理像素，
+     浏览器亚像素渲染会把分隔线画成断续的灰线（2026-11-10 取证）。
+     PX 大写 = 不参与 rpx 换算，两端一致都是 1 物理像素。 */
+  --feige-divider-width: 1PX;
+  --feige-input-bg: var(--feige-field-bg);
+  --feige-input-border-color: var(--feige-field-border);
+  --feige-input-border-width: 2rpx;
+  --feige-input-radius: var(--feige-radius-md);
+
+  /* 层级：此前 900/950/1200/1300/9999 各自为政——隐私同意层与离线横幅同为 9999，
+     H5 底栏与表态面板同为 1200，同层只能靠 DOM 顺序决定谁压谁。统一到一档，
+     新增浮层只准从这里取值，不再写裸数字。 */
+  --feige-z-nav: 1200;
+  --feige-z-floating: 1250;      /* 表态面板、悬浮操作条 */
+  --feige-z-sheet-mask: 1300;    /* 底部弹层遮罩 */
+  --feige-z-sheet: 1301;         /* 底部弹层本体（必须高于遮罩） */
+  --feige-z-banner: 1400;        /* 离线横幅：要能盖住弹层，但不能盖住隐私同意 */
+  --feige-z-consent: 1500;       /* 隐私授权：全局最高 */
+
   /* 阴影：Threads 几乎无阴影，保留极轻一层 */
+  /* 统一缓动：页面过渡都用这一枚，避免各处 ease/ease-out/cubic-bezier 混用 */
+  --feige-ease: cubic-bezier(0.32, 0.72, 0, 1);
   --feige-shadow-soft: 0 1rpx 2rpx rgba(0, 0, 0, 0.03);
   --feige-shadow-hover: 0 4rpx 12rpx rgba(0, 0, 0, 0.06);
-  --feige-shadow-primary: 0 4rpx 14rpx rgba(79, 70, 229, 0.25);
+  --feige-shadow-primary: 0 4rpx 14rpx rgba(0, 0, 0, 0.18);
   --feige-glass: rgba(255, 255, 255, 0.92);
 }
 
 /* ─── 深色令牌（Threads 黑 #101010，与浅色同一 mixin 结构）─── */
 @mixin feige-dark-vars {
   --feige-bg: #101010;
-  --feige-surface: #101010;
+  /* 深色里 surface 原来是 #101010，和页面底色一模一样：卡片只靠 1rpx 描边#262626 和
+     一层深色投影撑体量，投影在深色上根本看不见 → 实测 feed 引导卡 / 各种 surface 卡片
+     直接"消失"成一片纯黑，白字浮在黑底上。抬到 #1c1c1c，与页面 #101010、卡片内嵌 #262626
+     形成三级层次。 */
+  --feige-surface: #1c1c1c;
   --feige-surface-muted: #262626;
   --feige-bg-muted: #262626;
   --feige-text: #ffffff;
-  --feige-text-secondary: #777777;
-  --feige-text-tertiary: #666666;
+  /* 深色下 #777 在 #101010 上仅 4.1:1、#666 仅 2.9:1，元信息几乎糊在底色里。
+     分别提到 6.7:1 / 4.6:1，仍保持 secondary > tertiary 的层级。 */
+  --feige-text-secondary: #9a9a9a;
+  /* 深色元信息：#7d7d7d 在 #1c1c1c 卡片上只有 4.14:1，提到 #878787 = 4.74:1（#101010 底 5.30:1），
+     仍低于 secondary #9a9a9a，层级不丢。 */
+  --feige-text-tertiary: #878787;
+  /* 深色占位要压得住 #161616 输入底：#7d7d7d 只有 4.40:1，提到 #8a8a8a = 5.24:1（#0c0c16 底 5.63:1） */
+  /* 占位档从 #8a8a8a 抬到 #949494：占位文字多压在浅色 tint 面上（实测合成底 #262626），
+     #8a8a8a 只有 4.38:1 < 4.5；#949494 = 4.99（#101010 上 6.23），仍明显淡于正文。 */
+  --feige-text-placeholder: #949494;
   --feige-border: #262626;
   --feige-border-strong: #363636;
   /* 分隔发丝线：深色实测值（threads.com） */
   --feige-hairline: rgba(243, 245, 247, 0.15);
+  /* 输入框面：深色只比页面底亮 6/255，不再是 #262626 的灰块；边界用 --feige-border-strong 档描边。
+     运营要改"所有输入框底色/边框"时只改这两枚，不需要逐页改 SCSS。 */
+  --feige-field-bg: #161616;
+  --feige-field-border: #2f2f2f;
 
-  --feige-primary: #818cf8;
-  --feige-primary-strong: #6366f1;
-  --feige-primary-light: #a5b4fc;
-  --feige-primary-lighter: #c7d2fe;
-  --feige-primary-soft: rgba(99, 102, 241, 0.16);
-  --feige-primary-grad: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-  --feige-avatar-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  --feige-primary: #ffffff;
+  --feige-primary-strong: #e5e5e5;
+  --feige-primary-light: #d4d4d4;
+  --feige-primary-lighter: #a3a3a3;
+  --feige-primary-soft: rgba(255, 255, 255, 0.12);
+  --feige-primary-contrast: #000000;
+  --feige-primary-grad: linear-gradient(135deg, #ffffff 0%, #d4d4d4 100%);
+  --feige-avatar-grad: linear-gradient(135deg, #404040 0%, #1c1c1c 100%);
 
   --feige-accent: #ffffff;
   --feige-accent-contrast: #000000;
   --feige-accent-soft: #262626;
 
   --feige-success: #34d399;
+  /* 暗色下 #34d399 对 #101010 已是 9.86:1，文字与图形同值即可，不再拆档 */
+  --feige-success-text: #34d399;
   --feige-success-bg: rgba(16, 185, 129, 0.14);
   --feige-warning: #fbbf24;
   --feige-warning-bg: rgba(245, 158, 11, 0.14);
   --feige-danger: #ed4956;
+  /* 深色下红字必须提亮：#c22f3c 在 #101010 上仅 3.41:1，取 #ff8a94 = 8.44:1 */
+  --feige-danger-text: #ff8a94;
   --feige-danger-bg: rgba(237, 73, 86, 0.14);
   --feige-info: #38bdf8;
   --feige-info-bg: rgba(2, 132, 199, 0.16);
@@ -114,9 +224,12 @@ page {
   /* 未读蓝：深色同值（Threads 深色未读点不变色） */
   --feige-unread: #0095f6;
 
-  /* CTA 蓝：深色同值（Threads 深色 composer 发布键不变色） */
-  --feige-cta: #0095f6;
-  --feige-cta-press: #33a4f6;
+  /* CTA 主行动键：随品牌主色（暗色为白），文字走 primary-contrast（暗色黑字） */
+  --feige-cta: var(--feige-primary);
+  --feige-cta-press: var(--feige-primary-strong);
+  --feige-on-cta: var(--feige-primary-contrast);
+  /* 开关旋钮深浅同值恒白（见浅色块说明） */
+  --feige-switch-knob: #ffffff;
 
   --feige-shadow-soft: 0 1rpx 2rpx rgba(0, 0, 0, 0.4);
   --feige-shadow-hover: 0 4rpx 12rpx rgba(0, 0, 0, 0.5);
@@ -167,7 +280,9 @@ page {
 
 /* 卡片：Threads 口径拍平——页面底色直出，无描边/圆角/阴影（分区靠留白与发丝线） */
 .feige-card {
-  background: var(--feige-surface);
+  background: var(--feige-card-bg);
+  border: var(--feige-card-border-width) solid var(--feige-card-border-color);
+  border-radius: var(--feige-card-radius);
   box-sizing: border-box;
 }
 
@@ -183,23 +298,24 @@ page {
 }
 .feige-section__title {
   color: var(--feige-text);
-  font-size: calc(30rpx * var(--feige-font-scale, 1));
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
   font-weight: 700;
   letter-spacing: 0.5rpx;
 }
 .feige-section__extra {
   color: var(--feige-text-tertiary);
-  font-size: calc(23rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 
 /* 主按钮：Threads 单色口径——反色实心（浅色黑底白字 / 深色白底黑字），零渐变零光晕 */
 .feige-button {
+  text-align: center;
   margin: 0;
-  border: 0;
-  border-radius: var(--feige-radius-full);
-  background: var(--feige-text);
-  color: var(--feige-bg);
-  font-size: calc(27rpx * var(--feige-font-scale, 1));
+  border: var(--feige-btn-border-width) solid var(--feige-btn-border-color);
+  border-radius: var(--feige-btn-radius);
+  background: var(--feige-btn-bg);
+  color: var(--feige-btn-text);
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
   font-weight: 600;
   padding: 0 40rpx;
   height: 80rpx;
@@ -208,47 +324,61 @@ page {
 }
 .feige-button::after { border: 0; }
 .feige-button:active { transform: scale(0.97); opacity: 0.92; }
-.feige-button[disabled] { opacity: 0.35; color: var(--feige-bg); }
+/* H5/桌面端：鼠标悬停给一层 8% 的压暗，键盘 Tab 进来给实心描边。
+   weapp 不触发 :hover；:focus-visible 在触摸端也不会亮，纯粹给键鼠用户。 */
+@media (hover: hover) {
+  .feige-button:not([disabled]):hover { opacity: 0.92; }
+}
+.feige-button:focus-visible,
+.feige-pill:focus-visible {
+  outline: 2PX solid var(--feige-text);
+  outline-offset: 2PX;
+}
+.feige-button[disabled] { opacity: 0.35; color: var(--feige-btn-text); }
 
 .feige-button--soft {
-  background: var(--feige-surface-muted);
-  color: var(--feige-text-secondary);
+  --feige-btn-bg: var(--feige-btn-soft-bg);
+  --feige-btn-text: var(--feige-btn-soft-text);
 }
 .feige-button--plain {
-  background: var(--feige-surface-muted);
-  color: var(--feige-text-secondary);
+  --feige-btn-bg: var(--feige-btn-plain-bg);
+  --feige-btn-text: var(--feige-btn-plain-text);
 }
 .feige-button--ghost {
-  background: transparent;
-  color: var(--feige-primary);
-  border: 2rpx solid var(--feige-primary);
+  --feige-btn-bg: var(--feige-btn-ghost-bg);
+  --feige-btn-text: var(--feige-btn-ghost-text);
+  --feige-btn-border-color: var(--feige-btn-ghost-border-color);
+  --feige-btn-border-width: var(--feige-btn-ghost-border-width);
   box-shadow: none;
 }
 .feige-button--danger {
-  background: var(--feige-danger-bg);
-  color: var(--feige-danger);
+  --feige-btn-bg: var(--feige-btn-danger-bg);
+  --feige-btn-text: var(--feige-btn-danger-text);
+  --feige-btn-border-width: var(--feige-btn-danger-border-width);
   box-shadow: none;
 }
 .feige-button--ghost-danger {
-  background: var(--feige-surface);
-  color: var(--feige-danger);
-  border: 2rpx solid var(--feige-danger);
+  --feige-btn-bg: var(--feige-btn-ghost-danger-bg);
+  --feige-btn-text: var(--feige-btn-ghost-danger-text);
+  --feige-btn-border-color: var(--feige-btn-ghost-danger-border-color);
+  --feige-btn-border-width: var(--feige-btn-ghost-danger-border-width);
   box-shadow: none;
 }
 .feige-button--sm { height: 64rpx; line-height: 64rpx; padding: 0 28rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
-.feige-button--lg { height: 92rpx; line-height: 92rpx; font-size: calc(30rpx * var(--feige-font-scale, 1)); }
+.feige-button--lg { height: 92rpx; line-height: 92rpx; font-size: calc(32rpx * var(--feige-font-scale, 1)); }
 .feige-button--block { display: block; width: 100%; }
 
 /* 胶囊小按钮（关注/私信/编辑等行内动作）：反色实心（Threads 同款） */
 .feige-pill {
+  text-align: center;
   margin: 0;
   padding: 0 26rpx;
   height: 58rpx;
   line-height: 58rpx;
-  border: 0;
-  border-radius: var(--feige-radius-full);
-  background: var(--feige-text);
-  color: var(--feige-bg);
+  border: var(--feige-btn-border-width) solid var(--feige-btn-border-color);
+  border-radius: var(--feige-btn-radius);
+  background: var(--feige-btn-bg);
+  color: var(--feige-btn-text);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 600;
 }
@@ -263,7 +393,7 @@ page {
 }
 .feige-pill--danger {
   background: var(--feige-surface);
-  color: var(--feige-danger);
+  color: var(--feige-danger-text);
   border: 2rpx solid var(--feige-danger);
   box-shadow: none;
 }
@@ -275,15 +405,15 @@ page {
   align-items: center;
   padding: 4rpx 16rpx;
   border-radius: var(--feige-radius-full);
-  font-size: calc(20rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 600;
   color: var(--feige-text-secondary);
   background: var(--feige-surface-muted);
 }
 .feige-tag--indigo { color: var(--feige-primary); background: var(--feige-primary-soft); }
-.feige-tag--green { color: var(--feige-success); background: var(--feige-success-bg); }
+.feige-tag--green { color: var(--feige-success-text); background: var(--feige-success-bg); }
 .feige-tag--orange { color: var(--feige-warning); background: var(--feige-warning-bg); }
-.feige-tag--red { color: var(--feige-danger); background: var(--feige-danger-bg); }
+.feige-tag--red { color: var(--feige-danger-text); background: var(--feige-danger-bg); }
 .feige-tag--gold { color: var(--feige-gold); background: rgba(217, 119, 6, 0.12); }
 
 /* 头像（字母占位）：Threads 单色口径——中性灰底 + 次要文字色，无渐变无投影；
@@ -298,9 +428,9 @@ page {
   color: var(--feige-text-secondary);
   font-weight: 700;
 }
-.feige-avatar--sm { width: 56rpx; height: 56rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); }
-.feige-avatar--md { width: 72rpx; height: 72rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); }
-.feige-avatar--lg { width: 96rpx; height: 96rpx; font-size: calc(36rpx * var(--feige-font-scale, 1)); }
+.feige-avatar--sm { width: 56rpx; height: 56rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+.feige-avatar--md { width: 72rpx; height: 72rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+.feige-avatar--lg { width: 96rpx; height: 96rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
 
 /* 未读徽标 */
 .feige-badge {
@@ -311,7 +441,7 @@ page {
   border-radius: var(--feige-radius-full);
   background: #ef4444;
   color: #ffffff;
-  font-size: calc(20rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 700;
   text-align: center;
   box-sizing: border-box;
@@ -320,12 +450,32 @@ page {
 .feige-badge--unread { background: var(--feige-unread); }
 
 /* 表单控件 */
+/* 输入框占位：**交给原生**。
+   7.补.42 时观察到「Taro H5 的 taro-input-core / taro-textarea-core 没有内层 <input>/<textarea>，
+   原生 placeholder 不渲染」，于是各页在字段容器里叠了一层自绘的 .feige-field-ph。
+   7.补.79 在当前构建（Taro 4.3 + webpack 5）上复测：`document.querySelectorAll('input,textarea')`
+   拿到的就是真实 `<input class="weui-input">` / `<textarea class="taro-textarea">`，`placeholder`
+   属性在页面上**是画出来的**——登录页、钱包、搜索、地址簿、举报页五处共 16 个字段全部叠印
+   （360 实测：input 文字起点 49、叠层起点 73，两串「搜索姓名、电话、地址」压在一起）。
+   所以自绘叠层全部撤掉，占位只剩一个来源：原生。颜色/字号在这里收口（H5 走 ::placeholder，
+   weapp 由各页的 placeholder-class 管，本规则在 wxss 里不生效也不影响）。 */
+/* 注意选择器写法：Taro 的 postcss 会把裸元素选择器改写成自定义元素
+   （源码写 `input::placeholder`，产物变成 `taro-input-core::placeholder`，而占位其实画在内层
+   真实 `<input class="weui-input">` 上，规则因此完全不生效——7.补.79 实测就是这么踩的）。
+   所以这里用**类选择器**：.weui-input / .taro-textarea 是内层真实元素的类名，不会被改写。 */
+.weui-input::placeholder,
+.taro-textarea::placeholder {
+  /* weui 自己的 `.weui-input::placeholder` 特异性更高，实测占位会落回 UA 的
+     rgba(0,0,0,.54)（白底合成 #757575，对比度 4.55 刚好压线）；占位色只是一层字色，
+     不存在与业务样式打架的诉求，用 !important 一次压平到令牌（浅 #6b6b6b = 5.16:1 / 暗 #949494）。 */
+  color: var(--feige-text-placeholder) !important;
+}
 .feige-input {
   height: 84rpx;
   padding: 0 28rpx;
-  background: var(--feige-surface-muted);
-  border: 2rpx solid transparent;
-  border-radius: var(--feige-radius-md);
+  background: var(--feige-input-bg);
+  border: var(--feige-input-border-width) solid var(--feige-input-border-color);
+  border-radius: var(--feige-input-radius);
   font-size: calc(28rpx * var(--feige-font-scale, 1));
   color: var(--feige-text);
   box-sizing: border-box;
@@ -335,9 +485,9 @@ page {
   width: 100%;
   min-height: 240rpx;
   padding: 24rpx 28rpx;
-  background: var(--feige-surface-muted);
-  border: 2rpx solid transparent;
-  border-radius: var(--feige-radius-md);
+  background: var(--feige-input-bg);
+  border: var(--feige-input-border-width) solid var(--feige-input-border-color);
+  border-radius: var(--feige-input-radius);
   font-size: calc(28rpx * var(--feige-font-scale, 1));
   color: var(--feige-text);
   box-sizing: border-box;
@@ -382,7 +532,7 @@ page {
   padding: 14rpx 0;
   border-radius: var(--feige-radius-full);
   color: var(--feige-text-secondary);
-  font-size: calc(25rpx * var(--feige-font-scale, 1));
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
   font-weight: 600;
 }
 .feige-segmented__item--active {
@@ -402,7 +552,7 @@ page {
   gap: 20rpx;
   padding: 28rpx 28rpx;
   background: var(--feige-surface);
-  border-bottom: 1rpx solid var(--feige-hairline);
+  border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
   transition: background-color 120ms ease;
 }
 .feige-cell:last-child { border-bottom: 0; }
@@ -415,7 +565,7 @@ page {
 }
 .feige-cell__value {
   color: var(--feige-text-tertiary);
-  font-size: calc(25rpx * var(--feige-font-scale, 1));
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
 }
 .feige-cell__arrow {
   width: 28rpx;
@@ -426,39 +576,48 @@ page {
   background-size: 100% 100%;
 }
 
-/* 加载/错误/空态 */
+/* 加载/错误/空态 —— 与 `.feige-empty` 共用同一组间距与字号。
+   此前是 120rpx 上内距 / gap 20rpx / 标题 31rpx，而 `.feige-empty` 是 96rpx / 16rpx / 30rpx：
+   同一个空态挂不同容器时上内距差 24rpx、标题差 1rpx，逐页看起来"没对齐"。以 `.feige-empty` 为基准。 */
 .feige-phase {
-  padding: 120rpx 48rpx;
+  padding: 96rpx 48rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 20rpx;
+  justify-content: center;
+  gap: 16rpx;
+  box-sizing: border-box;
   text-align: center;
   color: var(--feige-text-secondary);
-  font-size: calc(27rpx * var(--feige-font-scale, 1));
-  line-height: 1.6;
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
+  line-height: 1.65;
 }
-.feige-phase--error { color: var(--feige-danger); }
+.feige-phase--error { color: var(--feige-danger-text); }
 .feige-phase__icon {
   width: 132rpx;
   height: 132rpx;
   border-radius: 50%;
-  background: var(--feige-surface);
+  /* 原为 var(--feige-surface)：与页面底色同值，圆形容器只剩一圈描边，看着像"没渲染出来"。
+     灰底把图标托起来，空态/错误态的视觉重量才成立。 */
+  background: var(--feige-surface-muted);
   border: 1rpx solid var(--feige-border);
   box-shadow: var(--feige-shadow-soft);
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 8rpx;
+  margin-bottom: 4rpx;
 }
 .feige-phase__icon .feige-i { width: 56rpx; height: 56rpx; }
 .feige-phase__title {
   color: var(--feige-text);
-  font-size: calc(31rpx * var(--feige-font-scale, 1));
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
   font-weight: 700;
 }
+/* 空态/错误态的说明文字属于"正文内容"，不是页脚元数据：light 下 tertiary #8c8c8c 对白底只有
+   3.36:1（WCAG AA 正文要求 4.5:1），在整片留白里最难读。改用 secondary（light 4.74:1 / dark 6.76:1），
+   与标题形成"黑-灰"两级层次仍然成立。深色下 tertiary 是 4.62:1，过去也偏灰。 */
 .feige-phase__copy {
-  color: var(--feige-text-tertiary);
+  color: var(--feige-text-secondary);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
   line-height: 1.65;
   max-width: 480rpx;
@@ -474,11 +633,23 @@ page {
 @keyframes feige-spin {
   to { transform: rotate(360deg); }
 }
+/* 空态容器：图标 + 标题 + 说明纵向居中。
+   页面只需挂 class="feige-empty"，不必再各自造一套 __empty 容器（否则各页 padding/对齐不一致）。 */
+.feige-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
+  padding: 96rpx 48rpx;
+  box-sizing: border-box;
+  text-align: center;
+}
 .feige-empty__icon {
   width: 132rpx;
   height: 132rpx;
   border-radius: 50%;
-  background: var(--feige-surface);
+  background: var(--feige-surface-muted);
   border: 1rpx solid var(--feige-border);
   box-shadow: var(--feige-shadow-soft);
   display: flex;
@@ -488,22 +659,44 @@ page {
 }
 .feige-empty__title {
   color: var(--feige-text);
-  font-size: calc(30rpx * var(--feige-font-scale, 1));
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
   font-weight: 700;
 }
+/* 空态说明与相位说明共用同一行高：此前 `.feige-empty__copy` 没写 line-height（跟随页面继承 1.6），
+   而 `.feige-phase__copy` 写死 1.65，两行文案在 390 下实测 40px vs 41px，逐页放大对比能看出段末多 1px。 */
 .feige-empty__copy {
-  color: var(--feige-text-tertiary);
+  color: var(--feige-text-secondary);
+  line-height: 1.65;
   font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
+/* 紧凑空态：用在"页内某个区块/页签列表"里（骑手收益的佣金/提现两段、出价筛选等）。
+   结构与 `.feige-empty` 完全一致，只把留白和图标收一档，避免区块中间出现整页级空态。 */
+.feige-empty--compact {
+  padding: 56rpx 24rpx;
+  gap: 12rpx;
+}
+.feige-empty--compact .feige-empty__icon {
+  width: 104rpx;
+  height: 104rpx;
+  margin-bottom: 0;
+}
+/* 空态图标尺寸统一：容器是 132rpx 圆底，图标占比固定 56rpx（≈42%），
+   紧凑档 44rpx。此前各页自己声明 36/48/56/64/72rpx 五种取值，同样大小的圆底里
+   图标忽大忽小（feed 72、favorites 48、search 用默认 36），是最容易被看出来的一处不齐。
+   这里用容器内后代选择器（0,2）盖住各页单类声明（0,1），页面无需逐页改。 */
+.feige-empty__icon .feige-i { width: 56rpx; height: 56rpx; }
+.feige-empty--compact .feige-empty__icon .feige-i { width: 44rpx; height: 44rpx; }
+/* 错误/加载相位同理：圆底 132rpx，图标统一 56rpx。 */
+.feige-phase__icon .feige-i { width: 56rpx; height: 56rpx; }
 
-/* 加载更多行 */
+/* 加载更多行（同时是可点的"加载更多/重试"），同属可读正文：与空态说明一致用 secondary。 */
 .feige-more {
   padding: 28rpx 0;
   text-align: center;
-  color: var(--feige-text-tertiary);
-  font-size: calc(23rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-secondary);
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
-.feige-more--error { color: var(--feige-danger); }
+.feige-more--error { color: var(--feige-danger-text); }
 .feige-more--end { color: var(--feige-text-tertiary); opacity: 0.7; }
 
 /* 金额/数字：等宽数字防止跳动 */

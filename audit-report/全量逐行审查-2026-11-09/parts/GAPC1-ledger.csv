@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAPC1,admin,apps/admin/src/v2/views/nav-config/index.spec.ts,327,完整读,327,只能静态判断,,已读 1-327，测试断言完备，无业务逻辑缺陷,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/nav-config/index.vue,973,完整读,973,只能静态判断,,已读 1-973，导航配置 CRUD 页面，无明显越权或金额逻辑,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/ColorPicker.vue,211,完整读,211,只能静态判断,,已读 1-211，颜色选择器组件，UI 控件,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/composables/selection.spec.ts,253,完整读,253,只能静态判断,,已读 1-253，选择逻辑测试，断言覆盖完整,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/context-menu.spec.ts,137,完整读,137,只能静态判断,,已读 1-137，右键菜单测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/context-menu.ts,165,完整读,165,只能静态判断,,已读 1-165，右键菜单逻辑，纯前端交互,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/diff.spec.ts,103,完整读,103,只能静态判断,,已读 1-103，diff 逻辑测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/diff.ts,136,完整读,136,只能静态判断,,已读 1-136，schema diff 工具函数,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/fallback-canvas.spec.ts,221,完整读,221,只能静态判断,,已读 1-221，降级画布测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/fallback-canvas.ts,171,完整读,171,只能静态判断,,已读 1-171，降级画布逻辑,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/FallbackCanvas.vue,83,完整读,83,只能静态判断,,已读 1-83，降级画布组件,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/FallbackNode.vue,146,完整读,146,只能静态判断,,已读 1-146，降级节点组件,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/FontControls.vue,115,完整读,115,只能静态判断,,已读 1-115，字体控件组件,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/index.deep.spec.ts,157,完整读,157,只能静态判断,,已读 1-157，深度嵌套测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/panel.spec.ts,275,完整读,275,只能静态判断,,已读 1-275，面板配置测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/panel.ts,346,完整读,346,只能静态判断,,已读 1-346，面板配置定义,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/preview-message-guard.spec.ts,45,完整读,45,只能静态判断,,已读 1-45，预览消息守卫测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/preview-message-guard.ts,38,完整读,38,只能静态判断,,已读 1-38，预览消息守卫逻辑,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/preview-sync.spec.ts,72,完整读,72,只能静态判断,,已读 1-72，预览同步测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/preview-sync.ts,74,完整读,74,只能静态判断,,已读 1-74，预览同步逻辑,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/registry-descs.spec.ts,109,完整读,109,只能静态判断,,已读 1-109，注册表描述测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/registry-labels.spec.ts,65,完整读,65,只能静态判断,,已读 1-65，注册表标签测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/SizeInput.vue,295,完整读,295,只能静态判断,,已读 1-295，尺寸输入组件,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/user-templates.spec.ts,87,完整读,87,只能静态判断,,已读 1-87，用户模板测试,GAP@wave1
+GAPC1,admin,apps/admin/src/v2/views/page-editor-v3/user-templates.ts,98,完整读,98,只能静态判断,,已读 1-98，用户模板逻辑,GAP@wave1
+GAPC1,packages,packages/api-contract/events/content-access.yaml,197,完整读,197,只能静态判断,,已读 151-197，内容访问事件定义，契约测试覆盖,GAP@wave1
+GAPC1,packages,packages/api-contract/events/money.yaml,318,完整读,318,只能静态判断,,已读 181-318，资金事件定义，durable-required 队列,GAP@wave1
+GAPC1,packages,packages/api-contract/events/trade.yaml,336,完整读,336,只能静态判断,,已读 261-336，交易事件定义，durable-required 队列,GAP@wave1
+GAPC1,packages,packages/api-contract/package.json,29,完整读,29,无问题,,已读 25-29，包配置文件,GAP@wave1
+GAPC1,packages,packages/api-contract/src/index.ts,43,完整读,43,无问题,,已读 13-43，包导出入口,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/action-registry.spec.ts,58,完整读,58,只能静态判断,,已读 1-58，动作注册表测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/component-registry.spec.ts,298,完整读,298,只能静态判断,,已读 1-298，组件注册表测试，含 FULL_STYLE 样式字段,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/content-state-sync.spec.ts,73,完整读,73,只能静态判断,,已读 1-73，内容状态同步测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/contract.spec.ts,1855,完整读,1855,有问题,GAPC1-P3-001;GAPC1-P3-002,已读 201-1855，核心契约测试，发现 2 处重复注释,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/data-source-registry.spec.ts,86,完整读,86,只能静态判断,,已读 1-86，数据源注册表测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/generated-sync.spec.ts,1,完整读,1,无问题,,前批已读完（start=139>1），无需续读,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/native-actions-sync.spec.ts,57,完整读,57,只能静态判断,,已读 1-57，原生动作同步测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/page-schema-v3.spec.ts,799,完整读,799,只能静态判断,,已读 1-799，页面 schema v3 契约测试，覆盖全面,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/preview-channel-v3.spec.ts,154,完整读,154,只能静态判断,,已读 1-154，预览通道 v3 测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/route-registry.spec.ts,229,完整读,229,只能静态判断,,已读 1-229，路由注册表测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/templates-valid.spec.ts,51,完整读,51,只能静态判断,,已读 1-51，模板有效性测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/templates.spec.ts,223,完整读,223,只能静态判断,,已读 1-223，模板定义测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/theme-registry.spec.ts,100,完整读,100,只能静态判断,,已读 1-100，主题注册表测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tests/visible-when.spec.ts,46,完整读,46,只能静态判断,,已读 1-46，条件显隐测试,GAP@wave1
+GAPC1,packages,packages/api-contract/tsconfig.json,1,完整读,1,无问题,,前批已读完（start=18>1），无需续读,GAP@wave1

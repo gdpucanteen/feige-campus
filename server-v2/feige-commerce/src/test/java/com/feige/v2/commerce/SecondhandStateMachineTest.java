@@ -1,15 +1,20 @@
 package com.feige.v2.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.feige.v2.commerce.application.SettlementSubmission;
+import com.feige.v2.commerce.application.SecondhandListingReadService;
+import com.feige.v2.commerce.application.SecondhandPayoutHoldService;
+import com.feige.v2.commerce.application.SecondhandTradeNodeSettingsService;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService.ApproveRefund;
 import com.feige.v2.commerce.application.TradeApplicationService.CancelOrder;
@@ -20,6 +25,7 @@ import com.feige.v2.commerce.application.TradeApplicationService.FileArbitration
 import com.feige.v2.commerce.application.TradeApplicationService.PaymentSucceededNotice;
 import com.feige.v2.commerce.application.TradeApplicationService.PlaceSecondhandOrder;
 import com.feige.v2.commerce.application.TradeApplicationService.RefundReceipt;
+import com.feige.v2.commerce.application.TradeApplicationService.RefundRejection;
 import com.feige.v2.commerce.application.TradeApplicationService.ReleaseEscrow;
 import com.feige.v2.commerce.application.TradeApplicationService.Reprice;
 import com.feige.v2.commerce.application.TradeApplicationService.RequestRefund;
@@ -33,6 +39,7 @@ import com.feige.v2.commerce.application.TradeApplicationService.TimeoutKind;
 import com.feige.v2.commerce.application.TradeApplicationService.TimeoutTask;
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
+import com.feige.v2.commerce.domain.policy.SecondhandTradeNodeSettings;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.domain.support.StateMove;
@@ -42,6 +49,8 @@ import com.feige.v2.commerce.domain.trade.TradeEscrowState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.domain.trade.TradeShippingState;
 import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.commerce.fakes.PayoutHoldFakes;
+import com.feige.v2.commerce.port.SecondhandTradeNodeSettingsRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort.Outcome;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
@@ -145,6 +154,195 @@ class SecondhandStateMachineTest {
     }
 
     @Test
+    @DisplayName("确认收货后仍可仲裁退款（V176）：窗口内立案 → 卖家钱包回冲 → 完成/担保事实不变")
+    void postCompletionArbitrationRefundsFromSellerWallet() {
+        PayoutHoldFakes.Holds holdRows = new PayoutHoldFakes.Holds();
+        SecondhandPayoutHoldService holds = new SecondhandPayoutHoldService(
+                new PayoutHoldFakes.Settings(), holdRows, (tenantId, orderId) -> false);
+        service.setPayoutHolds(holds);
+
+        // 付款 → 发货 → 确认收货 → 放款成功：货款已经进卖家钱包，担保户对这一单清零。
+        SecondhandOrder received = service.confirmReceipt(
+                receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
+        SettlementSubmission release = service.releaseEscrow(release(received), seller);
+        SecondhandOrder settled = service.recordSettlementResult(
+                settlementReceipt(received, release.command().businessEventId(), true));
+        assertThat(settled.orderState()).isEqualTo(TradeOrderState.COMPLETED);
+        assertThat(settled.escrowState()).isEqualTo(TradeEscrowState.RELEASED);
+        PublicId sellerWallet = holds.releasedWalletOf(TENANT, settled.orderId()).orElseThrow();
+
+        // 收货之后买家要退：只能走仲裁，而且只在售后窗口（冻结期）内受理。
+        PublicId caseId = fileAndRuleFullRefund(settled);
+        SettlementSubmission refund = service.executeArbitration(new ExecuteArbitration(TENANT,
+                settled.orderId(), caseId, "按裁决退款", "t"), admin).orElseThrow();
+        assertThat(refund.command().payerAccountId())
+                .as("已放款的单只能从卖家钱包回冲，担保池一滴不碰").isEqualTo(sellerWallet);
+        assertThat(refund.command().payeeAccountId()).isEqualTo(payerAccount);
+        assertThat(refund.command().businessEventId())
+                .isEqualTo(settled.orderId().value() + ":ESCROW_REFUND:" + caseId.value());
+
+        SecondhandOrder refunded = service.confirmRefund(new RefundReceipt(TENANT, settled.orderId(), caseId,
+                PRICE, "refund-v176", "t"));
+        assertThat(refunded.paymentState()).isEqualTo(PaymentState.REFUNDED_FULL);
+        assertThat(refunded.escrowState())
+                .as("钱早已出账，售后回冲不改写担保事实").isEqualTo(TradeEscrowState.RELEASED);
+        assertThat(refunded.settlementState()).isEqualTo(SettlementState.SETTLED);
+        assertThat(refunded.orderState())
+                .as("完成事实不变，退款记在付款轴上").isEqualTo(TradeOrderState.COMPLETED);
+        assertThat(refunded.refundedAmount()).isEqualTo(PRICE);
+
+        // 窗口结束后仍可立案，但那只是调解：退款裁决被到账期闸拒掉，调解结论（驳回）照常能出（V179）。
+        SecondhandOrder lateReceived = service.confirmReceipt(
+                receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
+        SettlementSubmission lateRelease = service.releaseEscrow(release(lateReceived), seller);
+        SecondhandOrder late = service.recordSettlementResult(
+                settlementReceipt(lateReceived, lateRelease.command().businessEventId(), true));
+        time.advance(Duration.ofDays(2));
+        SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, late.orderId(), sellerId,
+                "过期申请", "t"), buyer);
+        PublicId lateCase = filed.arbitrations().get(0).caseId();
+        assertThatThrownBy(() -> service.ruleArbitration(new RuleArbitration(TENANT, filed.orderId(), lateCase,
+                ArbitrationCase.Ruling.REFUND_FULL, PRICE, "ARBITRATION-V179", "支持全额退款", "t"), admin))
+                .as("到账期外不许出退款裁决")
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        service.ruleArbitration(new RuleArbitration(TENANT, filed.orderId(), lateCase,
+                ArbitrationCase.Ruling.DISMISS_CLAIM, null, "ARBITRATION-V179", "双方协商不成，调解结案", "t"), admin);
+    }
+
+    @Test
+    @DisplayName("调解结案（MEDIATED）：不动钱、不改订单轴、不投结算命令，只封存案件（2026-11-14）")
+    void mediatedRulingClosesCaseWithoutMovingMoney() {
+        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
+        SecondhandOrder filed = service.fileArbitration(
+                new FileArbitration(TENANT, shipped.orderId(), sellerId, "货不对板，要求退一半", "t"), buyer);
+        PublicId caseId = filed.arbitrations().get(0).caseId();
+        SecondhandOrder ruled = service.ruleArbitration(new RuleArbitration(TENANT, filed.orderId(), caseId,
+                ArbitrationCase.Ruling.MEDIATED, null, "ARBITRATION-MEDIATED", "卖家自愿补偿 20 元，线下已转账", "t"),
+                admin);
+        assertThat(ruled.arbitrations().get(0).ruling()).isEqualTo(ArbitrationCase.Ruling.MEDIATED);
+        assertThat(ruled.arbitrations().get(0).refundAmount()).as("调解不产生退款金额").isNull();
+        assertThat(ruled.arbitrations().get(0).claim()).isEqualTo("货不对板，要求退一半");
+
+        Optional<SettlementSubmission> executed = service.executeArbitration(new ExecuteArbitration(TENANT,
+                ruled.orderId(), caseId, "调解结案封存", "t"), admin);
+        assertThat(executed).as("调解结案不投任何结算命令（没有钱要退、没有钱要放）").isEmpty();
+
+        SecondhandOrder sealed = orders.findById(ruled.orderId()).orElseThrow();
+        assertThat(sealed.arbitrations().get(0).state()).isEqualTo(ArbitrationCase.State.EXECUTED);
+        assertThat(sealed.orderState()).as("调解不改订单状态").isEqualTo(ruled.orderState());
+        assertThat(sealed.refundedAmount()).as("调解不动已退金额").isEqualTo(Money.ZERO_CNY);
+        assertThat(sealed.settlementState()).as("调解不触发结算").isEqualTo(ruled.settlementState());
+        assertThat(notifications.templates()).contains("secondhand.arbitration.ruled", "secondhand.arbitration.executed");
+    }
+
+    @Test
+    @DisplayName("退款被拒绝回执（V179）：不再记卖家欠款，只通知人工介入")
+    void rejectedRefundNoLongerBooksSellerDebt() {
+        PayoutHoldFakes.Holds holdRows = new PayoutHoldFakes.Holds();
+        SecondhandPayoutHoldService holds = new SecondhandPayoutHoldService(
+                new PayoutHoldFakes.Settings(), holdRows, (tenantId, orderId) -> false);
+        service.setPayoutHolds(holds);
+        var debts = new com.feige.v2.commerce.fakes.SellerDebtFakes.Debts();
+        var sellerDebts = new com.feige.v2.commerce.application.SecondhandSellerDebtService(debts);
+        service.setSellerDebts(sellerDebts);
+
+        // 走到"已放款"：货款进卖家钱包，他随后把钱提走了。
+        SecondhandOrder received = service.confirmReceipt(
+                receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
+        SettlementSubmission release = service.releaseEscrow(release(received), seller);
+        SecondhandOrder settled = service.recordSettlementResult(
+                settlementReceipt(received, release.command().businessEventId(), true));
+        PublicId sellerWallet = holds.releasedWalletOf(TENANT, settled.orderId()).orElseThrow();
+        PublicId caseId = fileAndRuleFullRefund(settled);
+        SettlementSubmission refund = service.executeArbitration(new ExecuteArbitration(TENANT,
+                settled.orderId(), caseId, "按裁决退款", "t"), admin).orElseThrow();
+
+        // 资金侧判 REJECTED：卖家钱包余额不足（钱已提现）。
+        service.refundRejected(new RefundRejection(TENANT, settled.orderId(), refund.command().payerAccountId(),
+                PRICE, PublicId.random(), "settlement-REJECTED", "t"));
+        assertThat(sellerDebts.outstandingOfWallet(TENANT, sellerWallet, Money.CNY))
+                .as("V179 起不再把退款失败算成卖家欠款").isEqualTo(Money.ZERO_CNY);
+        assertThat(notifications.templates()).as("退款没付出去必须通知到人")
+                .contains("secondhand.refund.failed");
+
+        // 队列复位重排会再回执一次：重复通知，但不产生任何台账行。
+        service.refundRejected(new RefundRejection(TENANT, settled.orderId(), refund.command().payerAccountId(),
+                PRICE, PublicId.random(), "settlement-REJECTED", "t"));
+        assertThat(sellerDebts.outstandingOfWallet(TENANT, sellerWallet, Money.CNY)).isEqualTo(Money.ZERO_CNY);
+
+        // 退款最终成交 → 台账仍为零（没有历史欠款可冲销）。
+        service.confirmRefund(new RefundReceipt(TENANT, settled.orderId(), caseId, PRICE, "refund-v177", "t"));
+        assertThat(sellerDebts.outstandingOfWallet(TENANT, sellerWallet, Money.CNY)).isEqualTo(Money.ZERO_CNY);
+
+        // 担保户出款被拒不记欠款：钱还在平台手上，记成卖家个人债会把平台的账错算到他头上。
+        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
+        PublicId notPayoutCase = fileAndRuleFullRefund(shipped);
+        SettlementSubmission escrowRefund = service.executeArbitration(new ExecuteArbitration(TENANT,
+                shipped.orderId(), notPayoutCase, "按裁决退款", "t"), admin).orElseThrow();
+        assertThat(escrowRefund.command().payerAccountId()).isEqualTo(holdingAccount);
+        service.refundRejected(new RefundRejection(TENANT, shipped.orderId(),
+                escrowRefund.command().payerAccountId(), PRICE, PublicId.random(), "settlement-REJECTED", "t"));
+        assertThat(debts.size()).as("担保户退款被拒同样不记欠款").isZero();
+    }
+
+    @Test
+    @DisplayName("到账期结束后裁决退款被拒：平台只调解，不强制从卖家账户扣钱（V179）")
+    void refundAfterArrivalWindowIsDenied() {
+        PayoutHoldFakes.Holds holdRows = new PayoutHoldFakes.Holds();
+        SecondhandPayoutHoldService holds = new SecondhandPayoutHoldService(
+                new PayoutHoldFakes.Settings(), holdRows, (tenantId, orderId) -> false);
+        service.setPayoutHolds(holds);
+
+        SecondhandOrder received = service.confirmReceipt(
+                receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
+        SettlementSubmission release = service.releaseEscrow(release(received), seller);
+        SecondhandOrder settled = service.recordSettlementResult(
+                settlementReceipt(received, release.command().businessEventId(), true));
+        // 到账期内立案并裁决（此时钱还冻在卖家钱包里，退款天经地义）。
+        PublicId caseId = fileAndRuleFullRefund(settled);
+        // 到账期走完（默认 1 天）：卖家已可提现，平台不再强制退款。
+        time.advance(Duration.ofDays(2));
+
+        assertThatThrownBy(() -> service.executeArbitration(new ExecuteArbitration(TENANT,
+                settled.orderId(), caseId, "按裁决退款", "t"), admin))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+    }
+
+    @Test
+    @DisplayName("没放款的单裁决退款仍从担保持有户出（V176 不改旧口径）")
+    void refundBeforePayoutStillLeavesEscrow() {
+        SecondhandPayoutHoldService holds = new SecondhandPayoutHoldService(
+                new PayoutHoldFakes.Settings(), new PayoutHoldFakes.Holds(), (tenantId, orderId) -> false);
+        service.setPayoutHolds(holds);
+
+        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
+        PublicId caseId = fileAndRuleFullRefund(shipped);
+        SettlementSubmission refund = service.executeArbitration(new ExecuteArbitration(TENANT,
+                shipped.orderId(), caseId, "按裁决退款", "t"), admin).orElseThrow();
+        assertThat(refund.command().payerAccountId())
+                .as("未放款的单退款仍从担保持有户出").isEqualTo(holdingAccount);
+        assertThat(holds.releasedWalletOf(TENANT, shipped.orderId())).isEmpty();
+    }
+
+    /** 立案 → 举证 → 裁决全额退款 → 卖家登记退货，返回案号（退款命令的幂等键要用它）。 */
+    private PublicId fileAndRuleFullRefund(SecondhandOrder order) {
+        SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, order.orderId(), sellerId,
+                "货物与描述不符，要求全额退款", "t"), buyer);
+        PublicId caseId = filed.arbitrations().get(0).caseId();
+        service.submitArbitrationEvidence(new SubmitArbitrationEvidence(TENANT, filed.orderId(), caseId,
+                "oss://evidence/1.jpg", "实物照片", "t"), buyer);
+        service.ruleArbitration(new RuleArbitration(TENANT, filed.orderId(), caseId,
+                ArbitrationCase.Ruling.REFUND_FULL, PRICE, "ARBITRATION-V176", "支持全额退款", "t"), admin);
+        // 裁决退款的前置事实是"货已全部退回"（executeArbitration 的领域闸），由卖家登记。
+        service.returnGoods(new ReturnGoods(TENANT, filed.orderId(), null, "t"), seller);
+        return caseId;
+    }
+
+    @Test
     @DisplayName("已发货不得绕过担保直接退款：申请/审核/取消/关闭全部被拒")
     void shippedOrderCannotBeRefundedDirectly() {
         SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
@@ -245,6 +443,28 @@ class SecondhandStateMachineTest {
     }
 
     @Test
+    @DisplayName("支付超时只认扫描给的截止（2026-11-13 修正）：热值 10 分钟到了就关，不许等静态 30 分钟")
+    void paymentTimeoutHonoursScanDeadline() {
+        SecondhandOrder unpaid = placed(PRICE);
+        Instant hotDeadline = unpaid.createdAt().plus(Duration.ofMinutes(10));
+        // 12 分钟：已过热值 10 分钟，但还没到静态窗口 30 分钟——旧代码在这里静默放过，调度器要重试到 30 分钟
+        time.advance(Duration.ofMinutes(12));
+
+        Optional<SecondhandOrder> closed = service.applyTimeout(
+                new TradeApplicationService.TimeoutTask(unpaid.orderId(), TENANT, TimeoutKind.PAYMENT_TIMEOUT,
+                        hotDeadline), "t");
+        assertThat(closed).as("扫描已按热值判定到期，apply 必须同源关单").isPresent();
+        assertThat(closed.orElseThrow().orderState()).isEqualTo(TradeOrderState.CLOSED);
+
+        // 反向：任务没带截止（热值上下文缺失）时仍回落静态窗口，此刻 30 分钟未到，不得关单
+        SecondhandOrder stillOpen = placed(PRICE);
+        Optional<SecondhandOrder> untouched = service.applyTimeout(
+                new TradeApplicationService.TimeoutTask(stillOpen.orderId(), TENANT, TimeoutKind.PAYMENT_TIMEOUT,
+                        null), "t");
+        assertThat(untouched).as("deadline 为空才走静态回落，静态窗口未到不该关").isEmpty();
+    }
+
+    @Test
     @DisplayName("未收货不得放款；到期自动确认收货后系统才能放款")
     void releaseRequiresReceiptOrTimeoutAutoConfirm() {        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
 
@@ -270,6 +490,192 @@ class SecondhandStateMachineTest {
             assertThat(move.approvalRef()).startsWith("AUTO_CONFIRM:");
             assertThat(move.shippingStateTo()).isEqualTo(TradeShippingState.RECEIVED.name());
         });
+    }
+
+    @Test
+    @DisplayName("支付超时端到端（2026-11-13）：接线热值 10 分钟后，扫描出任务、apply 就真把单关掉")
+    void paymentTimeoutHotWindowEndToEnd() {
+        // 只接支付窗口；发货/自动确认两条不接线（走静态），证明"各自独立热读"而不是共用一个开关
+        service.setTradeDeadlines(new com.feige.v2.commerce.domain.support.TradeDeadlineSource() {
+            @Override
+            public java.util.Optional<Duration> paymentWindow() {
+                return java.util.Optional.of(Duration.ofMinutes(10));
+            }
+
+            @Override
+            public java.util.Optional<Duration> shipmentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> buyerAutoConfirmWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> refundApproveWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> ratingWindow() {
+                return java.util.Optional.empty();
+            }
+        });
+        SecondhandOrder unpaid = placed(PRICE);
+
+        // 9 分钟：还在热值内，扫描不得出任务
+        time.advance(Duration.ofMinutes(9));
+        assertThat(service.dueTimeouts(TimeoutKind.PAYMENT_TIMEOUT, new ScanQuery(null, 50)).items())
+                .as("热值 10 分钟内不得到期").isEmpty();
+
+        // 11 分钟：过热值、未到静态 30 分钟。扫描出任务的 deadline 必须是 createdAt + 10m，apply 必须真关单
+        time.advance(Duration.ofMinutes(2));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.PAYMENT_TIMEOUT, new ScanQuery(null, 50));
+        assertThat(due.items()).as("过热值必须出任务").hasSize(1);
+        assertThat(due.items().get(0).deadline())
+                .as("任务截止必须来自热值，而不是静态 30 分钟").isEqualTo(unpaid.createdAt().plus(Duration.ofMinutes(10)));
+
+        SecondhandOrder closed = service.applyTimeout(due.items().get(0), "t").orElseThrow();
+        assertThat(closed.orderState()).isEqualTo(TradeOrderState.CLOSED);
+    }
+
+    @Test
+    @DisplayName("买家自动确认窗口端到端：后台改成 30 天后，静态 10 天的第 11 天也不会替买家确认收货")
+    void buyerAutoConfirmWindowEndToEnd() {
+        service.setTradeDeadlines(new com.feige.v2.commerce.domain.support.TradeDeadlineSource() {
+            @Override
+            public java.util.Optional<Duration> paymentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> shipmentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> buyerAutoConfirmWindow() {
+                return java.util.Optional.of(Duration.ofDays(30));
+            }
+
+            @Override
+            public java.util.Optional<Duration> refundApproveWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> ratingWindow() {
+                return java.util.Optional.empty();
+            }
+        });
+        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
+
+        // 第 11 天：静态口径（本机夹具 10 天）早该自动确认了，热值 30 天必须还在等买家
+        time.advance(Duration.ofDays(11));
+        assertThat(service.dueTimeouts(TimeoutKind.AUTO_CONFIRM, new ScanQuery(null, 50)).items())
+                .as("设 30 天就 30 天，不能提前替买家确认收货").isEmpty();
+
+        // 第 30 天 + 1 分钟：过热值。任务截止必须是发货时刻 + 30 天
+        time.advance(Duration.ofDays(19).plusMinutes(1));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.AUTO_CONFIRM, new ScanQuery(null, 50));
+        assertThat(due.items()).as("过热值必须出任务").hasSize(1);
+        assertThat(due.items().get(0).deadline())
+                .as("截止必须来自热值，而不是静态 10 天")
+                .isEqualTo(shipped.shippedAt().plus(Duration.ofDays(30)));
+
+        SecondhandOrder autoConfirmed = service.applyTimeout(due.items().get(0), "t").orElseThrow();
+        assertThat(autoConfirmed.shippingState()).as("apply 必须真的确认收货").isEqualTo(TradeShippingState.RECEIVED);
+        assertThat(autoConfirmed.orderState()).isEqualTo(TradeOrderState.COMPLETED);
+    }
+
+    @Test
+    @DisplayName("退款自动审核窗口端到端（V187）：后台改成 2 小时后，90 分钟不出任务、2 小时才出，apply 真退款")
+    void refundApproveWindowEndToEnd() {
+        service.setTradeDeadlines(new com.feige.v2.commerce.domain.support.TradeDeadlineSource() {
+            @Override
+            public java.util.Optional<Duration> paymentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> shipmentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> buyerAutoConfirmWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> refundApproveWindow() {
+                return java.util.Optional.of(Duration.ofHours(2));
+            }
+
+            @Override
+            public java.util.Optional<Duration> ratingWindow() {
+                return java.util.Optional.empty();
+            }
+        });
+        SecondhandOrder paid = pay(placed(PRICE));
+        SecondhandOrder requested = service.requestRefund(new RequestRefund(TENANT, paid.orderId(),
+                PublicId.random(), PRICE, "不想要了", null, "t-refund-window"), buyer);
+
+        // 90 分钟：旧口径（静态 10 分钟）早该通过了，新口径必须还在等卖家
+        time.advance(Duration.ofMinutes(90));
+        assertThat(service.dueTimeouts(TimeoutKind.REFUND_AUTO_APPROVAL, new ScanQuery(null, 10)).items())
+                .as("热值 2 小时内不得自动通过").isEmpty();
+
+        // 121 分钟：过热值。任务截止必须是申请时刻 + 2h，而不是静态 10 分钟
+        time.advance(Duration.ofMinutes(31));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.REFUND_AUTO_APPROVAL, new ScanQuery(null, 10));
+        assertThat(due.items()).as("过热值必须出任务").hasSize(1);
+        assertThat(due.items().get(0).deadline())
+                .as("任务截止必须来自热值").isEqualTo(requested.cancelledAt().plus(Duration.ofHours(2)));
+
+        SecondhandOrder refunded = service.applyTimeout(due.items().get(0), "t").orElseThrow();
+        assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND))
+                .as("apply 必须真的投出退款命令，而不是只挑出任务").isEqualTo(1);
+        assertThat(refunded.refundInFlight()).as("聚合进入退款在途").isTrue();
+    }
+
+    @Test
+    @DisplayName("退款自动审核设 0：不自动通过，扫描空页（卖家的单不会被系统替他退款）")
+    void refundApproveWindowZeroDisablesAutoApproval() {
+        service.setTradeDeadlines(new com.feige.v2.commerce.domain.support.TradeDeadlineSource() {
+            @Override
+            public java.util.Optional<Duration> paymentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> shipmentWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> buyerAutoConfirmWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> refundApproveWindow() {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Duration> ratingWindow() {
+                return java.util.Optional.empty();
+            }
+        });
+        SecondhandOrder paid = pay(placed(PRICE));
+        service.requestRefund(new RequestRefund(TENANT, paid.orderId(), PublicId.random(), PRICE, "不想要了", null,
+                "t-refund-off"), buyer);
+
+        time.advance(Duration.ofHours(3));
+        assertThat(service.dueTimeouts(TimeoutKind.REFUND_AUTO_APPROVAL, new ScanQuery(null, 10)).items())
+                .as("设 0 = 不自动通过：3 小时后仍不得替卖家退款").isEmpty();
     }
 
     @Test
@@ -344,15 +750,22 @@ class SecondhandStateMachineTest {
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED);
         assertDenied(() -> service.reprice(new Reprice(TENANT, settled.orderId(), Money.ofCnyMinor(1L), "t"),
                 seller), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
-        assertDenied(() -> service.fileArbitration(new FileArbitration(TENANT, settled.orderId(), sellerId,
-                "再吵一次", "t"), buyer), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
-        assertDenied(() -> service.returnGoods(new ReturnGoods(TENANT, settled.orderId(), null, "t"), seller),
-                ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        // V179 起终态唯一仍成立，但"再吵一次"是售后台账的合法动作（到账期内=售后投诉，到账期外=调解申请），
+        // 它不改订单事实，所以不再列入"终态再迁移"；退款与否由裁决/执行两处的到账期闸判。
 
         SecondhandOrder stillSettled = orders.findById(settled.orderId()).orElseThrow();
         assertThat(stillSettled.settlementState()).isEqualTo(SettlementState.SETTLED);
         assertThat(stillSettled.escrowState()).isEqualTo(TradeEscrowState.RELEASED);
         assertThat(stillSettled.version()).isEqualTo(settled.version());
+
+        // 退货登记不再属于"终态再迁移"（V176）：放款后裁决全额退款的前置事实就是"货已退回"，
+        // 它只推进物流轴，完成事实与担保/结算事实原封不动。
+        SecondhandOrder returned = service.returnGoods(new ReturnGoods(TENANT, settled.orderId(), null, "t"),
+                seller);
+        assertThat(returned.shippingState()).isEqualTo(TradeShippingState.RETURNED);
+        assertThat(returned.orderState()).isEqualTo(TradeOrderState.COMPLETED);
+        assertThat(returned.escrowState()).isEqualTo(TradeEscrowState.RELEASED);
+        assertThat(returned.settlementState()).isEqualTo(SettlementState.SETTLED);
     }
 
     @Test
@@ -999,6 +1412,117 @@ class SecondhandStateMachineTest {
                 new ShipOrder(TENANT, paid.orderId(), "EXPRESS", "SF-77", null, null, "t"), seller);
         assertThat(shipped.carrierCode()).isEqualTo("EXPRESS");
         assertThat(shipped.trackingNo()).isEqualTo("SF-77");
+    }
+
+    @Test
+    @DisplayName("兜底放款按订单租户精判：设 10 天时第 2 天拒绝、第 11 天才放（读侧过滤之外的第二道闸）")
+    void autoReleaseHonoursPerTenantGrace() {
+        SecondhandOrder received = service.confirmReceipt(
+                receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
+        assertThat(received.receivedAt()).isEqualTo(T0);
+        service.setTradeNodeSettings(nodeSettings(10));
+
+        TimeoutTask task = new TimeoutTask(received.orderId(), TENANT, TimeoutKind.AUTO_RELEASE,
+                received.receivedAt().plus(Duration.ofDays(10)));
+
+        time.advance(Duration.ofDays(2));
+        assertThat(service.applyTimeout(task, "t")).as("租户设 10 天：第 2 天不得兜底放款").isEmpty();
+        assertThat(orders.findById(received.orderId())).map(SecondhandOrder::settlementState)
+                .contains(SettlementState.NOT_SETTLED);
+
+        time.advance(Duration.ofDays(9));
+        assertThat(service.applyTimeout(task, "t")).as("第 11 天已过租户配置的 10 天").isPresent();
+        assertThat(orders.findById(received.orderId())).map(SecondhandOrder::settlementState)
+                .contains(SettlementState.SETTLEMENT_REQUESTED);
+    }
+
+    @Test
+    @DisplayName("兜底放款未接线回落 7 天：第 2 天拒绝、第 8 天放（既有装配行为不变）")
+    void autoReleaseFallsBackToSevenDaysWithoutSettings() {
+        SecondhandOrder received = service.confirmReceipt(
+                receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
+        TimeoutTask task = new TimeoutTask(received.orderId(), TENANT, TimeoutKind.AUTO_RELEASE,
+                received.receivedAt().plus(Duration.ofDays(7)));
+
+        time.advance(Duration.ofDays(2));
+        assertThat(service.applyTimeout(task, "t")).as("未接线时仍是 7 天").isEmpty();
+
+        time.advance(Duration.ofDays(6));
+        assertThat(service.applyTimeout(task, "t")).isPresent();
+        assertThat(orders.findById(received.orderId())).map(SecondhandOrder::settlementState)
+                .contains(SettlementState.SETTLEMENT_REQUESTED);
+    }
+
+    private static SecondhandTradeNodeSettingsService nodeSettings(int autoReleaseGraceDays) {
+        SecondhandTradeNodeSettings settings = SecondhandTradeNodeSettings.of(autoReleaseGraceDays, 48);
+        return new SecondhandTradeNodeSettingsService(new SecondhandTradeNodeSettingsRepository() {
+            @Override
+            public Optional<SecondhandTradeNodeSettings> find(long tenantId) {
+                return tenantId == TENANT ? Optional.of(settings) : Optional.empty();
+            }
+
+            @Override
+            public void save(long tenantId, SecondhandTradeNodeSettings next, PublicId updatedBy, Instant at) {
+                throw new UnsupportedOperationException("只读用例");
+            }
+        });
+    }
+
+    /**
+     * 兜底放款"两段一致"（2026-11-13）：扫描侧（候选窗取 MIN=1 天的超集 + 按租户 deadline 过滤）
+     * 与 apply 侧（releaseGrace(tenantId) 第二道闸）必须逐点认同一个截止时刻。
+     *
+     * <p>为什么值得单独钉：这两处是**两套算法**，各自都有用例、各自都能绿，但哪天一宽一严就会漏单或多放——
+     * 机构上完全合法，行为上却错。这里把两者绑在同一组断言上：租户配 1/7/30 天，都在"到点前 1 小时"两侧
+     * 都不许动、在"到点那一刻"两侧都必须动，且扫出来的 deadline 必须就是 receivedAt + 配置天数。
+     */
+    @Test
+    @DisplayName("兜底放款两段一致：租户设 1/7/30 天时，扫描挑出与 apply 放行落在同一刻，且 deadline == 收货时刻 + 配置天数")
+    void autoReleaseScanAndApplyAgreeOnEveryTenantWindow() {
+        SecondhandListingReadService reads = new SecondhandListingReadService(orders, policy, time);
+        for (int graceDays : new int[] {1, 7, 30}) {
+            assertScanAndApplyAgree(reads, graceDays);
+        }
+    }
+
+    private void assertScanAndApplyAgree(SecondhandListingReadService reads, int graceDays) {
+        SecondhandOrder received = service.confirmReceipt(
+                receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
+        Instant deadline = received.receivedAt().plus(Duration.ofDays(graceDays));
+        SecondhandTradeNodeSettingsService settings = nodeSettings(graceDays);
+        service.setTradeNodeSettings(settings);
+        reads.setTradeNodeSettings(settings);
+
+        time.advance(Duration.between(time.now(), deadline.minus(Duration.ofHours(1))));
+
+        assertThat(reads.dueTimeouts(TradeApplicationService.TimeoutKind.AUTO_RELEASE,
+                new TradeApplicationService.ScanQuery(null, 50)).items())
+                .as("配 %d 天、还差 1 小时：扫描不得把该单挑进队列", graceDays)
+                .extracting(TradeApplicationService.TimeoutTask::orderId)
+                .doesNotContain(received.orderId());
+        // 即便调度器拿了一条陈旧的、deadline 还在未来的任务过来，apply 也必须自己挡住
+        assertThat(service.applyTimeout(new TimeoutTask(received.orderId(), TENANT,
+                TimeoutKind.AUTO_RELEASE, deadline), "t"))
+                .as("配 %d 天：apply 的第二道闸不得提前放款", graceDays)
+                .isEmpty();
+
+        time.advance(Duration.ofHours(1));
+
+        List<TradeApplicationService.TimeoutTask> due = reads.dueTimeouts(
+                TradeApplicationService.TimeoutKind.AUTO_RELEASE,
+                new TradeApplicationService.ScanQuery(null, 50)).items();
+        TradeApplicationService.TimeoutTask task = due.stream()
+                .filter(candidate -> candidate.orderId().equals(received.orderId()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("配 " + graceDays + " 天、已过点：扫描必须挑出该单"));
+        assertThat(task.deadline())
+                .as("扫描给出的截止时刻必须是「收货时刻 + 租户配置天数」，不是平台默认值")
+                .isEqualTo(deadline);
+        assertThat(service.applyTimeout(task, "t"))
+                .as("扫描挑出的单，apply 必须真的放行——两段算法得认同一个截止")
+                .isPresent();
+        assertThat(orders.findById(received.orderId())).map(SecondhandOrder::settlementState)
+                .contains(SettlementState.SETTLEMENT_REQUESTED);
     }
 
     private ConfirmReceipt receipt(SecondhandOrder order) {

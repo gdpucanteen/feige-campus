@@ -33,7 +33,7 @@ public final class SecurityPolicyDefaults {
     private static final int MIN_ATTEMPTS = 3;
     private static final int DEFAULT_MAX_ATTEMPTS = 5;
     private static final int DEFAULT_LOCK_MINUTES = 15;
-    private static final int DEFAULT_PASSWORD_MIN_LENGTH = 8;
+    private static final int DEFAULT_PASSWORD_MIN_LENGTH = 10;
 
     private SecurityPolicyDefaults() {
     }
@@ -89,9 +89,31 @@ public final class SecurityPolicyDefaults {
         }
     }
 
-    /** 密码最小长度；缺失/非法回落到 8（且不低于 8，与 IdentityPolicy 构造校验一致）。 */
+    /**
+     * 密码最小长度；缺失/非法回落到 {@value #DEFAULT_PASSWORD_MIN_LENGTH}。
+     *
+     * <p>下限是 10，不是 8：{@link IdentityPolicy#standard()} 把最小长度钉在 10，而校验取
+     * "代码底线与后台配置中较严者"——允许后台写 8/9 只会得到"页面显示 8、实际仍拦 10 位"的假设置。
+     * 所以这里直接把可配区间收到 10~64，回显与执行同一口径。
+     */
     public static int passwordMinLength(Map<String, String> values) {
-        return Math.max(8, parseInt(values.get(PASSWORD_MIN_LENGTH), DEFAULT_PASSWORD_MIN_LENGTH, 8, 64));
+        return Math.max(DEFAULT_PASSWORD_MIN_LENGTH,
+                parseInt(values.get(PASSWORD_MIN_LENGTH), DEFAULT_PASSWORD_MIN_LENGTH,
+                        DEFAULT_PASSWORD_MIN_LENGTH, 64));
+    }
+
+    /**
+     * 口令组成策略（V88 四个 {@code password_require_*} 开关）。
+     *
+     * <p>缺行/空值/解析失败一律回落 {@link PasswordComposition#DEFAULTS}——与 V88 种子一致，
+     * 配置表不可用时也不能把口令要求悄悄放宽。
+     */
+    public static PasswordComposition passwordComposition(Map<String, String> values) {
+        return new PasswordComposition(
+                bool(values, PASSWORD_REQUIRE_UPPERCASE, true),
+                bool(values, PASSWORD_REQUIRE_LOWERCASE, true),
+                bool(values, PASSWORD_REQUIRE_DIGIT, true),
+                bool(values, PASSWORD_REQUIRE_SPECIAL_CHAR, false));
     }
 
     /** 布尔开关解析：只认 "true"（大小写不敏感），其余一律 false。 */

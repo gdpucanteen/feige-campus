@@ -131,7 +131,7 @@ function onTap(): void { emit('tap') }
   font-weight: 600;
 }
 .lowcode-post-card__time {
-  font-size: calc(23rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-tertiary);
 }
 .lowcode-post-card__content {

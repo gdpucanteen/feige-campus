@@ -109,8 +109,30 @@ public class AccountRecoveryService {
     /** 动态锁定策略源（V88）：未注入时按构造期固定策略走，与改造前逐字一致。 */
     private volatile com.feige.v2.identity.domain.LoginLockPolicySource lockPolicySource;
 
+    /** 动态密码最小长度源（V88）：-1 表示无配置，回落 IdentityPolicy 的固定下限。 */
+    private volatile java.util.function.IntSupplier passwordMinLengthSource = () -> -1;
+
+    /** 动态口令组成策略源（V88 四个 password_require_* 开关）：未注入时按缺省组合。 */
+    private volatile java.util.function.Supplier<com.feige.v2.identity.domain.PasswordComposition>
+            passwordCompositionSource =
+            () -> com.feige.v2.identity.domain.PasswordComposition.DEFAULTS;
+
     public void setLockPolicySource(com.feige.v2.identity.domain.LoginLockPolicySource source) {
         this.lockPolicySource = Objects.requireNonNull(source, "lockPolicySource");
+    }
+
+    /**
+     * 找回通道与自助改密共用同一份动态口令策略（最小长度 + 组成开关）。
+     *
+     * <p>旧实现这里只调三参 {@code requireAcceptable}，用的是装配期固定下限与硬编码的
+     * "字母+数字"，于是管理员在安全策略里调高长度、打开大写/特殊字符要求后，
+     * 从找回入口仍然能用弱口令重置成功——同一套策略走两个松紧度，正是要消除的漂移。
+     */
+    public void setPasswordPolicySources(java.util.function.IntSupplier minLengthSource,
+                                         java.util.function.Supplier<com.feige.v2.identity.domain.PasswordComposition>
+                                                 compositionSource) {
+        this.passwordMinLengthSource = Objects.requireNonNull(minLengthSource, "minLengthSource");
+        this.passwordCompositionSource = Objects.requireNonNull(compositionSource, "compositionSource");
     }
 
     private com.feige.v2.identity.domain.LoginLockPolicy currentLockPolicy() {
@@ -307,10 +329,11 @@ public class AccountRecoveryService {
                 throw onWrongAnswer(challenge, account, now);
             }
         }
-        // 口令策略与自助改密同一条（密码长度、含字母与数字、不等于登录名）。
+        // 口令策略与自助改密同一条（动态最小长度、四个组成开关、不等于登录名）。
         Credential credential = credentials.findByAccountId(accountId)
                 .orElseThrow(() -> ErrorCode.AUTH_RESET_CHALLENGE_INVALID.of("重置挑战不存在或已失效，请重新发起"));
-        PasswordAcceptance.requireAcceptable(policy, cmd.newPassword(), credential.identifier());
+        PasswordAcceptance.requireAcceptable(policy, passwordMinLengthSource.getAsInt(),
+                passwordCompositionSource.get(), cmd.newPassword(), credential.identifier());
         // 挑战消费先行：并发 confirm 只有一个能通过 CAS，输家在旋转口令前就被拒。
         if (!challenges.replaceIfStatus(challenge.challengeId(), PasswordResetChallenge.STATUS_PENDING,
                 challenge.consume(now))) {

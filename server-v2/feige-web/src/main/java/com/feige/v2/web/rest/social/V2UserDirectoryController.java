@@ -3,6 +3,7 @@ package com.feige.v2.web.rest.social;
 import java.time.Instant;
 import java.util.List;
 
+import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -94,12 +95,37 @@ public class V2UserDirectoryController {
         return new ReportReceiptView(filed.reportId().value(), statusOf(filed.status()), filed.createdAt());
     }
 
+    /**
+     * 契约 {@code getPublicUserProfile}（GET /users/{id}/profile）：读者视角的公开主页资料。
+     *
+     * <p>只回昵称、认证态、账号是否可用；不复用管理端档案，也不把手机号/学号/学校 ID 带出去。
+     * 目标不存在、已注销或跨校统一 404：跨校若回 403 会暴露“这个 ID 在别校存在”。
+     */
+    @GetMapping("/users/{id}/profile")
+    public PublicUserProfileView profile(@PathVariable String id, HttpServletRequest request) {
+        var actor = V2Requests.tenant(request);
+        PublicId targetId = requireUserId(id);
+        AuthorSnapshot snapshot = actors.findActor(targetId)
+                .filter(target -> target.homeSchoolId() != null
+                        && target.homeSchoolId().longValue() == actor.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在"));
+        return new PublicUserProfileView(snapshot.authorId().value(), snapshot.handle(),
+                snapshot.verification().name(),
+                snapshot.verification() == VerificationStatus.VERIFIED,
+                snapshot.disabled());
+    }
+
     /** 契约 {@code UserSummaryListResponse}。 */
     public record UserSummaryListResponse(List<UserSummaryView> items, String nextCursor, boolean hasMore) {
     }
 
     /** 契约 {@code UserSummary}。 */
     public record UserSummaryView(String userId, String handle) {
+    }
+
+    /** 契约 {@code PublicUserProfile}。 */
+    public record PublicUserProfileView(String userId, String handle, String verification,
+                                        boolean verified, boolean disabled) {
     }
 
     /** 契约 {@code ReportCreateRequest}（与内容举报同一取值域）。 */

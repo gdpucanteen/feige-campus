@@ -1,5 +1,6 @@
 import Taro from '@tarojs/taro'
 import { t } from '../i18n'
+import { feigeToast } from './toast'
 
 /**
  * 全局断网提示条。
@@ -26,8 +27,11 @@ function ensureBanner(): HTMLDivElement {
   el.id = 'feige-offline-banner'
   el.textContent = OFFLINE_TEXT()
   el.style.cssText = [
-    'position:fixed', 'top:0', 'left:0', 'right:0', 'z-index:9999',
-    'padding:10px 12px', 'text-align:center',
+    /* 1400：高于底部弹层（1301）、低于隐私同意（1500）。此前与隐私弹层同为 9999，
+       首启断网时两条浮层会互相压盖。 */
+    'position:fixed', 'top:0', 'left:0', 'right:0', 'z-index:var(--feige-z-banner, 1400)',
+    /* 刘海/灵动岛机型：不叠 safe-area，横幅会被状态栏切掉一半。 */
+    'padding:calc(10px + env(safe-area-inset-top)) 12px 10px', 'text-align:center',
     'font-size:13px', 'line-height:1.2',
     'background:#c62828', 'color:#ffffff',
     'transform:translateY(-100%)', 'transition:transform .2s ease',
@@ -49,7 +53,7 @@ function apply(offline: boolean): void {
   setOfflineH5(offline)
   // weapp（无 DOM 浮层）：断网 / 恢复各弹一次 toast，提示存在性即可。
   if (process.env.TARO_ENV !== 'h5') {
-    void Taro.showToast({ title: offline ? OFFLINE_TEXT() : ONLINE_TEXT(), icon: 'none', duration: 2000 })
+    feigeToast(offline ? OFFLINE_TEXT() : ONLINE_TEXT(), { duration: 2000 })
   }
 }
 

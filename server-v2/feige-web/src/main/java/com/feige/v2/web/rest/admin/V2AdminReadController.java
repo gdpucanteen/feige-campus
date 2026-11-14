@@ -1,21 +1,30 @@
 package com.feige.v2.web.rest.admin;
 
+import java.nio.ByteBuffer;
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.anon.AnonymousPersona;
+import com.feige.v2.kernel.anon.AnonymousPersonaCatalog;
+import com.feige.v2.kernel.anon.AnonymousPersonaGenerator;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.operation.AdminQueryService;
+import com.feige.v2.platform.operation.CrossTenantMetricCatalog;
 import com.feige.v2.platform.port.AdminReadGateway;
 import com.feige.v2.platform.port.AdminReadGateway.AdminFilter;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
+import com.feige.v2.platform.port.CrossTenantReadGateway;
 import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
 import com.feige.v2.platform.port.OperationAuditGateway.Outcome;
@@ -24,6 +33,8 @@ import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -90,8 +101,13 @@ public class V2AdminReadController {
     /**
      * 契约 {@code AuthorSnapshotPublic} 的形状：只有 {@code authorId} 是恒在的真事实，
      * {@code handle}/{@code verification} 都随身份域能否按账号 ID 读到该行而定（可选格）。
+     * 匿名行的 {@code anonymous}/{@code anonymousName}/{@code anonymousAvatar} 由 V138 的
+     * {@code anon_alias}/{@code anon_avatar_key}（存量行按 {@code author_pseudonym_id} 派生）供给；
+     * 真实 {@code authorId} 在治理端保留，供详情页跳账号档案追溯。
      */
-    public record AuthorSnapshotPublicView(String authorId, String handle, String verification) {
+    public record AuthorSnapshotPublicView(String authorId, String handle, String verification,
+                                           String anonymousName, String anonymousAvatar,
+                                           Boolean anonymous) {
     }
 
     public record AdminContentView(String contentId, String tenantId, String kind, String state,
@@ -106,7 +122,7 @@ public class V2AdminReadController {
                 AdminStateVocabulary.requireEmitted("AdminContentRecord.kind", field(row, "kind"), row.recordId()),
                 AdminStateVocabulary.requireEmitted("AdminContentRecord.state", row.state(), row.recordId()),
                 instant(row, "submittedAt"), field(row, "title"),
-                authorSnapshot(field(row, "authorId")), field(row, "boardId"),
+                authorSnapshot(row), field(row, "boardId"),
                 Boolean.TRUE.equals(boolField(row, "pinned")),
                 Boolean.TRUE.equals(boolField(row, "collapsed")),
                 instant(row, "reviewDueAt"),
@@ -132,16 +148,64 @@ public class V2AdminReadController {
      * 今天与契约同集，但枚举加一格而契约忘改时，这一格会被闸悄悄抹成"缺席"——
      * 这正是可选格该有的退化方向（比必发格的"整页 500"温和，但同样不该被引入）。
      */
-    private AuthorSnapshotPublicView authorSnapshot(String accountId) {
+    private AuthorSnapshotPublicView authorSnapshot(AdminRow row) {
+        String accountId = field(row, "authorId");
         if (accountId == null) {
             return null;
         }
-        PublicId authorId = PublicId.parse(accountId);
+        // 到这里 authorId 必须到场（列可空 ⇒ author 整块省略；块内 required 格不许再发 null）
+        String authorIdValue = AdminStateVocabulary.requirePresent(
+                "AuthorSnapshotPublic.authorId", accountId, row.recordId());
+        // 匿名行：真实 authorId 仍随治理列表下发（详情页要能跳用户档案追溯），
+        // 展示身份换成 persona 三格；昵称/头像只从列或存量 pseudonymId 确定性派生，不拿真实 handle。
+        if (Boolean.TRUE.equals(boolField(row, "anonymous"))) {
+            AnonymousPersona persona = personaOf(row);
+            return new AuthorSnapshotPublicView(authorIdValue, null,
+                    AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.verification", null),
+                    persona == null ? null : persona.alias(),
+                    AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.anonymousAvatar",
+                            persona == null ? null : persona.avatarKey()),
+                    Boolean.TRUE);
+        }
+        PublicId authorId = PublicId.parse(authorIdValue);
         return authorQuery.findAuthor(authorId)
-                .map(snapshot -> new AuthorSnapshotPublicView(accountId, snapshot.handle(),
+                .map(snapshot -> new AuthorSnapshotPublicView(authorIdValue, snapshot.handle(),
                         AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.verification",
-                                snapshot.verification() == null ? null : snapshot.verification().name())))
+                                snapshot.verification() == null ? null : snapshot.verification().name()),
+                        null,
+                        AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.anonymousAvatar", null),
+                        null))
                 .orElse(null);
+    }
+
+    /**
+     * 匿名 persona 三段兜底（与 {@code JooqAnonymousPersonaAdapter#personaOfRow} 同口径）：
+     * 固化列齐全 → 直接用；列未分配但存量 pseudonymId 在 → 确定性派生；否则缺席。
+     * 脏数据（别名超长、头像 key 域外）一律回退到派生/缺席，绝不让一行坏列把整页打成 500。
+     */
+    private static AnonymousPersona personaOf(AdminRow row) {
+        String alias = field(row, "anonAlias");
+        String avatarKey = field(row, "anonAvatarKey");
+        if (alias != null && !alias.isBlank() && AnonymousPersonaCatalog.isKnownAvatar(avatarKey)) {
+            try {
+                return new AnonymousPersona(alias, avatarKey);
+            } catch (IllegalArgumentException ignored) {
+                // 落到 pseudonymId 派生兜底
+            }
+        }
+        String pseudonymId = field(row, "authorPseudonymId");
+        if (pseudonymId == null) {
+            return null;
+        }
+        try {
+            UUID uuid = PublicId.parse(pseudonymId).uuid();
+            ByteBuffer seed = ByteBuffer.allocate(16)
+                    .putLong(uuid.getMostSignificantBits())
+                    .putLong(uuid.getLeastSignificantBits());
+            return AnonymousPersonaGenerator.legacyDerive(seed.array());
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
     }
 
     @GetMapping("/users")
@@ -151,10 +215,11 @@ public class V2AdminReadController {
                                    @RequestParam(required = false) String keyword,
                                    HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        // keyword 仍不参与查询：account 上可搜的明文列只有 display_name，而 phone 是 HMAC 掩码列，
-        // 给它开 LIKE 等于把"猜完整手机号"变成一次可查询的枚举（口径未决，见能力登记表与台账 §70）。
+        // keyword 只搜 account.display_name 这一列明文；phone_hmac_index 是 HMAC 掩码列，
+        // 给它开 LIKE 等于把"猜完整手机号"变成一次可查询的枚举，网关的可搜列里永远没有它。
         CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "user", parseCursor(cursor), limit,
-                new AdminFilter(null, null, null, null, AdminStateVocabulary.requireVerification(verification)));
+                new AdminFilter(null, requireKeyword(keyword), null, null,
+                        AdminStateVocabulary.requireVerification(verification)));
         return new AdminUserListView(page.items().stream().map(this::userView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -317,8 +382,10 @@ public class V2AdminReadController {
 
     // -------------------------------------------------------------- 类型化行视图（Task 11 第一批）
 
-    /** 契约 {@code Board}：state 由 active 位推导（表上无 state 列），sortIndex 是 sort_order（NOT NULL）。 */
-    public record BoardView(String id, String tenantId, String name, String state, Integer sortIndex) {
+    /** 契约 {@code Board}：state 由 active 位推导（表上无 state 列），sortIndex 是 sort_order（NOT NULL），
+     * slug 是 code，description 自 V156 起是真实列（可空）。 */
+    public record BoardView(String id, String tenantId, String name, String slug, String description,
+                            Boolean requiresVerification, String state, Integer sortIndex) {
     }
 
     public record BoardListView(List<BoardView> items, String nextCursor, boolean hasMore) {
@@ -333,6 +400,9 @@ public class V2AdminReadController {
     private BoardView boardView(AdminRow row) {
         return new BoardView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
                 AdminStateVocabulary.requirePresent("Board.name", field(row, "name"), row.recordId()),
+                field(row, "code"),
+                field(row, "description"),
+                boolField(row, "requiresVerification"),
                 AdminStateVocabulary.requireEmitted("Board.state", row.state(), row.recordId()),
                 AdminStateVocabulary.requirePresent("Board.sortIndex", integer(row, "sortIndex"), row.recordId()));
     }
@@ -341,8 +411,8 @@ public class V2AdminReadController {
     public record AnnouncementListView(List<AnnouncementView> items, String nextCursor, boolean hasMore) {
     }
 
-    public record AnnouncementView(String id, String tenantId, String title, String state, Instant publishedAt,
-                                   Instant offlineAt) {
+    public record AnnouncementView(String id, String tenantId, String title, String audience, String state,
+                                   Instant publishedAt, Instant offlineAt) {
     }
 
     private AnnouncementListView announcementsView(String subjectType, String cursor, int limit,
@@ -360,15 +430,16 @@ public class V2AdminReadController {
     private AnnouncementView announcementView(AdminRow row) {
         return new AnnouncementView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
                 AdminStateVocabulary.requirePresent("Announcement.title", field(row, "title"), row.recordId()),
+                AdminStateVocabulary.emitOrOmit("Announcement.audience", field(row, "audience")),
                 AdminStateVocabulary.requireEmitted("Announcement.state", row.state(), row.recordId()),
                 instant(row, "publishedAt"), instant(row, "offlineAt"));
     }
 
-    /** 契约 {@code PageTemplate}：key 即 slug（页面的稳定标识），version 是当前修订号（NOT NULL）。 */
+    /** 契约 {@code PageTemplate}：key 是方案 slug，pageKey 是逻辑页 key，version 是当前修订号（NOT NULL）。 */
     public record PageTemplateListView(List<PageTemplateView> items, String nextCursor, boolean hasMore) {
     }
 
-    public record PageTemplateView(String id, String tenantId, String key, String name, Long version,
+    public record PageTemplateView(String id, String tenantId, String key, String pageKey, String name, Long version,
                                    Integer headRevision, Integer publishedRevision, String state) {
     }
 
@@ -381,8 +452,9 @@ public class V2AdminReadController {
 
     private PageTemplateView pageView(AdminRow row) {
         return new PageTemplateView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                // 读模型里 key 投影的是 page_template.slug（NOT NULL），name 投影的是 name
+                // 读模型里 key 投影的是 page_template.slug（方案标识），pageKey 投影逻辑页 key
                 AdminStateVocabulary.requirePresent("PageTemplate.key", field(row, "key"), row.recordId()),
+                field(row, "pageKey"),
                 field(row, "name"),
                 AdminStateVocabulary.requirePresent("PageTemplate.version", longField(row, "version"), row.recordId()),
                 AdminStateVocabulary.requirePresent("PageTemplate.headRevision", integer(row, "headRevision"), row.recordId()),
@@ -394,8 +466,9 @@ public class V2AdminReadController {
     public record ActivityListView(List<ActivityView> items, String nextCursor, boolean hasMore) {
     }
 
-    public record ActivityView(String id, String tenantId, String title, String state, Instant startsAt,
-                               Instant endsAt, Integer capacity, Long ticketAmountMinor, String currency) {
+    public record ActivityView(String id, String tenantId, String title, String location, String state,
+                               Instant startsAt, Instant endsAt, Integer capacity, Long ticketAmountMinor,
+                               String currency, String coverMediaId, Instant settledAt) {
     }
 
     private ActivityListView activitiesView(String subjectType, String cursor, int limit,
@@ -408,13 +481,15 @@ public class V2AdminReadController {
     private ActivityView activityView(AdminRow row) {
         return new ActivityView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
                 AdminStateVocabulary.requirePresent("Activity.title", field(row, "title"), row.recordId()),
+                field(row, "location"),
                 AdminStateVocabulary.requireEmitted("Activity.state", row.state(), row.recordId()),
                 AdminStateVocabulary.requirePresent("Activity.startsAt",
                         instant(row, "startsAt"), row.recordId()),
                 AdminStateVocabulary.requirePresent("Activity.endsAt",
                         instant(row, "endsAt"), row.recordId()),
                 integer(row, "capacity"),
-                longField(row, "ticketAmountMinor"), field(row, "currency"));
+                longField(row, "ticketAmountMinor"), field(row, "currency"), field(row, "coverMediaId"),
+                instant(row, "settledAt"));
     }
 
     /** 契约 {@code Course}：creditBps = credit × 100（口径见 V2Wire.creditBps），无学分时不颁发。 */
@@ -475,8 +550,8 @@ public class V2AdminReadController {
     public record FeedbackListView(List<FeedbackView> items, String nextCursor, boolean hasMore) {
     }
 
-    public record FeedbackView(String id, String tenantId, String category, String state, Instant createdAt,
-                               String submitterUserId) {
+    public record FeedbackView(String id, String tenantId, String category, String state, String outcome,
+                               Instant createdAt, String submitterUserId) {
     }
 
     private FeedbackListView feedbacksView(String subjectType, String cursor, int limit,
@@ -492,6 +567,7 @@ public class V2AdminReadController {
         return new FeedbackView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
                 AdminStateVocabulary.emitOrOmit("Feedback.category", field(row, "category")),
                 AdminStateVocabulary.requireEmitted("Feedback.state", row.state(), row.recordId()),
+                AdminStateVocabulary.emitOrOmit("Feedback.outcome", field(row, "outcome")),
                 row.createdAt(), field(row, "submitterUserId"));
     }
 
@@ -573,7 +649,6 @@ public class V2AdminReadController {
     public StatsOverviewView statsOverview(@RequestParam(required = false) Integer rangeDays,
                                            @RequestParam(required = false) Instant from,
                                            @RequestParam(required = false) Instant to,
-                                           @RequestParam(defaultValue = "20") int topN,
                                            HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
         Instant resolvedTo = to != null ? to : Instant.now();
@@ -613,6 +688,74 @@ public class V2AdminReadController {
                 AdminStateVocabulary.requireEmitted("AdminStatsOverview.scope", "CURRENT_TENANT"),
                 effectiveRangeDays, resolvedFrom, totals, toQueueView(queues), toFunnelView(funnel), series,
                 List.of(new TenantStat(V2Wire.tenant(actor.tenantId()), null, totals)), false);
+    }
+
+    /**
+     * 跨校统计明细（读 {@code cross_tenant_analytics_view}）：平台管理员 + 显式学校白名单。
+     *
+     * <p>与 {@code /stats/overview} 的边界：后者只回本校汇总，不接受学校集合；跨校必须走
+     * 本入口，由 {@code AdminQueryService#crossTenantStats} 逐校校验
+     * {@code viewScopeAllowed} 并落 {@code CROSS_TENANT_READ} 审计。
+     */
+    @GetMapping("/stats/cross-tenant")
+    public CrossTenantStatsView crossTenantStats(@RequestParam List<Long> schools,
+                                                 @RequestParam String metric,
+                                                 @RequestParam Instant from,
+                                                 @RequestParam Instant to,
+                                                 HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.administrator(request);
+        List<CrossTenantReadGateway.CrossMetric> rows =
+                adminQueries.crossTenantStats(actor, schools, metric, from, to);
+        return new CrossTenantStatsView(V2Wire.tenant(actor.tenantId()), metric, from, to,
+                rows.stream().map(row -> new CrossTenantMetricView(row.metricDate(), V2Wire.tenant(row.tenantId()),
+                        row.metric(), row.value())).toList(), rows.size());
+    }
+
+    /** 跨校指标字典：下拉与校验共用 {@link CrossTenantMetricCatalog} 这一份，空视图也有值。 */
+    @GetMapping("/stats/cross-tenant/metrics")
+    public List<String> crossTenantMetrics(HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.administrator(request);
+        if (!actor.isPlatformAdmin()) {
+            throw ErrorCode.ACCESS_DENIED.of("跨校统计只允许平台管理员");
+        }
+        return CrossTenantMetricCatalog.METRICS;
+    }
+
+    /**
+     * 派生重算（W2-P-P1-001）：把事实表按天按校重算进读模型。
+     *
+     * <p>幂等：先删窗口内授权学校旧行再重写，重复调用结果一致。刻意做成显式触发而不是
+     * 隐藏定时任务——本仓没有调度设施，多副本下自造轮询会互相踩写。
+     */
+    @PostMapping("/stats/cross-tenant/refresh")
+    public CrossTenantRefreshView refreshCrossTenant(@RequestBody CrossTenantRefreshRequest body,
+                                                     HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.administrator(request);
+        // 契约把 Idempotency-Key 声明为 required（全仓写操作同一约定，见契约 (vi)）。这里不"收下就丢"：
+        // 本动作的恰好一次不靠键——窗口内旧行先删再重写，同体重放结果一致；键只做形状校验，
+        // 缺头 400，让客户端显式带上重试意识。
+        if (com.feige.v2.web.security.V2Requests.idempotencyKey(request) == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("跨校派生重算必须携带 Idempotency-Key 头");
+        }
+        if (body == null || body.from() == null || body.to() == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("派生窗口缺失");
+        }
+        int rows = adminQueries.refreshCrossTenantStats(actor, body.schools(), body.from(), body.to());
+        return new CrossTenantRefreshView(body.from(), body.to(), body.schools() == null ? 0 : body.schools().size(),
+                rows);
+    }
+
+    public record CrossTenantRefreshRequest(List<Long> schools, LocalDate from, LocalDate to) {
+    }
+
+    public record CrossTenantRefreshView(LocalDate from, LocalDate to, int schoolCount, int rowsWritten) {
+    }
+
+    public record CrossTenantStatsView(String scopeTenantId, String metric, Instant from, Instant to,
+                                       List<CrossTenantMetricView> items, int rowCount) {
+    }
+
+    public record CrossTenantMetricView(LocalDate metricDate, String tenantId, String metric, BigDecimal value) {
     }
 
     /**

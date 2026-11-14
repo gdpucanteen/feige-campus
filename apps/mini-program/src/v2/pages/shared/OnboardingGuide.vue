@@ -117,12 +117,12 @@ function onPrimary(): void {
   min-width: 0;
 }
 .obg__title {
-  font-size: calc(30rpx * var(--feige-font-scale, 1));
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
   font-weight: 800;
   color: var(--feige-text);
 }
 .obg__subtitle {
-  font-size: calc(23rpx * var(--feige-font-scale, 1));
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-tertiary);
 }
 .obg__skip {
@@ -131,7 +131,7 @@ function onPrimary(): void {
   border-radius: var(--feige-radius-full);
   background: var(--feige-surface-muted);
   text {
-    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
   }
 }
@@ -159,7 +159,7 @@ function onPrimary(): void {
   }
 }
 .obg__step-title {
-  font-size: calc(30rpx * var(--feige-font-scale, 1));
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
   font-weight: 700;
   color: var(--feige-text);
 }
@@ -202,15 +202,17 @@ function onPrimary(): void {
   height: 80rpx;
   line-height: 80rpx;
   text-align: center;
-  border-radius: var(--feige-radius-full);
-  background: var(--feige-text);
-  color: var(--feige-bg);
-  font-size: calc(27rpx * var(--feige-font-scale, 1));
+  border-radius: var(--feige-btn-radius);
+  background: var(--feige-btn-bg);
+  color: var(--feige-btn-text);
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
   font-weight: 600;
 }
 
+/* 只做位移、不做透明度：本机与部分低端 WebView 会把动画冻结在起始帧，
+   from{opacity:0} 会让整张引导卡永久透明——390 实测 .obg opacity=0 / currentTime=0，页面上留 281px 空洞（7.补.42） */
 @keyframes obg-slide-down {
-  from { opacity: 0; transform: translateY(-16rpx); }
-  to { opacity: 1; transform: translateY(0); }
+  from { transform: translateY(-16rpx); }
+  to { transform: translateY(0); }
 }
 </style>

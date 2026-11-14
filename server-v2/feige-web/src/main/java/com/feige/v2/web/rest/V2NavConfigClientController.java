@@ -31,7 +31,8 @@ public class V2NavConfigClientController {
     /** 契约 {@code NavConfigClient}。 */
     public record NavConfigClientView(List<NavItemView> items, String backgroundColor,
                                       String color, String selectedColor, int height,
-                                      String borderStyle, long version, Instant updatedAt) {
+                                      String borderStyle, int borderWidth, String borderColor,
+                                      String borderLineStyle, long version, Instant updatedAt) {
 
         static NavConfigClientView from(NavConfigService.Resolved resolved) {
             return new NavConfigClientView(
@@ -41,6 +42,9 @@ public class V2NavConfigClientController {
                     resolved.config().selectedColor(),
                     resolved.config().height(),
                     resolved.config().borderStyle(),
+                    resolved.config().borderWidth(),
+                    resolved.config().borderColor(),
+                    resolved.config().borderLineStyle(),
                     resolved.version(),
                     resolved.updatedAt());
         }

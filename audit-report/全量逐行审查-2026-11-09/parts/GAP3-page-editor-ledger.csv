@@ -1,0 +1,4 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP3,page-editor-v3,apps/admin/src/v2/views/page-editor-v3/index.vue,4434,完整读,4434,有问题,GAP3-P2-001;GAP3-P2-003;GAP3-P3-001;GAP3-P3-002;GAP3-P3-003,已读 1-4434 至末行 </style>；保存/发布/乐观锁/409/修订回载闭环扎实；发布在途 saving 窗口、同源 iframe 令牌暴露、无下架删除入口、上传无前端大小校验、undo 栈上限不可见,GAP3@wave1
+GAP3,page-editor-v3,apps/admin/src/v2/views/page-editor-v3/index.spec.ts,2035,完整读,2035,无问题,,已读 1-2035 至末行 describe 闭合；约 60+ 用例覆盖主链路与 409/origin/no_opener/审核模式/保存点裁剪；盲区：发布在途窗口、上传大小拒绝、登录 Enter,GAP3@wave1
+GAP3,login,apps/admin/src/v2/views/login/index.vue,762,完整读,762,有问题,GAP3-P2-002,已读 1-762 至末行 </style>；登录/登出/锁定倒计时/忘记密码向导闭环；signIn 无 submitting 重入守卫，Enter 键可绕过 disabled 按钮,GAP3@wave1

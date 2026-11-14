@@ -330,9 +330,9 @@ describe('订单管理页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('非退款类裁决（驳回/继续履行/放款）不得携带 amountMinor —— 带了服务端按"不产生退款"400', async () => {
+  it('非退款类裁决（驳回/继续履行/放款/调解）不得携带 amountMinor —— 带了服务端按"不产生退款"400', async () => {
     const wrapper = await mountPage()
-    for (const ruling of ['DISMISS_CLAIM', 'CONTINUE_PERFORMANCE', 'RELEASE_ESCROW'] as const) {
+    for (const ruling of ['DISMISS_CLAIM', 'CONTINUE_PERFORMANCE', 'RELEASE_ESCROW', 'MEDIATED'] as const) {
       mockAdminApi.actOnOrder.mockClear()
       openAndFill(wrapper, 'RULE_ARBITRATION')
       wrapper.vm.caseId = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00c1'
@@ -382,6 +382,15 @@ describe('订单管理页（V2）', () => {
     expect(wrapper.vm.isOrderActionBlocked('EXECUTE_ARBITRATION', 'ERRAND')).toBe(true)
     expect(wrapper.vm.isOrderActionBlocked('RULE_ARBITRATION', 'SECONDHAND')).toBe(false)
     expect(wrapper.vm.isOrderActionBlocked('EXECUTE_ARBITRATION', 'SECONDHAND')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('会员支付单（bizType=VIP）没有订单处置动作：所有动作键都按住，订单动作请求的契约枚举也不含 VIP', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.isOrderActionBlocked('CLOSE', 'VIP')).toBe(true)
+    expect(wrapper.vm.isOrderActionBlocked('FORCE_REFUND', 'VIP')).toBe(true)
+    expect(wrapper.vm.isOrderActionBlocked('FORCE_RELEASE_ESCROW', 'VIP')).toBe(true)
+    expect(wrapper.vm.isOrderActionBlocked('CLOSE', 'SECONDHAND')).toBe(false)
     wrapper.unmount()
   })
 
@@ -538,6 +547,29 @@ describe('订单管理页（V2）', () => {
     expect(mockAdminApi.actOnOrder).toHaveBeenCalledWith(expect.objectContaining({
       approvalId: APPROVAL, amountMinor: 5000,
     }), '123456')
+    wrapper.unmount()
+  })
+
+  it('行内「更多操作」菜单：命令分发到沟通记录/风险申诉/订单动作三条通道', async () => {
+    const wrapper = await mountPage()
+    const target = wrapper.vm.list.rows.value[0]
+
+    wrapper.vm.rowCommand(target)('CONVERSATION')
+    expect(wrapper.vm.conversationVisible).toBe(true)
+
+    // 申诉只对跑腿行开放：用一条 ERRAND 行验证命令路由，而不是让二手行误开申诉弹窗
+    wrapper.vm.rowCommand({ ...target, bizType: 'ERRAND' })('APPEAL')
+    expect(wrapper.vm.appealVisible).toBe(true)
+
+    wrapper.vm.rowCommand(target)('FORCE_REFUND')
+    expect(wrapper.vm.activeAction).toBe('FORCE_REFUND')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+
+    // 菜单里不存在的命令不能误开任何弹窗（避免把未知 command 当订单动作）
+    const before = { dialog: wrapper.vm.dialogVisible, conversation: wrapper.vm.conversationVisible }
+    wrapper.vm.rowCommand(target)('UNKNOWN_COMMAND')
+    expect(wrapper.vm.dialogVisible).toBe(before.dialog)
+    expect(wrapper.vm.conversationVisible).toBe(before.conversation)
     wrapper.unmount()
   })
 })

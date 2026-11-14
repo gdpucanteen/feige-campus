@@ -108,3 +108,77 @@ describe('v2 骑手收益页', () => {
     wrapper.unmount()
   })
 })
+
+describe('v2 骑手收益页 · 分支补齐', () => {
+  it('钱包/收益桶全失败但明细成功：余额显示"未开通"、三桶保守归零，不谎报收益', async () => {
+    moneyApi.getWallet.mockRejectedValue(new Error('wallet down'))
+    tradeApi.getMyRiderEarnings.mockRejectedValue(new Error('earnings down'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { pageState: string }
+    expect(vm.pageState).toBe('success')
+    expect(wrapper.find('.v2-re__summary-balance--muted').exists()).toBe(true)
+    expect(wrapper.text()).toContain('¥0.00')
+    wrapper.unmount()
+  })
+
+  it('明细与提现记录都为空：两段各自给空态，不渲染卡片', async () => {
+    tradeApi.errandOrdersPager.mockReturnValue(makePager([], false))
+    moneyApi.withdrawalsPager.mockReturnValue(makePager([], false))
+    const wrapper = await mountPage()
+    expect(wrapper.findAll('.v2-re__card')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('提现状态三态都有中文与独立样式（未知状态不冒充已打款）', async () => {
+    moneyApi.withdrawalsPager.mockReturnValue(makePager([
+      { id: 'w1', amountMinor: 100, currency: 'CNY', status: 'REQUESTED', createdAt: '2026-10-28T02:00:00Z' },
+      { id: 'w2', amountMinor: 200, currency: 'CNY', status: 'PAID', createdAt: '2026-10-28T03:00:00Z' },
+      { id: 'w3', amountMinor: 300, currency: 'CNY', status: 'SOMETHING', createdAt: '2026-10-28T04:00:00Z' },
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      withdrawStatusLabel: (s: string) => string
+      withdrawStatusClass: (s: string) => string
+    }
+    expect(vm.withdrawStatusLabel('REQUESTED')).toContain('审核')
+    expect(vm.withdrawStatusLabel('PAID')).toContain('打款')
+    expect(vm.withdrawStatusLabel('SOMETHING')).toBeTruthy()
+    expect(vm.withdrawStatusClass('REQUESTED')).toBe('v2-re__withdraw-status--pending')
+    expect(vm.withdrawStatusClass('PAID')).toBe('v2-re__withdraw-status--paid')
+    expect(vm.withdrawStatusClass('SOMETHING')).toBe('v2-re__withdraw-status--failed')
+    wrapper.unmount()
+  })
+
+  it('明细还有下一页：触底追加；失败显示重试；到底后不再请求', async () => {
+    let call = 0
+    tradeApi.errandOrdersPager.mockImplementation(() => ({
+      next: vi.fn(() => {
+        call += 1
+        if (call === 1) return Promise.resolve({ items: [order('o1', { riderEarningAmountMinor: 300 })], hasMore: true })
+        if (call === 2) return Promise.reject(new Error('flaky'))
+        return Promise.resolve({ items: [order('o3', { riderEarningAmountMinor: 100 })], hasMore: false })
+      }),
+    }))
+    const wrapper = await mountPage()
+    const reach = taro.useReachBottom.mock.calls.at(-1)?.[0] as () => void
+    reach()
+    await flushPromises()
+    expect(wrapper.find('.feige-more--error').exists()).toBe(true)
+    await wrapper.find('.feige-more--error').trigger('tap')
+    await flushPromises()
+    expect(wrapper.findAll('.v2-re__card').length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.text()).toContain('已经到底')
+    const calls = tradeApi.errandOrdersPager.mock.calls.length
+    reach()
+    await flushPromises()
+    expect(tradeApi.errandOrdersPager).toHaveBeenCalledTimes(calls)
+    wrapper.unmount()
+  })
+
+  it('去提现：跳提现表单页', async () => {
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-re__cta').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/wallet-withdraw/index' })
+    wrapper.unmount()
+  })
+})

@@ -2,6 +2,7 @@
  * LowcodeNode 分发器挂载测试（阶段二）。
  * 双端组件契约测试的 jsdom 侧：显式映射、fallback 可见、事件白名单转发。
  */
+import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '@api-schema'
@@ -13,6 +14,7 @@ vi.mock('@tarojs/components', () => ({
 }))
 
 import LowcodeNode from '../LowcodeNode.vue'
+import { setLocale } from '../../../i18n'
 
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
 
@@ -36,6 +38,59 @@ describe('LowcodeNode', () => {
     // jsdom 会丢弃 rpx 单位的样式值，归一化结果经 defineExpose(view) 断言
     const exposed = wrapper.vm as unknown as { view: { style: Record<string, string> } }
     expect(exposed.view.style.height).toBe('120rpx')
+  })
+
+  it('文案语言键优先取当前语言，缺键回退字面值', () => {
+    // 字面值是"运营兜底"，语言键命中时以语言包为准（同一条模板可随语言切换）。
+    const hit = mountNode({
+      id: 't2', componentType: 'text', componentVersion: '1.0.0',
+      props: { content: '字面值-字号', contentI18nKey: 'mini.settings.fontTitle' },
+    })
+    expect(hit.text()).toContain('字号')
+    expect(hit.text()).not.toContain('字面值-字号')
+
+    // 缺键时 t() 原样返回 key，此时不能把 key 显示到界面上。
+    const miss = mountNode({
+      id: 't3', componentType: 'text', componentVersion: '1.0.0',
+      props: { content: '字面值-缺键', contentI18nKey: 'mini.__not_a_real_key__' },
+    })
+    expect(miss.text()).toContain('字面值-缺键')
+    expect(miss.text()).not.toContain('mini.__not_a_real_key__')
+  })
+
+  it('切换语言后已挂载的整页节点即时换文案（无需重新挂载）', async () => {
+    setLocale('zh-CN')
+    const wrapper = mountNode({
+      id: 't4', componentType: 'text', componentVersion: '1.0.0',
+      props: { content: '字面值-语言切换', contentI18nKey: 'mini.lcTxt.feige-campus' },
+    })
+    expect(wrapper.text()).toContain('飞鸽校园')
+
+    setLocale('en-US')
+    await nextTick()
+    expect(wrapper.text()).toContain('Feige Campus')
+    expect(wrapper.text()).not.toContain('飞鸽校园')
+
+    setLocale('ja-JP')
+    await nextTick()
+    expect(wrapper.text()).toContain('飛鴿キャンパス')
+
+    setLocale('zh-CN')
+    await nextTick()
+    expect(wrapper.text()).toContain('飞鸽校园')
+  })
+
+  it('数组选项文案（options[].labelI18nKey）按当前语言取词', () => {
+    const wrapper = mountNode({
+      id: 'r1', componentType: 'radio-group', componentVersion: '1.0.0',
+      props: {
+        label: '分组',
+        value: 'A',
+        options: [{ value: 'A', label: '字面值-选项', labelI18nKey: 'mini.settings.fontTitle' }],
+      },
+    })
+    expect(wrapper.text()).toContain('字号')
+    expect(wrapper.text()).not.toContain('字面值-选项')
   })
 
   it('未登记组件渲染受控占位并上报 render-issue', () => {
@@ -675,6 +730,132 @@ describe('LowcodeNode 组件族真实挂载（分发器补充分派）', () => {
     expect(actions[0]).toMatchObject({ actionId: 'go-detail', item: { id: 'listing-2', title: '教材' } })
   })
 
+  it('help-faq-list：同源 12 条 FAQ 挂载，展开后提问把 actionId/item 冒泡给页面执行器', async () => {
+    setLocale('zh-CN')
+    const wrapper = mountNode({
+      id: 'hf1', componentType: 'help-faq-list', componentVersion: '1.0.0',
+      props: { showSearch: true, showCategories: true, showAsk: true },
+      events: [{ event: 'tap', actionId: 'open-feedback-about' }],
+    })
+    expect(wrapper.find('.lowcode-help-faq').exists()).toBe(true)
+    expect(wrapper.findAll('.lowcode-help-faq__question')).toHaveLength(12)
+
+    await wrapper.findAll('.lowcode-help-faq__question')[0].trigger('tap')
+    await nextTick()
+    await wrapper.find('.lowcode-help-faq__ask').trigger('tap')
+    await nextTick()
+
+    const actions = wrapper.emitted('action') ?? []
+    expect(actions).toHaveLength(1)
+    expect(actions[0][0]).toMatchObject({
+      nodeId: 'hf1', actionId: 'open-feedback-about', event: 'tap',
+      item: { category: 'OTHER' },
+    })
+    expect((actions[0][0] as { item: { question: string } }).item.question).not.toBe('')
+  })
+
+  it('errand-order-card：真实订单行挂载，点卡片把 nodeId + 订单 id 冒泡给页面执行器', async () => {
+    setLocale('zh-CN')
+    const wrapper = mountNode({
+      id: 'eo1', componentType: 'errand-order-card', componentVersion: '1.0.0',
+      props: {
+        items: [{
+          id: 'ord-1', state: 'PAID', serviceType: 'PICKUP_PACKAGE',
+          rewardAmountMinor: 1200, currency: 'CNY', pickupLocation: '东门驿站',
+          itemType: 'DOCUMENT', publisher: { handle: 'pub-1' },
+        }],
+        showRiderNet: true, showLocations: true,
+      },
+      events: [{ event: 'tap', actionId: 'open-order-detail' }],
+    })
+    expect(wrapper.find('.lowcode-errand-order').exists()).toBe(true)
+    expect(wrapper.findAll('.lowcode-errand-order__card')).toHaveLength(1)
+    await wrapper.find('.lowcode-errand-order__card').trigger('tap')
+
+    const actions = wrapper.emitted('action') ?? []
+    expect(actions).toHaveLength(1)
+    expect(actions[0][0]).toMatchObject({
+      nodeId: 'eo1', actionId: 'open-order-detail', event: 'tap',
+      item: { id: 'ord-1' },
+    })
+  })
+
+  it('secondhand-order-card：真实订单行挂载，点卡片把 nodeId + 订单 id 冒泡给页面执行器', async () => {
+    setLocale('zh-CN')
+    const wrapper = mountNode({
+      id: 'sho1', componentType: 'secondhand-order-card', componentVersion: '1.0.0',
+      props: {
+        items: [{
+          id: 'sh-1', orderNo: 'SH001', listingTitle: '山地车', state: 'SHIPPED',
+          amountMinor: 12800, currency: 'CNY', deliveryMode: 'EXPRESS', trackingNo: 'SF1',
+          buyer: { handle: 'buyer-1' }, seller: { handle: 'seller-1' },
+        }],
+        showOrderNo: true, showDelivery: true,
+      },
+      events: [{ event: 'tap', actionId: 'open-order-native' }],
+    })
+    expect(wrapper.find('.lowcode-secondhand-order').exists()).toBe(true)
+    expect(wrapper.findAll('.lowcode-secondhand-order__card')).toHaveLength(1)
+    await wrapper.find('.lowcode-secondhand-order__card').trigger('tap')
+
+    const actions = wrapper.emitted('action') ?? []
+    expect(actions).toHaveLength(1)
+    expect(actions[0][0]).toMatchObject({
+      nodeId: 'sho1', actionId: 'open-order-native', event: 'tap',
+      item: { id: 'sh-1' },
+    })
+  })
+
+  it('rider-onboarding-card：资格/档案/收益真实字段渲染，点卡片把 nodeId 冒泡给页面执行器', async () => {
+    setLocale('zh-CN')
+    const wrapper = mountNode({
+      id: 'rid1', componentType: 'rider-onboarding-card', componentVersion: '1.0.0',
+      props: {
+        state: 'ACTIVE', online: true, serviceAreas: ['东区'], completedCount: 12,
+        eligible: true, requiredDocuments: ['STUDENT_CARD'], submittedDocuments: ['STUDENT_CARD'],
+        today: { completedCount: 2, incomeMinor: 3000, currency: 'CNY' },
+      },
+      events: [{ event: 'tap', actionId: 'open-onboarding-native' }],
+    })
+    expect(wrapper.find('.lowcode-rider-onboarding').exists()).toBe(true)
+    const text = wrapper.find('.lowcode-rider-onboarding__card').text()
+    expect(text).toContain('正常接单')
+    expect(text).toContain('东区')
+    expect(text).toContain('学生证')
+    expect(text).toContain('¥30.00')
+    expect(text).not.toContain('ACTIVE')
+    await wrapper.find('.lowcode-rider-onboarding__card').trigger('tap')
+
+    const actions = wrapper.emitted('action') ?? []
+    expect(actions).toHaveLength(1)
+    expect(actions[0][0]).toMatchObject({
+      nodeId: 'rid1', actionId: 'open-onboarding-native', event: 'tap',
+      item: { state: 'ACTIVE', eligible: true },
+    })
+  })
+
+  it('wallet-ledger-list：账本条目按方向/余额渲染，不是通用 data-list 平铺', () => {
+    const wrapper = mountNode({
+      id: 'wl1', componentType: 'wallet-ledger-list', componentVersion: '1.0.0',
+      props: {
+        title: '账单',
+        account: { currency: 'CNY', availableAmountMinor: 10000, frozenAmountMinor: 500 },
+        items: [
+          { entryId: 'e1', category: 'TOP_UP', direction: 'IN', amountMinor: 1200, currency: 'CNY', balanceAfterMinor: 10000 },
+          { entryId: 'e2', category: 'PAYMENT', direction: 'OUT', amountMinor: 500, currency: 'CNY', balanceAfterMinor: 9500 },
+        ],
+      },
+    })
+    expect(wrapper.find('.lowcode-wallet-ledger').exists()).toBe(true)
+    expect(wrapper.text()).toContain('账单')
+    expect(wrapper.text()).toContain('可用余额')
+    expect(wrapper.text()).toContain('¥100.00')
+    expect(wrapper.text()).toContain('+¥12.00')
+    expect(wrapper.text()).toContain('-¥5.00')
+    expect(wrapper.text()).toContain('余额 ¥100.00')
+    expect(wrapper.find('.lowcode-data-list').exists()).toBe(false)
+  })
+
   it('data-card：title/name 回落与默认文案，description/status 元信息', () => {
     const full = mountNode({
       id: 'dc1', componentType: 'data-card', componentVersion: '1.0.0',
@@ -725,6 +906,30 @@ describe('LowcodeNode 组件族真实挂载（分发器补充分派）', () => {
 
     const more = mountNode({ id: 'lm2', componentType: 'load-more', componentVersion: '1.0.0', props: {} })
     expect(more.text()).toContain('加载更多')
+  })
+
+  it('load-more：点击上抛 sourceId 取下一页，同时照常发一次 tap 动作（不重复触发）', async () => {
+    const wrapper = mountNode({
+      id: 'lm3', componentType: 'load-more', componentVersion: '1.0.0',
+      props: { sourceId: 'ds-search-contents' },
+      events: [{ event: 'tap', actionId: 'track-loadmore' }],
+    })
+    await wrapper.find('.lowcode-load-more').trigger('tap')
+    const more = wrapper.emitted('load-more')
+    expect(more).toHaveLength(1)
+    expect((more![0][0] as { sourceId: string }).sourceId).toBe('ds-search-contents')
+    const actions = wrapper.emitted('action')
+    expect(actions).toHaveLength(1)
+    expect((actions![0][0] as { actionId: string }).actionId).toBe('track-loadmore')
+  })
+
+  it('load-more 空结果 hidden：走本分支被 v-show 隐藏，不能掉进未知节点 fallback', () => {
+    const wrapper = mountNode({
+      id: 'lm4', componentType: 'load-more', componentVersion: '1.0.0',
+      props: { hidden: true, sourceId: 'ds-search-contents' },
+    })
+    expect(wrapper.find('.lowcode-node__fallback').exists()).toBe(false)
+    expect((wrapper.find('.lowcode-load-more').element as HTMLElement).style.display).toBe('none')
   })
 
   it('activity-entry：封面 asset 渲染 + 默认标题', async () => {

@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2MiniProgramController.java,56,完整读,56,无问题,,已读 1-56，无问题,fail-closed wxacode 端点,校验 path/scene 长度,tenant 鉴权,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2NotificationSubscriptionController.java,54,完整读,54,无问题,,已读 1-54，无问题,只读订阅模板列表,过滤 subscribe+templateId,tenant 鉴权,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/error/ErrorEnvelopeWriter.java,54,完整读,54,无问题,,已读 1-54，无问题,集中错误信封写出器,isCommitted 检查,IOException 静默吞掉有注释说明,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2Requests.java,53,完整读,53,无问题,,已读 1-53，无问题,RequestContext 构建,tenant() 缺登录态抛错,IdempotencyKey 格式校验,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/lowcode/V2LowcodeRuntimeController.java,51,完整读,51,无问题,,已读 1-51，无问题,pageKey 正则校验,tenant 鉴权,返回不可变快照,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandCampusController.java,51,完整读,51,无问题,,已读 1-51，无问题,campusId 由 tenantId 确定性派生,不传 campusId 入参,name 缺失返回 null,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2OutboxDispatcherConfiguration.java,50,完整读,50,无问题,,已读 1-50，无问题,worker-id 未配置时随机后缀兜底,RetryPolicy 配置,metrics 可缺失,GAP2@wave1
+GAP2-b3,mini-program,apps/mini-program/src/v2/pages-trade/campus/index.vue,58,完整读,683,无问题,,已读 626-683，纯 CSS 样式段,无逻辑,GAP2@wave1
+GAP2-b3,admin,apps/admin/src/v2/views/nav-config/page-registry.ts,50,完整读,50,无问题,,已读 1-50，无问题,静态导航页面注册表,navPageLabel fallback 到 path,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandRiskController.java,48,完整读,462,无问题,,已读 415-462，尾部 helper 方法,requireSlaCursor/requirePageSize/requireId/requireIdempotency 校验齐全,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandUrgeController.java,48,完整读,48,无问题,,已读 1-48，无问题,强制 Idempotency-Key 头,PublicId.isValid 校验,注释说明幂等由冷却 CAS 承担,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2ConsentController.java,45,完整读,45,无问题,,已读 1-45，无问题,@Valid 校验 docKey/version 长度,tenant 鉴权,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2AccountConsentController.java,45,完整读,45,无问题,,已读 1-45，无问题,按 actorId 查本人同意记录,不接受 accountId 入参,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandHandoffInboxController.java,45,完整读,45,无问题,,已读 1-45，无问题,按 viewer.actorId 限定只看转给我的,不接受账号入参,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/config/V2RateLimitFilterConfiguration.java,44,完整读,44,无问题,,已读 1-44，无问题,filter order=DEFAULT_FILTER_ORDER+10 在认证后,开关关闭时仍注册但直通,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandOrderController.java,41,完整读,421,无问题,,已读 381-421，尾部 helper,requirePageSize/requireCursor/requireIdempotencyKey/requireId/optionalId 校验齐全,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackConfiguration.java,41,完整读,41,无问题,,已读 1-41，无问题,@ConditionalOnProperty 装配天阙回调,未启用时控制器 fail-closed 503,GAP2@wave1
+GAP2-b3,mini-program,apps/mini-program/src/v2/pages-trade/invite/index.vue,44,完整读,663,无问题,,已读 620-663，纯 CSS 样式段,邀请排行榜/海报浮层样式,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2ContactSupportClientController.java,40,完整读,40,无问题,,已读 1-40，无问题,匿名可达,未配置时两字段均 null 端上隐藏入口,不回管理面元数据,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandRiderController.java,39,完整读,533,无问题,,已读 495-533，尾部 helper,requirePageSize/requireCursor/requireId/requireIdempotency 校验齐全,GAP2@wave1
+GAP2-b3,mini-program,apps/mini-program/src/v2/pages-trade/address-book/index.vue,40,完整读,531,无问题,,已读 492-531，纯 CSS 样式段,保存按钮 disabled 态样式,GAP2@wave1
+GAP2-b3,mini-program,apps/mini-program/src/v2/pages-trade/membership/index.vue,36,完整读,358,无问题,,已读 323-358，纯 CSS 样式段,积分/错误/主按钮样式,GAP2@wave1
+GAP2-b3,mini-program,apps/mini-program/src/v2/services/api/campus.ts,36,完整读,219,无问题,,已读 184-219，反馈/申诉 API 函数,submitAccountAppeal 匿名+skipRetry,feedbackPager 游标分页,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2JooqTransactionConfiguration.java,36,完整读,36,无问题,,已读 1-36，无问题,ThreadLocalTransactionProvider 保证多仓储写同事务,注释解释为何不能用 SpringTransactionProvider,GAP2@wave1
+GAP2-b3,mini-program,apps/mini-program/src/v2/services/api/admin.ts,34,完整读,278,无问题,,已读 245-278，管理端 API 函数,listAdminOrderApprovals/adminActOnOrder skipRetry,GAP2@wave1
+GAP2-b3,admin,apps/admin/src/v2/views/nav-config/nav-icons.ts,34,完整读,34,无问题,,已读 1-34，无问题,内置 SVG 图标库,builtinIconDataUri base64 生成,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminApprovalController.java,33,完整读,223,无问题,,已读 191-223，尾部 helper,parseAction/parseCursor/requireId/requireIdempotencyKey 校验齐全,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandReviewController.java,31,完整读,363,无问题,,已读 333-363，视图构建+requireId,originalPrice 用 minor() 输出,tradeMode 经 AdminStateVocabulary 闸,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminFundsController.java,30,完整读,292,无问题,,已读 263-292，请求/响应 record,金额字段用 long amountMinor/balanceAfterMinor,不裸 BigDecimal,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRoleController.java,30,完整读,192,有问题,GAP2-b3-P2-001,已读 163-192,缺 PublicId.isValid 前置校验,accountId/roleId 直接 parse 畸形 UUID 可能 500,GAP2@wave1
+GAP2-b3,mini-program,apps/mini-program/src/v2/pages-trade/wallet-withdraw/index.vue,30,完整读,291,无问题,,已读 262-291，纯 CSS 样式段,金额输入/快捷提现/记录入口样式,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRewardController.java,28,完整读,250,无问题,,已读 223-250，尾部 helper,requireIdempotencyKey/parseId/parseCursor 校验齐全,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/FeigeV2Application.java,28,完整读,28,无问题,,已读 1-28，无问题,@SpringBootApplication scanBasePackages=com.feige.v2,@EnableScheduling 驱动 Outbox,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2ForumSettingsClientController.java,27,完整读,27,有问题,GAP2-b3-P3-001,已读 1-27,返回 Map String,Object 而非 record,契约类型弱,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandProfileController.java,27,完整读,232,无问题,,已读 206-232，视图 record+requireId,CreditScoreView/RecentListingView,state 经 AdminStateVocabulary.requireEmitted,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReportController.java,26,完整读,208,无问题,,已读 183-208，尾部 helper,requireId 抛 RESOURCE_NOT_FOUND 防枚举,SocialCommandContext 组装含验证快照,GAP2@wave1
+GAP2-b3,mini-program,apps/mini-program/src/v2/pages-trade/wallet/index.vue,18,完整读,447,无问题,,已读 430-447，纯 CSS 样式段,账单列表通栏发丝线分隔,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/AuditTrailPort.java,25,完整读,25,无问题,,已读 1-25，无问题,record 与 CAS 更新同事务,history() default 返回空列表给测试替身,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandSettingsController.java,23,完整读,219,无问题,,已读 197-219，设置视图构建,回显读生效配置不写死,feePolicy 各 bps 字段齐全,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPaymentSettingsController.java,22,完整读,206,无问题,,已读 185-206，视图 record,missingFields 算未配置 envKey 列表,FieldView maskedValue 密钥恒 null,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandZoneController.java,22,完整读,166,无问题,,已读 145-166，尾部 helper,cursor 双段 PublicId 校验,requireIdempotencyKey/requireId 齐全,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandCatalogController.java,21,完整读,116,无问题,,已读 96-116，请求/视图 record,code/name/sortOrder/enabled 字段,@NotBlank+@Size 校验,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminPaymentChannelConfigController.java,20,完整读,191,无问题,,已读 172-191，请求 record,apiV3Key/merchantPrivateKeyPem 等 @Size 限长,reason @NotBlank 审计,GAP2@wave1
+GAP2-b3,server-v2,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecondhandDisputeController.java,19,完整读,176,无问题,,已读 158-176，视图构建+requireAdmin,requireAdmin 检查 role.administrative(),state 经 AdminStateVocabulary.requireEmitted,GAP2@wave1
+GAP2-b3,mini-program,apps/mini-program/src/v2/pages-trade/rider-earnings/index.vue,9,完整读,211,无问题,,已读 203-211，纯 CSS 样式段,提现状态标签/空态样式,GAP2@wave1

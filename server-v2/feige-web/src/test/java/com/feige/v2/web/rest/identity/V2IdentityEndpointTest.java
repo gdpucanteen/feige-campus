@@ -212,6 +212,18 @@ class V2IdentityEndpointTest {
     }
 
     @Test
+    @DisplayName("GET /auth/mfa/status：返回是否已绑定，且 V2 仅支持 TOTP")
+    void exposesMfaStatus() throws Exception {
+        when(mfa.enrolled(any())).thenReturn(true);
+
+        mvc.perform(get("/api/v2/auth/mfa/status")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enrolled").value(true))
+                .andExpect(jsonPath("$.method").value("TOTP"));
+    }
+
+    @Test
     @DisplayName("POST /auth/mfa/verify：secretRef 由令牌账号重新拼装，绝不信客户端提交的整段")
     void verifyRebuildsSecretRefFromToken() throws Exception {
         mvc.perform(post("/api/v2/auth/mfa/verify")

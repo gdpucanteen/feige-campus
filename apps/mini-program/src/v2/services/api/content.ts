@@ -39,6 +39,7 @@ export const CONTENT_PATHS = {
   topics: '/api/v2/topics',
   topicContents: (id: string) => `/api/v2/topics/${seg(id)}/contents`,
   userContents: (id: string) => `/api/v2/users/${seg(id)}/contents`,
+  userProfile: (id: string) => `/api/v2/users/${seg(id)}/profile`,
   searchContents: '/api/v2/search/contents',
   searchAggregate: '/api/v2/search',
   myReports: '/api/v2/reports/mine',
@@ -192,6 +193,11 @@ export function reportComment(commentId: string, body: Schemas['ReportCreateRequ
 
 export function userContentsPager(userId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
   return apiClient.pager<Content>(CONTENT_PATHS.userContents(userId), query)
+}
+
+/** 公开用户资料（GET /users/{id}/profile）：昵称 + 认证态 + 可用状态；头像/简介不在契约内。 */
+export function getPublicUserProfile(userId: string, options?: RequestOptions): Promise<Schemas['PublicUserProfile']> {
+  return apiClient.get<Schemas['PublicUserProfile']>(CONTENT_PATHS.userProfile(userId), undefined, options)
 }
 
 export function searchContents(query: { q: string; cursor?: string; limit?: number }): Promise<CursorPage<Content>> {

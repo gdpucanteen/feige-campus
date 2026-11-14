@@ -55,6 +55,15 @@ async function mountPage() {
   return wrapper
 }
 
+type PresetVm = PageVm & {
+  loadError: string
+  presetPicker: { open: boolean }
+  presetTakenKeys: string[]
+  openPresetPicker: () => void
+  addPresetSlot: (key: string) => void
+  applyPresetByKey: (index: number, value: string) => void
+}
+
 type PageVm = {
   form: { items: Array<Record<string, unknown>> } | null
   version: number
@@ -321,6 +330,65 @@ describe('v2 底部导航管控页', () => {
     expect(vm.previewDark).toBe(false)
     vm.previewDark = true
     expect(vm.previewDark).toBe(true)
+    wrapper.unmount()
+  })
+  it('预设：对话框点选后一次填满 key/名称/图标/路径/角标；已占用键拒绝重复添加', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PresetVm
+    await vm.removeSlot(4)
+    vm.openPresetPicker()
+    expect(vm.presetPicker.open).toBe(true)
+    vm.addPresetSlot('favorites')
+    const added = vm.form?.items[4] as Record<string, unknown>
+    expect(added.key).toBe('favorites')
+    expect(added.label).toBe('收藏')
+    expect(added.icon).toBe('notifications')
+    expect(added.path).toBe('/v2/pages-trade/favorites/index')
+    expect(added.raised).toBe(false)
+    expect(added.badge).toBe('')
+    expect(vm.presetPicker.open).toBe(false)
+    expect(vm.previewActive).toBe('favorites')
+    // 重复添加同一入口：拦住并提示，不产生重复键
+    vm.addPresetSlot('favorites')
+    expect(vm.form?.items).toHaveLength(5)
+    expect(mockElMessage.warning).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('预设：槽位内切换唯一键联动名称/图标/路径/角标；自定义键只改 key', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PresetVm
+    vm.applyPresetByKey(0, 'errand')
+    const item = vm.form?.items[0] as Record<string, unknown>
+    expect(item.key).toBe('errand')
+    expect(item.label).toBe('跑腿')
+    expect(item.icon).toBe('errand')
+    expect(item.path).toBe('/v2/pages-trade/errand-publish/index')
+    // 自定义键不触发联动，只改 key
+    vm.applyPresetByKey(0, 'my-custom')
+    expect(item.key).toBe('my-custom')
+    expect(item.label).toBe('跑腿')
+    wrapper.unmount()
+  })
+
+  it('加载失败：渲染可见错误块与重试按钮，form 保持 null（不塞默认值）', async () => {
+    mockAdminApi.getNavConfig.mockRejectedValue(new V2ApiError({
+      code: 'UPSTREAM_UNAVAILABLE', number: 502, httpStatus: 502,
+      message: 'bad gateway', traceId: 'trace-1', retryable: true,
+      details: {}, envelope: false,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PresetVm
+    expect(vm.form).toBeNull()
+    expect(vm.loadError).toContain('502')
+    expect(wrapper.find('[data-test="nav-config-loadfail"]').exists()).toBe(true)
+    expect(mockElMessage.error).toHaveBeenCalled()
+    // 重试重新拉取
+    mockAdminApi.getNavConfig.mockResolvedValue(configBody())
+    await vm.load()
+    await flushPromises()
+    expect(vm.form?.items).toHaveLength(5)
+    expect(vm.loadError).toBe('')
     wrapper.unmount()
   })
 })

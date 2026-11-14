@@ -5,12 +5,25 @@ import { t } from '../../i18n'
  */
 import Taro from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
+import { feigeToast } from '../../shared/toast'
 import type { ActionPlatform } from '../action/action-executor'
+import { findSettingsOperation } from '../../../../../../packages/api-contract/src/lowcode/settings-operations'
 import type { DataSourceTransport } from '../data/data-source-fetcher'
 import type { RuntimeTransport } from '../runtime/runtime-page-store'
 import type { components } from '@api-schema'
 
 type LowcodeRuntimePage = components['schemas']['LowcodeRuntimePage']
+
+/** 设置写回的操作表：每个登记操作一个显式函数，接口路径在这里是字面量。
+ *  不把 operation.path 直接喂给 apiClient——路径必须能被契约门禁静态解析。 */
+async function putProfilePrivacy(payload: Record<string, unknown>): Promise<void> {
+  const { apiClient } = await import('../../services/api/client')
+  await apiClient.put<unknown>('/api/v2/profile-privacy', payload)
+}
+
+const SETTINGS_SAVERS: Record<string, (payload: Record<string, unknown>) => Promise<void>> = {
+  'profile-privacy': putProfilePrivacy,
+}
 
 /** 运行时页面拉取：走 V2 client（带鉴权/租户隔离/401 刷新）。 */
 export function taroRuntimeTransport(): RuntimeTransport {
@@ -42,7 +55,15 @@ export function taroActionPlatform(): Omit<ActionPlatform, 'getFormValues'> {
   return {
     navigateTo(path: string) {
       Taro.navigateTo({ url: path }).catch(() => {
-        Taro.showToast({ title: t('mini.misc.pageOpenFailed'), icon: 'none' })
+        feigeToast(t('mini.misc.pageOpenFailed'))
+      })
+    },
+    navigateBack() {
+      Taro.navigateBack().catch(() => {
+        // 无历史栈（从分享/扫码直接进入）：兜底回信息流；tabBar 页必须 switchTab
+        Taro.switchTab({ url: '/v2/pages/feed/index' }).catch(() => {
+          feigeToast(t('mini.misc.pageOpenFailed'))
+        })
       })
     },
     currentPath,
@@ -50,7 +71,7 @@ export function taroActionPlatform(): Omit<ActionPlatform, 'getFormValues'> {
       // 登录成功后的回跳由既有 auth 页流程决定；用户返回后重按动作即可继续
       // （运行时页面 onShow 会重新检查登录态）。
       Taro.navigateTo({ url: '/v2/pages/auth/index' }).catch(() => {
-        Taro.showToast({ title: t('mini.common.loginRequired'), icon: 'none' })
+        feigeToast(t('mini.common.loginRequired'))
       })
     },
     isAuthenticated() {
@@ -70,26 +91,20 @@ export function taroActionPlatform(): Omit<ActionPlatform, 'getFormValues'> {
     async setClipboard(text: string) {
       // P3-3：非安全上下文下给"长按选择"指引，不再只有一句t('mini.common.copyFailed')
       const outcome = await copyText(text)
-      Taro.showToast({
-        title: outcome.copied ? t('mini.common.copied') : copyFailureHint(outcome.reason),
-        icon: 'none',
-      })
+      feigeToast(outcome.copied ? t('mini.common.copied') : copyFailureHint(outcome.reason))
     },
     callPhone(phoneNumber: string) {
       Taro.makePhoneCall({ phoneNumber }).catch(() => {
-        Taro.showToast({ title: t('mini.misc.dialFailed'), icon: 'none' })
+        feigeToast(t('mini.misc.dialFailed'))
       })
     },
     async openExternal(url: string) {
       // weapp 无法打开外部网页：降级为复制链接（如实提示，不伪装打开成功）
       const outcome = await copyText(url)
-      Taro.showToast({
-        title: outcome.copied ? t('mini.misc.linkCopiedBrowser') : copyFailureHint(outcome.reason),
-        icon: 'none',
-      })
+      feigeToast(outcome.copied ? t('mini.misc.linkCopiedBrowser') : copyFailureHint(outcome.reason))
     },
     sharePage(title: string) {
-      Taro.showToast({ title: t('mini.misc.shareMenuHint', { title }), icon: 'none' })
+      feigeToast(t('mini.misc.shareMenuHint', { title }))
     },
     track(eventKey: string, params?: Record<string, string>) {
       // 观测通道：weapp 上报 API 可用时上报，否则落 warn（阶段六观测接线点；
@@ -102,7 +117,27 @@ export function taroActionPlatform(): Omit<ActionPlatform, 'getFormValues'> {
       }
     },
     toast(message: string) {
-      Taro.showToast({ title: message, icon: 'none' })
+      feigeToast(message)
+    },
+    async saveSettings(operationKey: string, payload: Record<string, unknown>) {
+      const operation = findSettingsOperation(operationKey)
+      if (!operation) {
+        return { ok: false, code: 'SETTINGS_OPERATION_UNKNOWN', message: `设置操作 ${operationKey} 未登记` }
+      }
+      const saver = SETTINGS_SAVERS[operation.operationKey]
+      if (!saver) {
+        return { ok: false, code: 'SETTINGS_OPERATION_UNSUPPORTED', message: `设置操作 ${operationKey} 尚未接线` }
+      }
+      try {
+        await saver(payload)
+        return { ok: true }
+      } catch (error) {
+        return {
+          ok: false,
+          code: 'SETTINGS_SAVE_FAILED',
+          message: (error as Error).message || '设置保存失败',
+        }
+      }
     },
   }
 }

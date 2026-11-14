@@ -129,9 +129,10 @@ class AdminStateVocabularyTest {
     }
 
     @Test
-    @DisplayName("bizType：只有联合派生表那两枚常量")
+    @DisplayName("bizType：联合派生表的两枚常量 + 会员支付单（VIP）三枚，不多不少")
     void bizTypeDomainIsExactlyTheUnionLabels() {
-        assertThat(AdminStateVocabulary.ORDER_BIZ_TYPE).containsExactly("SECONDHAND", "ERRAND");
+        assertThat(AdminStateVocabulary.ORDER_BIZ_TYPE).containsExactly("SECONDHAND", "ERRAND", "VIP");
+        assertThat(AdminStateVocabulary.requireBizType(" VIP ")).isEqualTo("VIP");
         assertThat(AdminStateVocabulary.requireBizType(" ERRAND ")).isEqualTo("ERRAND");
         assertThat(AdminStateVocabulary.requireBizType("  ")).isNull();
         assertThat(AdminStateVocabulary.requireBizType(null)).isNull();

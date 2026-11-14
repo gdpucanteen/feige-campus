@@ -2,6 +2,7 @@ package com.feige.v2.platform.operation;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -16,6 +17,7 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.AdminExportJobRepository;
 import com.feige.v2.platform.port.AdminReadGateway;
 import com.feige.v2.platform.port.CrossTenantReadGateway;
+import com.feige.v2.platform.port.CrossTenantRollupGateway;
 import com.feige.v2.platform.port.OperationAuditGateway;
 
 /**
@@ -48,17 +50,20 @@ public final class AdminQueryService {
 
     private final AdminReadGateway read;
     private final CrossTenantReadGateway crossTenant;
+    private final CrossTenantRollupGateway crossTenantRollup;
     private final AdminExportJobRepository exports;
     private final OperationAuditGateway audit;
     private final TimeProvider time;
 
     public AdminQueryService(AdminReadGateway read,
                              CrossTenantReadGateway crossTenant,
+                             CrossTenantRollupGateway crossTenantRollup,
                              AdminExportJobRepository exports,
                              OperationAuditGateway audit,
                              TimeProvider time) {
         this.read = Objects.requireNonNull(read, "read");
         this.crossTenant = Objects.requireNonNull(crossTenant, "crossTenant");
+        this.crossTenantRollup = Objects.requireNonNull(crossTenantRollup, "crossTenantRollup");
         this.exports = Objects.requireNonNull(exports, "exports");
         this.audit = Objects.requireNonNull(audit, "audit");
         this.time = Objects.requireNonNull(time, "time");
@@ -176,6 +181,49 @@ public final class AdminQueryService {
                 "schools=" + requested + " metric=" + metric + " rows=" + metrics.size(), "跨校统计读取", null,
                 null, null, time.now(), OperationAuditGateway.Outcome.ALLOWED));
         return metrics;
+    }
+
+    /**
+     * 跨校读模型的派生重算（W2-P-P1-001 的修复落点）：把事实表里按天按校的计数
+     * 重算进 {@code cross_tenant_analytics_view}。
+     *
+     * <p>为什么由管理端显式触发、而不是定时任务：本仓 {@code @Scheduled /
+     * TaskScheduler / @EnableScheduling} 全仓 0 命中，没有可挂的调度设施；在没有
+     * 调度与分布式锁的前提下硬造一个"每分钟扫全量"的线程，多副本部署会互相踩写。
+     * 显式触发的重算是幂等的（先删后写），重复触发结果一致，运维/运营随时可重跑。
+     *
+     * <p>审计口径与读取一致：平台级动作，{@code operation_audit.tenant_id} 为空。
+     */
+    public int refreshCrossTenantStats(ActiveTenant tenant, List<Long> schoolIds, LocalDate from, LocalDate to) {
+        Objects.requireNonNull(tenant, "tenant");
+        if (!tenant.isPlatformAdmin()) {
+            throw ErrorCode.ACCESS_DENIED.of("跨校统计派生只允许平台管理员");
+        }
+        if (from == null || to == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("派生窗口缺失");
+        }
+        if (to.isBefore(from)) {
+            throw ErrorCode.VALIDATION_FAILED.of("派生窗口非法：to 必须不早于 from");
+        }
+        if (Duration.between(from.atStartOfDay(), to.plusDays(1).atStartOfDay()).toDays() > 366) {
+            throw ErrorCode.VALIDATION_FAILED.of("派生窗口不得超过 366 天");
+        }
+        List<Long> requested = schoolIds == null ? List.of() : List.copyOf(new LinkedHashSet<>(schoolIds));
+        if (requested.isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("跨校统计派生必须显式给出学校集合");
+        }
+        for (Long schoolId : requested) {
+            if (!tenant.viewScopeAllowed(schoolId)) {
+                throw ErrorCode.TENANT_MISMATCH.of("学校 " + schoolId + " 不在授权视图范围内");
+            }
+        }
+        int rows = crossTenantRollup.rebuild(from, to, requested);
+        audit.append(new OperationAuditGateway.OperationAuditEntry(PublicId.random(), null, tenant.actorId(),
+                tenant.role(), AdminAuditService.SensitiveAction.CROSS_TENANT_REFRESH.actionCode(),
+                "cross_tenant_analytics_view", null, null,
+                "schools=" + requested + " from=" + from + " to=" + to + " rows=" + rows, "跨校统计派生重算",
+                null, null, null, time.now(), OperationAuditGateway.Outcome.ALLOWED));
+        return rows;
     }
 
     /**

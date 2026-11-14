@@ -80,6 +80,10 @@ final class V4CommercePortBundles {
                 (accountId, tenantId) -> new com.feige.v2.commerce.port.StudentVerificationSnapshotPort.Snapshot(
                         com.feige.v2.contracts.access.VerificationStatus.VERIFIED, tenantId, true),
                  new JooqSecondhandCreditRepository(dsl),
-                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandFeeSnapshotRepository(dsl));
+                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandFeeSnapshotRepository(dsl),
+                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandPayoutHoldSettingsRepository(dsl),
+                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandPayoutHoldRepository(dsl),
+                 // V177 卖家欠款台账（V179 起不再产生新行；风险准备金已于 V181 拆除）
+                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandSellerDebtRepository(dsl));
     }
 }

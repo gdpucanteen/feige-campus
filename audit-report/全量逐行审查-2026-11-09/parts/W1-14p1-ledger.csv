@@ -1,0 +1,14 @@
+file,line_count,lines_read,findings_p2,findings_p3,status
+packages/i18n/package.json,35,35,0,0,done
+packages/i18n/tsconfig.json,16,16,0,0,done
+packages/i18n/turbo.json,10,10,0,0,done
+packages/i18n/scripts/check-missing.mjs,62,62,1,0,done
+packages/i18n/scripts/check-modules.mjs,79,79,1,0,done
+packages/i18n/scripts/check-params.mjs,108,108,0,0,done
+packages/i18n/scripts/check-registry-labels.mjs,221,221,0,0,done
+packages/i18n/scripts/check-source-keys.mjs,134,134,1,0,done
+packages/i18n/scripts/check-translation-placeholders.mjs,131,131,0,0,done
+packages/i18n/scripts/check-validation-msgs.mjs,294,294,0,0,done
+packages/i18n/src/index.ts,231,231,1,1,done
+packages/i18n/src/locales/en-US.json,8843,8843,4,3,done
+TOTAL,10164,10164,8,4,

@@ -484,6 +484,24 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
+  it('属性面板给文本字段提供语言键输入，技术字段不提供', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+
+    await wrapper.find('[data-component="text"]').trigger('click')
+    const i18nInput = wrapper.find('[data-test="prop-i18n-content"]')
+    expect(i18nInput.exists()).toBe(true)
+    await i18nInput.setValue('mini.settings.fontTitle')
+    await i18nInput.trigger('change')
+    expect((i18nInput.element as HTMLInputElement).value).toBe('mini.settings.fontTitle')
+
+    // 技术字段（素材/颜色/动作 key）不显示语言键输入，避免把运维字段当文案配。
+    await wrapper.find('[data-component="image"]').trigger('click')
+    expect(wrapper.find('[data-test="prop-i18n-assetId"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="prop-i18n-fit"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('结构化数组编辑器：添加/填写/排序/删除（tabs.items）', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
@@ -1084,6 +1102,9 @@ describe('PageEditorV3', () => {
     expect(wrapper.find('[data-test="binding-row-activity-list"]').exists()).toBe(false)
 
     await wrapper.find('[data-test="binding-create"]').trigger('click')
+    // 重建时默认选中第一个可绑定节点；text 在 2026-11-09 已声明绑定能力，
+    // 这里显式选回 activity-list，继续验证"解除后可按原目标重建"。
+    await wrapper.find('[data-test="binding-node"]').setValue('activity-list')
     await wrapper.find('[data-test="binding-from-0"]').setValue('items')
     await wrapper.find('[data-test="binding-to-0"]').setValue('props.items')
     await wrapper.find('[data-test="binding-save"]').trigger('click')
@@ -1690,10 +1711,10 @@ describe('PageEditorV3', () => {
     expect(visibleItems()).toEqual([])
     expect(wrapper.find('[data-test="palette-empty"]').exists()).toBe(true)
 
-    // 清空恢复全量 45 项（2026-10-15 实跑：注册表共 45 个组件）
+    // 清空恢复全量 59 项（2026-11-11 实跑：52 + 钱包账本/邀请阶梯/反馈会话 3 + 帮助 FAQ 1 + 跑腿订单卡片 1 + 二手订单卡片 1 + 骑手入驻卡片 1）
     await search.setValue('')
     expect(wrapper.find('[data-test="palette-empty"]').exists()).toBe(false)
-    expect(visibleItems()).toHaveLength(46)
+    expect(visibleItems()).toHaveLength(59)
     wrapper.unmount()
   })
 
@@ -2007,6 +2028,45 @@ describe('PageEditorV3 页面设置面板', () => {
     await wrapper.find('[data-test="page-settings-navigation-style"]').setValue('')
     await flushPromises()
     expect('navigation' in (vm.page?.pageMeta ?? {})).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('页面外壳语言键：标题/导航/分享三处可写，清空即删字段', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { page: { pageMeta: Record<string, unknown> } | null }
+    const titleKey = wrapper.find('[data-test="page-settings-title-i18n"]')
+    expect(titleKey.exists()).toBe(true)
+    await titleKey.setValue('mini.tpl.home.title')
+    await titleKey.trigger('change')
+    await flushPromises()
+    expect(vm.page?.pageMeta.titleI18nKey).toBe('mini.tpl.home.title')
+
+    await titleKey.setValue('')
+    await titleKey.trigger('change')
+    await flushPromises()
+    expect('titleI18nKey' in (vm.page?.pageMeta ?? {})).toBe(false)
+
+    await wrapper.find('[data-test="page-settings-navigation-style"]').setValue('custom')
+    await flushPromises()
+    const navKey = wrapper.find('[data-test="page-settings-navigation-title-i18n"]')
+    expect(navKey.exists()).toBe(true)
+    await navKey.setValue('mini.tpl.home.nav')
+    await navKey.trigger('change')
+    await flushPromises()
+    expect((vm.page?.pageMeta.navigation as { titleI18nKey?: string }).titleI18nKey).toBe('mini.tpl.home.nav')
+
+    const shareTitle = wrapper.find('[data-test="page-settings-share-title"]')
+    await shareTitle.setValue('来肥哥校园看看')
+    await shareTitle.trigger('change')
+    await flushPromises()
+    const shareTitleKey = wrapper.find('[data-test="page-settings-share-title-i18n"]')
+    await shareTitleKey.setValue('mini.tpl.home.share')
+    await shareTitleKey.trigger('change')
+    await flushPromises()
+    expect((vm.page?.pageMeta.share as { titleI18nKey?: string }).titleI18nKey).toBe('mini.tpl.home.share')
     wrapper.unmount()
   })
 

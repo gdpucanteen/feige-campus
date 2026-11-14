@@ -6,15 +6,20 @@ import java.util.Objects;
 import com.feige.v2.kernel.id.PublicId;
 
 /**
- * {@code feedback_ticket} 行（V7；V36 起补 reply/replied_at/idempotency_key 三格）。
+ * {@code feedback_ticket} 行（V7；V36 起补 reply/replied_at/idempotency_key 三格，
+ * V166 起补结单结论 outcome）。
  *
  * <p>列对应：{@code id / tenant_id / account_id / kind / detail_ciphertext / contact_ciphertext /
- * reply_ciphertext / replied_at / state / handler_id / created_at / closed_at / version}。
+ * reply_ciphertext / replied_at / state / outcome / handler_id / created_at / closed_at / version}。
  *
  * <p>联系方式是密文列：{@link #contact()} 只允许在处理动作内部使用，
  * {@link #redacted()} 是列表/导出用的安全视图。{@code reply} 同为密文列，但它是
  * <b>要回显给用户的事实</b>（V36 落库前契约的 reply 一直没有落点），所以
  * {@link #redacted()} 保留它、只抹联系方式。
+ *
+ * <p>{@code state} 是状态机（OPEN → HANDLING → CLOSED），{@code outcome} 是结单结论。
+ * 两者分开：管理员选"已解决"还是"已驳回"不该被压成同一个 CLOSED；只有结单行有
+ * outcome，OPEN/HANDLING 行为 null。
  */
 public record FeedbackTicket(
         PublicId id,
@@ -26,6 +31,7 @@ public record FeedbackTicket(
         String reply,
         Instant repliedAt,
         String state,
+        String outcome,
         PublicId handlerId,
         Instant createdAt,
         Instant closedAt,
@@ -35,6 +41,11 @@ public record FeedbackTicket(
     public static final String HANDLING = "HANDLING";
     public static final String CLOSED = "CLOSED";
 
+    /** 结单结论：问题已解决 / 建议已采纳。 */
+    public static final String OUTCOME_RESOLVED = "RESOLVED";
+    /** 结单结论：不予处理 / 申诉驳回。 */
+    public static final String OUTCOME_REJECTED = "REJECTED";
+
     public FeedbackTicket {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(kind, "kind");
@@ -42,11 +53,17 @@ public record FeedbackTicket(
         if (detail == null || detail.isBlank()) {
             throw new IllegalArgumentException("反馈正文不能为空");
         }
+        if (!CLOSED.equals(state) && outcome != null) {
+            throw new IllegalArgumentException("只有 CLOSED 工单可以有结单结论，当前 " + state);
+        }
+        if (outcome != null && !OUTCOME_RESOLVED.equals(outcome) && !OUTCOME_REJECTED.equals(outcome)) {
+            throw new IllegalArgumentException("结单结论必须是 RESOLVED 或 REJECTED，收到 " + outcome);
+        }
     }
 
     public static FeedbackTicket open(PublicId id, long tenantId, PublicId accountId, String kind, String detail,
                                       String contact, Instant createdAt) {
-        return new FeedbackTicket(id, tenantId, accountId, kind, detail, contact, null, null, OPEN, null,
+        return new FeedbackTicket(id, tenantId, accountId, kind, detail, contact, null, null, OPEN, null, null,
                 createdAt, null, 1L);
     }
 
@@ -66,31 +83,40 @@ public record FeedbackTicket(
         boolean replied = replyText != null && !replyText.isBlank();
         return new FeedbackTicket(id, tenantId, accountId, kind, detail, contact,
                 replied ? replyText.trim() : null, replied ? now : null,
-                HANDLING, handler, createdAt, null, version + 1);
+                HANDLING, null, handler, createdAt, null, version + 1);
     }
 
     public FeedbackTicket close(PublicId handler, Instant now) {
-        return close(handler, now, null);
+        return close(handler, now, null, OUTCOME_RESOLVED);
+    }
+
+    public FeedbackTicket close(PublicId handler, Instant now, String replyText) {
+        return close(handler, now, replyText, OUTCOME_RESOLVED);
     }
 
     /**
-     * 结单并可选地补充回复文本。{@code replyText} 为空白时<b>保留</b>既有回复
+     * 结单并记录结论。{@code replyText} 为空白时<b>保留</b>既有回复
      * （结单不该抹掉受理阶段已经写下的答复），非空时覆盖并刷新 {@code repliedAt}。
+     * {@code outcome} 空白时按"已解决"处理，非 RESOLVED/REJECTED 直接拒绝。
      */
-    public FeedbackTicket close(PublicId handler, Instant now, String replyText) {
+    public FeedbackTicket close(PublicId handler, Instant now, String replyText, String outcome) {
         if (!HANDLING.equals(state)) {
             throw new IllegalStateException("只有 HANDLING 可以结单，当前 " + state);
+        }
+        String normalized = outcome == null || outcome.isBlank() ? OUTCOME_RESOLVED : outcome.trim();
+        if (!OUTCOME_RESOLVED.equals(normalized) && !OUTCOME_REJECTED.equals(normalized)) {
+            throw new IllegalArgumentException("结单结论必须是 RESOLVED 或 REJECTED，收到 " + outcome);
         }
         boolean replied = replyText != null && !replyText.isBlank();
         return new FeedbackTicket(id, tenantId, accountId, kind, detail, contact,
                 replied ? replyText.trim() : this.reply,
                 replied ? now : this.repliedAt,
-                CLOSED, handler, createdAt, now, version + 1);
+                CLOSED, normalized, handler, createdAt, now, version + 1);
     }
 
     /** 列表/导出安全视图：抹掉联系方式；reply 是要回显给用户的事实，保留。 */
     public FeedbackTicket redacted() {
-        return new FeedbackTicket(id, tenantId, accountId, kind, detail, null, reply, repliedAt, state,
+        return new FeedbackTicket(id, tenantId, accountId, kind, detail, null, reply, repliedAt, state, outcome,
                 handlerId, createdAt, closedAt, version);
     }
 

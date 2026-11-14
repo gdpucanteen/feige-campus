@@ -171,10 +171,10 @@ class V2CampusControllerTest {
     // ------------------------------------------------------------------ 公告
 
     @Test
-    @DisplayName("GET /announcements：200 契约形状（id/title/body/state/publishedAt/createdAt）")
+    @DisplayName("GET /announcements：200 契约形状（id/title/body/audience/state/publishedAt/createdAt）")
     void announcementsReturnContractShape() throws Exception {
         Announcement published = new Announcement(PublicId.random(), TENANT, "期中周调整", "请同学们注意",
-                Announcement.PUBLISHED, T0.minusSeconds(3600), null, 7L, ACCOUNT, 2L, T0);
+                Announcement.AUDIENCE_ALL, Announcement.PUBLISHED, T0.minusSeconds(3600), null, 7L, ACCOUNT, 2L, T0);
         when(operations.liveAnnouncements(any(), eq(TENANT), isNull(), eq(20)))
                 .thenReturn(new CursorPage<>(List.of(published), null, false));
 
@@ -184,6 +184,7 @@ class V2CampusControllerTest {
                 .andExpect(jsonPath("$.items[0].tenantId").value("101"))
                 .andExpect(jsonPath("$.items[0].title").value("期中周调整"))
                 .andExpect(jsonPath("$.items[0].body").value("请同学们注意"))
+                .andExpect(jsonPath("$.items[0].audience").value("ALL"))
                 .andExpect(jsonPath("$.items[0].state").value("PUBLISHED"))
                 .andExpect(jsonPath("$.items[0].publishedAt").value("2026-09-19T07:00:00Z"))
                 .andExpect(jsonPath("$.items[0].createdAt").value("2026-09-19T08:00:00Z"))
@@ -240,8 +241,8 @@ class V2CampusControllerTest {
     @Test
     @DisplayName("GET /activities：200 契约形状；visibleActivities 的租户谓词来自签名态")
     void activitiesReturnContractShape() throws Exception {
-        Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", "本周五晚", 50, 0,
-                Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", "本周五晚", null, 50, 0,
+                Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0, null);
         when(activities.visibleActivities(eq(TENANT), isNull(), eq(20)))
                 .thenReturn(new CursorPage<>(List.of(open), open.id().value(), true));
 
@@ -271,8 +272,8 @@ class V2CampusControllerTest {
     @Test
     @DisplayName("GET /activities/{id}：200 契约形状（低代码 ds-activity-detail 的背书端点）")
     void activityDetailReturnsContractShape() throws Exception {
-        Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", "本周五晚", 50, 0,
-                Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", "本周五晚", null, 50, 0,
+                Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0, null);
         when(activities.byId(STUDENT_TENANT, open.id())).thenReturn(open);
 
         mvc.perform(get("/api/v2/activities/" + open.id().value())
@@ -310,8 +311,8 @@ class V2CampusControllerTest {
     @Test
     @DisplayName("免费活动报名：201 回执，无 payment 字段")
     void freeSignupHasNoPayment() throws Exception {
-        Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", null, 50, 0,
-                Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", null, null, 50, 0,
+                Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0, null);
         ActivitySignup row = ActivitySignup.waitlisted(PublicId.random(), TENANT, open.id(), ACCOUNT, T0);
         when(signups.signup(STUDENT_TENANT, open.id())).thenReturn(
                 new ActivitySignupApplicationService.SignupReceipt(row, open, true));
@@ -327,8 +328,8 @@ class V2CampusControllerTest {
     @Test
     @DisplayName("付费活动报名：201 回执带 PENDING_PAYMENT 与支付意图（收银台参数随单下发）")
     void paidSignupCarriesPaymentIntent() throws Exception {
-        Activity paid = Activity.create(PublicId.random(), TENANT, "付费音乐会", null, 50, 0,
-                Money.ofCnyMinor(2000L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        Activity paid = Activity.create(PublicId.random(), TENANT, "付费音乐会", null, null, 50, 0,
+                Money.ofCnyMinor(2000L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0, null);
         ActivitySignup row = ActivitySignup.pendingPayment(PublicId.random(), TENANT, paid.id(), ACCOUNT,
                 T0.plusSeconds(1800), T0);
         when(signups.signup(STUDENT_TENANT, paid.id())).thenReturn(
@@ -350,8 +351,8 @@ class V2CampusControllerTest {
     @Test
     @DisplayName("取消已支付报名：回执带原路退款单；退款受理与取消走同一事务")
     void cancelPaidSignupReturnsRefund() throws Exception {
-        Activity paid = Activity.create(PublicId.random(), TENANT, "付费音乐会", null, 50, 0,
-                Money.ofCnyMinor(2000L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        Activity paid = Activity.create(PublicId.random(), TENANT, "付费音乐会", null, null, 50, 0,
+                Money.ofCnyMinor(2000L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0, null);
         PublicId paymentId = PublicId.random();
         ActivitySignup cancelled = new ActivitySignup(PublicId.random(), TENANT, paid.id(), ACCOUNT,
                 ActivitySignup.CANCELLED, paymentId, null, T0.plusSeconds(1800), null, T0, T0, 3L);
@@ -429,7 +430,7 @@ class V2CampusControllerTest {
     void feedbackListReturnsMyReplies() throws Exception {
         FeedbackTicket ticket = new FeedbackTicket(PublicId.random(), TENANT, ACCOUNT, "BUG", "页面白屏",
                 null, "已修复，请更新版本", T0.plusSeconds(3600), FeedbackTicket.CLOSED,
-                PublicId.random(), T0, T0.plusSeconds(3600), 2L);
+                FeedbackTicket.OUTCOME_RESOLVED, PublicId.random(), T0, T0.plusSeconds(3600), 2L);
         when(operations.listMyFeedback(any(), isNull(), eq(20)))
                 .thenReturn(new CursorPage<>(List.of(ticket), null, false));
 
@@ -440,6 +441,7 @@ class V2CampusControllerTest {
                 .andExpect(jsonPath("$.items[0].category").value("BUG"))
                 .andExpect(jsonPath("$.items[0].content").value("页面白屏"))
                 .andExpect(jsonPath("$.items[0].state").value("CLOSED"))
+                .andExpect(jsonPath("$.items[0].outcome").value("RESOLVED"))
                 .andExpect(jsonPath("$.items[0].reply").value("已修复，请更新版本"))
                 .andExpect(jsonPath("$.hasMore").value(false));
 

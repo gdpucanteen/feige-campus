@@ -16,6 +16,7 @@ import com.feige.v2.infrastructure.db.platform.JooqContentAccessGateway;
 import com.feige.v2.infrastructure.db.platform.JooqContentReportRepository;
 import com.feige.v2.infrastructure.db.platform.JooqCourseRatingRepository;
 import com.feige.v2.infrastructure.db.platform.JooqCrossTenantReadGateway;
+import com.feige.v2.infrastructure.db.platform.JooqCrossTenantRollupGateway;
 import com.feige.v2.infrastructure.db.platform.JooqDurableJobRepository;
 import com.feige.v2.infrastructure.db.platform.JooqFeedbackTicketRepository;
 import com.feige.v2.infrastructure.db.platform.JooqInboxRepository;
@@ -51,6 +52,7 @@ import com.feige.v2.platform.event.EventReplayService;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.jobs.DurableJobRunner;
 import com.feige.v2.platform.operation.ActivityApplicationService;
+import com.feige.v2.platform.operation.ActivityCancellationNotifier;
 import com.feige.v2.platform.operation.AdminExportJobWorker;
 import com.feige.v2.platform.operation.BoardApplicationService;
 import com.feige.v2.bootstrap.event.PlatformJobDispatcher;
@@ -76,6 +78,7 @@ import com.feige.v2.platform.port.ContentAccessGateway;
 import com.feige.v2.platform.port.ContentReportRepository;
 import com.feige.v2.platform.port.CourseRatingRepository;
 import com.feige.v2.platform.port.CrossTenantReadGateway;
+import com.feige.v2.platform.port.CrossTenantRollupGateway;
 import com.feige.v2.platform.port.DurableJobRepository;
 import com.feige.v2.platform.port.FeedbackTicketRepository;
 import com.feige.v2.platform.port.InboxRepository;
@@ -262,6 +265,11 @@ public class V2PlatformConfiguration {
     }
 
     @Bean
+    CrossTenantRollupGateway crossTenantRollupGateway(DSLContext dsl, TimeProvider time) {
+        return new JooqCrossTenantRollupGateway(dsl, time);
+    }
+
+    @Bean
     AdminExportJobRepository adminExportJobRepository(DSLContext dsl, AesGcmCipher cipher) {
         return new JooqAdminExportJobRepository(dsl, cipher);
     }
@@ -322,6 +330,24 @@ public class V2PlatformConfiguration {
     com.feige.v2.platform.operation.NavConfigService navConfigService(
             com.feige.v2.platform.operation.NavConfigStore store, TimeProvider time) {
         return new com.feige.v2.platform.operation.NavConfigService(store, time);
+    }
+
+    /**
+     * 原生页皮肤存储（V160 {@code page_skin_config} 单行）：原生页页面级令牌覆盖。
+     */
+    @Bean
+    com.feige.v2.platform.operation.PageSkinStore pageSkinStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqPageSkinRepository(dsl);
+    }
+
+    /**
+     * 原生页皮肤服务（V160）：管理端保存即写库并失效本实例缓存，C 端启动/回前台拉取
+     * （/api/v2/page-skins）按当前路由套用。
+     */
+    @Bean
+    com.feige.v2.platform.operation.PageSkinService pageSkinService(
+            com.feige.v2.platform.operation.PageSkinStore store, TimeProvider time) {
+        return new com.feige.v2.platform.operation.PageSkinService(store, time);
     }
 
     /**
@@ -769,10 +795,11 @@ public class V2PlatformConfiguration {
     @Bean
     AdminQueryService adminQueryService(AdminReadGateway read,
                                         CrossTenantReadGateway crossTenant,
+                                        CrossTenantRollupGateway crossTenantRollup,
                                         AdminExportJobRepository exports,
                                         OperationAuditGateway audit,
                                         TimeProvider time) {
-        return new AdminQueryService(read, crossTenant, exports, audit, time);
+        return new AdminQueryService(read, crossTenant, crossTenantRollup, exports, audit, time);
     }
 
     @Bean
@@ -785,8 +812,25 @@ public class V2PlatformConfiguration {
     @Bean
     ActivityApplicationService activityApplicationService(com.feige.v2.platform.port.ActivityRepository activities,
                                                           OperationAuditGateway audit,
-                                                          TimeProvider time) {
-        return new ActivityApplicationService(activities, audit, time);
+                                                          TimeProvider time,
+                                                          com.feige.v2.platform.media.MediaApplicationService media) {
+        return new ActivityApplicationService(activities, audit, time, media);
+    }
+
+    /** 活动结算封账（V161）：状态 CAS + 报名计数快照 + 审计，由控制器放进同一事务。 */
+    @Bean
+    com.feige.v2.platform.operation.ActivitySettlementApplicationService activitySettlementApplicationService(
+            com.feige.v2.platform.port.ActivityRepository activities,
+            com.feige.v2.platform.port.ActivitySignupRepository signups,
+            OperationAuditGateway audit,
+            TimeProvider time) {
+        return new com.feige.v2.platform.operation.ActivitySettlementApplicationService(activities, signups, audit, time);
+    }
+
+    /** 活动取消后给报名人发站内/微信通知（V160）；不参与取消事务，由控制器 afterCommit 调用。 */
+    @Bean
+    ActivityCancellationNotifier activityCancellationNotifier(NotificationApplicationService notifications) {
+        return new ActivityCancellationNotifier(notifications);
     }
 
     /**

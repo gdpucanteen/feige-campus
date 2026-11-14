@@ -1,8 +1,9 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-reports feige-page">
+    <!-- 公共页头（FeigeTopbar）：全站二级页统一 88rpx 高 / 32rpx 居中标题 -->
+    <FeigeTopbar :title="t('mini.reports.pageTitle')" />
     <view class="v2-reports__head">
-      <text class="v2-reports__title">{{ t('mini.reports.pageTitle') }}</text>
       <text class="v2-reports__subtitle">{{ t('mini.reports.subtitle') }}</text>
     </view>
 
@@ -20,15 +21,14 @@
       </view>
     </scroll-view>
 
-    <view v-if="state === 'loading'" class="v2-reports__phase">{{ t('mini.common.loading') }}</view>
-    <view v-else-if="state === 'error'" class="v2-reports__phase">
-      <text class="v2-reports__error">{{ errorText }}</text>
-      <button class="v2-reports__ghost feige-press" @tap="load">{{ t('mini.reports.retry') }}</button>
-    </view>
-    <view v-else-if="filtered.length === 0" class="v2-reports__phase">
-      <text class="v2-reports__empty-title">{{ t('mini.reports.empty') }}</text>
-      <text class="v2-reports__empty-body">{{ t('mini.reports.emptyHint') }}</text>
-    </view>
+    <FeigeSkeleton v-if="state === 'loading'" />
+    <FeigeErrorPhase v-else-if="state === 'error'" :text="errorText" @retry="load" />
+    <FeigeEmpty
+      v-else-if="filtered.length === 0"
+      icon="feige-i-flag-red"
+      :title="t('mini.reports.empty')"
+      :copy="t('mini.reports.emptyHint')"
+    />
 
     <view v-else class="v2-reports__list">
       <view v-for="item in filtered" :key="item.id" class="v2-reports__card">
@@ -48,9 +48,9 @@
           {{ t('mini.reports.viewTarget') }}
         </button>
       </view>
-      <view v-if="loadingMore" class="v2-reports__phase">{{ t('mini.common.loadingMore') }}</view>
-      <view v-else-if="hasMore" class="v2-reports__more feige-press" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
-      <view v-else class="v2-reports__more">{{ t('mini.reports.noMore') }}</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
+      <view v-else-if="hasMore" class="feige-more feige-press" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
+      <view v-else class="feige-more feige-more--end">{{ t('mini.reports.noMore') }}</view>
     </view>
   </view>
 </template>
@@ -67,17 +67,24 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { feigeToast } from '../../shared/toast'
 import type { components } from '@api-schema'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import { usePageTitle } from '../../shared/use-page-title'
 import { listMyReports } from '../../services/api/content'
 import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath } from '../shared/content-status'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmpty from '../shared/FeigeEmpty.vue'
+import FeigeSkeleton from '../shared/FeigeSkeleton.vue'
+import FeigeTopbar from '../shared/FeigeTopbar.vue'
 
 type MyReport = components['schemas']['MyReport']
 type StatusFilter = '' | MyReport['status']
 
 const { t } = useMiniI18n()
+usePageTitle('mini.reports.pageTitle')
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
@@ -153,7 +160,7 @@ function openTarget(item: MyReport): void {
   const url = targetPathOf(item)
   if (!url) return
   void Taro.navigateTo({ url }).catch(() => {
-    void Taro.showToast({ title: t('mini.misc.pageOpenFailed'), icon: 'none' })
+    feigeToast(t('mini.misc.pageOpenFailed'))
   })
 }
 
@@ -184,7 +191,7 @@ async function loadMore(): Promise<void> {
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    void Taro.showToast({ title: errorTextOf(cause, t('mini.reports.loadFailed')), icon: 'none' })
+    feigeToast(errorTextOf(cause, t('mini.reports.loadFailed')))
   } finally {
     loadingMore.value = false
   }
@@ -224,27 +231,20 @@ defineExpose({
   min-height: 100vh;
   background: var(--feige-bg);
   color: var(--feige-text);
-  padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
+  padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
   &__head { display: flex; flex-direction: column; gap: 8rpx; padding: 8rpx 0 18rpx; }
-  &__title { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; }
-  &__subtitle { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  &__subtitle { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
   &__chips { width: 100%; white-space: nowrap; margin-bottom: 16rpx; }
   &__chip-row { display: inline-flex; gap: 14rpx; padding: 4rpx 2rpx 8rpx; }
   &__chip {
-    display: flex; align-items: center; height: 60rpx; padding: 0 26rpx; border-radius: 34rpx;
+    display: flex; align-items: center; height: 60rpx; padding: 0 26rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted);
     text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
     &--on { background: var(--feige-text); text { color: var(--feige-bg); font-weight: 600; } }
   }
-  &__phase {
-    padding: 60rpx 8rpx; display: flex; flex-direction: column; align-items: center; gap: 14rpx;
-    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
-  }
-  &__error { color: var(--feige-danger); }
-  &__empty-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-  &__empty-body { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; text-align: center; }
+  /* loading / error / empty 改走全局 .feige-phase / FeigeErrorPhase / .feige-empty */
   &__list { display: flex; flex-direction: column; gap: 18rpx; }
   &__card {
     background: var(--feige-surface); border-radius: var(--feige-radius-lg);
@@ -254,37 +254,33 @@ defineExpose({
   &__target { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; }
   &__status {
     flex-shrink: 0; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
-    font-size: calc(21rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &--info { background: var(--feige-primary-soft); color: var(--feige-primary); }
-    &--warn { background: rgba(217, 148, 79, 0.16); color: #b06a20; }
-    &--ok { background: rgba(59, 167, 118, 0.16); color: #23794f; }
+    &--warn { background: var(--feige-warning-bg); color: var(--feige-warning); }
+    &--ok { background: var(--feige-success-bg); color: var(--feige-success-text); }
     &--muted { background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   }
   &__reason, &__detail, &__time {
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6;
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6;
   }
   &__detail { color: var(--feige-text); }
   &__decision {
     margin-top: 4rpx; padding: 16rpx 18rpx; border-radius: var(--feige-radius-md);
     background: var(--feige-surface-muted); display: flex; flex-direction: column; gap: 6rpx;
   }
-  &__decision-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-  &__decision-text { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  &__decision-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+  &__decision-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
   &__link {
     align-self: flex-start; margin-top: 4rpx; padding: 0 24rpx; height: 60rpx; line-height: 60rpx;
     border-radius: var(--feige-radius-full); background: transparent; color: var(--feige-primary);
-    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    &::after { border: 1rpx solid var(--feige-primary); border-radius: var(--feige-radius-full); }
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 1PX solid var(--feige-primary); border-radius: var(--feige-radius-full); }
   }
   &__ghost {
     height: 68rpx; line-height: 68rpx; padding: 0 30rpx; border-radius: var(--feige-radius-full);
     background: transparent; color: var(--feige-text-secondary);
     font-size: calc(24rpx * var(--feige-font-scale, 1));
-    &::after { border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-full); }
-  }
-  &__more {
-    padding: 24rpx 0; text-align: center;
-    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+    &::after { border: 1PX solid var(--feige-border); border-radius: var(--feige-radius-full); }
   }
 }
 </style>

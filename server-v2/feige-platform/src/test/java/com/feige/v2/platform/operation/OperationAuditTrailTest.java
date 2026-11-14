@@ -138,6 +138,8 @@ class OperationAuditTrailTest {
         service.closeFeedback(admin, ticketId, "已修复，请升级到新版本");
         assertThat(ticketValue.reply()).isEqualTo("已修复，请升级到新版本");
         assertThat(ticketValue.closedAt()).isEqualTo(T0);
+        assertThat(ticketValue.outcome()).as("旧的三参结单按已解决处理，但仍落明确结论")
+                .isEqualTo(FeedbackTicket.OUTCOME_RESOLVED);
 
         // 结单不写回复：保留受理阶段已写下的答复，而不是抹掉
         ticketValue = FeedbackTicket.open(ticketId, SCHOOL, PublicId.random(), "BUG", "再次闪退", null, T0);
@@ -145,6 +147,35 @@ class OperationAuditTrailTest {
         service.closeFeedback(admin, ticketId, "  ");
         assertThat(ticketValue.reply()).isEqualTo("先看日志");
         assertThat(ticketValue.repliedAt()).isEqualTo(T0);
+        assertThat(ticketValue.outcome()).isEqualTo(FeedbackTicket.OUTCOME_RESOLVED);
+    }
+
+    @Test
+    @DisplayName("V166 结单结论：驳回与解决是两种事实，审计 reason 带结论而不是同一个 CLOSED")
+    void feedbackOutcomeDistinguishesResolvedAndRejected() {
+        service.startHandlingFeedback(admin, ticketId, "已复现");
+        service.closeFeedback(admin, ticketId, "不符合受理范围", FeedbackTicket.OUTCOME_REJECTED);
+
+        assertThat(ticketValue.state()).isEqualTo(FeedbackTicket.CLOSED);
+        assertThat(ticketValue.outcome()).isEqualTo(FeedbackTicket.OUTCOME_REJECTED);
+        assertThat(ticketValue.reply()).isEqualTo("不符合受理范围");
+        assertThat(audit.entries).last()
+                .satisfies(entry -> assertThat(entry.reason()).contains(FeedbackTicket.OUTCOME_REJECTED));
+    }
+
+    @Test
+    @DisplayName("OPEN 也能直接结单：应用层先补受理，终态只写一次库，审计 before 仍是 OPEN")
+    void openFeedbackCanBeClosedDirectly() {
+        service.closeFeedback(admin, ticketId, "重复提交，直接驳回", FeedbackTicket.OUTCOME_REJECTED);
+
+        assertThat(ticketValue.state()).isEqualTo(FeedbackTicket.CLOSED);
+        assertThat(ticketValue.outcome()).isEqualTo(FeedbackTicket.OUTCOME_REJECTED);
+        assertThat(ticketValue.reply()).isEqualTo("重复提交，直接驳回");
+        assertThat(audit.entries).singleElement().satisfies(entry -> {
+            assertThat(entry.action()).isEqualTo("FEEDBACK_CLOSE");
+            assertThat(entry.beforeSummary()).isEqualTo(FeedbackTicket.OPEN);
+            assertThat(entry.afterSummary()).isEqualTo(FeedbackTicket.CLOSED);
+        });
     }
 
     @Test

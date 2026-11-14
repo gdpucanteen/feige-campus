@@ -83,6 +83,7 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     private static final Field<String> F_STATE = field(name("state"), String.class);
     private static final Field<LocalDateTime> F_CREATED = field(name("created_at"), LocalDateTime.class);
     private static final Field<String> F_KIND = field(name("kind"), String.class);
+    private static final Field<String> F_OUTCOME = field(name("outcome"), String.class);
     private static final Field<String> F_TITLE = field(name("title"), String.class);
     private static final Field<String> F_PLACEMENT = field(name("placement"), String.class);
     private static final Field<java.math.BigDecimal> F_SCORE =
@@ -182,7 +183,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                     field(name("author_id"), byte[].class)),
             // user 的 state（= account.status）与认证状态是两件事：前者可按值筛的是账号状态列，
             // 后者是下面那枚推导表达式。两格各登记各的，谁也不替谁。
-            "user", new Filterable(field(name("status"), String.class), List.of(), null, null,
+            // keyword 只登记 display_name：phone_hmac_index 是 HMAC 掩码列，不是"明文可搜列"，
+            // 按它做 LIKE 等于把"猜完整手机号"变成一次可查询的枚举。
+            "user", new Filterable(field(name("status"), String.class),
+                    List.of(field(name("display_name"), String.class)), null, null,
                     ACCOUNT_VERIFICATION));
 
     private static Filterable filterable(String subjectType, SubjectSpec spec) {
@@ -205,6 +209,7 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
         return Map.ofEntries(
                 Map.entry("FEEDBACK_TICKET", new SubjectSpec(table(name("feedback_ticket")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_KIND, "kind", false),
+                                new FieldProjection(F_OUTCOME, "outcome", false),
                                 new FieldProjection(null, "contact_ciphertext", true)))),
                 Map.entry("ANNOUNCEMENT", new SubjectSpec(table(name("announcement")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false)))),
@@ -216,18 +221,23 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 Map.entry("COURSE_MATERIAL", new SubjectSpec(table(name("course_material")), F_ID, F_TENANT, NO_STATE,
                         F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false)))),
                 // ---- 管理端主域路由（小写键 = 控制器传入的 subjectType，见 V2AdminReadController）----
-                // board 表只有 code/name/active/sort_order：V7 起就没有 created_at 列
+                // board 表只有 code/name/description/active/sort_order：V7 起就没有 created_at 列
                 Map.entry("board", new SubjectSpec(table(name("board")), F_ID, F_TENANT, BOARD_STATE,
                         NO_CREATED, List.of(new FieldProjection(F_NAME, "name", false),
+                                new FieldProjection(field(name("description"), String.class), "description", false),
                                 new FieldProjection(F_SORT_ORDER, "sortIndex", false),
+                                new FieldProjection(field(name("verified_only"), Boolean.class), "requiresVerification",
+                                        false),
                                 new FieldProjection(F_CODE, "code", false)))),
                 Map.entry("announcement", new SubjectSpec(table(name("announcement")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false),
+                                new FieldProjection(field(name("audience"), String.class), "audience", false),
                                 new FieldProjection(F_PUBLISH_AT, "publishedAt", false),
                                 new FieldProjection(field(name("expire_at"), LocalDateTime.class),
                                         "offlineAt", false)))),
                 Map.entry("page", new SubjectSpec(table(name("page_template")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_SLUG, "key", false),
+                                new FieldProjection(field(name("page_key"), String.class), "pageKey", false),
                                 new FieldProjection(F_NAME, "name", false),
                                 new FieldProjection(field(name("version"), Long.class), "version", false),
                                 new FieldProjection(field(name("head_revision"), Integer.class), "headRevision", false),
@@ -235,8 +245,13 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 // activity 的时间列是 start_at/end_at/signup_deadline_at：活动档期不是创建时刻
                 Map.entry("activity", new SubjectSpec(table(name("activity")), F_ID, F_TENANT, F_STATE,
                         NO_CREATED, List.of(new FieldProjection(F_TITLE, "title", false),
+                                new FieldProjection(field(name("location"), String.class), "location", false),
+                                new FieldProjection(field(name("cover_media_id"), byte[].class),
+                                        "coverMediaId", false),
                                 new FieldProjection(F_START_AT, "startsAt", false),
                                 new FieldProjection(F_END_AT, "endsAt", false),
+                                new FieldProjection(field(name("settled_at"), LocalDateTime.class),
+                                        "settledAt", false),
                                 new FieldProjection(field(name("capacity"), Integer.class), "capacity", false),
                                 new FieldProjection(field(name("fee_minor"), Long.class), "ticketAmountMinor", false),
                                 new FieldProjection(F_CURRENCY, "currency", false)))),
@@ -253,24 +268,46 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         F_CREATED, List.of(new FieldProjection(F_KIND, "category", false),
                                 new FieldProjection(field(name("account_id"), byte[].class),
                                         "submitterUserId", false)))),
-                // 订单 = 二手 ⋃ 跑腿 双表联合派生表（bizType 区分来源）；列名与契约 AdminOrderRecord 对齐
+                // 订单 = 二手 ⋃ 跑腿 ⋃ 会员支付（bizType 区分来源）；列名与契约 AdminOrderRecord 对齐。
+                // 会员支付来自 payment_order（business_type='VIP'）：它的原生状态词表
+                // （CREATED/AUTHORIZED/PAID/FAILED/CLOSED/REFUNDED_PARTIAL/REFUNDED_FULL）与订单态域不同源，
+                // 所以这里逐值映射到 AdminOrderState，绝不把支付态原样漏进订单态筛选（否则筛选器会出现域外值）。
                 Map.entry("order", new SubjectSpec(
                         table("(select id, tenant_id, order_state as state, amount_minor, currency,"
                                 + " created_at, buyer_id as buyer_user_id, seller_id as seller_user_id,"
-                                + " cast(null as binary(16)) as rider_user_id, 'SECONDHAND' as biz_type"
+                                + " cast(null as binary(16)) as rider_user_id,"
+                                + " cast(null as binary(16)) as payment_id, 'SECONDHAND' as biz_type"
                                 + " from secondhand_order"
                                 + " union all"
                                 + " select id, tenant_id, order_state as state, fee_minor as amount_minor,"
                                 + " currency, created_at, requester_id as buyer_user_id,"
                                 + " cast(null as binary(16)) as seller_user_id, rider_id as rider_user_id,"
-                                + " 'ERRAND' as biz_type"
-                                + " from errand_order) ord"),
+                                + " cast(null as binary(16)) as payment_id, 'ERRAND' as biz_type"
+                                + " from errand_order"
+                                + " union all"
+                                + " select id, tenant_id,"
+                                + " case state"
+                                + " when 'CREATED' then 'CREATED'"      // 建单未授权：和二手 CREATED 同义
+                                + " when 'AUTHORIZED' then 'RESERVED'"  // 资金已预授权未扣款：钱被占住
+                                + " when 'PAID' then 'PAID'"
+                                + " when 'FAILED' then 'CANCELLED'"     // 支付失败 = 本单未成
+                                + " when 'CLOSED' then 'CLOSED'"
+                                + " when 'REFUNDED_PARTIAL' then 'CLOSED'"  // 退款金额看 refundedAmountMinor
+                                + " when 'REFUNDED_FULL' then 'CLOSED'"
+                                + " end as state,"
+                                + " amount_minor, currency, created_at, payer_id as buyer_user_id,"
+                                + " cast(null as binary(16)) as seller_user_id,"
+                                + " cast(null as binary(16)) as rider_user_id,"
+                                + " id as payment_id, 'VIP' as biz_type"
+                                + " from payment_order where business_type = 'VIP') ord"),
                         field(name("ord", "id"), byte[].class),
                         field(name("ord", "tenant_id"), Long.class),
                         field(name("ord", "state"), String.class),
                         field(name("ord", "created_at"), LocalDateTime.class),
                         List.of(new FieldProjection(field(name("ord", "biz_type"), String.class),
                                         "bizType", false),
+                                new FieldProjection(field(name("ord", "payment_id"), byte[].class),
+                                        "paymentId", false),
                                 new FieldProjection(field(name("ord", "amount_minor"), Long.class),
                                         "amountMinor", false),
                                 new FieldProjection(field(name("ord", "currency"), String.class),
@@ -299,6 +336,14 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         F_CREATED, List.of(new FieldProjection(F_KIND, "kind", false),
                                 new FieldProjection(F_TITLE, "title", false),
                                 new FieldProjection(field(name("author_id"), byte[].class), "authorId", false),
+                                // 匿名 persona（V138）：真实 authorId 保留给治理追溯，展示身份用这两列；
+                                // pseudonymId 只作存量行（anon_alias 未回填）派生兜底的种子
+                                new FieldProjection(field(name("anonymous"), Boolean.class), "anonymous", false),
+                                new FieldProjection(field(name("author_pseudonym_id"), byte[].class),
+                                        "authorPseudonymId", false),
+                                new FieldProjection(field(name("anon_alias"), String.class), "anonAlias", false),
+                                new FieldProjection(field(name("anon_avatar_key"), String.class),
+                                        "anonAvatarKey", false),
                                 new FieldProjection(field(name("submitted_at"), LocalDateTime.class),
                                         "submittedAt", false),
                                 // 置顶与折叠是标志位不是状态（V1/V12 两列，Content#pin#collapse 都不动 state）：

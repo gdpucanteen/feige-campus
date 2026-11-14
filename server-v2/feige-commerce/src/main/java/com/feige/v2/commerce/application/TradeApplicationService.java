@@ -61,6 +61,27 @@ public class TradeApplicationService {
 
     private final UnitOfWork unitOfWork;
     private final SecondhandOrderService orderWrites;
+
+    /**
+     * 一批订单的到账期截止时刻（V179）：控制器展示"货款到账期至某时、期满可提现"。
+     *
+     * <p>空表 = 没这回事（未出账 / 已解冻 / 未接线），视图如实省略，不倒推一个时间。
+     */
+    public java.util.Map<PublicId, java.time.Instant> payoutHoldUntilOf(long tenantId,
+                                                                       java.util.Collection<PublicId> orderIds) {
+        return orderWrites.payoutHoldUntilOf(tenantId, orderIds);
+    }
+
+    /**
+     * 本单当前最多能退多少（V184 只读投影）：仲裁队列在裁决前显示上限。
+     *
+     * <p>与退款/取消的同一条口子同源（{@link SecondhandOrderService#refundCeiling}），
+     * 控制器不得自己拿 paidAmount 重算——两处规则一旦走偏，运营会先看到假上限再吃 400。
+     */
+    public Money refundCeilingOf(SecondhandOrder order) {
+        return orderWrites.refundCeiling(order);
+    }
+
     private final SecondhandArbitrationService arbitrationWrites;
     private final SecondhandListingReadService readService;
     /** 审计端口同时承担管理端订单时间线的读路径（与写入同表同形）。 */
@@ -70,7 +91,19 @@ public class TradeApplicationService {
 
     public record PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
                                        String itemTitle, Money price, int quantity, String traceId,
-                                       String pickupAddress, String remark) {
+                                       String pickupAddress, String remark, Money errandFee) {
+
+        /** 不含跑腿费的旧口径：errandFee = 0，与本次合票改动前完全等价。 */
+        public PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
+                                    String itemTitle, Money price, int quantity, String traceId,
+                                    String pickupAddress, String remark) {
+            this(tenantId, listingId, sellerId, buyerId, itemTitle, price, quantity, traceId, pickupAddress,
+                    remark, Money.ZERO_CNY);
+        }
+
+        public PlaceSecondhandOrder {
+            if (errandFee == null) errandFee = Money.ZERO_CNY;
+        }
     }
 
     /** 支付到账通知：由支付上下文（验签 + 复核）投递；本服务仍会回查支付事实，通知本身不作为事实来源。 */
@@ -106,6 +139,17 @@ public class TradeApplicationService {
 
     public record RefundReceipt(long tenantId, PublicId orderId, PublicId ticketId, Money refundedAmount,
                                 String messageId, String traceId) {
+    }
+
+    /**
+     * 退款命令被资金侧拒绝的回执（V177）。
+     *
+     * <p>只有一种情形要落欠款台账：付款方<b>不是</b>担保持有户，而是卖家的收款钱包——那说明货款早已
+     * 放给卖家，他提走了钱，退款自然付不出。担保户退款被拒是另一类异常（余额/冻结问题），
+     * 记成卖家欠款会把平台的账错算到个人头上，所以这里按付款账户严格分开。
+     */
+    public record RefundRejection(long tenantId, PublicId orderId, PublicId payerAccountId, Money amount,
+                                  PublicId ticketId, String reason, String traceId) {
     }
 
     public record FileArbitration(long tenantId, PublicId orderId, PublicId respondentId, String claim,
@@ -196,6 +240,44 @@ public class TradeApplicationService {
     }
 
     /**
+     * 来源失效联动（V155）：二手全额退款时收口它叫出来的跑腿单。
+     * 装配期由 {@code CommerceConfiguration} 用跑腿应用服务的方法引用注入；缺省 noop。
+     */
+    /** V172：把"平台垫付查询"转发给二手写路径（结算放款要用它扣回）。 */
+    /** V173：把售后冻结转发给二手写路径（放款记冻结、提现闸门按台账扣）。 */
+    /** 卖家售后欠款台账（V177）：提现/发布/放款三处闸门与退款被拒回执共用同一个服务实例。 */
+    public void setSellerDebts(SecondhandSellerDebtService sellerDebts) {
+        orderWrites.setSellerDebts(sellerDebts);
+    }
+
+    public void setPayoutHolds(SecondhandPayoutHoldService payoutHolds) {
+        orderWrites.setPayoutHolds(payoutHolds);
+    }
+
+    /**
+     * 交易节点时限（V183）：兜底放款等待与仲裁举证窗，三处共用同一个服务实例——
+     * 写入路径按租户精判、扫描路径按租户算到期时刻。
+     */
+    public void setTradeNodeSettings(SecondhandTradeNodeSettingsService nodeSettings) {
+        orderWrites.setTradeNodeSettings(nodeSettings);
+        arbitrationWrites.setTradeNodeSettings(nodeSettings);
+        readService.setTradeNodeSettings(nodeSettings);
+    }
+
+    /** 跑腿取货判据（未收货取消窗口）转发；缺省不接线 = 严格 NOT_SHIPPED。 */
+    public void setErrandPickup(com.feige.v2.commerce.port.SecondhandErrandPickupPort port) {
+        orderWrites.setErrandPickup(port);
+    }
+
+    public void setErrandAdvances(com.feige.v2.commerce.port.ErrandAdvancePort advances) {
+        orderWrites.setErrandAdvances(advances);
+    }
+
+    public void setErrandInvalidation(com.feige.v2.commerce.port.ErrandSourceInvalidationPort port) {
+        orderWrites.setErrandInvalidation(port);
+    }
+
+    /**
      * 信用分服务后置接线（P1-S8）：compose 里 credit 晚于 trades 构造，用 setter 补线，
      * 让仲裁裁决同事务落败诉扣分（{@code onArbitrationLoss} 从死代码变成生效规则）。
      */
@@ -209,6 +291,14 @@ public class TradeApplicationService {
     /** 二手下单总开关注入（2026-10-28 backlog）：热读 forum_setting。false 时 placeOrder 如实拒绝。 */
     public void setOrderEnabled(java.util.function.BooleanSupplier orderEnabled) {
         this.orderEnabled = java.util.Objects.requireNonNull(orderEnabled, "orderEnabled");
+    }
+
+    /**
+     * 交易时限热供值（2026-11-10）：只影响 SHIPMENT_OVERDUE 与 AUTO_CONFIRM 两类扫描。
+     * 装配层把 {@code TradeDeadlinePolicy} 接进来；不注入时沿用 {@code CommercePolicy} 静态窗口。
+     */
+    public void setTradeDeadlines(com.feige.v2.commerce.domain.support.TradeDeadlineSource deadlines) {
+        readService.setTradeDeadlines(deadlines);
     }
 
     public TradeApplicationService(SecondhandOrderRepository orders,
@@ -387,6 +477,13 @@ public class TradeApplicationService {
     }
 
     /** 退款到账回执：此刻才把订单落到部分/全额退款，并广播终态。 */
+    /** 退款被拒回执（V177）：V179 起只发失败通知，不再记欠款；V181 起准备金也已拆除。 */
+    public SecondhandOrder refundRejected(RefundRejection rejection) {
+        Objects.requireNonNull(rejection, "rejection");
+        Invariant.requireNonNull(rejection.amount(), ErrorCode.VALIDATION_FAILED, "退款被拒回执缺少金额");
+        return unitOfWork.inTransaction(() -> orderWrites.refundRejectedInTx(rejection));
+    }
+
     public SecondhandOrder confirmRefund(RefundReceipt receipt) {
         Objects.requireNonNull(receipt, "receipt");
         Invariant.requireText(receipt.messageId(), ErrorCode.VALIDATION_FAILED, "退款回执缺少 messageId");
@@ -461,6 +558,36 @@ public class TradeApplicationService {
     /** 只返回待处理游标，不自己起线程；调度器逐条回调 {@link #applyTimeout}。 */
     public CursorPage<TimeoutTask> dueTimeouts(TimeoutKind kind, ScanQuery query) {
         return readService.dueTimeouts(kind, query);
+    }
+
+    /** 订单详情倒计时用：与 {@code dueTimeouts(AUTO_CONFIRM)} 同一口径，设置 0 返回 empty。 */
+    public Optional<Instant> autoConfirmDeadline(SecondhandOrder order) {
+        return readService.autoConfirmDeadline(order);
+    }
+
+    /** 买方付款截止（V184）：与 {@code dueTimeouts(PAYMENT_TIMEOUT)} 同一口径，配置成不自动关单时为空。 */
+    public Optional<Instant> paymentDeadline(SecondhandOrder order) {
+        return readService.paymentDeadline(order);
+    }
+
+    /** 卖家发货截止：与 {@code dueTimeouts(SHIPMENT_OVERDUE)} 同一口径，配置成 0 时为空。 */
+    public Optional<Instant> shipmentDeadline(SecondhandOrder order) {
+        return readService.shipmentDeadline(order);
+    }
+
+    /** 兜底放款截止（V183）：与 {@code applyTimeout(AUTO_RELEASE)} 同一口径，钱已放/退款在途时为空。 */
+    public Optional<Instant> autoReleaseDeadline(SecondhandOrder order) {
+        return readService.autoReleaseDeadline(order);
+    }
+
+    /** 退款协商截止（V187）：与 {@code dueTimeouts(REFUND_AUTO_APPROVAL)} 同一口径，窗口关闭时为空。 */
+    public Optional<Instant> refundDecisionDeadline(SecondhandOrder order) {
+        return readService.refundDecisionDeadline(order);
+    }
+
+    /** 评价截止（2026-11-14）：与评价端点同一口径；0=不设限或未完结点为空（客户端据此不显示截止）。 */
+    public Optional<Instant> ratingDeadline(SecondhandOrder order) {
+        return readService.ratingDeadline(order);
     }
 
     /** 单个超时任务的处理入口；条件已不满足（被人工推进）时返回空，调度器据此跳过。 */

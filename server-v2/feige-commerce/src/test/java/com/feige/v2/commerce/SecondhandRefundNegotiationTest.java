@@ -27,6 +27,8 @@ import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -196,6 +198,42 @@ class SecondhandRefundNegotiationTest {
     }
 
     @Test
+    @DisplayName("叫了跑腿但骑手还没取货：买家可以反悔退款，卖家同意也放行（未收货前可取消）")
+    void refundAllowedWhileErrandNotYetPickedUp() {
+        SecondhandOrder paidOrder = paidOrder();
+        SecondhandOrder shipped = service.ship(new ShipOrder(TENANT, paidOrder.orderId(), "ERRAND", null,
+                "跑腿配送", null, "t-pickup"), seller);
+        service.setErrandPickup((tenantId, orderId) -> true);
+
+        PublicId ticketId = PublicId.random();
+        SecondhandOrder requested = service.requestRefund(new RequestRefund(TENANT, shipped.orderId(),
+                ticketId, PRICE, "不想要了", null, "t-pickup"), buyer);
+        assertThat(requested.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+
+        var submission = service.approveRefund(
+                new com.feige.v2.commerce.application.TradeApplicationService.ApproveRefund(TENANT,
+                        shipped.orderId(), ticketId, PRICE, "APPROVAL-1",
+                        "卖家同意取消", "t-pickup"), seller);
+        assertThat(submission.outcome())
+                .isEqualTo(com.feige.v2.commerce.port.SettlementCommandPort.Outcome.ACCEPTED);
+    }
+
+    @Test
+    @DisplayName("骑手已取货：退款仍按已发货拒绝，只能等跑腿单结案或走仲裁")
+    void refundDeniedOnceRiderPickedUp() {
+        SecondhandOrder paidOrder = paidOrder();
+        SecondhandOrder shipped = service.ship(new ShipOrder(TENANT, paidOrder.orderId(), "ERRAND", null,
+                "跑腿配送", null, "t-picked"), seller);
+        service.setErrandPickup((tenantId, orderId) -> false);
+
+        assertThatThrownBy(() -> service.requestRefund(new RequestRefund(TENANT, shipped.orderId(),
+                PublicId.random(), PRICE, "收到货了才反悔", null, "t-picked"), buyer))
+                .isInstanceOf(V2Exception.class)
+                .satisfies(ex -> assertThat(((V2Exception) ex).errorCode())
+                        .isEqualTo(ErrorCode.TRADE_ALREADY_SHIPPED));
+    }
+
+    @Test
     @DisplayName("拒绝不改变商品锁定：订单仍占用该商品，退款终态才归还")
     void rejectionKeepsListingLockedForThisOrder() {
         SecondhandOrder paid = paidOrder();
@@ -229,4 +267,5 @@ class SecondhandRefundNegotiationTest {
     private static ActiveTenant tenant(PublicId actorId) {
         return new ActiveTenant(actorId, TENANT, TENANT, ActorRole.STUDENT, 1L, Set.of());
     }
+
 }

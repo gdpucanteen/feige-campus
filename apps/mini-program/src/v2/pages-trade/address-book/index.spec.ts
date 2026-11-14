@@ -8,7 +8,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 
 const { taro, tradeApi } = vi.hoisted(() => ({
-  taro: { showToast: vi.fn(), navigateTo: vi.fn(), showModal: vi.fn(async () => ({ confirm: true })) },
+  taro: {
+    showToast: vi.fn(),
+    showLoading: vi.fn(),
+    hideLoading: vi.fn(),
+    navigateTo: vi.fn(),
+    showModal: vi.fn(async () => ({ confirm: true })),
+  },
   tradeApi: {
     listAddresses: vi.fn(),
     createAddress: vi.fn(),
@@ -107,10 +113,26 @@ describe('地址簿管理页', () => {
     tradeApi.createAddress.mockResolvedValue({ id: 'addr-new', pointName: '图书馆二楼', isDefault: false })
     await wrapper.find('.v2-abk-form__save').trigger('tap')
     await flushPromises()
+    // withSubmitFeedback 引入一层 async 边界：backToList 的导航落在下一微任务拍，补一拍 flush
+    await flushPromises()
     expect(tradeApi.createAddress).toHaveBeenCalledWith({
       pointName: '图书馆二楼',
       isDefault: false,
     })
     expect(wrapper.find('.v2-abk-form').exists()).toBe(false)
+  })
+
+  it('保存期间 showLoading(mask) 且失败路径也 hideLoading 兜底（提交反馈统一通道）', async () => {
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-abk__add').trigger('tap')
+    await wrapper.findAll('.v2-abk-form__input')[0]!.setValue('图书馆二楼')
+    tradeApi.createAddress.mockRejectedValueOnce(new Error('保存失败'))
+    await wrapper.find('.v2-abk-form__save').trigger('tap')
+    await flushPromises()
+    // 失败路径同样走 finally 收口：showLoading(mask) 开启 → hideLoading 兜底
+    expect(taro.showLoading).toHaveBeenCalledTimes(1)
+    expect(taro.showLoading).toHaveBeenCalledWith({ title: '', mask: true })
+    expect(taro.hideLoading).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
   })
 })

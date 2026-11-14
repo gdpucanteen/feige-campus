@@ -82,3 +82,20 @@
 - `editor-preview` 的 `window.postMessage` 监听无 origin 白名单、Admin 侧 `postMessage(msg, '*')`（`preview-sync.ts:40`）——在 v3 运行时实现时必须改为显式 origin 校验。
 - `BlockRenderer.vue:197` 本地放行 `data:image/` 与 schema 层拒绝 `data:` 不一致——v3 校验统一收敛。
 - 页面负责人列均为"待指派"，由 PM 在评审时落实到人（手册 §2.1 第 4 条要求）。
+
+## 7. 壳页 pageKey 登记（2026-11-10 补齐）
+
+端侧 7 个原生页里已经挂了 `LowcodeShell`（`page-key=`），但这 7 个 key 在 `route-registry.ts` 里**零登记**。表现不是报错而是"安静地不生效"：后台编辑器下拉里没有这些 key ⇒ 运营选不到，配好的 Schema 永远渲染不出来，壳一直走默认插槽。本轮已把它们补进注册表（44 → 51 条），并同步 `route-registry.spec.ts` 的精确键序断言。
+
+| pageKey | 宿主页 | requiresAuth | allowedParams |
+|---|---|---|---|
+| `publish-shell` | `/v2/pages/publish/index` | 是 | 无 |
+| `chat-shell` | `/v2/pages/chat/index` | 是 | `targetUserId` |
+| `content-detail-shell` | `/v2/pages/content-detail/index` | 否 | `articleId` |
+| `dm-list-shell` | `/v2/pages/dm-list/index` | 是 | 无 |
+| `settings-lowcode` | `/v2/pages/lowcode/index` | 是 | 无 |
+| `user-profile-shell` | `/v2/pages/user-profile/index` | 否 | `userId`、`from` |
+| `search-shell` | `/v2/pages-trade/search/index` | 是 | `scope` |
+
+> 壳页不登记 `h5`：它们只在小程序原生页内部使用，H5 入口沿用宿主页那条登记，避免同一路由出现两条登记、`routeRegistrationFor` 命中顺序变成隐式契约。
+

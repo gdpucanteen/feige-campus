@@ -69,7 +69,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="t('admin.v2.clientErrors.resolveTitle')" width="480px">
+    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :title="t('admin.v2.clientErrors.resolveTitle')" width="480px">
       <el-form>
         <el-form-item :label="t('admin.v2.clientErrors.labelReason')">
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="200" :placeholder="t('admin.v2.clientErrors.reasonPlaceholder')" />
@@ -198,10 +198,10 @@ onMounted(() => {
 .v2-client-errors__phase {
   padding: 48px 0;
   text-align: center;
-  color: #646a73;
+  color: var(--feige-text-secondary);
 }
 .v2-client-errors__phase--error {
-  color: #d03050;
+  color: var(--feige-danger-text);
 }
 .v2-client-errors__more {
   display: flex;
@@ -210,13 +210,13 @@ onMounted(() => {
 }
 .v2-client-errors__detail {
   padding: 8px 24px;
-  color: #4b5563;
+  color: var(--feige-text-secondary);
   font-size: 13px;
 }
 .v2-client-errors__stack {
   white-space: pre-wrap;
   word-break: break-all;
-  background: #f5f5f7;
+  background: var(--feige-surface);
   padding: 8px;
   border-radius: 4px;
   font-size: 12px;

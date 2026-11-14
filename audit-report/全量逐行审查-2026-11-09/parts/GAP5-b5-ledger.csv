@@ -1,0 +1,14 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP5-b5,api-contract,packages/api-contract/tests/data-source-registry.spec.ts,88,完整读,88,无问题,,已读 87-88，闭合括号，无问题,GAP5@wave1
+GAP5-b5,api-contract,packages/api-contract/tests/route-registry.spec.ts,231,完整读,231,无问题,,已读 230-231，闭合括号，无问题,GAP5@wave1
+GAP5-b5,server-v2/java,server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandLifecycleService.java,430,完整读,430,无问题,,已读 430，类闭合括号，acceptOwnOrder 委托 accept 无问题,GAP5@wave1
+GAP5-b5,server-v2/java,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqAdminReadGatewayTest.java,379,完整读,379,无问题,,已读 379，类闭合括号，SQL 表计数断言无问题,GAP5@wave1
+GAP5-b5,server-v2/java,server-v2/feige-web/src/main/java/com/feige/v2/web/rest/campus/V2CampusController.java,487,完整读,487,无问题,,已读 487，类闭合括号，parseCursor 校验 PublicId 无问题,GAP5@wave1
+GAP5-b5,server-v2/java,server-v2/feige-web/src/test/java/com/feige/v2/web/rest/campus/V2CampusControllerTest.java,514,完整读,514,无问题,,已读 514，类闭合括号，feedback 401 测试无问题,GAP5@wave1
+GAP5-b5,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeButton.vue,109,完整读,109,无问题,,已读 109，style 闭合标签，无问题,GAP5@wave1
+GAP5-b5,mini-program,apps/mini-program/src/v2/pages/appeal/index.vue,235,完整读,235,无问题,,已读 235，style 闭合标签，无问题,GAP5@wave1
+GAP5-b5,mini-program,apps/mini-program/src/v2/pages/feed/index.weapp.spec.ts,275,完整读,275,无问题,,已读 275，describe 闭合括号，海报失败测试无问题,GAP5@wave1
+GAP5-b5,api-contract,packages/api-contract/tests/component-registry.spec.ts,299,完整读,299,无问题,,已读 299，describe 闭合括号，data-list 绑定测试无问题,GAP5@wave1
+GAP5-b5,docker-v2,docker-v2/nginx/gate/nginx-health,1,完整读,1,无问题,,已读 1 行，内容为 "ok",GAP5@wave1
+GAP5-b5,docker-v2,docker-v2/nginx/gate/write-enabled,1,完整读,1,无问题,,已读 1 行，内容为 "open",GAP5@wave1
+GAP5-b5,docker-v2,docker-v2/rabbitmq/enabled_plugins,1,完整读,1,无问题,,已读 1 行，内容为 [rabbitmq_management,rabbitmq_prometheus].,GAP5@wave1

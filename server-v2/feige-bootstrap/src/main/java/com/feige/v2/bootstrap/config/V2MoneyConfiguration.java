@@ -548,9 +548,19 @@ public class V2MoneyConfiguration {
         return services.ledger();
     }
 
+    /**
+     * 交易资金模式（{@code feige.v2.trade.funds-mode}）：缺省 {@code PLATFORM_COLLECT}
+     * （平台代收 → 买家确认收货后结算进卖家钱包 → 提现，本平台选定的业务口径）。
+     *
+     * <p>{@code MATCH_ONLY} 是切换项：平台只做信息撮合、不碰交易款，用于合规收紧或灰度停收。
+     * 空值/无法识别一律落到 {@code MATCH_ONLY}（宁可少收，不可误开代收）。
+     */
     @Bean
-    PaymentApplicationService paymentApplicationService(MoneyConfiguration.MoneyServices services) {
-        return services.payments();
+    PaymentApplicationService paymentApplicationService(MoneyConfiguration.MoneyServices services,
+            org.springframework.core.env.Environment environment) {
+        PaymentApplicationService payments = services.payments();
+        payments.setTradeFundsMode(environment.getProperty("feige.v2.trade.funds-mode", "PLATFORM_COLLECT"));
+        return payments;
     }
 
     @Bean
@@ -558,9 +568,61 @@ public class V2MoneyConfiguration {
         return services.refunds();
     }
 
+    /**
+     * 售后冻结查询的接线位（V173）：钱包提现闸门要问"这个账户里有多少钱被售后冻着"。
+     *
+     * <p>用可变持有者而不是直接注入二手应用服务：钱模块的 Bean 早于交易组合器构造，
+     * 直接互相依赖会成环。交易侧在 compose 之后 {@code bind} 一次，此后每次提现都读最新值。
+     * 未绑定时恒为零——部署里没有二手交易就保持旧行为。
+     */
+    @Bean
+    PayoutHoldLookup payoutHoldLookup() {
+        return new PayoutHoldLookup();
+    }
+
+    /** V177 卖家售后欠款的可变接线位；{@code owed} 是提现闸门的第二个减项。 */
+    @Bean
+    SellerDebtLookup sellerDebtLookup() {
+        return new SellerDebtLookup();
+    }
+
+    public static final class SellerDebtLookup {
+
+        private volatile java.util.function.BiFunction<Long, com.feige.v2.kernel.id.PublicId,
+                com.feige.v2.kernel.money.Money> lookup =
+                (tenant, wallet) -> com.feige.v2.kernel.money.Money.ZERO_CNY;
+
+        public void bind(java.util.function.BiFunction<Long, com.feige.v2.kernel.id.PublicId,
+                com.feige.v2.kernel.money.Money> source) {
+            this.lookup = java.util.Objects.requireNonNull(source, "source");
+        }
+
+        public com.feige.v2.kernel.money.Money owed(long tenantId, com.feige.v2.kernel.id.PublicId wallet) {
+            return lookup.apply(tenantId, wallet);
+        }
+    }
+
+    /** 售后冻结合计的可变接线位；{@code held} 是提现闸门唯一入口。 */
+    public static final class PayoutHoldLookup {
+
+        private volatile java.util.function.BiFunction<Long, com.feige.v2.kernel.id.PublicId,
+                com.feige.v2.kernel.money.Money> lookup =
+                (tenant, wallet) -> com.feige.v2.kernel.money.Money.ZERO_CNY;
+
+        public void bind(java.util.function.BiFunction<Long, com.feige.v2.kernel.id.PublicId,
+                com.feige.v2.kernel.money.Money> source) {
+            this.lookup = java.util.Objects.requireNonNull(source, "source");
+        }
+
+        public com.feige.v2.kernel.money.Money held(long tenantId, com.feige.v2.kernel.id.PublicId wallet) {
+            return lookup.apply(tenantId, wallet);
+        }
+    }
+
     @Bean
     WalletApplicationService walletApplicationService(MoneyConfiguration.MoneyServices services,
-            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings,
+            PayoutHoldLookup payoutHolds, SellerDebtLookup sellerDebts) {
         WalletApplicationService wallets = services.wallets();
         // 提现总开关（money.withdrawalEnabled，fail-closed）：热读 forum_setting，0=关闭提现，
         // 在冻结分录/登记结算单之前拒绝，不冻结资金、不改账。
@@ -583,6 +645,10 @@ public class V2MoneyConfiguration {
                     .get(com.feige.v2.platform.operation.ForumSettingRegistry.MONEY_PAYOUT_RECONCILE_TIMEOUT_MINUTES);
             return value == null ? 120 : ((Number) value).intValue();
         });
+        // 售后冻结（V173）：可提现 = 账面可用 − 二手订单仍在售后窗口里的货款。
+        wallets.setPayoutHolds(payoutHolds::held);
+        // V177 售后欠款：可提现 = 可用 − 售后冻结 − 欠款（欠款偿还后才解除）。
+        wallets.setSellerDebts(sellerDebts::owed);
         return wallets;
     }
 

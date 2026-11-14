@@ -9,6 +9,7 @@ import java.util.Set;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.application.AdminMfaService;
 import com.feige.v2.identity.domain.HighRiskAction;
+import com.feige.v2.identity.domain.SecurityPolicyDefaults;
 import com.feige.v2.identity.port.AdminIpWhitelistPort;
 import com.feige.v2.identity.port.LoginAuditPort;
 import com.feige.v2.identity.port.SecurityPolicyPort;
@@ -124,10 +125,27 @@ public class V2AdminSecurityController {
     @GetMapping("/policy")
     public PolicyListView listPolicy(HttpServletRequest request) {
         V2AdminRequests.administrator(request);
-        List<PolicyView> items = securityPolicy.findAll().stream()
-                .map(e -> new PolicyView(e.key(), e.value(), e.description(), e.updatedAt()))
+        return new PolicyListView(policyViews());
+    }
+
+    /**
+     * 策略回显统一走这里：{@code password_min_length} 回显"实际生效值"而不是库里原始值。
+     *
+     * <p>校验取"代码底线（10）与配置中较严者"，历史种子写的是 8；若直接回显 8，
+     * 页面会显示"最低 8 位"而实际仍拦 10 位——又是一个看着能设、实际无效的字段。
+     */
+    private List<PolicyView> policyViews() {
+        return securityPolicy.findAll().stream()
+                .map(entry -> new PolicyView(entry.key(), effectiveValueOf(entry), entry.description(),
+                        entry.updatedAt()))
                 .toList();
-        return new PolicyListView(items);
+    }
+
+    private static String effectiveValueOf(SecurityPolicyPort.PolicyEntry entry) {
+        if (!SecurityPolicyDefaults.PASSWORD_MIN_LENGTH.equals(entry.key())) {
+            return entry.value();
+        }
+        return String.valueOf(SecurityPolicyDefaults.passwordMinLength(Map.of(entry.key(), entry.value())));
     }
 
     /** 批量更新策略值；只允许已知键，未知键 400。改库即生效（5s 内扩散）。 */
@@ -142,6 +160,21 @@ public class V2AdminSecurityController {
                 throw ErrorCode.VALIDATION_FAILED.of("未知安全策略键: " + key);
             }
         }
+        // 密码最小长度低于代码底线时显式 400：静默收窄成 10 会让"已保存 8"看起来生效。
+        String minLength = body.values().get(SecurityPolicyDefaults.PASSWORD_MIN_LENGTH);
+        if (minLength != null) {
+            int parsed;
+            try {
+                parsed = Integer.parseInt(minLength.trim());
+            } catch (NumberFormatException malformed) {
+                throw ErrorCode.VALIDATION_FAILED.of("password_min_length 必须是整数: " + minLength);
+            }
+            int floor = SecurityPolicyDefaults.passwordMinLength(Map.of());
+            if (parsed < floor || parsed > 64) {
+                throw ErrorCode.VALIDATION_FAILED.of(
+                        "密码最小长度只能在 " + floor + "~64 之间（代码底线 " + floor + " 位）");
+            }
+        }
         Map<String, String> before = new LinkedHashMap<>();
         for (SecurityPolicyPort.PolicyEntry entry : securityPolicy.findAll()) {
             if (body.values().containsKey(entry.key())) {
@@ -153,9 +186,7 @@ public class V2AdminSecurityController {
         adminAudit.record(actor, SensitiveAction.SECURITY_POLICY_UPDATE, "security_policy", null,
                 "更新平台安全策略", null, summarize(before), summarize(body.values()),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        List<PolicyView> items = securityPolicy.findAll().stream()
-                .map(e -> new PolicyView(e.key(), e.value(), e.description(), e.updatedAt()))
-                .toList();
+        List<PolicyView> items = policyViews();
         return new PolicyListView(items);
     }
 

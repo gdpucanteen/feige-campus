@@ -1,0 +1,52 @@
+> 【作废】口径错误（分母混入 docs/audit-evidence 历史资产），以 _tools/覆盖率终算.md 为准。
+
+ledgers scanned: 94
+bad read_to cells: 51
+universe(核心,扣豁免): 2950 files / 676316 lines
+已读完: 2452 files / 484982 lines
+核心覆盖率: 71.71%
+缺口: 498 files / 70506 lines
+其中 read_to=0(疑似漏填): 333 files
+豁免: 35 files / 1641 lines
+
+TOP 40 缺口:
+  2686    2686  apps/mini-program/src/v2/pages/feed/index.vue  []
+  1988    1988  apps/mini-program/src/v2/pages/publish/index.vue  []
+  1422    1422  apps/mini-program/src/v2/pages/publish/index.spec.ts  []
+  1392    1392  apps/mini-program/src/v2/pages/feed/index.spec.ts  []
+  1373    1373  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/errand/ErrandOrder.java  []
+  1130    1130  server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2CommerceConfiguration.java  []
+  1127    1127  server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2PlatformConfiguration.java  []
+  1112    1112  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/trade/SecondhandOrder.java  []
+   930     930  server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2MoneyConfiguration.java  []
+   871     871  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandOrderService.java  []
+   867   35561  packages/api-contract/generated/typescript/schema.d.ts  [W1-13]
+   818    1702  packages/api-contract/src/lowcode/templates.ts  [W1-13]
+   810     810  apps/mini-program/src/v2/pages/settings/index.vue  []
+   787     787  server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2EndToEndFixture.java  []
+   759     759  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/RiderApplicationService.java  []
+   742     742  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java  []
+   714     714  apps/mini-program/src/v2/pages/profile/index.vue  []
+   656     656  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandListingApplicationService.java  []
+   653     653  server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2IdentityConfiguration.java  []
+   612     612  server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2EventBackedE2EIT.java  []
+   602     602  server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2ContentConfiguration.java  []
+   579     579  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/TradeApplicationService.java  []
+   572     572  server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2SocialConfiguration.java  []
+   511     511  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandFulfillmentConfigService.java  []
+   493     493  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandCompletionService.java  []
+   458     458  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandServiceSupport.java  []
+   445     445  server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqRiderProfileRepository.java  [W1-07]
+   430     430  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandLifecycleService.java  []
+   418     418  apps/mini-program/src/v2/pages/help/index.vue  []
+   416     416  server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/SecondhandArbitrationChainIT.java  []
+   408     762  apps/admin/src/v2/views/login/index.vue  [GAPq4]
+   398     398  server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/identity/JooqRewardRepository.java  [W1-07]
+   392     392  server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/content/ContentValues.java  [W1-07]
+   392     392  server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/identity/JooqStudentVerificationRepository.java  [W1-07]
+   388     388  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/trade/SecondhandListing.java  []
+   388     388  server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/identity/JooqInviteRepository.java  [W1-07]
+   370     370  server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2ContentSocialE2EIT.java  []
+   368     368  server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/errand/ErrandFulfillmentTransitionPolicy.java  []
+   366     366  server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/ConcurrentSettlementIT.java  []
+   354     354  server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/SecondhandWriteAtomicityIT.java  []

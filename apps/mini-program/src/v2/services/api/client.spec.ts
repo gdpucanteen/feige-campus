@@ -660,3 +660,83 @@ describe('Taro 存储与传输适配', () => {
     expect(seen[1].headers['Idempotency-Key']).toBe('another-fixed-key')
   })
 })
+
+describe('死会话原地恢复（登录优化批次）', () => {
+  it('refresh 判死 → 无感重登成功 → 原地重放成功，不触发 unauthorizedHandler', async () => {
+    const state = harness((request, nth) => {
+      // refresh 端点返回坏载荷 → doRefresh 判 dead（业务请求自身先 401 EXPIRED）
+      if (request.url.includes('/auth/refresh')) return json(200, { broken: true })
+      if (nth === 1) return json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', httpStatus: 401 }))
+      return json(200, { ok: true })
+    })
+    const { client, tokens } = makeClient(state)
+    client.onDeadSessionRecovery(async () => {
+      tokens.saveTokens({ accessToken: jwt('tenant-a', 'b'), refreshToken: ['rotated', 'refresh', 'fixture', '1'].join('-'), tokenType: 'Bearer', expiresInSeconds: 900 })
+      return true
+    })
+    const onUnauthorized = vi.fn()
+    client.onUnauthorized(onUnauthorized)
+    const result = await client.get('/api/v2/example')
+    expect(result).toEqual({ ok: true })
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(header(state.requests[0], 'Authorization')).toContain('sig-a')
+    expect(header(state.requests.at(-1)!, 'Authorization')).toContain('sig-b')
+  })
+
+  it('REVOKED 401 → 无感重登成功 → 原地重放，不踢回登录页', async () => {
+    const state = harness((request, nth) => {
+      if (request.url.includes('/auth/refresh')) return json(200, { broken: true })
+      if (nth === 1) return json(401, envelope({ code: 'AUTH_TOKEN_REVOKED', httpStatus: 401 }))
+      return json(200, { ok: 'replayed' })
+    })
+    const { client, tokens } = makeClient(state)
+    client.onDeadSessionRecovery(async () => {
+      tokens.saveTokens({ accessToken: jwt('tenant-a', 'b'), refreshToken: ['rotated', 'refresh', 'fixture', '2'].join('-'), tokenType: 'Bearer', expiresInSeconds: 900 })
+      return true
+    })
+    const onUnauthorized = vi.fn()
+    client.onUnauthorized(onUnauthorized)
+    const result = await client.get('/api/v2/example')
+    expect(result).toEqual({ ok: 'replayed' })
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('恢复失败（handler 返回 false）→ 落回 clear + unauthorizedHandler，原 401 抛出', async () => {
+    const state = harness(() => json(401, envelope({ code: 'AUTH_TOKEN_REVOKED', httpStatus: 401 })))
+    const { client } = makeClient(state)
+    client.onDeadSessionRecovery(async () => false)
+    const onUnauthorized = vi.fn()
+    client.onUnauthorized(onUnauthorized)
+    await expect(client.get('/api/v2/example')).rejects.toMatchObject({ code: 'AUTH_TOKEN_REVOKED' })
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('恢复每 run 只试一次：重放仍 401 时不再重登，直接 clear+登出', async () => {
+    const state = harness(() => json(401, envelope({ code: 'AUTH_TOKEN_REVOKED', httpStatus: 401 })))
+    const { client, tokens } = makeClient(state)
+    let recoveryCalls = 0
+    client.onDeadSessionRecovery(async () => {
+      recoveryCalls += 1
+      tokens.saveTokens({ accessToken: jwt('tenant-a', 'c'), refreshToken: ['rotated', 'refresh', 'fixture', '3'].join('-'), tokenType: 'Bearer', expiresInSeconds: 900 })
+      return true
+    })
+    const onUnauthorized = vi.fn()
+    client.onUnauthorized(onUnauthorized)
+    await expect(client.get('/api/v2/example')).rejects.toMatchObject({ code: 'AUTH_TOKEN_REVOKED' })
+    // 恢复只试了一次，第二次 401 直接走登出
+    expect(recoveryCalls).toBe(1)
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('匿名请求不触发死会话恢复（登录/注册/刷新等 anonymous 请求面）', async () => {
+    const state = harness(() => json(401, envelope({ code: 'AUTH_TOKEN_REVOKED', httpStatus: 401 })))
+    const { client } = makeClient(state)
+    const recovery = vi.fn(async () => true)
+    client.onDeadSessionRecovery(recovery)
+    const onUnauthorized = vi.fn()
+    client.onUnauthorized(onUnauthorized)
+    await expect(client.post('/api/v2/example', { a: 1 }, { anonymous: true })).rejects.toMatchObject({ code: 'AUTH_TOKEN_REVOKED' })
+    expect(recovery).not.toHaveBeenCalled()
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+})

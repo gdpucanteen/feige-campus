@@ -1,0 +1,7 @@
+W1-14|i18n+api-core+ui|packages/i18n/src/locales/zh-TW.json|8843
+W1-14|i18n+api-core+ui|packages/i18n/src/locales/en-US/admin.json|5561
+W1-14|i18n+api-core+ui|packages/i18n/src/locales/en-US/ai.json|10
+W1-14|i18n+api-core+ui|packages/i18n/src/locales/en-US/common.json|56
+W1-14|i18n+api-core+ui|packages/i18n/src/locales/en-US/content.json|66
+W1-14|i18n+api-core+ui|packages/i18n/src/locales/en-US/course.json|11
+W1-14|i18n+api-core+ui|packages/i18n/src/locales/en-US/errand.json|34

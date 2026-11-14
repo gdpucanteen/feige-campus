@@ -24,7 +24,7 @@ type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
 export const IMPLEMENTED_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   'container', 'text', 'rich-text', 'image', 'icon', 'badge', 'button', 'divider', 'spacer',
   'stack', 'row', 'grid', 'card', 'tabs', 'collapse', 'swiper-banner',
-  'data-list', 'data-card', 'empty-state', 'loading-state', 'error-state', 'load-more',
+  'data-list', 'data-card', 'empty-state', 'loading-state', 'error-state', 'load-more', 'wallet-ledger-list', 'feedback-thread-list', 'invite-tier-list', 'help-faq-list', 'errand-order-card', 'secondhand-order-card', 'rider-onboarding-card',
   'activity-entry', 'activity-countdown', 'signup-entry', 'product-info', 'product-gallery',
   'product-purchase-entry', 'login-gate', 'native-order-status',
   // 页面壳族（3.3）：顶栏/底栏/轮播/快捷入口/运营位/公告条
@@ -33,6 +33,10 @@ export const IMPLEMENTED_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   'post-card', 'order-card', 'user-card', 'topic-chip', 'stats-row', 'price-tag', 'status-pill',
   // 表单族：输入框/表单按钮/地址选择器
   'form-input', 'form-button', 'address-picker',
+  // 设置控件族：开关行/单选组（设置页低代码化）
+  'switch-row', 'radio-group',
+  // 设置页语义区块：外观/通知/协议/账号，低代码只管排版样式，原生执行器管行为
+  'settings-appearance', 'settings-notification', 'settings-consent', 'settings-account',
 ])
 
 export type LowcodeNodeViewStatus =

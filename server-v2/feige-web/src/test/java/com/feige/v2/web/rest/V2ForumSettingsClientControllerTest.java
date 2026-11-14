@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -73,12 +74,15 @@ class V2ForumSettingsClientControllerTest {
     @Test
     @DisplayName("GET /forum-settings/client：只下发 client 键子集，非 client 键不出现在响应里")
     void shipsOnlyClientKeys() throws Exception {
-        when(settings.current()).thenReturn(new ForumSettingsService.Resolved(Map.of(
-                ForumSettingRegistry.REACTION_PUBLIC_KINDS, "LIKE,AGREE,INSIGHTFUL,FUNNY,SAD",
-                ForumSettingRegistry.REACTION_PRIMARY_KIND, "LIKE",
-                ForumSettingRegistry.FEED_RECOMMEND_MODE, 1,
-                ForumSettingRegistry.MONEY_WITHDRAWAL_MIN_AMOUNT_MINOR, 100,
-                ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE, 20), 3L));
+        // 从注册表默认起步：client=true 的键已扩到交易/提现/跑腿等十余枚，手写四键的旧夹具
+        // 会让 clientView 对缺键取到 null 并 500。默认起步既覆盖新键，也保留下方显式覆盖。
+        Map<String, Object> values = new HashMap<>(ForumSettingRegistry.DEFAULTS);
+        values.put(ForumSettingRegistry.REACTION_PUBLIC_KINDS, "LIKE,AGREE,INSIGHTFUL,FUNNY,SAD");
+        values.put(ForumSettingRegistry.REACTION_PRIMARY_KIND, "LIKE");
+        values.put(ForumSettingRegistry.FEED_RECOMMEND_MODE, 1);
+        values.put(ForumSettingRegistry.MONEY_WITHDRAWAL_MIN_AMOUNT_MINOR, 100);
+        values.put(ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE, 20);
+        when(settings.current()).thenReturn(new ForumSettingsService.Resolved(values, 3L));
 
         mvc.perform(get("/api/v2/forum-settings/client")
                         .header("Authorization", "Bearer student-token"))

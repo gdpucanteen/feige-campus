@@ -81,6 +81,7 @@ class V2AdminErrandControllerTest {
     private MockMvc mvc;
 
     private InMemoryErrandConfigStore configStore;
+    private InMemorySecondhandErrandPricingRepository pricingStore;
     private InMemoryErrandSlaStore slaStore;
     private InMemoryErrandAppealStore appealStore;
     private com.feige.v2.commerce.application.ErrandSlaTaskService slaTasks;
@@ -105,6 +106,10 @@ class V2AdminErrandControllerTest {
                         configStore, TimeProvider.fixed(V2AdminEndpointHarness.T0),
                         com.feige.v2.kernel.tx.UnitOfWork.passthrough());
         wallets = org.mockito.Mockito.mock(com.feige.v2.money.application.WalletApplicationService.class);
+        pricingStore = new InMemorySecondhandErrandPricingRepository();
+        com.feige.v2.commerce.application.SecondhandErrandPricingService pricing =
+                new com.feige.v2.commerce.application.SecondhandErrandPricingService(pricingStore,
+                        TimeProvider.fixed(V2AdminEndpointHarness.T0));
         com.feige.v2.content.port.AuthorQueryPort authors =
                 org.mockito.Mockito.mock(com.feige.v2.content.port.AuthorQueryPort.class);
         com.feige.v2.platform.media.MediaApplicationService mediaLibrary =
@@ -126,7 +131,7 @@ class V2AdminErrandControllerTest {
                         adminAudit, fixedTime, mediaLibrary),
                 new V2AdminErrandRiderController(errands, adminAudit, fixedTime, wallets, authors, riders,
                         mediaLibrary),
-                new V2AdminErrandConfigController(configs, adminAudit),
+                new V2AdminErrandConfigController(configs, pricing, adminAudit),
                 new V2AdminErrandRiskController(errands, slaTasks, adminAudit, approvals));
     }
 
@@ -240,6 +245,32 @@ class V2AdminErrandControllerTest {
         assertThat(filter.getValue().pendingConfirmation()).isTrue();
         assertThat(filter.getValue().disputeOpen()).isTrue();
         assertThat(filter.getValue().now()).isEqualTo(V2AdminEndpointHarness.T0);
+    }
+
+    @Test
+    @DisplayName("GET /orders：closeKind 进筛选谓词；域外关单方式当场 400，不进应用服务")
+    void listPassesCloseKindFilterAndRejectsUnknown() throws Exception {
+        when(errands.adminPage(anyLong(), any(), any(), anyInt())).thenReturn(new CursorPage<>(
+                List.of(rowOrder()), null, false));
+
+        mvc.perform(get("/api/v2/admin/errand/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("state", "CANCELLED")
+                        .param("closeKind", "SOURCE_INVALIDATED"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<AdminListFilter> filter = ArgumentCaptor.forClass(AdminListFilter.class);
+        verify(errands).adminPage(anyLong(), filter.capture(), isNull(), eq(20));
+        assertThat(filter.getValue().closeKind())
+                .as("关单方式必须原样进谓词：客服按 SOURCE_INVALIDATED 核自动退款，靠的就是这一格")
+                .isEqualTo("SOURCE_INVALIDATED");
+
+        // 关单方式是闭集：拼错一个词不是"筛不到"，是 400（否则页面会拿空页当成"没有这种单"）
+        mvc.perform(get("/api/v2/admin/errand/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("closeKind", "SOURCE_INVALID"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
     @Test
@@ -1274,6 +1305,102 @@ class V2AdminErrandControllerTest {
      * 行事实替身：按 accessor 名喂 rowOf/详情映射读到的最小事实集（answer 一次成型，
      * 避免 {@code when()} 打桩期间再碰 mock 的 UnfinishedStubbing 坑）。
      */
+    // ------------------------------------------------------------------ V164 二手闲置跑腿价目表
+
+    /**
+     * 从未配置过价目表时读出来必须是缺省价（≤1kg ¥3 / ≤3kg ¥5 / ≤5kg ¥8 + 默认卖家承担），
+     * 而不是"未启用"——缺行 ≠ 关闭，否则后台一上来就显示"没开"，运营会以为功能坏了。
+     */
+    @Test
+    @DisplayName("V164 GET /secondhand-pricing：未配置 = 三档缺省价 + 默认卖家承担 + revision 0")
+    void secondhandPricingDefaultsWhenNeverConfigured() throws Exception {
+        mvc.perform(get("/api/v2/admin/errand/secondhand-pricing")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andExpect(jsonPath("$.defaultFeeBearer").value("SELLER"))
+                .andExpect(jsonPath("$.tiers.length()").value(3))
+                .andExpect(jsonPath("$.tiers[0].maxWeightGrams").value(1000))
+                .andExpect(jsonPath("$.tiers[0].feeMinor").value(300))
+                .andExpect(jsonPath("$.tiers[2].maxWeightGrams").value(5000))
+                .andExpect(jsonPath("$.tiers[2].feeMinor").value(800))
+                .andExpect(jsonPath("$.revision").value(0))
+                .andExpect(jsonPath("$.updatedBy").doesNotExist());
+    }
+
+    /**
+     * 保存要点：档位按重量升序重排成 1..N（后台删了中间一档也不留空洞）、revision 1→2、
+     * 每次保存写一条 CONFIG_PUBLISH 审计。
+     */
+    @Test
+    @DisplayName("V164 POST /secondhand-pricing：档位重排 + revision 1→2 + CONFIG_PUBLISH 审计")
+    void secondhandPricingSaveRenumbersTiersAndAudits() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/secondhand-pricing")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-sh-pricing-1")
+                        .contentType("application/json")
+                        .content("{\"tiers\":[{\"tierNo\":5,\"maxWeightGrams\":5000,\"feeMinor\":1000},"
+                                + "{\"tierNo\":2,\"maxWeightGrams\":1000,\"feeMinor\":400}],"
+                                + "\"enabled\":true,\"defaultFeeBearer\":\"SELLER\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.tiers.length()").value(2))
+                .andExpect(jsonPath("$.tiers[0].tierNo").value(1))
+                .andExpect(jsonPath("$.tiers[0].maxWeightGrams").value(1000))
+                .andExpect(jsonPath("$.tiers[0].feeMinor").value(400))
+                .andExpect(jsonPath("$.tiers[1].tierNo").value(2))
+                .andExpect(jsonPath("$.revision").value(1));
+
+        mvc.perform(post("/api/v2/admin/errand/secondhand-pricing")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-sh-pricing-2")
+                        .contentType("application/json")
+                        .content("{\"tiers\":[{\"maxWeightGrams\":1000,\"feeMinor\":300}],"
+                                + "\"enabled\":true,\"defaultFeeBearer\":\"BUYER\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.defaultFeeBearer").value("BUYER"))
+                .andExpect(jsonPath("$.revision").value(2));
+
+        assertThat(audit.appended).hasSize(2);
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.CONFIG_PUBLISH.actionCode());
+        assertThat(audit.appended.get(0).afterSummary()).contains("revision=1");
+        assertThat(audit.appended.get(0).reason()).contains("2 档");
+    }
+
+    /** 两档重量上限相同是配置错误（不是顺序问题）：必须 400，不能自动合并或挑一个。 */
+    @Test
+    @DisplayName("V164 POST /secondhand-pricing：两档重量上限相同 → 400")
+    void secondhandPricingRejectsNonIncreasingWeights() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/secondhand-pricing")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-sh-pricing-3")
+                        .contentType("application/json")
+                        .content("{\"tiers\":[{\"maxWeightGrams\":3000,\"feeMinor\":500},{\"maxWeightGrams\":3000,\"feeMinor\":700},"
+                                + "{\"maxWeightGrams\":1000,\"feeMinor\":300}],"
+                                + "\"enabled\":true,\"defaultFeeBearer\":\"SELLER\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    /** 承担方写错必须 400：静默回落成卖家承担等于偷偷替用户改了一次钱谁出。 */
+    @Test
+    @DisplayName("V164 POST /secondhand-pricing：承担方写错/缺幂等键 → 400")
+    void secondhandPricingRejectsBadBearerAndMissingIdempotency() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/secondhand-pricing")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-sh-pricing-4")
+                        .contentType("application/json")
+                        .content("{\"tiers\":[{\"maxWeightGrams\":1000,\"feeMinor\":300}],"
+                                + "\"enabled\":true,\"defaultFeeBearer\":\"RIDER\"}"))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(post("/api/v2/admin/errand/secondhand-pricing")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"tiers\":[{\"maxWeightGrams\":1000,\"feeMinor\":300}],"
+                                + "\"enabled\":true,\"defaultFeeBearer\":\"SELLER\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
     private static ErrandOrder rowOrder() {
         Map<String, Object> facts = new java.util.HashMap<>();
         facts.put("orderId", ORDER_ID);

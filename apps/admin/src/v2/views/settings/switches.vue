@@ -17,9 +17,10 @@
         :description="t('admin.v2.switches.alertBody')"
       />
 
-      <el-form v-if="values" label-width="180px" class="v2-switches__form">
+      <el-form v-if="values" label-width="208px" class="v2-switches__form">
         <div v-for="group in groups" :key="group.title" class="v2-switches__group">
           <div class="v2-switches__group-title">{{ group.title }}</div>
+          <div v-if="group.note" class="v2-switches__note">{{ group.note }}</div>
           <el-form-item v-for="item in group.items" :key="item.key" :label="item.label">
             <el-switch v-model="draft[item.key]" :active-value="1" :inactive-value="0" />
             <span class="v2-switches__hint">{{ item.hint }}</span>
@@ -81,7 +82,7 @@ interface NumberItem {
   step: number
 }
 
-const groups = computed<Array<{ title: string; items: SwitchItem[]; numbers?: NumberItem[] }>>(() => [
+const groups = computed<Array<{ title: string; note?: string; items: SwitchItem[]; numbers?: NumberItem[] }>>(() => [
   {
     title: t('admin.v2.switches.groupAccount'),
     items: [
@@ -103,6 +104,11 @@ const groups = computed<Array<{ title: string; items: SwitchItem[]; numbers?: Nu
       { key: 'content.postingEnabled', label: t('admin.v2.switches.posting'), hint: t('admin.v2.switches.postingHint') },
       { key: 'social.commentingEnabled', label: t('admin.v2.switches.commenting'), hint: t('admin.v2.switches.commentingHint') },
       { key: 'social.dmEnabled', label: t('admin.v2.switches.dm'), hint: t('admin.v2.switches.dmHint') },
+      {
+        key: 'media.machineReviewEnabled',
+        label: t('admin.v2.switches.mediaMachineReview'),
+        hint: t('admin.v2.switches.mediaMachineReviewHint'),
+      },
     ],
     numbers: [
       { key: 'content.reviewSlaHours', label: t('admin.v2.switches.reviewSlaHours'), hint: t('admin.v2.switches.reviewSlaHoursHint'), min: 1, max: 168, def: 4, step: 1 },
@@ -110,6 +116,8 @@ const groups = computed<Array<{ title: string; items: SwitchItem[]; numbers?: Nu
   },
   {
     title: t('admin.v2.switches.groupCommerce'),
+    // 关键提示：四枚交易时限都是热读，改动不是"只影响新单"
+    note: t('admin.v2.switches.tradeWindowLiveNote'),
     items: [
       {
         key: 'commerce.secondhandPublishEnabled',
@@ -135,6 +143,16 @@ const groups = computed<Array<{ title: string; items: SwitchItem[]; numbers?: Nu
     numbers: [
       { key: 'commerce.secondhandCommentCooldownSeconds', label: t('admin.v2.switches.shCommentCooldown'), hint: t('admin.v2.switches.shCommentCooldownHint'), min: 0, max: 3600, def: 30, step: 5 },
       { key: 'commerce.secondhandCommentDailyLimit', label: t('admin.v2.switches.shCommentDailyLimit'), hint: t('admin.v2.switches.shCommentDailyLimitHint'), min: 0, max: 2000, def: 50, step: 5 },
+      // 2026-11-10：这两项已接进超时扫描（SecondhandListingReadService#dueTimeouts），0=不自动是真实生效的关闭。
+      // 支付超时（V184：commerce.trade.paymentWindowMinutes）同样接进了扫描，下界 5 分钟（0 会让未付款单永久占在售位）。
+      // 其余交易时序键（confirmMode / sellerAutoConfirmHours / disputeWindowDays / payoutCycleDays 等）在状态机里
+      // 还没有对应节点（撮合模式没有"卖家确认收款"档），一律不放进本页，避免"能设但不生效"。
+      { key: 'commerce.trade.paymentWindowMinutes', label: t('admin.v2.switches.tradePaymentWindow'), hint: t('admin.v2.switches.tradePaymentWindowHint'), min: 5, max: 1440, def: 30, step: 5 },
+      { key: 'commerce.trade.refundApproveWindowMinutes', label: t('admin.v2.switches.tradeRefundApproveWindow'), hint: t('admin.v2.switches.tradeRefundApproveWindowHint'), min: 0, max: 2880, def: 120, step: 5 },
+      { key: 'commerce.trade.shipDeadlineHours', label: t('admin.v2.switches.tradeShipDeadline'), hint: t('admin.v2.switches.tradeShipDeadlineHint'), min: 0, max: 720, def: 72, step: 1 },
+      { key: 'commerce.trade.buyerAutoConfirmHours', label: t('admin.v2.switches.tradeBuyerAutoConfirm'), hint: t('admin.v2.switches.tradeBuyerAutoConfirmHint'), min: 0, max: 8760, def: 240, step: 1 },
+      // 二手评价窗口（2026-11-14）：完结后多久内还能评，0=不设限（唯一一个 0 表示放开的时限键）
+      { key: 'commerce.trade.ratingWindowDays', label: t('admin.v2.switches.tradeRatingWindow'), hint: t('admin.v2.switches.tradeRatingWindowHint'), min: 0, max: 90, def: 15, step: 1 },
     ],
   },
   {
@@ -146,6 +164,7 @@ const groups = computed<Array<{ title: string; items: SwitchItem[]; numbers?: Nu
     numbers: [
       { key: 'money.withdrawalMinAmountMinor', label: t('admin.v2.switches.withdrawalMinAmount'), hint: t('admin.v2.switches.withdrawalMinAmountHint'), min: 0, max: 10000000, def: 100, step: 100 },
       { key: 'money.dualApprovalThresholdMinor', label: t('admin.v2.switches.dualApprovalThreshold'), hint: t('admin.v2.switches.dualApprovalHint'), min: 0, max: 100000000, def: 100000, step: 100 },
+      { key: 'money.payoutReconcileTimeoutMinutes', label: t('admin.v2.switches.payoutReconcileTimeout'), hint: t('admin.v2.switches.payoutReconcileTimeoutHint'), min: 5, max: 10080, def: 120, step: 5 },
       { key: 'growth.signInBasePoints', label: t('admin.v2.switches.signInBasePoints'), hint: t('admin.v2.switches.signInBasePointsHint'), min: 0, max: 100, def: 3, step: 1 },
       { key: 'growth.signInMaxPoints', label: t('admin.v2.switches.signInMaxPoints'), hint: t('admin.v2.switches.signInMaxPointsHint'), min: 0, max: 1000, def: 10, step: 1 },
       { key: 'growth.ugcPostDailyCap', label: t('admin.v2.switches.ugcPostDailyCap'), hint: t('admin.v2.switches.ugcPostDailyCapHint'), min: 0, max: 1000, def: 5, step: 1 },
@@ -187,7 +206,9 @@ async function load(): Promise<void> {
   loading.value = true
   try {
     const data = await getForumSettings()
-    values.value = data.values
+    // 新装/清空覆盖时服务端可能回 values=null：这不是“没有配置”，
+    // 而是所有键都走注册表缺省。落成空对象让表单照常渲染默认值，避免整页只剩提示条。
+    values.value = data.values ?? {}
     version.value = data.version
     for (const k of allKeys) {
       draft[k] = Number(data.values?.[k] ?? defaults.value[k])
@@ -251,7 +272,7 @@ onMounted(() => {
 .v2-switches__group-title {
   margin: 18px 0 8px;
   font-weight: 600;
-  color: var(--feige-text-primary, #1f2329);
+  color: var(--feige-text-primary, #182842);
 }
 .v2-switches__num {
   width: 180px;
@@ -259,7 +280,17 @@ onMounted(() => {
 
 .v2-switches__hint {
   margin-left: 12px;
-  color: var(--feige-text-secondary, #646a73);
+  color: var(--feige-text-secondary, #5a6e8a);
   font-size: 12px;
+}
+
+.v2-switches__note {
+  margin: 0 0 8px 12px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--feige-warning, #b7791f);
+  background: var(--feige-warning-bg, #fff6e5);
+  color: var(--feige-text-secondary, #5a6e8a);
+  font-size: 12px;
+  line-height: 1.6;
 }
 </style>

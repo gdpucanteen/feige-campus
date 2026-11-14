@@ -66,6 +66,9 @@ public final class CommerceSettlementWorker {
 
         SecondhandOrder confirmRefund(TradeApplicationService.RefundReceipt receipt);
 
+        /** V177：退款被拒回执（卖家钱包付不出时记账，别的付款方拒绝不记）。 */
+        SecondhandOrder refundRejected(TradeApplicationService.RefundRejection rejection);
+
         static SecondhandSettlementReceipts of(TradeApplicationService service) {
             Objects.requireNonNull(service, "service");
             return new SecondhandSettlementReceipts() {
@@ -77,6 +80,11 @@ public final class CommerceSettlementWorker {
                 @Override
                 public SecondhandOrder confirmRefund(TradeApplicationService.RefundReceipt receipt) {
                     return service.confirmRefund(receipt);
+                }
+
+                @Override
+                public SecondhandOrder refundRejected(TradeApplicationService.RefundRejection rejection) {
+                    return service.refundRejected(rejection);
                 }
             };
         }
@@ -201,7 +209,7 @@ public final class CommerceSettlementWorker {
                                 reason(receipt), command.traceId()));
                     }
                 }
-                case ESCROW_REFUND -> confirmRefund(command, fundsMoved);
+                case ESCROW_REFUND -> confirmRefund(command, fundsMoved, reason(receipt));
                 case RIDER_EARNING -> errands.recordSettlementResult(
                         new ErrandApplicationService.SettlementReceipt(command.tenantId(), command.aggregateId(),
                                 command.businessEventId(), fundsMoved, reason(receipt), command.traceId()));
@@ -233,11 +241,21 @@ public final class CommerceSettlementWorker {
     }
 
     /** 退款回执：工单号嵌在幂等键尾段（<orderId>:ESCROW_REFUND:<ticketId>），按聚合类型路由。 */
-    private void confirmRefund(SettlementCommand command, boolean fundsMoved) {
+    private void confirmRefund(SettlementCommand command, boolean fundsMoved, String rejectionReason) {
         if (!fundsMoved) {
             // 订单保持 REFUND_REQUESTED 与在途工单：重投由 SETTLEMENT_SUBMIT 扫描自动驱动
             // （submit 对 REJECTED 行条件复位重排），人工兜底是管理员以同一工单号 FORCE_REFUND；
             // 这里不得把回执谎报成退款失败终态——那会让订单与队列事实互相矛盾。
+            //
+            // V177：二手侧被拒不等于"什么都不用做"。如果这笔退款的付款方是卖家自己的收款钱包
+            //（货款早已放给他、他提走钱了），这就是一笔"卖家欠买家"的债：记进台账，
+            // 提现/发布两处闸门立刻生效，等他有新进账时这条命令仍按同一幂等键重投成交。
+            // 跑腿侧不记（骑手收益与差价另走补偿工单，见 RIDER_DEBIT 分支的既有口径）。
+            if (SECONDHAND_AGGREGATE.equals(command.aggregateType())) {
+                secondhand.refundRejected(new TradeApplicationService.RefundRejection(command.tenantId(),
+                        command.aggregateId(), command.payerAccountId(), command.amount(),
+                        refundTicketOrNull(command), rejectionReason, command.traceId()));
+            }
             return;
         }
         PublicId ticketId = refundTicketOf(command);
@@ -259,6 +277,20 @@ public final class CommerceSettlementWorker {
                     "退款命令幂等键不含工单号: " + businessEventId);
         }
         return PublicId.parse(businessEventId.substring(separator + REFUND_TICKET_SEPARATOR.length()));
+    }
+
+    /** 被拒分支要在台账里记"这笔记账对应哪张工单"；键尾不是合法工单号时记 null，不让坏键拖垮回执循环。 */
+    private static PublicId refundTicketOrNull(SettlementCommand command) {
+        String businessEventId = command.businessEventId();
+        int separator = businessEventId.lastIndexOf(REFUND_TICKET_SEPARATOR);
+        if (separator < 0) {
+            return null;
+        }
+        try {
+            return PublicId.parse(businessEventId.substring(separator + REFUND_TICKET_SEPARATOR.length()));
+        } catch (RuntimeException malformed) {
+            return null;
+        }
     }
 
     private static String reason(SettlementGateway.SettlementReceipt receipt) {

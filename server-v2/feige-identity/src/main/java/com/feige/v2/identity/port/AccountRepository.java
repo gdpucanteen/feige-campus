@@ -1,5 +1,7 @@
 package com.feige.v2.identity.port;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import com.feige.v2.identity.domain.Account;
@@ -27,4 +29,7 @@ public interface AccountRepository {
 
     /** 管理端按学校翻页；游标是上一页最后一条的 accountId，禁止 offset 分页。 */
     CursorPage<Account> listByTenant(long tenantId, PublicId afterAccountId, int limit);
+
+    /** 已到期的限时封禁（status=DISABLED 且 banned_until <= now）：自动解封任务只处理这批。 */
+    List<Account> findExpiredBans(Instant now, int limit);
 }

@@ -378,6 +378,38 @@ class AdminReadModelIT {
     }
 
     @Test
+    @DisplayName("会员支付单也进订单队列：bizType=VIP、支付态映射成订单态、paymentId 就是支付单 id，且非 VIP 支付不重复成行")
+    void orderSubjectCarriesVipPaymentsWithMappedState() {
+        PublicId payer = PublicId.random();
+        PublicId paid = insertPaymentOrder(payer, "VIP", "PAID");
+        PublicId authorized = insertPaymentOrder(payer, "VIP", "AUTHORIZED");
+        PublicId failed = insertPaymentOrder(payer, "VIP", "FAILED");
+        PublicId secondhandPayment = insertPaymentOrder(payer, "SECONDHAND", "PAID");
+
+        List<AdminRow> rows = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "order", null, 20,
+                AdminReadGateway.AdminFilter.none()).items();
+
+        AdminRow vipRow = onlyRow(rows, paid);
+        assertThat(field(vipRow, "bizType")).isEqualTo("VIP");
+        assertThat(vipRow.state()).as("支付 PAID 原样落到订单态域").isEqualTo("PAID");
+        assertThat(field(vipRow, "amountMinor")).as("会员单金额列也叫 amount_minor").isEqualTo("1500");
+        assertThat(field(vipRow, "buyerUserId")).as("会员单的付款人就是 payer_id").isEqualTo(toUuid(payer).toString());
+        assertThat(field(vipRow, "paymentId")).isEqualTo(toUuid(paid).toString());
+        assertThat(field(vipRow, "sellerUserId")).isNull();
+        assertThat(field(vipRow, "riderUserId")).isNull();
+
+        AdminRow authorizedRow = onlyRow(rows, authorized);
+        assertThat(authorizedRow.state()).as("AUTHORIZED 是'钱被占住未扣款'，映射成 RESERVED，不是 PAID")
+                .isEqualTo("RESERVED");
+
+        AdminRow failedRow = onlyRow(rows, failed);
+        assertThat(failedRow.state()).as("FAILED 不能原样漏进订单态值域，映射成 CANCELLED").isEqualTo("CANCELLED");
+
+        assertThat(rows).as("非 VIP 的支付单不得并进来，否则同一笔二手/跑腿单在队列里出现两次")
+                .extracting(AdminRow::recordId).doesNotContain(secondhandPayment);
+    }
+
+    @Test
     @DisplayName("UNION 派生表上的游标翻页：按 id 升序 keyset，limit+1 决定 hasMore")
     void orderSubjectPagesOverTheDerivedTable() {
         PublicId first = insertSecondhandOrder(PublicId.random(), PublicId.random());
@@ -796,6 +828,59 @@ class AdminReadModelIT {
     }
 
     @Test
+    @DisplayName("论坛设置变更历史跨管理员可见：同租户与别校的 FORUM_SETTINGS_UPDATE 都进历史，而“本人自查”仍只回自己的行")
+    void forumSettingChangesAreVisibleAcrossAdministrators() {
+        // W2-T-P1-001 的反面证据：行内 version/reason 只留最新一份，历史只能来自 append-only 审计。
+        // 这一条同时钉住"历史不是按 actor 收窄"——否则别的管理员改过的全局开关在核查时不可见。
+        PublicId own = audit.record(platformAdmin(), AdminAuditService.SensitiveAction.FORUM_SETTINGS_UPDATE,
+                "forum_setting", null, "关闭提现总开关", null,
+                "money.withdrawalEnabled=1", "money.withdrawalEnabled=0;version=4", "10.1.2.3", null).id();
+        PublicId colleague = audit.record(new ActiveTenant(PublicId.random(), TENANT, TENANT,
+                ActorRole.PLATFORM_ADMIN, 1L, Set.of(ActiveTenant.PLATFORM_SCOPE)),
+                AdminAuditService.SensitiveAction.FORUM_SETTINGS_UPDATE, "forum_setting", null,
+                "重新打开提现", null, "money.withdrawalEnabled=0", "money.withdrawalEnabled=1;version=5",
+                "10.1.2.6", null).id();
+        PublicId otherSchool = audit.record(new ActiveTenant(PublicId.random(), OTHER_TENANT, OTHER_TENANT,
+                ActorRole.PLATFORM_ADMIN, 1L, Set.of(ActiveTenant.PLATFORM_SCOPE)),
+                AdminAuditService.SensitiveAction.FORUM_SETTINGS_UPDATE, "forum_setting", null,
+                "别校平台管理员改全局参数", null, "social.commentPageSize=20",
+                "social.commentPageSize=30;version=6", "10.1.2.7", null).id();
+
+        List<OperationAuditEntry> history = audit.listGlobalChanges(
+                AdminAuditService.SensitiveAction.FORUM_SETTINGS_UPDATE, "forum_setting", null, 200).items();
+
+        assertThat(history).as("全局单行参数的历史必须包含所有操作者的行（同租户 + 别校）")
+                .extracting(OperationAuditEntry::id).contains(own, colleague, otherSchool);
+        assertThat(history).as("动作码是查询的一部分：别的动作不许混进这份历史")
+                .allSatisfy(entry -> assertThat(entry.action()).isEqualTo("FORUM_SETTINGS_UPDATE"));
+        assertThat(history).as("before/after 必须真的从加密列读回原文，而不是空串")
+                .anySatisfy(entry -> {
+                    assertThat(entry.beforeSummary()).isEqualTo("money.withdrawalEnabled=1");
+                    assertThat(entry.afterSummary()).isEqualTo("money.withdrawalEnabled=0;version=4");
+                });
+        assertThat(audit.listForActor(platformAdmin(), OPERATOR, null, 200, AuditFilter.NONE).items())
+                .as("自查视图仍然只到自己那一行（历史端点没有把 listForActor 的收窄放宽）")
+                .extracting(OperationAuditEntry::id).contains(own).doesNotContain(colleague, otherSchool);
+
+        // 倒序 + 游标：id 是 UUIDv7，"最近一次谁改的"必须是第一页第一条；下一页只能比本页最后一条更旧。
+        com.feige.v2.kernel.pagination.CursorPage<OperationAuditEntry> firstPage = audit.listGlobalChanges(
+                AdminAuditService.SensitiveAction.FORUM_SETTINGS_UPDATE, "forum_setting", null, 2);
+        assertThat(firstPage.items()).hasSize(2);
+        assertThat(firstPage.items().get(0).id().value())
+                .as("第一页第一条必须比第二条新（按 id 倒序 = 按时间倒序）")
+                .isGreaterThan(firstPage.items().get(1).id().value());
+        com.feige.v2.kernel.pagination.CursorPage<OperationAuditEntry> secondPage = audit.listGlobalChanges(
+                AdminAuditService.SensitiveAction.FORUM_SETTINGS_UPDATE, "forum_setting",
+                com.feige.v2.kernel.id.PublicId.parse(firstPage.nextCursor()), 2);
+        for (OperationAuditEntry older : secondPage.items()) {
+            assertThat(older.id().value())
+                    .as("游标必须往更旧的方向走，不能把第一页重复回来")
+                    .isLessThan(firstPage.items().get(1).id().value());
+        }
+        assertThat(secondPage.items()).extracting(OperationAuditEntry::id).doesNotContain(otherSchool, colleague);
+    }
+
+    @Test
     @DisplayName("平台管理员的可见集不放宽到别人的行：同租户的他人动作也不许串进来（把 actor 与租户两个谓词分开证）")
     void platformAdminVisibilityDoesNotExtendToOtherActors() {
         audit.record(platformAdmin(), AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE, "content",
@@ -1005,6 +1090,18 @@ class AdminReadModelIT {
         return id;
     }
 
+    /** 支付单：business_type 决定它进不进订单队列（只有 VIP 进），state 是支付域词表。 */
+    private static PublicId insertPaymentOrder(PublicId payer, String businessType, String state) {
+        PublicId id = PublicId.random();
+        jdbc.update("INSERT INTO payment_order (id, tenant_id, payer_id, business_type, business_id,"
+                + " amount_minor, currency, state, channel, out_trade_no, idempotency_key, version,"
+                + " created_at, updated_at)"
+                + " VALUES (?, ?, ?, ?, ?, 1500, 'CNY', ?, 'VIRTUAL', ?, ?, 1, ?, ?)",
+                bytes(id), TENANT, bytes(payer), businessType, bytes(PublicId.random()), state,
+                "PO-" + id.value(), "IDEM-" + id.value(), utc(T0), utc(T0));
+        return id;
+    }
+
     /** 管理端行按 subjectType 定位；同一容器里其它用例会留下别的行，所以只在自己的 id 集合里找。 */
     private static AdminRow onlyRow(List<AdminRow> rows, PublicId recordId) {
         return rows.stream().filter(row -> row.recordId().equals(recordId)).findFirst().orElseThrow(
@@ -1155,13 +1252,28 @@ class AdminReadModelIT {
         assertThat(recordIds(listCourses(scope, "MATH_10"))).containsExactly(literal.value());
         assertThat(recordIds(listCourses(scope, "   高等   "))).as("两端空白先 trim").containsExactly(named.value());
         assertThat(recordIds(listCourses(scope, "不存在的关键字"))).isEmpty();
+    }
 
-        // 用户表的 phone 是 HMAC 索引（掩码列）：给它开 LIKE 等于允许把"猜一个完整手机号"变成一次查询
-        assertThatThrownBy(() -> read.list(AdminReadGateway.TenantScoped.self(tenant, OPERATOR), "user",
-                null, 20, new AdminReadGateway.AdminFilter(null, "138", null, null)))
-                .isInstanceOf(V2Exception.class)
-                .extracting(failure -> ((V2Exception) failure).errorCode())
-                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    @Test
+    @DisplayName("用户关键字只搜 display_name：昵称命中，手机号 HMAC 列不参与 LIKE")
+    void userKeywordSearchesNicknameOnly() {
+        long tenant = 7424L;
+        PublicId xiaoming = insertAccount("小明", tenant);
+        PublicId xiaohong = insertAccount("小红", tenant);
+        // 给小明的 HMAC 索引写一个像手机号的值：若网关把 phone_hmac_index 当可搜列，下面的 "138" 会命中
+        jdbc.update("UPDATE account SET phone_hmac_index = ? WHERE id = ?", "13800000000", bytes(xiaoming));
+        AdminReadGateway.TenantScoped scope = AdminReadGateway.TenantScoped.self(tenant, OPERATOR);
+
+        assertThat(recordIds(read.list(scope, "user", null, 20,
+                new AdminReadGateway.AdminFilter(null, "小明", null, null)).items()))
+                .as("display_name 是明文可搜列").containsExactly(xiaoming.value());
+        assertThat(recordIds(read.list(scope, "user", null, 20,
+                new AdminReadGateway.AdminFilter(null, "小红", null, null)).items()))
+                .containsExactly(xiaohong.value());
+        assertThat(recordIds(read.list(scope, "user", null, 20,
+                new AdminReadGateway.AdminFilter(null, "138", null, null)).items()))
+                .as("手机号 HMAC 索引不是可搜列：搜 138 绝不能命中 phone 列")
+                .isEmpty();
     }
 
     private static List<AdminRow> listCourses(AdminReadGateway.TenantScoped scope, String keyword) {

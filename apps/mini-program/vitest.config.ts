@@ -14,6 +14,11 @@ export default defineConfig({
     globals: true,
     // Keep mocks isolated between tests, matching the admin test environment.
     clearMocks: true,
+    // 每个文件的首条用例要一次性完成 i18n 语言包加载 + 页面挂载，空跑就要 2.2~2.3s
+    // （2026-11-14 实测 campus 首例 2030ms / errand-publish 首例 2287ms）。全量 184 文件并行时
+    // CPU 争抢会把这段顶到 5s 默认上限之上，表现是"随机 1~3 条报超时、单跑全绿"——
+    // 追了两轮的 flaky 根因就在这里，不是用例逻辑。抬到 15s 留足余量。
+    testTimeout: 15000,
     // 契约时间是带时区的 date-time，页面渲染换算到用户本地时区（formatDateTime 的既定语义）。
     // 测试进程钉在 UTC：期望值按 UTC 字符串硬编码后，在任何时区的机器（含 UTC 的 CI）上结果一致。
     env: {

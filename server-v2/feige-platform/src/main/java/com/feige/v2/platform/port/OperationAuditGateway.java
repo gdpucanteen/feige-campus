@@ -56,6 +56,20 @@ public interface OperationAuditGateway {
     CursorPage<OperationAuditEntry> listVisibleToPlatformAdmin(PublicId actorId, long actorTenantId,
                                                                PublicId cursor, int limit, AuditFilter filter);
 
+    /**
+     * 全局单行配置的变更历史：按动作码（可选目标类型）列出**所有操作者**写下的行。
+     *
+     * <p>为什么这一条不能复用上面两条：那两个方法都以 {@code actorId} 收窄，用途是"看我自己做过什么"。
+     * 全局配置（{@code forum_setting} 单行，无 {@code tenant_id}）需要的恰恰相反——"这一行被谁、
+     * 什么时候、从什么改成什么"，漏掉别人的行就等于没有历史。所以这里按动作码取行、不按租户或操作者收窄，
+     * <b>可见性责任上移到调用层</b>：只有持有该配置写权限键（{@code forum.settings} = 平台管理员）的路由
+     * 才能调用，且查询的动作码是常量、不接受客户端传入，跨校业务数据不会被这条口子读走。
+     *
+     * <p>不做成通用"任意 action 跨租户查"：那等于把审计表的跨租户读能力交给一个查询参数。
+     */
+    CursorPage<OperationAuditEntry> listByActionAcrossTenants(String action, String targetType,
+                                                             PublicId cursor, int limit);
+
     Optional<OperationAuditEntry> findById(PublicId id);
 
     /**

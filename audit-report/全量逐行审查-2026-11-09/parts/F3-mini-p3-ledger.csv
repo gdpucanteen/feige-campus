@@ -1,0 +1,39 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/FeigeAddressPicker.vue,644,完整读,644,有问题,F3-P2-002,地址簿面板；三态/空态/失败重试齐全；saveErrorTextOf 按展示文案匹配错误码致专属提示失效,W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/FeigeBottomSheet.vue,228,完整读,228,无问题,,"已读 1-228，无问题；双状态动画/H5 滚动锁计数/Esc 关闭均正确",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/FeigeEmojiPicker.spec.ts,131,完整读,131,无问题,,"已读 1-131，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/FeigeEmojiPicker.vue,201,完整读,201,无问题,,"已读 1-201，无问题；长按连删 timer 在 unmount 清理",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/FeigeErrorPhase.spec.ts,41,完整读,41,无问题,,"已读 1-41，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/FeigeErrorPhase.vue,56,完整读,56,无问题,,"已读 1-56，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/hidden-contents.spec.ts,83,完整读,83,无问题,,"已读 1-83，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/hidden-contents.ts,66,完整读,66,无问题,,"已读 1-66，无问题；本地 FIFO 300 条边界已注释",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/NotificationReportOutcome.spec.ts,143,完整读,143,无问题,,"已读 1-143，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/NotificationsPanel.spec.ts,209,完整读,209,无问题,,"已读 1-209，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/NotificationsPanel.vue,805,完整读,805,有问题,F3-P2-003;F3-P3-001,双源合并/代际守卫/实时帧合并窗扎实；切只看未读整页白屏、REPLY/FOLLOW/DM 文案非响应式,W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/OnboardingGuide.vue,217,完整读,217,无问题,,"已读 1-217，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/page-utils.spec.ts,250,完整读,250,无问题,,"已读 1-250，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/page-utils.ts,234,完整读,234,无问题,,"已读 1-234，无问题；金额整数分运算/时区换算/错误族划分严谨",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/PrivacyAuthorizationSheet.spec.ts,85,完整读,85,无问题,,"已读 1-85，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/PrivacyAuthorizationSheet.vue,146,完整读,146,无问题,,"已读 1-146，无问题；agreePrivacyAuthorization 官方骨架",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/reaction-kinds.spec.ts,81,完整读,81,无问题,,"已读 1-81，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/reaction-kinds.ts,65,完整读,65,无问题,,"已读 1-65，无问题；失败不写缓存可重试",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/ReactionPanel.vue,113,完整读,113,无问题,,"已读 1-113，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/reactions.ts,27,完整读,27,无问题,,"已读 1-27，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/report-guard.spec.ts,62,完整读,62,无问题,,"已读 1-62，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/report-guard.ts,52,完整读,52,无问题,,"已读 1-52，无问题",W1-16p3
+F3-mini-p3,shared,apps/mini-program/src/v2/pages/shared/report-reasons.ts,36,完整读,36,无问题,,"已读 1-36，无问题",W1-16p3
+F3-mini-p3,subscribe-manage,apps/mini-program/src/v2/pages/subscribe-manage/index.config.ts,5,完整读,5,无问题,,"已读 1-5，无问题",W1-16p3
+F3-mini-p3,subscribe-manage,apps/mini-program/src/v2/pages/subscribe-manage/index.spec.ts,150,完整读,150,无问题,,"已读 1-150，无问题",W1-16p3
+F3-mini-p3,subscribe-manage,apps/mini-program/src/v2/pages/subscribe-manage/index.vue,199,完整读,199,有问题,F3-P3-004,三态/H5 不渲染假按钮/未配置禁用均正确；reauthorize 无 catch 网络失败无提示,W1-16p3
+F3-mini-p3,tasks,apps/mini-program/src/v2/pages/tasks/index.config.ts,5,完整读,5,有问题,F3-P2-001,enablePullDownRefresh:true 但页面无 usePullDownRefresh 处理器,W1-16p3
+F3-mini-p3,tasks,apps/mini-program/src/v2/pages/tasks/index.spec.ts,100,完整读,100,无问题,,"已读 1-100，无问题",W1-16p3
+F3-mini-p3,tasks,apps/mini-program/src/v2/pages/tasks/index.vue,140,完整读,140,有问题,F3-P2-001;F3-P3-002,领取有 busyCode 防连点；下拉刷新无处理器；未知任务 code 兜底成 TRADE 名,W1-16p3
+F3-mini-p3,topic-feed,apps/mini-program/src/v2/pages/topic-feed/index.config.ts,6,完整读,6,无问题,,"已读 1-6，无问题",W1-16p3
+F3-mini-p3,topic-feed,apps/mini-program/src/v2/pages/topic-feed/index.spec.ts,305,完整读,305,无问题,,"已读 1-305，无问题",W1-16p3
+F3-mini-p3,topic-feed,apps/mini-program/src/v2/pages/topic-feed/index.vue,314,完整读,314,无问题,,"已读 1-314，无问题；停用终态/代际守卫/分享不复制死链/批量取链均正确",W1-16p3
+F3-mini-p3,topics,apps/mini-program/src/v2/pages/topics/index.config.ts,6,完整读,6,无问题,,"已读 1-6，无问题",W1-16p3
+F3-mini-p3,topics,apps/mini-program/src/v2/pages/topics/index.spec.ts,161,完整读,161,无问题,,"已读 1-161，无问题",W1-16p3
+F3-mini-p3,topics,apps/mini-program/src/v2/pages/topics/index.vue,151,完整读,151,有问题,F3-P3-003,空/错/终态齐全；contentCount 未判 undefined,W1-16p3
+F3-mini-p3,user-profile,apps/mini-program/src/v2/pages/user-profile/index.config.ts,4,完整读,4,无问题,,"已读 1-4，无问题",W1-16p3
+F3-mini-p3,user-profile,apps/mini-program/src/v2/pages/user-profile/index.spec.ts,578,完整读,578,无问题,,"已读 1-578，无问题",W1-16p3
+F3-mini-p3,user-profile,apps/mini-program/src/v2/pages/user-profile/index.vue,662,完整读,662,有问题,F3-P3-005,关注/私信/拉黑/举报均有防连点与失败提示；橱窗封面取链串行可批量化,W1-16p3

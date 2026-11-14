@@ -115,6 +115,8 @@ class ErrandV4FulfillmentFlowTest {
     private final CommerceFakes.ErrandSlaTasks slaTasks = new CommerceFakes.ErrandSlaTasks();
     private final CommerceFakes.ReceiptCodes codec = new CommerceFakes.ReceiptCodes("4321");
     private final CommerceFakes.DisplayCipher displayCipher = new CommerceFakes.DisplayCipher();
+    /** V154 来源联动：二手订单事实来源（只在"来源 = 二手订单"的用例里预置数据）。 */
+    private final CommerceFakes.SecondhandOrders secondhandOrders = new CommerceFakes.SecondhandOrders();
 
     private final PublicId publisherId = PublicId.random();
     private final PublicId riderId = PublicId.random();
@@ -138,7 +140,7 @@ class ErrandV4FulfillmentFlowTest {
     private final ErrandApplicationService service = new ErrandApplicationService(orders, settlements, payments,
             riders, notifications, idempotency, events, audit, identifiers, time, policy,
             UnitOfWork.passthrough(), evidenceService, locationService, receiptCodeService, disputes,
-            phoneWindows, new CommerceFakes.RiderProfiles());
+            phoneWindows, new CommerceFakes.RiderProfiles(), secondhandOrders);
 
     /** P1-15：DELIVERY_TIMEOUT 的告警出口，装配根后置注入（与生产同一条路径）。 */
     private final ErrandSlaTaskService slaTaskService = new ErrandSlaTaskService(slaTasks,

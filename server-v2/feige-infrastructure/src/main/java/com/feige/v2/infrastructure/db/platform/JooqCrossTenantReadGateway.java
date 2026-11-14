@@ -64,11 +64,9 @@ public final class JooqCrossTenantReadGateway implements CrossTenantReadGateway 
 
     @Override
     public List<String> availableMetrics() {
-        return dsl.selectDistinct(METRIC)
-                .from(CROSS_VIEW)
-                .orderBy(METRIC)
-                .limit(1000)
-                .fetch(row -> row.get(METRIC));
+        // 字典先于数据存在：新库/空视图时也必须能列出指标，否则"没数据→没指标→校验失败"
+        // 会把派生的第一条数据永远挡在门外。视图里的 distinct 只用于诊断，不作为权威。
+        return com.feige.v2.platform.operation.CrossTenantMetricCatalog.METRICS;
     }
 
     private CrossMetric map(Record row) {

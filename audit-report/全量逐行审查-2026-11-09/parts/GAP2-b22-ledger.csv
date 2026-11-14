@@ -1,0 +1,46 @@
+slice,module,file,lines,status,read_to_line,verdict,finding_ids,note,reviewer
+GAP2-b22,admin-sys+shell,apps/admin/src/router/routes-smoke.spec.ts,188,完整读,188,无问题,,已读 2-188，路由冒烟测试覆盖视图挂载/name 唯一/404 兜底，mock 隔离合理，GAP2@wave1
+GAP2-b22,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeProductGallery.vue,23,完整读,23,有问题,GAP2-b22-P3-002,声明 showThumbs/autoplay 未使用，GAP2@wave1
+GAP2-b22,mini-program,apps/mini-program/src/v2/lowcode/render/components/LowcodeActivityCountdown.vue,19,完整读,19,无问题,,已读 2-19，倒计时组件 onMounted/onBeforeUnmount 清理定时器正确，GAP2@wave1
+GAP2-b22,mini-program,apps/mini-program/src/v2/lowcode/render/theme.ts,19,完整读,19,无问题,,已读 2-19，纯 re-export 从 api-contract 主题注册表，GAP2@wave1
+GAP2-b22,repo,docker-v2/alertbridge/server.test.mjs,120,完整读,120,无问题,,已读 2-120，覆盖配置拒绝/路由/payload 格式化/HMAC 签名/并发上限/失败恢复，断言充分，GAP2@wave1
+GAP2-b22,packages,packages/ui/src/ErrorBoundary.vue,69,完整读,69,无问题,,已读 2-69，onErrorCaptured 返回 false 阻止冒泡，重试清错误态，GAP2@wave1
+GAP2-b22,repo,docker-v2/alertbridge/server.mjs,6,完整读,6,有问题,GAP2-b22-P2-001,绑定 0.0.0.0 且入站无认证（同 app.mjs），GAP2@wave1
+GAP2-b22,admin-sys+shell,apps/admin/src/layout/index.vue,852,完整读,852,有问题,GAP2-b22-P3-003,审批角标 catch 空块无日志；其余布局/切校/登出/权限过滤逻辑完整，GAP2@wave1
+GAP2-b22,admin-sys+shell,apps/admin/src/layout/layout-interactions.spec.ts,198,完整读,198,无问题,,已读 2-198，覆盖登出/profile/身份加载/BUG-6 回归，mock 合理，GAP2@wave1
+GAP2-b22,admin-sys+shell,apps/admin/src/layout/layout-views.spec.ts,91,完整读,91,无问题,,已读 2-91，验证 me({skipCache:true}) 调用与 App.vue 挂载，GAP2@wave1
+GAP2-b22,admin-sys+shell,apps/admin/src/layout/menu.spec.ts,56,完整读,56,无问题,,已读 2-56，菜单↔路由一致性门禁，用真实路由表无 mock，GAP2@wave1
+GAP2-b22,admin-sys+shell,apps/admin/src/router/index.spec.ts,271,完整读,271,无问题,,已读 2-271，守卫逻辑覆盖会话门/权限复判/自指向死循环熔断/fail-open，GAP2@wave1
+GAP2-b22,repo,scripts/v2/fixtures/import-parity-sample.json,42,完整读,42,无问题,,已读 2-42，对账通过夹具含账务借贷平衡样例，GAP2@wave1
+GAP2-b22,repo,scripts/v2/fixtures/import-parity-bad-sample.json,39,完整读,39,无问题,,已读 2-39，反向夹具含外键悬空/金额不平/PII 泄露四类缺陷，GAP2@wave1
+GAP2-b22,packages,packages/ui/src/types.ts,36,完整读,36,无问题,,已读 2-36，Skeleton/LoadingButton/EmptyState 类型定义，GAP2@wave1
+GAP2-b22,repo,docker-v2/alertbridge/app.mjs,182,完整读,182,有问题,GAP2-b22-P2-001,入站 POST 无认证；其余 HTTPS 校验/HMAC 签名/重试/限流/健康检查逻辑正确，GAP2@wave1
+GAP2-b22,packages,packages/ui/src/EmptyState.vue,58,完整读,58,无问题,,已读 2-58，图标枚举回退/action 事件 emit 正确，GAP2@wave1
+GAP2-b22,packages,packages/ui/src/components.spec.ts,377,完整读,377,无问题,,已读 2-377，5 组件逐分支断言含 localStorage 异常/卸载监听清理/无 localStorage 环境，GAP2@wave1
+GAP2-b22,packages,packages/ui/vitest.config.ts,31,完整读,31,无问题,,已读 2-31，覆盖率棘轮 100/100/100/93 含不可达分支说明，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/OutboxRepositoryJooqPurgeTest.java,47,完整读,47,无问题,,已读 2-47，语句形状断言 DELETE 限 PUBLISHED+published_at<=截止+LIMIT，GAP2@wave1
+GAP2-b22,admin-sys+shell,apps/admin/src/router/router-table.spec.ts,32,完整读,32,无问题,,已读 2-32，无 mock 导入真路由表断言 name 唯一+主干路由在场，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/search/UnconfiguredSearchIndexAdapterTest.java,55,完整读,55,无问题,,已读 2-55，upsert/search 显式 10008/delete 安全空操作，fail-closed，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/storage/S3BlobStorageAdapterTest.java,141,完整读,141,无问题,,已读 2-141，钉条件写/Range 读/HEAD 映射/预签名/aclv 签名绑定，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/storage/S3VerificationEvidenceAdapterTest.java,119,完整读,119,无问题,,已读 2-119，覆写不带 If-None-Match/.purge 硬门/空载荷出网前拒，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/storage/UnconfiguredBlobStorageAdapterTest.java,69,完整读,69,无问题,,已读 2-69，全路径 fail-closed 断言含错误码 10008+503+文案，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/storage/UnconfiguredMediaAccessAdapterTest.java,50,完整读,50,无问题,,已读 2-50，requireUsable/signFor 显式拒绝/release 安全空操作，GAP2@wave1
+GAP2-b22,packages,packages/api-contract/package.json,29,完整读,29,无问题,,已读 2-29，私包/openapi-typescript 生成脚本，GAP2@wave1
+GAP2-b22,packages,packages/api-contract/tsconfig.json,18,完整读,18,无问题,,已读 2-18，strict+bundler resolution+含 generated，GAP2@wave1
+GAP2-b22,packages,packages/api-contract/vitest.config.ts,26,完整读,26,无问题,,已读 2-26，node 环境+@contract alias，GAP2@wave1
+GAP2-b22,packages,packages/api-contract/src/index.ts,43,完整读,43,无问题,,已读 2-43，导出幂等键模式/禁用租户字段/禁用分页字段/重试错误码/lowcode 注册表，GAP2@wave1
+GAP2-b22,packages,packages/api-contract/tests/generated-sync.spec.ts,139,完整读,139,无问题,,已读 2-139，VC-166 生成物同步门禁含 EOL 归一+负对照，GAP2@wave1
+GAP2-b22,packages,packages/api-core/package.json,17,完整读,17,无问题,,已读 2-17，私包+vitest coverage，GAP2@wave1
+GAP2-b22,packages,packages/api-core/tsconfig.json,15,完整读,15,无问题,,已读 2-15，strict+bundler+exclude spec，GAP2@wave1
+GAP2-b22,packages,packages/api-core/vitest.config.ts,24,完整读,24,无问题,,已读 2-24，覆盖率棘轮 98/98/100/96 含不可达分支说明，GAP2@wave1
+GAP2-b22,packages,packages/api-core/src/index.spec.ts,265,完整读,265,无问题,,已读 2-265，LRU/Base64 往返/退避/401 写请求不重试全覆盖，GAP2@wave1
+GAP2-b22,packages,packages/api-core/src/index.ts,189,完整读,189,有问题,GAP2-b22-P3-001;GAP2-b22-P3-005,PageResult 含 V1 分页字段与契约矛盾；encodeBase64Utf8 catch 静默返回原文，GAP2@wave1
+GAP2-b22,packages,packages/ui/package.json,30,完整读,30,无问题,,已读 2-30，私包+vue3.5+@feige/i18n 依赖，GAP2@wave1
+GAP2-b22,packages,packages/ui/tsconfig.json,18,完整读,18,无问题,,已读 2-18，ES2022+strict+DOM lib，GAP2@wave1
+GAP2-b22,admin-sys+shell,apps/admin/src/test/i18n-probe.spec.ts,19,完整读,19,无问题,,已读 2-19，验证组件拿到的是真实译文而非 key，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqStatsCounterGatewayTest.java,122,完整读,122,无问题,,已读 2-122，原子 upsert 断言含表名限定歧义列防护/租户收窄/键集扫描，GAP2@wave1
+GAP2-b22,mini-infra,apps/mini-program/src/theme.json,22,完整读,22,无问题,,已读 2-22，亮/暗色 tab/nav 配色，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/platform/JooqSearchMirrorStoreTest.java,300,完整读,300,无问题,,已读 2-300，策略下推/可见性白名单/键集扫描/LIKE 转义/热词 upsert 全覆盖，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/CommerceFakesErrandAdminQueryTest.java,281,完整读,281,无问题,,已读 2-281，救援队列排序/复合游标/筛选谓词/来源反查/关单方式全覆盖，GAP2@wave1
+GAP2-b22,mini-infra,apps/mini-program/src/project.config.json,24,完整读,24,有问题,GAP2-b22-P3-004,appid 为 touristappid 占位，GAP2@wave1
+GAP2-b22,server-v2,server-v2/feige-platform/src/test/java/com/feige/v2/platform/search/IndexBuildRunTest.java,90,完整读,90,无问题,,已读 2-90，索引构建运行时状态机含版本递增/剩余 clamp/成功失败终态，GAP2@wave1

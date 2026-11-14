@@ -333,3 +333,33 @@ events:
           type: string
           minLength: 2
           maxLength: 500
+  errand.riderInvited:
+    eventType: errand.riderInvited
+    eventVersion: 1
+    aggregateType: errand_rider_invite
+    producer: commerce
+    category: TRADE
+    priority: HIGH
+    consumedBy: [notification]
+    description: 管理端定向邀约骑手接单（V175，ErrandRiderInviteService#invite 落库后投递）：收件人=被邀骑手（aggregateId 即 inviteId），站内信与 App 红点提示"有一单点名叫你接"。只写邀约、不改订单状态——接单仍由骑手本人走 POST /errand/orders/{id}/accept。事件投递失败不回滚邀约。
+    payload:
+      type: object
+      required: [orderId, riderId, inviteId, orderNo, ttlMinutes]
+      additionalProperties: false
+      properties:
+        orderId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        riderId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        inviteId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        orderNo:
+          type: string
+          minLength: 1
+          maxLength: 64
+        ttlMinutes:
+          type: string
+          pattern: '^[0-9]+$'

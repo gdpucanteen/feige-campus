@@ -32,6 +32,27 @@ public final class AgreementDocument {
     public static final String KEY_RIDER_AGREEMENT = "RIDER_AGREEMENT";
     public static final String KEY_MEMBERSHIP_AGREEMENT = "MEMBERSHIP_AGREEMENT";
 
+    /*
+     * 规则中心（V165）：协议之外的四类运营规则与两类公示，与协议共用同一张表、同一套
+     * DRAFT→PUBLISHED→OFFLINE 状态机。分键而不是塞进 USER_AGREEMENT 的原因：
+     *   - 平台规则需要单独版本号与单独生效时间（用户协议改版和版规改版不是同一件事）；
+     *   - 举报/处罚话术要能引用"违反《社区公约》第 N 条"，需要一个稳定的文档标识；
+     *   - 留证：监管检查时"规则是否公示、何时公示"要能按文档粒度回答。
+     */
+
+    /** 社区公约（论坛言行、版块规则的上位规则）。 */
+    public static final String KEY_COMMUNITY_CONVENTION = "COMMUNITY_CONVENTION";
+    /** 二手交易规则（发布、验货、发货、退款、禁售清单入口）。 */
+    public static final String KEY_TRADING_RULES = "TRADING_RULES";
+    /** 跑腿服务规则（下单、接单、超时、遗失、加价、保险）。 */
+    public static final String KEY_ERRAND_RULES = "ERRAND_RULES";
+    /** 纠纷处理规则（举证、时限、平台介入、处理结果与申诉）。 */
+    public static final String KEY_DISPUTE_RULES = "DISPUTE_RULES";
+    /** 未成年人保护规则（年龄门槛、监护人同意、青少年模式说明）。 */
+    public static final String KEY_MINOR_PROTECTION = "MINOR_PROTECTION";
+    /** 平台主体信息公示（经营者名称、统一社会信用代码、ICP/EDI、客服与投诉渠道）。 */
+    public static final String KEY_PLATFORM_INFO = "PLATFORM_INFO";
+
     private final String docKey;
     private final String title;
     private final String content;

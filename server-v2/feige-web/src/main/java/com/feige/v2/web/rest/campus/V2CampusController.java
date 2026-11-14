@@ -153,7 +153,8 @@ public class V2CampusController {
     }
 
     /** 契约 {@code UserAnnouncement}：只回已发布态，body 是公告正文（公告本就是发给全校读的）。 */
-    public record UserAnnouncementView(String id, String tenantId, String title, String body, String state,
+    public record UserAnnouncementView(String id, String tenantId, String title, String body, String audience,
+                                              String state,
                                        Instant publishedAt, Instant createdAt) {
     }
 
@@ -165,6 +166,7 @@ public class V2CampusController {
                 AdminStateVocabulary.requirePresent("Announcement.title", announcement.title(),
                         announcement.id()),
                 announcement.body(),
+                announcement.audience(),
                 AdminStateVocabulary.requireEmitted("Announcement.state", announcement.state(),
                         announcement.id()),
                 announcement.publishAt(), announcement.createdAt());
@@ -199,9 +201,10 @@ public class V2CampusController {
      * 上的真实事实（占座数，不含候补与已取消），不再是"没这个事实就不发"的缺席字段。
      * {@code capacity = 0} 表示不限名额——客户端不要把它渲染成"0/0"。
      */
-    public record UserActivityView(String id, String tenantId, String title, String description, String state,
-                                   Integer capacity, Long ticketAmountMinor, String currency, Instant startsAt,
-                                   Instant endsAt, Integer signedUpCount) {
+    public record UserActivityView(String id, String tenantId, String title, String description, String location,
+                                   String state, Integer capacity, Long ticketAmountMinor, String currency,
+                                   Instant startsAt, Instant endsAt, Integer signedUpCount,
+                                   PublicId coverMediaId) {
     }
 
     public record UserActivityPage(List<UserActivityView> items, String nextCursor, boolean hasMore) {
@@ -328,9 +331,10 @@ public class V2CampusController {
         return new UserActivityView(activity.id().value(), V2Wire.tenant(activity.tenantId()),
                 AdminStateVocabulary.requirePresent("Activity.title", activity.title(), activity.id()),
                 activity.description(),
+                activity.location(),
                 AdminStateVocabulary.requireEmitted("Activity.state", activity.state(), activity.id()),
                 activity.capacity(), activity.fee().minor(), activity.fee().currency(),
-                activity.startsAt(), activity.endsAt(), activity.signedUpCount());
+                activity.startsAt(), activity.endsAt(), activity.signedUpCount(), activity.coverMediaId());
     }
 
     // ------------------------------------------------------------------ 板块
@@ -350,8 +354,8 @@ public class V2CampusController {
     }
 
     /** 契约 {@code Board}（用户侧子集）：state 由 active 位推导，本出口恒为 ACTIVE。 */
-    public record UserBoardView(String id, String tenantId, String name, String slug, Boolean requiresVerification,
-                                Integer sortIndex, String state) {
+    public record UserBoardView(String id, String tenantId, String name, String slug, String description,
+                                Boolean requiresVerification, Integer sortIndex, String state) {
     }
 
     public record UserBoardPage(List<UserBoardView> items, String nextCursor, boolean hasMore) {
@@ -360,7 +364,7 @@ public class V2CampusController {
     private static UserBoardView boardView(Board board) {
         return new UserBoardView(board.id().value(), V2Wire.tenant(board.tenantId()),
                 AdminStateVocabulary.requirePresent("Board.name", board.name(), board.id()),
-                board.code(), board.verifiedOnly(), board.sortOrder(),
+                board.code(), board.description(), board.verifiedOnly(), board.sortOrder(),
                 AdminStateVocabulary.requireEmitted("Board.state",
                         board.active() ? "ACTIVE" : "INACTIVE", board.id()));
     }
@@ -388,6 +392,7 @@ public class V2CampusController {
                 AdminStateVocabulary.requireEmitted("Feedback.category", ticket.kind(), ticket.id()),
                 ticket.detail(),
                 AdminStateVocabulary.requireEmitted("Feedback.state", ticket.state(), ticket.id()),
+                AdminStateVocabulary.emitOrOmit("Feedback.outcome", ticket.outcome()),
                 ticket.reply(), ticket.createdAt(), ticket.repliedAt());
     }
 
@@ -449,7 +454,7 @@ public class V2CampusController {
     }
 
     /** 契约 {@code Feedback} 的用户侧列表投影：不含租户/提交者/联系方式，保留回复事实。 */
-    public record FeedbackView(String id, String category, String content, String state, String reply,
+    public record FeedbackView(String id, String category, String content, String state, String outcome, String reply,
                                Instant createdAt, Instant repliedAt) {
     }
 

@@ -141,6 +141,64 @@ class TradeApplicationServiceTransactionBoundaryTest {
                 placed.orderId(), TENANT, TradeApplicationService.TimeoutKind.PAYMENT_TIMEOUT, T0), "t"));
     }
 
+    @Test
+    @DisplayName("任务截止时刻优先于启动快照：热设置把发货窗口改成 1h 后，执行侧必须真关单")
+    void timeoutTaskDeadlineOverridesStaticPolicyWindow() {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        SecondhandOrder paid = paidOrder(seller, buyer);
+        orders.put(paid);
+        time.advance(Duration.ofHours(2));
+
+        var task = new TradeApplicationService.TimeoutTask(paid.orderId(), TENANT,
+                TradeApplicationService.TimeoutKind.SHIPMENT_OVERDUE, T0.plus(Duration.ofHours(1)));
+
+        assertThat(service.applyTimeout(task, "t-ship-1h"))
+                .as("静态窗口是 3 天，但任务已带 1h 截止时刻：不能再按快照判一次把它丢掉")
+                .isPresent();
+        assertThat(orders.findById(paid.orderId()).orElseThrow().orderState())
+                .isEqualTo(com.feige.v2.commerce.domain.trade.TradeOrderState.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("买家自动确认同样以任务截止时刻为准：静态 10 天不能压住热设置的 1h")
+    void autoConfirmTaskDeadlineOverridesStaticPolicyWindow() {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        SecondhandOrder shipped = shippedOrder(seller, buyer);
+        orders.put(shipped);
+        time.advance(Duration.ofHours(2));
+
+        var task = new TradeApplicationService.TimeoutTask(shipped.orderId(), TENANT,
+                TradeApplicationService.TimeoutKind.AUTO_CONFIRM, T0.plus(Duration.ofHours(1)));
+
+        assertThat(service.applyTimeout(task, "t-auto-1h")).isPresent();
+        assertThat(orders.findById(shipped.orderId()).orElseThrow().orderState())
+                .isEqualTo(com.feige.v2.commerce.domain.trade.TradeOrderState.COMPLETED);
+    }
+
+    /** 已发货待确认的订单：发货事实与时间戳都按领域迁移写入。 */
+    private SecondhandOrder shippedOrder(PublicId seller, PublicId buyer) {
+        SecondhandOrder paid = paidOrder(seller, buyer);
+        return paid.markShipped(new SecondhandOrder.ShipmentProof("SELF", null, "自送", T0),
+                com.feige.v2.commerce.domain.support.Supervision.byParty(seller, ActorRole.STUDENT, "测试发货", T0),
+                com.feige.v2.commerce.domain.trade.TradeOrderState.PAID, paid.version());
+    }
+
+    /** 已付款待发货的订单：领域状态按真实迁移序列推进，不伪造中间态。 */
+    private SecondhandOrder paidOrder(PublicId seller, PublicId buyer) {
+        SecondhandOrder open = SecondhandOrder.open(new SecondhandOrder.NewOrder(
+                PublicId.random(), TENANT, "NO-TX-" + PublicId.random().value(), PublicId.random(), seller, buyer,
+                "二手教材", Money.ofCnyMinor(10_000L), T0, null, null));
+        SecondhandOrder reserved = open.reserve(
+                com.feige.v2.commerce.domain.trade.TradeOrderState.CREATED, open.version(), T0);
+        return reserved.confirmPayment(new SecondhandOrder.PaymentConfirmation(PublicId.random(),
+                Money.ofCnyMinor(10_000L), PublicId.random(), PublicId.random(), T0),
+                com.feige.v2.commerce.domain.support.Supervision.bySystem(PublicId.random(),
+                        "test-payment", "AP-TEST", T0),
+                com.feige.v2.commerce.domain.trade.TradeOrderState.RESERVED, reserved.version());
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     /** 在事务边界前后取增量：无论业务成功或抛错，边界内计数必须恰好 +1。 */

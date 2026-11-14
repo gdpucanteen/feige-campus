@@ -2,6 +2,7 @@ package com.feige.v2.web.rest.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -15,7 +16,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Optional;
 import java.time.Duration;
+import java.time.Instant;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
@@ -125,6 +128,178 @@ class V2SecondhandOrderControllerTest {
                 .isEqualTo("明天能发吗");
         assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
         assertThat(key.getValue().value()).isEqualTo(V2CommerceEndpointHarness.IDEMPOTENCY_KEY);
+    }
+
+    @Test
+    @DisplayName("合票（买家承担）：下单命令带上后台按公斤档位算出的跑腿费，与商品款一起付")
+    void errandFeeForMergedTicket() throws Exception {
+        SecondhandListing weighted = SecondhandListing.publish(new SecondhandListing.NewListing(
+                V2CommerceEndpointHarness.LISTING, V2CommerceEndpointHarness.TENANT_A,
+                V2CommerceEndpointHarness.COUNTERPARTY, "九成新的机械键盘", "箱说全，可当面验",
+                SecondhandListing.ConditionLevel.LIKE_NEW, V2CommerceEndpointHarness.PRICE, "数码", List.of(),
+                SecondhandListing.ContactPolicy.DM_ONLY, false, false, V2CommerceEndpointHarness.T0,
+                "宿舍区 5 栋快递驿站", null, null, 2_500));
+        when(listings.detail(any(), any())).thenReturn(weighted);
+        when(trades.placeOrder(any(), any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        com.feige.v2.commerce.application.SecondhandErrandPricingService pricing =
+                mock(com.feige.v2.commerce.application.SecondhandErrandPricingService.class);
+        when(pricing.current(V2CommerceEndpointHarness.TENANT_A))
+                .thenReturn(com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.DEFAULTS);
+        when(pricing.resolveFee(V2CommerceEndpointHarness.TENANT_A, 2_500))
+                .thenReturn(java.util.Optional.of(new com.feige.v2.commerce.application.SecondhandErrandPricingService.PricedFee(
+                        Money.ofCnyMinor(500),
+                        com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.DEFAULTS.tiers().get(1), 2_500, false)));
+
+        MockMvc merged = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors(),
+                        payments, wallets, ledger,
+                        com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L),
+                        commercePolicy, null, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), null, pricing,
+                        buyerBearer()),
+                V2CommerceEndpointHarness.tenants());
+
+        merged.perform(post("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(createJson()))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<PlaceSecondhandOrder> command = ArgumentCaptor.forClass(PlaceSecondhandOrder.class);
+        verify(trades).placeOrder(command.capture(), any(), any());
+        org.assertj.core.api.Assertions.assertThat(command.getValue().errandFee())
+                .as("2.5kg 落在 1–3kg 档 ⇒ ¥5 与商品款一张票收")
+                .isEqualTo(Money.ofCnyMinor(500));
+    }
+
+    // ------------------------------------------------------------ 跑腿送达发货档
+
+    private MockMvc mvcWithErrand(com.feige.v2.commerce.application.ErrandApplicationService errands) {
+        return V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors(),
+                        payments, wallets, ledger,
+                        com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L),
+                        commercePolicy, null, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), errands, null, null),
+                V2CommerceEndpointHarness.tenants());
+    }
+
+    private static String errandShipJson() {
+        return "{\"deliveryMode\":\"ERRAND\"}";
+    }
+
+    @Test
+    @DisplayName("跑腿送达发货：来源单上已有已付跑腿单 ⇒ 发货落 ERRAND 档，无运单号")
+    void errandDeliveryMarksOrderShipped() throws Exception {
+        var errands = mock(com.feige.v2.commerce.application.ErrandApplicationService.class);
+        when(errands.sourceLink(anyLong(), any(), any())).thenReturn(java.util.Optional.of(
+                new com.feige.v2.commerce.application.ErrandApplicationService.ErrandSourceLink(
+                        "E-1", "PAID", V2CommerceEndpointHarness.T0, true)));
+        when(trades.ship(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvcWithErrand(errands).perform(post("/api/v2/secondhand/orders/" + V2CommerceEndpointHarness.ORDER.value()
+                                + "/ship")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(errandShipJson()))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<com.feige.v2.commerce.application.TradeApplicationService.ShipOrder> command =
+                ArgumentCaptor.forClass(com.feige.v2.commerce.application.TradeApplicationService.ShipOrder.class);
+        verify(trades).ship(command.capture(), any());
+        org.assertj.core.api.Assertions.assertThat(command.getValue().carrierCode()).isEqualTo("ERRAND");
+    }
+
+    @Test
+    @DisplayName("跑腿送达发货：跑腿单还没收到钱 ⇒ 409，不许空手把订单标成已发")
+    void errandDeliveryRequiresPaidErrand() throws Exception {
+        var errands = mock(com.feige.v2.commerce.application.ErrandApplicationService.class);
+        when(errands.sourceLink(anyLong(), any(), any())).thenReturn(java.util.Optional.of(
+                new com.feige.v2.commerce.application.ErrandApplicationService.ErrandSourceLink(
+                        "E-2", "UNPAID", V2CommerceEndpointHarness.T0, false)));
+
+        mvcWithErrand(errands).perform(post("/api/v2/secondhand/orders/" + V2CommerceEndpointHarness.ORDER.value()
+                                + "/ship")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(errandShipJson()))
+                .andExpect(status().isConflict());
+        verify(trades, never()).ship(any(), any());
+    }
+
+    @Test
+    @DisplayName("跑腿送达发货：这笔订单根本没有跑腿任务 ⇒ 409")
+    void errandDeliveryWithoutErrandIsRejected() throws Exception {
+        var errands = mock(com.feige.v2.commerce.application.ErrandApplicationService.class);
+        when(errands.sourceLink(anyLong(), any(), any())).thenReturn(java.util.Optional.empty());
+
+        mvcWithErrand(errands).perform(post("/api/v2/secondhand/orders/" + V2CommerceEndpointHarness.ORDER.value()
+                                + "/ship")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(errandShipJson()))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("合票（卖家包邮）：卖家承担时下单不多收一分钱")
+    void sellerBearerAddsNoErrandFee() throws Exception {
+        SecondhandListing weighted = SecondhandListing.publish(new SecondhandListing.NewListing(
+                V2CommerceEndpointHarness.LISTING, V2CommerceEndpointHarness.TENANT_A,
+                V2CommerceEndpointHarness.COUNTERPARTY, "九成新的机械键盘", "箱说全，可当面验",
+                SecondhandListing.ConditionLevel.LIKE_NEW, V2CommerceEndpointHarness.PRICE, "数码", List.of(),
+                SecondhandListing.ContactPolicy.DM_ONLY, false, false, V2CommerceEndpointHarness.T0,
+                "宿舍区 5 栋快递驿站", null, null, 2_500));
+        when(listings.detail(any(), any())).thenReturn(weighted);
+        when(trades.placeOrder(any(), any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        com.feige.v2.commerce.application.SecondhandErrandPricingService pricing =
+                mock(com.feige.v2.commerce.application.SecondhandErrandPricingService.class);
+        when(pricing.current(V2CommerceEndpointHarness.TENANT_A))
+                .thenReturn(com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.DEFAULTS);
+
+        MockMvc sellerPaid = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors(),
+                        payments, wallets, ledger,
+                        com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L),
+                        commercePolicy, null, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), null, pricing,
+                        bearerOf(com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer.SELLER)),
+                V2CommerceEndpointHarness.tenants());
+
+        sellerPaid.perform(post("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(createJson()))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<PlaceSecondhandOrder> command = ArgumentCaptor.forClass(PlaceSecondhandOrder.class);
+        verify(trades).placeOrder(command.capture(), any(), any());
+        org.assertj.core.api.Assertions.assertThat(command.getValue().errandFee().isZero())
+                .as("卖家承担＝包邮，买家实付只有商品款")
+                .isTrue();
+    }
+
+    private static com.feige.v2.commerce.application.SecondhandListingErrandBearerService buyerBearer() {
+        return bearerOf(com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer.BUYER);
+    }
+
+    private static com.feige.v2.commerce.application.SecondhandListingErrandBearerService bearerOf(
+            com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer bearer) {
+        return new com.feige.v2.commerce.application.SecondhandListingErrandBearerService(
+                new com.feige.v2.commerce.port.SecondhandListingErrandBearerRepository() {
+            @Override
+            public java.util.Optional<com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer> find(
+                    long tenantId, PublicId listingId) {
+                return java.util.Optional.of(bearer);
+            }
+
+            @Override
+            public void save(long tenantId, PublicId listingId,
+                             com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer value,
+                             java.time.Instant at) {
+            }
+        });
     }
 
     @Test
@@ -337,6 +512,93 @@ class V2SecondhandOrderControllerTest {
                 .andExpect(jsonPath("$.version").value(3))
                 .andExpect(jsonPath("$.createdAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.confirmedAt").value("2026-03-01T02:00:00Z"));
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders/{id}：货款还在到账期里 ⇒ 下发 payoutHoldUntil（卖家据此知道几号能提现）")
+    void detailCarriesPayoutHoldUntilWhileHeld() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.releasedOrder());
+        when(trades.payoutHoldUntilOf(anyLong(), any())).thenReturn(java.util.Map.of(
+                V2CommerceEndpointHarness.ORDER, java.time.Instant.parse("2026-03-02T02:00:00Z")));
+
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payoutHoldUntil").value("2026-03-02T02:00:00Z"));
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders/{id}：没到账期（未放款/已解冻/未接线）⇒ payoutHoldUntil 整格缺席，不倒推时间")
+    void detailOmitsPayoutHoldUntilWithoutHold() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.releasedOrder());
+
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payoutHoldUntil").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders/{id}：完结单在评价窗口内 ⇒ 下发 ratingDeadlineAt；窗口不设限/未完结时整格缺席")
+    void detailCarriesRatingDeadlineOnlyWhenWindowOpen() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.releasedOrder());
+        when(trades.ratingDeadline(any())).thenReturn(java.util.Optional.of(
+                java.time.Instant.parse("2026-03-16T02:00:00Z")));
+
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ratingDeadlineAt").value("2026-03-16T02:00:00Z"));
+
+        when(trades.ratingDeadline(any())).thenReturn(java.util.Optional.empty());
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ratingDeadlineAt").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders/{id}：这笔交易叫过跑腿 ⇒ 详情带 errand（单号/状态/发起时刻），买家卖家都能看到")
+    void detailCarriesErrandLinkWhenTradeHasErrand() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.releasedOrder());
+        com.feige.v2.commerce.application.ErrandApplicationService errandService =
+                mock(com.feige.v2.commerce.application.ErrandApplicationService.class);
+        when(errandService.sourceLink(anyLong(), eq("SECONDHAND_ORDER"), any())).thenReturn(java.util.Optional.of(
+                new com.feige.v2.commerce.application.ErrandApplicationService.ErrandSourceLink(
+                        "ER-20261107-0007", "ACCEPTED", java.time.Instant.parse("2026-11-07T02:00:00Z"))));
+
+        MockMvc withErrand = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors(),
+                        payments, wallets, ledger,
+                        com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L),
+                        commercePolicy, null, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), errandService),
+                V2CommerceEndpointHarness.tenants());
+
+        withErrand.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errand.orderNo").value("ER-20261107-0007"))
+                .andExpect(jsonPath("$.errand.state").value("ACCEPTED"))
+                .andExpect(jsonPath("$.errand.createdAt").value("2026-11-07T02:00:00Z"));
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders/{id}：这笔交易没叫过跑腿 ⇒ 整格缺席（不造空对象、不留 null 字段）")
+    void detailOmitsErrandLinkWhenNone() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.releasedOrder());
+        com.feige.v2.commerce.application.ErrandApplicationService errandService =
+                mock(com.feige.v2.commerce.application.ErrandApplicationService.class);
+        when(errandService.sourceLink(anyLong(), eq("SECONDHAND_ORDER"), any())).thenReturn(java.util.Optional.empty());
+
+        MockMvc withErrand = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors(),
+                        payments, wallets, ledger,
+                        com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L),
+                        commercePolicy, null, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), errandService),
+                V2CommerceEndpointHarness.tenants());
+
+        withErrand.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errand").doesNotExist());
     }
 
     @Test
@@ -905,7 +1167,9 @@ class V2SecondhandOrderControllerTest {
         mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.arbitrationState").value("OPEN"));
+                .andExpect(jsonPath("$.arbitrationState").value("OPEN"))
+                .andExpect(jsonPath("$.evidenceDeadline")
+                        .value("2026-03-03T00:00:00Z"));
 
         SecondhandOrder dismissed = V2CommerceEndpointHarness.secondhandOrder(TradeOrderState.SHIPPED,
                 PaymentState.PAID, TradeEscrowState.HELD, V2CommerceEndpointHarness.STUDENT,
@@ -915,7 +1179,57 @@ class V2SecondhandOrderControllerTest {
         mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.arbitrationState").value("REJECTED"));
+                .andExpect(jsonPath("$.arbitrationState").value("REJECTED"))
+                .andExpect(jsonPath("$.evidenceDeadline").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("付款/发货截止按应用服务给的热值下发；应用服务说不下发时两格一并缺席")
+    void paymentAndShipmentDeadlineProjection() throws Exception {
+        Instant payBy = V2CommerceEndpointHarness.T0.plusSeconds(1_800);
+        Instant shipBy = V2CommerceEndpointHarness.T0.plusSeconds(259_200);
+        SecondhandOrder order = V2CommerceEndpointHarness.secondhandOrder(TradeOrderState.RESERVED,
+                PaymentState.UNPAID, TradeEscrowState.NONE, V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.COUNTERPARTY, Money.ZERO_CNY, List.of());
+        when(trades.findForActor(any(), any())).thenReturn(order);
+        when(trades.paymentDeadline(any())).thenReturn(Optional.of(payBy));
+        when(trades.shipmentDeadline(any())).thenReturn(Optional.of(shipBy));
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentDeadlineAt").exists())
+                .andExpect(jsonPath("$.shipmentDeadlineAt").exists());
+
+        // 后台设成"不自动关单"：应用服务空 → 视图两格必须缺席，避免客户端播报一个到点也不会发生任何事的倒计时
+        when(trades.paymentDeadline(any())).thenReturn(Optional.empty());
+        when(trades.shipmentDeadline(any())).thenReturn(Optional.empty());
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentDeadlineAt").doesNotExist())
+                .andExpect(jsonPath("$.shipmentDeadlineAt").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("兜底放款截止按应用服务给的热值下发；钱已放款时该键缺席")
+    void autoReleaseDeadlineProjection() throws Exception {
+        Instant releaseBy = V2CommerceEndpointHarness.T0.plusSeconds(604_800);
+        SecondhandOrder order = V2CommerceEndpointHarness.secondhandOrder(TradeOrderState.COMPLETED,
+                PaymentState.PAID, TradeEscrowState.RELEASE_READY, V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.COUNTERPARTY, Money.ZERO_CNY, List.of());
+        when(trades.findForActor(any(), any())).thenReturn(order);
+        when(trades.autoReleaseDeadline(any())).thenReturn(Optional.of(releaseBy));
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.autoReleaseDeadlineAt").exists());
+
+        // 已放款/退款在途：应用服务空 → 视图不下发，不给卖家一个并不存在放款动作的时刻
+        when(trades.autoReleaseDeadline(any())).thenReturn(Optional.empty());
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.autoReleaseDeadlineAt").doesNotExist());
     }
 
     @Test
@@ -1229,7 +1543,7 @@ class V2SecondhandOrderControllerTest {
         MockMvc withOffer = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors(),
                         payments, wallets, ledger,
                         com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L),
-                        commercePolicy, offerService, com.feige.v2.kernel.tx.UnitOfWork.passthrough()),
+                        commercePolicy, offerService, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), null),
                 V2CommerceEndpointHarness.tenants());
 
         withOffer.perform(post("/api/v2/secondhand/orders")
