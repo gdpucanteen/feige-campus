@@ -374,3 +374,18 @@ static · static-finding
 ---
 
 This report is a projection of sealed JSON artifacts. It is not runtime verification.
+
+## 人工定性（2026-11-15 补记）
+
+唯一业务逻辑候选（riders 端点"未观察到权限约束"）**定性为误报**，证据链：
+
+1. `feige-web/src/main/java/com/feige/v2/web/security/AdminPermissionInterceptor.java:100`
+   注册表规则 `new Rule(null, "/api/v2/admin/errand/riders**", "errand.riders")`——
+   该拦截器注册于 `/api/v2/admin/**`（V2WebConfiguration:210），逐请求强制"路径+方法→权限键"。
+2. 粗闸 `V2AdminRequests`（认证 + 管理角色族）在细闸之前；自定义角色账号由细闸放行标记放行。
+3. 应用层再按 `actor.tenantId()` 做租户隔离（V2AdminErrandRiderController:103）。
+
+误报根因：扫描器只识别注解/Nest-guard 形态的授权，未识别 HandlerInterceptor 注册表形态。
+51 条静态污点 advisory 中的 dist-weapp 锚点漂移亦同源（把构建产物当源码扫）。
+建议（不改变本密封产物，供下轮扫描参考）：扫描面排除 dist-weapp/ 构建产物，
+并在授权识别面补 HandlerInterceptor 形态。
