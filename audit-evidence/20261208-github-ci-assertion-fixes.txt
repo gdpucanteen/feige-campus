@@ -1,0 +1,29 @@
+GitHub CI 首轮断言差异修复
+日期：2026-12-08（Asia/Shanghai）
+基线：a50ff6484e488776a308c97efd12695aed87457d
+原 main CI：https://github.com/gdpucanteen/feige-campus/actions/runs/48033689063
+
+前端
+- GitHub Ubuntu/UTC 跑腿工作台表格用例返回 02:30，硬编码期望却是本机北京时间 10:30。
+- 页面语义是用户本地时区；修改测试复用 src/test/time-fixture.ts 的独立 Date getter 实现。
+- 两枚 RFC3339 瞬时同时校验日期和时刻，第二枚在 Asia/Shanghai 跨日。
+- 修复前 TZ=UTC 的原用例稳定失败；修复后 UTC 和 Asia/Shanghai 各 52/52 通过。
+- TZ=UTC pnpm -C apps/admin test：130 files / 1953 tests 全通过，覆盖率门槛通过。
+  statements 77.57%、branches 71.80%、functions 67.12%、lines 82.21%。
+- 对应测试文件 ESLint 和 git diff --check 通过。
+
+后端
+- ErrandSettlementIdempotencyTest 对失败集 containsOnly(OPTIMISTIC_LOCK_CONFLICT)，
+  错误地要求必须出现至少一个冲突，但已完成订单的并发调用允许全部幂等重放成功。
+- 参数化覆盖首次完成竞争和预先完成后的并发重放，稳定复现原断言对空集的误报。
+- RED：22 tests / 1 failure，失败点为预先完成场景的空失败集。
+- GREEN：mvn -B -ntp -pl feige-commerce -am -Dtest=ErrandSettlementIdempotencyTest
+  -Dsurefire.failIfNoSpecifiedTests=false test，退出 0，22 tests / 0 failures / 0 errors / 0 skipped。
+- 实际失败逐项限制为 OPTIMISTIC_LOCK_CONFLICT；成功和失败总数仍须等于 16。
+  预先完成场景明确要求 16 成功、0 失败；单次审计、一条结算命令、金额、事件唯一性保留。
+
+边界
+- 本轮只修两项测试，不修改生产业务、CI门槛或跳过失败测试。
+- 另一独立代理只读复审通过；首次竞争依赖线程调度，不保证每轮覆盖 CAS 冲突分支。
+- 内存替身并发测试不证明真实数据库事务；未据此声称完整云端 CI 或生产验收通过。
+- 原始云端日志与 RED/GREEN 输出保留在本地 feige-campus-recovery-20261208/github-ci/。

@@ -72,6 +72,8 @@ import com.feige.v2.kernel.tx.UnitOfWork;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * 跑腿状态机与骑手收益结算幂等测试（V4）。
@@ -178,10 +180,15 @@ class ErrandSettlementIdempotencyTest {
         assertThat(completed.earningForSettlement()).isEqualTo(submitted.amount());
         assertThat(completed.riderEarningEventId()).isEqualTo(submitted.businessEventId());
     }
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     @DisplayName("并发收货码完成只有一次状态迁移，且只产生一条 RIDER_EARNING 结算命令")
-    void concurrentCompletionEmitsExactlyOneRiderEarningCommand() throws Exception {
+    void concurrentCompletionEmitsExactlyOneRiderEarningCommand(boolean completedBeforeRace) throws Exception {
         ErrandOrder delivered = deliver(accept(paid(placed())));
+        if (completedBeforeRace) {
+            service.finishReceiptCodeCompletion(TENANT, delivered.orderId(), "4321", rider,
+                    key("complete-before-race"), "t");
+        }
         int threads = 16;
         List<ErrorCode> failures = Collections.synchronizedList(new ArrayList<>());
         AtomicInteger submissions = new AtomicInteger();
@@ -200,7 +207,12 @@ class ErrandSettlementIdempotencyTest {
         assertThat(audit.withAction("errand.complete")).hasSize(1);
         assertThat(submissions.get()).isGreaterThanOrEqualTo(1);
         assertThat(failures).hasSize(threads - submissions.get());
-        assertThat(failures).containsOnly(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        // 竞争失败只允许 CAS 冲突；读到已完成状态则幂等重放，所有调用成功也是合法结果。
+        assertThat(failures).allSatisfy(code -> assertThat(code).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT));
+        if (completedBeforeRace) {
+            assertThat(submissions.get()).isEqualTo(threads);
+            assertThat(failures).isEmpty();
+        }
 
         List<SettlementCommand> earnings = settlements.acceptedOf(SettlementKind.RIDER_EARNING);
         assertThat(earnings).hasSize(1);

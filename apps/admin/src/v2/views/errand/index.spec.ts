@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
+import { localWallClock } from '@/test/time-fixture'
 import { V2ApiError } from '../../api/client'
 import {
   ERRAND_BLOCK_REASON_DOMAIN,
@@ -374,7 +375,10 @@ describe('跑腿工作台（V2）', () => {
     const orderCreatedColumn = wrapper.findAll('.el-table-column')
       .find((column) => column.attributes('label') === '创建时间')
     expect(orderCreatedColumn?.attributes('min-width')).toBe('155')
-    expect(wrapper.vm.timeParts('2026-09-18T02:30:00Z')).toEqual({ date: '2026-09-18', time: '10:30' })
+    for (const instant of ['2026-09-18T02:30:00Z', '2026-09-18T23:30:00Z']) {
+      const [date, time] = localWallClock(instant).split(' ')
+      expect(wrapper.vm.timeParts(instant)).toEqual({ date, time })
+    }
     expect(wrapper.find('.v2-errand__table-scroll-note').exists()).toBe(true)
     expect(wrapper.find('.v2-errand__table--orders').exists()).toBe(true)
     const sourceColumn = wrapper.findAll('.el-table-column')
