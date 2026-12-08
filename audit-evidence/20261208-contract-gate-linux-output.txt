@@ -1,0 +1,36 @@
+契约门禁 Linux 错误输出完整性修复
+日期：2026-12-08（Asia/Shanghai）
+基线：bc2c7c658e640f76689a40ec8f5e34e8381938ab
+云端运行：https://github.com/gdpucanteen/feige-campus/actions/runs/48038071392
+
+本轮云端证据
+- v2-frontend、v2-backend-unit、v2-security、v2-observability 已 completed/success。
+- v2-purity 失败在 check-contract-sync.mjs --selftest 的 S62-g-reverse-empty-bites。
+- S62 人为摘除 GET 映射后，进程确实发现 310 条无处理器路由；输出中 G 分母为
+  57 条管理端路由、反向 0 个处理器，但 stderr 在早期 CONTRACT_UNBACKED 清单中截断，
+  自测未收到后面的 QUERY_REVERSE_EMPTY，因此不得把这一轮计为通过。
+- Docker-backed 全量集成仍在云端运行，本记录不替代它的结论。
+
+根因与最小修复
+- Linux pipe 上 console.error 异步排队，立即 process.exit(1) 可能丢失尚未发送的错误信息。
+- main 的异常出口改为 process.exitCode=1；失败分支立即 return，不再打印 PASS，
+  由事件循环排空输出后退出。错误规则、覆盖分母和失败退出码保持不变。
+- 新增 check-contract-sync-output.spec.mjs：独立复制真实源码夹具，制造 1500 条契约外调用，
+  暂停 stderr reader 250ms，验证完整错误列表、末尾失败结论与总差异计数一致。
+- 子进程有 30 秒 timeout，reader 有 5 秒兜底恢复，finally 清理定时器、子进程与临时夹具。
+  已有 CI node --test scripts/v2/*.spec.mjs 会自动执行此回归，不另加重复步骤。
+
+本轮验证
+- Linux Node 24 慢管道 RED：1 test / 1 failure，缺少最终结论，仅收到 90427 个 stderr 字符。
+- Linux Node 24 GREEN：1 test / 1 pass；补充超时与清理后最终重跑仍 1/1。
+- 同一隔离提交树的 Linux Node 24 全量 selftest：93/93 变异样本符合预期，30/30 断言通过。
+- Windows Node 原生 tooling spec 集：46/46 通过。
+- 隔离树实际契约扫描退出 0；后续 19 条非自测门禁均退出 0，含 32 个跑腿配置字段闭环、
+  V/U 284 迁移链、提交树 import 检查、SQL形状、样式消费与 CI runtime。
+- 独立只读复审确认未放宽判据；建议的进程清理和避免重复 CI 调用已落实。
+
+边界
+- 上述是受控输出管道回归，不是所有操作系统及输出故障的穷举证明。
+- 未修改共享工作树中其他任务的二手、媒体、客服、locale 在途改动。
+- 不将旧 V280 本机浏览器验收或旧快照冒充当前提交的生产环境证据。
+- 原始日志保留于本地 feige-campus-recovery-20261208/github-ci/，未上传运行时凭据。

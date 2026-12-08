@@ -3259,11 +3259,15 @@ async function main() {
   if (problems.length > 0) {
     for (const problem of problems) console.error(`  ✗ ${problem.rule}: ${problem.detail}`)
     console.error(`[check-contract-sync] 失败：${problems.length} 项未登记差异`)
-    process.exit(1)
+    // Linux CI pipes are asynchronous: an immediate exit can discard queued
+    // findings, including the rule the mutation selftest needs to observe.
+    process.exitCode = 1
+    return
   }
   if (requireBackend && backend.status !== 'OK') {
     console.error(`[check-contract-sync] 失败：--require-backend 指定下后端未对账（${backend.status}）不可跳过`)
-    process.exit(1)
+    process.exitCode = 1
+    return
   }
   // 机制取对方（say()：`--json` 下走 stderr，stdout 保持纯 JSON —— 与我这边的 `!asJson` 守卫是同一件事），
   // 内容取我方（结论词跟 verdict、带 shape 与未对账段点名），并把对方那句"为什么 SKIP"并进来。
@@ -5095,5 +5099,5 @@ if (selftestFlag) {
 }
 else main().catch((error) => {
   console.error(`[check-contract-sync] 异常：${error.stack ?? error.message}`)
-  process.exit(1)
+  process.exitCode = 1
 })
