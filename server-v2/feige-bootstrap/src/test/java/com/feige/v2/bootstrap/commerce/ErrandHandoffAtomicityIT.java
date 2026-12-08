@@ -12,8 +12,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-import javax.sql.DataSource;
-
 import com.feige.v2.commerce.application.ErrandHandoffService;
 import com.feige.v2.commerce.application.ErrandCampusZoneService;
 import com.feige.v2.commerce.application.ErrandCampusZoneService.CampusPolicyChange;
@@ -43,6 +41,7 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.testutil.V2TestSchemas;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -78,6 +77,7 @@ class ErrandHandoffAtomicityIT {
     private static final MySQLContainer<?> MYSQL = V2TestSchemas.mysql();
 
     private JdbcTemplate jdbc;
+    private com.zaxxer.hikari.HikariDataSource transactionalDataSource;
     private org.jooq.DSLContext dsl;
     private TimeProvider time;
     private JooqUnitOfWork unitOfWork;
@@ -99,9 +99,9 @@ class ErrandHandoffAtomicityIT {
         hikari.setPassword(MYSQL.getPassword());
         hikari.setTransactionIsolation("TRANSACTION_READ_COMMITTED");
         hikari.setMaximumPoolSize(8);
-        DataSource dataSource = new com.zaxxer.hikari.HikariDataSource(hikari);
+        transactionalDataSource = new com.zaxxer.hikari.HikariDataSource(hikari);
         var configuration = new org.jooq.impl.DefaultConfiguration();
-        configuration.setConnectionProvider(new org.jooq.impl.DataSourceConnectionProvider(dataSource));
+        configuration.setConnectionProvider(new org.jooq.impl.DataSourceConnectionProvider(transactionalDataSource));
         configuration.setTransactionProvider(new org.jooq.impl.ThreadLocalTransactionProvider(
                 configuration.connectionProvider()));
         configuration.set(SQLDialect.MYSQL);
@@ -137,6 +137,11 @@ class ErrandHandoffAtomicityIT {
         handoffRows = new JooqErrandHandoffRepository(dsl);
         handoffs = new ErrandHandoffService(handoffRows, orders, move -> { }, SYSTEM,
                 time, unitOfWork, eligibility, locations, campusZones, notice -> { });
+    }
+
+    @AfterAll
+    void closeTransactionalDataSource() {
+        if (transactionalDataSource != null) transactionalDataSource.close();
     }
 
     @BeforeEach
@@ -197,27 +202,35 @@ class ErrandHandoffAtomicityIT {
     void pickupAndHandoffConfirmationRaceKeepCustodyAndLocationAtomic() throws Exception {
         ErrandOrder accepted = insertAcceptedOrder(RIDER_A, null);
         locations.persistConsent(TENANT, accepted.orderId(), RIDER_A, consent(time.now()));
-        handoffs.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), accepted.orderId(), RIDER_B, null, "it");
-        race(() -> handoffs.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), accepted.orderId(), buildConsent(accepted), "it"),
+        var offered = handoffs.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), accepted.orderId(), RIDER_B, null, "it");
+        RaceOutcome outcome = race(() -> handoffs.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), accepted.orderId(), buildConsent(accepted), "it"),
                 () -> unitOfWork.inTransaction(() -> {
                     ErrandOrder current = orders.findByIdInTenant(accepted.orderId(), TENANT).orElseThrow();
                     ErrandOrder picked = current.markPickedUp(
                             new ErrandOrder.DeliveryProof("pickup-proof", "picked up", time.now()),
                             rider(RIDER_A), ErrandOrderState.ACCEPTED, current.version());
-                    assertThat(orders.compareAndSet(picked, ErrandOrderState.ACCEPTED, current.version())).isTrue();
+                    if (!orders.compareAndSet(picked, ErrandOrderState.ACCEPTED, current.version())) {
+                        throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("pickup lost the handoff race");
+                    }
                     return picked;
                 }));
 
         ErrandOrder actual = orders.findByIdInTenant(accepted.orderId(), TENANT).orElseThrow();
         var track = locationRows.find(TENANT, accepted.orderId()).orElseThrow();
-        var handoff = handoffs.openFor(TENANT, accepted.orderId());
-        if (actual.orderState() == ErrandOrderState.PICKED_UP) {
+        var handoff = handoffRows.find(TENANT, offered.id()).orElseThrow();
+        // Pickup may commit before confirmation reads the order. Handoff supports both
+        // ACCEPTED and PICKED_UP, so that serial ordering validly lets both operations win.
+        assertThat(outcome.firstSucceeded() || outcome.secondSucceeded()).isTrue();
+        if (!outcome.firstSucceeded()) {
+            assertThat(outcome.secondSucceeded()).isTrue();
+            assertThat(actual.orderState()).isEqualTo(ErrandOrderState.PICKED_UP);
             assertThat(actual.riderId()).isEqualTo(RIDER_A);
             assertThat(track.riderId()).isEqualTo(RIDER_A);
-            assertThat(handoff.orElseThrow().status()).isEqualTo(
+            assertThat(handoff.status()).isEqualTo(
                     com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffStatus.OFFERED);
         } else {
-            assertThat(actual.orderState()).isEqualTo(ErrandOrderState.ACCEPTED);
+            assertThat(actual.orderState()).isEqualTo(outcome.secondSucceeded()
+                    ? ErrandOrderState.PICKED_UP : ErrandOrderState.ACCEPTED);
             assertThat(actual.riderId()).isEqualTo(RIDER_B);
             assertThat(track.riderId()).isEqualTo(RIDER_B);
             assertThat(track.consentedAt()).isAfter(accepted.acceptedAt());
@@ -229,9 +242,38 @@ class ErrandHandoffAtomicityIT {
             assertThat(segments.get(0).fromFirstPoint()).isNotNull();
             assertThat(segments.get(0).toFirstPoint()).isNotNull();
             assertThat(segments.get(0).coordinatesExpiresAt()).isAfter(segments.get(0).handoffAt());
-            assertThat(handoff.orElseThrow().status()).isEqualTo(
+            assertThat(handoff.status()).isEqualTo(
                     com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffStatus.CONFIRMED);
+            assertThat(handoffs.openFor(TENANT, accepted.orderId())).isEmpty();
         }
+    }
+
+    @Test
+    void pickupCommittedBeforeHandoffConfirmationAllowsBothAndTransfersPickedUpCustody() {
+        ErrandOrder accepted = insertAcceptedOrder(RIDER_A, null);
+        locations.persistConsent(TENANT, accepted.orderId(), RIDER_A, consent(time.now()));
+        var offered = handoffs.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A),
+                accepted.orderId(), RIDER_B, null, "it");
+        ErrandOrder picked = accepted.markPickedUp(
+                new ErrandOrder.DeliveryProof("pickup-proof", "picked up before confirmation", time.now()),
+                rider(RIDER_A), ErrandOrderState.ACCEPTED, accepted.version());
+        assertThat(orders.compareAndSet(picked, ErrandOrderState.ACCEPTED, accepted.version())).isTrue();
+
+        handoffs.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B),
+                accepted.orderId(), buildConsent(accepted), "it");
+
+        ErrandOrder actual = orders.findByIdInTenant(accepted.orderId(), TENANT).orElseThrow();
+        assertThat(actual.orderState()).isEqualTo(ErrandOrderState.PICKED_UP);
+        assertThat(actual.riderId()).isEqualTo(RIDER_B);
+        assertThat(actual.version()).isEqualTo(accepted.version() + 2);
+        assertThat(locationRows.find(TENANT, accepted.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_B);
+        var segment = handoffRows.findLocationFacts(TENANT, accepted.orderId());
+        assertThat(segment).hasSize(1);
+        assertThat(segment.get(0).fromRider()).isEqualTo(RIDER_A);
+        assertThat(segment.get(0).toRider()).isEqualTo(RIDER_B);
+        assertThat(handoffRows.find(TENANT, offered.id()).orElseThrow().status()).isEqualTo(
+                com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffStatus.CONFIRMED);
+        assertThat(handoffs.openFor(TENANT, accepted.orderId())).isEmpty();
     }
 
     @Test
@@ -261,8 +303,9 @@ class ErrandHandoffAtomicityIT {
         ErrandOrder accepted = insertAcceptedOrder(RIDER_A, null);
         locations.persistConsent(TENANT, accepted.orderId(), RIDER_A, consent(time.now()));
         handoffs.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), accepted.orderId(), RIDER_B, null, "it");
-        race(() -> handoffs.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), accepted.orderId(), buildConsent(accepted), "it"),
+        RaceOutcome outcome = race(() -> handoffs.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), accepted.orderId(), buildConsent(accepted), "it"),
                 () -> handoffs.cancel(TENANT, accepted.orderId(), RIDER_A, "it"));
+        assertThat(outcome.firstSucceeded() ^ outcome.secondSucceeded()).isTrue();
 
         ErrandOrder actual = orders.findByIdInTenant(accepted.orderId(), TENANT).orElseThrow();
         var handoff = handoffRows.page(TENANT, null, null, 10).items().get(0);
@@ -307,7 +350,9 @@ class ErrandHandoffAtomicityIT {
                 .isEqualTo(RIDER_A);
     }
 
-    private void race(ThrowingAction first, ThrowingAction second) throws Exception {
+    private record RaceOutcome(boolean firstSucceeded, boolean secondSucceeded) { }
+
+    private RaceOutcome race(ThrowingAction first, ThrowingAction second) throws Exception {
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -316,7 +361,7 @@ class ErrandHandoffAtomicityIT {
             Future<Boolean> right = pool.submit(() -> invokeAfterBarrier(second, ready, start));
             assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
             start.countDown();
-            assertThat(left.get(20, TimeUnit.SECONDS) ^ right.get(20, TimeUnit.SECONDS)).isTrue();
+            return new RaceOutcome(left.get(20, TimeUnit.SECONDS), right.get(20, TimeUnit.SECONDS));
         } finally {
             pool.shutdownNow();
         }

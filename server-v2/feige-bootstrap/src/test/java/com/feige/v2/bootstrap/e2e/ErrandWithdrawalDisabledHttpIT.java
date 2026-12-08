@@ -26,6 +26,9 @@ class ErrandWithdrawalDisabledHttpIT extends V2EndToEndFixture {
         assertThat(capability.body().path("enabled").asBoolean()).isFalse();
         assertThat(capability.body().path("reason").asText()).isEqualTo("SELF_WITHDRAWAL_DISABLED");
 
+        int withdrawalFactsBefore = jdbc.queryForObject(
+                "select count(*) from settlement_record where tenant_id=? and kind='WITHDRAWAL'",
+                Integer.class, SCHOOL_A);
         var request = rider.post("/api/v2/withdrawals", body()
                 .put("amountMinor", 1_000)
                 .put("currency", "CNY"));
@@ -35,6 +38,7 @@ class ErrandWithdrawalDisabledHttpIT extends V2EndToEndFixture {
         assertThat(jdbc.queryForObject("select count(*) from wallet_account where tenant_id=? and account_id=?",
                 Integer.class, SCHOOL_A, accountId)).as("拒绝前后不开户、不冻结余额").isZero();
         assertThat(jdbc.queryForObject("select count(*) from settlement_record where tenant_id=? and kind='WITHDRAWAL'",
-                Integer.class, SCHOOL_A)).as("不能留下无渠道的提现结算单").isZero();
+                Integer.class, SCHOOL_A)).as("不能留下无渠道的提现结算单")
+                .isEqualTo(withdrawalFactsBefore);
     }
 }

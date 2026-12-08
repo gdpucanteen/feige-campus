@@ -2,14 +2,16 @@ package com.feige.v2.bootstrap.e2e;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.Duration;
+import java.time.Instant;
 
-import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.identity.domain.CaptchaChallenge;
+import com.feige.v2.identity.port.CaptchaStore;
 import com.feige.v2.infrastructure.security.BcryptPasswordAdapter;
 import com.feige.v2.kernel.id.PublicId;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
@@ -22,7 +24,7 @@ import tools.jackson.databind.node.ObjectNode;
  * 这条流从未在真栈上跑过。本类用 {@code @DynamicPropertySource} 把
  * {@code feige.v2.identity.captcha-required} 覆盖回 true（动态属性优先级高于
  * {@code @TestPropertySource}），验证码本身不靠读图——按"明文不出服务"的设计，
- * 测试直接向真库 {@code auth_captcha} 插入已知答案的 BCrypt 行（与服务端同一哈希适配器），
+ * 测试通过生产 {@code CaptchaStore} 向真库插入已知答案的 BCrypt 行（与服务端同一哈希适配器），
  * 走的是与生产完全相同的校验路径。
  *
  * <p>链路：登录闸（无码 400 / 错码 400 / 对码 200）→ 密保登记 → 挑战（姓名对/错）
@@ -42,15 +44,18 @@ class V2RecoveryCaptchaE2EIT extends V2EndToEndFixture {
 
     private final BcryptPasswordAdapter hasher = new BcryptPasswordAdapter(10);
 
+    @Autowired
+    private CaptchaStore captchaStore;
+
     /** 向真库插入一张已知答案的未消费验证码，返回 captchaId。 */
     private String seedCaptcha() {
-        String captchaId = PublicId.random().value();
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        jdbc.update("INSERT INTO auth_captcha (id, purpose, code_hash, created_at, expires_at) "
-                        + "VALUES (?, 'AUTH', ?, ?, ?)",
-                UuidBytes.toBytes(java.util.UUID.fromString(captchaId)),
-                hasher.hash(CAPTCHA_CODE), now, now.plusMinutes(5));
-        return captchaId;
+        PublicId captchaId = PublicId.random();
+        // Use the production timestamp binding path as well as the production read path.
+        // Direct JdbcTemplate LocalDateTime seeds shift by eight hours on a UTC JVM
+        // when the shared MySQL connection uses serverTimezone=Asia/Shanghai.
+        captchaStore.insert(CaptchaChallenge.issue(captchaId, CaptchaChallenge.PURPOSE_AUTH,
+                hasher.hash(CAPTCHA_CODE), Instant.now(), Duration.ofMinutes(5)));
+        return captchaId.value();
     }
 
     private ObjectNode captchaFields() {

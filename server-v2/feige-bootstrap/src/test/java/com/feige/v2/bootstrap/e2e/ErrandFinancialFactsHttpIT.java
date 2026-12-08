@@ -27,6 +27,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 class ErrandFinancialFactsHttpIT extends V2EndToEndFixture {
+    private static final long SANCTION_POLICY_SCHOOL = 7307L;
     @Autowired PaymentOrderRepository payments;
     @Autowired RefundOrderRepository refunds;
     @Autowired org.jooq.DSLContext dsl;
@@ -487,25 +488,32 @@ class ErrandFinancialFactsHttpIT extends V2EndToEndFixture {
     }
 
     @Test void secondhandOrderPlaceSanctionKeepsPaidRefundShippingAndArbitrationAvailable() {
-        var administrator = registerAndLoginAdmin(SCHOOL_A);
-        var buyer = registerAndLogin(SCHOOL_A);
-        var seller = registerAndLogin(SCHOOL_A);
+        var administrator = registerAndLoginAdmin(SANCTION_POLICY_SCHOOL);
+        var buyer = registerAndLogin(SANCTION_POLICY_SCHOOL);
+        var seller = registerAndLogin(SANCTION_POLICY_SCHOOL);
         var otp = bindTotp(administrator);
-        String policyPath = "/api/v2/admin/schools/" + SCHOOL_A + "/access-policy/workspace";
-        var policyDraft = body().put("operation", "SAVE").put("expectedVersion", 1)
-                .put("expectedDraftVersion", 0).put("reason", "准备二手在途处分回归")
+        String policyPath = "/api/v2/admin/schools/" + SANCTION_POLICY_SCHOOL + "/access-policy/workspace";
+        var policyWorkspace = administrator.get(policyPath);
+        assertThat(policyWorkspace.status()).as("读取二手处分回归的访问策略版本: %s", policyWorkspace.body())
+                .isEqualTo(200);
+        long policyVersion = policyWorkspace.body().required("policyVersion").asLong();
+        long draftVersion = policyWorkspace.body().path("draft").path("version").asLong(0);
+        var policyDraft = body().put("operation", "SAVE").put("expectedVersion", policyVersion)
+                .put("expectedDraftVersion", draftVersion).put("reason", "准备二手在途处分回归")
                 .put("mode", "OFF").put("studentVerificationEnabled", true);
         var policyActions = policyDraft.putObject("actions");
         for (String action : java.util.List.of("secondhand.listing.publish", "secondhand.order.place")) {
             policyActions.putObject(action)
                     .put("unverified", "ALLOW").put("verified", "ALLOW");
         }
-        assertThat(administrator.post(policyPath, policyDraft).status()).isEqualTo(200);
-        var policyPublish = body().put("operation", "PUBLISH").put("expectedVersion", 1)
-                .put("expectedDraftVersion", 1).put("reason", "发布二手回归规则").put("otpCode", otp.next());
+        var savedPolicy = administrator.post(policyPath, policyDraft);
+        assertThat(savedPolicy.status()).as("保存二手处分回归访问策略: %s", savedPolicy.body()).isEqualTo(200);
+        var policyPublish = body().put("operation", "PUBLISH").put("expectedVersion", policyVersion)
+                .put("expectedDraftVersion", savedPolicy.body().required("draftVersion").asLong())
+                .put("reason", "发布二手回归规则").put("otpCode", otp.next());
         assertThat(administrator.post(policyPath, policyPublish).status()).isEqualTo(200);
-        var buyerWallet = account("USER_WALLET", 0, buyer.accountId);
-        var escrow = account("PLATFORM_ESCROW", 3600);
+        var buyerWallet = account(SANCTION_POLICY_SCHOOL, "USER_WALLET", 0, buyer.accountId);
+        var escrow = account(SANCTION_POLICY_SCHOOL, "PLATFORM_ESCROW", 3600, PublicId.random().value());
         var newListing = seller.post("/api/v2/secondhand/listings", body().put("title", "处分后新订单拒绝商品")
                 .put("description", "校内当面交易商品")
                 .put("conditionLevel", "GOOD").put("priceAmountMinor", 1200).put("currency", "CNY"));
@@ -596,7 +604,7 @@ class ErrandFinancialFactsHttpIT extends V2EndToEndFixture {
         assertThat(returned.status()).as("处分期间仍可登记既有订单退货：%s", returned.body()).isEqualTo(200);
         Map<String, Object> returnedFacts = jdbc.queryForMap("SELECT order_state, payment_state, shipping_state, "
                         + "version FROM secondhand_order WHERE tenant_id=? AND id=UUID_TO_BIN(?)",
-                SCHOOL_A, returnGoodsOrder.value());
+                SANCTION_POLICY_SCHOOL, returnGoodsOrder.value());
         assertThat(returnedFacts.get("order_state")).isEqualTo("SHIPPED");
         assertThat(returnedFacts.get("payment_state")).isEqualTo("PAID");
         assertThat(returnedFacts.get("shipping_state")).isEqualTo("RETURNED");
@@ -608,7 +616,7 @@ class ErrandFinancialFactsHttpIT extends V2EndToEndFixture {
         var now = Instant.now();
         var price = Money.ofCnyMinor(1200);
         var opened = com.feige.v2.commerce.domain.trade.SecondhandOrder.open(
-                new com.feige.v2.commerce.domain.trade.SecondhandOrder.NewOrder(id, SCHOOL_A, id.value(),
+                new com.feige.v2.commerce.domain.trade.SecondhandOrder.NewOrder(id, buyer.tenantId, id.value(),
                         PublicId.random(), PublicId.parse(seller.accountId), PublicId.parse(buyer.accountId),
                         title, price, now, null, null));
         assertThat(secondhandOrders.insert(opened)).isTrue();
@@ -664,12 +672,16 @@ class ErrandFinancialFactsHttpIT extends V2EndToEndFixture {
     }
 
     private PublicId account(String kind, long balance, String ownerId) {
+        return account(SCHOOL_A, kind, balance, ownerId);
+    }
+
+    private PublicId account(long tenantId, String kind, long balance, String ownerId) {
         var id = PublicId.random();
         jdbc.update("""
                 insert into ledger_account(id,tenant_id,kind,owner_id,currency,balance_minor,frozen_minor,version,
                     frozen,account_nature,opened_at)
                 values(uuid_to_bin(?),?,?,uuid_to_bin(?),'CNY',?,0,1,0,'LIABILITY',utc_timestamp(6))
-                """, id.value(), SCHOOL_A, kind, ownerId, balance);
+                """, id.value(), tenantId, kind, ownerId, balance);
         return id;
     }
 }

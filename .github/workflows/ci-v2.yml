@@ -192,6 +192,8 @@ jobs:
           cache-dependency-path: server-v2/**/pom.xml
       - name: Require the real Docker daemon for Testcontainers
         run: docker info
+      - name: Build the checksum-pinned MinIO integration fixture
+        run: bash scripts/v2/prepare-minio-integration-image.sh
       - name: Mark this run's integration report boundary
         run: echo "V2_TEST_SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
       - name: Docker-backed integration tests and their POM coverage gate

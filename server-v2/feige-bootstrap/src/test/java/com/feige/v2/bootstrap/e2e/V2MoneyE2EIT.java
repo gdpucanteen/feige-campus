@@ -131,9 +131,14 @@ class V2MoneyE2EIT extends V2EndToEndFixture {
         assertThat(created.status()).isEqualTo(201);
         String paymentId = created.body().path("paymentId").asText();
 
+        // Only move this fixture's job to the front. Other E2E classes share the queue;
+        // a fixed batch of 50 can otherwise process only historical jobs and leave ours READY.
+        assertThat(jdbc.update("UPDATE durable_job SET run_after = '2000-01-01 00:00:00' "
+                + "WHERE business_key = ? AND state = 'READY'",
+                Kind.CHANNEL_CREATE_PAYMENT.name() + ":" + paymentId)).isEqualTo(1);
         MoneyDurableJobWorker.DrainOutcome outcome =
-                worker.drain(Kind.CHANNEL_CREATE_PAYMENT, "e2e-worker", 50, Duration.ofMinutes(1));
-        assertThat(outcome.claimed()).as("到期的下单任务必须被领走（含历史遗留行）").isPositive();
+                worker.drain(Kind.CHANNEL_CREATE_PAYMENT, "e2e-worker", 1, Duration.ofMinutes(1));
+        assertThat(outcome.claimed()).as("本次充值的下单任务必须被领走").isEqualTo(1);
 
         var row = jdbc.queryForMap(
                 "SELECT state, attempts, last_error FROM durable_job WHERE business_key = ?",
